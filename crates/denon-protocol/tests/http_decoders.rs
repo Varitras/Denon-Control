@@ -71,7 +71,7 @@ fn x3600h_capabilities() {
 #[test]
 fn device_info_without_model_is_rejected() {
     let result = parse_device_info("<Device_Info><DeviceZones>2</DeviceZones></Device_Info>");
-    assert!(matches!(result, Err(ProtocolError::Unsupported { .. })));
+    assert!(matches!(result, Err(ProtocolError::Malformed { .. })));
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn app_command_0300_reply_keeps_attributes_and_trims_text() {
 #[test]
 fn malformed_xml_is_rejected() {
     let error = parse_xml_tree("<a><b></a>").expect_err("mismatched tags");
-    assert!(matches!(error, ProtocolError::Unsupported { .. }));
+    assert!(matches!(error, ProtocolError::Malformed { .. }));
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn heos_players_rejects_other_messages() {
     let message = parse_heos_line(&fixture("heos_event.json")).expect("event");
     assert!(matches!(
         heos_players(&message),
-        Err(ProtocolError::Unsupported { .. })
+        Err(ProtocolError::Malformed { .. })
     ));
 }
 
@@ -206,11 +206,11 @@ fn heos_players_rejects_other_messages() {
 fn heos_garbage_is_rejected_without_panic() {
     assert!(matches!(
         parse_heos_line("not json"),
-        Err(ProtocolError::Unsupported { .. })
+        Err(ProtocolError::Malformed { .. })
     ));
     assert!(matches!(
         parse_heos_line("{}"),
-        Err(ProtocolError::Unsupported { .. })
+        Err(ProtocolError::Malformed { .. })
     ));
 }
 
@@ -222,4 +222,30 @@ fn dirac_slots_parsed() {
     assert_eq!(slots[0].gains_delays.len(), 6);
     assert_eq!(slots[0].gains_delays[2].index, 2);
     assert!(slots[0].filter_type.contains("Dirac"));
+}
+
+#[test]
+fn one_broken_heos_player_does_not_drop_the_others() {
+    let line = r#"{"heos":{"command":"player/get_players","result":"success","message":""},"payload":[{"name":"A","pid":1,"model":"M","version":"1","ip":"H"},{"name":"B","pid":2,"model":"M"},{"name":"C","pid":3,"model":"M","version":"1","ip":"H"}]}"#;
+    let players = heos_players(&parse_heos_line(line).expect("reply")).expect("players");
+    let pids: Vec<i64> = players.iter().map(|player| player.pid).collect();
+    assert_eq!(pids, vec![1, 3]);
+}
+
+#[test]
+fn excessively_nested_xml_is_rejected() {
+    let depth = 10_000;
+    let xml = format!("{}{}", "<a>".repeat(depth), "</a>".repeat(depth));
+    assert!(matches!(
+        parse_xml_tree(&xml),
+        Err(ProtocolError::Malformed { .. })
+    ));
+}
+
+#[test]
+fn moderately_nested_xml_is_accepted() {
+    let depth = 50;
+    let xml = format!("{}{}", "<a>".repeat(depth), "</a>".repeat(depth));
+    let root = parse_xml_tree(&xml).expect("within the depth cap");
+    assert_eq!(root.descendants().len(), depth);
 }

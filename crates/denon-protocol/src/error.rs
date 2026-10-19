@@ -10,6 +10,8 @@ pub enum ProtocolError {
         minimum: String,
         maximum: String,
     },
+    #[error("malformed payload: {reason}")]
+    Malformed { reason: String },
     #[error("unsupported: {reason}")]
     Unsupported { reason: String },
     #[error("device reported error {code}")]

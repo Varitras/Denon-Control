@@ -18,7 +18,7 @@ pub struct DiracSlot {
 }
 
 pub fn parse_dirac_slots(json: &str) -> Result<Vec<DiracSlot>, ProtocolError> {
-    serde_json::from_str(json).map_err(|error| ProtocolError::Unsupported {
+    serde_json::from_str(json).map_err(|error| ProtocolError::Malformed {
         reason: format!("unreadable Dirac slot list (line {})", error.line()),
     })
 }

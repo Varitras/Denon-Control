@@ -54,8 +54,8 @@ struct Header {
     message: String,
 }
 
-fn unsupported(reason: impl Into<String>) -> ProtocolError {
-    ProtocolError::Unsupported {
+fn malformed(reason: impl Into<String>) -> ProtocolError {
+    ProtocolError::Malformed {
         reason: reason.into(),
     }
 }
@@ -99,7 +99,7 @@ fn parse_result(result: &str) -> HeosResult {
 
 pub fn parse_heos_line(line: &str) -> Result<HeosMessage, ProtocolError> {
     let envelope: Envelope = serde_json::from_str(line.trim())
-        .map_err(|error| unsupported(format!("not a HEOS message: {}", category_name(&error))))?;
+        .map_err(|error| malformed(format!("not a HEOS message: {}", category_name(&error))))?;
     let Header {
         command,
         result,
@@ -128,11 +128,17 @@ pub fn heos_players(message: &HeosMessage) -> Result<Vec<HeosPlayer>, ProtocolEr
         command, payload, ..
     } = message
     else {
-        return Err(unsupported("not a player list reply"));
+        return Err(malformed("not a player list reply"));
     };
     if command != GET_PLAYERS_COMMAND {
-        return Err(unsupported("not a player list reply"));
+        return Err(malformed("not a player list reply"));
     }
-    serde_json::from_value(payload.clone())
-        .map_err(|error| unsupported(format!("unreadable player list: {}", category_name(&error))))
+    let entries = payload
+        .as_array()
+        .ok_or_else(|| malformed("player list payload is not an array"))?;
+    // One incomplete entry must not hide the other players.
+    Ok(entries
+        .iter()
+        .filter_map(|entry| serde_json::from_value(entry.clone()).ok())
+        .collect())
 }

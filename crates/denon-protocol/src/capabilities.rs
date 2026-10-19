@@ -23,7 +23,7 @@ pub struct Capabilities {
 
 fn required_text<'tree>(root: &'tree XmlElement, name: &str) -> Result<&'tree str, ProtocolError> {
     root.child_text(name)
-        .ok_or_else(|| ProtocolError::Unsupported {
+        .ok_or_else(|| ProtocolError::Malformed {
             reason: format!("device info lacks {name}"),
         })
 }

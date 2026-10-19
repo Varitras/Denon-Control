@@ -7,6 +7,9 @@ use quick_xml::reader::Reader;
 
 use crate::error::ProtocolError;
 
+/// Real payloads nest a dozen levels; the cap stops hostile input from exhausting memory.
+const MAXIMUM_XML_DEPTH: usize = 64;
+
 /// One XML element with its attributes, trimmed text and child elements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XmlElement {
@@ -23,9 +26,11 @@ impl XmlElement {
 
     /// Every element at or below this one, in document order.
     pub fn descendants(&self) -> Vec<&XmlElement> {
-        let mut found = vec![self];
-        for child in &self.children {
-            found.extend(child.descendants());
+        let mut found = Vec::new();
+        let mut pending = vec![self];
+        while let Some(element) = pending.pop() {
+            found.push(element);
+            pending.extend(element.children.iter().rev());
         }
         found
     }
@@ -74,13 +79,13 @@ impl OpenElement {
 
 /// Error text of the XML reader describes the structure problem, never the payload.
 fn malformed(error: impl std::fmt::Display) -> ProtocolError {
-    ProtocolError::Unsupported {
+    ProtocolError::Malformed {
         reason: format!("malformed XML: {error}"),
     }
 }
 
 fn structural(reason: &str) -> ProtocolError {
-    ProtocolError::Unsupported {
+    ProtocolError::Malformed {
         reason: reason.to_owned(),
     }
 }
@@ -106,7 +111,12 @@ pub fn parse_xml_tree(xml: &str) -> Result<XmlElement, ProtocolError> {
     let mut root: Option<XmlElement> = None;
     loop {
         match reader.read_event().map_err(malformed)? {
-            Event::Start(start) => open.push(OpenElement::from_start(&start)?),
+            Event::Start(start) => {
+                if open.len() >= MAXIMUM_XML_DEPTH {
+                    return Err(structural("malformed XML: nesting too deep"));
+                }
+                open.push(OpenElement::from_start(&start)?);
+            }
             Event::Empty(start) => {
                 let element = OpenElement::from_start(&start)?.finish();
                 attach(&mut open, &mut root, element)?;
