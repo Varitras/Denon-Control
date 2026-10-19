@@ -5,6 +5,10 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+denon-protocol = { path = "../denon-protocol" }
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 cargo_metadata.workspace = true
