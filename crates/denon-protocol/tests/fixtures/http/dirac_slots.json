@@ -1,0 +1,82 @@
+[
+ {
+  "description": "",
+  "filter_type": "Dirac Active Room Treatment",
+  "gains_delays": [
+   {
+    "delay_ms": 0.0,
+    "gain_db": -1.56,
+    "index": 0
+   },
+   {
+    "delay_ms": 0.021,
+    "gain_db": -2.21,
+    "index": 1
+   },
+   {
+    "delay_ms": 2.792,
+    "gain_db": -0.54,
+    "index": 2
+   },
+   {
+    "delay_ms": 4.0,
+    "gain_db": -1.67,
+    "index": 3
+   },
+   {
+    "delay_ms": 0.292,
+    "gain_db": -0.94,
+    "index": 4
+   },
+   {
+    "delay_ms": 0.292,
+    "gain_db": 0.0,
+    "index": 5
+   }
+  ],
+  "index": 0,
+  "name": "SLOT_A",
+  "path": "PATH_REDACTED",
+  "trial_state": "N/A"
+ },
+ {
+  "description": "",
+  "filter_type": "Dirac Active Room Treatment",
+  "gains_delays": [
+   {
+    "delay_ms": 0.0,
+    "gain_db": -1.56,
+    "index": 0
+   },
+   {
+    "delay_ms": 0.021,
+    "gain_db": -2.21,
+    "index": 1
+   },
+   {
+    "delay_ms": 2.792,
+    "gain_db": -0.54,
+    "index": 2
+   },
+   {
+    "delay_ms": 4.0,
+    "gain_db": -1.67,
+    "index": 3
+   },
+   {
+    "delay_ms": 0.292,
+    "gain_db": -0.94,
+    "index": 4
+   },
+   {
+    "delay_ms": 0.292,
+    "gain_db": 0.0,
+    "index": 5
+   }
+  ],
+  "index": 1,
+  "name": "SLOT_B",
+  "path": "PATH_REDACTED",
+  "trial_state": "N/A"
+ }
+]

@@ -12,4 +12,6 @@ pub enum ProtocolError {
     },
     #[error("unsupported: {reason}")]
     Unsupported { reason: String },
+    #[error("device reported error {code}")]
+    DeviceReported { code: u32 },
 }
