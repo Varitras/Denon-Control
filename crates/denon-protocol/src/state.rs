@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
-use crate::Volume;
 use crate::change::{
     Changed, Channel, DynamicCompression, DynamicVolumeLevel, MultEqMode, SleepTimer, SoundMode,
     Source, StateChange, Zone, shortened,
 };
+use crate::{ChannelLevel, Volume};
 
 pub const UNRECOGNISED_LINE_CAPACITY: usize = 200;
 const WIRED_MAC_INTERFACE: &str = "MAC";
@@ -15,7 +15,8 @@ pub struct Identity {
     pub model: String,
     pub mac: Option<String>,
     pub serial: Option<String>,
-    /// Version per module (`AVR`, `DTS`, `HEOSVER` …) as the receiver names it.
+    /// Version per firmware part: the `SSINFFRM` parts (`AVR`, `DTS` …) and the version
+    /// entries of the `VIALL` dump (`MAIN`, `DSP`, `HEOSVER` …) under the device's names.
     pub firmware: BTreeMap<String, String>,
 }
 
@@ -35,7 +36,6 @@ impl fmt::Debug for Identity {
 pub struct ZoneState {
     pub power: Option<bool>,
     pub volume: Option<Volume>,
-    pub maximum_volume: Option<Volume>,
     pub muted: Option<bool>,
     pub source: Option<Source>,
     pub sleep: Option<SleepTimer>,
@@ -56,13 +56,14 @@ pub struct AudioState {
     pub dynamic_volume: Option<DynamicVolumeLevel>,
     pub mult_eq: Option<MultEqMode>,
     pub reference_level: Option<u8>,
-    pub dirac_active_slot: Option<u8>,
+    /// `Some(None)` when the receiver reported the Dirac filter off.
+    pub dirac_active_slot: Option<Option<u8>>,
     pub dirac_slots: BTreeMap<u8, DiracSlotState>,
     pub tone_control: Option<bool>,
     pub bass: Option<i8>,
     pub treble: Option<i8>,
-    pub subwoofer_levels: BTreeMap<u8, i8>,
-    pub channel_volumes: BTreeMap<Channel, i8>,
+    pub subwoofer_levels: BTreeMap<u8, ChannelLevel>,
+    pub channel_volumes: BTreeMap<Channel, ChannelLevel>,
     pub lfe: Option<i8>,
     pub dynamic_compression: Option<DynamicCompression>,
     pub cinema_eq: Option<bool>,
@@ -76,6 +77,10 @@ pub struct SignalState {
     pub channel_layout: Option<String>,
     pub input_resolution: Option<String>,
     pub output_resolution: Option<String>,
+    /// Raw `OPINFASP` digit map; not decoded because its channel order is undocumented.
+    pub active_speakers: Option<String>,
+    /// Raw `OPINFINS` digit map; not decoded because its channel order is undocumented.
+    pub input_channels: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -90,14 +95,16 @@ pub struct ReceiverState {
     /// only complete it and are dropped while it is `None`, because a model is always required.
     pub identity: Option<Identity>,
     pub system_power: Option<bool>,
+    /// Main zone volume limit (`MVMAX`); the receiver reports none for zone 2.
+    pub maximum_volume: Option<Volume>,
     pub main: ZoneState,
     pub zone2: ZoneState,
     pub audio: AudioState,
     pub signal: SignalState,
     /// Keyed by the device source token (`Source`'s `Display`).
     pub sources: BTreeMap<String, SourceInfo>,
-    /// The most recent lines no parser rule recognised, oldest first. They reach subscribers
-    /// as a separate event, so `apply` returns `None` for them.
+    /// The most recent lines no parser rule recognised, oldest first. Diagnostics, not a
+    /// value change, so `apply` returns `None` for them.
     pub unrecognised: VecDeque<String>,
 }
 
@@ -114,8 +121,9 @@ impl ReceiverState {
                 update(&mut self.zone_mut(zone).volume, volume)
                     .then_some(Changed::ZoneVolume { zone, volume })
             }
-            StateChange::MaximumVolume(volume) => update(&mut self.main.maximum_volume, volume)
-                .then_some(Changed::MaximumVolume(volume)),
+            StateChange::MaximumVolume(volume) => {
+                update(&mut self.maximum_volume, volume).then_some(Changed::MaximumVolume(volume))
+            }
             StateChange::ZoneMute { zone, muted } => update(&mut self.zone_mut(zone).muted, muted)
                 .then_some(Changed::ZoneMute { zone, muted }),
             StateChange::ZoneSource { zone, source } => {
@@ -205,6 +213,12 @@ impl ReceiverState {
                 update(&mut self.signal.output_resolution, resolution.clone())
                     .then_some(Changed::OutputResolution(resolution))
             }
+            StateChange::ActiveSpeakers(map) => {
+                update(&mut self.signal.active_speakers, map.clone())
+                    .then_some(Changed::ActiveSpeakers(map))
+            }
+            StateChange::InputChannels(map) => update(&mut self.signal.input_channels, map.clone())
+                .then_some(Changed::InputChannels(map)),
             StateChange::SourceName { source, name } => {
                 update(&mut self.source_mut(&source).name, name.clone())
                     .then_some(Changed::SourceName { source, name })
@@ -230,6 +244,7 @@ impl ReceiverState {
                 let stored = &mut self.identity.as_mut()?.serial;
                 update(stored, serial.as_str().to_owned()).then_some(Changed::SerialNumber(serial))
             }
+            StateChange::Ignored { .. } => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);
                 None
@@ -388,8 +403,15 @@ mod tests {
     #[test]
     fn map_entries_report_changes_per_key() {
         let mut state = ReceiverState::default();
-        let first = StateChange::SubwooferLevel { index: 1, level: 0 };
-        let second = StateChange::SubwooferLevel { index: 2, level: 1 };
+        let zero = ChannelLevel::from_telnet("50").unwrap();
+        let first = StateChange::SubwooferLevel {
+            index: 1,
+            level: zero,
+        };
+        let second = StateChange::SubwooferLevel {
+            index: 2,
+            level: zero,
+        };
         assert!(state.apply(first.clone()).is_some());
         assert!(state.apply(second).is_some());
         assert_eq!(state.apply(first), None);
@@ -419,5 +441,42 @@ mod tests {
                 used: Some(true)
             })
         );
+    }
+
+    #[test]
+    fn undocumented_device_info_never_reaches_identity() {
+        let mut state = ReceiverState {
+            identity: Some(Identity {
+                model: "AVC-X3800H".to_owned(),
+                mac: None,
+                serial: None,
+                firmware: BTreeMap::new(),
+            }),
+            ..ReceiverState::default()
+        };
+        for line in [
+            "VIALLPRODUCTID:000100000001",
+            "VIALLRSTR:000000000001",
+            "VIALLHEOSLCL:en_EU",
+            "VIALLHEOSCNF:Production",
+            "VIALLCMP:NG",
+        ] {
+            assert_eq!(
+                state.apply(crate::parse_line(line.as_bytes())),
+                None,
+                "{line}"
+            );
+        }
+        assert!(state.apply(crate::parse_line(b"VIALLDSP:39.30")).is_some());
+        let firmware = &state.identity.as_ref().unwrap().firmware;
+        assert_eq!(firmware.keys().collect::<Vec<_>>(), ["DSP"]);
+        assert!(state.unrecognised.is_empty(), "{:?}", state.unrecognised);
+    }
+
+    #[test]
+    fn maximum_volume_belongs_to_the_receiver() {
+        let mut state = ReceiverState::default();
+        state.apply(StateChange::MaximumVolume(volume("84")));
+        assert_eq!(state.maximum_volume, Some(volume("84")));
     }
 }

@@ -1,10 +1,12 @@
 use std::str::FromStr;
 
-use crate::Volume;
+use super::ignored::IGNORED_FAMILIES;
 use crate::change::{
     Channel, DeviceIdentifier, DynamicCompression, DynamicVolumeLevel, MultEqMode, SleepTimer,
     SoundMode, Source, StateChange, Zone,
 };
+use crate::level::LEVEL_ZERO;
+use crate::{ChannelLevel, Volume};
 
 const ON: &str = "ON";
 const OFF: &str = "OFF";
@@ -16,13 +18,22 @@ const DIRAC_FILTER_TYPE: &str = "TYP ";
 const DIRAC_SLOT_NAME: &str = "NAME";
 const INPUT_RESOLUTION_MARK: char = 'I';
 const OUTPUT_RESOLUTION_MARK: char = 'O';
+const DEVICE_INFO_FAMILY: &str = "VIALL";
 const DEVICE_INFO_SERIAL: &str = "S/N.";
 const DEVICE_INFO_SEPARATOR: char = ':';
 const DEVICE_INFO_MAC_SUFFIX: &str = "MAC";
-const LIST_END: &str = "END";
-/// Level lines (`PSBAS 50`, `CVFL 50`, `PSSWL 50`) count from 50 = 0 dB.
-const LEVEL_ZERO: i8 = 50;
-const LEVEL_DIGITS: usize = 2;
+/// `VIALL` entries known to be module versions; the dump also carries ids and attributes of
+/// unknown meaning (`RSTR`, `PRODUCTID` …) that must not be stored.
+const DEVICE_INFO_FIRMWARE_PARTS: &[&str] = &[
+    "MAIN", "MAINFBL", "DSP", "APLD", "GUIDAT", "PIMG", "HEOSVER", "HEOSBLD", "HEOSMOD", "AUDYIF",
+];
+/// Zone 2 setting families that share the `Z2` prefix but are no source; `Z2MU`, `Z2SLP` and
+/// `Z2QUICK` have rules of their own, everything else after `Z2` is a source token.
+const ZONE2_SETTING_FAMILIES: &[&str] = &["CV", "HPF", "STBY", "PS"];
+/// Factory names (`SSFUNGDN…`) and group markers (`SSFUNGAR…`) share the `SSFUN` prefix.
+const SOURCE_NAME_SUBFAMILIES: &[&str] = &["GDN", "GAR"];
+const BASS_TREBLE_DIGITS: usize = 2;
+const LFE_DIGITS: usize = 2;
 const MAXIMUM_SLEEP_DIGITS: usize = 3;
 /// `PSSWL 50` without an index is the first subwoofer.
 const FIRST_SUBWOOFER: u8 = 1;
@@ -69,8 +80,10 @@ const RULES: &[(&str, Rule)] = &[
     ("PSTONE CTRL ", |value| {
         on_off(value).map(StateChange::ToneControl)
     }),
-    ("PSBAS ", |value| level(value).map(StateChange::Bass)),
-    ("PSTRE ", |value| level(value).map(StateChange::Treble)),
+    ("PSBAS ", |value| bass_treble(value).map(StateChange::Bass)),
+    ("PSTRE ", |value| {
+        bass_treble(value).map(StateChange::Treble)
+    }),
     ("PSSWL", subwoofer_level),
     ("PSLFE ", lfe),
     ("PSDRC ", |value| {
@@ -83,11 +96,15 @@ const RULES: &[(&str, Rule)] = &[
     ("PSLOM ", |value| {
         on_off(value).map(StateChange::LoudnessManagement)
     }),
-    ("PSDIRAC ", |value| {
-        number(value).map(StateChange::DiracActiveSlot)
-    }),
+    ("PSDIRAC ", dirac_active_slot),
     ("CV", channel_volume),
     ("OPDLSSL", dirac_slot),
+    ("OPINFASP ", |value| {
+        non_empty(value).map(|map| StateChange::ActiveSpeakers(map.to_owned()))
+    }),
+    ("OPINFINS ", |value| {
+        non_empty(value).map(|map| StateChange::InputChannels(map.to_owned()))
+    }),
     ("SYSDA ", |value| {
         non_empty(value).map(|format| StateChange::InputFormat(format.to_owned()))
     }),
@@ -100,23 +117,42 @@ const RULES: &[(&str, Rule)] = &[
     ("SSINFSIGRES ", resolution),
     ("SSINFFRM", firmware),
     ("SSFUN", source_name),
-    // Factory names and group markers share the SSFUN prefix but are not current source names.
-    ("SSFUNGDN", |_| None),
-    ("SSFUNGAR", |_| None),
     ("SSSOD", source_usage),
-    ("VIALL", device_info),
+    (DEVICE_INFO_FAMILY, device_info),
 ];
 
 /// Decodes one Telnet line (without its `\r`); never panics, invalid UTF-8 is decoded lossily.
 pub fn parse_line(line: &[u8]) -> StateChange {
     let decoded = String::from_utf8_lossy(line);
     let text = decoded.trim_end();
-    RULES
+    let rule_prefix_length = longest_match(RULES, text).map_or(0, |(prefix, _)| prefix.len());
+    let ignored = longest_match(IGNORED_FAMILIES, text)
+        .filter(|(family, _)| family.len() > rule_prefix_length);
+    if let Some((family, _)) = ignored {
+        return StateChange::Ignored { family };
+    }
+    apply_rules(text).unwrap_or_else(|| StateChange::Unrecognised(text.to_owned()))
+}
+
+/// The parser without the ignored-family table; `None` when no rule accepts the line.
+pub(super) fn apply_rules(text: &str) -> Option<StateChange> {
+    let (prefix, rule) = longest_match(RULES, text)?;
+    rule(&text[prefix.len()..])
+}
+
+#[cfg(test)]
+pub(super) fn rule_prefixes() -> impl Iterator<Item = &'static str> {
+    RULES.iter().map(|(prefix, _)| *prefix)
+}
+
+fn longest_match<T>(
+    table: &'static [(&'static str, T)],
+    text: &str,
+) -> Option<&'static (&'static str, T)> {
+    table
         .iter()
         .filter(|(prefix, _)| text.starts_with(prefix))
         .max_by_key(|(prefix, _)| prefix.len())
-        .and_then(|(prefix, rule)| rule(&text[prefix.len()..]))
-        .unwrap_or_else(|| StateChange::Unrecognised(text.to_owned()))
 }
 
 fn non_empty(value: &str) -> Option<&str> {
@@ -143,8 +179,9 @@ fn number<T: FromStr>(value: &str) -> Option<T> {
     value.parse().ok()
 }
 
-fn level(value: &str) -> Option<i8> {
-    if value.len() != LEVEL_DIGITS {
+/// `PSBAS`/`PSTRE` use whole dB steps around 50 = 0 dB.
+fn bass_treble(value: &str) -> Option<i8> {
+    if value.len() != BASS_TREBLE_DIGITS {
         return None;
     }
     number::<i8>(value).map(|raw| raw - LEVEL_ZERO)
@@ -176,8 +213,8 @@ fn zone_source(zone: Zone, source: Source) -> StateChange {
     StateChange::ZoneSource { zone, source }
 }
 
-/// `Z2` carries power, volume and source. Many unrelated zone 2 families (`Z2STBY…`,
-/// `Z2HPF…`) share the prefix, so only known source tokens count as a source here.
+/// `Z2` carries power (`ON`/`OFF`), volume (digits) and the source; the setting families
+/// in `ZONE2_SETTING_FAMILIES` are excluded so they never pose as a source.
 fn zone2(value: &str) -> Option<StateChange> {
     if let Some(change) = zone_power(Zone::Zone2, value) {
         return Some(change);
@@ -185,10 +222,13 @@ fn zone2(value: &str) -> Option<StateChange> {
     if is_digits(value) {
         return zone_volume(Zone::Zone2, value);
     }
-    match Source::from_token(value) {
-        source @ Source::Known(_) => Some(zone_source(Zone::Zone2, source)),
-        Source::Unknown(_) => None,
+    let is_setting = ZONE2_SETTING_FAMILIES
+        .iter()
+        .any(|family| value.starts_with(family));
+    if is_setting {
+        return None;
     }
+    non_empty(value).map(|token| zone_source(Zone::Zone2, Source::from_token(token)))
 }
 
 fn sleep(zone: Zone, value: &str) -> Option<StateChange> {
@@ -213,20 +253,27 @@ fn quick_select(zone: Zone, value: &str) -> Option<StateChange> {
     Some(StateChange::QuickSelect { zone, slot })
 }
 
-/// `PSSWL 50` (first subwoofer) or `PSSWL2 51`.
+fn dirac_active_slot(value: &str) -> Option<StateChange> {
+    if value == OFF {
+        return Some(StateChange::DiracActiveSlot(None));
+    }
+    number(value).map(|slot| StateChange::DiracActiveSlot(Some(slot)))
+}
+
+/// `PSSWL 50` (first subwoofer) or `PSSWL2 505`.
 fn subwoofer_level(value: &str) -> Option<StateChange> {
     let (index, raw_level) = value.split_once(' ')?;
     let index = match index {
         "" => FIRST_SUBWOOFER,
         digits => number(digits)?,
     };
-    let level = level(raw_level)?;
+    let level = ChannelLevel::from_telnet(raw_level).ok()?;
     Some(StateChange::SubwooferLevel { index, level })
 }
 
 /// `PSLFE 10` means 10 dB below reference.
 fn lfe(value: &str) -> Option<StateChange> {
-    if value.len() != LEVEL_DIGITS {
+    if value.len() != LFE_DIGITS {
         return None;
     }
     let attenuation: i8 = number(value)?;
@@ -236,7 +283,7 @@ fn lfe(value: &str) -> Option<StateChange> {
 fn channel_volume(value: &str) -> Option<StateChange> {
     let (channel, raw_level) = value.split_once(' ')?;
     let channel = non_empty(channel)?;
-    let level = level(raw_level)?;
+    let level = ChannelLevel::from_telnet(raw_level).ok()?;
     Some(StateChange::ChannelVolume {
         channel: Channel::from_token(channel),
         level,
@@ -292,6 +339,12 @@ fn firmware(value: &str) -> Option<StateChange> {
 }
 
 fn source_name(value: &str) -> Option<StateChange> {
+    let is_subfamily = SOURCE_NAME_SUBFAMILIES
+        .iter()
+        .any(|family| value.starts_with(family));
+    if is_subfamily {
+        return None;
+    }
     let (source, name) = keyed(value)?;
     Some(StateChange::SourceName {
         source: Source::from_token(source),
@@ -312,23 +365,30 @@ fn source_usage(value: &str) -> Option<StateChange> {
     })
 }
 
-/// The `VIALL` dump: `S/N.<serial>`, `<KEY>MAC:<address>` and `<KEY>:<version or attribute>`.
-/// Identifiers get their own variants so they never end up in the unrecognised-line log.
+/// The `VIALL` dump: `S/N.<serial>`, `<KEY>MAC:<address>` and `<KEY>:<value>`. Identifiers get
+/// their own variants; every other entry except known firmware parts is dropped without its
+/// value, so nothing of the dump reaches the unrecognised-line log.
 fn device_info(value: &str) -> Option<StateChange> {
+    let dropped = Some(StateChange::Ignored {
+        family: DEVICE_INFO_FAMILY,
+    });
     if let Some(serial) = value.strip_prefix(DEVICE_INFO_SERIAL) {
-        return non_empty(serial)
-            .map(|serial| StateChange::SerialNumber(DeviceIdentifier::new(serial)));
+        let Some(serial) = non_empty(serial) else {
+            return dropped;
+        };
+        return Some(StateChange::SerialNumber(DeviceIdentifier::new(serial)));
     }
-    let (key, entry) = value.split_once(DEVICE_INFO_SEPARATOR)?;
-    let key = non_empty(key)?;
-    if key == LIST_END {
-        return None;
-    }
+    let Some((key, entry)) = value.split_once(DEVICE_INFO_SEPARATOR) else {
+        return dropped;
+    };
     if key.ends_with(DEVICE_INFO_MAC_SUFFIX) {
         return Some(StateChange::MacAddress {
             interface: key.to_owned(),
             address: DeviceIdentifier::new(entry),
         });
+    }
+    if !DEVICE_INFO_FIRMWARE_PARTS.contains(&key) {
+        return dropped;
     }
     Some(StateChange::Firmware {
         part: key.to_owned(),

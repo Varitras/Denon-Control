@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 const MAC_HEX_DIGITS: usize = 12;
 const MAC_HALF_HEX_DIGITS: usize = 6;
 const MAC_PAIR_COUNT: usize = 6;
+const MAC_PAIR_HEX_DIGITS: usize = 2;
 const MAC_SEPARATORS: [char; 2] = ['-', ':'];
 const IPV4_PARTS: usize = 4;
 const IPV4_PART_MAXIMUM_DIGITS: usize = 3;
@@ -38,9 +39,11 @@ fn is_mac_like(word: &str) -> bool {
             pair.iter()
                 .all(|part| is_hex_run(part, MAC_HALF_HEX_DIGITS))
         })
-        || parts
-            .windows(MAC_PAIR_COUNT)
-            .any(|group| group.iter().all(|part| is_hex_run(part, 2)))
+        || parts.windows(MAC_PAIR_COUNT).any(|group| {
+            group
+                .iter()
+                .all(|part| is_hex_run(part, MAC_PAIR_HEX_DIGITS))
+        })
 }
 
 fn is_ipv4_like(word: &str) -> bool {

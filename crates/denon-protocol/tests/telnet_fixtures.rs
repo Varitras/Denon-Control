@@ -2,16 +2,13 @@ use std::fs;
 use std::path::PathBuf;
 
 use denon_protocol::{
-    Channel, DeviceIdentifier, DynamicCompression, DynamicVolumeLevel, KnownChannel,
+    Channel, ChannelLevel, DeviceIdentifier, DynamicCompression, DynamicVolumeLevel, KnownChannel,
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSource,
-    MultEqMode, SleepTimer, SoundMode, Source, StateChange, Volume, Zone, parse_line,
+    MultEqMode, ReceiverState, SleepTimer, SoundMode, Source, StateChange, Volume, Zone,
+    parse_line,
 };
 
 const FIXTURE_FILES: &[&str] = &["x3800h.txt", "x3600h.txt"];
-const IGNORED_FILE: &str = "ignored.txt";
-const REASON_SEPARATOR: &str = " | ";
-const COMMENT_MARKER: char = '#';
-
 fn telnet_fixture_directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/telnet")
 }
@@ -23,56 +20,19 @@ fn fixture_lines() -> impl Iterator<Item = String> {
     })
 }
 
-/// `(prefix, reason)` pairs from `ignored.txt`, one `PREFIX | reason` entry per line.
-fn ignored_entries() -> Vec<(String, String)> {
-    let text = fs::read_to_string(telnet_fixture_directory().join(IGNORED_FILE)).expect("ignored");
-    text.lines()
-        .filter(|line| !line.is_empty() && !line.starts_with(COMMENT_MARKER))
-        .map(|line| {
-            let (prefix, reason) = line
-                .split_once(REASON_SEPARATOR)
-                .unwrap_or_else(|| panic!("entry without reason: {line:?}"));
-            (prefix.to_owned(), reason.trim().to_owned())
-        })
-        .collect()
-}
-
-fn load_ignored_prefixes() -> Vec<String> {
-    ignored_entries()
-        .into_iter()
-        .map(|(prefix, _)| prefix)
-        .collect()
-}
-
 fn is_unrecognised(line: &str) -> bool {
     matches!(parse_line(line.as_bytes()), StateChange::Unrecognised(_))
 }
 
 #[test]
 fn every_fixture_line_is_parsed_or_deliberately_ignored() {
-    let ignored = load_ignored_prefixes();
     let undecided: Vec<String> = fixture_lines()
         .filter(|line| is_unrecognised(line))
-        .filter(|line| !ignored.iter().any(|prefix| line.starts_with(prefix)))
         .collect();
     assert!(
         undecided.is_empty(),
-        "add a parser rule or an ignored.txt entry with a reason for: {undecided:?}"
+        "add a parser rule or an IGNORED_FAMILIES entry with a reason for: {undecided:?}"
     );
-}
-
-#[test]
-fn every_ignored_entry_has_a_reason_and_is_still_needed() {
-    let unrecognised: Vec<String> = fixture_lines()
-        .filter(|line| is_unrecognised(line))
-        .collect();
-    for (prefix, reason) in ignored_entries() {
-        assert!(!reason.is_empty(), "no reason for {prefix:?}");
-        assert!(
-            unrecognised.iter().any(|line| line.starts_with(&prefix)),
-            "ignored.txt entry {prefix:?} matches no unrecognised fixture line; remove it"
-        );
-    }
 }
 
 fn parsed(line: &str) -> StateChange {
@@ -81,6 +41,10 @@ fn parsed(line: &str) -> StateChange {
 
 fn volume(digits: &str) -> Volume {
     Volume::from_telnet(digits).unwrap()
+}
+
+fn level(digits: &str) -> ChannelLevel {
+    ChannelLevel::from_telnet(digits).unwrap()
 }
 
 #[test]
@@ -150,7 +114,7 @@ fn source_and_sound_mode_lines() {
 
 #[test]
 fn audio_and_signal_lines() {
-    assert_eq!(parsed("PSDIRAC 2"), StateChange::DiracActiveSlot(2));
+    assert_eq!(parsed("PSDIRAC 2"), StateChange::DiracActiveSlot(Some(2)));
     assert_eq!(
         parsed("SSINFAISFSV 48K"),
         StateChange::SampleRate("48K".to_owned())
@@ -163,16 +127,22 @@ fn audio_and_signal_lines() {
         parsed("CVFL 50"),
         StateChange::ChannelVolume {
             channel: Channel::Known(KnownChannel::FrontLeft),
-            level: 0
+            level: level("50")
         }
     );
     assert_eq!(
         parsed("PSSWL 50"),
-        StateChange::SubwooferLevel { index: 1, level: 0 }
+        StateChange::SubwooferLevel {
+            index: 1,
+            level: level("50")
+        }
     );
     assert_eq!(
         parsed("PSSWL2 51"),
-        StateChange::SubwooferLevel { index: 2, level: 1 }
+        StateChange::SubwooferLevel {
+            index: 2,
+            level: level("51")
+        }
     );
 }
 
@@ -201,16 +171,13 @@ fn malformed_values_stay_unrecognised() {
         "MV5",
         "MVMAX",
         "PSBAS 5",
-        "PSDIRAC OFF",
-        "CVEND",
-        "SSFUN END",
-        "SSINFFRM END",
+        "CVFL 5",
+        "CVFL 5055",
+        "CVFL 553",
         "OPDLSSL999NAME X",
-        "Z2STBY2H",
         "SLP12345",
         "MSQUICKX",
         "",
-        "VIALLEND:END",
         "PSREFLEV +5",
         "PSDIRAC +2",
         "MSQUICK+1",
@@ -306,7 +273,7 @@ fn zone_and_setting_families() {
             "CVSW2 50",
             StateChange::ChannelVolume {
                 channel: Channel::Known(KnownChannel::Subwoofer2),
-                level: 0,
+                level: level("50"),
             },
         ),
     ];
@@ -404,5 +371,80 @@ fn dirac_signal_source_and_identity_families() {
     ];
     for (line, expected) in expectations {
         assert_eq!(parsed(line), expected, "{line:?}");
+    }
+}
+
+#[test]
+fn half_step_levels_and_dirac_off() {
+    let StateChange::ChannelVolume { level: plus, .. } = parsed("CVFL 505") else {
+        panic!("not a channel volume");
+    };
+    assert_eq!(plus.decibels(), 0.5);
+    let StateChange::SubwooferLevel {
+        index,
+        level: minus,
+    } = parsed("PSSWL 495")
+    else {
+        panic!("not a subwoofer level");
+    };
+    assert_eq!((index, minus.decibels()), (1, -0.5));
+    assert_eq!(level("51").decibels(), 1.0);
+    assert_eq!(parsed("PSDIRAC OFF"), StateChange::DiracActiveSlot(None));
+}
+
+#[test]
+fn zone2_unknown_source_is_kept() {
+    assert_eq!(
+        parsed("Z2DVD"),
+        StateChange::ZoneSource {
+            zone: Zone::Zone2,
+            source: Source::Unknown("DVD".to_owned())
+        }
+    );
+    for line in ["Z2CVFL 50", "Z2STBY2H", "Z2HPFOFF", "Z2PSBAS 50"] {
+        assert!(
+            !matches!(parsed(line), StateChange::ZoneSource { .. }),
+            "{line:?} -> {:?}",
+            parsed(line)
+        );
+    }
+}
+
+#[test]
+fn speaker_maps_are_kept_raw() {
+    assert_eq!(
+        parsed("OPINFASP 22022200000000000000000000000000"),
+        StateChange::ActiveSpeakers("22022200000000000000000000000000".to_owned())
+    );
+    assert_eq!(
+        parsed("OPINFINS 22222211111111000000"),
+        StateChange::InputChannels("22222211111111000000".to_owned())
+    );
+}
+
+#[test]
+fn sensitive_families_never_reach_diagnostics() {
+    let lines = [
+        ("NSET1IPA 192.0.2.10", "192.0.2.10"),
+        ("NSFRN Living Room Receiver", "Living Room"),
+        ("R1Cinema Hall", "Cinema Hall"),
+        ("SSQS1QSN Movie Night", "Movie Night"),
+        ("VIALLPRODUCTID:000100000001", "000100000001"),
+        ("VIALLRSTR:000000000001", "000000000001"),
+    ];
+    let mut state = ReceiverState::default();
+    for (line, secret) in lines {
+        let change = parsed(line);
+        assert!(
+            matches!(change, StateChange::Ignored { .. }),
+            "{line:?} -> {change:?}"
+        );
+        assert!(!format!("{change:?}").contains(secret), "{change:?}");
+        assert_eq!(state.apply(change), None);
+    }
+    assert!(state.unrecognised.is_empty(), "{:?}", state.unrecognised);
+    let debug = format!("{state:?}");
+    for (_, secret) in lines {
+        assert!(!debug.contains(secret), "{secret} in {debug}");
     }
 }

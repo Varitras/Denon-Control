@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::Volume;
+use crate::{ChannelLevel, Volume};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Zone {
@@ -236,22 +236,21 @@ pub enum StateChange {
     Bass(i8),
     /// Decibels relative to flat (device value 50 = 0 dB).
     Treble(i8),
-    /// Decibels relative to the calibrated level (device value 50 = 0 dB).
     SubwooferLevel {
         index: u8,
-        level: i8,
+        level: ChannelLevel,
     },
-    /// Decibels relative to the calibrated level (device value 50 = 0 dB).
     ChannelVolume {
         channel: Channel,
-        level: i8,
+        level: ChannelLevel,
     },
     /// LFE level in decibels, 0 or negative (device value 10 = -10 dB).
     Lfe(i8),
     DynamicCompression(DynamicCompression),
     CinemaEq(bool),
     LoudnessManagement(bool),
-    DiracActiveSlot(u8),
+    /// `None` when the Dirac filter is off (`PSDIRAC OFF`).
+    DiracActiveSlot(Option<u8>),
     DiracSlotName {
         index: u8,
         name: String,
@@ -269,6 +268,10 @@ pub enum StateChange {
     ChannelLayout(String),
     InputResolution(String),
     OutputResolution(String),
+    /// `OPINFASP` digit map, kept raw because its channel order is undocumented.
+    ActiveSpeakers(String),
+    /// `OPINFINS` digit map, kept raw because its channel order is undocumented.
+    InputChannels(String),
     SourceName {
         source: Source,
         name: String,
@@ -287,20 +290,45 @@ pub enum StateChange {
         address: DeviceIdentifier,
     },
     SerialNumber(DeviceIdentifier),
+    /// A known line family that carries no state; the payload is dropped on purpose because
+    /// some of these families carry addresses or user-given names.
+    Ignored {
+        family: &'static str,
+    },
     Unrecognised(String),
 }
 
 /// A value of the receiver state that actually changed; the public event payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Changed {
-    SystemPower { on: bool },
-    ZonePower { zone: Zone, on: bool },
-    ZoneVolume { zone: Zone, volume: Volume },
+    SystemPower {
+        on: bool,
+    },
+    ZonePower {
+        zone: Zone,
+        on: bool,
+    },
+    ZoneVolume {
+        zone: Zone,
+        volume: Volume,
+    },
     MaximumVolume(Volume),
-    ZoneMute { zone: Zone, muted: bool },
-    ZoneSource { zone: Zone, source: Source },
-    Sleep { zone: Zone, timer: SleepTimer },
-    QuickSelect { zone: Zone, slot: u8 },
+    ZoneMute {
+        zone: Zone,
+        muted: bool,
+    },
+    ZoneSource {
+        zone: Zone,
+        source: Source,
+    },
+    Sleep {
+        zone: Zone,
+        timer: SleepTimer,
+    },
+    QuickSelect {
+        zone: Zone,
+        slot: u8,
+    },
     SoundMode(SoundMode),
     DynamicEq(bool),
     DynamicVolume(DynamicVolumeLevel),
@@ -309,24 +337,50 @@ pub enum Changed {
     ToneControl(bool),
     Bass(i8),
     Treble(i8),
-    SubwooferLevel { index: u8, level: i8 },
-    ChannelVolume { channel: Channel, level: i8 },
+    SubwooferLevel {
+        index: u8,
+        level: ChannelLevel,
+    },
+    ChannelVolume {
+        channel: Channel,
+        level: ChannelLevel,
+    },
     Lfe(i8),
     DynamicCompression(DynamicCompression),
     CinemaEq(bool),
     LoudnessManagement(bool),
-    DiracActiveSlot(u8),
-    DiracSlotName { index: u8, name: String },
-    DiracSlotFilterLoaded { index: u8, loaded: bool },
-    DiracSlotFilterType { index: u8, filter_type: String },
+    DiracActiveSlot(Option<u8>),
+    DiracSlotName {
+        index: u8,
+        name: String,
+    },
+    DiracSlotFilterLoaded {
+        index: u8,
+        loaded: bool,
+    },
+    DiracSlotFilterType {
+        index: u8,
+        filter_type: String,
+    },
     InputFormat(String),
     SampleRate(String),
     ChannelLayout(String),
     InputResolution(String),
     OutputResolution(String),
-    SourceName { source: Source, name: String },
-    SourceUsage { source: Source, used: bool },
-    Firmware { part: String, version: String },
+    ActiveSpeakers(String),
+    InputChannels(String),
+    SourceName {
+        source: Source,
+        name: String,
+    },
+    SourceUsage {
+        source: Source,
+        used: bool,
+    },
+    Firmware {
+        part: String,
+        version: String,
+    },
     MacAddress(DeviceIdentifier),
     SerialNumber(DeviceIdentifier),
 }
