@@ -1,0 +1,10 @@
+[package]
+name = "denon-core"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+cargo_metadata.workspace = true
