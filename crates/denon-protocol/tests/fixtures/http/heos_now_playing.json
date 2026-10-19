@@ -1,0 +1,1 @@
+{"heos":{"command":"player/get_now_playing_media","result":"success","message":"pid=1"},"payload":{"type":"station","song":"SONG_TITLE","station":"STATION_NAME","album":"ALBUM_TITLE","artist":"ARTIST_NAME","image_url":"","album_id":"","mid":"MEDIA_ID","qid":1,"sid":1},"options":[]}

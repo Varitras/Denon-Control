@@ -8,7 +8,7 @@ rust-version = "1.95"
 version = "0.1.0"
 
 [workspace.dependencies]
-tokio = "1.54"
+tokio = { version = "1.54", features = ["net", "io-util", "rt", "macros", "time", "sync"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 quick-xml = "0.42"
