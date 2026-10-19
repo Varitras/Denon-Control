@@ -1,0 +1,359 @@
+use std::fmt;
+
+use crate::Volume;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Zone {
+    Main,
+    Zone2,
+}
+
+/// Generates a device enumeration whose `Display` is the raw device token and whose
+/// `from_token` keeps tokens it does not know as `Unknown`.
+macro_rules! token_enumeration {
+    ($(#[$meta:meta])* $name:ident, $known:ident { $($variant:ident => $token:literal),+ $(,)? }) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+        pub enum $known {
+            $($variant),+
+        }
+
+        impl $known {
+            pub fn token(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $token),+
+                }
+            }
+        }
+
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+        pub enum $name {
+            Known($known),
+            Unknown(String),
+        }
+
+        impl $name {
+            pub fn from_token(token: &str) -> Self {
+                match token {
+                    $($token => Self::Known($known::$variant),)+
+                    _ => Self::Unknown(token.to_owned()),
+                }
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                match self {
+                    Self::Known(known) => formatter.write_str(known.token()),
+                    Self::Unknown(raw) => formatter.write_str(raw),
+                }
+            }
+        }
+    };
+}
+
+token_enumeration!(
+    /// Input source as the receiver names it in `SI`, `Z2`, `SSFUN` and `SSSOD` lines.
+    Source,
+    KnownSource {
+        BluRay => "BD",
+        Tv => "TV",
+        SatelliteCable => "SAT/CBL",
+        MediaPlayer => "MPLAY",
+        Game1 => "GAME1",
+        Aux1 => "AUX1",
+        Aux2 => "AUX2",
+        Cd => "CD",
+        Phono => "PHONO",
+        Tuner => "TUNER",
+        Network => "NET",
+        FollowMainZone => "SOURCE",
+    }
+);
+
+token_enumeration!(
+    /// Surround mode as reported by `MS` lines.
+    SoundMode,
+    KnownSoundMode {
+        MultiChIn => "MULTI CH IN",
+        Stereo => "STEREO",
+        DolbyAudioDolbySurround => "DOLBY AUDIO-DSUR",
+    }
+);
+
+token_enumeration!(
+    /// Speaker channel of `CV` channel volume lines (names as listed in `Deviceinfo.xml`).
+    Channel,
+    KnownChannel {
+        FrontLeft => "FL",
+        FrontRight => "FR",
+        Center => "C",
+        Subwoofer => "SW",
+        Subwoofer2 => "SW2",
+        Subwoofer3 => "SW3",
+        Subwoofer4 => "SW4",
+        SurroundLeft => "SL",
+        SurroundRight => "SR",
+        SurroundBack => "SB",
+        SurroundBackLeft => "SBL",
+        SurroundBackRight => "SBR",
+        FrontHeightLeft => "FHL",
+        FrontHeightRight => "FHR",
+        FrontWideLeft => "FWL",
+        FrontWideRight => "FWR",
+        TopFrontLeft => "TFL",
+        TopFrontRight => "TFR",
+        TopMiddleLeft => "TML",
+        TopMiddleRight => "TMR",
+        TopRearLeft => "TRL",
+        TopRearRight => "TRR",
+        RearHeightLeft => "RHL",
+        RearHeightRight => "RHR",
+        SurroundHeightLeft => "SHL",
+        SurroundHeightRight => "SHR",
+        FrontDolbyLeft => "FDL",
+        FrontDolbyRight => "FDR",
+        SurroundDolbyLeft => "SDL",
+        SurroundDolbyRight => "SDR",
+        BackDolbyLeft => "BDL",
+        BackDolbyRight => "BDR",
+        TopSurround => "TS",
+        CenterHeight => "CH",
+    }
+);
+
+token_enumeration!(
+    /// `PSDYNVOL` setting.
+    DynamicVolumeLevel,
+    KnownDynamicVolumeLevel {
+        Off => "OFF",
+        Light => "LIT",
+        Medium => "MED",
+        Heavy => "HEV",
+    }
+);
+
+token_enumeration!(
+    /// `PSMULTEQ:` setting (Audyssey models; Dirac models report `OFF`).
+    MultEqMode,
+    KnownMultEqMode {
+        Off => "OFF",
+        Audyssey => "AUDYSSEY",
+        BypassLeftRight => "BYP.LR",
+        Flat => "FLAT",
+        Manual => "MANUAL",
+    }
+);
+
+token_enumeration!(
+    /// `PSDRC` dynamic range compression setting.
+    DynamicCompression,
+    KnownDynamicCompression {
+        Off => "OFF",
+        Auto => "AUTO",
+        Low => "LOW",
+        Middle => "MID",
+        High => "HI",
+    }
+);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepTimer {
+    Off,
+    Minutes(u16),
+}
+
+/// MAC address or serial number; `Debug` shows only the last characters so logs stay anonymous.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeviceIdentifier(String);
+
+const VISIBLE_IDENTIFIER_CHARACTERS: usize = 4;
+
+pub(crate) fn shortened(identifier: &str) -> String {
+    let characters: Vec<char> = identifier.chars().collect();
+    let visible_from = characters
+        .len()
+        .saturating_sub(VISIBLE_IDENTIFIER_CHARACTERS);
+    let tail: String = characters[visible_from..].iter().collect();
+    format!("…{tail}")
+}
+
+impl DeviceIdentifier {
+    pub fn new(identifier: impl Into<String>) -> Self {
+        Self(identifier.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for DeviceIdentifier {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&shortened(&self.0))
+    }
+}
+
+/// One recognised Telnet line, decoded but not yet applied to a state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StateChange {
+    SystemPower {
+        on: bool,
+    },
+    ZonePower {
+        zone: Zone,
+        on: bool,
+    },
+    ZoneVolume {
+        zone: Zone,
+        volume: Volume,
+    },
+    MaximumVolume(Volume),
+    ZoneMute {
+        zone: Zone,
+        muted: bool,
+    },
+    ZoneSource {
+        zone: Zone,
+        source: Source,
+    },
+    Sleep {
+        zone: Zone,
+        timer: SleepTimer,
+    },
+    /// Slot 0 means no quick select is active.
+    QuickSelect {
+        zone: Zone,
+        slot: u8,
+    },
+    SoundMode(SoundMode),
+    DynamicEq(bool),
+    DynamicVolume(DynamicVolumeLevel),
+    MultEq(MultEqMode),
+    ReferenceLevel(u8),
+    ToneControl(bool),
+    /// Decibels relative to flat (device value 50 = 0 dB).
+    Bass(i8),
+    /// Decibels relative to flat (device value 50 = 0 dB).
+    Treble(i8),
+    /// Decibels relative to the calibrated level (device value 50 = 0 dB).
+    SubwooferLevel {
+        index: u8,
+        level: i8,
+    },
+    /// Decibels relative to the calibrated level (device value 50 = 0 dB).
+    ChannelVolume {
+        channel: Channel,
+        level: i8,
+    },
+    /// LFE level in decibels, 0 or negative (device value 10 = -10 dB).
+    Lfe(i8),
+    DynamicCompression(DynamicCompression),
+    CinemaEq(bool),
+    LoudnessManagement(bool),
+    DiracActiveSlot(u8),
+    DiracSlotName {
+        index: u8,
+        name: String,
+    },
+    DiracSlotFilterLoaded {
+        index: u8,
+        loaded: bool,
+    },
+    DiracSlotFilterType {
+        index: u8,
+        filter_type: String,
+    },
+    InputFormat(String),
+    SampleRate(String),
+    ChannelLayout(String),
+    InputResolution(String),
+    OutputResolution(String),
+    SourceName {
+        source: Source,
+        name: String,
+    },
+    SourceUsage {
+        source: Source,
+        used: bool,
+    },
+    Firmware {
+        part: String,
+        version: String,
+    },
+    /// `interface` is the device key (`MAC`, `WIFIMAC`, `BTMAC`).
+    MacAddress {
+        interface: String,
+        address: DeviceIdentifier,
+    },
+    SerialNumber(DeviceIdentifier),
+    Unrecognised(String),
+}
+
+/// A value of the receiver state that actually changed; the public event payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changed {
+    SystemPower { on: bool },
+    ZonePower { zone: Zone, on: bool },
+    ZoneVolume { zone: Zone, volume: Volume },
+    MaximumVolume(Volume),
+    ZoneMute { zone: Zone, muted: bool },
+    ZoneSource { zone: Zone, source: Source },
+    Sleep { zone: Zone, timer: SleepTimer },
+    QuickSelect { zone: Zone, slot: u8 },
+    SoundMode(SoundMode),
+    DynamicEq(bool),
+    DynamicVolume(DynamicVolumeLevel),
+    MultEq(MultEqMode),
+    ReferenceLevel(u8),
+    ToneControl(bool),
+    Bass(i8),
+    Treble(i8),
+    SubwooferLevel { index: u8, level: i8 },
+    ChannelVolume { channel: Channel, level: i8 },
+    Lfe(i8),
+    DynamicCompression(DynamicCompression),
+    CinemaEq(bool),
+    LoudnessManagement(bool),
+    DiracActiveSlot(u8),
+    DiracSlotName { index: u8, name: String },
+    DiracSlotFilterLoaded { index: u8, loaded: bool },
+    DiracSlotFilterType { index: u8, filter_type: String },
+    InputFormat(String),
+    SampleRate(String),
+    ChannelLayout(String),
+    InputResolution(String),
+    OutputResolution(String),
+    SourceName { source: Source, name: String },
+    SourceUsage { source: Source, used: bool },
+    Firmware { part: String, version: String },
+    MacAddress(DeviceIdentifier),
+    SerialNumber(DeviceIdentifier),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_round_trip_and_unknown_keeps_raw_text() {
+        assert_eq!(
+            Source::from_token("SAT/CBL"),
+            Source::Known(KnownSource::SatelliteCable)
+        );
+        assert_eq!(Source::from_token("SAT/CBL").to_string(), "SAT/CBL");
+        assert_eq!(Source::from_token("DVD"), Source::Unknown("DVD".to_owned()));
+        assert_eq!(Source::from_token("DVD").to_string(), "DVD");
+        assert_eq!(
+            SoundMode::from_token("MULTI CH IN").to_string(),
+            "MULTI CH IN"
+        );
+    }
+
+    #[test]
+    fn device_identifier_debug_shows_last_four_characters() {
+        let identifier = DeviceIdentifier::new("0005CD123456");
+        assert_eq!(format!("{identifier:?}"), "…3456");
+        assert_eq!(format!("{:?}", DeviceIdentifier::new("AB")), "…AB");
+    }
+}

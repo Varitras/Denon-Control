@@ -9,7 +9,7 @@ const HALF_STEP_DIGIT: u8 = b'5';
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Volume(u16);
 
-/// Whether the receiver shows volume as absolute (0..99.5) or relative (-80..+18 dB).
+/// Whether the receiver shows volume as absolute (0..99.5) or relative (-80..+19.5 dB).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VolumeDisplay {
     Absolute,

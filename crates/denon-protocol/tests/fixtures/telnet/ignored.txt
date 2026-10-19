@@ -1,0 +1,91 @@
+# Telnet line families the parser deliberately leaves unrecognised: `PREFIX | reason`.
+# Everything the state model (power, volume, mute, source, sleep, quick select, sound mode,
+# audio settings, Dirac slots, signal info, source names/usage, firmware) needs is parsed instead.
+0: | fragment of an SSAEQLRS curve line split by the recorder, not a device line
+BTTX | Bluetooth transmitter setting, not part of the state model
+CVEND | end marker of the CV channel volume list
+DCAUTO | digital input mode, not part of the state model
+DIM | front display dimmer, not part of the state model
+ECO | ECO mode setting, not part of the state model
+MNMEN | on-screen menu open/closed, not part of the state model
+MNZST | zone status burst header; the lines that follow it are parsed individually
+NSAPY | network setup (AirPlay), not part of the state model
+NSET | network setup (addresses, DHCP), not part of the state model
+NSFRN | network friendly name, not part of the state model
+NSHEA | network setup, not part of the state model
+NSSPO | network setup, not part of the state model
+OPALS | ALS video setting, not part of the state model
+OPCLA | undocumented bitmap
+OPDLS END | end marker of the Dirac slot list
+OPINFASP | active speaker bitmap without documented channel order
+OPINFINS | input channel bitmap without documented channel order
+OPSML | sound mode menu list, not the current sound mode
+OPSTS | status bitmap without documented layout
+OPTXM | undocumented value, not part of the state model
+OPVSE | video select per source setup, not part of the state model
+PSAUROPR | Auro-Matic preset, sound mode parameter outside the state model
+PSBSC | bass sync setting, outside the state model
+PSCES | sound mode parameter, outside the state model
+PSCNTAMT | sound mode parameter, outside the state model
+PSDEH | dialog enhancer, outside the state model
+PSDEL | delay setting, outside the state model
+PSGEQ | graphic EQ on/off, outside the state model
+PSHEQ | headphone EQ, outside the state model
+PSINF1 | undocumented bitmap
+PSLFC | Audyssey low frequency containment, outside the state model
+PSNEURAL | Neural:X setting, outside the state model
+PSRSTR | compressed audio restorer, outside the state model
+PSSP: | speaker output parameter, outside the state model
+PSSPV | speaker virtualizer, outside the state model
+PSSURLEV | surround level parameter, outside the state model
+PSSWR | subwoofer on/off in a sound mode, outside the state model
+R1 | main zone name, not part of the state model
+R2 | zone 2 name, not part of the state model
+SD | input mode (eARC/HDMI) setup, not part of the state model
+SPPR | speaker preset, not part of the state model
+SSAEQLRS | EQ curve dump, not part of the state model
+SSANA | analog input assignment setup, not part of the state model
+SSAST | undocumented value, not part of the state model
+SSAUDSTS | audio status bitmap without documented layout
+SSCFR | crossover setup, read on demand via /ajax
+SSDIN | digital input assignment setup, not part of the state model
+SSEACSTS | status bitmap without documented layout
+SSECOSTS | ECO meter status, not part of the state model
+SSFUN END | end marker of the source name list
+SSFUNGAR | end marker of a source name group list
+SSFUNGDN | factory default source names, not the current names
+SSGEQSPS | graphic EQ speaker selection setup
+SSHDM | HDMI input assignment setup, not part of the state model
+SSHOS | HDMI control setup, not part of the state model
+SSINFAISSIG | numeric signal code without documented mapping; the input format comes from SYSDA
+SSINFFRM END | end marker of the firmware list
+SSINS | input signal notification without a value
+SSKPI | undocumented value, not part of the state model
+SSLAN | menu language, not part of the state model
+SSLEV | speaker calibration levels from setup, read on demand via /ajax; live levels come from CV
+SSLOC | undocumented value, not part of the state model
+SSLRSSTS | status bitmap without documented layout
+SSPAAMOD | undocumented value, not part of the state model
+SSQS | quick select memory setup (stored items and slot names), not the active slot
+SSSDPSTS | status bitmap without documented layout
+SSSIM | undocumented value, not part of the state model
+SSSMG | sound mode group shown in the menu, not the sound mode
+SSSOD END | end marker of the source usage list
+SSSPC | speaker configuration setup, read on demand via /ajax
+SSTTR | undocumented value, not part of the state model
+SSVCTZ | volume setup per zone (limits, power-on level), read on demand via /ajax
+STBY | auto standby setting, not part of the state model
+SV | video select, not part of the state model
+SYMNLOCK | menu lock, not part of the state model
+SYMODTUN | tuner region, not part of the state model
+SYSMI | display text of the sound mode; the sound mode comes from MS
+TR | trigger output, not part of the state model
+VIALLAVC | model and region line of the device information dump; the model comes from Deviceinfo.xml
+VIALLEND | end marker of the device information dump
+VSAUDIO | HDMI audio output setup, not part of the state model
+VSMONI | HDMI monitor output setup, not part of the state model
+VSSCH | video resolution setting, not part of the state model
+VSVPM | video processing mode, not part of the state model
+Z2CV | zone 2 channel trim, not part of the zone state model
+Z2HPF | zone 2 high pass filter setup, not part of the state model
+Z2STBY | zone 2 auto standby setting, not part of the state model
