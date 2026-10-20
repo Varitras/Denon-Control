@@ -500,6 +500,37 @@ mod tests {
     }
 
     #[test]
+    fn dirac_slot_details_are_stored_per_slot() {
+        let mut state = ReceiverState::default();
+        for line in [
+            "OPDLSSL1NAME SLOT_ONE",
+            "OPDLSSL1IMP ON",
+            "OPDLSSL2TYP FULL",
+        ] {
+            assert!(
+                state.apply(crate::parse_line(line.as_bytes())).is_some(),
+                "{line}"
+            );
+        }
+        assert_eq!(
+            state.audio.dirac_slots.get(&1),
+            Some(&DiracSlotState {
+                name: Some("SLOT_ONE".to_owned()),
+                filter_loaded: Some(true),
+                filter_type: None,
+            })
+        );
+        assert_eq!(
+            state
+                .audio
+                .dirac_slots
+                .get(&2)
+                .and_then(|slot| slot.filter_type.as_deref()),
+            Some("FULL")
+        );
+    }
+
+    #[test]
     fn subwoofer_mode_is_stored() {
         let mut state = ReceiverState::default();
         assert_eq!(

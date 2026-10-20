@@ -65,6 +65,16 @@ fn x3800h_capabilities() {
 }
 
 #[test]
+fn feature_names_are_not_listed_as_sources() {
+    let capabilities = parse_device_info(&fixture("deviceinfo_x3800h.xml")).expect("x3800h");
+    assert_eq!(
+        capabilities.sources.first().map(String::as_str),
+        Some("CBL/SAT")
+    );
+    assert!(!capabilities.sources.contains(&"SourceRename".to_owned()));
+}
+
+#[test]
 fn x3600h_capabilities() {
     let capabilities = parse_device_info(&fixture("deviceinfo_x3600h.xml")).expect("x3600h");
     assert_eq!(capabilities.model, "AVR-X3600H");
@@ -278,6 +288,39 @@ fn heos_now_playing_without_media_is_none() {
     let blank = r#"{"heos":{"command":"player/get_now_playing_media","result":"success","message":"pid=1"},"payload":{"song":"","artist":"","album":"","station":""}}"#;
     let message = parse_heos_line(blank).expect("reply");
     assert_eq!(heos_now_playing(&message), Ok(None));
+}
+
+#[test]
+fn heos_now_playing_with_a_single_field_is_kept() {
+    let song_only = r#"{"heos":{"command":"player/get_now_playing_media","result":"success","message":"pid=1"},"payload":{"song":"SONG_TITLE","artist":"","album":"","station":""}}"#;
+    let message = parse_heos_line(song_only).expect("reply");
+    assert_eq!(
+        heos_now_playing(&message),
+        Ok(Some(NowPlaying {
+            song: Some("SONG_TITLE".to_owned()),
+            ..NowPlaying::default()
+        }))
+    );
+    let station_only = r#"{"heos":{"command":"player/get_now_playing_media","result":"success","message":"pid=1"},"payload":{"station":"STATION_NAME"}}"#;
+    let message = parse_heos_line(station_only).expect("reply");
+    assert_eq!(
+        heos_now_playing(&message),
+        Ok(Some(NowPlaying {
+            station: Some("STATION_NAME".to_owned()),
+            ..NowPlaying::default()
+        }))
+    );
+}
+
+#[test]
+fn heos_decode_error_names_only_the_error_category() {
+    let reason = |line: &str| match parse_heos_line(line) {
+        Err(ProtocolError::Malformed { reason }) => reason,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(reason("not json"), "not a HEOS message: syntax");
+    let cut_off = r#"{"heos":{"command":"player/get_players","message":"PRIVATE_VALUE"#;
+    assert_eq!(reason(cut_off), "not a HEOS message: end of input");
 }
 
 #[test]

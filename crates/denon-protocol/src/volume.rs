@@ -126,6 +126,14 @@ mod tests {
                 "{decibels}"
             );
         }
+        assert_eq!(
+            Volume::from_decibels(20.0),
+            Err(ProtocolError::OutOfRange {
+                value: "20".to_owned(),
+                minimum: "-80".to_owned(),
+                maximum: "19.5".to_owned(),
+            })
+        );
         assert_eq!(Volume::from_decibels(-80.0).unwrap().to_telnet(), "00");
         assert_eq!(Volume::from_decibels(19.5).unwrap().to_telnet(), "995");
     }
