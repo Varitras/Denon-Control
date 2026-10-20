@@ -192,8 +192,8 @@ impl Auxiliary {
         }
     }
 
-    /// `/ajax` reads make the receiver emit many Telnet lines, so no auxiliary read
-    /// starts while Telnet commands are queued (measured: answers are delayed, not lost).
+    /// `/ajax` reads make the receiver emit extra Telnet lines and delay its answers (measured:
+    /// delayed, not lost), so no auxiliary read starts while Telnet commands are queued.
     async fn take_turn(&self) -> Result<MutexGuard<'_, ()>, Error> {
         let turn = self.turn.lock().await;
         let mut queue_idle = self.queue_idle.clone();
