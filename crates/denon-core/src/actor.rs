@@ -21,7 +21,9 @@ use self::pending::{Confirmations, Reply, Resolved, answer};
 use self::sync::{Progress, SYNCHRONISATION_QUERIES, Synchronisation};
 use crate::auxiliary::{DEVICE_INFO_PORT, read_capabilities, read_volume_display};
 use crate::configuration::DeviceConfiguration;
-use crate::connection::{BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState};
+use crate::connection::{
+    BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
+};
 use crate::error::Error;
 use crate::queue::{CommandQueue, Priority, QueuedCommand};
 use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
@@ -55,6 +57,7 @@ pub struct Snapshot {
     pub state: ReceiverState,
 }
 
+/// Ports other than the receiver's fixed ones exist only for the simulator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DevicePorts {
     pub telnet: u16,
@@ -75,10 +78,15 @@ pub struct Receiver;
 impl Receiver {
     /// Starts the actor on the current tokio runtime; it connects right away.
     pub fn spawn(device: DeviceConfiguration) -> ReceiverHandle {
-        Self::spawn_with_ports(device, DevicePorts::default())
+        Self::spawn_at(device, DevicePorts::default())
     }
 
+    #[cfg(feature = "test-support")]
     pub fn spawn_with_ports(device: DeviceConfiguration, ports: DevicePorts) -> ReceiverHandle {
+        Self::spawn_at(device, ports)
+    }
+
+    fn spawn_at(device: DeviceConfiguration, ports: DevicePorts) -> ReceiverHandle {
         let (requests, request_receiver) = mpsc::channel(REQUEST_CHANNEL_CAPACITY);
         let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
         let (snapshot, snapshot_receiver) = watch::channel(Snapshot {
@@ -265,9 +273,26 @@ impl Actor {
         }
         self.reader = Some(reader);
         self.writer = Some(writer);
+        self.forget_previous_connection();
         self.publish_connection();
         self.synchronisation = Some(SynchronisationPhase::ReadingDeviceInfo);
         self.start_device_info_read();
+    }
+
+    /// Push-only values (channel volumes) would otherwise stay stale forever, old capabilities
+    /// would bypass fail-closed gating, and a different device on the same host would merge
+    /// into the old identity. Last-known values stay visible while `Waiting`, marked by the
+    /// connection state; the diagnostics buffer is history, not state, and is kept.
+    fn forget_previous_connection(&mut self) {
+        self.capabilities = None;
+        self.device_info_failures = 0;
+        self.snapshot.send_modify(|snapshot| {
+            let unrecognised = std::mem::take(&mut snapshot.state.unrecognised);
+            snapshot.state = ReceiverState {
+                unrecognised,
+                ..ReceiverState::default()
+            };
+        });
     }
 
     fn start_device_info_read(&mut self) {
@@ -287,6 +312,8 @@ impl Actor {
 
     fn on_device_info(&mut self, device_info: DeviceInfo) {
         let now = Instant::now();
+        // Identity and volume display publish no event: no `Changed` variant carries them and
+        // subscribers read them from the snapshot.
         if let Ok(display) = device_info.volume_display {
             self.snapshot
                 .send_modify(|snapshot| snapshot.state.main.volume_display = Some(display));
@@ -460,6 +487,8 @@ impl Actor {
             .device_info_retry_at
             .is_some_and(|retry_at| now >= retry_at)
         {
+            // Exempt from waiting for an empty queue: the read is plain HTTP on 8080, not
+            // `/ajax`, and gated commands stay refused until it succeeds.
             self.device_info_retry_at = None;
             self.start_device_info_read();
         }
@@ -482,7 +511,7 @@ impl Actor {
             }
         };
         let rule = item.command.confirmation();
-        if self.is_already_current(&rule) {
+        if self.is_already_current(&item.command, &rule) {
             let confirmation = Confirmation {
                 line,
                 latency: Duration::ZERO,
@@ -495,7 +524,14 @@ impl Actor {
         let Some(writer) = self.writer.as_mut() else {
             return;
         };
-        if let Err(error) = writer.send(&line).await {
+        // A peer that stops reading fills the socket buffer; the write must not stall the actor.
+        let sent = tokio::time::timeout(LIVENESS_DEADLINE, writer.send(&line)).await;
+        let result = sent.unwrap_or_else(|_| {
+            Err(Error::Connection(format!(
+                "telnet write took longer than {LIVENESS_DEADLINE:?}"
+            )))
+        });
+        if let Err(error) = result {
             self.fail(now, error);
         }
     }
@@ -504,8 +540,16 @@ impl Actor {
     /// `Unconfirmed`. Resolving without a send is preferred over a confirming query: the
     /// broadcast bus keeps the state current, so the query could only repeat what it holds,
     /// at the cost of a paced slot. Not while a sent command of the same kind still waits,
-    /// because the receiver may yet move away from the value.
-    fn is_already_current(&self, rule: &ConfirmationRule) -> bool {
+    /// because the receiver may yet move away from the value. Quick select recall and the
+    /// sleep timer are actions, not value setters: recalling the current slot reapplies its
+    /// settings and setting the timer restarts it, so they are always sent.
+    fn is_already_current(&self, command: &Command, rule: &ConfirmationRule) -> bool {
+        if matches!(
+            command,
+            Command::QuickSelectRecall(_) | Command::Sleep { .. }
+        ) {
+            return false;
+        }
         let ConfirmationRule::Exact(expected) = rule else {
             return false;
         };
@@ -552,6 +596,7 @@ impl Actor {
         self.device_info_read = None;
         self.synchronisation = None;
         self.device_info_retry_at = None;
+        self.device_info_failures = 0;
         let lost = match error {
             Error::Connection(_) => error,
             other => Error::Connection(other.to_string()),

@@ -8,9 +8,9 @@ mod queue;
 mod simulator;
 mod telnet_io;
 
-pub use actor::{
-    Confirmation, DevicePorts, EVENT_CHANNEL_CAPACITY, Event, Receiver, ReceiverHandle, Snapshot,
-};
+#[cfg(feature = "test-support")]
+pub use actor::DevicePorts;
+pub use actor::{Confirmation, EVENT_CHANNEL_CAPACITY, Event, Receiver, ReceiverHandle, Snapshot};
 pub use configuration::{Configuration, DeviceConfiguration};
 pub use connection::ConnectionState;
 pub use error::Error;

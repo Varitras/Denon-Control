@@ -4,10 +4,12 @@
 use std::time::Duration;
 
 use denon_core::{
-    Confirmation, ConnectionState, DeviceConfiguration, DevicePorts, Error, Event, Receiver,
-    ReceiverHandle, SimulatedReceiver, SimulatorProfile,
+    Confirmation, ConnectionState, DeviceConfiguration, DevicePorts, EVENT_CHANNEL_CAPACITY, Error,
+    Event, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile,
 };
-use denon_protocol::{Changed, Command, Source, Volume, VolumeDisplay, Zone};
+use denon_protocol::{
+    Changed, Command, KnownSoundMode, SoundMode, Source, Volume, VolumeDisplay, Zone,
+};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
@@ -16,11 +18,14 @@ use tokio::time::Instant;
 /// Simulated time; generous because synchronisation alone takes a few seconds of it.
 const EVENT_DEADLINE: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// Black-box mirror of the simulator's drop threshold; the tests check the wire, not the queue.
 const SIMULATOR_INTERVAL: Duration = Duration::from_millis(100);
+/// Black-box mirror of `COMMAND_CONFIRM_DEADLINE`, which is crate-private.
 const CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
+/// Real time for the smoke test that runs without the paused clock.
+const REAL_CLOCK_DEADLINE: Duration = Duration::from_secs(30);
 const LIVENESS_TOTAL: Duration = Duration::from_secs(33);
 const LATENCY_GOAL: Duration = Duration::from_millis(150);
-const EVENT_CHANNEL_CAPACITY: usize = 256;
 
 fn volume(digits: &str) -> Volume {
     Volume::from_telnet(digits).expect("valid volume digits")
@@ -452,4 +457,170 @@ async fn shutdown_disconnects_and_refuses_commands() {
         })
         .await;
     assert_eq!(result, Err(Error::Shutdown));
+}
+
+/// Hedge for the paused clock: the same flow on real time and real loopback sockets.
+#[tokio::test]
+async fn synchronises_then_online_on_the_real_clock() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn(&receiver);
+    tokio::time::timeout(
+        REAL_CLOCK_DEADLINE,
+        wait_for_connection(&mut events, ConnectionState::Online),
+    )
+    .await
+    .expect("online on the real clock");
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.state.main.volume, Some(volume("55")));
+    assert!(snapshot.state.identity.is_some());
+}
+
+async fn reconnect(receiver: &SimulatedReceiver, events: &mut broadcast::Receiver<Event>) {
+    receiver.drop_connections();
+    wait_until_waiting(events).await;
+    wait_for_connection(events, ConnectionState::Online).await;
+}
+
+async fn wait_for_sent(receiver: &SimulatedReceiver, line: &str) {
+    let deadline = Instant::now() + EVENT_DEADLINE;
+    while !receiver.sent_lines().iter().any(|(_, sent)| sent == line) {
+        assert!(Instant::now() < deadline, "{line} never sent");
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn values_from_the_previous_connection_are_cleared_on_reconnect() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.inject_line("CVFL 52");
+    wait_for_snapshot(&handle, |snapshot| {
+        !snapshot.state.audio.channel_volumes.is_empty()
+    })
+    .await;
+    reconnect(&receiver, &mut events).await;
+    let snapshot = handle.snapshot();
+    assert!(
+        snapshot.state.audio.channel_volumes.is_empty(),
+        "{:?}",
+        snapshot.state.audio.channel_volumes
+    );
+    assert_eq!(snapshot.state.main.volume, Some(volume("55")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnect_without_device_info_refuses_gated_commands() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    reconnect(&receiver, &mut events).await;
+    let result = handle
+        .send(Command::ZonePower {
+            zone: Zone::Zone2,
+            on: true,
+        })
+        .await;
+    assert_eq!(
+        result,
+        Err(Error::Unsupported("capabilities not yet known".to_owned()))
+    );
+    assert!(handle.snapshot().state.identity.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_select_recall_is_sent_even_when_current() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.inject_line("MSQUICK1");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.main.quick_select == Some(1)
+    })
+    .await;
+    let before = receiver.sent_lines().len();
+    let result = handle.send(Command::QuickSelectRecall(1)).await;
+    let sent: Vec<String> = receiver
+        .sent_lines()
+        .split_off(before)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    assert_eq!(sent, ["MSQUICK1"], "{result:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_answers_a_waiting_caller() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_answering(false);
+    let waiting = spawn_send(
+        &handle,
+        Command::Mute {
+            zone: Zone::Main,
+            muted: true,
+        },
+    );
+    wait_for_sent(&receiver, "MUON").await;
+    handle.clone().shutdown().await;
+    assert_eq!(waiting.await.expect("send task"), Err(Error::Shutdown));
+}
+
+#[tokio::test(start_paused = true)]
+async fn disconnect_answers_awaited_and_queued_callers() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_answering(false);
+    let awaited = spawn_send(
+        &handle,
+        Command::Mute {
+            zone: Zone::Main,
+            muted: true,
+        },
+    );
+    wait_for_sent(&receiver, "MUON").await;
+    let queued = spawn_send(
+        &handle,
+        Command::SetVolume {
+            zone: Zone::Main,
+            volume: volume("40"),
+        },
+    );
+    tokio::task::yield_now().await;
+    receiver.drop_connections();
+    for caller in [awaited, queued] {
+        let result = caller.await.expect("send task");
+        assert!(matches!(result, Err(Error::Connection(_))), "{result:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn coalesced_callers_receive_the_line_actually_sent() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let set = |digits: &str| Command::SetVolume {
+        zone: Zone::Main,
+        volume: volume(digits),
+    };
+    let first = spawn_send(&handle, set("40"));
+    wait_for_sent(&receiver, "MV40").await;
+    let second = spawn_send(&handle, set("41"));
+    let third = spawn_send(&handle, set("42"));
+    let first = first.await.expect("send task").expect("first confirmed");
+    let second = second.await.expect("send task").expect("second confirmed");
+    let third = third.await.expect("send task").expect("third confirmed");
+    assert_eq!(first.line, "MV40");
+    assert_eq!(second.line, "MV42");
+    assert_eq!(third.line, "MV42");
+    assert!(!receiver.sent_lines().iter().any(|(_, line)| line == "MV41"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn sound_mode_is_confirmed_only_by_the_new_mode() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_answering(false);
+    let stereo = SoundMode::Known(KnownSoundMode::Stereo);
+    let pending = spawn_send(&handle, Command::SelectSoundMode(stereo));
+    wait_for_sent(&receiver, "MSSTEREO").await;
+    receiver.inject_line("MSMULTI CH IN");
+    tokio::time::sleep(SIMULATOR_INTERVAL * 2).await;
+    assert!(!pending.is_finished(), "confirmed by the old mode");
+    receiver.inject_line("MSSTEREO");
+    let confirmation = pending
+        .await
+        .expect("send task")
+        .expect("new mode confirms");
+    assert_eq!(confirmation.line, "MSSTEREO");
 }
