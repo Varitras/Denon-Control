@@ -109,7 +109,12 @@ fn zone2_volume_is_whole_decibels_only() {
         zone: Zone::Zone2,
         volume: volume("405"),
     };
-    assert!(is_out_of_range(half_step, &dirac_model()));
+    assert_eq!(
+        encode(&half_step, Some(&dirac_model())),
+        Err(ProtocolError::Unsupported {
+            reason: "zone 2 accepts whole dB only".to_owned()
+        })
+    );
 }
 
 #[test]
@@ -202,6 +207,19 @@ fn sound_mode_selection_uses_sheet_tokens() {
     );
     let injected = Command::SelectSoundMode(SoundMode::Unknown("STEREO\rPWSTANDBY".to_owned()));
     assert!(is_unsupported(injected, Some(&dirac_model())));
+}
+
+#[test]
+fn sound_mode_meta_tokens_are_not_encodable() {
+    for token in [
+        "MOVIE", "MUSIC", "GAME", "AUTO", "STANDARD", "LEFT", "RIGHT",
+    ] {
+        let command = Command::SelectSoundMode(SoundMode::from_token(token));
+        assert!(
+            is_unsupported(command, Some(&dirac_model())),
+            "{token:?} echoes the resulting mode, so it cannot be confirmed"
+        );
+    }
 }
 
 #[test]
@@ -386,93 +404,76 @@ fn queries_use_measured_syntax() {
     }
 }
 
-/// Index per query target; the match has no wildcard, so a new target fails to compile here
-/// until it is added to `all_query_targets`.
-fn query_target_kind(target: QueryTarget) -> usize {
-    match target {
-        QueryTarget::SystemPower => 0,
-        QueryTarget::MainZonePower => 1,
-        QueryTarget::MainVolume => 2,
-        QueryTarget::MainSource => 3,
-        QueryTarget::Zone2 => 4,
-        QueryTarget::Mute(Zone::Main) => 5,
-        QueryTarget::Mute(Zone::Zone2) => 6,
-        QueryTarget::Sleep(Zone::Main) => 7,
-        QueryTarget::Sleep(Zone::Zone2) => 8,
-        QueryTarget::SoundMode => 9,
-        QueryTarget::ToneControl => 10,
-        QueryTarget::Bass => 11,
-        QueryTarget::Treble => 12,
-        QueryTarget::SubwooferLevels => 13,
-        QueryTarget::SubwooferMode => 14,
-        QueryTarget::DiracSlot => 15,
-        QueryTarget::DiracSlots => 16,
-        QueryTarget::SampleRate => 17,
-        QueryTarget::ChannelLayout => 18,
-        QueryTarget::Resolution => 19,
-        QueryTarget::SourceNames => 20,
-        QueryTarget::SourceUsage => 21,
-        QueryTarget::QuickSelect => 22,
-        QueryTarget::Firmware => 23,
+/// One prototype per query target, the start of `query_samples`.
+const QUERY_PROTOTYPES: &[QueryTarget] = &[
+    QueryTarget::SystemPower,
+    QueryTarget::MainZonePower,
+    QueryTarget::MainVolume,
+    QueryTarget::MainSource,
+    QueryTarget::Zone2,
+    QueryTarget::Mute(Zone::Main),
+    QueryTarget::Sleep(Zone::Main),
+    QueryTarget::SoundMode,
+    QueryTarget::ToneControl,
+    QueryTarget::Bass,
+    QueryTarget::Treble,
+    QueryTarget::SubwooferLevels,
+    QueryTarget::SubwooferMode,
+    QueryTarget::DiracSlot,
+    QueryTarget::DiracSlots,
+    QueryTarget::SampleRate,
+    QueryTarget::ChannelLayout,
+    QueryTarget::Resolution,
+    QueryTarget::SourceNames,
+    QueryTarget::SourceUsage,
+    QueryTarget::QuickSelect,
+    QueryTarget::Firmware,
+];
+
+/// Every value of the prototype's variant. The match has no wildcard, so a new target does not
+/// compile until it gets its samples here; listing it in `QUERY_PROTOTYPES` stays a manual step,
+/// which `encode`'s own forbidden-fragment interlock backs up.
+fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
+    match prototype {
+        QueryTarget::Mute(_) => vec![
+            QueryTarget::Mute(Zone::Main),
+            QueryTarget::Mute(Zone::Zone2),
+        ],
+        QueryTarget::Sleep(_) => {
+            vec![
+                QueryTarget::Sleep(Zone::Main),
+                QueryTarget::Sleep(Zone::Zone2),
+            ]
+        }
+        QueryTarget::SystemPower
+        | QueryTarget::MainZonePower
+        | QueryTarget::MainVolume
+        | QueryTarget::MainSource
+        | QueryTarget::Zone2
+        | QueryTarget::SoundMode
+        | QueryTarget::ToneControl
+        | QueryTarget::Bass
+        | QueryTarget::Treble
+        | QueryTarget::SubwooferLevels
+        | QueryTarget::SubwooferMode
+        | QueryTarget::DiracSlot
+        | QueryTarget::DiracSlots
+        | QueryTarget::SampleRate
+        | QueryTarget::ChannelLayout
+        | QueryTarget::Resolution
+        | QueryTarget::SourceNames
+        | QueryTarget::SourceUsage
+        | QueryTarget::QuickSelect
+        | QueryTarget::Firmware => vec![prototype],
     }
 }
-const QUERY_TARGET_KINDS: usize = 24;
 
 fn all_query_targets() -> Vec<QueryTarget> {
-    let targets = vec![
-        QueryTarget::SystemPower,
-        QueryTarget::MainZonePower,
-        QueryTarget::MainVolume,
-        QueryTarget::MainSource,
-        QueryTarget::Zone2,
-        QueryTarget::Mute(Zone::Main),
-        QueryTarget::Mute(Zone::Zone2),
-        QueryTarget::Sleep(Zone::Main),
-        QueryTarget::Sleep(Zone::Zone2),
-        QueryTarget::SoundMode,
-        QueryTarget::ToneControl,
-        QueryTarget::Bass,
-        QueryTarget::Treble,
-        QueryTarget::SubwooferLevels,
-        QueryTarget::SubwooferMode,
-        QueryTarget::DiracSlot,
-        QueryTarget::DiracSlots,
-        QueryTarget::SampleRate,
-        QueryTarget::ChannelLayout,
-        QueryTarget::Resolution,
-        QueryTarget::SourceNames,
-        QueryTarget::SourceUsage,
-        QueryTarget::QuickSelect,
-        QueryTarget::Firmware,
-    ];
-    let kinds: BTreeSet<usize> = targets.iter().copied().map(query_target_kind).collect();
-    assert_eq!(kinds.len(), QUERY_TARGET_KINDS);
-    targets
+    QUERY_PROTOTYPES
+        .iter()
+        .flat_map(|prototype| query_samples(*prototype))
+        .collect()
 }
-
-/// Index per command variant; the match has no wildcard, so a new variant fails to compile
-/// here until `set_commands` gets samples of it.
-fn command_kind(command: &Command) -> usize {
-    match command {
-        Command::ZonePower { .. } => 0,
-        Command::SystemPower { .. } => 1,
-        Command::SetVolume { .. } => 2,
-        Command::StepVolume { .. } => 3,
-        Command::Mute { .. } => 4,
-        Command::SelectSource { .. } => 5,
-        Command::SelectSoundMode(_) => 6,
-        Command::ToneControl(_) => 7,
-        Command::Bass(_) => 8,
-        Command::Treble(_) => 9,
-        Command::SubwooferLevel { .. } => 10,
-        Command::SubwooferMode(_) => 11,
-        Command::DiracSlot(_) => 12,
-        Command::QuickSelectRecall(_) => 13,
-        Command::Sleep { .. } => 14,
-        Command::Query(_) => 15,
-    }
-}
-const COMMAND_KINDS: usize = 16;
 
 const KNOWN_SOURCES: &[KnownSource] = &[
     KnownSource::Phono,
@@ -489,76 +490,161 @@ const KNOWN_SOURCES: &[KnownSource] = &[
     KnownSource::Bluetooth,
 ];
 
-/// Every set command shape with boundary values, each encodable on a Dirac model.
+/// One prototype per set command variant, the start of `command_samples`.
+fn set_command_prototypes() -> Vec<Command> {
+    vec![
+        Command::ZonePower {
+            zone: Zone::Main,
+            on: true,
+        },
+        Command::SystemPower { on: true },
+        Command::SetVolume {
+            zone: Zone::Main,
+            volume: volume("40"),
+        },
+        Command::StepVolume {
+            zone: Zone::Main,
+            up: true,
+        },
+        Command::Mute {
+            zone: Zone::Main,
+            muted: true,
+        },
+        Command::SelectSource {
+            source: Source::Known(KnownSource::Tv),
+        },
+        Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Stereo)),
+        Command::ToneControl(true),
+        Command::Bass(0),
+        Command::Treble(0),
+        Command::SubwooferLevel {
+            index: 1,
+            level: level("50"),
+        },
+        Command::SubwooferMode(true),
+        Command::DiracSlot(None),
+        Command::QuickSelectRecall(1),
+        Command::Sleep {
+            zone: Zone::Main,
+            minutes: None,
+        },
+    ]
+}
+
+const ZONES: [Zone; 2] = [Zone::Main, Zone::Zone2];
+const SWITCH_STATES: [bool; 2] = [true, false];
+
+/// Boundary samples of the prototype's variant, each encodable on a Dirac model. The match has
+/// no wildcard, so a new variant does not compile until it gets its samples here; adding its
+/// prototype to `set_command_prototypes` stays a manual step, which `encode`'s own
+/// forbidden-fragment interlock backs up.
+fn command_samples(prototype: &Command) -> Vec<Command> {
+    match prototype {
+        Command::ZonePower { .. } => ZONES
+            .iter()
+            .flat_map(|zone| SWITCH_STATES.map(|on| Command::ZonePower { zone: *zone, on }))
+            .collect(),
+        Command::SystemPower { .. } => SWITCH_STATES.map(|on| Command::SystemPower { on }).to_vec(),
+        Command::SetVolume { .. } => {
+            let mut samples: Vec<Command> = ZONES
+                .iter()
+                .flat_map(|zone| {
+                    ["00", "40", "98"].map(|digits| Command::SetVolume {
+                        zone: *zone,
+                        volume: volume(digits),
+                    })
+                })
+                .collect();
+            samples.push(Command::SetVolume {
+                zone: Zone::Main,
+                volume: volume("555"),
+            });
+            samples
+        }
+        Command::StepVolume { .. } => ZONES
+            .iter()
+            .flat_map(|zone| SWITCH_STATES.map(|up| Command::StepVolume { zone: *zone, up }))
+            .collect(),
+        Command::Mute { .. } => ZONES
+            .iter()
+            .flat_map(|zone| SWITCH_STATES.map(|muted| Command::Mute { zone: *zone, muted }))
+            .collect(),
+        Command::SelectSource { .. } => KNOWN_SOURCES
+            .iter()
+            .map(|known| Command::SelectSource {
+                source: Source::Known(*known),
+            })
+            .collect(),
+        Command::SelectSoundMode(_) => [
+            KnownSoundMode::Stereo,
+            KnownSoundMode::MultiChIn,
+            KnownSoundMode::DolbyAudioDolbySurround,
+            KnownSoundMode::PureDirect,
+            KnownSoundMode::ImaxDtsXWithVirtualX,
+        ]
+        .map(|known| Command::SelectSoundMode(SoundMode::Known(known)))
+        .to_vec(),
+        Command::ToneControl(_) => SWITCH_STATES.map(Command::ToneControl).to_vec(),
+        Command::Bass(_) => [-6, 0, 6].map(Command::Bass).to_vec(),
+        Command::Treble(_) => [-6, 0, 6].map(Command::Treble).to_vec(),
+        Command::SubwooferLevel { .. } => (1..=4)
+            .flat_map(|index| {
+                ["38", "505", "62"].map(|digits| Command::SubwooferLevel {
+                    index,
+                    level: level(digits),
+                })
+            })
+            .collect(),
+        Command::SubwooferMode(_) => SWITCH_STATES.map(Command::SubwooferMode).to_vec(),
+        Command::DiracSlot(_) => [None, Some(1), Some(3)].map(Command::DiracSlot).to_vec(),
+        Command::QuickSelectRecall(_) => (1..=5).map(Command::QuickSelectRecall).collect(),
+        Command::Sleep { .. } => ZONES
+            .iter()
+            .flat_map(|zone| {
+                [None, Some(1), Some(120)].map(|minutes| Command::Sleep {
+                    zone: *zone,
+                    minutes,
+                })
+            })
+            .collect(),
+        Command::Query(_) => all_query_targets()
+            .into_iter()
+            .map(Command::Query)
+            .collect(),
+    }
+}
+
 fn set_commands() -> Vec<Command> {
-    let mut commands = Vec::new();
-    for zone in [Zone::Main, Zone::Zone2] {
-        for on in [true, false] {
-            commands.push(Command::ZonePower { zone, on });
-            commands.push(Command::StepVolume { zone, up: on });
-            commands.push(Command::Mute { zone, muted: on });
-        }
-        for digits in ["00", "40", "98"] {
-            commands.push(Command::SetVolume {
-                zone,
-                volume: volume(digits),
-            });
-        }
-        for minutes in [None, Some(1), Some(120)] {
-            commands.push(Command::Sleep { zone, minutes });
-        }
-    }
-    commands.push(Command::SetVolume {
-        zone: Zone::Main,
-        volume: volume("555"),
-    });
-    commands.push(Command::SystemPower { on: true });
-    commands.push(Command::SystemPower { on: false });
-    for known in KNOWN_SOURCES {
-        commands.push(Command::SelectSource {
-            source: Source::Known(*known),
-        });
-    }
-    for known in [
-        KnownSoundMode::Stereo,
-        KnownSoundMode::MultiChIn,
-        KnownSoundMode::DolbyAudioDolbySurround,
-        KnownSoundMode::PureDirect,
-        KnownSoundMode::ImaxDtsXWithVirtualX,
-    ] {
-        commands.push(Command::SelectSoundMode(SoundMode::Known(known)));
-    }
-    for on in [true, false] {
-        commands.push(Command::ToneControl(on));
-        commands.push(Command::SubwooferMode(on));
-    }
-    for decibels in [-6, 0, 6] {
-        commands.push(Command::Bass(decibels));
-        commands.push(Command::Treble(decibels));
-    }
-    for index in 1..=4 {
-        for digits in ["38", "505", "62"] {
-            commands.push(Command::SubwooferLevel {
-                index,
-                level: level(digits),
-            });
-        }
-    }
-    for slot in [None, Some(1), Some(3)] {
-        commands.push(Command::DiracSlot(slot));
-    }
-    for slot in 1..=5 {
-        commands.push(Command::QuickSelectRecall(slot));
-    }
-    commands
+    set_command_prototypes()
+        .iter()
+        .flat_map(command_samples)
+        .collect()
 }
 
 fn all_commands() -> Vec<Command> {
     let mut commands = set_commands();
-    commands.extend(all_query_targets().into_iter().map(Command::Query));
-    let kinds: BTreeSet<usize> = commands.iter().map(command_kind).collect();
-    assert_eq!(kinds.len(), COMMAND_KINDS);
+    commands.extend(command_samples(&Command::Query(QueryTarget::SystemPower)));
     commands
+}
+
+#[test]
+fn every_prototype_yields_its_own_variant() {
+    for prototype in set_command_prototypes() {
+        let samples = command_samples(&prototype);
+        assert!(!samples.is_empty(), "{prototype:?}");
+        for sample in samples {
+            assert_eq!(
+                std::mem::discriminant(&sample),
+                std::mem::discriminant(&prototype),
+                "{sample:?}"
+            );
+        }
+    }
+    let distinct: BTreeSet<String> = all_query_targets()
+        .iter()
+        .map(|target| format!("{target:?}"))
+        .collect();
+    assert_eq!(distinct.len(), all_query_targets().len());
 }
 
 #[test]
@@ -737,16 +823,11 @@ fn volume_commands_coalesce_per_zone() {
         zone: Zone::Main,
         volume: volume("40"),
     };
-    let step = Command::StepVolume {
-        zone: Zone::Main,
-        up: true,
-    };
     let zone2 = Command::SetVolume {
         zone: Zone::Zone2,
         volume: volume("40"),
     };
     assert_eq!(set.coalescing_key(), Some(main));
-    assert_eq!(step.coalescing_key(), Some(main));
     assert_eq!(
         zone2.coalescing_key(),
         Some(CoalescingKey::Volume(Zone::Zone2))
@@ -756,6 +837,15 @@ fn volume_commands_coalesce_per_zone() {
         muted: true,
     };
     assert_eq!(mute.coalescing_key(), None);
+}
+
+#[test]
+fn volume_steps_never_coalesce() {
+    for zone in [Zone::Main, Zone::Zone2] {
+        for up in [true, false] {
+            assert_eq!(Command::StepVolume { zone, up }.coalescing_key(), None);
+        }
+    }
     assert_eq!(
         Command::Query(QueryTarget::MainVolume).coalescing_key(),
         None

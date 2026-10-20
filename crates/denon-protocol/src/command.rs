@@ -177,6 +177,7 @@ impl ConfirmationRule {
 }
 
 /// Commands with the same key replace each other while queued; only the latest is sent.
+/// Steps never coalesce: replacing a queued absolute volume with a step would land elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CoalescingKey {
     Volume(Zone),
@@ -259,9 +260,7 @@ impl Command {
 
     pub fn coalescing_key(&self) -> Option<CoalescingKey> {
         match self {
-            Self::SetVolume { zone, .. } | Self::StepVolume { zone, .. } => {
-                Some(CoalescingKey::Volume(*zone))
-            }
+            Self::SetVolume { zone, .. } => Some(CoalescingKey::Volume(*zone)),
             _ => None,
         }
     }

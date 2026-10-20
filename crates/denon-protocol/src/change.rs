@@ -74,17 +74,14 @@ token_enumeration!(
 
 token_enumeration!(
     /// Surround mode as reported by `MS` lines; the known tokens are the X3800H column of the
-    /// 2022 protocol sheet (without the relative `LEFT`/`RIGHT` and the Japan-only AAC modes).
+    /// 2022 protocol sheet without the Japan-only AAC modes and without the selectors `MOVIE`,
+    /// `MUSIC`, `GAME`, `AUTO`, `STANDARD`, `LEFT`, `RIGHT`: those pick a mode by genre or
+    /// position and echo the resulting mode, so a set of them could never be confirmed.
     SoundMode,
     KnownSoundMode {
-        Movie => "MOVIE",
-        Music => "MUSIC",
-        Game => "GAME",
         Direct => "DIRECT",
         PureDirect => "PURE DIRECT",
         Stereo => "STEREO",
-        Auto => "AUTO",
-        Standard => "STANDARD",
         MultiChannelStereo => "MCH STEREO",
         RockArena => "ROCK ARENA",
         JazzClub => "JAZZ CLUB",
@@ -203,7 +200,6 @@ token_enumeration!(
     DynamicCompression,
     KnownDynamicCompression {
         Off => "OFF",
-        Auto => "AUTO",
         Low => "LOW",
         Middle => "MID",
         High => "HI",

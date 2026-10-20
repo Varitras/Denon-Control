@@ -13,6 +13,9 @@ const NO_ZONE2: &str = "zone 2 is not available on this model";
 const FOLLOW_MAIN_ZONE: &str = "following the main zone is a zone 2 source";
 const SOURCE_NOT_IN_SHEET: &str = "source token is not in the protocol sheet";
 const SOUND_MODE_NOT_IN_SHEET: &str = "sound mode token is not in the protocol sheet";
+const ZONE2_WHOLE_DECIBELS: &str = "zone 2 accepts whole dB only";
+const FORBIDDEN_LINE: &str = "line contains a forbidden fragment";
+const FORBIDDEN_FRAGMENTS: &[&str] = &["CVZRL", "MEMORY", "formiPhoneApp", "\r", "\n"];
 const ZONES_WITH_ZONE2: u8 = 2;
 
 /// Highest absolute volume the protocol sheet accepts: `98` = +18 dB.
@@ -98,7 +101,34 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::Query(QueryTarget::DiracSlot | QueryTarget::DiracSlots) => {
             Some(Requirement::Dirac)
         }
-        _ => None,
+        Command::SystemPower { .. }
+        | Command::SelectSource { .. }
+        | Command::SelectSoundMode(_)
+        | Command::ToneControl(_)
+        | Command::Bass(_)
+        | Command::Treble(_)
+        | Command::SubwooferLevel { .. }
+        | Command::SubwooferMode(_)
+        | Command::QuickSelectRecall(_)
+        | Command::Query(
+            QueryTarget::SystemPower
+            | QueryTarget::MainZonePower
+            | QueryTarget::MainVolume
+            | QueryTarget::MainSource
+            | QueryTarget::SoundMode
+            | QueryTarget::ToneControl
+            | QueryTarget::Bass
+            | QueryTarget::Treble
+            | QueryTarget::SubwooferLevels
+            | QueryTarget::SubwooferMode
+            | QueryTarget::SampleRate
+            | QueryTarget::ChannelLayout
+            | QueryTarget::Resolution
+            | QueryTarget::SourceNames
+            | QueryTarget::SourceUsage
+            | QueryTarget::QuickSelect
+            | QueryTarget::Firmware,
+        ) => None,
     }
 }
 
@@ -172,6 +202,26 @@ pub fn encode(
     command: &Command,
     capabilities: Option<&Capabilities>,
 ) -> Result<String, ProtocolError> {
+    encode_line(command, capabilities).and_then(refuse_forbidden)
+}
+
+/// Last line of defence behind every encoding path: `CVZRL` resets all channel levels,
+/// `MEMORY` overwrites a quick select slot, `formiPhoneApp` pages stall the HTTP server, and a
+/// line break would smuggle in a second command.
+fn refuse_forbidden(line: String) -> Result<String, ProtocolError> {
+    let is_forbidden = FORBIDDEN_FRAGMENTS
+        .iter()
+        .any(|fragment| line.contains(fragment));
+    if is_forbidden {
+        return Err(unsupported(FORBIDDEN_LINE));
+    }
+    Ok(line)
+}
+
+fn encode_line(
+    command: &Command,
+    capabilities: Option<&Capabilities>,
+) -> Result<String, ProtocolError> {
     if let Some(requirement) = requirement(command) {
         requirement.check(capabilities)?;
     }
@@ -228,8 +278,10 @@ fn set_volume(
         .unwrap_or(MAXIMUM_SET_VOLUME)
         .min(MAXIMUM_SET_VOLUME);
     let is_half_step = volume.absolute().fract() != 0.0;
-    let refused_half_step = zone == Zone::Zone2 && is_half_step;
-    if volume.absolute() > maximum || refused_half_step {
+    if zone == Zone::Zone2 && is_half_step {
+        return Err(unsupported(ZONE2_WHOLE_DECIBELS));
+    }
+    if volume.absolute() > maximum {
         return Err(out_of_range(volume.absolute(), 0, maximum));
     }
     Ok(format!("{}{}", volume_prefix(zone), volume.to_telnet()))
@@ -282,4 +334,29 @@ fn sleep(zone: Zone, minutes: Option<u16>) -> Result<String, ProtocolError> {
     };
     require_within(minutes, &SLEEP_MINUTES)?;
     Ok(format!("{prefix}{minutes:03}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forbidden_fragments_never_leave_the_encoder() {
+        for line in [
+            "CVZRL",
+            "CVZRL ?",
+            "MSQUICK1 MEMORY",
+            "formiPhoneAppTuner",
+            "MV50\rPWSTANDBY",
+        ] {
+            assert!(
+                matches!(
+                    refuse_forbidden(line.to_owned()),
+                    Err(ProtocolError::Unsupported { .. })
+                ),
+                "{line:?}"
+            );
+        }
+        assert_eq!(refuse_forbidden("MV50".to_owned()), Ok("MV50".to_owned()));
+    }
 }
