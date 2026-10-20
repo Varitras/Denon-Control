@@ -6,7 +6,8 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use denon_protocol::{
-    HeosMessage, HeosResult, NowPlaying, heos_now_playing, heos_players, parse_heos_line,
+    HeosMessage, HeosPlayer, HeosResult, NowPlaying, heos_now_playing, heos_players,
+    parse_heos_line,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -15,7 +16,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use crate::connection::CONNECT_DEADLINE;
 use crate::error::Error;
 
-pub(crate) const HEOS_PORT: u16 = 1255;
+pub const HEOS_PORT: u16 = 1255;
 /// Measured answers take about 1 ms; a silent peer or resolver must not hold the auxiliary
 /// turn forever.
 const HEOS_REPLY_DEADLINE: Duration = Duration::from_secs(3);
@@ -75,8 +76,7 @@ impl HeosLink {
         })?
         .map_err(|error| Error::Connection(format!("resolving the receiver: {error}")))?;
         let addresses: HashSet<IpAddr> = resolved.map(|address| address.ip()).collect();
-        let reply = self.request(GET_PLAYERS).await?;
-        let player = heos_players(&reply)?.into_iter().find(|player| {
+        let player = self.players().await?.into_iter().find(|player| {
             player
                 .ip
                 .parse::<IpAddr>()
@@ -89,6 +89,11 @@ impl HeosLink {
         };
         self.player_id = Some(player.pid);
         Ok(())
+    }
+
+    pub(crate) async fn players(&mut self) -> Result<Vec<HeosPlayer>, Error> {
+        let reply = self.request(GET_PLAYERS).await?;
+        Ok(heos_players(&reply)?)
     }
 
     pub(crate) async fn now_playing(&mut self) -> Result<Option<NowPlaying>, Error> {

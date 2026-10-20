@@ -4,13 +4,14 @@
 use std::time::Duration;
 
 use denon_core::{
-    AudioState, Changed, Channel, ChannelLevel, Command, ConnectionState, DeviceConfiguration,
-    DeviceIdentifier, DiracChannel, DiracSlot, DiracSlotState, DynamicCompression,
-    DynamicVolumeLevel, Error, Event, Identity, KnownChannel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSource, MultEqMode, NowPlaying,
-    ProtocolError, QueryTarget, Receiver, ReceiverState, SignalState, SimulatedReceiver,
-    SimulatorProfile, SleepTimer, Snapshot, SoundMode, Source, SourceInfo, Volume, VolumeDisplay,
-    XmlElement, Zone, ZoneState,
+    AudioState, Changed, Channel, ChannelLevel, Command, Configuration, ConnectionState,
+    DeviceConfiguration, DeviceIdentifier, Devices, DiracChannel, DiracSlot, DiracSlotState,
+    DynamicCompression, DynamicVolumeLevel, Error, Event, HEOS_PORT, HeosPlayer, Identity,
+    KnownChannel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownMultEqMode,
+    KnownSoundMode, KnownSource, MultEqMode, NowPlaying, ProtocolError, QueryTarget, Receiver,
+    ReceiverState, SignalState, SimulatedReceiver, SimulatorProfile, SleepTimer, Snapshot,
+    SoundMode, Source, SourceInfo, Volume, VolumeDisplay, XmlElement, Zone, ZoneState,
+    discover_via_heos,
 };
 
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -71,9 +72,10 @@ fn describe(changed: &Changed) -> &'static str {
 #[tokio::test]
 async fn an_application_needs_only_denon_core() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let device_host = receiver.telnet_address().ip().to_string();
     let device = DeviceConfiguration {
         name: "Simulated".to_owned(),
-        host: receiver.telnet_address().ip().to_string(),
+        host: device_host.clone(),
         web_control_url: None,
     };
     let handle = Receiver::spawn_with_ports(device, receiver.device_ports());
@@ -119,4 +121,20 @@ async fn an_application_needs_only_denon_core() {
     });
     assert_eq!(error, Error::Malformed("example".to_owned()));
     handle.shutdown().await;
+
+    let players: Vec<HeosPlayer> = discover_via_heos(&device_host, receiver.heos_address().port())
+        .await
+        .expect("discovery");
+    assert_eq!(players.len(), 2);
+    assert_eq!(HEOS_PORT, 1255);
+    let configuration = Configuration {
+        devices: vec![DeviceConfiguration {
+            name: "Listed".to_owned(),
+            host: device_host,
+            web_control_url: None,
+        }],
+    };
+    let devices = Devices::start(&configuration).expect("devices");
+    assert!(devices.get("Listed").is_some());
+    devices.shutdown().await;
 }
