@@ -520,6 +520,37 @@ async fn values_from_the_previous_connection_are_cleared_on_reconnect() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn reconnect_publishes_state_reset_before_new_changes() {
+    let (receiver, _handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.drop_connections();
+    wait_until_waiting(&mut events).await;
+    let mut after_reconnect = Vec::new();
+    loop {
+        let event = next_event(&mut events).await;
+        if event == Event::Connection(ConnectionState::Online) {
+            break;
+        }
+        if !matches!(event, Event::Connection(_)) {
+            after_reconnect.push(event);
+        }
+    }
+    assert_eq!(after_reconnect.first(), Some(&Event::StateReset));
+    assert!(
+        after_reconnect[1..]
+            .iter()
+            .any(|event| matches!(event, Event::Changed(_))),
+        "{after_reconnect:?}"
+    );
+    assert_eq!(
+        after_reconnect
+            .iter()
+            .filter(|event| **event == Event::StateReset)
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn reconnect_without_device_info_refuses_gated_commands() {
     let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
     receiver.set_http_available(false);

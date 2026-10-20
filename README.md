@@ -6,8 +6,9 @@ A Rust library for reading and controlling Denon AV receivers over the local net
 
 - Keeps one Telnet connection per receiver, paces commands, and reconnects with backoff.
 - Synchronises the receiver state on every connect and keeps it current from the receiver's own
-  notifications. `snapshot()` returns the state at any time; `subscribe()` streams changes.
-  Synchronisation reads:
+  notifications. `snapshot()` returns the state at any time; `subscribe()` streams changes,
+  and `Event::StateReset` at the start of every synchronisation tells subscribers to drop the
+  state they mirrored. Synchronisation reads:
   - power of the receiver and of both zones; volume, mute and sleep timer of both zones; the
     main zone's source, volume limit, volume display and quick select slot; the zone 2 source;
   - sound mode, tone control, bass, treble, subwoofer levels and mode, dynamic compression, LFE

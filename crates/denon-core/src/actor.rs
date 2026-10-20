@@ -36,11 +36,17 @@ pub const EVENT_CHANNEL_CAPACITY: usize = 256;
 /// Callers wait for room instead of piling up requests without bound.
 const REQUEST_CHANNEL_CAPACITY: usize = 64;
 
+/// What subscribers receive. A subscriber that mirrors the state from events must drop its
+/// mirror on `StateReset`: values the new connection does not report again (push-only channel
+/// volumes, slots or sources the device no longer has, the identity) produce no `Changed` event
+/// that would overwrite them. The snapshot holds the reset state when the event arrives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Changed(Changed),
     Connection(ConnectionState),
     UnrecognisedLine(String),
+    /// Published at the start of every synchronisation, before its `Changed` events.
+    StateReset,
 }
 
 /// A command the receiver carried out.
@@ -174,6 +180,7 @@ impl ReceiverHandle {
         answer.await.map_err(|_| Error::Shutdown)?
     }
 
+    /// Changes from now on; see `Event::StateReset` for mirroring the state from events.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
     }
@@ -382,6 +389,7 @@ impl Actor {
                 ..ReceiverState::default()
             };
         });
+        self.publish(Event::StateReset);
     }
 
     fn start_device_info_read(&mut self) {
