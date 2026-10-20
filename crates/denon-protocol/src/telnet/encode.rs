@@ -127,7 +127,13 @@ fn requirement(command: &Command) -> Option<Requirement> {
             | QueryTarget::SourceNames
             | QueryTarget::SourceUsage
             | QueryTarget::QuickSelect
-            | QueryTarget::Firmware,
+            | QueryTarget::Firmware
+            | QueryTarget::DynamicEq
+            | QueryTarget::DynamicVolume
+            | QueryTarget::MultEq
+            | QueryTarget::ReferenceLevel
+            | QueryTarget::CinemaEq
+            | QueryTarget::LoudnessManagement,
         ) => None,
     }
 }
@@ -192,6 +198,12 @@ impl QueryTarget {
             Self::SourceUsage => "SSSOD ?",
             Self::QuickSelect => "MSQUICK ?",
             Self::Firmware => "SSINFFRM ?",
+            Self::DynamicEq => "PSDYNEQ ?",
+            Self::DynamicVolume => "PSDYNVOL ?",
+            Self::MultEq => "PSMULTEQ: ?",
+            Self::ReferenceLevel => "PSREFLEV ?",
+            Self::CinemaEq => "PSCINEMA EQ. ?",
+            Self::LoudnessManagement => "PSLOM ?",
         }
     }
 }

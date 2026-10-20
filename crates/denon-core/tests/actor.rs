@@ -8,7 +8,8 @@ use denon_core::{
     Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile,
 };
 use denon_protocol::{
-    Changed, Command, KnownSoundMode, SoundMode, Source, Volume, VolumeDisplay, Zone,
+    Changed, Command, DynamicVolumeLevel, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode,
+    MultEqMode, SoundMode, Source, Volume, VolumeDisplay, Zone,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -157,6 +158,21 @@ async fn synchronises_then_online() {
     assert_eq!(identity.model, "AVC-X3800H");
     assert!(identity.mac.is_some());
     assert!(identity.firmware.contains_key("AVR"), "{identity:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn synchronisation_reads_audyssey_cinema_eq_and_loudness() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let audio = handle.snapshot().state.audio;
+    assert_eq!(audio.dynamic_eq, Some(false));
+    assert_eq!(
+        audio.dynamic_volume,
+        Some(DynamicVolumeLevel::Known(KnownDynamicVolumeLevel::Off))
+    );
+    assert_eq!(audio.mult_eq, Some(MultEqMode::Known(KnownMultEqMode::Off)));
+    assert_eq!(audio.reference_level, Some(0));
+    assert_eq!(audio.cinema_eq, Some(false));
+    assert_eq!(audio.loudness_management, Some(true));
 }
 
 #[tokio::test(start_paused = true)]

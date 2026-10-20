@@ -5,9 +5,20 @@ A Rust library for reading and controlling Denon AV receivers over the local net
 ## What it does
 
 - Keeps one Telnet connection per receiver, paces commands, and reconnects with backoff.
-- Synchronises a full receiver state on connect (power, volume, source, sound mode, audio and
-  signal details, source names, Dirac slots) and keeps it current from the receiver's own
+- Synchronises the receiver state on every connect and keeps it current from the receiver's own
   notifications. `snapshot()` returns the state at any time; `subscribe()` streams changes.
+  Synchronisation reads:
+  - power of the receiver and of both zones; volume, mute and sleep timer of both zones; the
+    main zone's source, volume limit, volume display and quick select slot; the zone 2 source;
+  - sound mode, tone control, bass, treble, subwoofer levels and mode, dynamic compression, LFE
+    level, Dynamic EQ, Dynamic Volume, MultEQ, reference level, Cinema EQ, loudness management,
+    and on Dirac models the active Dirac slot and the slot list;
+  - input format, sample rate, channel layout, input and output resolution, and afterwards the
+    speaker map;
+  - source names and usage, model, MAC address and firmware versions.
+
+  Channel volumes arrive only when the receiver reports them; HEOS now playing is kept while
+  the main zone plays a HEOS source.
 - Sends typed commands and waits for the receiver's confirming line; a command the receiver
   ignores (for example volume while the zone is in standby) fails with an error after one second.
 - Reads auxiliary data over HTTP: device information, Web Control setup pages, the Dirac slot

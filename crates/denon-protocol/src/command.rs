@@ -85,6 +85,12 @@ pub enum QueryTarget {
     SourceUsage,
     QuickSelect,
     Firmware,
+    DynamicEq,
+    DynamicVolume,
+    MultEq,
+    ReferenceLevel,
+    CinemaEq,
+    LoudnessManagement,
 }
 
 /// A group of state lines that answer a query or follow a relative command.
@@ -113,6 +119,12 @@ pub enum ChangeFamily {
     SourceName,
     SourceUsage,
     Firmware,
+    DynamicEq,
+    DynamicVolume,
+    MultEq,
+    ReferenceLevel,
+    CinemaEq,
+    LoudnessManagement,
 }
 
 impl ChangeFamily {
@@ -152,7 +164,13 @@ impl ChangeFamily {
             )
             | (Self::SourceName, StateChange::SourceName { .. })
             | (Self::SourceUsage, StateChange::SourceUsage { .. })
-            | (Self::Firmware, StateChange::Firmware { .. }) => true,
+            | (Self::Firmware, StateChange::Firmware { .. })
+            | (Self::DynamicEq, StateChange::DynamicEq(_))
+            | (Self::DynamicVolume, StateChange::DynamicVolume(_))
+            | (Self::MultEq, StateChange::MultEq(_))
+            | (Self::ReferenceLevel, StateChange::ReferenceLevel(_))
+            | (Self::CinemaEq, StateChange::CinemaEq(_))
+            | (Self::LoudnessManagement, StateChange::LoudnessManagement(_)) => true,
             _ => false,
         }
     }
@@ -208,6 +226,12 @@ impl QueryTarget {
             Self::SourceUsage => ChangeFamily::SourceUsage,
             Self::QuickSelect => ChangeFamily::QuickSelect(Zone::Main),
             Self::Firmware => ChangeFamily::Firmware,
+            Self::DynamicEq => ChangeFamily::DynamicEq,
+            Self::DynamicVolume => ChangeFamily::DynamicVolume,
+            Self::MultEq => ChangeFamily::MultEq,
+            Self::ReferenceLevel => ChangeFamily::ReferenceLevel,
+            Self::CinemaEq => ChangeFamily::CinemaEq,
+            Self::LoudnessManagement => ChangeFamily::LoudnessManagement,
         }
     }
 }

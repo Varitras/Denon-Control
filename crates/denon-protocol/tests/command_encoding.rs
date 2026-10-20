@@ -397,6 +397,12 @@ fn queries_use_measured_syntax() {
         (QueryTarget::QuickSelect, "MSQUICK ?"),
         (QueryTarget::Firmware, "SSINFFRM ?"),
         (QueryTarget::DiracSlots, "OPDLS ?"),
+        (QueryTarget::DynamicEq, "PSDYNEQ ?"),
+        (QueryTarget::DynamicVolume, "PSDYNVOL ?"),
+        (QueryTarget::MultEq, "PSMULTEQ: ?"),
+        (QueryTarget::ReferenceLevel, "PSREFLEV ?"),
+        (QueryTarget::CinemaEq, "PSCINEMA EQ. ?"),
+        (QueryTarget::LoudnessManagement, "PSLOM ?"),
     ];
     assert_eq!(expectations.len(), all_query_targets().len());
     for (target, telnet) in expectations {
@@ -429,6 +435,12 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::SourceUsage,
     QueryTarget::QuickSelect,
     QueryTarget::Firmware,
+    QueryTarget::DynamicEq,
+    QueryTarget::DynamicVolume,
+    QueryTarget::MultEq,
+    QueryTarget::ReferenceLevel,
+    QueryTarget::CinemaEq,
+    QueryTarget::LoudnessManagement,
 ];
 
 /// Every value of the prototype's variant. The match has no wildcard, so a new target does not
@@ -465,7 +477,13 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         | QueryTarget::SourceNames
         | QueryTarget::SourceUsage
         | QueryTarget::QuickSelect
-        | QueryTarget::Firmware => vec![prototype],
+        | QueryTarget::Firmware
+        | QueryTarget::DynamicEq
+        | QueryTarget::DynamicVolume
+        | QueryTarget::MultEq
+        | QueryTarget::ReferenceLevel
+        | QueryTarget::CinemaEq
+        | QueryTarget::LoudnessManagement => vec![prototype],
     }
 }
 
@@ -800,6 +818,12 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "SSSODTV USE",
         "MSQUICK0",
         "SSINFFRMAVR 1.0",
+        "PSDYNEQ OFF",
+        "PSDYNVOL LIT",
+        "PSMULTEQ:OFF",
+        "PSREFLEV 0",
+        "PSCINEMA EQ.OFF",
+        "PSLOM ON",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);
