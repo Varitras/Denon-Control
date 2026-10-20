@@ -258,6 +258,8 @@ fn zone_and_setting_families() {
         ),
         ("PSREFLEV 0", StateChange::ReferenceLevel(0)),
         ("PSTONE CTRL ON", StateChange::ToneControl(true)),
+        ("PSSWR ON", StateChange::SubwooferMode(true)),
+        ("PSSWR OFF", StateChange::SubwooferMode(false)),
         ("PSBAS 44", StateChange::Bass(-6)),
         ("PSTRE 56", StateChange::Treble(6)),
         ("PSLFE 10", StateChange::Lfe(-10)),
@@ -402,6 +404,17 @@ fn zone2_unknown_source_is_kept() {
         }
     );
     for line in ["Z2CVFL 50", "Z2STBY2H", "Z2HPFOFF", "Z2PSBAS 50"] {
+        assert!(
+            !matches!(parsed(line), StateChange::ZoneSource { .. }),
+            "{line:?} -> {:?}",
+            parsed(line)
+        );
+    }
+}
+
+#[test]
+fn zone2_channel_mode_and_hdmi_audio_are_no_sources() {
+    for line in ["Z2CSST", "Z2CSMONO", "Z2HDATHR", "Z2HDAPCM"] {
         assert!(
             !matches!(parsed(line), StateChange::ZoneSource { .. }),
             "{line:?} -> {:?}",

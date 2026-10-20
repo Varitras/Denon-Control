@@ -55,10 +55,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "surround level parameter, outside the state model",
     ),
     (
-        "PSSWR ",
-        "subwoofer on/off in a sound mode, outside the state model",
-    ),
-    (
         "R1",
         "main zone name, user-given (no separator); never stored",
     ),

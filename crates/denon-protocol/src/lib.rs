@@ -1,6 +1,7 @@
 mod appcommand;
 mod capabilities;
 mod change;
+mod command;
 mod dirac;
 mod error;
 mod heos;
@@ -23,11 +24,12 @@ pub use change::{
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSource,
     MultEqMode, SleepTimer, SoundMode, Source, StateChange, Zone,
 };
+pub use command::{ChangeFamily, CoalescingKey, Command, ConfirmationRule, QueryTarget};
 pub use error::ProtocolError;
 pub use level::ChannelLevel;
 pub use state::{
     AudioState, DiracSlotState, Identity, ReceiverState, SignalState, SourceInfo,
     UNRECOGNISED_LINE_CAPACITY, ZoneState,
 };
-pub use telnet::parse_line;
+pub use telnet::{encode, parse_line};
 pub use volume::{Volume, VolumeDisplay};

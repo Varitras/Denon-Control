@@ -43,10 +43,6 @@ impl Volume {
         }
     }
 
-    pub(crate) fn half_steps(self) -> u16 {
-        self.0
-    }
-
     pub fn absolute(self) -> f32 {
         f32::from(self.0) / HALF_STEPS_PER_UNIT
     }

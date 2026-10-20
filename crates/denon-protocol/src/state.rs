@@ -60,6 +60,7 @@ pub struct AudioState {
     pub dirac_active_slot: Option<Option<u8>>,
     pub dirac_slots: BTreeMap<u8, DiracSlotState>,
     pub tone_control: Option<bool>,
+    pub subwoofer_mode: Option<bool>,
     pub bass: Option<i8>,
     pub treble: Option<i8>,
     pub subwoofer_levels: BTreeMap<u8, ChannelLevel>,
@@ -153,6 +154,9 @@ impl ReceiverState {
                 .then_some(Changed::ReferenceLevel(level)),
             StateChange::ToneControl(on) => {
                 update(&mut self.audio.tone_control, on).then_some(Changed::ToneControl(on))
+            }
+            StateChange::SubwooferMode(on) => {
+                update(&mut self.audio.subwoofer_mode, on).then_some(Changed::SubwooferMode(on))
             }
             StateChange::Bass(level) => {
                 update(&mut self.audio.bass, level).then_some(Changed::Bass(level))
@@ -471,6 +475,16 @@ mod tests {
         let firmware = &state.identity.as_ref().unwrap().firmware;
         assert_eq!(firmware.keys().collect::<Vec<_>>(), ["DSP"]);
         assert!(state.unrecognised.is_empty(), "{:?}", state.unrecognised);
+    }
+
+    #[test]
+    fn subwoofer_mode_is_stored() {
+        let mut state = ReceiverState::default();
+        assert_eq!(
+            state.apply(StateChange::SubwooferMode(false)),
+            Some(Changed::SubwooferMode(false))
+        );
+        assert_eq!(state.audio.subwoofer_mode, Some(false));
     }
 
     #[test]

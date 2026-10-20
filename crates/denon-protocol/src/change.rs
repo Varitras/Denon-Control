@@ -67,17 +67,70 @@ token_enumeration!(
         Phono => "PHONO",
         Tuner => "TUNER",
         Network => "NET",
+        Bluetooth => "BT",
         FollowMainZone => "SOURCE",
     }
 );
 
 token_enumeration!(
-    /// Surround mode as reported by `MS` lines.
+    /// Surround mode as reported by `MS` lines; the known tokens are the X3800H column of the
+    /// 2022 protocol sheet (without the relative `LEFT`/`RIGHT` and the Japan-only AAC modes).
     SoundMode,
     KnownSoundMode {
-        MultiChIn => "MULTI CH IN",
+        Movie => "MOVIE",
+        Music => "MUSIC",
+        Game => "GAME",
+        Direct => "DIRECT",
+        PureDirect => "PURE DIRECT",
         Stereo => "STEREO",
+        Auto => "AUTO",
+        Standard => "STANDARD",
+        MultiChannelStereo => "MCH STEREO",
+        RockArena => "ROCK ARENA",
+        JazzClub => "JAZZ CLUB",
+        MonoMovie => "MONO MOVIE",
+        Matrix => "MATRIX",
+        VideoGame => "VIDEO GAME",
+        Auro3d => "AURO3D",
+        Auro2dSurround => "AURO2DSURR",
+        DolbyDigital => "DOLBY DIGITAL",
+        DolbyAtmos => "DOLBY ATMOS",
         DolbyAudioDolbySurround => "DOLBY AUDIO-DSUR",
+        DolbyAudioDolbyDigital => "DOLBY AUDIO-DD",
+        DolbyAudioDolbyDigitalWithDolbySurround => "DOLBY AUDIO-DD+DSUR",
+        DolbyAudioDolbyDigitalWithNeuralX => "DOLBY AUDIO-DD+NEURAL:X",
+        DolbyAudioDolbyDigitalPlus => "DOLBY AUDIO-DD+",
+        DolbyAudioDolbyDigitalPlusWithDolbySurround => "DOLBY AUDIO-DD+ +DSUR",
+        DolbyAudioDolbyDigitalPlusWithNeuralX => "DOLBY AUDIO-DD+ +NEURAL:X",
+        DolbyAudioTrueHd => "DOLBY AUDIO-TRUEHD",
+        DolbyAudioTrueHdWithDolbySurround => "DOLBY AUDIO-TRUEHD+DSUR",
+        DolbyAudioTrueHdWithNeuralX => "DOLBY AUDIO-TRUEHD+NEURAL:X",
+        MultiChIn => "MULTI CH IN",
+        MultiChIn71 => "MULTI CH IN 7.1",
+        MultiChInWithDolbySurround => "M CH IN+DSUR",
+        MultiChInWithNeuralX => "M CH IN+NEURAL:X",
+        MultiChInWithVirtualX => "M CH IN+VIRTUAL:X",
+        MpegH => "MPEG-H",
+        DtsSurround => "DTS SURROUND",
+        DtsExpress => "DTS EXPRESS",
+        DtsHd => "DTS HD",
+        DtsHdWithDolbySurround => "DTS HD+DSUR",
+        DtsHdWithNeuralX => "DTS HD+NEURAL:X",
+        DtsHdWithVirtualX => "DTS HD+VIRTUAL:X",
+        DtsWithDolbySurround => "DTS+DSUR",
+        DtsWithNeuralX => "DTS+NEURAL:X",
+        DtsWithVirtualX => "DTS+VIRTUAL:X",
+        DtsX => "DTS:X",
+        DtsXWithVirtualX => "DTS:X+VIRTUAL:X",
+        ImaxDts => "IMAX DTS",
+        ImaxDtsWithNeuralX => "IMAX DTS+NEURAL:X",
+        ImaxDtsWithVirtualX => "IMAX DTS+VIRTUAL:X",
+        ImaxDtsX => "IMAX DTS:X",
+        ImaxDtsXWithVirtualX => "IMAX DTS:X+VIRTUAL:X",
+        NeuralX => "NEURAL:X",
+        VirtualX => "VIRTUAL:X",
+        DsdDirect => "DSD DIRECT",
+        DsdPureDirect => "DSD PURE DIRECT",
     }
 );
 
@@ -232,6 +285,8 @@ pub enum StateChange {
     MultEq(MultEqMode),
     ReferenceLevel(u8),
     ToneControl(bool),
+    /// `PSSWR`: subwoofer output in the 2-channel modes (DIRECT, STEREO).
+    SubwooferMode(bool),
     /// Decibels relative to flat (device value 50 = 0 dB).
     Bass(i8),
     /// Decibels relative to flat (device value 50 = 0 dB).
@@ -335,6 +390,7 @@ pub enum Changed {
     MultEq(MultEqMode),
     ReferenceLevel(u8),
     ToneControl(bool),
+    SubwooferMode(bool),
     Bass(i8),
     Treble(i8),
     SubwooferLevel {

@@ -8,9 +8,9 @@ use crate::change::{
 use crate::level::LEVEL_ZERO;
 use crate::{ChannelLevel, Volume};
 
-const ON: &str = "ON";
-const OFF: &str = "OFF";
-const STANDBY: &str = "STANDBY";
+pub(super) const ON: &str = "ON";
+pub(super) const OFF: &str = "OFF";
+pub(super) const STANDBY: &str = "STANDBY";
 const SOURCE_IN_USE: &str = "USE";
 const SOURCE_DELETED: &str = "DEL";
 const DIRAC_FILTER_LOADED: &str = "IMP ";
@@ -29,14 +29,14 @@ const DEVICE_INFO_FIRMWARE_PARTS: &[&str] = &[
 ];
 /// Zone 2 setting families that share the `Z2` prefix but are no source; `Z2MU`, `Z2SLP` and
 /// `Z2QUICK` have rules of their own, everything else after `Z2` is a source token.
-const ZONE2_SETTING_FAMILIES: &[&str] = &["CV", "HPF", "STBY", "PS"];
+const ZONE2_SETTING_FAMILIES: &[&str] = &["CV", "HPF", "STBY", "PS", "CS", "HDA"];
 /// Factory names (`SSFUNGDN…`) and group markers (`SSFUNGAR…`) share the `SSFUN` prefix.
 const SOURCE_NAME_SUBFAMILIES: &[&str] = &["GDN", "GAR"];
 const BASS_TREBLE_DIGITS: usize = 2;
 const LFE_DIGITS: usize = 2;
 const MAXIMUM_SLEEP_DIGITS: usize = 3;
 /// `PSSWL 50` without an index is the first subwoofer.
-const FIRST_SUBWOOFER: u8 = 1;
+pub(super) const FIRST_SUBWOOFER: u8 = 1;
 
 type Rule = fn(&str) -> Option<StateChange>;
 
@@ -85,6 +85,9 @@ const RULES: &[(&str, Rule)] = &[
         bass_treble(value).map(StateChange::Treble)
     }),
     ("PSSWL", subwoofer_level),
+    ("PSSWR ", |value| {
+        on_off(value).map(StateChange::SubwooferMode)
+    }),
     ("PSLFE ", lfe),
     ("PSDRC ", |value| {
         non_empty(value)
