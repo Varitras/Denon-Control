@@ -171,7 +171,9 @@ fn on_off(on: bool) -> &'static str {
 }
 
 impl QueryTarget {
-    /// The query line as measured on the receiver (without the trailing `\r`).
+    /// The query line as measured on the receiver (without the trailing `\r`). For
+    /// denon-core's own use; applications send `Command::Query`.
+    #[doc(hidden)]
     pub fn telnet(&self) -> &'static str {
         match self {
             Self::SystemPower => "PW?",

@@ -237,6 +237,8 @@ impl QueryTarget {
 }
 
 impl Command {
+    /// For denon-core's own use; `ConfirmationRule` is not part of the application surface.
+    #[doc(hidden)]
     pub fn confirmation(&self) -> ConfirmationRule {
         let expected = match self {
             Self::ZonePower { zone, on } => StateChange::ZonePower {
@@ -282,6 +284,8 @@ impl Command {
         ConfirmationRule::Exact(expected)
     }
 
+    /// For denon-core's own use; `CoalescingKey` is not part of the application surface.
+    #[doc(hidden)]
     pub fn coalescing_key(&self) -> Option<CoalescingKey> {
         match self {
             Self::SetVolume { zone, .. } => Some(CoalescingKey::Volume(*zone)),

@@ -118,7 +118,9 @@ pub struct ReceiverState {
 }
 
 impl ReceiverState {
-    /// Applies one parsed line; returns `Some` only when a stored value changed.
+    /// Applies one parsed line; returns `Some` only when a stored value changed. For
+    /// denon-core's own use; `StateChange` is not part of the application surface.
+    #[doc(hidden)]
     pub fn apply(&mut self, change: StateChange) -> Option<Changed> {
         match change {
             StateChange::SystemPower { on } => {
