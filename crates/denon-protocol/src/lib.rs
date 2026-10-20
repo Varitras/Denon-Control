@@ -6,6 +6,7 @@ mod dirac;
 mod error;
 mod heos;
 mod level;
+mod speaker_map;
 mod state;
 mod status_lite;
 mod telnet;
@@ -19,6 +20,7 @@ pub use heos::{
     HeosMessage, HeosPlayer, HeosResult, NowPlaying, heos_now_playing, heos_players,
     parse_heos_line,
 };
+pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};
 pub use status_lite::{StatusLite, parse_status_lite};
 pub use xml_tree::{XmlElement, parse_xml_tree};
 

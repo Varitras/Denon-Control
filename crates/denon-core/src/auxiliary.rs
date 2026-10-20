@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use denon_protocol::{
-    Capabilities, DiracSlot, KnownSource, NowPlaying, Source, VolumeDisplay, XmlElement,
-    app_command_request, parse_app_command_response, parse_device_info, parse_dirac_slots,
-    parse_status_lite, parse_xml_tree,
+    Capabilities, DiracSlot, KnownSource, NowPlaying, Source, SpeakerMap, VolumeDisplay,
+    XmlElement, app_command_request, parse_app_command_response, parse_device_info,
+    parse_dirac_slots, parse_speaker_map, parse_status_lite, parse_xml_tree,
 };
 use tokio::sync::{Mutex, MutexGuard, OnceCell, mpsc, watch};
 
@@ -29,6 +29,9 @@ const SETUP_AREAS: &[&str] = &[
     "globals", "info", "audio", "inputs", "speakers", "video", "network", "general", "option",
     "control", "advanced", "account",
 ];
+/// The info page with the input-signal and active-speaker grids.
+const SPEAKER_MAP_AREA: &str = "info";
+const SPEAKER_MAP_KIND: u16 = 2;
 
 /// Shared by the actor and every handle of one receiver.
 pub(crate) struct Auxiliary {
@@ -93,6 +96,18 @@ impl Auxiliary {
     }
 
     pub(crate) async fn read_setup(&self, area: &str, kind: u16) -> Result<XmlElement, Error> {
+        let body = self.read_setup_page(area, kind).await?;
+        Ok(parse_xml_tree(&body)?)
+    }
+
+    pub(crate) async fn read_speaker_map(&self) -> Result<SpeakerMap, Error> {
+        let body = self
+            .read_setup_page(SPEAKER_MAP_AREA, SPEAKER_MAP_KIND)
+            .await?;
+        Ok(parse_speaker_map(&body)?)
+    }
+
+    async fn read_setup_page(&self, area: &str, kind: u16) -> Result<String, Error> {
         if !SETUP_AREAS.contains(&area) {
             return Err(Error::Unsupported(format!("unknown setup area {area:?}")));
         }
@@ -102,10 +117,8 @@ impl Auxiliary {
             .web_control
             .get_or_try_init(|| detect_web_control(http, self.configured_web_control.as_deref()))
             .await?;
-        let body = http
-            .get(&format!("{base}/ajax/{area}/get_config?type={kind}"))
-            .await?;
-        Ok(parse_xml_tree(&body)?)
+        http.get(&format!("{base}/ajax/{area}/get_config?type={kind}"))
+            .await
     }
 
     pub(crate) async fn read_dirac_slots(&self) -> Result<Vec<DiracSlot>, Error> {

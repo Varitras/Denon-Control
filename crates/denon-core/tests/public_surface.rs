@@ -4,14 +4,14 @@
 use std::time::Duration;
 
 use denon_core::{
-    AudioState, Changed, Channel, ChannelLevel, Command, Configuration, ConnectionState,
-    DeviceConfiguration, DeviceIdentifier, Devices, DiracChannel, DiracSlot, DiracSlotState,
-    DynamicCompression, DynamicVolumeLevel, Error, Event, HEOS_PORT, HeosPlayer, Identity,
-    KnownChannel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownMultEqMode,
-    KnownSoundMode, KnownSource, MultEqMode, NowPlaying, ProtocolError, QueryTarget, Receiver,
-    ReceiverState, SignalState, SimulatedReceiver, SimulatorProfile, SleepTimer, Snapshot,
-    SoundMode, Source, SourceInfo, Volume, VolumeDisplay, XmlElement, Zone, ZoneState,
-    discover_via_heos,
+    AudioState, Changed, Channel, ChannelCell, ChannelLevel, ChannelPresence, Command,
+    Configuration, ConnectionState, DeviceConfiguration, DeviceIdentifier, Devices, DiracChannel,
+    DiracSlot, DiracSlotState, DynamicCompression, DynamicVolumeLevel, Error, Event, HEOS_PORT,
+    HeosPlayer, Identity, KnownChannel, KnownDynamicCompression, KnownDynamicVolumeLevel,
+    KnownMultEqMode, KnownSoundMode, KnownSource, MultEqMode, NowPlaying, ProtocolError,
+    QueryTarget, Receiver, ReceiverState, SignalState, SimulatedReceiver, SimulatorProfile,
+    SleepTimer, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Volume, VolumeDisplay,
+    XmlElement, Zone, ZoneState, discover_via_heos,
 };
 
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -36,6 +36,8 @@ fn read_everything(snapshot: &Snapshot) {
     let _: Option<&String> = signal.sample_rate.as_ref();
     let _: Option<&SourceInfo> = state.sources.values().next();
     let _: Option<&NowPlaying> = state.media.as_ref();
+    let map: Option<&SpeakerMap> = state.speaker_map.as_ref();
+    let _: Option<&ChannelCell> = map.and_then(|map| map.input_signal.first());
 }
 
 fn describe(changed: &Changed) -> &'static str {
@@ -65,6 +67,14 @@ fn describe(changed: &Changed) -> &'static str {
             channel: Channel::Known(KnownChannel::Center),
             ..
         } => "centre",
+        Changed::SpeakerMap(map)
+            if map
+                .active_speakers
+                .iter()
+                .any(|cell| cell.presence == ChannelPresence::Active) =>
+        {
+            "speakers"
+        }
         _ => "other",
     }
 }
@@ -115,6 +125,7 @@ async fn an_application_needs_only_denon_core() {
         .await
         .expect("AppCommand");
     let _: Option<NowPlaying> = handle.read_now_playing().await.expect("now playing");
+    let _: SpeakerMap = handle.read_speaker_map().await.expect("speaker map");
 
     let error = Error::from(ProtocolError::Malformed {
         reason: "example".to_owned(),

@@ -19,12 +19,13 @@ pub use connection::ConnectionState;
 /// Applications depend on denon-core only, so every protocol type of the public surface
 /// (commands, events, the snapshot's state and the auxiliary reads) is re-exported here.
 pub use denon_protocol::{
-    AudioState, Changed, Channel, ChannelLevel, Command, DeviceIdentifier, DiracChannel, DiracSlot,
-    DiracSlotState, DynamicCompression, DynamicVolumeLevel, HeosPlayer, Identity, KnownChannel,
-    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSource,
-    MultEqMode, NowPlaying, ProtocolError, QueryTarget, ReceiverState, SignalState, SleepTimer,
-    SoundMode, Source, SourceInfo, UNRECOGNISED_LINE_CAPACITY, Volume, VolumeDisplay, XmlElement,
-    Zone, ZoneState,
+    AudioState, Changed, Channel, ChannelCell, ChannelLevel, ChannelPresence, Command,
+    DeviceIdentifier, DiracChannel, DiracSlot, DiracSlotState, DynamicCompression,
+    DynamicVolumeLevel, HeosPlayer, Identity, KnownChannel, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSource, MultEqMode, NowPlaying,
+    ProtocolError, QueryTarget, ReceiverState, SignalState, SleepTimer, SoundMode, Source,
+    SourceInfo, SpeakerMap, UNRECOGNISED_LINE_CAPACITY, Volume, VolumeDisplay, XmlElement, Zone,
+    ZoneState,
 };
 pub use devices::{Devices, discover_via_heos};
 pub use error::Error;

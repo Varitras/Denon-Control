@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{ChannelLevel, NowPlaying, Volume};
+use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Zone {
@@ -438,6 +438,9 @@ pub enum Changed {
     SerialNumber(DeviceIdentifier),
     /// HEOS now playing; `None` when nothing plays or the main zone left the HEOS source.
     Media(Option<NowPlaying>),
+    /// The info page's channel grids, read after synchronisation and whenever `OPINFINS` or
+    /// `OPINFASP` change.
+    SpeakerMap(SpeakerMap),
 }
 
 #[cfg(test)]

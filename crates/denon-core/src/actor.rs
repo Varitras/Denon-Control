@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use denon_protocol::{
     Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity, NowPlaying, QueryTarget,
-    ReceiverState, StateChange, VolumeDisplay, XmlElement, Zone, encode, parse_line,
+    ReceiverState, SpeakerMap, StateChange, VolumeDisplay, XmlElement, Zone, encode, parse_line,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -140,6 +140,8 @@ impl Receiver {
             writer: None,
             connecting: None,
             device_info_read: None,
+            speaker_map_read: None,
+            speaker_map_outdated: false,
         };
         tokio::spawn(actor.run().instrument(span));
         ReceiverHandle {
@@ -212,6 +214,12 @@ impl ReceiverHandle {
         self.auxiliary.read_now_playing().await
     }
 
+    /// The info screen's input signal and active speakers, read now over Web Control; the
+    /// snapshot keeps its own copy current without this call.
+    pub async fn read_speaker_map(&self) -> Result<SpeakerMap, Error> {
+        self.auxiliary.read_speaker_map().await
+    }
+
     /// Stops the actor of every clone of this handle; waiting callers get `Error::Shutdown`.
     pub async fn shutdown(self) {
         let (done, finished) = oneshot::channel();
@@ -230,6 +238,7 @@ enum Request {
 
 type Connecting = Pin<Box<dyn Future<Output = Result<(TelnetReader, TelnetWriter), Error>> + Send>>;
 type DeviceInfoRead = Pin<Box<dyn Future<Output = DeviceInfo> + Send>>;
+type SpeakerMapRead = Pin<Box<dyn Future<Output = Result<SpeakerMap, Error>> + Send>>;
 
 struct DeviceInfo {
     capabilities: Result<Capabilities, Error>,
@@ -272,6 +281,9 @@ struct Actor {
     writer: Option<TelnetWriter>,
     connecting: Option<Connecting>,
     device_info_read: Option<DeviceInfoRead>,
+    speaker_map_read: Option<SpeakerMapRead>,
+    /// The signal changed while `speaker_map_read` ran, so its page may predate the change.
+    speaker_map_outdated: bool,
 }
 
 impl Actor {
@@ -298,6 +310,10 @@ impl Actor {
                 device_info = completion(&mut self.device_info_read) => {
                     self.device_info_read = None;
                     self.on_device_info(device_info);
+                }
+                speaker_map = completion(&mut self.speaker_map_read) => {
+                    self.speaker_map_read = None;
+                    self.on_speaker_map(speaker_map);
                 }
                 media = next_media(&mut self.heos_session) => self.on_media(media),
                 line = next_line(&mut self.reader) => self.on_line(line),
@@ -505,10 +521,58 @@ impl Actor {
                 ..
             }
         );
+        let signal_channels_changed = matches!(
+            changed,
+            Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
+        );
         self.publish(Event::Changed(changed));
         if main_source_changed {
             self.follow_heos_source();
         }
+        // During synchronisation the read that follows it covers the change.
+        if signal_channels_changed && self.machine.state() == ConnectionState::Online {
+            self.refresh_speaker_map();
+        }
+    }
+
+    /// The Telnet digit maps only tell that the channels changed; their order is unverified,
+    /// so the grids come from the info page. One read at a time: a change during a read
+    /// queues exactly one more.
+    fn refresh_speaker_map(&mut self) {
+        if self.speaker_map_read.is_some() {
+            self.speaker_map_outdated = true;
+            return;
+        }
+        let auxiliary = Arc::clone(&self.auxiliary);
+        self.speaker_map_read = Some(Box::pin(async move { auxiliary.read_speaker_map().await }));
+    }
+
+    /// A failed read keeps the map the snapshot already has.
+    fn on_speaker_map(&mut self, result: Result<SpeakerMap, Error>) {
+        match result {
+            Ok(map) => self.set_speaker_map(map),
+            Err(error) => tracing::warn!(%error, "speaker map unavailable"),
+        }
+        if std::mem::take(&mut self.speaker_map_outdated) {
+            self.refresh_speaker_map();
+        }
+    }
+
+    fn set_speaker_map(&mut self, map: SpeakerMap) {
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_speaker_map(map);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
+        }
+    }
+
+    /// A read started on a previous connection could describe another signal or device.
+    fn cancel_speaker_map_read(&mut self) {
+        self.speaker_map_read = None;
+        self.speaker_map_outdated = false;
     }
 
     /// HEOS describes its streaming module, so its media is only the receiver's while the main
@@ -743,6 +807,7 @@ impl Actor {
             return;
         }
         self.publish_connection();
+        self.refresh_speaker_map();
         if self.capabilities.is_none() {
             self.schedule_device_info_retry(now);
         }
@@ -756,6 +821,7 @@ impl Actor {
         self.writer = None;
         self.connecting = None;
         self.device_info_read = None;
+        self.cancel_speaker_map_read();
         self.synchronisation = None;
         self.device_info_retry_at = None;
         self.device_info_failures = 0;

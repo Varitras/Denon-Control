@@ -79,6 +79,11 @@ impl SimulatorProfile {
                         config_type: "12",
                         body: fixture!("http/ajax_globals_12_x3800h.xml"),
                     },
+                    AjaxFixture {
+                        area: "info",
+                        config_type: "2",
+                        body: fixture!("http/ajax_info_2_x3800h.xml"),
+                    },
                 ],
                 dirac_slots: Some(fixture!("http/dirac_slots.json")),
                 heos_player_address: "HOST_1",
@@ -222,6 +227,17 @@ impl SimulatedReceiver {
     pub fn drop_connections(&self) {
         self.telnet.clients.close_all();
         self.heos.close_all();
+    }
+
+    /// Serves `body` for the Web Control page `area` / `type=config_type` from now on, like a
+    /// receiver whose page content changed.
+    pub fn replace_ajax_page(&self, area: &str, config_type: &str, body: String) {
+        self.http.replace_ajax_page(area, config_type, body);
+    }
+
+    /// How often the Web Control page `area` / `type=config_type` was requested.
+    pub fn ajax_reads(&self, area: &str, config_type: &str) -> usize {
+        self.http.ajax_reads(area, config_type)
     }
 
     /// Sends `line` to every Telnet client and applies it, like a change made with the remote.

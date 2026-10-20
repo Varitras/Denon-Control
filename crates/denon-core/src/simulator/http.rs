@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -8,7 +9,7 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
-use super::{Fixtures, fixture};
+use super::{Fixtures, fixture, lock};
 
 /// Measured: the receiver answers a single-line AppCommand body with this empty `<rx>`.
 const EMPTY_APP_COMMAND_RESPONSE: &str =
@@ -63,9 +64,15 @@ const HTTP_READ_DEADLINE: Duration = Duration::from_secs(2);
 /// configured host's, not because the name in it matches.
 const CERTIFICATE_NAME: &str = "receiver.invalid";
 
+/// Web Control page key: area and `type` parameter.
+type AjaxPage = (String, String);
+
 pub(super) struct HttpSide {
     fixtures: Fixtures,
     available: AtomicBool,
+    /// Pages a test replaced, served instead of the fixture.
+    replaced_ajax: Mutex<HashMap<AjaxPage, String>>,
+    ajax_reads: Mutex<HashMap<AjaxPage, usize>>,
 }
 
 impl HttpSide {
@@ -73,7 +80,18 @@ impl HttpSide {
         Self {
             fixtures,
             available: AtomicBool::new(true),
+            replaced_ajax: Mutex::new(HashMap::new()),
+            ajax_reads: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(super) fn replace_ajax_page(&self, area: &str, config_type: &str, body: String) {
+        lock(&self.replaced_ajax).insert((area.to_owned(), config_type.to_owned()), body);
+    }
+
+    pub(super) fn ajax_reads(&self, area: &str, config_type: &str) -> usize {
+        let page = (area.to_owned(), config_type.to_owned());
+        lock(&self.ajax_reads).get(&page).copied().unwrap_or(0)
     }
 
     pub(super) fn set_available(&self, available: bool) {
@@ -179,7 +197,7 @@ where
     let response = match request {
         None => Response::empty(Status::BadRequest),
         Some(_) if !available => Response::empty(Status::ServiceUnavailable),
-        Some(request) => route(&side.fixtures, &request),
+        Some(request) => route(&side, &request),
     };
     // The client may already be gone; there is nobody left to tell.
     let _ = stream.write_all(&response.encode()).await;
@@ -240,7 +258,8 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-fn route(fixtures: &Fixtures, request: &Request) -> Response {
+fn route(side: &HttpSide, request: &Request) -> Response {
+    let fixtures = &side.fixtures;
     let (path, query) = request
         .target
         .split_once('?')
@@ -255,17 +274,23 @@ fn route(fixtures: &Fixtures, request: &Request) -> Response {
         (GET, DIRAC_SLOTS_PATH) => fixtures
             .dirac_slots
             .map_or_else(not_found, |slots| Response::ok(JSON_CONTENT_TYPE, slots)),
-        (GET, path) => ajax_response(fixtures, path, query).unwrap_or_else(not_found),
+        (GET, path) => ajax_response(side, path, query).unwrap_or_else(not_found),
         _ => not_found(),
     }
 }
 
-fn ajax_response(fixtures: &Fixtures, path: &str, query: &str) -> Option<Response> {
+fn ajax_response(side: &HttpSide, path: &str, query: &str) -> Option<Response> {
     let area = path.strip_prefix(AJAX_PREFIX)?.strip_suffix(AJAX_SUFFIX)?;
     let config_type = query
         .split('&')
         .find_map(|parameter| parameter.strip_prefix(AJAX_TYPE_PARAMETER))?;
-    let fixture = fixtures
+    let page = (area.to_owned(), config_type.to_owned());
+    *lock(&side.ajax_reads).entry(page.clone()).or_default() += 1;
+    if let Some(body) = lock(&side.replaced_ajax).get(&page) {
+        return Some(Response::ok(XML_CONTENT_TYPE, body));
+    }
+    let fixture = side
+        .fixtures
         .ajax
         .iter()
         .find(|fixture| fixture.area == area && fixture.config_type == config_type)?;
@@ -348,7 +373,7 @@ mod tests {
 
     fn route_get(profile: SimulatorProfile, target: &str) -> Response {
         route(
-            &profile.fixtures(),
+            &HttpSide::new(profile.fixtures()),
             &Request {
                 method: GET.into(),
                 target: target.into(),
@@ -359,7 +384,7 @@ mod tests {
 
     fn route_post(profile: SimulatorProfile, target: &str, body: &str) -> Response {
         route(
-            &profile.fixtures(),
+            &HttpSide::new(profile.fixtures()),
             &Request {
                 method: POST.into(),
                 target: target.into(),

@@ -6,12 +6,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use denon_core::{
-    ConnectionState, DeviceConfiguration, Error, Event, Receiver, ReceiverHandle,
+    Confirmation, ConnectionState, DeviceConfiguration, Error, Event, Receiver, ReceiverHandle,
     SimulatedReceiver, SimulatorProfile,
 };
-use denon_protocol::{Changed, Command, NowPlaying, Zone};
+use denon_protocol::{
+    Changed, ChannelCell, ChannelPresence, Command, NowPlaying, SpeakerMap, Zone,
+};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::task::JoinHandle;
 
 const DEADLINE: Duration = Duration::from_secs(30);
 /// Long enough for the actor to have opened a HEOS connection if it wrongly would.
@@ -32,6 +35,26 @@ const TUNER_ENDPOINT: &str = "formiPhoneAppTuner";
 const ENCODER_FORBIDDEN_LIST: &str = "crates/denon-protocol/src/telnet/encode.rs";
 const GUARD_FILE: &str = "crates/denon-core/tests/auxiliary.rs";
 const SKIPPED_DIRECTORIES: &[&str] = &["target", ".git"];
+const INFO_AREA: &str = "info";
+const INFO_TYPE: &str = "2";
+const INFO_PAGE: &str =
+    include_str!("../../denon-protocol/tests/fixtures/http/ajax_info_2_x3800h.xml");
+/// The recorded page reports the centre speaker as 0 (not shown) in `ActiveSpeaker`.
+const CENTRE_SPEAKER_OFF: &str = r#"<Speaker index="2">0</Speaker><Speaker index="3">2</Speaker>"#;
+const CENTRE_SPEAKER_ON: &str = r#"<Speaker index="2">2</Speaker><Speaker index="3">2</Speaker>"#;
+const CENTRE_LABEL: &str = "C";
+const FRONT_LEFT_LABEL: &str = "FL";
+/// Differs from every `OPINFASP` value of the fixtures, so the state model reports a change.
+const CHANGED_ACTIVE_SPEAKERS: &str = "OPINFASP 22222200000000000000000000000000";
+const CHANGED_INPUT_CHANNELS: &str = "OPINFINS 22000000000000000000";
+/// Three different signal changes in a row; each differs from the line before.
+const SIGNAL_CHANGES: [&str; 3] = [
+    CHANGED_ACTIVE_SPEAKERS,
+    CHANGED_INPUT_CHANNELS,
+    "OPINFASP 22000000000000000000000000000000",
+];
+const MALFORMED_INFO_PAGE: &str = "<Audio><Volume>550</Volume></Audio>";
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 fn device(receiver: &SimulatedReceiver, web_control_url: Option<String>) -> DeviceConfiguration {
     DeviceConfiguration {
@@ -226,10 +249,9 @@ async fn app_command_uses_multiline_body() {
     assert_eq!(elements.len(), 2, "{elements:?}");
 }
 
-#[tokio::test]
-async fn auxiliary_reads_wait_for_queued_commands() {
-    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;
-    let senders: Vec<_> = (0..QUEUED_COMMANDS)
+/// Alternating values, so each command is sent and the queue stays busy for a while.
+fn queue_mute_toggles(handle: &ReceiverHandle) -> Vec<JoinHandle<Result<Confirmation, Error>>> {
+    (0..QUEUED_COMMANDS)
         .map(|index| {
             let handle = handle.clone();
             let command = Command::Mute {
@@ -238,7 +260,13 @@ async fn auxiliary_reads_wait_for_queued_commands() {
             };
             tokio::spawn(async move { handle.send(command).await })
         })
-        .collect();
+        .collect()
+}
+
+#[tokio::test]
+async fn auxiliary_reads_wait_for_queued_commands() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;
+    let senders = queue_mute_toggles(&handle);
     tokio::time::sleep(ENQUEUE_SETTLE).await;
     handle
         .read_app_command(&["GetAllZoneVolume"])
@@ -277,6 +305,120 @@ async fn now_playing_is_read_only_for_a_heos_source() {
         .expect("HEOS read")
         .expect("something plays");
     assert_eq!(playing.song.as_deref(), Some(FIXTURE_SONG));
+}
+
+async fn wait_for_speaker_map(events: &mut broadcast::Receiver<Event>) -> SpeakerMap {
+    let event = wait_for(events, |event| {
+        matches!(event, Event::Changed(Changed::SpeakerMap(_)))
+    })
+    .await;
+    let Event::Changed(Changed::SpeakerMap(map)) = event else {
+        unreachable!("filtered above");
+    };
+    map
+}
+
+async fn wait_for_info_reads(receiver: &SimulatedReceiver, count: usize) {
+    let reached = async {
+        while receiver.ajax_reads(INFO_AREA, INFO_TYPE) < count {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    };
+    tokio::time::timeout(DEADLINE, reached)
+        .await
+        .expect("info page read before the deadline");
+}
+
+fn is_active(cells: &[ChannelCell], label: &str) -> bool {
+    cells
+        .iter()
+        .any(|cell| cell.label == label && cell.presence == ChannelPresence::Active)
+}
+
+#[tokio::test]
+async fn speaker_map_refreshes_on_opinf_change() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
+    let initial = wait_for_speaker_map(&mut events).await;
+    assert!(!is_active(&initial.active_speakers, CENTRE_LABEL));
+    assert_eq!(receiver.ajax_reads(INFO_AREA, INFO_TYPE), 1);
+
+    let centre_on = INFO_PAGE.replace(CENTRE_SPEAKER_OFF, CENTRE_SPEAKER_ON);
+    assert_ne!(centre_on, INFO_PAGE, "fixture no longer has the centre off");
+    receiver.replace_ajax_page(INFO_AREA, INFO_TYPE, centre_on);
+    receiver.inject_line(CHANGED_ACTIVE_SPEAKERS);
+    let refreshed = wait_for_speaker_map(&mut events).await;
+    assert!(
+        is_active(&refreshed.active_speakers, CENTRE_LABEL),
+        "{refreshed:?}"
+    );
+    assert_eq!(handle.snapshot().state.speaker_map, Some(refreshed));
+
+    receiver.inject_line(CHANGED_ACTIVE_SPEAKERS);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(
+        receiver.ajax_reads(INFO_AREA, INFO_TYPE),
+        2,
+        "one read per change, none for a repeated value"
+    );
+}
+
+#[tokio::test]
+async fn speaker_map_cleared_on_resync() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
+    wait_for_speaker_map(&mut events).await;
+    receiver.replace_ajax_page(INFO_AREA, INFO_TYPE, MALFORMED_INFO_PAGE.to_owned());
+    receiver.drop_connections();
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Connection(ConnectionState::Waiting { .. }))
+    })
+    .await;
+    wait_for(&mut events, |event| {
+        *event == Event::Connection(ConnectionState::Online)
+    })
+    .await;
+    wait_for_info_reads(&receiver, 2).await;
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(handle.snapshot().state.speaker_map, None);
+}
+
+#[tokio::test]
+async fn failed_speaker_map_read_keeps_previous_map() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
+    let initial = wait_for_speaker_map(&mut events).await;
+    receiver.replace_ajax_page(INFO_AREA, INFO_TYPE, MALFORMED_INFO_PAGE.to_owned());
+    receiver.inject_line(CHANGED_INPUT_CHANNELS);
+    wait_for_info_reads(&receiver, 2).await;
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(handle.snapshot().state.speaker_map, Some(initial));
+}
+
+#[tokio::test]
+async fn signal_changes_during_a_read_cause_one_follow_up_read() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
+    wait_for_speaker_map(&mut events).await;
+    // Queued commands hold the refresh back, so every change below arrives during one read.
+    let senders = queue_mute_toggles(&handle);
+    tokio::time::sleep(ENQUEUE_SETTLE).await;
+    for line in SIGNAL_CHANGES {
+        receiver.inject_line(line);
+    }
+    for sender in senders {
+        let _ = sender.await.expect("sender task");
+    }
+    wait_for_info_reads(&receiver, 3).await;
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(
+        receiver.ajax_reads(INFO_AREA, INFO_TYPE),
+        3,
+        "after synchronisation: the read for the first change and one follow-up"
+    );
+}
+
+#[tokio::test]
+async fn speaker_map_read_on_demand() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;
+    let map = handle.read_speaker_map().await.expect("info page read");
+    assert!(is_active(&map.input_signal, FRONT_LEFT_LABEL), "{map:?}");
 }
 
 #[test]

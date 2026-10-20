@@ -5,7 +5,7 @@ use crate::change::{
     Changed, Channel, DynamicCompression, DynamicVolumeLevel, MultEqMode, SleepTimer, SoundMode,
     Source, StateChange, Zone, shortened,
 };
-use crate::{ChannelLevel, NowPlaying, Volume, VolumeDisplay};
+use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume, VolumeDisplay};
 
 pub const UNRECOGNISED_LINE_CAPACITY: usize = 200;
 const WIRED_MAC_INTERFACE: &str = "MAC";
@@ -109,6 +109,9 @@ pub struct ReceiverState {
     pub sources: BTreeMap<String, SourceInfo>,
     /// HEOS now playing, kept only while the main zone plays a HEOS source.
     pub media: Option<NowPlaying>,
+    /// Input signal and active speakers as the receiver's info screen shows them; read over
+    /// Web Control, so `None` until the first read after synchronisation succeeded.
+    pub speaker_map: Option<SpeakerMap>,
     /// The most recent lines no parser rule recognised, oldest first. Diagnostics, not a
     /// value change, so `apply` returns `None` for them.
     pub unrecognised: VecDeque<String>,
@@ -268,6 +271,11 @@ impl ReceiverState {
         }
         self.media.clone_from(&media);
         Some(Changed::Media(media))
+    }
+
+    /// The speaker map comes from Web Control, not from a Telnet line.
+    pub fn set_speaker_map(&mut self, map: SpeakerMap) -> Option<Changed> {
+        update(&mut self.speaker_map, map.clone()).then_some(Changed::SpeakerMap(map))
     }
 
     fn zone_mut(&mut self, zone: Zone) -> &mut ZoneState {
@@ -516,6 +524,22 @@ mod tests {
         assert_eq!(state.set_media(None), Some(Changed::Media(None)));
         assert_eq!(state.set_media(None), None);
         assert_eq!(state.media, None);
+    }
+
+    #[test]
+    fn speaker_map_change_is_reported_once() {
+        let mut state = ReceiverState::default();
+        let map = SpeakerMap {
+            input_signal: Vec::new(),
+            active_speakers: Vec::new(),
+            skipped_entries: 0,
+        };
+        assert_eq!(
+            state.set_speaker_map(map.clone()),
+            Some(Changed::SpeakerMap(map.clone()))
+        );
+        assert_eq!(state.set_speaker_map(map.clone()), None);
+        assert_eq!(state.speaker_map, Some(map));
     }
 
     #[test]
