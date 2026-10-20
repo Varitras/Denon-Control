@@ -15,12 +15,15 @@ const LINE_TERMINATOR: u8 = b'\r';
 /// The receiver ends lines with `\r` only; `\n` is accepted so other peers cannot desync framing.
 const TOLERATED_TERMINATOR: u8 = b'\n';
 pub(crate) const READ_CHUNK_LENGTH: usize = 1024;
+/// The vendor sheet caps data at 135 bytes; the headroom tolerates firmware quirks while a
+/// peer that never sends a terminator cannot grow the buffer without bound.
+pub(crate) const MAXIMUM_LINE_LENGTH: usize = 1024;
 
 pub(crate) struct TelnetLink;
 
 pub(crate) struct TelnetReader {
     stream: OwnedReadHalf,
-    buffer: Vec<u8>,
+    buffer: LineBuffer,
 }
 
 pub(crate) struct TelnetWriter {
@@ -49,7 +52,7 @@ impl TelnetLink {
         Ok((
             TelnetReader {
                 stream: read_half,
-                buffer: Vec::new(),
+                buffer: LineBuffer::default(),
             },
             TelnetWriter { stream: write_half },
         ))
@@ -61,7 +64,12 @@ impl TelnetReader {
     /// buffered, so the call can sit in a `select!`.
     pub(crate) async fn next_line(&mut self) -> Result<Vec<u8>, Error> {
         loop {
-            if let Some(line) = take_line(&mut self.buffer) {
+            let line = self.buffer.next_line().map_err(|LineTooLong| {
+                Error::Malformed(format!(
+                    "telnet line longer than {MAXIMUM_LINE_LENGTH} bytes"
+                ))
+            })?;
+            if let Some(line) = line {
                 return Ok(line);
             }
             let mut chunk = [0_u8; READ_CHUNK_LENGTH];
@@ -75,7 +83,7 @@ impl TelnetReader {
                     "telnet connection closed by the receiver".into(),
                 ));
             }
-            self.buffer.extend_from_slice(&chunk[..count]);
+            self.buffer.extend(&chunk[..count]);
         }
     }
 }
@@ -92,16 +100,46 @@ impl TelnetWriter {
     }
 }
 
-/// Removes the first complete non-empty line from `buffer`; a partial line stays buffered.
-pub(crate) fn take_line(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
-    loop {
-        let end = buffer
-            .iter()
-            .position(|byte| matches!(*byte, LINE_TERMINATOR | TOLERATED_TERMINATOR))?;
-        let mut line: Vec<u8> = buffer.drain(..=end).collect();
-        line.pop();
-        if !line.is_empty() {
-            return Some(line);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LineTooLong;
+
+/// Bytes received so far, split into lines at `\r` (or `\n`).
+#[derive(Default)]
+pub(crate) struct LineBuffer {
+    bytes: Vec<u8>,
+    /// Bytes already searched for a terminator, so each byte is scanned once.
+    scanned: usize,
+}
+
+impl LineBuffer {
+    pub(crate) fn extend(&mut self, bytes: &[u8]) {
+        self.bytes.extend_from_slice(bytes);
+    }
+
+    /// The next complete non-empty line; a partial line stays buffered. A line, complete or
+    /// not, longer than `MAXIMUM_LINE_LENGTH` is an error.
+    pub(crate) fn next_line(&mut self) -> Result<Option<Vec<u8>>, LineTooLong> {
+        loop {
+            let terminator = self.bytes[self.scanned..]
+                .iter()
+                .position(|byte| matches!(*byte, LINE_TERMINATOR | TOLERATED_TERMINATOR));
+            let Some(offset) = terminator else {
+                self.scanned = self.bytes.len();
+                if self.bytes.len() > MAXIMUM_LINE_LENGTH {
+                    return Err(LineTooLong);
+                }
+                return Ok(None);
+            };
+            let end = self.scanned + offset;
+            self.scanned = 0;
+            if end > MAXIMUM_LINE_LENGTH {
+                return Err(LineTooLong);
+            }
+            let mut line: Vec<u8> = self.bytes.drain(..=end).collect();
+            line.pop();
+            if !line.is_empty() {
+                return Ok(Some(line));
+            }
         }
     }
 }
@@ -182,6 +220,40 @@ mod tests {
             .await
             .expect("result before deadline");
         assert!(matches!(result, Err(Error::Connection(_))), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn overlong_line_is_malformed() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let endless = vec![b'A'; MAXIMUM_LINE_LENGTH + 1];
+            stream.write_all(&endless).await.expect("write");
+            stream
+        });
+        let (mut reader, _writer) = connect(address).await;
+        let result = tokio::time::timeout(TEST_DEADLINE, reader.next_line())
+            .await
+            .expect("result before deadline");
+        assert!(matches!(result, Err(Error::Malformed(_))), "{result:?}");
+        drop(server.await.expect("server task"));
+    }
+
+    #[test]
+    fn line_buffer_keeps_partial_lines_and_limits_length() {
+        let mut buffer = LineBuffer::default();
+        buffer.extend(b"MV5");
+        assert_eq!(buffer.next_line(), Ok(None));
+        buffer.extend(b"5\r\nMU");
+        assert_eq!(buffer.next_line(), Ok(Some(b"MV55".to_vec())));
+        assert_eq!(buffer.next_line(), Ok(None));
+        buffer.extend(b"OFF\r");
+        assert_eq!(buffer.next_line(), Ok(Some(b"MUOFF".to_vec())));
+        buffer.extend(&vec![b'A'; MAXIMUM_LINE_LENGTH]);
+        assert_eq!(buffer.next_line(), Ok(None));
+        buffer.extend(b"A");
+        assert_eq!(buffer.next_line(), Err(LineTooLong));
     }
 
     #[tokio::test]

@@ -1,12 +1,12 @@
+use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use denon_protocol::{SoundMode, Source, StateChange, Volume, Zone, parse_line};
 use tokio::net::TcpStream;
-use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::Instant;
 
-use super::{Clients, Outgoing, lock, serve_lines};
+use super::{Clients, lock, serve_lines};
 use crate::telnet_io::TELNET_COMMAND_INTERVAL;
 
 const LINE_TERMINATOR: u8 = b'\r';
@@ -20,6 +20,10 @@ const STANDBY: &str = "STANDBY";
 const VOLUME_UP: &str = "MVUP";
 const VOLUME_DOWN: &str = "MVDOWN";
 const VOLUME_STEP_DECIBELS: f32 = 0.5;
+/// Measured: `MS?` answers the sound mode followed by these tone and signal lines. Other
+/// bursts are not modelled yet: `SI?` (video and ALS lines), `MSSMART ?`/`HD?` (Dirac slot
+/// list), and the Telnet lines the device emits when another client reads over HTTP.
+const SOUND_MODE_BURST: &[&str] = &["PSDRC", "PSLFE", "PSBAS", "PSTRE", "PSTONE CTRL", "SYSDA"];
 
 /// Line prefixes of one zone; zone 2 uses `Z2` for power, volume and source alike.
 struct ZoneTokens {
@@ -69,7 +73,7 @@ impl TelnetSide {
 
     /// The device loses commands that follow the previous one too closely, whichever client
     /// sent them, and a lost command still counts as the previous one.
-    fn handle_line(&self, sender: &UnboundedSender<Outgoing>, raw: &[u8]) {
+    fn handle_line(&self, raw: &[u8]) {
         let line = String::from_utf8_lossy(raw).into_owned();
         let now = Instant::now();
         let mut inner = lock(&self.inner);
@@ -81,13 +85,9 @@ impl TelnetSide {
         if too_soon {
             return;
         }
-        let reply = inner.state.handle_command(&line);
-        if !reply.requester.is_empty() {
-            // The requester may have disconnected meanwhile; nobody waits for the answer then.
-            let _ = sender.send(Outgoing::Bytes(encode(&reply.requester)));
-        }
-        if !reply.everyone.is_empty() {
-            self.clients.broadcast(&encode(&reply.everyone));
+        let lines = inner.state.handle_command(&line);
+        if !lines.is_empty() {
+            self.clients.broadcast(&encode(&lines));
         }
     }
 
@@ -113,7 +113,7 @@ pub(super) async fn serve(stream: TcpStream, side: Arc<TelnetSide>) {
         stream,
         &side.clients,
         Some(&side.split_reads),
-        |_, sender, line| side.handle_line(sender, &line),
+        |_, _, line| side.handle_line(&line),
     )
     .await;
 }
@@ -125,13 +125,6 @@ fn encode(lines: &[String]) -> Vec<u8> {
         bytes.push(LINE_TERMINATOR);
     }
     bytes
-}
-
-/// Lines for the client that asked, and lines every client receives.
-#[derive(Debug, Default)]
-pub(super) struct Reply {
-    pub(super) requester: Vec<String>,
-    pub(super) everyone: Vec<String>,
 }
 
 #[derive(Default)]
@@ -160,6 +153,9 @@ pub(super) struct TelnetState {
 impl TelnetState {
     /// The capture starts with the answers to a full query round; later lines are events
     /// recorded afterwards (a standby, for one), so the first value per family is the snapshot.
+    /// Static families keep only their first contiguous run of lines: a list such as
+    /// `OPSMLALL …`/`SSTTR … END` stays whole, while a later `SYSMI Stereo` event cannot make a
+    /// query answer two conflicting values.
     pub(super) fn from_fixture(fixture: &str) -> Self {
         let mut state = Self {
             main: ZoneValues::default(),
@@ -169,9 +165,21 @@ impl TelnetState {
             static_lines: Vec::new(),
         };
         let lines: Vec<&str> = fixture.lines().filter(|line| !line.is_empty()).collect();
+        let mut seen_families: HashSet<&str> = HashSet::new();
+        // The family that opened the current run of lines, and whether that run is its first.
+        let mut current_run: Option<(&str, bool)> = None;
         for line in &lines {
+            let family = family_token(line);
+            let run = match current_run {
+                Some((run_family, is_first)) if family.starts_with(run_family) => {
+                    (run_family, is_first)
+                }
+                _ => (family, seen_families.insert(family)),
+            };
+            current_run = Some(run);
+            let (_, is_first_run) = run;
             let is_new = !state.static_lines.iter().any(|known| known == line);
-            if is_new && !is_core(&parse_line(line.as_bytes())) {
+            if is_first_run && is_new && !is_core(&parse_line(line.as_bytes())) {
                 state.static_lines.push((*line).to_owned());
             }
         }
@@ -181,16 +189,12 @@ impl TelnetState {
         state
     }
 
-    pub(super) fn handle_command(&mut self, line: &str) -> Reply {
+    /// Every resulting line goes to all clients: the device broadcasts query answers too
+    /// (measured: a second client received the `PWON` answer to another client's `PW?`).
+    pub(super) fn handle_command(&mut self, line: &str) -> Vec<String> {
         match line.strip_suffix(QUERY_MARK) {
-            Some(stem) => Reply {
-                requester: self.answer_query(stem.trim_end()),
-                everyone: Vec::new(),
-            },
-            None => Reply {
-                requester: Vec::new(),
-                everyone: self.apply_command(line),
-            },
+            Some(stem) => self.answer_query(stem.trim_end()),
+            None => self.apply_command(line),
         }
     }
 
@@ -228,7 +232,13 @@ impl TelnetState {
         } else if stem == MAIN_ZONE.source {
             vec![self.source_line(Zone::Main)]
         } else if stem == SOUND_MODE {
-            vec![self.sound_mode_line()]
+            let burst = SOUND_MODE_BURST
+                .iter()
+                .flat_map(|family| self.static_answer(family))
+                .map(Some);
+            std::iter::once(self.sound_mode_line())
+                .chain(burst)
+                .collect()
         } else if stem == ZONE_2.power {
             vec![
                 self.power_line(Zone::Zone2),
@@ -238,14 +248,17 @@ impl TelnetState {
         } else if stem == ZONE_2.mute {
             vec![self.mute_line(Zone::Zone2)]
         } else {
-            self.static_lines
-                .iter()
-                .filter(|line| line.starts_with(stem))
-                .cloned()
-                .map(Some)
-                .collect()
+            self.static_answer(stem).into_iter().map(Some).collect()
         };
         lines.into_iter().flatten().collect()
+    }
+
+    fn static_answer(&self, prefix: &str) -> Vec<String> {
+        self.static_lines
+            .iter()
+            .filter(|line| line.starts_with(prefix))
+            .cloned()
+            .collect()
     }
 
     fn apply_command(&mut self, line: &str) -> Vec<String> {
@@ -301,6 +314,8 @@ impl TelnetState {
         let system_was_on = self.system_on();
         self.zone_mut(zone).on = Some(on);
         let mut lines = Vec::new();
+        // Assumed, not measured: the device reports the derived system power when a zone
+        // command flips it, as it reports `PW` lines on every other power change.
         if self.system_on() != system_was_on {
             lines.push(self.system_power_line());
         }
@@ -388,6 +403,11 @@ impl TelnetState {
     }
 }
 
+/// First word of a line, the family a static query answers by prefix.
+fn family_token(line: &str) -> &str {
+    line.split(' ').next().unwrap_or(line)
+}
+
 fn on_off(on: bool) -> &'static str {
     if on { ON } else { OFF }
 }
@@ -466,115 +486,99 @@ mod tests {
         TelnetState::from_fixture(profile.fixtures().telnet)
     }
 
-    fn answer(state: &mut TelnetState, line: &str) -> Reply {
+    fn answer(state: &mut TelnetState, line: &str) -> Vec<String> {
         state.handle_command(line)
     }
 
     #[test]
     fn fixture_snapshot_is_the_first_value_of_each_family() {
         let mut state = state(SimulatorProfile::X3800h);
-        assert_eq!(answer(&mut state, "PW?").requester, ["PWON"]);
-        assert_eq!(answer(&mut state, "ZM?").requester, ["ZMON"]);
-        assert_eq!(answer(&mut state, "MV?").requester, ["MV55", "MVMAX 84"]);
-        assert_eq!(answer(&mut state, "MU?").requester, ["MUOFF"]);
-        assert_eq!(answer(&mut state, "SI?").requester, ["SITV"]);
-        assert_eq!(answer(&mut state, "MS?").requester, ["MSMULTI CH IN"]);
-        assert_eq!(
-            answer(&mut state, "Z2?").requester,
-            ["Z2OFF", "Z2SOURCE", "Z240"]
-        );
-        assert_eq!(answer(&mut state, "Z2MU?").requester, ["Z2MUOFF"]);
+        assert_eq!(answer(&mut state, "PW?"), ["PWON"]);
+        assert_eq!(answer(&mut state, "ZM?"), ["ZMON"]);
+        assert_eq!(answer(&mut state, "MV?"), ["MV55", "MVMAX 84"]);
+        assert_eq!(answer(&mut state, "MU?"), ["MUOFF"]);
+        assert_eq!(answer(&mut state, "SI?"), ["SITV"]);
+        assert_eq!(answer(&mut state, "MS?")[0], "MSMULTI CH IN");
+        assert_eq!(answer(&mut state, "Z2?"), ["Z2OFF", "Z2SOURCE", "Z240"]);
+        assert_eq!(answer(&mut state, "Z2MU?"), ["Z2MUOFF"]);
     }
 
     #[test]
     fn other_queries_answer_matching_fixture_lines() {
         let mut state = state(SimulatorProfile::X3800h);
-        assert_eq!(answer(&mut state, "PSBAS ?").requester, ["PSBAS 50"]);
+        assert_eq!(answer(&mut state, "PSBAS ?"), ["PSBAS 50"]);
         assert_eq!(
-            answer(&mut state, "SSINFFRM ?")
-                .requester
-                .last()
-                .map(String::as_str),
+            answer(&mut state, "SSINFFRM ?").last().map(String::as_str),
             Some("SSINFFRM END")
         );
-        assert!(answer(&mut state, "XYZ?").requester.is_empty());
-        assert!(answer(&mut state, "?").requester.is_empty());
+        assert!(answer(&mut state, "XYZ?").is_empty());
+        assert!(answer(&mut state, "?").is_empty());
     }
 
     #[test]
     fn x3600h_profile_has_its_own_snapshot() {
         let mut state = state(SimulatorProfile::X3600h);
-        assert_eq!(answer(&mut state, "MV?").requester, ["MV47", "MVMAX 80"]);
-        assert_eq!(
-            answer(&mut state, "Z2?").requester,
-            ["Z2ON", "Z2SOURCE", "Z262"]
-        );
-        assert_eq!(answer(&mut state, "MU?").requester, ["MUON"]);
+        assert_eq!(answer(&mut state, "MV?"), ["MV47", "MVMAX 80"]);
+        assert_eq!(answer(&mut state, "Z2?"), ["Z2ON", "Z2SOURCE", "Z262"]);
+        assert_eq!(answer(&mut state, "MU?"), ["MUON"]);
     }
 
     #[test]
     fn set_commands_change_state_and_echo_to_everyone() {
         let mut state = state(SimulatorProfile::X3800h);
         let reply = answer(&mut state, "MV50");
-        assert!(reply.requester.is_empty());
-        assert_eq!(reply.everyone, ["MV50"]);
-        assert_eq!(answer(&mut state, "MVUP").everyone, ["MV505"]);
-        assert_eq!(answer(&mut state, "MVDOWN").everyone, ["MV50"]);
-        assert_eq!(answer(&mut state, "MUON").everyone, ["MUON"]);
-        assert_eq!(answer(&mut state, "SIBD").everyone, ["SIBD"]);
-        assert_eq!(answer(&mut state, "MSSTEREO").everyone, ["MSSTEREO"]);
-        assert_eq!(answer(&mut state, "MV?").requester, ["MV50", "MVMAX 84"]);
+        assert_eq!(reply, ["MV50"]);
+        assert_eq!(answer(&mut state, "MVUP"), ["MV505"]);
+        assert_eq!(answer(&mut state, "MVDOWN"), ["MV50"]);
+        assert_eq!(answer(&mut state, "MUON"), ["MUON"]);
+        assert_eq!(answer(&mut state, "SIBD"), ["SIBD"]);
+        assert_eq!(answer(&mut state, "MSSTEREO"), ["MSSTEREO"]);
+        assert_eq!(answer(&mut state, "MV?"), ["MV50", "MVMAX 84"]);
     }
 
     #[test]
     fn volume_is_clamped_to_the_maximum() {
         let mut state = state(SimulatorProfile::X3800h);
-        assert_eq!(answer(&mut state, "MV90").everyone, ["MV84"]);
-        assert_eq!(answer(&mut state, "MVUP").everyone, ["MV84"]);
-        assert_eq!(answer(&mut state, "MV00").everyone, ["MV00"]);
-        assert_eq!(answer(&mut state, "MVDOWN").everyone, ["MV00"]);
+        assert_eq!(answer(&mut state, "MV90"), ["MV84"]);
+        assert_eq!(answer(&mut state, "MVUP"), ["MV84"]);
+        assert_eq!(answer(&mut state, "MV00"), ["MV00"]);
+        assert_eq!(answer(&mut state, "MVDOWN"), ["MV00"]);
     }
 
     #[test]
     fn unknown_set_commands_are_ignored() {
         let mut state = state(SimulatorProfile::X3800h);
         let reply = answer(&mut state, "FOOBAR");
-        assert!(reply.requester.is_empty() && reply.everyone.is_empty());
+        assert!(reply.is_empty());
         let reply = answer(&mut state, "MVMAX 80");
-        assert!(reply.everyone.is_empty());
+        assert!(reply.is_empty());
     }
 
     #[test]
     fn zone_two_follows_its_own_power() {
         let mut state = state(SimulatorProfile::X3800h);
-        assert!(
-            answer(&mut state, "Z250").everyone.is_empty(),
-            "zone 2 starts off"
-        );
-        assert_eq!(answer(&mut state, "Z2ON").everyone, ["Z2ON"]);
-        assert_eq!(answer(&mut state, "Z250").everyone, ["Z250"]);
-        assert_eq!(answer(&mut state, "Z2OFF").everyone, ["Z2OFF"]);
+        assert!(answer(&mut state, "Z250").is_empty(), "zone 2 starts off");
+        assert_eq!(answer(&mut state, "Z2ON"), ["Z2ON"]);
+        assert_eq!(answer(&mut state, "Z250"), ["Z250"]);
+        assert_eq!(answer(&mut state, "Z2OFF"), ["Z2OFF"]);
     }
 
     #[test]
     fn system_power_switches_every_zone() {
         let mut state = state(SimulatorProfile::X3800h);
         assert_eq!(
-            answer(&mut state, "PWSTANDBY").everyone,
+            answer(&mut state, "PWSTANDBY"),
             ["PWSTANDBY", "ZMOFF", "Z2OFF"]
         );
-        assert_eq!(
-            answer(&mut state, "PWON").everyone,
-            ["PWON", "ZMON", "Z2ON"]
-        );
+        assert_eq!(answer(&mut state, "PWON"), ["PWON", "ZMON", "Z2ON"]);
     }
 
     #[test]
     fn zone_power_reports_changed_system_power() {
         let mut state = state(SimulatorProfile::X3800h);
-        assert_eq!(answer(&mut state, "ZMOFF").everyone, ["PWSTANDBY", "ZMOFF"]);
-        assert_eq!(answer(&mut state, "ZMON").everyone, ["PWON", "ZMON"]);
-        assert_eq!(answer(&mut state, "ZMON").everyone, ["ZMON"]);
+        assert_eq!(answer(&mut state, "ZMOFF"), ["PWSTANDBY", "ZMOFF"]);
+        assert_eq!(answer(&mut state, "ZMON"), ["PWON", "ZMON"]);
+        assert_eq!(answer(&mut state, "ZMON"), ["ZMON"]);
     }
 
     #[test]
@@ -583,17 +587,84 @@ mod tests {
         state.set_standby(true);
         for command in ["MV50", "MVUP", "MUON", "SIBD", "MSSTEREO"] {
             let reply = answer(&mut state, command);
-            assert!(reply.everyone.is_empty(), "{command} accepted in standby");
+            assert!(reply.is_empty(), "{command} accepted in standby");
         }
-        assert_eq!(answer(&mut state, "PW?").requester, ["PWSTANDBY"]);
-        assert_eq!(answer(&mut state, "MV?").requester, ["MV55", "MVMAX 84"]);
+        assert_eq!(answer(&mut state, "PW?"), ["PWSTANDBY"]);
+        assert_eq!(answer(&mut state, "MV?"), ["MV55", "MVMAX 84"]);
     }
 
     #[test]
     fn injected_lines_update_state() {
         let mut state = state(SimulatorProfile::X3800h);
         state.apply_injected("MV40");
-        assert_eq!(answer(&mut state, "MV?").requester, ["MV40", "MVMAX 84"]);
+        assert_eq!(answer(&mut state, "MV?"), ["MV40", "MVMAX 84"]);
+    }
+
+    #[test]
+    fn static_queries_answer_only_the_first_run_of_a_family() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert_eq!(answer(&mut state, "SYSMI ?"), ["SYSMI Multi Ch In"]);
+        assert_eq!(answer(&mut state, "SSSMG ?"), ["SSSMG MOV"]);
+        assert_eq!(
+            answer(&mut state, "OPINFINS ?"),
+            ["OPINFINS 22222211111111000000"]
+        );
+        assert_eq!(
+            answer(&mut state, "SSINFSIGRES ?"),
+            ["SSINFSIGRES I---", "SSINFSIGRES O1080p50"]
+        );
+        assert_eq!(
+            answer(&mut state, "SSTTR ?").last().map(String::as_str),
+            Some("SSTTR END")
+        );
+        let modes = answer(&mut state, "OPSMLALL ?");
+        assert_eq!(modes.last().map(String::as_str), Some("OPSMLALL END"));
+        assert!(
+            !modes.iter().any(|mode| mode.contains("Multi Ch In")),
+            "{modes:?}"
+        );
+    }
+
+    #[test]
+    fn sound_mode_query_answers_the_measured_burst() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert_eq!(
+            answer(&mut state, "MS?"),
+            [
+                "MSMULTI CH IN",
+                "PSDRC OFF",
+                "PSLFE 00",
+                "PSBAS 50",
+                "PSTRE 50",
+                "PSTONE CTRL OFF",
+                "SYSDA PCM"
+            ]
+        );
+    }
+
+    /// Lines until the connection stays silent for `SILENCE`.
+    async fn lines_until_silent(reader: &mut TelnetReader) -> Vec<String> {
+        let mut lines = Vec::new();
+        while let Ok(result) = tokio::time::timeout(SILENCE, reader.next_line()).await {
+            lines.push(String::from_utf8(result.expect("line")).expect("ascii line"));
+        }
+        lines
+    }
+
+    /// The commands the 100 ms rule accepts, recomputed from the recorded arrival times so
+    /// the expectation holds whatever delay the scheduler added between the sends.
+    fn accepted_commands(receiver: &SimulatedReceiver) -> Vec<String> {
+        let mut previous: Option<Instant> = None;
+        let mut accepted = Vec::new();
+        for (arrival, line) in receiver.sent_lines() {
+            let too_soon = previous
+                .is_some_and(|earlier| arrival.duration_since(earlier) < TELNET_COMMAND_INTERVAL);
+            previous = Some(arrival);
+            if !too_soon {
+                accepted.push(line);
+            }
+        }
+        accepted
     }
 
     #[tokio::test]
@@ -603,16 +674,14 @@ mod tests {
         writer.send("MV50").await.expect("send");
         tokio::time::sleep(FAST_GAP).await;
         writer.send("MV51").await.expect("send");
-        assert_eq!(line(&mut reader).await, "MV50");
-        assert_silent(&mut reader).await;
-        paced_send(&mut writer, "MV?").await;
-        assert_eq!(line(&mut reader).await, "MV50");
+        let echoes = lines_until_silent(&mut reader).await;
         let sent: Vec<String> = receiver
             .sent_lines()
             .into_iter()
             .map(|(_, line)| line)
             .collect();
-        assert_eq!(sent, ["MV50", "MV51", "MV?"]);
+        assert_eq!(sent, ["MV50", "MV51"]);
+        assert_eq!(echoes, accepted_commands(&receiver));
     }
 
     #[tokio::test]
@@ -624,8 +693,9 @@ mod tests {
             tokio::time::sleep(TELNET_COMMAND_INTERVAL * 6 / 10).await;
             writer.send(volume).await.expect("send");
         }
-        assert_eq!(line(&mut reader).await, "MV50");
-        assert_silent(&mut reader).await;
+        let echoes = lines_until_silent(&mut reader).await;
+        assert_eq!(receiver.sent_lines().len(), 4);
+        assert_eq!(echoes, accepted_commands(&receiver));
     }
 
     #[tokio::test]
@@ -639,7 +709,25 @@ mod tests {
         assert_eq!(line(&mut second_reader).await, "MUON");
         paced_send(&mut first_writer, "MU?").await;
         assert_eq!(line(&mut first_reader).await, "MUON");
-        assert_silent(&mut second_reader).await;
+        assert_eq!(line(&mut second_reader).await, "MUON");
+    }
+
+    #[tokio::test]
+    async fn query_answers_reach_every_client() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let (mut first_reader, mut first_writer) = connect(receiver.telnet_address()).await;
+        let (mut second_reader, mut second_writer) = connect(receiver.telnet_address()).await;
+        receiver.wait_for_telnet_clients(2).await;
+        first_writer.send("PW?").await.expect("send");
+        paced_send(&mut second_writer, "PW?").await;
+        assert_eq!(
+            lines_until_silent(&mut second_reader).await,
+            ["PWON", "PWON"]
+        );
+        assert_eq!(
+            lines_until_silent(&mut first_reader).await,
+            ["PWON", "PWON"]
+        );
     }
 
     #[tokio::test]

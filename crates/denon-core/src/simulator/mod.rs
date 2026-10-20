@@ -17,10 +17,10 @@ use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
-use crate::telnet_io::{READ_CHUNK_LENGTH, take_line};
+use crate::telnet_io::{LineBuffer, LineTooLong, READ_CHUNK_LENGTH};
 
 /// Relative to this file, so the fixtures are compiled in and `cargo test` works from anywhere.
 macro_rules! fixture {
@@ -212,13 +212,22 @@ async fn bind() -> (TcpListener, SocketAddr) {
     (listener, address)
 }
 
+/// Connection tasks live in the loop's `JoinSet`, so aborting the loop on drop also ends
+/// every connection it accepted.
 async fn accept_loop<Serve, Connection>(listener: TcpListener, serve: Serve)
 where
     Serve: Fn(TcpStream) -> Connection,
     Connection: Future<Output = ()> + Send + 'static,
 {
-    while let Ok((stream, _)) = listener.accept().await {
-        tokio::spawn(serve(stream));
+    let mut connections = JoinSet::new();
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let Ok((stream, _)) = accepted else { return };
+                connections.spawn(serve(stream));
+            }
+            Some(_) = connections.join_next(), if !connections.is_empty() => {}
+        }
     }
 }
 
@@ -309,7 +318,7 @@ async fn serve_lines<Handle>(
     let (sender, mut outgoing) = unbounded_channel();
     let id = clients.add(sender.clone());
     let (mut read_half, mut write_half) = stream.into_split();
-    let mut buffer = Vec::new();
+    let mut buffer = LineBuffer::default();
     let mut chunk = [0_u8; READ_CHUNK_LENGTH];
     loop {
         tokio::select! {
@@ -318,9 +327,17 @@ async fn serve_lines<Handle>(
                     Ok(0) | Err(_) => break,
                     Ok(count) => count,
                 };
-                buffer.extend_from_slice(&chunk[..count]);
-                while let Some(line) = take_line(&mut buffer) {
-                    handle_line(id, &sender, line);
+                buffer.extend(&chunk[..count]);
+                let within_limit = loop {
+                    match buffer.next_line() {
+                        Ok(Some(line)) => handle_line(id, &sender, line),
+                        Ok(None) => break true,
+                        Err(LineTooLong) => break false,
+                    }
+                };
+                // A client that never ends its line is cut off, as the reader does.
+                if !within_limit {
+                    break;
                 }
             }
             message = outgoing.recv() => {

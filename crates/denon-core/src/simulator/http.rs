@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -51,6 +52,10 @@ const CONTENT_LENGTH_HEADER: &str = "content-length";
 /// Far above any request the client sends; stops a broken peer from growing the buffer.
 const MAXIMUM_HEADER_LENGTH: usize = 16 * 1024;
 const READ_CHUNK_LENGTH: usize = 4096;
+/// AppCommand bodies are a few hundred bytes; anything far larger is a broken client.
+const MAXIMUM_BODY_LENGTH: usize = 64 * 1024;
+/// A client that stalls mid-request must not keep a simulator task alive forever.
+const HTTP_READ_DEADLINE: Duration = Duration::from_secs(2);
 
 pub(super) struct HttpSide {
     fixtures: Fixtures,
@@ -131,7 +136,10 @@ impl Response {
 
 /// One request per connection, answered with `Connection: close`.
 pub(super) async fn serve(mut stream: TcpStream, side: Arc<HttpSide>) {
-    let request = read_request(&mut stream).await;
+    let request = tokio::time::timeout(HTTP_READ_DEADLINE, read_request(&mut stream))
+        .await
+        .ok()
+        .flatten();
     let available = side.available.load(Ordering::SeqCst);
     let response = match request {
         None => Response::empty(Status::BadRequest),
@@ -169,6 +177,9 @@ async fn read_request(stream: &mut TcpStream) -> Option<Request> {
         .filter_map(|line| line.split_once(':'))
         .find(|(name, _)| name.trim().eq_ignore_ascii_case(CONTENT_LENGTH_HEADER))
         .map_or(Some(0), |(_, value)| value.trim().parse::<usize>().ok())?;
+    if content_length > MAXIMUM_BODY_LENGTH {
+        return None;
+    }
     let mut body = received[header_length..].to_vec();
     while body.len() < content_length {
         let count = stream.read(&mut chunk).await.ok()?;
@@ -283,6 +294,7 @@ fn command_names(body: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
+    use std::time::Duration;
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
@@ -290,6 +302,9 @@ mod tests {
     use super::*;
     use crate::simulator::{SimulatedReceiver, SimulatorProfile};
 
+    const TEST_DEADLINE: Duration = Duration::from_secs(2);
+    /// Lets the accept loop pick up the connection before the test acts on it.
+    const SETTLE: Duration = Duration::from_millis(50);
     const SINGLE_LINE_BODY: &str =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><tx><cmd id=\"1\">GetAllZoneVolume</cmd></tx>";
 
@@ -449,6 +464,48 @@ mod tests {
         receiver.set_http_available(true);
         let (status, _) = exchange(receiver.http_address(), &get("/goform/Deviceinfo.xml")).await;
         assert_eq!(status, 200);
+    }
+
+    #[tokio::test]
+    async fn oversized_body_is_rejected() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let request = format!(
+            "POST {APP_COMMAND_PATH} HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            MAXIMUM_BODY_LENGTH + 1
+        );
+        let (status, _) =
+            tokio::time::timeout(TEST_DEADLINE, exchange(receiver.http_address(), &request))
+                .await
+                .expect("answer before deadline");
+        assert_eq!(status, 400);
+    }
+
+    #[tokio::test]
+    async fn stalled_request_times_out() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let deadline = HTTP_READ_DEADLINE + TEST_DEADLINE;
+        let partial = "GET /goform/Deviceinfo.xml HTTP/1.1\r\n";
+        let (status, _) =
+            tokio::time::timeout(deadline, exchange(receiver.http_address(), partial))
+                .await
+                .expect("answer before deadline");
+        assert_eq!(status, 400);
+    }
+
+    #[tokio::test]
+    async fn open_connections_close_when_the_simulator_is_dropped() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let mut stream = TcpStream::connect(receiver.http_address())
+            .await
+            .expect("connect");
+        stream.write_all(b"GET /").await.expect("write");
+        tokio::time::sleep(SETTLE).await;
+        drop(receiver);
+        let mut rest = Vec::new();
+        let closed = tokio::time::timeout(HTTP_READ_DEADLINE / 2, stream.read_to_end(&mut rest))
+            .await
+            .expect("connection closed before the read deadline");
+        assert!(closed.is_err() || rest.is_empty(), "{rest:?}");
     }
 
     #[tokio::test]
