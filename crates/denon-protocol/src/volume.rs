@@ -4,6 +4,7 @@ const HALF_STEPS_PER_UNIT: f32 = 2.0;
 const MAXIMUM_HALF_STEPS: u16 = 199;
 const DECIBEL_OFFSET: f32 = 80.0;
 const HALF_STEP_DIGIT: u8 = b'5';
+const NOT_A_HALF_STEP: &str = "volume must be a multiple of 0.5 dB";
 
 /// Absolute volume in half steps (55.5 is stored as 111).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -53,14 +54,18 @@ impl Volume {
 
     pub fn from_decibels(decibels: f32) -> Result<Self, ProtocolError> {
         let half_steps = (decibels + DECIBEL_OFFSET) * HALF_STEPS_PER_UNIT;
-        let is_half_step = half_steps.fract() == 0.0;
         let in_range = (0.0..=f32::from(MAXIMUM_HALF_STEPS)).contains(&half_steps);
-        if !is_half_step || !in_range {
+        if !in_range {
             return Err(ProtocolError::OutOfRange {
                 value: decibels.to_string(),
                 minimum: (-DECIBEL_OFFSET).to_string(),
                 maximum: (f32::from(MAXIMUM_HALF_STEPS) / HALF_STEPS_PER_UNIT - DECIBEL_OFFSET)
                     .to_string(),
+            });
+        }
+        if half_steps.fract() != 0.0 {
+            return Err(ProtocolError::Unsupported {
+                reason: NOT_A_HALF_STEP.to_owned(),
             });
         }
         Ok(Self(half_steps as u16))
@@ -109,10 +114,12 @@ mod tests {
 
     #[test]
     fn rejects_non_half_step_decibels() {
-        assert!(matches!(
+        assert_eq!(
             Volume::from_decibels(-25.3),
-            Err(ProtocolError::OutOfRange { .. })
-        ));
+            Err(ProtocolError::Unsupported {
+                reason: "volume must be a multiple of 0.5 dB".to_owned(),
+            })
+        );
     }
 
     #[test]
