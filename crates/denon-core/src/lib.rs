@@ -3,6 +3,8 @@ mod auxiliary;
 mod configuration;
 mod connection;
 mod error;
+mod heos_link;
+mod http;
 mod queue;
 #[cfg(feature = "test-support")]
 mod simulator;

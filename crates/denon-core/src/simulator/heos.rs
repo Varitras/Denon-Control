@@ -1,13 +1,14 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::{ClientId, Clients, Outgoing, fixture, serve_lines};
+use super::{ClientId, Clients, Outgoing, fixture, lock, serve_lines};
 
 const PLAYERS_RESPONSE: &str = fixture!("http/heos_get_players.json");
 /// Synthetic: no now-playing answer was captured, the shape follows the HEOS CLI specification.
 const NOW_PLAYING_RESPONSE: &str = fixture!("http/heos_now_playing.json");
+const FIXTURE_SONG: &str = "SONG_TITLE";
 const SCHEME: &str = "heos://";
 const LINE_END: &str = "\r\n";
 const GET_PLAYERS: &str = "player/get_players";
@@ -19,20 +20,38 @@ const FAILURE: &str = "fail";
 /// Error id 1 of the HEOS CLI specification.
 const UNRECOGNISED_COMMAND: &str = "eid=1&text=Unrecognized Command";
 
-#[derive(Default)]
 pub(super) struct HeosSide {
-    connections: Clients,
+    pub(super) connections: Clients,
     subscribers: Clients,
+    players: String,
+    now_playing: Mutex<String>,
 }
 
 impl HeosSide {
+    /// The player list names the simulator's own address for this model, so a client finds
+    /// its receiver among the players as it would on the real network.
+    pub(super) fn new(player_address: &str, own_address: &str) -> Self {
+        Self {
+            connections: Clients::default(),
+            subscribers: Clients::default(),
+            players: PLAYERS_RESPONSE
+                .trim_end()
+                .replace(player_address, own_address),
+            now_playing: Mutex::new(NOW_PLAYING_RESPONSE.trim_end().to_owned()),
+        }
+    }
+
+    pub(super) fn set_now_playing_song(&self, song: &str) {
+        *lock(&self.now_playing) = NOW_PLAYING_RESPONSE.trim_end().replace(FIXTURE_SONG, song);
+    }
+
     fn handle_line(&self, id: ClientId, sender: &UnboundedSender<Outgoing>, raw: &[u8]) {
         let line = String::from_utf8_lossy(raw);
         let request = line.strip_prefix(SCHEME).unwrap_or(&line);
         let (command, query) = request.split_once('?').unwrap_or((request, ""));
         let reply = match command {
-            GET_PLAYERS => PLAYERS_RESPONSE.trim_end().to_owned(),
-            GET_NOW_PLAYING => NOW_PLAYING_RESPONSE.trim_end().to_owned(),
+            GET_PLAYERS => self.players.clone(),
+            GET_NOW_PLAYING => lock(&self.now_playing).clone(),
             REGISTER_FOR_EVENTS => {
                 if query == ENABLE_EVENTS {
                     self.subscribers.insert(id, sender.clone());

@@ -7,11 +7,12 @@ mod sync;
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use denon_protocol::{
-    Capabilities, Changed, Command, ConfirmationRule, Identity, QueryTarget, ReceiverState,
-    StateChange, VolumeDisplay, encode, parse_line,
+    Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity, NowPlaying, QueryTarget,
+    ReceiverState, StateChange, VolumeDisplay, XmlElement, Zone, encode, parse_line,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -19,12 +20,14 @@ use tracing::Instrument;
 
 use self::pending::{Confirmations, Reply, Resolved, answer};
 use self::sync::{Progress, SYNCHRONISATION_QUERIES, Synchronisation};
-use crate::auxiliary::{DEVICE_INFO_PORT, read_capabilities, read_volume_display};
+use crate::auxiliary::{Auxiliary, HeosSession, is_heos_source};
 use crate::configuration::DeviceConfiguration;
 use crate::connection::{
     BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
 };
 use crate::error::Error;
+use crate::heos_link::HEOS_PORT;
+use crate::http::{DEVICE_INFO_PORT, DIRAC_PORT, WEB_CONTROL_HTTP_PORT, WEB_CONTROL_HTTPS_PORT};
 use crate::queue::{CommandQueue, Priority, QueuedCommand};
 use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
 
@@ -62,6 +65,12 @@ pub struct Snapshot {
 pub struct DevicePorts {
     pub telnet: u16,
     pub device_info: u16,
+    /// First Web Control candidate, plain HTTP.
+    pub web_control_http: u16,
+    /// Second Web Control candidate, HTTPS with a self-signed certificate.
+    pub web_control_https: u16,
+    pub dirac: u16,
+    pub heos: u16,
 }
 
 impl Default for DevicePorts {
@@ -69,6 +78,10 @@ impl Default for DevicePorts {
         Self {
             telnet: TELNET_PORT,
             device_info: DEVICE_INFO_PORT,
+            web_control_http: WEB_CONTROL_HTTP_PORT,
+            web_control_https: WEB_CONTROL_HTTPS_PORT,
+            dirac: DIRAC_PORT,
+            heos: HEOS_PORT,
         }
     }
 }
@@ -93,10 +106,22 @@ impl Receiver {
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
         });
+        let (queue_idle, queue_idle_receiver) = watch::channel(true);
+        let (published_capabilities, capabilities_receiver) = watch::channel(None);
+        let auxiliary = Arc::new(Auxiliary::new(
+            &device,
+            ports,
+            queue_idle_receiver,
+            capabilities_receiver,
+        ));
         let span = tracing::info_span!("receiver", name = %device.name);
         let actor = Actor {
             host: device.host,
             ports,
+            auxiliary: Arc::clone(&auxiliary),
+            queue_idle,
+            published_capabilities,
+            heos_session: None,
             requests: request_receiver,
             events: events.clone(),
             snapshot,
@@ -119,6 +144,7 @@ impl Receiver {
             requests,
             events,
             snapshot: snapshot_receiver,
+            auxiliary,
         }
     }
 }
@@ -128,6 +154,7 @@ pub struct ReceiverHandle {
     requests: mpsc::Sender<Request>,
     events: broadcast::Sender<Event>,
     snapshot: watch::Receiver<Snapshot>,
+    auxiliary: Arc<Auxiliary>,
 }
 
 impl ReceiverHandle {
@@ -149,6 +176,33 @@ impl ReceiverHandle {
 
     pub fn snapshot(&self) -> Snapshot {
         self.snapshot.borrow().clone()
+    }
+
+    /// One Web Control `/ajax` setup page (`area`, `type=kind`) with its raw codes. The Web
+    /// Control address is detected on the first read. Auxiliary reads of one receiver run one
+    /// at a time and only while no Telnet command is queued.
+    pub async fn read_setup(&self, area: &str, kind: u16) -> Result<XmlElement, Error> {
+        self.auxiliary.read_setup(area, kind).await
+    }
+
+    /// `Error::Unsupported` on models without Dirac Live and while the capabilities are not
+    /// yet known.
+    pub async fn read_dirac_slots(&self) -> Result<Vec<DiracSlot>, Error> {
+        self.auxiliary.read_dirac_slots().await
+    }
+
+    /// The answers to the named AppCommand `Get…` commands, one element per command.
+    pub async fn read_app_command(&self, commands: &[&str]) -> Result<Vec<XmlElement>, Error> {
+        self.auxiliary.read_app_command(commands).await
+    }
+
+    /// HEOS now playing; `None` while the main zone plays no HEOS source, because HEOS
+    /// describes its streaming module, not what the receiver plays.
+    pub async fn read_now_playing(&self) -> Result<Option<NowPlaying>, Error> {
+        if !is_heos_source(self.snapshot.borrow().state.main.source.as_ref()) {
+            return Ok(None);
+        }
+        self.auxiliary.read_now_playing().await
     }
 
     /// Stops the actor of every clone of this handle; waiting callers get `Error::Shutdown`.
@@ -183,6 +237,12 @@ enum SynchronisationPhase {
 struct Actor {
     host: String,
     ports: DevicePorts,
+    auxiliary: Arc<Auxiliary>,
+    /// Auxiliary reads wait for `true`.
+    queue_idle: watch::Sender<bool>,
+    /// The copy of `capabilities` that auxiliary reads check.
+    published_capabilities: watch::Sender<Option<Capabilities>>,
+    heos_session: Option<HeosSession>,
     requests: mpsc::Receiver<Request>,
     events: broadcast::Sender<Event>,
     /// The single copy of the state: the actor mutates it in place, handles clone it.
@@ -229,6 +289,7 @@ impl Actor {
                     self.device_info_read = None;
                     self.on_device_info(device_info);
                 }
+                media = next_media(&mut self.heos_session) => self.on_media(media),
                 line = next_line(&mut self.reader) => self.on_line(line),
                 () = sleep_until(wake_at) => self.on_timer().await,
             }
@@ -284,7 +345,8 @@ impl Actor {
     /// into the old identity. Last-known values stay visible while `Waiting`, marked by the
     /// connection state; the diagnostics buffer is history, not state, and is kept.
     fn forget_previous_connection(&mut self) {
-        self.capabilities = None;
+        self.set_capabilities(None);
+        self.heos_session = None;
         self.device_info_failures = 0;
         self.snapshot.send_modify(|snapshot| {
             let unrecognised = std::mem::take(&mut snapshot.state.unrecognised);
@@ -296,12 +358,11 @@ impl Actor {
     }
 
     fn start_device_info_read(&mut self) {
-        let host = self.host.clone();
-        let port = self.ports.device_info;
+        let auxiliary = Arc::clone(&self.auxiliary);
         self.device_info_read = Some(Box::pin(async move {
             let (capabilities, volume_display) = tokio::join!(
-                read_capabilities(&host, port),
-                read_volume_display(&host, port)
+                auxiliary.read_capabilities(),
+                auxiliary.read_volume_display()
             );
             DeviceInfo {
                 capabilities,
@@ -321,7 +382,7 @@ impl Actor {
         let learned = match device_info.capabilities {
             Ok(capabilities) => {
                 self.establish_identity(&capabilities);
-                self.capabilities = Some(capabilities);
+                self.set_capabilities(Some(capabilities));
                 self.device_info_failures = 0;
                 true
             }
@@ -344,6 +405,12 @@ impl Actor {
             return;
         }
         self.schedule_device_info_retry(now);
+    }
+
+    fn set_capabilities(&mut self, capabilities: Option<Capabilities>) {
+        self.published_capabilities
+            .send_replace(capabilities.clone());
+        self.capabilities = capabilities;
     }
 
     /// Identity must exist before the firmware lines arrive, or the state model drops them.
@@ -419,6 +486,53 @@ impl Actor {
             changed = snapshot.state.apply(change);
             changed.is_some()
         });
+        let Some(changed) = changed else {
+            return;
+        };
+        let main_source_changed = matches!(
+            changed,
+            Changed::ZoneSource {
+                zone: Zone::Main,
+                ..
+            }
+        );
+        self.publish(Event::Changed(changed));
+        if main_source_changed {
+            self.follow_heos_source();
+        }
+    }
+
+    /// HEOS describes its streaming module, so its media is only the receiver's while the main
+    /// zone plays a HEOS source; the HEOS connection with its change events lives that long.
+    fn follow_heos_source(&mut self) {
+        let heos_active = is_heos_source(self.snapshot.borrow().state.main.source.as_ref());
+        match (heos_active, self.heos_session.is_some()) {
+            (true, false) => {
+                self.heos_session = Some(HeosSession::start(Arc::clone(&self.auxiliary)));
+            }
+            (false, true) => {
+                self.heos_session = None;
+                self.set_media(None);
+            }
+            _ => {}
+        }
+    }
+
+    /// `None` from the session means it ended (HEOS failed); its media is then unknown.
+    fn on_media(&mut self, media: Option<Option<NowPlaying>>) {
+        let Some(media) = media else {
+            self.heos_session = None;
+            return self.set_media(None);
+        };
+        self.set_media(media);
+    }
+
+    fn set_media(&mut self, media: Option<NowPlaying>) {
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_media(media);
+            changed.is_some()
+        });
         if let Some(changed) = changed {
             self.publish(Event::Changed(changed));
         }
@@ -445,7 +559,17 @@ impl Actor {
             replies.extend(earlier.into_iter().flatten());
         }
         self.queued_replies.insert(ticket, replies);
+        self.publish_queue_idle();
         ticket
+    }
+
+    fn publish_queue_idle(&self) {
+        let idle = self.queue.is_empty();
+        self.queue_idle.send_if_modified(|published| {
+            let changed = *published != idle;
+            *published = idle;
+            changed
+        });
     }
 
     /// `MVMAX` follows the input signal, so the volume limit comes from the live state rather
@@ -502,6 +626,7 @@ impl Actor {
         let Some(item) = self.queue.pop_ready(now) else {
             return;
         };
+        self.publish_queue_idle();
         let replies = self.queued_replies.remove(&item.ticket).unwrap_or_default();
         let line = match self.encode_for_device(&item.command) {
             Ok(line) => line,
@@ -611,6 +736,7 @@ impl Actor {
         self.answer_waiting(&Error::Shutdown, now);
         self.reader = None;
         self.writer = None;
+        self.heos_session = None;
         self.machine.on_shutdown();
         self.publish_connection();
     }
@@ -621,6 +747,7 @@ impl Actor {
             answer(replies, &Err(error.clone()));
         }
         self.queue = CommandQueue::new(now);
+        self.publish_queue_idle();
     }
 
     fn publish_connection(&mut self) {
@@ -645,6 +772,13 @@ async fn completion<Output>(
 ) -> Output {
     match slot {
         Some(future) => future.await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn next_media(session: &mut Option<HeosSession>) -> Option<Option<NowPlaying>> {
+    match session {
+        Some(session) => session.updates.recv().await,
         None => std::future::pending().await,
     }
 }

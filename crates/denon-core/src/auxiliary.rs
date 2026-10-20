@@ -1,89 +1,280 @@
-//! Reads over the receiver's HTTP port 8080 that complement the Telnet state.
+//! Reads that complement the Telnet state: device info on 8080, Web Control `/ajax`,
+//! AppCommand, Dirac Live and HEOS now playing.
 
 use std::sync::Arc;
-use std::time::Duration;
 
-use denon_protocol::{Capabilities, VolumeDisplay, parse_device_info, parse_status_lite};
+use denon_protocol::{
+    Capabilities, DiracSlot, KnownSource, NowPlaying, Source, VolumeDisplay, XmlElement,
+    app_command_request, parse_app_command_response, parse_device_info, parse_dirac_slots,
+    parse_status_lite, parse_xml_tree,
+};
+use tokio::sync::{Mutex, MutexGuard, OnceCell, mpsc, watch};
 
+use crate::actor::DevicePorts;
+use crate::configuration::DeviceConfiguration;
 use crate::error::Error;
+use crate::heos_link::HeosLink;
+use crate::http::{DeviceHttp, detect_web_control};
 
-pub(crate) const DEVICE_INFO_PORT: u16 = 8080;
-/// Port 8080 can hang for about a minute (measured after the tuner page); this deadline keeps
-/// room for the Telnet queries of synchronisation inside `CONNECT_DEADLINE`.
-pub(crate) const DEVICE_INFO_DEADLINE: Duration = Duration::from_secs(3);
 const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
 const STATUS_LITE_PATH: &str = "/goform/formMainZone_MainZoneXmlStatusLite.xml";
+const APP_COMMAND_PATH: &str = "/goform/AppCommand.xml";
+const DIRAC_SLOTS_PATH: &str = "/api/list-slots";
+/// Only the latest value matters; the follower waits while the actor is busy.
+const MEDIA_UPDATE_CAPACITY: usize = 1;
+/// The Web Control areas measured on the X3800H; the area becomes a path segment, so only
+/// these names are ever put into a URL.
+const SETUP_AREAS: &[&str] = &[
+    "globals", "info", "audio", "inputs", "speakers", "video", "network", "general", "option",
+    "control", "advanced", "account",
+];
 
-pub(crate) async fn read_capabilities(host: &str, port: u16) -> Result<Capabilities, Error> {
-    let body = get(host, port, DEVICE_INFO_PATH).await?;
-    Ok(parse_device_info(&body)?)
+/// Shared by the actor and every handle of one receiver.
+pub(crate) struct Auxiliary {
+    host: String,
+    ports: DevicePorts,
+    http: Result<DeviceHttp, Error>,
+    configured_web_control: Option<String>,
+    web_control: OnceCell<String>,
+    /// Serialises the auxiliary reads of this receiver.
+    turn: Mutex<()>,
+    queue_idle: watch::Receiver<bool>,
+    capabilities: watch::Receiver<Option<Capabilities>>,
 }
 
-pub(crate) async fn read_volume_display(host: &str, port: u16) -> Result<VolumeDisplay, Error> {
-    let body = get(host, port, STATUS_LITE_PATH).await?;
-    parse_status_lite(&body)?
-        .volume_display
-        .ok_or_else(|| Error::Malformed("status lacks a known volume display".to_owned()))
-}
-
-async fn get(host: &str, port: u16, path: &str) -> Result<String, Error> {
-    let url = format!("http://{}:{port}{path}", url_host(host));
-    let response = client()?
-        .get(&url)
-        .send()
-        .await
-        .map_err(|error| Error::Connection(format!("GET {path}: {error}")))?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(Error::DeviceReported(format!("HTTP {status} for {path}")));
+impl Auxiliary {
+    pub(crate) fn new(
+        device: &DeviceConfiguration,
+        ports: DevicePorts,
+        queue_idle: watch::Receiver<bool>,
+        capabilities: watch::Receiver<Option<Capabilities>>,
+    ) -> Self {
+        Self {
+            host: device.host.clone(),
+            ports,
+            http: DeviceHttp::new(&device.host, ports),
+            configured_web_control: device.web_control_url.clone(),
+            web_control: OnceCell::new(),
+            turn: Mutex::new(()),
+            queue_idle,
+            capabilities,
+        }
     }
-    response
-        .text()
-        .await
-        .map_err(|error| Error::Connection(format!("GET {path}: {error}")))
-}
 
-/// Port 8080 is plain HTTP, so no certificate is ever trusted: the TLS setup only satisfies
-/// reqwest, which needs a crypto provider before it builds any client.
-fn client() -> Result<reqwest::Client, Error> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let tls = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|error| Error::Connection(format!("TLS setup: {error}")))?
-        .with_root_certificates(rustls::RootCertStore::empty())
-        .with_no_client_auth();
-    reqwest::Client::builder()
-        .tls_backend_preconfigured(tls)
-        // The receiver sits in the local network; a proxy from the environment cannot reach it.
-        .no_proxy()
-        .timeout(DEVICE_INFO_DEADLINE)
-        .build()
-        .map_err(|error| Error::Connection(format!("HTTP client: {error}")))
-}
-
-/// An IPv6 literal needs brackets inside a URL.
-fn url_host(host: &str) -> String {
-    if host.contains(':') {
-        return format!("[{host}]");
+    /// Exempt from the turn: synchronisation waits for it, and it is plain HTTP on 8080,
+    /// not `/ajax`.
+    pub(crate) async fn read_capabilities(&self) -> Result<Capabilities, Error> {
+        let body = self
+            .get_plain(self.ports.device_info, DEVICE_INFO_PATH)
+            .await?;
+        Ok(parse_device_info(&body)?)
     }
-    host.to_owned()
+
+    /// Exempt from the turn for the same reason as `read_capabilities`.
+    pub(crate) async fn read_volume_display(&self) -> Result<VolumeDisplay, Error> {
+        let body = self
+            .get_plain(self.ports.device_info, STATUS_LITE_PATH)
+            .await?;
+        parse_status_lite(&body)?
+            .volume_display
+            .ok_or_else(|| Error::Malformed("status lacks a known volume display".to_owned()))
+    }
+
+    pub(crate) async fn read_setup(&self, area: &str, kind: u16) -> Result<XmlElement, Error> {
+        if !SETUP_AREAS.contains(&area) {
+            return Err(Error::Unsupported(format!("unknown setup area {area:?}")));
+        }
+        let _turn = self.take_turn().await?;
+        let http = self.http()?;
+        let base = self
+            .web_control
+            .get_or_try_init(|| detect_web_control(http, self.configured_web_control.as_deref()))
+            .await?;
+        let body = http
+            .get(&format!("{base}/ajax/{area}/get_config?type={kind}"))
+            .await?;
+        Ok(parse_xml_tree(&body)?)
+    }
+
+    pub(crate) async fn read_dirac_slots(&self) -> Result<Vec<DiracSlot>, Error> {
+        let has_dirac = self
+            .capabilities
+            .borrow()
+            .as_ref()
+            .map(|capabilities| capabilities.has_dirac);
+        match has_dirac {
+            None => return Err(Error::Unsupported("capabilities not yet known".to_owned())),
+            Some(false) => {
+                return Err(Error::Unsupported("no Dirac Live on this model".to_owned()));
+            }
+            Some(true) => {}
+        }
+        let _turn = self.take_turn().await?;
+        let body = self.get_plain(self.ports.dirac, DIRAC_SLOTS_PATH).await?;
+        Ok(parse_dirac_slots(&body)?)
+    }
+
+    pub(crate) async fn read_app_command(
+        &self,
+        commands: &[&str],
+    ) -> Result<Vec<XmlElement>, Error> {
+        if let Some(invalid) = commands.iter().find(|command| !is_command_name(command)) {
+            return Err(Error::Unsupported(format!(
+                "not an AppCommand name: {invalid:?}"
+            )));
+        }
+        let _turn = self.take_turn().await?;
+        let http = self.http()?;
+        let url = http.url(self.ports.device_info, APP_COMMAND_PATH);
+        let body = http.post_xml(&url, app_command_request(commands)).await?;
+        Ok(parse_app_command_response(&body)?)
+    }
+
+    pub(crate) async fn read_now_playing(&self) -> Result<Option<NowPlaying>, Error> {
+        let _turn = self.take_turn().await?;
+        let mut link = HeosLink::connect(&self.host, self.ports.heos).await?;
+        link.find_own_player(&self.host).await?;
+        link.now_playing().await
+    }
+
+    /// Feeds `updates` with now playing until the receiver drops it or HEOS fails; the HEOS
+    /// connection lives exactly as long as this future.
+    pub(crate) async fn follow_now_playing(&self, updates: mpsc::Sender<Option<NowPlaying>>) {
+        if let Err(error) = self.stream_now_playing(&updates).await {
+            tracing::warn!(%error, "HEOS now playing unavailable");
+        }
+    }
+
+    async fn stream_now_playing(
+        &self,
+        updates: &mpsc::Sender<Option<NowPlaying>>,
+    ) -> Result<(), Error> {
+        let mut link = HeosLink::connect(&self.host, self.ports.heos).await?;
+        {
+            let _turn = self.take_turn().await?;
+            link.register_for_events().await?;
+            link.find_own_player(&self.host).await?;
+        }
+        loop {
+            let media = {
+                let _turn = self.take_turn().await?;
+                link.now_playing().await?
+            };
+            if updates.send(media).await.is_err() {
+                return Ok(());
+            }
+            link.wait_for_now_playing_change().await?;
+        }
+    }
+
+    /// `/ajax` reads make the receiver emit many Telnet lines, so no auxiliary read
+    /// starts while Telnet commands are queued (measured: answers are delayed, not lost).
+    async fn take_turn(&self) -> Result<MutexGuard<'_, ()>, Error> {
+        let turn = self.turn.lock().await;
+        let mut queue_idle = self.queue_idle.clone();
+        queue_idle
+            .wait_for(|idle| *idle)
+            .await
+            .map_err(|_| Error::Shutdown)?;
+        Ok(turn)
+    }
+
+    fn http(&self) -> Result<&DeviceHttp, Error> {
+        self.http.as_ref().map_err(Clone::clone)
+    }
+
+    async fn get_plain(&self, port: u16, path: &str) -> Result<String, Error> {
+        let http = self.http()?;
+        http.get(&http.url(port, path)).await
+    }
+}
+
+pub(crate) fn is_heos_source(source: Option<&Source>) -> bool {
+    matches!(source, Some(Source::Known(KnownSource::Network)))
+}
+
+/// The name becomes element text of the request body; letters and digits only, as every
+/// documented AppCommand name is.
+fn is_command_name(command: &str) -> bool {
+    !command.is_empty()
+        && command
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric())
+}
+
+/// The HEOS connection of the actor, open while the main zone plays a HEOS source.
+pub(crate) struct HeosSession {
+    task: tokio::task::JoinHandle<()>,
+    pub(crate) updates: mpsc::Receiver<Option<NowPlaying>>,
+}
+
+impl HeosSession {
+    pub(crate) fn start(auxiliary: Arc<Auxiliary>) -> Self {
+        let (sender, updates) = mpsc::channel(MEDIA_UPDATE_CAPACITY);
+        let task = tokio::spawn(tracing::Instrument::in_current_span(async move {
+            auxiliary.follow_now_playing(sender).await;
+        }));
+        Self { task, updates }
+    }
+}
+
+/// Aborting the task drops the HEOS connection.
+impl Drop for HeosSession {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::simulator::{SimulatedReceiver, SimulatorProfile};
+
+    /// Real time; long enough for a ready future to have completed.
+    const SETTLE: Duration = Duration::from_millis(100);
+
+    struct Harness {
+        auxiliary: Arc<Auxiliary>,
+        queue_idle: watch::Sender<bool>,
+        _capabilities: watch::Sender<Option<Capabilities>>,
+    }
+
+    fn harness(receiver: &SimulatedReceiver) -> Harness {
+        let device = DeviceConfiguration {
+            name: "Simulated".to_owned(),
+            host: receiver.telnet_address().ip().to_string(),
+            web_control_url: None,
+        };
+        let (queue_idle, idle_receiver) = watch::channel(true);
+        let (capabilities, capabilities_receiver) = watch::channel(None);
+        let auxiliary = Auxiliary::new(
+            &device,
+            receiver.device_ports(),
+            idle_receiver,
+            capabilities_receiver,
+        );
+        Harness {
+            auxiliary: Arc::new(auxiliary),
+            queue_idle,
+            _capabilities: capabilities,
+        }
+    }
 
     #[tokio::test]
     async fn reads_capabilities_and_volume_display() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3600h).await;
-        let address = receiver.http_address();
-        let host = address.ip().to_string();
-        let capabilities = read_capabilities(&host, address.port())
+        let harness = harness(&receiver);
+        let capabilities = harness
+            .auxiliary
+            .read_capabilities()
             .await
             .expect("device info");
         assert_eq!(capabilities.model, "AVR-X3600H");
-        let display = read_volume_display(&host, address.port())
+        let display = harness
+            .auxiliary
+            .read_volume_display()
             .await
             .expect("status lite");
         assert_eq!(display, VolumeDisplay::Relative);
@@ -93,17 +284,67 @@ mod tests {
     async fn unavailable_port_is_device_reported() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         receiver.set_http_available(false);
-        let address = receiver.http_address();
-        let result = read_capabilities(&address.ip().to_string(), address.port()).await;
+        let result = harness(&receiver).auxiliary.read_capabilities().await;
         assert!(
             matches!(result, Err(Error::DeviceReported(_))),
             "{result:?}"
         );
     }
 
-    #[test]
-    fn ipv6_hosts_get_brackets() {
-        assert_eq!(url_host("::1"), "[::1]");
-        assert_eq!(url_host("receiver.local"), "receiver.local");
+    #[tokio::test]
+    async fn auxiliary_read_waits_for_an_empty_telnet_queue() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let harness = harness(&receiver);
+        harness.queue_idle.send_replace(false);
+        let auxiliary = Arc::clone(&harness.auxiliary);
+        let read =
+            tokio::spawn(async move { auxiliary.read_app_command(&["GetAllZoneVolume"]).await });
+        tokio::time::sleep(SETTLE).await;
+        assert!(
+            !read.is_finished(),
+            "read started while commands were queued"
+        );
+        harness.queue_idle.send_replace(true);
+        let elements = read
+            .await
+            .expect("task")
+            .expect("read after the queue emptied");
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn device_info_read_ignores_the_telnet_queue() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let harness = harness(&receiver);
+        harness.queue_idle.send_replace(false);
+        let capabilities = harness.auxiliary.read_capabilities().await;
+        assert!(capabilities.is_ok(), "{capabilities:?}");
+    }
+
+    #[tokio::test]
+    async fn unknown_setup_area_is_never_requested() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let result = harness(&receiver)
+            .auxiliary
+            .read_setup("../goform/Deviceinfo.xml?", 1)
+            .await;
+        assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn app_command_names_are_letters_and_digits() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let result = harness(&receiver)
+            .auxiliary
+            .read_app_command(&["GetAllZoneVolume</cmd><cmd>"])
+            .await;
+        assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn dirac_read_waits_for_capabilities() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let result = harness(&receiver).auxiliary.read_dirac_slots().await;
+        assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
     }
 }

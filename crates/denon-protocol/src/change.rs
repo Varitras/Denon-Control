@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{ChannelLevel, Volume};
+use crate::{ChannelLevel, NowPlaying, Volume};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Zone {
@@ -436,6 +436,8 @@ pub enum Changed {
     },
     MacAddress(DeviceIdentifier),
     SerialNumber(DeviceIdentifier),
+    /// HEOS now playing; `None` when nothing plays or the main zone left the HEOS source.
+    Media(Option<NowPlaying>),
 }
 
 #[cfg(test)]

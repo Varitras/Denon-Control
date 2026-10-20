@@ -5,7 +5,7 @@ use crate::change::{
     Changed, Channel, DynamicCompression, DynamicVolumeLevel, MultEqMode, SleepTimer, SoundMode,
     Source, StateChange, Zone, shortened,
 };
-use crate::{ChannelLevel, Volume, VolumeDisplay};
+use crate::{ChannelLevel, NowPlaying, Volume, VolumeDisplay};
 
 pub const UNRECOGNISED_LINE_CAPACITY: usize = 200;
 const WIRED_MAC_INTERFACE: &str = "MAC";
@@ -107,6 +107,8 @@ pub struct ReceiverState {
     pub signal: SignalState,
     /// Keyed by the device source token (`Source`'s `Display`).
     pub sources: BTreeMap<String, SourceInfo>,
+    /// HEOS now playing, kept only while the main zone plays a HEOS source.
+    pub media: Option<NowPlaying>,
     /// The most recent lines no parser rule recognised, oldest first. Diagnostics, not a
     /// value change, so `apply` returns `None` for them.
     pub unrecognised: VecDeque<String>,
@@ -257,6 +259,15 @@ impl ReceiverState {
                 None
             }
         }
+    }
+
+    /// Media comes from HEOS, not from a Telnet line, so it has its own entry point.
+    pub fn set_media(&mut self, media: Option<NowPlaying>) -> Option<Changed> {
+        if self.media == media {
+            return None;
+        }
+        self.media.clone_from(&media);
+        Some(Changed::Media(media))
     }
 
     fn zone_mut(&mut self, zone: Zone) -> &mut ZoneState {
@@ -488,6 +499,23 @@ mod tests {
             Some(Changed::SubwooferMode(false))
         );
         assert_eq!(state.audio.subwoofer_mode, Some(false));
+    }
+
+    #[test]
+    fn media_change_is_reported_once() {
+        let mut state = ReceiverState::default();
+        let playing = NowPlaying {
+            song: Some("SONG".to_owned()),
+            ..NowPlaying::default()
+        };
+        assert_eq!(
+            state.set_media(Some(playing.clone())),
+            Some(Changed::Media(Some(playing.clone())))
+        );
+        assert_eq!(state.set_media(Some(playing)), None);
+        assert_eq!(state.set_media(None), Some(Changed::Media(None)));
+        assert_eq!(state.set_media(None), None);
+        assert_eq!(state.media, None);
     }
 
     #[test]

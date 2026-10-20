@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use denon_core::{
-    Confirmation, ConnectionState, DeviceConfiguration, DevicePorts, EVENT_CHANNEL_CAPACITY, Error,
-    Event, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile,
+    Confirmation, ConnectionState, DeviceConfiguration, EVENT_CHANNEL_CAPACITY, Error, Event,
+    Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile,
 };
 use denon_protocol::{
     Changed, Command, KnownSoundMode, SoundMode, Source, Volume, VolumeDisplay, Zone,
@@ -37,11 +37,7 @@ fn spawn(receiver: &SimulatedReceiver) -> (ReceiverHandle, broadcast::Receiver<E
         host: receiver.telnet_address().ip().to_string(),
         web_control_url: None,
     };
-    let ports = DevicePorts {
-        telnet: receiver.telnet_address().port(),
-        device_info: receiver.http_address().port(),
-    };
-    let handle = Receiver::spawn_with_ports(device, ports);
+    let handle = Receiver::spawn_with_ports(device, receiver.device_ports());
     let events = handle.subscribe();
     (handle, events)
 }

@@ -15,7 +15,10 @@ mod xml_tree;
 pub use appcommand::{app_command_0300_request, app_command_request, parse_app_command_response};
 pub use capabilities::{Capabilities, parse_device_info};
 pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
-pub use heos::{HeosMessage, HeosPlayer, HeosResult, heos_players, parse_heos_line};
+pub use heos::{
+    HeosMessage, HeosPlayer, HeosResult, NowPlaying, heos_now_playing, heos_players,
+    parse_heos_line,
+};
 pub use status_lite::{StatusLite, parse_status_lite};
 pub use xml_tree::{XmlElement, parse_xml_tree};
 

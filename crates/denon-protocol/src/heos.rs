@@ -8,6 +8,9 @@ use crate::error::ProtocolError;
 
 const EVENT_PREFIX: &str = "event/";
 const GET_PLAYERS_COMMAND: &str = "player/get_players";
+const GET_NOW_PLAYING_COMMAND: &str = "player/get_now_playing_media";
+/// HEOS CLI specification: a failed command names its error id in `eid`.
+const ERROR_ID_KEY: &str = "eid";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeosResult {
@@ -37,6 +40,17 @@ pub struct HeosPlayer {
     pub model: String,
     pub ip: String,
     pub version: String,
+}
+
+/// What the HEOS module of the receiver plays; every field is `None` when HEOS left it empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NowPlaying {
+    pub song: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub station: Option<String>,
+    /// HEOS music source id (`sid`), e.g. a streaming service or a station list.
+    pub source_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -141,4 +155,52 @@ pub fn heos_players(message: &HeosMessage) -> Result<Vec<HeosPlayer>, ProtocolEr
         .iter()
         .filter_map(|entry| serde_json::from_value(entry.clone()).ok())
         .collect())
+}
+
+/// `None` when nothing plays: HEOS then answers with an empty payload or empty fields.
+pub fn heos_now_playing(message: &HeosMessage) -> Result<Option<NowPlaying>, ProtocolError> {
+    let HeosMessage::Reply {
+        command,
+        result,
+        message,
+        payload,
+    } = message
+    else {
+        return Err(malformed("not a now-playing reply"));
+    };
+    if command != GET_NOW_PLAYING_COMMAND {
+        return Err(malformed("not a now-playing reply"));
+    }
+    if *result == HeosResult::Failure {
+        return Err(reported_error(message));
+    }
+    let Some(fields) = payload.as_object() else {
+        return Ok(None);
+    };
+    let text = |key: &str| {
+        fields
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let playing = NowPlaying {
+        song: text("song"),
+        artist: text("artist"),
+        album: text("album"),
+        station: text("station"),
+        source_id: fields.get("sid").and_then(Value::as_i64),
+    };
+    let is_empty = playing.song.is_none()
+        && playing.artist.is_none()
+        && playing.album.is_none()
+        && playing.station.is_none();
+    Ok((!is_empty).then_some(playing))
+}
+
+fn reported_error(message: &BTreeMap<String, String>) -> ProtocolError {
+    match message.get(ERROR_ID_KEY).and_then(|id| id.parse().ok()) {
+        Some(code) => ProtocolError::DeviceReported { code },
+        None => malformed("failed HEOS reply without error id"),
+    }
 }

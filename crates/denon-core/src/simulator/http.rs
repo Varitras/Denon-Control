@@ -2,8 +2,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::ServerConfig;
+use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
 use super::{Fixtures, fixture};
 
@@ -56,6 +59,9 @@ const READ_CHUNK_LENGTH: usize = 4096;
 const MAXIMUM_BODY_LENGTH: usize = 64 * 1024;
 /// A client that stalls mid-request must not keep a simulator task alive forever.
 const HTTP_READ_DEADLINE: Duration = Duration::from_secs(2);
+/// Deliberately not the test host: the client must accept the certificate because it is the
+/// configured host's, not because the name in it matches.
+const CERTIFICATE_NAME: &str = "receiver.invalid";
 
 pub(super) struct HttpSide {
     fixtures: Fixtures,
@@ -134,8 +140,37 @@ impl Response {
     }
 }
 
+/// A fresh self-signed certificate, like the receivers ship for Web Control on 10443.
+pub(super) fn tls_acceptor() -> TlsAcceptor {
+    let certified = rcgen::generate_simple_self_signed(vec![CERTIFICATE_NAME.to_owned()])
+        .expect("self-signed certificate");
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+        certified.signing_key.serialize_der(),
+    ));
+    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    let configuration = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("ring supports the default protocol versions")
+        .with_no_client_auth()
+        .with_single_cert(vec![certified.cert.der().clone()], key)
+        .expect("generated key matches its certificate");
+    TlsAcceptor::from(Arc::new(configuration))
+}
+
+/// A failed handshake (the client refused the certificate) ends the connection unanswered.
+pub(super) async fn serve_tls(stream: TcpStream, acceptor: TlsAcceptor, side: Arc<HttpSide>) {
+    let Ok(Ok(stream)) = tokio::time::timeout(HTTP_READ_DEADLINE, acceptor.accept(stream)).await
+    else {
+        return;
+    };
+    serve(stream, side).await;
+}
+
 /// One request per connection, answered with `Connection: close`.
-pub(super) async fn serve(mut stream: TcpStream, side: Arc<HttpSide>) {
+pub(super) async fn serve<Stream>(mut stream: Stream, side: Arc<HttpSide>)
+where
+    Stream: AsyncRead + AsyncWrite + Unpin,
+{
     let request = tokio::time::timeout(HTTP_READ_DEADLINE, read_request(&mut stream))
         .await
         .ok()
@@ -151,7 +186,10 @@ pub(super) async fn serve(mut stream: TcpStream, side: Arc<HttpSide>) {
     let _ = stream.shutdown().await;
 }
 
-async fn read_request(stream: &mut TcpStream) -> Option<Request> {
+async fn read_request<Stream>(stream: &mut Stream) -> Option<Request>
+where
+    Stream: AsyncRead + Unpin,
+{
     let mut received = Vec::new();
     let mut chunk = [0_u8; READ_CHUNK_LENGTH];
     let header_length = loop {

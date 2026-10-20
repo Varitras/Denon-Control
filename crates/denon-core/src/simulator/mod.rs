@@ -20,6 +20,7 @@ use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
+use crate::actor::DevicePorts;
 use crate::telnet_io::{LineBuffer, LineTooLong, READ_CHUNK_LENGTH};
 
 /// Relative to this file, so the fixtures are compiled in and `cargo test` works from anywhere.
@@ -30,7 +31,7 @@ macro_rules! fixture {
 }
 use fixture;
 
-const LOCALHOST_ANY_PORT: &str = "127.0.0.1:0";
+const SIMULATOR_HOST: &str = "127.0.0.1";
 /// Small enough that a fragment ends inside one line and another starts inside the next.
 const SPLIT_FRAGMENT_LENGTH: usize = 3;
 /// Without a pause the fragments would coalesce again in the socket buffers.
@@ -40,7 +41,7 @@ const SPLIT_FRAGMENT_PAUSE: Duration = Duration::from_millis(5);
 pub enum SimulatorProfile {
     /// Dirac model with Web Control on 11080.
     X3800h,
-    /// Audyssey model without Dirac.
+    /// Audyssey model without Dirac, with Web Control over TLS on 10443.
     X3600h,
 }
 
@@ -56,6 +57,8 @@ struct Fixtures {
     status_lite: &'static str,
     ajax: &'static [AjaxFixture],
     dirac_slots: Option<&'static str>,
+    /// Address placeholder of this model's entry in the sanitised HEOS player list.
+    heos_player_address: &'static str,
 }
 
 impl SimulatorProfile {
@@ -65,51 +68,79 @@ impl SimulatorProfile {
                 telnet: fixture!("telnet/x3800h.txt"),
                 device_info: fixture!("http/deviceinfo_x3800h.xml"),
                 status_lite: fixture!("http/statuslite_x3800h.xml"),
-                ajax: &[AjaxFixture {
-                    area: "globals",
-                    config_type: "12",
-                    body: fixture!("http/ajax_globals_12_x3800h.xml"),
-                }],
+                ajax: &[
+                    AjaxFixture {
+                        area: "globals",
+                        config_type: "4",
+                        body: fixture!("http/ajax_globals_4_x3800h.xml"),
+                    },
+                    AjaxFixture {
+                        area: "globals",
+                        config_type: "12",
+                        body: fixture!("http/ajax_globals_12_x3800h.xml"),
+                    },
+                ],
                 dirac_slots: Some(fixture!("http/dirac_slots.json")),
+                heos_player_address: "HOST_1",
             },
             Self::X3600h => Fixtures {
                 telnet: fixture!("telnet/x3600h.txt"),
                 device_info: fixture!("http/deviceinfo_x3600h.xml"),
                 status_lite: fixture!("http/statuslite_x3600h.xml"),
-                ajax: &[AjaxFixture {
-                    area: "globals",
-                    config_type: "12",
-                    body: fixture!("http/ajax_globals_12_x3600h.xml"),
-                }],
+                ajax: &[
+                    AjaxFixture {
+                        area: "globals",
+                        config_type: "4",
+                        body: fixture!("http/ajax_globals_4_x3600h.xml"),
+                    },
+                    AjaxFixture {
+                        area: "globals",
+                        config_type: "12",
+                        body: fixture!("http/ajax_globals_12_x3600h.xml"),
+                    },
+                ],
                 dirac_slots: None,
+                heos_player_address: "HOST_2",
             },
         }
     }
 }
 
 pub struct SimulatedReceiver {
+    profile: SimulatorProfile,
     telnet: Arc<telnet::TelnetSide>,
     http: Arc<http::HttpSide>,
     heos: Arc<heos::HeosSide>,
     telnet_address: SocketAddr,
     http_address: SocketAddr,
+    tls_address: SocketAddr,
+    /// Accepts and drops every connection, like a Web Control port the model does not have.
+    closed_address: SocketAddr,
     heos_address: SocketAddr,
     acceptors: Vec<JoinHandle<()>>,
 }
 
 impl SimulatedReceiver {
-    /// Binds Telnet, HTTP and HEOS to free ports on 127.0.0.1; call inside a tokio runtime.
+    /// Binds Telnet, HTTP, HTTPS and HEOS to free ports on 127.0.0.1; call inside a tokio
+    /// runtime.
     pub async fn start(profile: SimulatorProfile) -> Self {
         let fixtures = profile.fixtures();
         let telnet = Arc::new(telnet::TelnetSide::new(fixtures.telnet));
+        let heos = Arc::new(heos::HeosSide::new(
+            fixtures.heos_player_address,
+            SIMULATOR_HOST,
+        ));
         let http = Arc::new(http::HttpSide::new(fixtures));
-        let heos = Arc::new(heos::HeosSide::default());
+        let tls = http::tls_acceptor();
         let (telnet_listener, telnet_address) = bind().await;
         let (http_listener, http_address) = bind().await;
+        let (tls_listener, tls_address) = bind().await;
+        let (closed_listener, closed_address) = bind().await;
         let (heos_listener, heos_address) = bind().await;
 
         let telnet_side = Arc::clone(&telnet);
         let http_side = Arc::clone(&http);
+        let tls_side = Arc::clone(&http);
         let heos_side = Arc::clone(&heos);
         let acceptors = vec![
             tokio::spawn(accept_loop(telnet_listener, move |stream| {
@@ -118,19 +149,51 @@ impl SimulatedReceiver {
             tokio::spawn(accept_loop(http_listener, move |stream| {
                 http::serve(stream, Arc::clone(&http_side))
             })),
+            tokio::spawn(accept_loop(tls_listener, move |stream| {
+                http::serve_tls(stream, tls.clone(), Arc::clone(&tls_side))
+            })),
+            tokio::spawn(accept_loop(closed_listener, |stream| async move {
+                drop(stream);
+            })),
             tokio::spawn(accept_loop(heos_listener, move |stream| {
                 heos::serve(stream, Arc::clone(&heos_side))
             })),
         ];
         Self {
+            profile,
             telnet,
             http,
             heos,
             telnet_address,
             http_address,
+            tls_address,
+            closed_address,
             heos_address,
             acceptors,
         }
+    }
+
+    /// The ports a `Receiver` needs to reach this simulator. Web Control answers on the
+    /// candidate the profile's model uses; the other candidate drops every connection.
+    pub fn device_ports(&self) -> DevicePorts {
+        let (web_control_http, web_control_https) = match self.profile {
+            SimulatorProfile::X3800h => (self.http_address.port(), self.closed_address.port()),
+            SimulatorProfile::X3600h => (self.closed_address.port(), self.tls_address.port()),
+        };
+        DevicePorts {
+            telnet: self.telnet_address.port(),
+            device_info: self.http_address.port(),
+            web_control_http,
+            web_control_https,
+            dirac: self.http_address.port(),
+            heos: self.heos_address.port(),
+        }
+    }
+
+    /// Web Control over TLS with a self-signed certificate generated at start; every profile
+    /// has it, `device_ports` only points the X3600H at it.
+    pub fn web_control_tls_address(&self) -> SocketAddr {
+        self.tls_address
     }
 
     pub fn telnet_address(&self) -> SocketAddr {
@@ -192,6 +255,20 @@ impl SimulatedReceiver {
         self.heos.inject_event(line);
     }
 
+    /// Later now-playing answers name `song` instead of the fixture's title.
+    pub fn set_now_playing_song(&self, song: &str) {
+        self.heos.set_now_playing_song(song);
+    }
+
+    pub fn heos_connections(&self) -> usize {
+        self.heos.connections.count()
+    }
+
+    /// Resolves once exactly `count` HEOS clients are connected.
+    pub async fn wait_for_heos_connections(&self, count: usize) {
+        self.heos.connections.wait_for_exactly(count).await;
+    }
+
     /// Resolves once at least `count` Telnet clients are connected; a finished TCP handshake
     /// alone does not mean the simulator has registered the client yet.
     pub async fn wait_for_telnet_clients(&self, count: usize) {
@@ -209,7 +286,7 @@ impl Drop for SimulatedReceiver {
 }
 
 async fn bind() -> (TcpListener, SocketAddr) {
-    let listener = TcpListener::bind(LOCALHOST_ANY_PORT)
+    let listener = TcpListener::bind((SIMULATOR_HOST, 0))
         .await
         .expect("simulator binds a localhost port");
     let address = listener
@@ -301,11 +378,23 @@ impl Clients {
     }
 
     async fn wait_for(&self, count: usize) {
+        self.wait_until(|connected| connected >= count).await;
+    }
+
+    async fn wait_for_exactly(&self, count: usize) {
+        self.wait_until(|connected| connected == count).await;
+    }
+
+    async fn wait_until(&self, wanted: impl Fn(usize) -> bool) {
         let mut receiver = self.count.subscribe();
         receiver
-            .wait_for(|connected| *connected >= count)
+            .wait_for(|connected| wanted(*connected))
             .await
             .expect("the count sender lives as long as the registry");
+    }
+
+    fn count(&self) -> usize {
+        *self.count.borrow()
     }
 }
 

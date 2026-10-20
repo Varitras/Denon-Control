@@ -4,9 +4,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use denon_protocol::{
-    DeviceIdentifier, HeosMessage, HeosResult, ProtocolError, VolumeDisplay,
-    app_command_0300_request, app_command_request, heos_players, parse_app_command_response,
-    parse_device_info, parse_dirac_slots, parse_heos_line, parse_status_lite, parse_xml_tree,
+    DeviceIdentifier, HeosMessage, HeosResult, NowPlaying, ProtocolError, VolumeDisplay,
+    app_command_0300_request, app_command_request, heos_now_playing, heos_players,
+    parse_app_command_response, parse_device_info, parse_dirac_slots, parse_heos_line,
+    parse_status_lite, parse_xml_tree,
 };
 
 fn fixture(name: &str) -> String {
@@ -252,4 +253,44 @@ fn moderately_nested_xml_is_accepted() {
     let xml = format!("{}{}", "<a>".repeat(depth), "</a>".repeat(depth));
     let root = parse_xml_tree(&xml).expect("within the depth cap");
     assert_eq!(root.descendants().len(), depth);
+}
+
+#[test]
+fn heos_now_playing_read_from_fixture() {
+    let message = parse_heos_line(&fixture("heos_now_playing.json")).expect("reply");
+    assert_eq!(
+        heos_now_playing(&message),
+        Ok(Some(NowPlaying {
+            song: Some("SONG_TITLE".to_owned()),
+            artist: Some("ARTIST_NAME".to_owned()),
+            album: Some("ALBUM_TITLE".to_owned()),
+            station: Some("STATION_NAME".to_owned()),
+            source_id: Some(1),
+        }))
+    );
+}
+
+#[test]
+fn heos_now_playing_without_media_is_none() {
+    let empty = r#"{"heos":{"command":"player/get_now_playing_media","result":"success","message":"pid=1"},"payload":{}}"#;
+    let message = parse_heos_line(empty).expect("reply");
+    assert_eq!(heos_now_playing(&message), Ok(None));
+    let blank = r#"{"heos":{"command":"player/get_now_playing_media","result":"success","message":"pid=1"},"payload":{"song":"","artist":"","album":"","station":""}}"#;
+    let message = parse_heos_line(blank).expect("reply");
+    assert_eq!(heos_now_playing(&message), Ok(None));
+}
+
+#[test]
+fn heos_now_playing_rejects_other_messages() {
+    let message = parse_heos_line(&fixture("heos_get_players.json")).expect("reply");
+    assert!(matches!(
+        heos_now_playing(&message),
+        Err(ProtocolError::Malformed { .. })
+    ));
+    let failed = r#"{"heos":{"command":"player/get_now_playing_media","result":"fail","message":"eid=2&text=ID Not Valid"}}"#;
+    let message = parse_heos_line(failed).expect("reply");
+    assert!(matches!(
+        heos_now_playing(&message),
+        Err(ProtocolError::DeviceReported { code: 2 })
+    ));
 }
