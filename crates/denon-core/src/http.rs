@@ -1,7 +1,6 @@
 //! One HTTP client per receiver for port 8080, Web Control and Dirac Live.
 
 use std::error::Error as _;
-use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,6 +10,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, DigitallySignedStruct, SignatureScheme};
 
 use crate::actor::DevicePorts;
+use crate::configuration::same_host;
 use crate::error::Error;
 
 pub(crate) const DEVICE_INFO_PORT: u16 = 8080;
@@ -218,14 +218,7 @@ impl ServerCertVerifier for ConfiguredHostVerifier {
 }
 
 fn names_configured_host(server_name: &ServerName<'_>, host: &str) -> bool {
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    match server_name {
-        ServerName::IpAddress(address) => host
-            .parse::<IpAddr>()
-            .is_ok_and(|configured| IpAddr::from(*address) == configured),
-        ServerName::DnsName(name) => name.as_ref().eq_ignore_ascii_case(host),
-        _ => false,
-    }
+    same_host(&server_name.to_str(), host)
 }
 
 #[cfg(test)]
@@ -242,7 +235,7 @@ mod tests {
             &server_name("127.0.0.1"),
             "127.0.0.1"
         ));
-        assert!(names_configured_host(&server_name("::1"), "[::1]"));
+        assert!(names_configured_host(&server_name("::1"), "0:0::1"));
         assert!(names_configured_host(
             &server_name("Receiver.Local"),
             "receiver.local"
