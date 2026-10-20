@@ -118,12 +118,17 @@ pub(crate) async fn detect_web_control(
     )))
 }
 
+/// A missing page means the model does not offer it (the X3600H has no info page type 2), so
+/// it is `Unsupported` rather than a device failure that a retry could cure.
 async fn answer_text(
     url: &str,
     response: Result<reqwest::Response, reqwest::Error>,
 ) -> Result<String, Error> {
     let response = response.map_err(|error| request_failed(url, &error))?;
     let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Err(Error::Unsupported(format!("HTTP {status} for {url}")));
+    }
     if !status.is_success() {
         return Err(Error::DeviceReported(format!("HTTP {status} for {url}")));
     }

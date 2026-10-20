@@ -363,6 +363,28 @@ async fn speaker_map_refreshes_on_opinf_change() {
 }
 
 #[tokio::test]
+async fn missing_speaker_map_page_is_not_read_again_until_reconnect() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3600h, None).await;
+    wait_for_info_reads(&receiver, 1).await;
+    receiver.inject_line(CHANGED_ACTIVE_SPEAKERS);
+    receiver.inject_line(CHANGED_INPUT_CHANNELS);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(receiver.ajax_reads(INFO_AREA, INFO_TYPE), 1);
+    assert_eq!(handle.snapshot().state.speaker_map, None);
+
+    receiver.drop_connections();
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Connection(ConnectionState::Waiting { .. }))
+    })
+    .await;
+    wait_for(&mut events, |event| {
+        *event == Event::Connection(ConnectionState::Online)
+    })
+    .await;
+    wait_for_info_reads(&receiver, 2).await;
+}
+
+#[tokio::test]
 async fn speaker_map_cleared_on_resync() {
     let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
     wait_for_speaker_map(&mut events).await;
