@@ -19,7 +19,8 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   - source names and usage, model, MAC address and firmware versions.
 
   Channel volumes arrive only when the receiver reports them; HEOS now playing is kept while
-  the main zone plays a HEOS source.
+  the main zone plays a HEOS source. The snapshot also carries the receiver's capabilities
+  (zone count, Dirac Live, Audyssey) so applications can hide controls the model lacks.
 - Sends typed commands and waits for the receiver's confirming line; a command the receiver
   ignores (for example volume while the zone is in standby) fails with an error after one second.
 - Reads auxiliary data over HTTP: device information, Web Control setup pages, the Dirac slot

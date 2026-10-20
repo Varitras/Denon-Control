@@ -64,6 +64,11 @@ pub struct Confirmation {
 pub struct Snapshot {
     pub connection: ConnectionState,
     pub state: ReceiverState,
+    /// What the receiver reported about itself in `Deviceinfo.xml` (zone count, Dirac,
+    /// Audyssey), so applications can hide controls the model lacks. `None` until that read
+    /// succeeded on the current connection. Its `maximum_volume` stays `None`; the live limit
+    /// is `state.maximum_volume`.
+    pub capabilities: Option<Capabilities>,
 }
 
 /// Ports other than the receiver's fixed ones exist only for the simulator.
@@ -111,6 +116,7 @@ impl Receiver {
         let (snapshot, snapshot_receiver) = watch::channel(Snapshot {
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
+            capabilities: None,
         });
         let (queue_idle, queue_idle_receiver) = watch::channel(true);
         let (published_capabilities, capabilities_receiver) = watch::channel(None);
@@ -445,6 +451,8 @@ impl Actor {
     fn set_capabilities(&mut self, capabilities: Option<Capabilities>) {
         self.published_capabilities
             .send_replace(capabilities.clone());
+        self.snapshot
+            .send_modify(|snapshot| snapshot.capabilities.clone_from(&capabilities));
         self.capabilities = capabilities;
     }
 

@@ -156,6 +156,11 @@ async fn synchronises_then_online() {
         snapshot.state.main.volume_display,
         Some(VolumeDisplay::Absolute)
     );
+    let capabilities = snapshot
+        .capabilities
+        .expect("capabilities from device info");
+    assert_eq!(capabilities.zones, 2);
+    assert!(capabilities.has_dirac);
     let identity = snapshot.state.identity.expect("identity from device info");
     assert_eq!(identity.model, "AVC-X3800H");
     assert!(identity.mac.is_some());
@@ -596,6 +601,7 @@ async fn reconnect_without_device_info_refuses_gated_commands() {
         Err(Error::Unsupported("capabilities not yet known".to_owned()))
     );
     assert!(handle.snapshot().state.identity.is_none());
+    assert!(handle.snapshot().capabilities.is_none());
 }
 
 #[tokio::test(start_paused = true)]

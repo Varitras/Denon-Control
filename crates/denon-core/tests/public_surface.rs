@@ -4,20 +4,22 @@
 use std::time::Duration;
 
 use denon_core::{
-    AudioState, Changed, Channel, ChannelCell, ChannelLevel, ChannelPresence, Command,
-    Configuration, ConnectionState, DeviceConfiguration, DeviceIdentifier, Devices, DiracChannel,
-    DiracSlot, DiracSlotState, DynamicCompression, DynamicVolumeLevel, Error, Event, HEOS_PORT,
-    HeosPlayer, Identity, KnownChannel, KnownDynamicCompression, KnownDynamicVolumeLevel,
-    KnownMultEqMode, KnownSoundMode, KnownSource, MultEqMode, NowPlaying, ProtocolError,
-    QueryTarget, Receiver, ReceiverState, SignalState, SimulatedReceiver, SimulatorProfile,
-    SleepTimer, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Volume, VolumeDisplay,
-    XmlElement, Zone, ZoneState, discover_via_heos,
+    AudioState, Capabilities, Changed, Channel, ChannelCell, ChannelLevel, ChannelPresence,
+    Command, Configuration, ConnectionState, DeviceConfiguration, DeviceIdentifier, Devices,
+    DiracChannel, DiracSlot, DiracSlotState, DynamicCompression, DynamicVolumeLevel, Error, Event,
+    HEOS_PORT, HeosPlayer, Identity, KnownChannel, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSource, MultEqMode, NowPlaying,
+    ProtocolError, QueryTarget, Receiver, ReceiverState, SignalState, SimulatedReceiver,
+    SimulatorProfile, SleepTimer, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Volume,
+    VolumeDisplay, XmlElement, Zone, ZoneState, discover_via_heos,
 };
 
 const DEADLINE: Duration = Duration::from_secs(30);
 
 /// Names every type an application meets when it reads a snapshot.
 fn read_everything(snapshot: &Snapshot) {
+    let capabilities: Option<&Capabilities> = snapshot.capabilities.as_ref();
+    let _: Option<u8> = capabilities.map(|capabilities| capabilities.zones);
     let state: &ReceiverState = &snapshot.state;
     let _: Option<&Identity> = state.identity.as_ref();
     let main: &ZoneState = &state.main;
