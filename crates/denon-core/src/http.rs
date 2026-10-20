@@ -124,24 +124,48 @@ async fn answer_text(
     url: &str,
     response: Result<reqwest::Response, reqwest::Error>,
 ) -> Result<String, Error> {
-    let response = response.map_err(|error| request_failed(url, &error))?;
+    let response = response.map_err(|error| request_failed(url, error))?;
     let status = response.status();
     if status == reqwest::StatusCode::NOT_FOUND {
-        return Err(Error::Unsupported(format!("HTTP {status} for {url}")));
+        return Err(Error::Unsupported(format!(
+            "HTTP {status} for {}",
+            without_host(url)
+        )));
     }
     if !status.is_success() {
-        return Err(Error::DeviceReported(format!("HTTP {status} for {url}")));
+        return Err(Error::DeviceReported(format!(
+            "HTTP {status} for {}",
+            without_host(url)
+        )));
     }
     response
         .text()
         .await
-        .map_err(|error| request_failed(url, &error))
+        .map_err(|error| request_failed(url, error))
+}
+
+/// Error texts end up in logs that users attach to issues; the tracing span already names the
+/// device, so the receiver's address is left out.
+fn without_host(url: &str) -> String {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return "an unparsable URL".to_owned();
+    };
+    let port = parsed
+        .port_or_known_default()
+        .map(|port| format!(" port {port}"))
+        .unwrap_or_default();
+    let query = parsed
+        .query()
+        .map(|query| format!("?{query}"))
+        .unwrap_or_default();
+    format!("{}{port} {}{query}", parsed.scheme(), parsed.path())
 }
 
 /// reqwest's own message hides the cause ("error sending request"); the TLS or socket error
 /// that tells a refused certificate from a closed port sits in the source chain.
-fn request_failed(url: &str, error: &reqwest::Error) -> Error {
-    let mut reason = format!("{url}: {error}");
+fn request_failed(url: &str, error: reqwest::Error) -> Error {
+    let error = error.without_url();
+    let mut reason = format!("{}: {error}", without_host(url));
     let mut source = error.source();
     while let Some(cause) = source {
         reason.push_str(": ");
@@ -272,5 +296,35 @@ mod tests {
             .await
             .expect("configured URL");
         assert_eq!(detected, "https://receiver.invalid:10443");
+    }
+
+    const LOOPBACK: &str = "127.0.0.1";
+    const MISSING_PATH: &str = "/missing";
+
+    fn assert_names_port_and_path(error: &Error, port: u16) {
+        let text = error.to_string();
+        assert!(!text.contains(LOOPBACK), "{text}");
+        assert!(text.contains(&port.to_string()), "{text}");
+        assert!(text.contains(MISSING_PATH), "{text}");
+    }
+
+    #[tokio::test]
+    async fn error_texts_name_port_and_path_but_not_the_host() {
+        let closed_port = {
+            let listener = tokio::net::TcpListener::bind((LOOPBACK, 0)).await.unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let http = DeviceHttp::new(LOOPBACK, DevicePorts::default()).expect("client");
+        let refused = http.get(&http.url(closed_port, MISSING_PATH)).await;
+        assert!(matches!(refused, Err(Error::Connection(_))), "{refused:?}");
+        assert_names_port_and_path(&refused.unwrap_err(), closed_port);
+
+        let receiver =
+            crate::simulator::SimulatedReceiver::start(crate::simulator::SimulatorProfile::X3800h)
+                .await;
+        let port = receiver.http_address().port();
+        let missing = http.get(&http.url(port, MISSING_PATH)).await;
+        assert!(matches!(missing, Err(Error::Unsupported(_))), "{missing:?}");
+        assert_names_port_and_path(&missing.unwrap_err(), port);
     }
 }

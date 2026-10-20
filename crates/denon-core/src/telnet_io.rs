@@ -41,11 +41,11 @@ impl TelnetLink {
             .await
             .map_err(|_| {
                 Error::Connection(format!(
-                    "telnet connect to {host}:{port} timed out after {deadline:?}"
+                    "telnet connect to port {port} timed out after {deadline:?}"
                 ))
             })?
             .map_err(|error| {
-                Error::Connection(format!("telnet connect to {host}:{port}: {error}"))
+                Error::Connection(format!("telnet connect to port {port}: {error}"))
             })?;
         // Commands are a few bytes each and paced; Nagle would hold them back.
         stream.set_nodelay(true).map_err(connection_error)?;
@@ -160,6 +160,7 @@ mod tests {
     use crate::simulator::{SimulatedReceiver, SimulatorProfile};
 
     const TEST_DEADLINE: Duration = Duration::from_secs(2);
+    const REFUSED_DEADLINE: Duration = Duration::from_millis(200);
 
     async fn connect(address: std::net::SocketAddr) -> (TelnetReader, TelnetWriter) {
         TelnetLink::connect(&address.ip().to_string(), address.port(), TEST_DEADLINE)
@@ -173,6 +174,22 @@ mod tests {
             .expect("line before deadline")
             .expect("line");
         String::from_utf8(bytes).expect("ascii line")
+    }
+
+    #[tokio::test]
+    async fn connect_error_names_the_port_but_not_the_host() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        // Windows retries a refused connect for about two seconds; the deadline cuts that short.
+        let refused =
+            TelnetLink::connect(&address.ip().to_string(), address.port(), REFUSED_DEADLINE).await;
+        let Err(error) = refused else {
+            panic!("connected to a closed port");
+        };
+        let text = error.to_string();
+        assert!(!text.contains(&address.ip().to_string()), "{text}");
+        assert!(text.contains(&address.port().to_string()), "{text}");
     }
 
     #[tokio::test]
