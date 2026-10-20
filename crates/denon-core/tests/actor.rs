@@ -27,6 +27,8 @@ const CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
 const REAL_CLOCK_DEADLINE: Duration = Duration::from_secs(30);
 const LIVENESS_TOTAL: Duration = Duration::from_secs(33);
 const LATENCY_GOAL: Duration = Duration::from_millis(150);
+/// Black-box mirror of `POWER_ON_SETTLE`: the protocol sheet's pause after `PWON`.
+const POWER_ON_PAUSE: Duration = Duration::from_secs(1);
 
 fn volume(digits: &str) -> Volume {
     Volume::from_telnet(digits).expect("valid volume digits")
@@ -243,6 +245,34 @@ async fn volume_drag_coalesces() {
     assert!(sent.len() < 10, "{sent:?}");
     assert_eq!(sent.last().map(String::as_str), Some("MV545"));
     assert_eq!(handle.snapshot().state.main.volume, Some(volume("545")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn next_command_waits_a_second_after_system_power_on() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_standby(true);
+    let standby = Event::Changed(Changed::SystemPower { on: false });
+    wait_for(&mut events, |event| *event == standby).await;
+    let before = receiver.sent_lines().len();
+    let power_on = spawn_send(&handle, Command::SystemPower { on: true });
+    wait_for_sent(&receiver, "PWON").await;
+    let mute = spawn_send(
+        &handle,
+        Command::Mute {
+            zone: Zone::Main,
+            muted: true,
+        },
+    );
+    let power_on = power_on.await.expect("send task");
+    assert!(power_on.is_ok(), "{power_on:?}");
+    let mute = mute.await.expect("send task");
+    assert!(mute.is_ok(), "{mute:?}");
+    let sent = receiver.sent_lines().split_off(before);
+    let power_on_at = sent.iter().position(|(_, line)| line == "PWON").unwrap();
+    let (sent_at, _) = &sent[power_on_at];
+    let (next_at, next_line) = &sent[power_on_at + 1];
+    let gap = next_at.duration_since(*sent_at);
+    assert!(gap >= POWER_ON_PAUSE, "{next_line} {gap:?} after PWON");
 }
 
 #[tokio::test(start_paused = true)]

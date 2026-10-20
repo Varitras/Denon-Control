@@ -766,7 +766,10 @@ impl Actor {
             )))
         });
         if let Err(error) = result {
-            self.fail(now, error);
+            return self.fail(now, error);
+        }
+        if item.command == (Command::SystemPower { on: true }) {
+            self.queue.hold_after_power_on(now);
         }
     }
 

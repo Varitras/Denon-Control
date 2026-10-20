@@ -9,6 +9,9 @@ use crate::telnet_io::TELNET_COMMAND_INTERVAL;
 /// A command arriving exactly one interval after the previous one can reach the receiver
 /// slightly closer than that and be dropped, so sends keep a little extra distance.
 pub(crate) const TELNET_SEND_MARGIN: Duration = Duration::from_millis(20);
+/// The protocol sheet (note J) asks for at least one second after `PWON` before the next
+/// command; the receiver is still starting up and may ignore what arrives earlier.
+pub(crate) const POWER_ON_SETTLE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Priority {
@@ -78,6 +81,11 @@ impl CommandQueue {
             .or_else(|| self.internal.pop_front())?;
         self.ready_at = now + TELNET_COMMAND_INTERVAL + TELNET_SEND_MARGIN;
         Some(popped)
+    }
+
+    /// Holds the next send until `POWER_ON_SETTLE` after `sent_at`, the moment `PWON` went out.
+    pub fn hold_after_power_on(&mut self, sent_at: Instant) {
+        self.ready_at = self.ready_at.max(sent_at + POWER_ON_SETTLE);
     }
 
     pub fn next_ready_at(&self) -> Option<Instant> {
@@ -160,6 +168,19 @@ mod tests {
         assert_eq!(queue.next_ready_at(), Some(expected));
         assert!(queue.pop_ready(expected - STEP).is_none());
         assert_eq!(queue.pop_ready(expected).unwrap().ticket, 2);
+    }
+
+    #[test]
+    fn power_on_holds_the_next_send() {
+        let start = Instant::now();
+        let mut queue = CommandQueue::new(start);
+        queue.push(mute(1), Priority::Application);
+        queue.push(mute(2), Priority::Application);
+        queue.pop_ready(start).unwrap();
+        queue.hold_after_power_on(start);
+        assert_eq!(queue.next_ready_at(), Some(start + POWER_ON_SETTLE));
+        assert!(queue.pop_ready(start + POWER_ON_SETTLE - STEP).is_none());
+        assert_eq!(queue.pop_ready(start + POWER_ON_SETTLE).unwrap().ticket, 2);
     }
 
     #[test]
