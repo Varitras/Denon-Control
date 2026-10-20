@@ -10,6 +10,8 @@ use tokio::sync::broadcast;
 
 const HOST_VARIABLE: &str = "DENON_TEST_HOST";
 const ONLINE_DEADLINE: Duration = Duration::from_secs(10);
+/// Every Telnet query ends with it; a set command never does.
+const QUERY_MARK: char = '?';
 
 fn host() -> Option<String> {
     let host = std::env::var(HOST_VARIABLE)
@@ -60,22 +62,22 @@ async fn real_receiver_synchronises() {
 
 #[tokio::test]
 #[ignore = "needs a physical receiver: set DENON_TEST_HOST and pass --ignored"]
-async fn real_receiver_answers_queries_only() {
+async fn real_receiver_confirms_queries() {
     let Some(host) = host() else { return };
     let (handle, mut events) = connect(host).await;
     wait_until_online(&mut events).await;
-    // Synchronisation itself only queries, so every command the test adds must be a query too.
-    let commands = [
-        Command::Query(QueryTarget::SystemPower),
-        Command::Query(QueryTarget::MainVolume),
-        Command::Query(QueryTarget::MainSource),
+    // Only query targets can be listed here, so no write reaches the receiver.
+    let targets = [
+        QueryTarget::SystemPower,
+        QueryTarget::MainVolume,
+        QueryTarget::MainSource,
     ];
-    for command in commands {
-        assert!(matches!(command, Command::Query(_)));
-        handle
-            .send(command.clone())
+    for target in targets {
+        let confirmation = handle
+            .send(Command::Query(target))
             .await
-            .unwrap_or_else(|error| panic!("{command:?} failed: {error}"));
+            .unwrap_or_else(|error| panic!("{target:?} failed: {error}"));
+        assert!(confirmation.line.ends_with(QUERY_MARK), "{confirmation:?}");
     }
     handle.shutdown().await;
 }
