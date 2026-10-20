@@ -17,10 +17,14 @@ use crate::error::Error;
 use crate::heos_link::HeosLink;
 use crate::http::{DeviceHttp, detect_web_control};
 
-const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
-const STATUS_LITE_PATH: &str = "/goform/formMainZone_MainZoneXmlStatusLite.xml";
-const APP_COMMAND_PATH: &str = "/goform/AppCommand.xml";
-const DIRAC_SLOTS_PATH: &str = "/api/list-slots";
+pub(crate) const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
+pub(crate) const STATUS_LITE_PATH: &str = "/goform/formMainZone_MainZoneXmlStatusLite.xml";
+pub(crate) const APP_COMMAND_PATH: &str = "/goform/AppCommand.xml";
+pub(crate) const DIRAC_SLOTS_PATH: &str = "/api/list-slots";
+/// A Web Control setup page is `{AJAX_PREFIX}{area}{AJAX_SUFFIX}?{AJAX_TYPE_PARAMETER}{kind}`.
+pub(crate) const AJAX_PREFIX: &str = "/ajax/";
+pub(crate) const AJAX_SUFFIX: &str = "/get_config";
+pub(crate) const AJAX_TYPE_PARAMETER: &str = "type=";
 /// Only the latest value matters; the follower waits while the actor is busy.
 const MEDIA_UPDATE_CAPACITY: usize = 1;
 /// The Web Control areas measured on the X3800H; the area becomes a path segment, so only
@@ -117,8 +121,10 @@ impl Auxiliary {
             .web_control
             .get_or_try_init(|| detect_web_control(http, self.configured_web_control.as_deref()))
             .await?;
-        http.get(&format!("{base}/ajax/{area}/get_config?type={kind}"))
-            .await
+        http.get(&format!(
+            "{base}{AJAX_PREFIX}{area}{AJAX_SUFFIX}?{AJAX_TYPE_PARAMETER}{kind}"
+        ))
+        .await
     }
 
     pub(crate) async fn read_dirac_slots(&self) -> Result<Vec<DiracSlot>, Error> {

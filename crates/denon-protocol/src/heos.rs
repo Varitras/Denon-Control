@@ -7,8 +7,16 @@ use serde_json::error::Category;
 use crate::error::ProtocolError;
 
 const EVENT_PREFIX: &str = "event/";
-const GET_PLAYERS_COMMAND: &str = "player/get_players";
-const GET_NOW_PLAYING_COMMAND: &str = "player/get_now_playing_media";
+/// Every HEOS CLI line starts with this scheme, followed by the command.
+pub const HEOS_SCHEME: &str = "heos://";
+pub const GET_PLAYERS_COMMAND: &str = "player/get_players";
+pub const GET_NOW_PLAYING_COMMAND: &str = "player/get_now_playing_media";
+pub const REGISTER_FOR_CHANGE_EVENTS_COMMAND: &str = "system/register_for_change_events";
+/// The query of `REGISTER_FOR_CHANGE_EVENTS_COMMAND` that switches the events on.
+pub const ENABLE_CHANGE_EVENTS: &str = "enable=on";
+pub const NOW_PLAYING_CHANGED_EVENT: &str = "event/player_now_playing_changed";
+/// Names the player in command queries and event messages.
+pub const PLAYER_ID_KEY: &str = "pid";
 /// HEOS CLI specification: a failed command names its error id in `eid`.
 const ERROR_ID_KEY: &str = "eid";
 

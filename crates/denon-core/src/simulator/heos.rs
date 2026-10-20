@@ -1,5 +1,9 @@
 use std::sync::{Arc, Mutex};
 
+use denon_protocol::{
+    ENABLE_CHANGE_EVENTS, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND, HEOS_SCHEME,
+    REGISTER_FOR_CHANGE_EVENTS_COMMAND,
+};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -9,12 +13,7 @@ const PLAYERS_RESPONSE: &str = fixture!("http/heos_get_players.json");
 /// Synthetic: no now-playing answer was captured, the shape follows the HEOS CLI specification.
 const NOW_PLAYING_RESPONSE: &str = fixture!("http/heos_now_playing.json");
 const FIXTURE_SONG: &str = "SONG_TITLE";
-const SCHEME: &str = "heos://";
 const LINE_END: &str = "\r\n";
-const GET_PLAYERS: &str = "player/get_players";
-const GET_NOW_PLAYING: &str = "player/get_now_playing_media";
-const REGISTER_FOR_EVENTS: &str = "system/register_for_change_events";
-const ENABLE_EVENTS: &str = "enable=on";
 const SUCCESS: &str = "success";
 const FAILURE: &str = "fail";
 /// Error id 1 of the HEOS CLI specification.
@@ -47,13 +46,13 @@ impl HeosSide {
 
     fn handle_line(&self, id: ClientId, sender: &UnboundedSender<Outgoing>, raw: &[u8]) {
         let line = String::from_utf8_lossy(raw);
-        let request = line.strip_prefix(SCHEME).unwrap_or(&line);
+        let request = line.strip_prefix(HEOS_SCHEME).unwrap_or(&line);
         let (command, query) = request.split_once('?').unwrap_or((request, ""));
         let reply = match command {
-            GET_PLAYERS => self.players.clone(),
-            GET_NOW_PLAYING => lock(&self.now_playing).clone(),
-            REGISTER_FOR_EVENTS => {
-                if query == ENABLE_EVENTS {
+            GET_PLAYERS_COMMAND => self.players.clone(),
+            GET_NOW_PLAYING_COMMAND => lock(&self.now_playing).clone(),
+            REGISTER_FOR_CHANGE_EVENTS_COMMAND => {
+                if query == ENABLE_CHANGE_EVENTS {
                     self.subscribers.insert(id, sender.clone());
                 } else {
                     self.subscribers.remove(id);

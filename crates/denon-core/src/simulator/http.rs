@@ -10,6 +10,10 @@ use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
 use super::{Fixtures, fixture, lock};
+use crate::auxiliary::{
+    AJAX_PREFIX, AJAX_SUFFIX, AJAX_TYPE_PARAMETER, APP_COMMAND_PATH, DEVICE_INFO_PATH,
+    DIRAC_SLOTS_PATH, STATUS_LITE_PATH,
+};
 
 /// Measured: the receiver answers a single-line AppCommand body with this empty `<rx>`.
 const EMPTY_APP_COMMAND_RESPONSE: &str =
@@ -39,14 +43,7 @@ const NAME_CLOSE: &str = "</name>";
 
 const GET: &str = "GET";
 const POST: &str = "POST";
-const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
-const STATUS_LITE_PATH: &str = "/goform/formMainZone_MainZoneXmlStatusLite.xml";
-const APP_COMMAND_PATH: &str = "/goform/AppCommand.xml";
 const APP_COMMAND_0300_PATH: &str = "/goform/AppCommand0300.xml";
-const DIRAC_SLOTS_PATH: &str = "/api/list-slots";
-const AJAX_PREFIX: &str = "/ajax/";
-const AJAX_SUFFIX: &str = "/get_config";
-const AJAX_TYPE_PARAMETER: &str = "type=";
 
 const XML_CONTENT_TYPE: &str = "text/xml; charset=utf-8";
 const JSON_CONTENT_TYPE: &str = "application/json";

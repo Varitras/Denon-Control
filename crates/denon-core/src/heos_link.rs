@@ -6,8 +6,9 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use denon_protocol::{
-    HeosMessage, HeosPlayer, HeosResult, NowPlaying, heos_now_playing, heos_players,
-    parse_heos_line,
+    ENABLE_CHANGE_EVENTS, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND, HEOS_SCHEME, HeosMessage,
+    HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying, PLAYER_ID_KEY,
+    REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_now_playing, heos_players, parse_heos_line,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -24,12 +25,6 @@ const HEOS_REPLY_DEADLINE: Duration = Duration::from_secs(3);
 /// broken peer, not a large household.
 const MAXIMUM_LINE_LENGTH: u64 = 256 * 1024;
 const LINE_END: u8 = b'\n';
-const SCHEME: &str = "heos://";
-const REGISTER_FOR_EVENTS: &str = "system/register_for_change_events?enable=on";
-const GET_PLAYERS: &str = "player/get_players";
-const GET_NOW_PLAYING: &str = "player/get_now_playing_media";
-const NOW_PLAYING_CHANGED: &str = "event/player_now_playing_changed";
-const PLAYER_ID_KEY: &str = "pid";
 /// HEOS CLI specification: a slow command first answers with this message, then for real.
 const UNDER_PROCESS: &str = "command under process";
 const ERROR_TEXT_KEY: &str = "text";
@@ -58,7 +53,8 @@ impl HeosLink {
     }
 
     pub(crate) async fn register_for_events(&mut self) -> Result<(), Error> {
-        self.request(REGISTER_FOR_EVENTS).await.map(drop)
+        let command = format!("{REGISTER_FOR_CHANGE_EVENTS_COMMAND}?{ENABLE_CHANGE_EVENTS}");
+        self.request(&command).await.map(drop)
     }
 
     /// `get_players` lists every HEOS device of the network; the receiver is the one whose
@@ -92,14 +88,16 @@ impl HeosLink {
     }
 
     pub(crate) async fn players(&mut self) -> Result<Vec<HeosPlayer>, Error> {
-        let reply = self.request(GET_PLAYERS).await?;
+        let reply = self.request(GET_PLAYERS_COMMAND).await?;
         Ok(heos_players(&reply)?)
     }
 
     pub(crate) async fn now_playing(&mut self) -> Result<Option<NowPlaying>, Error> {
         let player_id = self.own_player_id()?;
         let reply = self
-            .request(&format!("{GET_NOW_PLAYING}?{PLAYER_ID_KEY}={player_id}"))
+            .request(&format!(
+                "{GET_NOW_PLAYING_COMMAND}?{PLAYER_ID_KEY}={player_id}"
+            ))
             .await?;
         Ok(heos_now_playing(&reply)?)
     }
@@ -121,7 +119,7 @@ impl HeosLink {
     }
 
     async fn request(&mut self, command: &str) -> Result<HeosMessage, Error> {
-        let line = format!("{SCHEME}{command}\r\n");
+        let line = format!("{HEOS_SCHEME}{command}\r\n");
         // A peer that stops reading fills the socket buffer; the write must not hold the turn.
         tokio::time::timeout(HEOS_REPLY_DEADLINE, self.writer.write_all(line.as_bytes()))
             .await
@@ -172,7 +170,7 @@ impl HeosLink {
         let names_own_player = self
             .player_id
             .is_some_and(|player_id| message.get(PLAYER_ID_KEY) == Some(&player_id.to_string()));
-        if event == NOW_PLAYING_CHANGED && names_own_player {
+        if event == NOW_PLAYING_CHANGED_EVENT && names_own_player {
             self.change_pending = true;
         }
     }
