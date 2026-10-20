@@ -19,7 +19,8 @@ $gates = @(
     @{ Name = 'no aws-lc'; Command = { Assert-CrateAbsent 'aws-lc-sys' } },
     @{ Name = 'clippy'; Command = { cargo clippy --workspace --all-targets --locked -- -D warnings } },
     @{ Name = 'test'; Command = { cargo test --workspace --locked --all-features } },
-    @{ Name = 'audit'; Command = { cargo audit } }
+    @{ Name = 'audit'; Command = { cargo audit } },
+    @{ Name = 'licences'; Command = { cargo about generate --fail --workspace about.hbs -o (Join-Path ([IO.Path]::GetTempPath()) 'denon-licences.txt') } }
 )
 
 foreach ($gate in $gates) {
@@ -30,9 +31,6 @@ foreach ($gate in $gates) {
         exit 1
     }
 }
-
-# Replace with: cargo about generate --fail about.hbs -o $env:TEMP\denon-licences.html
-Write-Host 'SKIPPED: licence gate (configured in Task 13)' -ForegroundColor Yellow
 
 Write-Host 'GATE GREEN' -ForegroundColor Green
 exit 0

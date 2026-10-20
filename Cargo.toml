@@ -6,6 +6,7 @@ members = ["crates/denon-protocol", "crates/denon-core"]
 edition = "2024"
 rust-version = "1.95"
 version = "0.1.0"
+publish = false
 
 [workspace.dependencies]
 tokio = { version = "1.54", features = ["net", "io-util", "rt", "macros", "time", "sync"] }

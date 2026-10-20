@@ -3,6 +3,7 @@ name = "denon-protocol"
 edition.workspace = true
 rust-version.workspace = true
 version.workspace = true
+publish.workspace = true
 
 [dependencies]
 quick-xml.workspace = true
