@@ -424,6 +424,14 @@ fn zone2_channel_mode_and_hdmi_audio_are_no_sources() {
 }
 
 #[test]
+fn dynamic_compression_auto_is_known() {
+    assert_eq!(
+        parsed("PSDRC AUTO"),
+        StateChange::DynamicCompression(DynamicCompression::Known(KnownDynamicCompression::Auto))
+    );
+}
+
+#[test]
 fn speaker_maps_are_kept_raw() {
     assert_eq!(
         parsed("OPINFASP 22022200000000000000000000000000"),

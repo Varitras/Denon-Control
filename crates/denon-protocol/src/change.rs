@@ -200,6 +200,7 @@ token_enumeration!(
     DynamicCompression,
     KnownDynamicCompression {
         Off => "OFF",
+        Auto => "AUTO",
         Low => "LOW",
         Middle => "MID",
         High => "HI",
