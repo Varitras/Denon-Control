@@ -20,6 +20,7 @@ const SETTLE: Duration = Duration::from_millis(500);
 const NOW_PLAYING_CHANGED: &str =
     r#"{"heos":{"command":"event/player_now_playing_changed","message":"pid=1"}}"#;
 const FIXTURE_SONG: &str = "SONG_TITLE";
+const MALFORMED_HEOS_LINE: &str = "not a HEOS message";
 const CHANGED_SONG: &str = "OTHER_SONG";
 /// Enough paced commands that the queue stays non-empty for several hundred milliseconds.
 const QUEUED_COMMANDS: usize = 5;
@@ -109,6 +110,59 @@ async fn heos_events_only_while_heos_source_active() {
         .await
         .expect("HEOS connection closed when the source changed away");
     assert_eq!(handle.snapshot().state.media, None);
+}
+
+#[tokio::test]
+async fn heos_session_reopens_while_the_source_stays_heos() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
+    receiver.inject_line("SINET");
+    wait_for(&mut events, |event| is_media_song(event, FIXTURE_SONG)).await;
+
+    receiver.inject_heos_event(MALFORMED_HEOS_LINE);
+    wait_for(&mut events, |event| {
+        *event == Event::Changed(Changed::Media(None))
+    })
+    .await;
+    wait_for(&mut events, |event| is_media_song(event, FIXTURE_SONG)).await;
+
+    receiver.drop_heos_connections();
+    wait_for(&mut events, |event| {
+        *event == Event::Changed(Changed::Media(None))
+    })
+    .await;
+    wait_for(&mut events, |event| is_media_song(event, FIXTURE_SONG)).await;
+
+    receiver.set_now_playing_song(CHANGED_SONG);
+    receiver.inject_heos_event(NOW_PLAYING_CHANGED);
+    wait_for(&mut events, |event| is_media_song(event, CHANGED_SONG)).await;
+    assert_eq!(
+        handle
+            .snapshot()
+            .state
+            .media
+            .and_then(|media| media.song)
+            .as_deref(),
+        Some(CHANGED_SONG)
+    );
+}
+
+#[tokio::test]
+async fn now_playing_read_reuses_the_live_heos_session() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
+    receiver.inject_line("SINET");
+    wait_for(&mut events, |event| is_media_song(event, FIXTURE_SONG)).await;
+    let opened = receiver.heos_connections_opened();
+    let playing = handle
+        .read_now_playing()
+        .await
+        .expect("now playing")
+        .expect("something plays");
+    assert_eq!(playing.song.as_deref(), Some(FIXTURE_SONG));
+    assert_eq!(
+        receiver.heos_connections_opened(),
+        opened,
+        "a second HEOS connection was opened"
+    );
 }
 
 #[tokio::test]

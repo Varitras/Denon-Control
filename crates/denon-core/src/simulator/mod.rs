@@ -264,6 +264,16 @@ impl SimulatedReceiver {
         self.heos.connections.count()
     }
 
+    /// Every HEOS connection accepted since start, closed ones included.
+    pub fn heos_connections_opened(&self) -> u64 {
+        self.heos.connections.opened()
+    }
+
+    /// Closes every HEOS connection, Telnet stays up.
+    pub fn drop_heos_connections(&self) {
+        self.heos.close_all();
+    }
+
     /// Resolves once exactly `count` HEOS clients are connected.
     pub async fn wait_for_heos_connections(&self, count: usize) {
         self.heos.connections.wait_for_exactly(count).await;
@@ -395,6 +405,10 @@ impl Clients {
 
     fn count(&self) -> usize {
         *self.count.borrow()
+    }
+
+    fn opened(&self) -> ClientId {
+        lock(&self.table).next_id
     }
 }
 

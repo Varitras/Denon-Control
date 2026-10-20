@@ -2,6 +2,7 @@
 //! AppCommand, Dirac Live and HEOS now playing.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use denon_protocol::{
     Capabilities, DiracSlot, KnownSource, NowPlaying, Source, VolumeDisplay, XmlElement,
@@ -40,6 +41,8 @@ pub(crate) struct Auxiliary {
     turn: Mutex<()>,
     queue_idle: watch::Receiver<bool>,
     capabilities: watch::Receiver<Option<Capabilities>>,
+    /// The actor's HEOS session has delivered media and keeps the snapshot current.
+    following_media: AtomicBool,
 }
 
 impl Auxiliary {
@@ -58,7 +61,16 @@ impl Auxiliary {
             turn: Mutex::new(()),
             queue_idle,
             capabilities,
+            following_media: AtomicBool::new(false),
         }
+    }
+
+    pub(crate) fn set_following_media(&self, following: bool) {
+        self.following_media.store(following, Ordering::SeqCst);
+    }
+
+    pub(crate) fn following_media(&self) -> bool {
+        self.following_media.load(Ordering::SeqCst)
     }
 
     /// Exempt from the turn: synchronisation waits for it, and it is plain HTTP on 8080,
@@ -189,6 +201,9 @@ impl Auxiliary {
     }
 }
 
+/// Only `NET`: the Telnet sheet folds every network source into it and the X3800H reports
+/// `SINET` for "HEOS Music". Whether Bluetooth or USB playback also shows up as HEOS media is
+/// unverified, so those sources do not open a HEOS connection.
 pub(crate) fn is_heos_source(source: Option<&Source>) -> bool {
     matches!(source, Some(Source::Known(KnownSource::Network)))
 }

@@ -122,6 +122,8 @@ impl Receiver {
             queue_idle,
             published_capabilities,
             heos_session: None,
+            heos_retry_at: None,
+            heos_failures: 0,
             requests: request_receiver,
             events: events.clone(),
             snapshot,
@@ -199,8 +201,13 @@ impl ReceiverHandle {
     /// HEOS now playing; `None` while the main zone plays no HEOS source, because HEOS
     /// describes its streaming module, not what the receiver plays.
     pub async fn read_now_playing(&self) -> Result<Option<NowPlaying>, Error> {
-        if !is_heos_source(self.snapshot.borrow().state.main.source.as_ref()) {
+        let snapshot = self.snapshot();
+        if !is_heos_source(snapshot.state.main.source.as_ref()) {
             return Ok(None);
+        }
+        // The actor's session keeps the snapshot current; a second connection adds nothing.
+        if self.auxiliary.following_media() {
+            return Ok(snapshot.state.media);
         }
         self.auxiliary.read_now_playing().await
     }
@@ -243,6 +250,9 @@ struct Actor {
     /// The copy of `capabilities` that auxiliary reads check.
     published_capabilities: watch::Sender<Option<Capabilities>>,
     heos_session: Option<HeosSession>,
+    /// Set after a HEOS session failed while the main zone still plays a HEOS source.
+    heos_retry_at: Option<Instant>,
+    heos_failures: usize,
     requests: mpsc::Receiver<Request>,
     events: broadcast::Sender<Event>,
     /// The single copy of the state: the actor mutates it in place, handles clone it.
@@ -308,6 +318,7 @@ impl Actor {
             self.confirmations.next_deadline(),
             self.machine.next_check_at(),
             self.device_info_retry_at,
+            self.heos_retry_at,
         ]
         .into_iter()
         .flatten()
@@ -346,7 +357,7 @@ impl Actor {
     /// connection state; the diagnostics buffer is history, not state, and is kept.
     fn forget_previous_connection(&mut self) {
         self.set_capabilities(None);
-        self.heos_session = None;
+        self.clear_heos();
         self.device_info_failures = 0;
         self.snapshot.send_modify(|snapshot| {
             let unrecognised = std::mem::take(&mut snapshot.state.unrecognised);
@@ -430,9 +441,7 @@ impl Actor {
     }
 
     fn schedule_device_info_retry(&mut self, now: Instant) {
-        let step = self.device_info_failures.min(BACKOFF_STEPS.len() - 1);
-        self.device_info_failures += 1;
-        self.device_info_retry_at = Some(now + BACKOFF_STEPS[step]);
+        self.device_info_retry_at = Some(now + next_backoff(&mut self.device_info_failures));
     }
 
     fn start_synchronisation_queries(&mut self) {
@@ -505,26 +514,50 @@ impl Actor {
     /// HEOS describes its streaming module, so its media is only the receiver's while the main
     /// zone plays a HEOS source; the HEOS connection with its change events lives that long.
     fn follow_heos_source(&mut self) {
-        let heos_active = is_heos_source(self.snapshot.borrow().state.main.source.as_ref());
-        match (heos_active, self.heos_session.is_some()) {
-            (true, false) => {
-                self.heos_session = Some(HeosSession::start(Arc::clone(&self.auxiliary)));
-            }
-            (false, true) => {
-                self.heos_session = None;
-                self.set_media(None);
-            }
-            _ => {}
+        if !self.heos_source_active() {
+            self.clear_heos();
+            return self.set_media(None);
+        }
+        let idle = self.heos_session.is_none() && self.heos_retry_at.is_none();
+        if idle {
+            self.start_heos_session();
         }
     }
 
-    /// `None` from the session means it ended (HEOS failed); its media is then unknown.
+    fn heos_source_active(&self) -> bool {
+        is_heos_source(self.snapshot.borrow().state.main.source.as_ref())
+    }
+
+    fn start_heos_session(&mut self) {
+        self.heos_session = Some(HeosSession::start(Arc::clone(&self.auxiliary)));
+    }
+
+    /// Without publishing: callers either publish `Media(None)` or reset the whole state.
+    fn clear_heos(&mut self) {
+        self.heos_session = None;
+        self.heos_retry_at = None;
+        self.heos_failures = 0;
+        self.auxiliary.set_following_media(false);
+    }
+
+    /// `None` from the session means it ended (HEOS failed); its media is then unknown, and
+    /// the session is re-armed with backoff while the HEOS source stays active.
     fn on_media(&mut self, media: Option<Option<NowPlaying>>) {
         let Some(media) = media else {
-            self.heos_session = None;
-            return self.set_media(None);
+            return self.on_heos_session_ended(Instant::now());
         };
+        self.heos_failures = 0;
+        self.auxiliary.set_following_media(true);
         self.set_media(media);
+    }
+
+    fn on_heos_session_ended(&mut self, now: Instant) {
+        self.heos_session = None;
+        self.auxiliary.set_following_media(false);
+        self.set_media(None);
+        if self.heos_source_active() {
+            self.heos_retry_at = Some(now + next_backoff(&mut self.heos_failures));
+        }
     }
 
     fn set_media(&mut self, media: Option<NowPlaying>) {
@@ -615,6 +648,10 @@ impl Actor {
             // `/ajax`, and gated commands stay refused until it succeeds.
             self.device_info_retry_at = None;
             self.start_device_info_read();
+        }
+        if self.heos_retry_at.is_some_and(|retry_at| now >= retry_at) {
+            self.heos_retry_at = None;
+            self.follow_heos_source();
         }
         self.send_ready(now).await;
     }
@@ -736,7 +773,7 @@ impl Actor {
         self.answer_waiting(&Error::Shutdown, now);
         self.reader = None;
         self.writer = None;
-        self.heos_session = None;
+        self.clear_heos();
         self.machine.on_shutdown();
         self.publish_connection();
     }
@@ -761,6 +798,13 @@ impl Actor {
         // Having no subscriber is normal; the snapshot still holds everything.
         let _ = self.events.send(event);
     }
+}
+
+/// The next delay of `BACKOFF_STEPS` after `failures` failures in a row, counting this one.
+fn next_backoff(failures: &mut usize) -> Duration {
+    let step = (*failures).min(BACKOFF_STEPS.len() - 1);
+    *failures += 1;
+    BACKOFF_STEPS[step]
 }
 
 fn resolved(ticket: u64, confirmed: bool) -> Resolved {

@@ -16,7 +16,8 @@ use crate::connection::CONNECT_DEADLINE;
 use crate::error::Error;
 
 pub(crate) const HEOS_PORT: u16 = 1255;
-/// Measured answers take about 1 ms; a silent peer must not hold the auxiliary turn forever.
+/// Measured answers take about 1 ms; a silent peer or resolver must not hold the auxiliary
+/// turn forever.
 const HEOS_REPLY_DEADLINE: Duration = Duration::from_secs(3);
 /// `player/get_players` lists every HEOS device of the network; a line beyond this size is a
 /// broken peer, not a large household.
@@ -62,11 +63,18 @@ impl HeosLink {
     /// `get_players` lists every HEOS device of the network; the receiver is the one whose
     /// address is an address of `host`.
     pub(crate) async fn find_own_player(&mut self, host: &str) -> Result<(), Error> {
-        let addresses: HashSet<IpAddr> = tokio::net::lookup_host((host, HEOS_PORT))
-            .await
-            .map_err(|error| Error::Connection(format!("resolving the receiver: {error}")))?
-            .map(|address| address.ip())
-            .collect();
+        let resolved = tokio::time::timeout(
+            HEOS_REPLY_DEADLINE,
+            tokio::net::lookup_host((host, HEOS_PORT)),
+        )
+        .await
+        .map_err(|_| {
+            Error::Connection(format!(
+                "resolving the receiver took over {HEOS_REPLY_DEADLINE:?}"
+            ))
+        })?
+        .map_err(|error| Error::Connection(format!("resolving the receiver: {error}")))?;
+        let addresses: HashSet<IpAddr> = resolved.map(|address| address.ip()).collect();
         let reply = self.request(GET_PLAYERS).await?;
         let player = heos_players(&reply)?.into_iter().find(|player| {
             player
@@ -109,9 +117,12 @@ impl HeosLink {
 
     async fn request(&mut self, command: &str) -> Result<HeosMessage, Error> {
         let line = format!("{SCHEME}{command}\r\n");
-        self.writer
-            .write_all(line.as_bytes())
+        // A peer that stops reading fills the socket buffer; the write must not hold the turn.
+        tokio::time::timeout(HEOS_REPLY_DEADLINE, self.writer.write_all(line.as_bytes()))
             .await
+            .map_err(|_| {
+                Error::Connection(format!("HEOS write took over {HEOS_REPLY_DEADLINE:?}"))
+            })?
             .map_err(|error| Error::Connection(format!("HEOS write: {error}")))?;
         let name = command.split_once('?').map_or(command, |(name, _)| name);
         let reply = tokio::time::timeout(HEOS_REPLY_DEADLINE, self.reply_to(name))
