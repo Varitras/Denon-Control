@@ -4,7 +4,8 @@ use std::time::Duration;
 use denon_protocol::Command;
 use tokio::time::Instant;
 
-pub(crate) const TELNET_COMMAND_INTERVAL: Duration = Duration::from_millis(100);
+use crate::telnet_io::TELNET_COMMAND_INTERVAL;
+
 /// A command arriving exactly one interval after the previous one can reach the receiver
 /// slightly closer than that and be dropped, so sends keep a little extra distance.
 pub(crate) const TELNET_SEND_MARGIN: Duration = Duration::from_millis(20);
@@ -41,6 +42,8 @@ impl CommandQueue {
     }
 
     /// Returns the older item that `item` replaced, if any, so its caller can be answered.
+    /// Coalescing works within one priority lane only: application commands and internal
+    /// queries never share a coalescing key, so merging across lanes would gain nothing.
     ///
     /// The replacement takes the older item's queue position: a volume drag must not jump
     /// behind commands that were queued after its first move.

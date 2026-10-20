@@ -9,12 +9,16 @@ test-support = ["dep:serde_json"]
 
 [dependencies]
 denon-protocol = { path = "../denon-protocol" }
+reqwest.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio.workspace = true
 toml.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 cargo_metadata.workspace = true
 denon-core = { path = ".", features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }

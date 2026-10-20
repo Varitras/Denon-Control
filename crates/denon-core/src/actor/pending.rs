@@ -1,0 +1,247 @@
+//! Commands sent to the receiver that wait for the state line confirming them.
+
+use std::mem::discriminant;
+use std::time::Duration;
+
+use denon_protocol::{ConfirmationRule, StateChange};
+use tokio::sync::oneshot;
+use tokio::time::Instant;
+
+use super::Confirmation;
+use crate::error::Error;
+
+pub(crate) const COMMAND_CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
+
+pub(super) type Reply = oneshot::Sender<Result<Confirmation, Error>>;
+
+/// The outcome for one sent command, so synchronisation can follow its own queries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Resolved {
+    pub ticket: u64,
+    pub confirmed: bool,
+}
+
+struct Awaited {
+    ticket: u64,
+    line: String,
+    rule: ConfirmationRule,
+    sent_at: Instant,
+    replies: Vec<Reply>,
+}
+
+#[derive(Default)]
+pub(super) struct Confirmations {
+    awaited: Vec<Awaited>,
+}
+
+impl Confirmations {
+    pub fn expect(
+        &mut self,
+        ticket: u64,
+        line: String,
+        rule: ConfirmationRule,
+        sent_at: Instant,
+        replies: Vec<Reply>,
+    ) {
+        self.awaited.push(Awaited {
+            ticket,
+            line,
+            rule,
+            sent_at,
+            replies,
+        });
+    }
+
+    /// Every command the line confirms is answered: the receiver echoes a value once, even
+    /// when two waiting commands asked for it.
+    pub fn on_change(&mut self, change: &StateChange, now: Instant) -> Vec<Resolved> {
+        let (confirmed, waiting) = std::mem::take(&mut self.awaited)
+            .into_iter()
+            .partition(|awaited: &Awaited| awaited.rule.is_confirmed_by(change));
+        self.awaited = waiting;
+        confirmed
+            .into_iter()
+            .map(|awaited| {
+                let confirmation = Confirmation {
+                    line: awaited.line.clone(),
+                    latency: now.duration_since(awaited.sent_at),
+                };
+                answer(awaited.replies, &Ok(confirmation));
+                Resolved {
+                    ticket: awaited.ticket,
+                    confirmed: true,
+                }
+            })
+            .collect()
+    }
+
+    pub fn expire(&mut self, now: Instant) -> Vec<Resolved> {
+        let (expired, waiting) = std::mem::take(&mut self.awaited)
+            .into_iter()
+            .partition(|awaited: &Awaited| now >= awaited.sent_at + COMMAND_CONFIRM_DEADLINE);
+        self.awaited = waiting;
+        expired
+            .into_iter()
+            .map(|awaited| {
+                let error = Error::Unconfirmed {
+                    command: awaited.line.clone(),
+                };
+                answer(awaited.replies, &Err(error));
+                Resolved {
+                    ticket: awaited.ticket,
+                    confirmed: false,
+                }
+            })
+            .collect()
+    }
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.awaited
+            .iter()
+            .map(|awaited| awaited.sent_at + COMMAND_CONFIRM_DEADLINE)
+            .min()
+    }
+
+    /// True while a sent command could still move the value `change` describes, so the
+    /// current state does not yet say where the receiver ends up.
+    pub fn may_change(&self, change: &StateChange) -> bool {
+        self.awaited.iter().any(|awaited| match &awaited.rule {
+            ConfirmationRule::Exact(expected) => discriminant(expected) == discriminant(change),
+            ConfirmationRule::Family(family) => family.contains(change),
+        })
+    }
+
+    pub fn fail_all(&mut self, error: &Error) {
+        for awaited in self.awaited.drain(..) {
+            answer(awaited.replies, &Err(error.clone()));
+        }
+    }
+}
+
+pub(super) fn answer(replies: Vec<Reply>, result: &Result<Confirmation, Error>) {
+    for reply in replies {
+        // A caller that stopped waiting needs no answer.
+        let _ = reply.send(result.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use denon_protocol::{ChangeFamily, Volume, Zone};
+
+    use super::*;
+
+    fn volume_change(digits: &str) -> StateChange {
+        StateChange::ZoneVolume {
+            zone: Zone::Main,
+            volume: Volume::from_telnet(digits).unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn exact_rule_waits_for_its_value() {
+        let start = Instant::now();
+        let mut confirmations = Confirmations::default();
+        let (reply, answer) = oneshot::channel();
+        confirmations.expect(
+            1,
+            "MV50".to_owned(),
+            ConfirmationRule::Exact(volume_change("50")),
+            start,
+            vec![reply],
+        );
+        assert!(
+            confirmations
+                .on_change(&volume_change("55"), start)
+                .is_empty()
+        );
+        let later = start + Duration::from_millis(40);
+        let resolved = confirmations.on_change(&volume_change("50"), later);
+        assert_eq!(
+            resolved,
+            [Resolved {
+                ticket: 1,
+                confirmed: true
+            }]
+        );
+        let confirmation = answer.await.unwrap().unwrap();
+        assert_eq!(confirmation.line, "MV50");
+        assert_eq!(confirmation.latency, Duration::from_millis(40));
+        assert_eq!(confirmations.next_deadline(), None);
+    }
+
+    #[tokio::test]
+    async fn deadline_answers_unconfirmed() {
+        let start = Instant::now();
+        let mut confirmations = Confirmations::default();
+        let (reply, answer) = oneshot::channel();
+        confirmations.expect(
+            7,
+            "MV50".to_owned(),
+            ConfirmationRule::Exact(volume_change("50")),
+            start,
+            vec![reply],
+        );
+        assert_eq!(
+            confirmations.next_deadline(),
+            Some(start + COMMAND_CONFIRM_DEADLINE)
+        );
+        let almost = start + COMMAND_CONFIRM_DEADLINE - Duration::from_millis(1);
+        assert!(confirmations.expire(almost).is_empty());
+        let resolved = confirmations.expire(start + COMMAND_CONFIRM_DEADLINE);
+        assert_eq!(
+            resolved,
+            [Resolved {
+                ticket: 7,
+                confirmed: false
+            }]
+        );
+        assert_eq!(
+            answer.await.unwrap(),
+            Err(Error::Unconfirmed {
+                command: "MV50".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn waiting_commands_mark_their_values_as_moving() {
+        let start = Instant::now();
+        let mut confirmations = Confirmations::default();
+        assert!(!confirmations.may_change(&volume_change("50")));
+        confirmations.expect(
+            1,
+            "MVUP".to_owned(),
+            ConfirmationRule::Family(ChangeFamily::ZoneVolume(Zone::Main)),
+            start,
+            Vec::new(),
+        );
+        assert!(confirmations.may_change(&volume_change("50")));
+        assert!(!confirmations.may_change(&StateChange::ZoneMute {
+            zone: Zone::Main,
+            muted: true
+        }));
+    }
+
+    #[tokio::test]
+    async fn failing_all_answers_every_caller() {
+        let start = Instant::now();
+        let mut confirmations = Confirmations::default();
+        let (first, first_answer) = oneshot::channel();
+        let (second, second_answer) = oneshot::channel();
+        confirmations.expect(
+            1,
+            "MUON".to_owned(),
+            ConfirmationRule::Exact(StateChange::ZoneMute {
+                zone: Zone::Main,
+                muted: true,
+            }),
+            start,
+            vec![first, second],
+        );
+        confirmations.fail_all(&Error::Shutdown);
+        assert_eq!(first_answer.await.unwrap(), Err(Error::Shutdown));
+        assert_eq!(second_answer.await.unwrap(), Err(Error::Shutdown));
+        assert_eq!(confirmations.next_deadline(), None);
+    }
+}

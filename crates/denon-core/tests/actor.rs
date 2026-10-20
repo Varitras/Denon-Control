@@ -1,0 +1,455 @@
+//! The receiver actor against the simulator, on tokio's paused clock: timers jump ahead
+//! whenever the runtime would otherwise wait, so second-long deadlines cost no wall time.
+
+use std::time::Duration;
+
+use denon_core::{
+    Confirmation, ConnectionState, DeviceConfiguration, DevicePorts, Error, Event, Receiver,
+    ReceiverHandle, SimulatedReceiver, SimulatorProfile,
+};
+use denon_protocol::{Changed, Command, Source, Volume, VolumeDisplay, Zone};
+use tokio::sync::broadcast;
+use tokio::sync::broadcast::error::RecvError;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+/// Simulated time; generous because synchronisation alone takes a few seconds of it.
+const EVENT_DEADLINE: Duration = Duration::from_secs(60);
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
+const SIMULATOR_INTERVAL: Duration = Duration::from_millis(100);
+const CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
+const LIVENESS_TOTAL: Duration = Duration::from_secs(33);
+const LATENCY_GOAL: Duration = Duration::from_millis(150);
+const EVENT_CHANNEL_CAPACITY: usize = 256;
+
+fn volume(digits: &str) -> Volume {
+    Volume::from_telnet(digits).expect("valid volume digits")
+}
+
+fn spawn(receiver: &SimulatedReceiver) -> (ReceiverHandle, broadcast::Receiver<Event>) {
+    let device = DeviceConfiguration {
+        name: "Simulated".to_owned(),
+        host: receiver.telnet_address().ip().to_string(),
+        web_control_url: None,
+    };
+    let ports = DevicePorts {
+        telnet: receiver.telnet_address().port(),
+        device_info: receiver.http_address().port(),
+    };
+    let handle = Receiver::spawn_with_ports(device, ports);
+    let events = handle.subscribe();
+    (handle, events)
+}
+
+async fn next_event(events: &mut broadcast::Receiver<Event>) -> Event {
+    loop {
+        let received = tokio::time::timeout(EVENT_DEADLINE, events.recv())
+            .await
+            .expect("event before the deadline");
+        match received {
+            Ok(event) => return event,
+            Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => panic!("event channel closed"),
+        }
+    }
+}
+
+async fn wait_for(
+    events: &mut broadcast::Receiver<Event>,
+    wanted: impl Fn(&Event) -> bool,
+) -> Event {
+    loop {
+        let event = next_event(events).await;
+        if wanted(&event) {
+            return event;
+        }
+    }
+}
+
+async fn wait_for_connection(events: &mut broadcast::Receiver<Event>, wanted: ConnectionState) {
+    wait_for(events, |event| *event == Event::Connection(wanted)).await;
+}
+
+async fn wait_until_waiting(events: &mut broadcast::Receiver<Event>) {
+    wait_for(events, |event| {
+        matches!(event, Event::Connection(ConnectionState::Waiting { .. }))
+    })
+    .await;
+}
+
+async fn start_online(
+    profile: SimulatorProfile,
+) -> (
+    SimulatedReceiver,
+    ReceiverHandle,
+    broadcast::Receiver<Event>,
+) {
+    let receiver = SimulatedReceiver::start(profile).await;
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    (receiver, handle, events)
+}
+
+fn spawn_send(
+    handle: &ReceiverHandle,
+    command: Command,
+) -> JoinHandle<Result<Confirmation, Error>> {
+    let handle = handle.clone();
+    tokio::spawn(async move { handle.send(command).await })
+}
+
+/// Polls the snapshot, so a test can wait for the actor without consuming events.
+async fn wait_for_snapshot(
+    handle: &ReceiverHandle,
+    wanted: impl Fn(&denon_core::Snapshot) -> bool,
+) {
+    let deadline = Instant::now() + EVENT_DEADLINE;
+    while !wanted(&handle.snapshot()) {
+        assert!(Instant::now() < deadline, "snapshot never matched");
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn synchronises_then_online() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn(&receiver);
+    let mut connection_events = Vec::new();
+    loop {
+        if let Event::Connection(state) = next_event(&mut events).await {
+            connection_events.push(state);
+            if state == ConnectionState::Online {
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        connection_events,
+        [
+            ConnectionState::Connecting,
+            ConnectionState::Synchronising,
+            ConnectionState::Online
+        ]
+    );
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.connection, ConnectionState::Online);
+    assert_eq!(snapshot.state.main.volume, Some(volume("55")));
+    assert_eq!(
+        snapshot.state.main.source.as_ref().map(Source::to_string),
+        Some("TV".to_owned())
+    );
+    assert_eq!(
+        snapshot
+            .state
+            .audio
+            .sound_mode
+            .as_ref()
+            .map(ToString::to_string),
+        Some("MULTI CH IN".to_owned())
+    );
+    assert_eq!(snapshot.state.maximum_volume, Some(volume("84")));
+    assert_eq!(
+        snapshot.state.main.volume_display,
+        Some(VolumeDisplay::Absolute)
+    );
+    let identity = snapshot.state.identity.expect("identity from device info");
+    assert_eq!(identity.model, "AVC-X3800H");
+    assert!(identity.mac.is_some());
+    assert!(identity.firmware.contains_key("AVR"), "{identity:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn commands_are_paced() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let before = receiver.sent_lines().len();
+    let sends: Vec<_> = (0..10)
+        .map(|index| {
+            let command = Command::Mute {
+                zone: Zone::Main,
+                muted: index % 2 == 0,
+            };
+            spawn_send(&handle, command)
+        })
+        .collect();
+    for send in sends {
+        let result = send.await.expect("send task");
+        assert!(result.is_ok(), "{result:?}");
+    }
+    let sent: Vec<(Instant, String)> = receiver.sent_lines().split_off(before);
+    let lines: Vec<&str> = sent.iter().map(|(_, line)| line.as_str()).collect();
+    assert_eq!(
+        lines,
+        [
+            "MUON", "MUOFF", "MUON", "MUOFF", "MUON", "MUOFF", "MUON", "MUOFF", "MUON", "MUOFF"
+        ]
+    );
+    for pair in sent.windows(2) {
+        let gap = pair[1].0.duration_since(pair[0].0);
+        assert!(gap >= SIMULATOR_INTERVAL, "gap {gap:?} between {pair:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_drag_coalesces() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let before = receiver.sent_lines().len();
+    let digits: Vec<String> = (0..50_u32)
+        .map(|step| {
+            let whole = 30 + step / 2;
+            if step % 2 == 0 {
+                whole.to_string()
+            } else {
+                format!("{whole}5")
+            }
+        })
+        .collect();
+    let sends: Vec<_> = digits
+        .iter()
+        .map(|digits| {
+            let command = Command::SetVolume {
+                zone: Zone::Main,
+                volume: volume(digits),
+            };
+            spawn_send(&handle, command)
+        })
+        .collect();
+    for send in sends {
+        let result = send.await.expect("send task");
+        assert!(result.is_ok(), "{result:?}");
+    }
+    let sent: Vec<String> = receiver
+        .sent_lines()
+        .split_off(before)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    assert!(sent.len() < 10, "{sent:?}");
+    assert_eq!(sent.last().map(String::as_str), Some("MV545"));
+    assert_eq!(handle.snapshot().state.main.volume, Some(volume("545")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn foreign_change_reaches_subscribers() {
+    let (receiver, _handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.inject_line("MV40");
+    let expected = Event::Changed(Changed::ZoneVolume {
+        zone: Zone::Main,
+        volume: volume("40"),
+    });
+    wait_for(&mut events, |event| *event == expected).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_in_standby_is_unconfirmed() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_standby(true);
+    let standby = Event::Changed(Changed::ZonePower {
+        zone: Zone::Main,
+        on: false,
+    });
+    wait_for(&mut events, |event| *event == standby).await;
+    let started = Instant::now();
+    let result = handle
+        .send(Command::SetVolume {
+            zone: Zone::Main,
+            volume: volume("40"),
+        })
+        .await;
+    assert!(
+        matches!(result, Err(Error::Unconfirmed { .. })),
+        "{result:?}"
+    );
+    let elapsed = started.elapsed();
+    assert!(elapsed >= CONFIRM_DEADLINE, "{elapsed:?}");
+    assert!(elapsed < CONFIRM_DEADLINE * 2, "{elapsed:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn lagging_subscriber_can_resync_from_snapshot() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let mut slow = handle.subscribe();
+    let lines = EVENT_CHANNEL_CAPACITY + 44;
+    for index in 0..lines {
+        let line = if index % 2 == 0 { "MV40" } else { "MV41" };
+        receiver.inject_line(line);
+    }
+    receiver.inject_line("MV42");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.main.volume == Some(volume("42"))
+    })
+    .await;
+    assert!(matches!(slow.recv().await, Err(RecvError::Lagged(_))));
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.connection, ConnectionState::Online);
+    assert_eq!(snapshot.state.main.volume, Some(volume("42")));
+    assert!(snapshot.state.audio.sound_mode.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn disconnect_during_sync_retries() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Synchronising).await;
+    receiver.wait_for_telnet_clients(1).await;
+    receiver.drop_connections();
+    loop {
+        let event = next_event(&mut events).await;
+        assert_ne!(event, Event::Connection(ConnectionState::Online));
+        if matches!(event, Event::Connection(ConnectionState::Waiting { .. })) {
+            break;
+        }
+    }
+    assert!(matches!(
+        handle.snapshot().connection,
+        ConnectionState::Waiting { .. }
+    ));
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.state.system_power, Some(true));
+    assert_eq!(snapshot.state.main.volume, Some(volume("55")));
+    assert!(snapshot.state.main.source.is_some());
+    assert!(snapshot.state.audio.sound_mode.is_some());
+    assert!(snapshot.state.zone2.power.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn dead_link_detected_by_liveness() {
+    let (receiver, _handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_answering(false);
+    let silent_since = Instant::now();
+    wait_until_waiting(&mut events).await;
+    let elapsed = silent_since.elapsed();
+    assert!(elapsed >= LIVENESS_TOTAL, "{elapsed:?}");
+    assert!(
+        elapsed < LIVENESS_TOTAL + SIMULATOR_INTERVAL * 5,
+        "{elapsed:?}"
+    );
+    let probes = receiver
+        .sent_lines()
+        .into_iter()
+        .filter(|(sent, line)| *sent >= silent_since && line == "PW?")
+        .count();
+    assert_eq!(probes, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn standby_stays_online() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_standby(true);
+    let standby = Event::Changed(Changed::ZonePower {
+        zone: Zone::Main,
+        on: false,
+    });
+    wait_for(&mut events, |event| *event == standby).await;
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.connection, ConnectionState::Online);
+    assert_eq!(snapshot.state.main.power, Some(false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn unsupported_command_never_sent() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3600h).await;
+    let before = receiver.sent_lines().len();
+    let result = handle.send(Command::DiracSlot(Some(1))).await;
+    assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    assert_eq!(receiver.sent_lines().len(), before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn device_info_unavailable_keeps_online_and_refuses_gated_commands() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    let zone2_on = Command::ZonePower {
+        zone: Zone::Zone2,
+        on: true,
+    };
+    let before = receiver.sent_lines().len();
+    let refused = handle.send(zone2_on.clone()).await;
+    assert_eq!(
+        refused,
+        Err(Error::Unsupported("capabilities not yet known".to_owned()))
+    );
+    assert_eq!(receiver.sent_lines().len(), before);
+
+    receiver.set_http_available(true);
+    let deadline = Instant::now() + EVENT_DEADLINE;
+    let confirmed = loop {
+        tokio::time::sleep(CONFIRM_DEADLINE).await;
+        match handle.send(zone2_on.clone()).await {
+            Err(Error::Unsupported(_)) => assert!(Instant::now() < deadline, "never recovered"),
+            other => break other,
+        }
+    };
+    assert!(confirmed.is_ok(), "{confirmed:?}");
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.connection, ConnectionState::Online);
+    assert_eq!(snapshot.state.zone2.power, Some(true));
+    assert!(snapshot.state.identity.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn latency_goal() {
+    let (receiver, _handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    let injected = Instant::now();
+    receiver.inject_line("MV41");
+    let expected = Event::Changed(Changed::ZoneVolume {
+        zone: Zone::Main,
+        volume: volume("41"),
+    });
+    wait_for(&mut events, |event| *event == expected).await;
+    let latency = injected.elapsed();
+    assert!(latency <= LATENCY_GOAL, "{latency:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn command_for_current_value_is_confirmed_without_sending() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let before = receiver.sent_lines().len();
+    let result = handle
+        .send(Command::SetVolume {
+            zone: Zone::Main,
+            volume: volume("55"),
+        })
+        .await;
+    let confirmation = result.expect("already current counts as confirmed");
+    assert_eq!(confirmation.latency, Duration::ZERO);
+    assert_eq!(receiver.sent_lines().len(), before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn overlong_line_reconnects() {
+    let (receiver, _handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.inject_line(&"A".repeat(2048));
+    wait_until_waiting(&mut events).await;
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn commands_fail_fast_while_not_online() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, _events) = spawn(&receiver);
+    let result = handle
+        .send(Command::Mute {
+            zone: Zone::Main,
+            muted: true,
+        })
+        .await;
+    assert!(matches!(result, Err(Error::Connection(_))), "{result:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_disconnects_and_refuses_commands() {
+    let (_receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    handle.clone().shutdown().await;
+    wait_for_connection(&mut events, ConnectionState::Disconnected).await;
+    let result = handle
+        .send(Command::Mute {
+            zone: Zone::Main,
+            muted: true,
+        })
+        .await;
+    assert_eq!(result, Err(Error::Shutdown));
+}

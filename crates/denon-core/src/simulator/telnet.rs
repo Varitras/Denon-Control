@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use denon_protocol::{SoundMode, Source, StateChange, Volume, Zone, parse_line};
@@ -50,6 +50,7 @@ pub(super) struct TelnetSide {
     inner: Mutex<TelnetInner>,
     pub(super) clients: Clients,
     pub(super) split_reads: AtomicBool,
+    pub(super) answering: AtomicBool,
 }
 
 struct TelnetInner {
@@ -68,6 +69,7 @@ impl TelnetSide {
             }),
             clients: Clients::default(),
             split_reads: AtomicBool::new(false),
+            answering: AtomicBool::new(true),
         }
     }
 
@@ -82,7 +84,7 @@ impl TelnetSide {
             .last_arrival
             .is_some_and(|previous| now.duration_since(previous) < TELNET_COMMAND_INTERVAL);
         inner.last_arrival = Some(now);
-        if too_soon {
+        if too_soon || !self.answering.load(Ordering::SeqCst) {
             return;
         }
         let lines = inner.state.handle_command(&line);

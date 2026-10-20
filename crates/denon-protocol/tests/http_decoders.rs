@@ -4,9 +4,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use denon_protocol::{
-    HeosMessage, HeosResult, ProtocolError, VolumeDisplay, app_command_0300_request,
-    app_command_request, heos_players, parse_app_command_response, parse_device_info,
-    parse_dirac_slots, parse_heos_line, parse_status_lite, parse_xml_tree,
+    DeviceIdentifier, HeosMessage, HeosResult, ProtocolError, VolumeDisplay,
+    app_command_0300_request, app_command_request, heos_players, parse_app_command_response,
+    parse_device_info, parse_dirac_slots, parse_heos_line, parse_status_lite, parse_xml_tree,
 };
 
 fn fixture(name: &str) -> String {
@@ -44,6 +44,10 @@ fn status_lite_keeps_unknown_values_unknown() {
 fn x3800h_capabilities() {
     let capabilities = parse_device_info(&fixture("deviceinfo_x3800h.xml")).expect("x3800h");
     assert_eq!(capabilities.model, "AVC-X3800H");
+    assert_eq!(
+        capabilities.mac.as_ref().map(DeviceIdentifier::as_str),
+        Some("MAC_REDACTED")
+    );
     assert_eq!(capabilities.zones, 2);
     assert!(capabilities.has_dirac);
     assert!(capabilities.has_audyssey);

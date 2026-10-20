@@ -5,7 +5,7 @@ use crate::change::{
     Changed, Channel, DynamicCompression, DynamicVolumeLevel, MultEqMode, SleepTimer, SoundMode,
     Source, StateChange, Zone, shortened,
 };
-use crate::{ChannelLevel, Volume};
+use crate::{ChannelLevel, Volume, VolumeDisplay};
 
 pub const UNRECOGNISED_LINE_CAPACITY: usize = 200;
 const WIRED_MAC_INTERFACE: &str = "MAC";
@@ -36,6 +36,9 @@ impl fmt::Debug for Identity {
 pub struct ZoneState {
     pub power: Option<bool>,
     pub volume: Option<Volume>,
+    /// The device's display preference for volume; read over HTTP during synchronisation,
+    /// so only the main zone carries it.
+    pub volume_display: Option<VolumeDisplay>,
     pub muted: Option<bool>,
     pub source: Option<Source>,
     pub sleep: Option<SleepTimer>,

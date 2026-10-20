@@ -10,6 +10,7 @@ const NOT_YET_KNOWN: &str = "capabilities not yet known";
 fn capabilities(has_dirac: bool, zones: u8) -> Capabilities {
     Capabilities {
         model: "AVC-TEST".to_owned(),
+        mac: None,
         zones,
         has_dirac,
         has_audyssey: !has_dirac,

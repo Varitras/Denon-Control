@@ -171,6 +171,12 @@ impl SimulatedReceiver {
         self.telnet.sent_lines()
     }
 
+    /// While `false`, Telnet commands are recorded but never answered, like a receiver whose
+    /// network stack hung with the connection still open.
+    pub fn set_answering(&self, answering: bool) {
+        self.telnet.answering.store(answering, Ordering::SeqCst);
+    }
+
     /// Delivers outgoing Telnet bytes in small fragments, so lines straddle reads.
     pub fn set_split_reads(&self, split: bool) {
         self.telnet.split_reads.store(split, Ordering::SeqCst);

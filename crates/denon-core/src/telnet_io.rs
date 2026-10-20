@@ -8,6 +8,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 use crate::error::Error;
 
+pub(crate) const TELNET_PORT: u16 = 23;
 /// Measured on the receiver: commands sent closer together than this lose their answers.
 pub(crate) const TELNET_COMMAND_INTERVAL: Duration = Duration::from_millis(100);
 

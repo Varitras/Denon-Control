@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use crate::change::DeviceIdentifier;
 use crate::error::ProtocolError;
 use crate::volume::Volume;
 use crate::xml_tree::{XmlElement, parse_xml_tree};
@@ -12,6 +13,8 @@ const COMMAND_PREFIXES: [&str; 2] = ["Get", "Set"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Capabilities {
     pub model: String,
+    /// Wired MAC address.
+    pub mac: Option<DeviceIdentifier>,
     pub zones: u8,
     pub has_dirac: bool,
     pub has_audyssey: bool,
@@ -69,6 +72,7 @@ pub fn parse_device_info(xml: &str) -> Result<Capabilities, ProtocolError> {
     let elements = root.descendants();
     Ok(Capabilities {
         model,
+        mac: root.child_text("MacAddress").map(DeviceIdentifier::new),
         zones,
         has_dirac: has_function(&elements, DIRAC_FUNCTION),
         has_audyssey: has_function(&elements, AUDYSSEY_FUNCTION),

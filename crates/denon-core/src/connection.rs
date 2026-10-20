@@ -54,13 +54,27 @@ impl ConnectionMachine {
         self.probe_sent = None;
     }
 
-    pub fn on_connected(&mut self) {
+    /// Returns false, changing nothing, unless an attempt is connecting: a result that
+    /// arrives after the attempt failed belongs to a connection that no longer exists.
+    pub fn on_connected(&mut self) -> bool {
+        if self.state != ConnectionState::Connecting {
+            return false;
+        }
         self.state = ConnectionState::Synchronising;
+        true
     }
 
-    pub fn on_synchronised(&mut self) {
+    /// Returns false, changing nothing, unless the connection is synchronising. Liveness
+    /// counts from here, so a receiver that never sent a line is still probed.
+    pub fn on_synchronised(&mut self, now: Instant) -> bool {
+        if self.state != ConnectionState::Synchronising {
+            return false;
+        }
         self.state = ConnectionState::Online;
         self.consecutive_failures = 0;
+        self.last_line = Some(now);
+        self.probe_sent = None;
+        true
     }
 
     /// Returns when the next connection attempt is due.
@@ -72,6 +86,12 @@ impl ConnectionMachine {
         self.probe_sent = None;
         self.state = ConnectionState::Waiting { retry_at };
         retry_at
+    }
+
+    pub fn on_shutdown(&mut self) {
+        self.state = ConnectionState::Disconnected;
+        self.connect_started = None;
+        self.probe_sent = None;
     }
 
     pub fn on_line_received(&mut self, now: Instant) {
@@ -92,6 +112,21 @@ impl ConnectionMachine {
     pub fn liveness_failed(&self, now: Instant) -> bool {
         self.probe_sent
             .is_some_and(|sent| now >= sent + LIVENESS_DEADLINE)
+    }
+
+    /// The earliest instant at which one of the checks above can change its answer.
+    pub fn next_check_at(&self) -> Option<Instant> {
+        match self.state {
+            ConnectionState::Disconnected => None,
+            ConnectionState::Waiting { retry_at } => Some(retry_at),
+            ConnectionState::Connecting | ConnectionState::Synchronising => self
+                .connect_started
+                .map(|started| started + CONNECT_DEADLINE),
+            ConnectionState::Online => match self.probe_sent {
+                Some(sent) => Some(sent + LIVENESS_DEADLINE),
+                None => self.last_line.map(|last| last + LIVENESS_SILENCE),
+            },
+        }
     }
 
     pub fn connect_deadline_passed(&self, now: Instant) -> bool {
@@ -122,8 +157,7 @@ mod tests {
         let mut machine = ConnectionMachine::new();
         machine.on_connect_started(start);
         machine.on_connected();
-        machine.on_synchronised();
-        machine.on_line_received(start);
+        machine.on_synchronised(start);
         machine
     }
 
@@ -155,7 +189,7 @@ mod tests {
         machine.on_failure(start);
         machine.on_connect_started(start);
         machine.on_connected();
-        machine.on_synchronised();
+        machine.on_synchronised(start);
         assert_eq!(machine.state(), ConnectionState::Online);
         assert_eq!(machine.on_failure(start) - start, seconds(1));
     }
@@ -219,6 +253,53 @@ mod tests {
         assert_eq!(machine.state(), ConnectionState::Synchronising);
         assert!(!machine.connect_deadline_passed(start + millis(9_900)));
         assert!(machine.connect_deadline_passed(start + seconds(10)));
+    }
+
+    #[test]
+    fn late_sync_completion_after_failure_is_ignored() {
+        let start = Instant::now();
+        let mut machine = ConnectionMachine::new();
+        machine.on_connect_started(start);
+        machine.on_connected();
+        let retry_at = machine.on_failure(start);
+        assert!(!machine.on_synchronised(start));
+        assert!(!machine.on_connected());
+        assert_eq!(machine.state(), ConnectionState::Waiting { retry_at });
+    }
+
+    #[test]
+    fn liveness_is_seeded_at_synchronisation() {
+        let start = Instant::now();
+        let mut machine = ConnectionMachine::new();
+        machine.on_connect_started(start);
+        machine.on_connected();
+        assert!(machine.on_synchronised(start));
+        assert!(machine.liveness_due(start + seconds(30)));
+    }
+
+    #[test]
+    fn next_check_follows_the_state() {
+        let start = Instant::now();
+        let mut machine = ConnectionMachine::new();
+        assert_eq!(machine.next_check_at(), None);
+        machine.on_connect_started(start);
+        assert_eq!(machine.next_check_at(), Some(start + CONNECT_DEADLINE));
+        machine.on_connected();
+        machine.on_synchronised(start + seconds(2));
+        assert_eq!(
+            machine.next_check_at(),
+            Some(start + seconds(2) + LIVENESS_SILENCE)
+        );
+        machine.on_liveness_probe_sent(start + seconds(40));
+        assert_eq!(
+            machine.next_check_at(),
+            Some(start + seconds(40) + LIVENESS_DEADLINE)
+        );
+        let retry_at = machine.on_failure(start + seconds(43));
+        assert_eq!(machine.next_check_at(), Some(retry_at));
+        machine.on_shutdown();
+        assert_eq!(machine.state(), ConnectionState::Disconnected);
+        assert_eq!(machine.next_check_at(), None);
     }
 
     #[test]

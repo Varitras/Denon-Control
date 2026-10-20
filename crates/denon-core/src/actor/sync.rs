@@ -1,0 +1,117 @@
+//! The query round that fills the state after every connect.
+
+use std::collections::HashSet;
+
+use denon_protocol::{QueryTarget, Zone};
+
+/// Firmware comes first: its multi-line answer must be complete before the round ends, and
+/// the identity it completes exists by then. Queries the model does not support (zone 2,
+/// Dirac) are refused by the encoder and skipped.
+pub(super) const SYNCHRONISATION_QUERIES: [QueryTarget; 24] = [
+    QueryTarget::Firmware,
+    QueryTarget::SystemPower,
+    QueryTarget::MainZonePower,
+    QueryTarget::MainVolume,
+    QueryTarget::Mute(Zone::Main),
+    QueryTarget::MainSource,
+    QueryTarget::SoundMode,
+    QueryTarget::Zone2,
+    QueryTarget::Mute(Zone::Zone2),
+    QueryTarget::Sleep(Zone::Main),
+    QueryTarget::Sleep(Zone::Zone2),
+    QueryTarget::QuickSelect,
+    QueryTarget::ToneControl,
+    QueryTarget::Bass,
+    QueryTarget::Treble,
+    QueryTarget::SubwooferLevels,
+    QueryTarget::SubwooferMode,
+    QueryTarget::DiracSlot,
+    QueryTarget::DiracSlots,
+    QueryTarget::SampleRate,
+    QueryTarget::ChannelLayout,
+    QueryTarget::Resolution,
+    QueryTarget::SourceNames,
+    QueryTarget::SourceUsage,
+];
+
+/// Answered in every power state; a receiver that leaves it unanswered is not listening, and
+/// going online then would publish a state that was never read.
+const REQUIRED_QUERY: QueryTarget = QueryTarget::SystemPower;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Progress {
+    Running,
+    Complete,
+    Failed,
+}
+
+/// Tracks the queries of one round. Other queries may stay unanswered (a model without
+/// that feature answers nothing); the round still ends once each was confirmed or expired.
+#[derive(Debug, Default)]
+pub(super) struct Synchronisation {
+    outstanding: HashSet<u64>,
+    required: Option<u64>,
+    required_answered: bool,
+}
+
+impl Synchronisation {
+    pub fn track(&mut self, ticket: u64, target: QueryTarget) {
+        self.outstanding.insert(ticket);
+        if target == REQUIRED_QUERY {
+            self.required = Some(ticket);
+        }
+    }
+
+    pub fn on_resolved(&mut self, ticket: u64, confirmed: bool) -> Progress {
+        if !self.outstanding.remove(&ticket) {
+            return Progress::Running;
+        }
+        if self.required == Some(ticket) {
+            self.required_answered = confirmed;
+        }
+        self.progress()
+    }
+
+    pub fn progress(&self) -> Progress {
+        if !self.outstanding.is_empty() {
+            return Progress::Running;
+        }
+        if self.required_answered {
+            return Progress::Complete;
+        }
+        Progress::Failed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completes_when_every_query_is_resolved() {
+        let mut round = Synchronisation::default();
+        round.track(1, QueryTarget::SystemPower);
+        round.track(2, QueryTarget::Bass);
+        assert_eq!(round.on_resolved(1, true), Progress::Running);
+        assert_eq!(round.on_resolved(9, true), Progress::Running);
+        assert_eq!(round.on_resolved(2, false), Progress::Complete);
+    }
+
+    #[test]
+    fn fails_without_the_power_answer() {
+        let mut round = Synchronisation::default();
+        round.track(1, QueryTarget::SystemPower);
+        round.track(2, QueryTarget::Bass);
+        assert_eq!(round.on_resolved(2, true), Progress::Running);
+        assert_eq!(round.on_resolved(1, false), Progress::Failed);
+    }
+
+    #[test]
+    fn list_never_contains_a_query_twice() {
+        let unique: HashSet<&str> = SYNCHRONISATION_QUERIES
+            .iter()
+            .map(QueryTarget::telnet)
+            .collect();
+        assert_eq!(unique.len(), SYNCHRONISATION_QUERIES.len());
+    }
+}
