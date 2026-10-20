@@ -16,7 +16,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use crate::connection::CONNECT_DEADLINE;
 use crate::error::Error;
 
-pub const HEOS_PORT: u16 = 1255;
+pub(crate) const HEOS_PORT: u16 = 1255;
 /// Measured answers take about 1 ms; a silent peer or resolver must not hold the auxiliary
 /// turn forever.
 const HEOS_REPLY_DEADLINE: Duration = Duration::from_secs(3);

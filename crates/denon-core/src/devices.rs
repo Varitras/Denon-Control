@@ -7,7 +7,7 @@ use denon_protocol::HeosPlayer;
 use crate::actor::{Receiver, ReceiverHandle};
 use crate::configuration::Configuration;
 use crate::error::Error;
-use crate::heos_link::HeosLink;
+use crate::heos_link::{HEOS_PORT, HeosLink};
 
 /// HEOS lists speakers and soundbars too; only AV receivers are controllable here.
 const RECEIVER_MODEL_PREFIX: &str = "Denon AV";
@@ -54,8 +54,21 @@ impl Devices {
 }
 
 /// Asks the HEOS device at `known_host` for the players of its network and keeps the
-/// receivers among them. Callers pass `HEOS_PORT`.
-pub async fn discover_via_heos(known_host: &str, heos_port: u16) -> Result<Vec<HeosPlayer>, Error> {
+/// receivers among them.
+pub async fn discover_via_heos(known_host: &str) -> Result<Vec<HeosPlayer>, Error> {
+    discover_at(known_host, HEOS_PORT).await
+}
+
+/// `discover_via_heos` against another port, for the simulator.
+#[cfg(feature = "test-support")]
+pub async fn discover_via_heos_with_port(
+    known_host: &str,
+    heos_port: u16,
+) -> Result<Vec<HeosPlayer>, Error> {
+    discover_at(known_host, heos_port).await
+}
+
+async fn discover_at(known_host: &str, heos_port: u16) -> Result<Vec<HeosPlayer>, Error> {
     let mut link = HeosLink::connect(known_host, heos_port).await?;
     let players = link.players().await?;
     Ok(players
@@ -107,7 +120,7 @@ mod tests {
     async fn discovery_lists_players() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let address = receiver.heos_address();
-        let players = discover_via_heos(&address.ip().to_string(), address.port())
+        let players = discover_via_heos_with_port(&address.ip().to_string(), address.port())
             .await
             .unwrap();
         let models: Vec<&str> = players.iter().map(|player| player.model.as_str()).collect();
@@ -131,7 +144,7 @@ mod tests {
                 .await
                 .unwrap();
         });
-        let players = discover_via_heos(&address.ip().to_string(), address.port())
+        let players = discover_via_heos_with_port(&address.ip().to_string(), address.port())
             .await
             .unwrap();
         let names: Vec<&str> = players.iter().map(|player| player.name.as_str()).collect();

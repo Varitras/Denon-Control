@@ -7,11 +7,11 @@ use denon_core::{
     AudioState, Capabilities, Changed, Channel, ChannelCell, ChannelLevel, ChannelPresence,
     Command, Configuration, ConnectionState, DeviceConfiguration, DeviceIdentifier, Devices,
     DiracChannel, DiracSlot, DiracSlotState, DynamicCompression, DynamicVolumeLevel, Error, Event,
-    HEOS_PORT, HeosPlayer, Identity, KnownChannel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSource, MultEqMode, NowPlaying,
-    ProtocolError, QueryTarget, Receiver, ReceiverState, SignalState, SimulatedReceiver,
-    SimulatorProfile, SleepTimer, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Volume,
-    VolumeDisplay, XmlElement, Zone, ZoneState, discover_via_heos,
+    HeosPlayer, Identity, KnownChannel, KnownDynamicCompression, KnownDynamicVolumeLevel,
+    KnownMultEqMode, KnownSoundMode, KnownSource, MultEqMode, NowPlaying, ProtocolError,
+    QueryTarget, Receiver, ReceiverState, SignalState, SimulatedReceiver, SimulatorProfile,
+    SleepTimer, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Volume, VolumeDisplay,
+    XmlElement, Zone, ZoneState, discover_via_heos, discover_via_heos_with_port,
 };
 
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -135,11 +135,13 @@ async fn an_application_needs_only_denon_core() {
     assert_eq!(error, Error::Malformed("example".to_owned()));
     handle.shutdown().await;
 
-    let players: Vec<HeosPlayer> = discover_via_heos(&device_host, receiver.heos_address().port())
-        .await
-        .expect("discovery");
+    let players: Vec<HeosPlayer> =
+        discover_via_heos_with_port(&device_host, receiver.heos_address().port())
+            .await
+            .expect("discovery");
     assert_eq!(players.len(), 2);
-    assert_eq!(HEOS_PORT, 1255);
+    // Applications discover on the receiver's fixed HEOS port.
+    let _discover = discover_via_heos;
     let configuration = Configuration {
         devices: vec![DeviceConfiguration {
             name: "Listed".to_owned(),

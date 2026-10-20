@@ -27,8 +27,9 @@ pub use denon_protocol::{
     SourceInfo, SpeakerMap, UNRECOGNISED_LINE_CAPACITY, Volume, VolumeDisplay, XmlElement, Zone,
     ZoneState,
 };
+#[cfg(feature = "test-support")]
+pub use devices::discover_via_heos_with_port;
 pub use devices::{Devices, discover_via_heos};
 pub use error::Error;
-pub use heos_link::HEOS_PORT;
 #[cfg(feature = "test-support")]
 pub use simulator::{SimulatedReceiver, SimulatorProfile};
