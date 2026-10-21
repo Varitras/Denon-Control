@@ -1,8 +1,8 @@
 use crate::ProtocolError;
 
-const HALF_STEPS_PER_UNIT: f32 = 2.0;
-const MAXIMUM_HALF_STEPS: u16 = 199;
-const DECIBEL_OFFSET: f32 = 80.0;
+pub(crate) const HALF_STEPS_PER_UNIT: f32 = 2.0;
+pub(crate) const MAXIMUM_HALF_STEPS: u16 = 199;
+pub(crate) const DECIBEL_OFFSET: f32 = 80.0;
 const HALF_STEP_DIGIT: u8 = b'5';
 const NOT_A_HALF_STEP: &str = "volume must be a multiple of 0.5 dB";
 

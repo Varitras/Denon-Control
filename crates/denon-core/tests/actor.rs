@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use denon_core::{
     Confirmation, ConnectionState, DeviceConfiguration, EVENT_CHANNEL_CAPACITY, Error, Event,
-    Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile,
+    Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Startup,
 };
 use denon_protocol::{
     Changed, Command, DynamicVolumeLevel, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode,
@@ -41,6 +41,19 @@ fn spawn(receiver: &SimulatedReceiver) -> (ReceiverHandle, broadcast::Receiver<E
         web_control_url: None,
     };
     let handle = Receiver::spawn_with_ports(device, receiver.device_ports());
+    let events = handle.subscribe();
+    (handle, events)
+}
+
+/// Like `start_online`, but in the one-shot mode of the command-line tool.
+fn spawn_quick(receiver: &SimulatedReceiver) -> (ReceiverHandle, broadcast::Receiver<Event>) {
+    let device = DeviceConfiguration {
+        name: "Simulated".to_owned(),
+        host: receiver.telnet_address().ip().to_string(),
+        web_control_url: None,
+    };
+    let handle =
+        Receiver::spawn_with_ports_and_startup(device, receiver.device_ports(), Startup::Commands);
     let events = handle.subscribe();
     (handle, events)
 }
@@ -467,7 +480,7 @@ async fn command_for_current_value_is_confirmed_without_sending() {
         })
         .await;
     let confirmation = result.expect("already current counts as confirmed");
-    assert_eq!(confirmation.latency, Duration::ZERO);
+    assert!(!confirmation.sent);
     assert_eq!(receiver.sent_lines().len(), before);
 }
 
@@ -683,6 +696,7 @@ async fn coalesced_callers_receive_the_line_actually_sent() {
     assert_eq!(first.line, "MV40");
     assert_eq!(second.line, "MV42");
     assert_eq!(third.line, "MV42");
+    assert!(first.sent && second.sent && third.sent);
     assert!(!receiver.sent_lines().iter().any(|(_, line)| line == "MV41"));
 }
 
@@ -702,4 +716,136 @@ async fn sound_mode_is_confirmed_only_by_the_new_mode() {
         .expect("send task")
         .expect("new mode confirms");
     assert_eq!(confirmation.line, "MSSTEREO");
+    assert!(confirmation.sent);
+}
+
+const POWER_QUERY: &str = "PW?";
+const VOLUME_QUERY: &str = "MV?";
+const ZONE2_QUERY: &str = "Z2?";
+/// Differs from the fixture's `OPINFASP`, so the state model reports a signal change.
+const CHANGED_ACTIVE_SPEAKERS: &str = "OPINFASP 22222200000000000000000000000000";
+const INFO_AREA: &str = "info";
+const INFO_TYPE: &str = "2";
+/// The simulator's `MVMAX` for the X3800h fixture is 84; one step above it.
+const ABOVE_DEVICE_MAXIMUM: &str = "85";
+/// The simulator reports `MV55` after connecting.
+const REPORTED_VOLUME: &str = "55";
+/// The simulator reports `Z240` after connecting.
+const REPORTED_ZONE2_VOLUME: &str = "40";
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_sends_only_power_and_zone_volume_queries() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (_handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    let sent: Vec<String> = receiver
+        .sent_lines()
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    assert_eq!(sent, [POWER_QUERY, VOLUME_QUERY, ZONE2_QUERY]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_knows_the_volume_of_both_zones() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    let state = handle.snapshot().state;
+    assert_eq!(state.main.volume, Some(volume(REPORTED_VOLUME)));
+    assert_eq!(state.zone2.volume, Some(volume(REPORTED_ZONE2_VOLUME)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_accepts_dirac_once_capabilities_known() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    // The simulator does not echo Dirac commands, so the send ends unconfirmed; what matters
+    // is that the capability gate let it through to the wire.
+    let result = handle.send(Command::DiracSlot(Some(2))).await;
+    assert!(
+        matches!(result, Err(Error::Unconfirmed { .. })),
+        "{result:?}"
+    );
+    wait_for_sent(&receiver, "PSDIRAC 2").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_refuses_volume_above_device_maximum() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    let result = handle
+        .send(Command::SetVolume {
+            zone: Zone::Main,
+            volume: volume(ABOVE_DEVICE_MAXIMUM),
+        })
+        .await;
+    assert!(matches!(result, Err(Error::OutOfRange(_))), "{result:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_skips_current_volume() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    let before = receiver.sent_lines().len();
+    let confirmation = handle
+        .send(Command::SetVolume {
+            zone: Zone::Main,
+            volume: volume(REPORTED_VOLUME),
+        })
+        .await
+        .expect("current volume counts as confirmed");
+    assert!(!confirmation.sent);
+    assert_eq!(receiver.sent_lines().len(), before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_sends_mute_without_known_state() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    let result = handle
+        .send(Command::Mute {
+            zone: Zone::Main,
+            muted: false,
+        })
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    wait_for_sent(&receiver, "MUOFF").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_reads_no_speaker_map() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (_handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    receiver.inject_line(CHANGED_ACTIVE_SPEAKERS);
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Changed(Changed::ActiveSpeakers(_)))
+    })
+    .await;
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    assert_eq!(receiver.ajax_reads(INFO_AREA, INFO_TYPE), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_enqueues_nothing_on_late_device_info() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    receiver.set_http_available(true);
+    wait_for_snapshot(&handle, |snapshot| snapshot.capabilities.is_some()).await;
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    let sent: Vec<String> = receiver
+        .sent_lines()
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    // Zone 2 needs the capabilities, so its query is skipped and not caught up later.
+    assert_eq!(sent, [POWER_QUERY, VOLUME_QUERY]);
 }

@@ -8,6 +8,19 @@ pub enum Zone {
     Zone2,
 }
 
+const MAIN_VOLUME_STEP_DECIBELS: f32 = 0.5;
+const ZONE2_VOLUME_STEP_DECIBELS: f32 = 1.0;
+
+impl Zone {
+    /// How far one `Command::StepVolume` moves the volume of this zone.
+    pub fn volume_step_decibels(self) -> f32 {
+        match self {
+            Self::Main => MAIN_VOLUME_STEP_DECIBELS,
+            Self::Zone2 => ZONE2_VOLUME_STEP_DECIBELS,
+        }
+    }
+}
+
 /// Generates a device enumeration whose `Display` is the raw device token and whose
 /// `from_token` keeps tokens it does not know as `Unknown`.
 macro_rules! token_enumeration {

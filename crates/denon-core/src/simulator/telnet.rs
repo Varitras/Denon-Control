@@ -19,7 +19,6 @@ const OFF: &str = "OFF";
 const STANDBY: &str = "STANDBY";
 const VOLUME_UP: &str = "MVUP";
 const VOLUME_DOWN: &str = "MVDOWN";
-const VOLUME_STEP_DECIBELS: f32 = 0.5;
 /// Measured: `MS?` answers the sound mode followed by these tone and signal lines. Other
 /// bursts are not modelled yet: `SI?` (video and ALS lines), `MSSMART ?`/`HD?` (Dirac slot
 /// list), and the Telnet lines the device emits when another client reads over HTTP.
@@ -343,9 +342,9 @@ impl TelnetState {
             return Vec::new();
         }
         let step = if up {
-            VOLUME_STEP_DECIBELS
+            Zone::Main.volume_step_decibels()
         } else {
-            -VOLUME_STEP_DECIBELS
+            -Zone::Main.volume_step_decibels()
         };
         let stepped = Volume::from_decibels(current.decibels() + step).unwrap_or(current);
         self.apply_volume(Zone::Main, stepped)

@@ -1,0 +1,444 @@
+//! Pure translation of parsed arguments into receiver commands.
+
+use crate::CliError;
+use crate::arguments::{Action, MinutesOrOff, SlotOrOff, VolumeSetting, ZoneArgument};
+use denon_core::{
+    ChannelLevel, Command, KnownSource, ReceiverState, SoundMode, Source, Volume, Zone,
+};
+
+/// Highest volume that needs no `--loud`.
+pub const MAXIMUM_QUIET_DECIBELS: f32 = 0.0;
+
+/// The commands of one action, and whether `--loud` lets them raise a zone above
+/// `MAXIMUM_QUIET_DECIBELS`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub commands: Vec<Command>,
+    pub loud: bool,
+}
+
+fn usage(error: impl ToString) -> CliError {
+    CliError::Usage(error.to_string())
+}
+
+fn zone(argument: ZoneArgument) -> Zone {
+    match argument {
+        ZoneArgument::Main => Zone::Main,
+        ZoneArgument::Zone2 => Zone::Zone2,
+    }
+}
+
+/// Translates a receiver command action; reads and offline actions are not commands.
+pub fn translate(action: &Action) -> Result<Request, CliError> {
+    let command = match action {
+        Action::Power {
+            state,
+            zone: selected,
+        } => Command::ZonePower {
+            zone: zone(*selected),
+            on: state.is_on(),
+        },
+        Action::SystemPower { state } => Command::SystemPower { on: state.is_on() },
+        Action::Volume {
+            target,
+            count,
+            loud,
+            zone: selected,
+        } => {
+            return Ok(Request {
+                commands: volume(target, *count, *loud, zone(*selected))?,
+                loud: *loud,
+            });
+        }
+        Action::Mute {
+            state,
+            zone: selected,
+        } => Command::Mute {
+            zone: zone(*selected),
+            muted: state.is_on(),
+        },
+        Action::Source { token } => Command::SelectSource {
+            source: source(token)?,
+        },
+        Action::SoundMode { token } => Command::SelectSoundMode(sound_mode(token)?),
+        Action::Tone { state } => Command::ToneControl(state.is_on()),
+        Action::Bass { decibels } => Command::Bass(whole_decibels(*decibels)?),
+        Action::Treble { decibels } => Command::Treble(whole_decibels(*decibels)?),
+        Action::Subwoofer { index, decibels } => Command::SubwooferLevel {
+            index: *index,
+            level: ChannelLevel::from_decibels(*decibels).map_err(usage)?,
+        },
+        Action::SubwooferMode { state } => Command::SubwooferMode(state.is_on()),
+        Action::Dirac { slot } => Command::DiracSlot(match slot {
+            SlotOrOff::Off => None,
+            SlotOrOff::Slot(number) => Some(*number),
+        }),
+        Action::Quick { slot } => Command::QuickSelectRecall(*slot),
+        Action::Sleep {
+            minutes,
+            zone: selected,
+        } => Command::Sleep {
+            zone: zone(*selected),
+            minutes: match minutes {
+                MinutesOrOff::Off => None,
+                MinutesOrOff::Minutes(count) => Some(*count),
+            },
+        },
+        Action::Status
+        | Action::Watch { .. }
+        | Action::Read(_)
+        | Action::Devices
+        | Action::Discover { .. } => return Err(usage("not a receiver command")),
+    };
+    Ok(Request {
+        commands: vec![command],
+        loud: false,
+    })
+}
+
+/// Checked before each send, against the state the previous steps left: without `--loud`, a
+/// step up must not end above `MAXIMUM_QUIET_DECIBELS`, and one from an unknown volume is
+/// refused because it could.
+pub fn check_quiet(command: &Command, loud: bool, state: &ReceiverState) -> Result<(), CliError> {
+    let Command::StepVolume { zone, up: true } = *command else {
+        return Ok(());
+    };
+    if loud {
+        return Ok(());
+    }
+    let current = match zone {
+        Zone::Main => state.main.volume,
+        Zone::Zone2 => state.zone2.volume,
+    };
+    let Some(current) = current else {
+        return Err(usage(format!(
+            "the current volume is not known, so a step up could pass \
+             {MAXIMUM_QUIET_DECIBELS} dB; add --loud to allow it"
+        )));
+    };
+    let stepped = current.decibels() + zone.volume_step_decibels();
+    if stepped > MAXIMUM_QUIET_DECIBELS {
+        return Err(usage(format!(
+            "a step up from {:.1} dB would pass {MAXIMUM_QUIET_DECIBELS} dB; add --loud to allow it",
+            current.decibels()
+        )));
+    }
+    Ok(())
+}
+
+fn volume(
+    target: &str,
+    count: Option<u8>,
+    loud: bool,
+    selected: Zone,
+) -> Result<Vec<Command>, CliError> {
+    match VolumeSetting::from_words(target, count).map_err(usage)? {
+        VolumeSetting::Up(steps) => Ok(steps_of(selected, true, steps)),
+        VolumeSetting::Down(steps) => Ok(steps_of(selected, false, steps)),
+        VolumeSetting::Decibels(decibels) => {
+            if decibels > MAXIMUM_QUIET_DECIBELS && !loud {
+                return Err(usage(format!(
+                    "volume above {MAXIMUM_QUIET_DECIBELS} dB needs --loud"
+                )));
+            }
+            let volume = Volume::from_decibels(decibels).map_err(usage)?;
+            Ok(vec![Command::SetVolume {
+                zone: selected,
+                volume,
+            }])
+        }
+    }
+}
+
+fn steps_of(selected: Zone, up: bool, steps: u8) -> Vec<Command> {
+    vec![Command::StepVolume { zone: selected, up }; usize::from(steps)]
+}
+
+fn source(token: &str) -> Result<Source, CliError> {
+    match Source::from_token(&token.to_uppercase()) {
+        Source::Known(KnownSource::FollowMainZone) => {
+            Err(usage("the main zone cannot follow itself"))
+        }
+        Source::Unknown(unknown) => Err(usage(format!("unknown source `{unknown}`"))),
+        known => Ok(known),
+    }
+}
+
+fn sound_mode(token: &str) -> Result<SoundMode, CliError> {
+    match SoundMode::from_token(&token.to_uppercase()) {
+        SoundMode::Unknown(unknown) => Err(usage(format!("unknown sound mode `{unknown}`"))),
+        known => Ok(known),
+    }
+}
+
+fn whole_decibels(decibels: f32) -> Result<i8, CliError> {
+    let representable = (f32::from(i8::MIN)..=f32::from(i8::MAX)).contains(&decibels);
+    if !representable || decibels.fract() != 0.0 {
+        return Err(usage(format!(
+            "{decibels} dB is not a whole number of decibels in range"
+        )));
+    }
+    Ok(decibels as i8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arguments::parse;
+    use denon_core::{ChannelLevel, KnownSoundMode, KnownSource, SoundMode, Source, Volume, Zone};
+
+    fn requested(arguments: &[&str]) -> Result<Request, CliError> {
+        let mut full = vec!["denon"];
+        full.extend_from_slice(arguments);
+        let cli = parse(full.into_iter().map(Into::into)).expect("arguments parse");
+        translate(&cli.action)
+    }
+
+    fn translated(arguments: &[&str]) -> Result<Vec<Command>, CliError> {
+        requested(arguments).map(|request| request.commands)
+    }
+
+    fn state_with(zone: Zone, decibels: Option<f32>) -> ReceiverState {
+        let volume = decibels.map(|value| Volume::from_decibels(value).unwrap());
+        let mut state = ReceiverState::default();
+        match zone {
+            Zone::Main => state.main.volume = volume,
+            Zone::Zone2 => state.zone2.volume = volume,
+        }
+        state
+    }
+
+    fn step_up(zone: Zone) -> Command {
+        Command::StepVolume { zone, up: true }
+    }
+
+    fn quiet(zone: Zone, decibels: Option<f32>) -> Result<(), CliError> {
+        check_quiet(&step_up(zone), false, &state_with(zone, decibels))
+    }
+
+    #[test]
+    fn quiet_steps_end_at_zero_db() {
+        assert!(quiet(Zone::Main, Some(-1.0)).is_ok());
+        assert!(quiet(Zone::Main, Some(-0.5)).is_ok());
+        assert!(matches!(
+            quiet(Zone::Main, Some(0.0)),
+            Err(CliError::Usage(_))
+        ));
+        assert!(quiet(Zone::Zone2, Some(-1.0)).is_ok());
+        assert!(matches!(
+            quiet(Zone::Zone2, Some(-0.5)),
+            Err(CliError::Usage(_))
+        ));
+        assert!(matches!(
+            quiet(Zone::Zone2, Some(0.0)),
+            Err(CliError::Usage(_))
+        ));
+    }
+
+    #[test]
+    fn quiet_step_from_unknown_volume_is_refused() {
+        let result = quiet(Zone::Main, None);
+        let Err(CliError::Usage(message)) = result else {
+            panic!("expected a usage error: {result:?}");
+        };
+        assert!(message.contains("--loud"), "{message}");
+    }
+
+    #[test]
+    fn loud_and_downward_steps_are_not_checked() {
+        let at_zero = state_with(Zone::Main, Some(0.0));
+        assert!(check_quiet(&step_up(Zone::Main), true, &at_zero).is_ok());
+        let down = Command::StepVolume {
+            zone: Zone::Main,
+            up: false,
+        };
+        assert!(check_quiet(&down, false, &state_with(Zone::Main, None)).is_ok());
+    }
+
+    #[test]
+    fn loud_flag_reaches_the_request() {
+        assert!(requested(&["volume", "up", "--loud"]).unwrap().loud);
+        assert!(!requested(&["volume", "up"]).unwrap().loud);
+    }
+
+    fn assert_usage(arguments: &[&str]) {
+        let result = translated(arguments);
+        assert!(
+            matches!(result, Err(CliError::Usage(_))),
+            "{arguments:?}: {result:?}"
+        );
+    }
+
+    fn set_volume(decibels: f32) -> Command {
+        Command::SetVolume {
+            zone: Zone::Main,
+            volume: Volume::from_decibels(decibels).unwrap(),
+        }
+    }
+
+    #[test]
+    fn volume_accepts_negative_decibels() {
+        assert_eq!(
+            translated(&["volume", "-30"]).unwrap(),
+            vec![set_volume(-30.0)]
+        );
+        assert_eq!(
+            translated(&["volume", "-30.5"]).unwrap(),
+            vec![set_volume(-30.5)]
+        );
+        assert_usage(&["volume", "-30.25"]);
+    }
+
+    #[test]
+    fn volume_above_zero_needs_loud() {
+        assert_usage(&["volume", "10"]);
+        assert_eq!(
+            translated(&["volume", "10", "--loud"]).unwrap(),
+            vec![set_volume(10.0)]
+        );
+        assert_eq!(translated(&["volume", "0"]).unwrap(), vec![set_volume(0.0)]);
+    }
+
+    #[test]
+    fn volume_up_repeats_steps() {
+        let step = Command::StepVolume {
+            zone: Zone::Main,
+            up: true,
+        };
+        assert_eq!(
+            translated(&["volume", "up", "3"]).unwrap(),
+            vec![step.clone(); 3]
+        );
+        assert_eq!(translated(&["volume", "up"]).unwrap(), vec![step]);
+        let down = Command::StepVolume {
+            zone: Zone::Main,
+            up: false,
+        };
+        assert_eq!(translated(&["volume", "down", "2"]).unwrap(), vec![down; 2]);
+    }
+
+    #[test]
+    fn volume_step_count_needs_up_or_down() {
+        assert_usage(&["volume", "-30", "3"]);
+        assert_usage(&["volume", "loud"]);
+    }
+
+    #[test]
+    fn volume_step_count_of_zero_is_refused() {
+        assert_usage(&["volume", "up", "0"]);
+        assert_usage(&["volume", "down", "0"]);
+    }
+
+    #[test]
+    fn zone_two_selects_zone() {
+        assert_eq!(
+            translated(&["power", "on", "-z", "2"]).unwrap(),
+            vec![Command::ZonePower {
+                zone: Zone::Zone2,
+                on: true
+            }]
+        );
+        assert_eq!(
+            translated(&["power", "off"]).unwrap(),
+            vec![Command::ZonePower {
+                zone: Zone::Main,
+                on: false
+            }]
+        );
+    }
+
+    #[test]
+    fn source_tokens_are_case_insensitive() {
+        assert_eq!(
+            translated(&["source", "sat/cbl"]).unwrap(),
+            vec![Command::SelectSource {
+                source: Source::Known(KnownSource::SatelliteCable)
+            }]
+        );
+        assert_usage(&["source", "source"]);
+        assert_usage(&["source", "xyz"]);
+    }
+
+    #[test]
+    fn sound_mode_tokens_are_case_insensitive() {
+        assert_eq!(
+            translated(&["sound-mode", "multi ch in"]).unwrap(),
+            vec![Command::SelectSoundMode(SoundMode::Known(
+                KnownSoundMode::MultiChIn
+            ))]
+        );
+        assert_usage(&["sound-mode", "movie"]);
+    }
+
+    #[test]
+    fn bass_needs_whole_decibels() {
+        assert_eq!(
+            translated(&["bass", "-6"]).unwrap(),
+            vec![Command::Bass(-6)]
+        );
+        assert_usage(&["bass", "1.5"]);
+        assert_usage(&["treble", "1000"]);
+    }
+
+    #[test]
+    fn bass_accepts_negative_decibels() {
+        assert_eq!(
+            translated(&["treble", "-4"]).unwrap(),
+            vec![Command::Treble(-4)]
+        );
+    }
+
+    #[test]
+    fn subwoofer_level_uses_the_level_scale() {
+        assert_eq!(
+            translated(&["subwoofer", "2", "-3.5"]).unwrap(),
+            vec![Command::SubwooferLevel {
+                index: 2,
+                level: ChannelLevel::from_decibels(-3.5).unwrap()
+            }]
+        );
+        assert_usage(&["subwoofer", "1", "100"]);
+    }
+
+    #[test]
+    fn dirac_off_and_slot() {
+        assert_eq!(
+            translated(&["dirac", "off"]).unwrap(),
+            vec![Command::DiracSlot(None)]
+        );
+        assert_eq!(
+            translated(&["dirac", "2"]).unwrap(),
+            vec![Command::DiracSlot(Some(2))]
+        );
+    }
+
+    #[test]
+    fn sleep_off_and_minutes() {
+        assert_eq!(
+            translated(&["sleep", "off"]).unwrap(),
+            vec![Command::Sleep {
+                zone: Zone::Main,
+                minutes: None
+            }]
+        );
+        assert_eq!(
+            translated(&["sleep", "30"]).unwrap(),
+            vec![Command::Sleep {
+                zone: Zone::Main,
+                minutes: Some(30)
+            }]
+        );
+    }
+
+    #[test]
+    fn quick_recalls_the_slot() {
+        assert_eq!(
+            translated(&["quick", "3"]).unwrap(),
+            vec![Command::QuickSelectRecall(3)]
+        );
+        assert_eq!(
+            translated(&["quick", "5"]).unwrap(),
+            vec![Command::QuickSelectRecall(5)]
+        );
+    }
+}

@@ -5,6 +5,8 @@ use cargo_metadata::{DependencyKind, MetadataCommand, Package, PackageId};
 const FORBIDDEN_IN_PROTOCOL: &[&str] = &["tokio", "reqwest", "rustls", "hyper", "socket2", "mio"];
 const PROTOCOL_PACKAGE: &str = "denon-protocol";
 const CORE_PACKAGE: &str = "denon-core";
+const CLI_PACKAGE: &str = "denon-cli";
+const FORBIDDEN_IN_CLI: &[&str] = &["reqwest", "rustls", "socket2"];
 
 #[test]
 fn protocol_crate_has_no_io_dependencies() {
@@ -18,9 +20,76 @@ fn protocol_crate_has_no_io_dependencies() {
 #[test]
 fn application_crates_use_only_core() {
     let metadata = MetadataCommand::new().exec().expect("cargo metadata");
-    let violations: Vec<&str> = metadata
+    let packages = metadata.workspace_packages();
+    let application_packages: Vec<&str> = packages
+        .iter()
+        .map(|package| package.name.as_str())
+        .filter(|name| *name != PROTOCOL_PACKAGE && *name != CORE_PACKAGE)
+        .collect();
+    assert!(
+        application_packages.contains(&CLI_PACKAGE),
+        "the guard must see the CLI crate, found: {application_packages:?}"
+    );
+    let violations = protocol_dependents(&packages);
+    assert!(
+        violations.is_empty(),
+        "application crates must depend on denon-core, not denon-protocol: {violations:?}"
+    );
+}
+
+#[test]
+fn filter_reports_protocol_dependent() {
+    let package: Package = serde_json::from_value(serde_json::json!({
+        "name": "offender",
+        "version": "0.1.0",
+        "id": "path+file:///offender#0.1.0",
+        "source": null,
+        "dependencies": [{
+            "name": PROTOCOL_PACKAGE,
+            "source": null,
+            "req": "*",
+            "kind": null,
+            "optional": false,
+            "uses_default_features": true,
+            "features": [],
+            "target": null,
+            "rename": null,
+            "registry": null,
+            "path": null
+        }],
+        "targets": [],
+        "features": {},
+        "manifest_path": "offender/Cargo.toml"
+    }))
+    .expect("minimal package");
+    assert_eq!(protocol_dependents(&[&package]), vec!["offender"]);
+}
+
+#[test]
+fn cli_has_no_direct_network_dependencies() {
+    let metadata = MetadataCommand::new().exec().expect("cargo metadata");
+    let cli = metadata
         .workspace_packages()
         .into_iter()
+        .find(|package| package.name == CLI_PACKAGE)
+        .expect("CLI crate exists in workspace");
+    let violations: Vec<&str> = cli
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.kind == DependencyKind::Normal)
+        .map(|dependency| dependency.name.as_str())
+        .filter(|name| FORBIDDEN_IN_CLI.contains(name))
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "denon-cli must reach the network through denon-core only, found: {violations:?}"
+    );
+}
+
+/// Application packages (everything but protocol and core) that depend on the protocol crate.
+fn protocol_dependents<'a>(packages: &[&'a Package]) -> Vec<&'a str> {
+    packages
+        .iter()
         .filter(|package| package.name != PROTOCOL_PACKAGE && package.name != CORE_PACKAGE)
         .filter(|package| {
             package
@@ -29,11 +98,7 @@ fn application_crates_use_only_core() {
                 .any(|dependency| dependency.name == PROTOCOL_PACKAGE)
         })
         .map(|package| package.name.as_str())
-        .collect();
-    assert!(
-        violations.is_empty(),
-        "application crates must depend on denon-core, not denon-protocol: {violations:?}"
-    );
+        .collect()
 }
 
 /// Names of forbidden crates reachable through normal (non-dev, non-build) dependencies.

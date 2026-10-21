@@ -1,0 +1,58 @@
+use std::io::{self, Write};
+
+use denon_core::NowPlaying;
+use serde::Serialize;
+
+use super::layout::{Rows, or_unknown, row, write_json, write_rows};
+
+#[derive(Debug, Serialize)]
+pub struct NowPlayingReport {
+    song: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    station: Option<String>,
+    source_id: Option<i64>,
+}
+
+impl From<&NowPlaying> for NowPlayingReport {
+    fn from(playing: &NowPlaying) -> Self {
+        Self {
+            song: playing.song.clone(),
+            artist: playing.artist.clone(),
+            album: playing.album.clone(),
+            station: playing.station.clone(),
+            source_id: playing.source_id,
+        }
+    }
+}
+
+impl NowPlayingReport {
+    pub(super) fn rows(&self) -> Rows {
+        vec![
+            row("Song", or_unknown(self.song.clone())),
+            row("Artist", or_unknown(self.artist.clone())),
+            row("Album", or_unknown(self.album.clone())),
+            row("Station", or_unknown(self.station.clone())),
+            row(
+                "Source id",
+                or_unknown(self.source_id.map(|identifier| identifier.to_string())),
+            ),
+        ]
+    }
+}
+
+/// `None` is the main zone playing no HEOS source: JSON `null`, text a plain statement.
+pub fn write_now_playing(
+    stdout: &mut impl Write,
+    playing: Option<&NowPlaying>,
+    json: bool,
+) -> io::Result<()> {
+    let report = playing.map(NowPlayingReport::from);
+    if json {
+        return write_json(stdout, &report);
+    }
+    match report {
+        Some(report) => write_rows(stdout, &report.rows()),
+        None => writeln!(stdout, "Nothing playing"),
+    }
+}

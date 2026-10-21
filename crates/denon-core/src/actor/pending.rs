@@ -65,6 +65,7 @@ impl Confirmations {
                 let confirmation = Confirmation {
                     line: awaited.line.clone(),
                     latency: now.duration_since(awaited.sent_at),
+                    sent: true,
                 };
                 answer(awaited.replies, &Ok(confirmation));
                 Resolved {

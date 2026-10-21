@@ -10,8 +10,8 @@ use denon_core::{
     HeosPlayer, Identity, KnownChannel, KnownDynamicCompression, KnownDynamicVolumeLevel,
     KnownMultEqMode, KnownSoundMode, KnownSource, MultEqMode, NowPlaying, ProtocolError,
     QueryTarget, Receiver, ReceiverState, SignalState, SimulatedReceiver, SimulatorProfile,
-    SleepTimer, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Volume, VolumeDisplay,
-    XmlElement, Zone, ZoneState, discover_via_heos, discover_via_heos_with_port,
+    SleepTimer, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Startup, Volume,
+    VolumeDisplay, XmlElement, Zone, ZoneState, discover_via_heos, discover_via_heos_with_port,
 };
 
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -91,6 +91,7 @@ async fn an_application_needs_only_denon_core() {
         web_control_url: None,
     };
     let handle = Receiver::spawn_with_ports(device, receiver.device_ports());
+    let _: Startup = Startup::Full;
     let mut events = handle.subscribe();
     let online = async {
         while let Ok(event) = events.recv().await {

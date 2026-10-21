@@ -18,17 +18,9 @@ pub struct Devices {
 
 impl Devices {
     /// Starts one actor per configured device on the current tokio runtime. Devices are keyed
-    /// by name, so a duplicate name is rejected rather than silently dropping a receiver.
+    /// by name, so duplicate names are rejected rather than silently dropping a receiver.
     pub fn start(configuration: &Configuration) -> Result<Self, Error> {
-        let mut names = BTreeMap::new();
-        for device in &configuration.devices {
-            if names.insert(device.name.as_str(), ()).is_some() {
-                return Err(Error::Configuration(format!(
-                    "device name {:?} is used twice",
-                    device.name
-                )));
-            }
-        }
+        configuration.check_names()?;
         let receivers = configuration
             .devices
             .iter()

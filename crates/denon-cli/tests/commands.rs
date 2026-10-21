@@ -1,0 +1,734 @@
+mod common;
+
+use std::ffi::OsString;
+
+use common::{SharedBuffer, Workspace, simulated};
+use denon_cli::connector::Connector;
+use denon_cli::{Environment, Outcome, arguments, run};
+use denon_core::SimulatorProfile;
+use tokio::time::{Duration, Instant};
+
+/// Connecting gives up after ten seconds; the rest is slack for the simulated round trips.
+const UNREACHABLE_BUDGET: Duration = Duration::from_secs(11);
+
+/// Virtual time a watch test allows for its output to show up; a reconnect waits out its back-off.
+const WATCH_BUDGET: Duration = Duration::from_secs(30);
+
+/// What `MV45` reads as; the initial synchronisation reports other volumes first.
+const CHANGED_VOLUME: &str = "-35.0 dB";
+
+struct Run {
+    outcome: Outcome,
+    stdout: String,
+    stderr: String,
+}
+
+async fn run_in(environment: Environment, arguments_after_name: &[&str]) -> Run {
+    let mut all: Vec<OsString> = vec!["denon".into()];
+    all.extend(arguments_after_name.iter().map(OsString::from));
+    let cli = arguments::parse(all).unwrap();
+    let (stdout, stderr) = (SharedBuffer::default(), SharedBuffer::default());
+    let (mut stdout_writer, mut stderr_writer) = (stdout.clone(), stderr.clone());
+    let outcome = run(
+        cli,
+        environment,
+        std::future::pending(),
+        &mut stdout_writer,
+        &mut stderr_writer,
+    )
+    .await;
+    Run {
+        outcome,
+        stdout: stdout.text(),
+        stderr: stderr.text(),
+    }
+}
+
+async fn run_with(workspace: &Workspace, arguments_after_name: &[&str]) -> Run {
+    run_in(
+        workspace.environment(Connector::new()),
+        arguments_after_name,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn devices_lists_configuration() {
+    let workspace = Workspace::new();
+    let path = workspace.write_example_configuration();
+    let shown = path.display().to_string();
+
+    let text = run_with(&workspace, &["devices"]).await;
+    assert_eq!(text.outcome, Outcome::Success, "{}", text.stderr);
+    assert_eq!(
+        text.stdout,
+        format!("Living room  192.0.2.10\nBedroom  192.0.2.11\nconfiguration: {shown}\n")
+    );
+
+    let json = run_with(&workspace, &["devices", "--json"]).await;
+    let escaped = serde_json::to_string(&shown).unwrap();
+    assert_eq!(
+        json.stdout,
+        format!(
+            "{{\"configuration\":{escaped},\"devices\":[{{\"name\":\"Living room\",\"host\":\"192.0.2.10\"}},{{\"name\":\"Bedroom\",\"host\":\"192.0.2.11\"}}]}}\n"
+        )
+    );
+}
+
+#[tokio::test]
+async fn missing_configuration_reports_usage_outcome() {
+    let workspace = Workspace::new();
+    let result = run_with(&workspace, &["devices"]).await;
+    assert_eq!(result.outcome, Outcome::Usage);
+    assert!(result.stderr.starts_with("error: "), "{}", result.stderr);
+    assert!(result.stdout.is_empty());
+}
+
+#[test]
+fn device_flag_is_accepted_after_the_subcommand() {
+    let cli = arguments::parse(["denon", "devices", "-d", "x"].map(OsString::from)).unwrap();
+    assert_eq!(cli.device.as_deref(), Some("x"));
+}
+
+fn sent_lines(receiver: &denon_core::SimulatedReceiver) -> Vec<String> {
+    receiver
+        .sent_lines()
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_sets_and_confirms() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["volume", "-30"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(
+        result
+            .stdout
+            .starts_with("Main zone volume: -30.0 dB (confirmed in "),
+        "{}",
+        result.stdout
+    );
+    assert!(sent_lines(&receivers[0]).contains(&"MV50".to_owned()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_in_standby_exits_refused() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_standby(true);
+    let result = run_in(environment, &["volume", "-30"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(result.stderr.starts_with("error: "), "{}", result.stderr);
+}
+
+#[tokio::test(start_paused = true)]
+async fn unreachable_receiver_exits_after_deadline() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    drop(receivers);
+    let started = Instant::now();
+    let result = run_in(environment, &["volume", "-30"]).await;
+    assert_eq!(result.outcome, Outcome::Unreachable, "{}", result.stderr);
+    assert!(started.elapsed() <= UNREACHABLE_BUDGET);
+    assert!(
+        result
+            .stderr
+            .contains("X3800h (127.0.0.1) not reachable within 10 s"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_is_refused_for_commands() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["-d", "all", "volume", "-30"]).await;
+    assert_eq!(result.outcome, Outcome::Usage, "{}", result.stderr);
+    assert!(sent_lines(&receivers[0]).is_empty());
+    assert_eq!(
+        result.stderr,
+        "error: `--device all` only applies to status and watch; name one device
+"
+    );
+}
+
+/// `MV79` and `Z279` read as -1.0 dB, `Z280` as 0.0 dB.
+const MAIN_ONE_DECIBEL_BELOW_ZERO: &str = "MV79";
+const ZONE2_AT_ZERO: &str = "Z280";
+
+fn count_of(receiver: &denon_core::SimulatedReceiver, line: &str) -> usize {
+    sent_lines(receiver)
+        .iter()
+        .filter(|sent| sent.as_str() == line)
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_steps_stop_at_zero_db_without_loud() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line(MAIN_ONE_DECIBEL_BELOW_ZERO);
+    let result = run_in(environment, &["volume", "up", "3"]).await;
+    assert_eq!(result.outcome, Outcome::Usage, "{}", result.stdout);
+    assert!(result.stderr.contains("--loud"), "{}", result.stderr);
+    assert_eq!(count_of(&receivers[0], "MVUP"), 2);
+    assert_eq!(result.stdout.lines().count(), 2, "{}", result.stdout);
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_steps_pass_zero_db_with_loud() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line(MAIN_ONE_DECIBEL_BELOW_ZERO);
+    let result = run_in(environment, &["volume", "up", "3", "--loud"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(count_of(&receivers[0], "MVUP"), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn zone2_step_at_zero_db_is_refused_before_sending() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line(ZONE2_AT_ZERO);
+    let result = run_in(environment, &["volume", "up", "-z", "2"]).await;
+    assert_eq!(result.outcome, Outcome::Usage, "{}", result.stdout);
+    assert!(result.stderr.contains("--loud"), "{}", result.stderr);
+    assert_eq!(count_of(&receivers[0], "Z2UP"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_step_up_from_unknown_volume_is_refused() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    // Without the capabilities the quick start skips the zone 2 query.
+    receivers[0].set_http_available(false);
+    let result = run_in(environment, &["volume", "up", "-z", "2"]).await;
+    assert_eq!(result.outcome, Outcome::Usage, "{}", result.stdout);
+    assert!(result.stderr.contains("--loud"), "{}", result.stderr);
+    assert_eq!(count_of(&receivers[0], "Z2UP"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn dirac_refused_on_model_without_dirac() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3600h", SimulatorProfile::X3600h)]).await;
+    let result = run_in(environment, &["dirac", "1"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(result.stderr.starts_with("error: "), "{}", result.stderr);
+}
+
+#[tokio::test(start_paused = true)]
+async fn json_output_lists_each_command() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "volume", "up", "2"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let report: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    let entries = report.as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert_eq!(entry["device"], "X3800h");
+        assert_eq!(entry["command"], "Main zone volume");
+        assert_eq!(entry["line"], "MVUP");
+        assert_eq!(entry["already_set"], false);
+        assert!(entry["latency_ms"].is_u64());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_slot_out_of_range_is_refused_by_the_core() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["quick", "9"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(result.stderr.contains("out of range"), "{}", result.stderr);
+    assert!(
+        !sent_lines(&receivers[0])
+            .iter()
+            .any(|line| line.starts_with("MSQUICK"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_step_count_of_zero_is_a_usage_error() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["volume", "up", "0"]).await;
+    assert_eq!(result.outcome, Outcome::Usage, "{}", result.stdout);
+    assert!(sent_lines(&receivers[0]).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_reads_full_state() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["status"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(result.stdout.starts_with("X3800h\n"), "{}", result.stdout);
+    assert!(result.stdout.contains("AVC-X3800H"), "{}", result.stdout);
+    assert!(result.stdout.contains("TV"), "{}", result.stdout);
+    assert!(result.stdout.contains("Zone 2 power"), "{}", result.stdout);
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_json_is_a_list_of_reports() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "status"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let reports: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(reports[0]["device"], "X3800h");
+    assert_eq!(reports[0]["connection"], "online");
+    assert_eq!(reports[0]["model"], "AVC-X3800H");
+    assert_eq!(reports[0]["main"]["source"], "TV");
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_all_reports_unreachable_device() {
+    let (receivers, environment, _workspace) = simulated(&[
+        ("X3800h", SimulatorProfile::X3800h),
+        ("X3600h", SimulatorProfile::X3600h),
+    ])
+    .await;
+    // The first configured simulator stops listening, so the device that finishes first
+    // is the second one and a result in completion order would swap the blocks.
+    let mut receivers = receivers.into_iter();
+    drop(receivers.next().unwrap());
+    let _running = receivers.next().unwrap();
+    let started = Instant::now();
+    let result = run_in(environment, &["-d", "all", "status"]).await;
+    assert_eq!(result.outcome, Outcome::Unreachable, "{}", result.stderr);
+    assert!(started.elapsed() <= UNREACHABLE_BUDGET);
+    assert_eq!(result.stdout.matches("unreachable").count(), 1);
+    assert!(result.stdout.contains("AVR-X3600H"), "{}", result.stdout);
+    let unreachable_block = result.stdout.find("X3800h").unwrap();
+    let online_block = result.stdout.find("X3600h").unwrap();
+    assert!(unreachable_block < online_block, "{}", result.stdout);
+    assert_eq!(
+        result.stderr,
+        "error: X3800h (127.0.0.1) not reachable within 10 s
+"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_of_unreachable_single_device_says_why() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    drop(receivers);
+    let result = run_in(environment, &["status"]).await;
+    assert_eq!(result.outcome, Outcome::Unreachable);
+    assert!(result.stdout.contains("unreachable"), "{}", result.stdout);
+    assert!(
+        result.stderr.contains("X3800h (127.0.0.1) not reachable"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_setup_renders_tree() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "setup", "globals", "4"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(!result.stdout.trim().is_empty());
+    assert!(
+        result.stdout.lines().any(|line| line.starts_with("  ")),
+        "{}",
+        result.stdout
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_setup_json_nests_children() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "setup", "globals", "4"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let tree: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert!(tree["name"].is_string());
+    assert!(tree["attributes"].is_object());
+    assert!(tree["children"].is_array());
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_dirac_slots_lists_slots_on_x3800h() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "dirac-slots"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let slots: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert!(!slots.as_array().unwrap().is_empty(), "{}", result.stdout);
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_dirac_slots_on_x3600h_is_refused() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3600h", SimulatorProfile::X3600h)]).await;
+    let result = run_in(environment, &["read", "dirac-slots"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(result.stderr.starts_with("error: "), "{}", result.stderr);
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_reports_all_state() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let snapshot: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(snapshot["model"], "AVC-X3800H");
+    assert!(snapshot["audio"].is_object());
+    assert!(snapshot["sources"].is_object());
+    assert!(snapshot["unrecognised"].is_array());
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_is_refused_for_reads_of_one_device() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["-d", "all", "read", "now-playing"]).await;
+    assert_eq!(result.outcome, Outcome::Usage, "{}", result.stderr);
+}
+
+#[tokio::test(start_paused = true)]
+async fn discover_lists_receivers() {
+    let receiver = denon_core::SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let workspace = Workspace::new();
+    let connector = Connector::new().with_heos_port(receiver.device_ports().heos);
+    // No configuration file: discovery starts from the host on the command line.
+    let result = run_in(workspace.environment(connector), &["discover", "127.0.0.1"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    // The sanitised player list keeps a placeholder address for the second model.
+    assert_eq!(
+        result.stdout,
+        "PLAYER_NAME_1  Denon AVC-X3800H  127.0.0.1\nPLAYER_NAME_2  Denon AVR-X3600H  HOST_2\n"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn discover_json_carries_every_player_field() {
+    let receiver = denon_core::SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let workspace = Workspace::new();
+    let connector = Connector::new().with_heos_port(receiver.device_ports().heos);
+    let result = run_in(
+        workspace.environment(connector),
+        &["--json", "discover", "127.0.0.1"],
+    )
+    .await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let players: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(players[0]["name"], "PLAYER_NAME_1");
+    assert_eq!(players[0]["pid"], 1);
+    assert_eq!(players[0]["version"], "3.139.173");
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_text_lists_state_rows() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(
+        result.stdout.contains("Maximum volume"),
+        "{}",
+        result.stdout
+    );
+    assert!(result.stdout.contains("Dynamic EQ"), "{}", result.stdout);
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_now_playing_without_heos_source_says_so() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "now-playing"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(result.stdout, "Nothing playing\n");
+}
+
+#[tokio::test(start_paused = true)]
+async fn now_playing_reports_heos_media_while_source_is_net() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
+    let result = run_in(environment, &["read", "now-playing"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(result.stdout.contains("SONG_TITLE"), "{}", result.stdout);
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_speaker_map_lists_channels() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "speaker-map"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(
+        result.stdout.contains("Active speakers"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_app_command_renders_each_answer() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(
+        environment,
+        &["--json", "read", "app-command", "GetAllZonePowerStatus"],
+    )
+    .await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let answers: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(answers.as_array().unwrap().len(), 1, "{}", result.stdout);
+    assert!(answers[0]["name"].is_string());
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_app_command_refuses_a_setter_name() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "app-command", "SetAudyssey"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(result.stderr.contains("SetAudyssey"), "{}", result.stderr);
+    assert!(result.stdout.is_empty(), "{}", result.stdout);
+}
+
+/// Runs `watch` until `ready` holds for the output, then stops it the way Ctrl+C does.
+async fn watch_until(
+    environment: Environment,
+    arguments_after_name: &[&str],
+    inject: impl FnOnce(),
+    ready: impl Fn(&str) -> bool,
+) -> Run {
+    let mut all: Vec<OsString> = vec!["denon".into()];
+    all.extend(arguments_after_name.iter().map(OsString::from));
+    let cli = arguments::parse(all).unwrap();
+    let (stdout, stderr) = (SharedBuffer::default(), SharedBuffer::default());
+    let (mut stdout_writer, mut stderr_writer) = (stdout.clone(), stderr.clone());
+    let (stop_sender, stop_receiver) = tokio::sync::oneshot::channel::<()>();
+    let stop = async move {
+        let _ = stop_receiver.await;
+    };
+    let watching = run(
+        cli,
+        environment,
+        stop,
+        &mut stdout_writer,
+        &mut stderr_writer,
+    );
+    let steering = async {
+        let wait = async {
+            // Events published before the watch subscribed are lost, so wait for the first one.
+            while !stdout.text().contains("online") {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            inject();
+            while !ready(&stdout.text()) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(WATCH_BUDGET, wait)
+            .await
+            .unwrap_or_else(|_| panic!("watch output never became ready: {}", stdout.text()));
+        stop_sender.send(()).unwrap();
+    };
+    let (outcome, ()) = tokio::join!(watching, steering);
+    Run {
+        outcome,
+        stdout: stdout.text(),
+        stderr: stderr.text(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_streams_changes_until_stopped() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = watch_until(
+        environment,
+        &["watch"],
+        || receivers[0].inject_line("MV45"),
+        |text| text.contains(CHANGED_VOLUME),
+    )
+    .await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let line = result
+        .stdout
+        .lines()
+        .find(|line| line.contains(CHANGED_VOLUME))
+        .unwrap();
+    assert!(line.ends_with("zone_volume  main  -35.0 dB"), "{line}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_json_lines_carry_device_and_local_time() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = watch_until(
+        environment,
+        &["--json", "watch"],
+        || receivers[0].inject_line("MV45"),
+        |text| text.contains(CHANGED_VOLUME),
+    )
+    .await;
+    let line = result
+        .stdout
+        .lines()
+        .find(|line| line.contains(CHANGED_VOLUME))
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(line).unwrap();
+    assert_eq!(value["device"], "X3800h");
+    assert_eq!(value["zone"], "main");
+    assert_eq!(value["value"], "-35.0 dB");
+    let time = value["time"].as_str().unwrap();
+    assert!(chrono::DateTime::parse_from_rfc3339(time).is_ok(), "{time}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_hides_unrecognised_by_default() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = watch_until(
+        environment,
+        &["watch"],
+        || {
+            receivers[0].inject_line("XYZZY");
+            receivers[0].inject_line("MV45");
+        },
+        |text| text.contains(CHANGED_VOLUME),
+    )
+    .await;
+    assert!(!result.stdout.contains("XYZZY"), "{}", result.stdout);
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_shows_unrecognised_on_request() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = watch_until(
+        environment,
+        &["watch", "--unrecognised"],
+        || receivers[0].inject_line("XYZZY"),
+        |text| text.contains("XYZZY"),
+    )
+    .await;
+    assert!(
+        result.stdout.contains("unrecognised  -  XYZZY"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_names_the_device_only_with_several() {
+    let (receivers, environment, _workspace) = simulated(&[
+        ("Living", SimulatorProfile::X3800h),
+        ("Bedroom", SimulatorProfile::X3800h),
+    ])
+    .await;
+    let result = watch_until(
+        environment,
+        &["--device", "all", "watch"],
+        || receivers[1].inject_line("MV45"),
+        |text| text.contains(CHANGED_VOLUME),
+    )
+    .await;
+    assert!(
+        result.stdout.contains("[Bedroom]  zone_volume"),
+        "{}",
+        result.stdout
+    );
+}
+
+struct ClosedPipe;
+
+impl std::io::Write for ClosedPipe {
+    fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_ends_quietly_when_stdout_closes() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let cli = arguments::parse(["denon", "watch"].map(OsString::from)).unwrap();
+    let stderr = SharedBuffer::default();
+    let mut stderr_writer = stderr.clone();
+    let outcome = tokio::time::timeout(
+        WATCH_BUDGET,
+        run(
+            cli,
+            environment,
+            std::future::pending(),
+            &mut ClosedPipe,
+            &mut stderr_writer,
+        ),
+    )
+    .await
+    .expect("watch kept running after stdout closed");
+    assert_eq!(outcome, Outcome::Success);
+    assert_eq!(stderr.text(), "");
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_reports_a_lost_connection_and_keeps_running() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let injected = std::cell::Cell::new(false);
+    let result = watch_until(
+        environment,
+        &["watch"],
+        || receivers[0].drop_connections(),
+        |text| {
+            let reconnected = text.matches("connection  -  online").count() >= 2;
+            if reconnected && !injected.replace(true) {
+                receivers[0].inject_line("MV45");
+            }
+            text.contains(CHANGED_VOLUME)
+        },
+    )
+    .await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(
+        result.stdout.contains("connection  -  waiting"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_shows_current_state_after_events_were_skipped() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let burst = || {
+        for round in 0..2 * denon_core::EVENT_CHANNEL_CAPACITY {
+            let volume = if round % 2 == 0 { "MV40" } else { "MV45" };
+            receivers[0].inject_line(volume);
+        }
+    };
+    let result = watch_until(environment, &["watch"], burst, |text| {
+        text.contains("  state  ")
+    })
+    .await;
+    assert!(
+        result.stdout.contains("events skipped"),
+        "{}",
+        result.stdout
+    );
+    assert!(
+        result.stdout.contains("power on, volume"),
+        "{}",
+        result.stdout
+    );
+}

@@ -1,0 +1,281 @@
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+
+use denon_core::{AudioState, Snapshot, Volume, VolumeDisplay};
+use serde::Serialize;
+
+use super::layout::{Rows, decibels, joined, on_off, or_unknown, row, write_json, write_rows};
+use super::media::NowPlayingReport;
+use super::speaker::SpeakerMapReport;
+use super::status::StatusReport;
+
+#[derive(Debug, Serialize)]
+struct QuickSelectReport {
+    main: Option<u8>,
+    zone2: Option<u8>,
+}
+
+#[derive(Debug, Serialize)]
+struct SignalDetailsReport {
+    input_resolution: Option<String>,
+    output_resolution: Option<String>,
+    active_speakers: Option<String>,
+    input_channels: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct DiracSlotStateReport {
+    name: Option<String>,
+    filter_loaded: Option<bool>,
+    filter_type: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct AudioReport {
+    dynamic_eq: Option<bool>,
+    dynamic_volume: Option<String>,
+    mult_eq: Option<String>,
+    reference_level: Option<u8>,
+    tone_control: Option<bool>,
+    subwoofer_mode: Option<bool>,
+    bass_db: Option<f32>,
+    treble_db: Option<f32>,
+    lfe_db: Option<f32>,
+    dynamic_compression: Option<String>,
+    cinema_eq: Option<bool>,
+    loudness_management: Option<bool>,
+    subwoofer_levels_db: BTreeMap<u8, f32>,
+    channel_volumes_db: BTreeMap<String, f32>,
+    dirac_slots: BTreeMap<u8, DiracSlotStateReport>,
+}
+
+impl AudioReport {
+    fn from_state(audio: &AudioState) -> Self {
+        Self {
+            dynamic_eq: audio.dynamic_eq,
+            dynamic_volume: audio.dynamic_volume.as_ref().map(ToString::to_string),
+            mult_eq: audio.mult_eq.as_ref().map(ToString::to_string),
+            reference_level: audio.reference_level,
+            tone_control: audio.tone_control,
+            subwoofer_mode: audio.subwoofer_mode,
+            bass_db: audio.bass.map(f32::from),
+            treble_db: audio.treble.map(f32::from),
+            lfe_db: audio.lfe.map(f32::from),
+            dynamic_compression: audio.dynamic_compression.as_ref().map(ToString::to_string),
+            cinema_eq: audio.cinema_eq,
+            loudness_management: audio.loudness_management,
+            subwoofer_levels_db: audio
+                .subwoofer_levels
+                .iter()
+                .map(|(index, level)| (*index, level.decibels()))
+                .collect(),
+            channel_volumes_db: audio
+                .channel_volumes
+                .iter()
+                .map(|(channel, level)| (channel.to_string(), level.decibels()))
+                .collect(),
+            dirac_slots: audio
+                .dirac_slots
+                .iter()
+                .map(|(index, slot)| {
+                    (
+                        *index,
+                        DiracSlotStateReport {
+                            name: slot.name.clone(),
+                            filter_loaded: slot.filter_loaded,
+                            filter_type: slot.filter_type.clone(),
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct SourceReport {
+    name: Option<String>,
+    used: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+struct CapabilitiesReport {
+    model: String,
+    zones: u8,
+    has_dirac: bool,
+    has_audyssey: bool,
+}
+
+/// Everything the receiver state holds; the status fields come first and stay flat.
+#[derive(Debug, Serialize)]
+pub struct SnapshotReport {
+    #[serde(flatten)]
+    status: StatusReport,
+    maximum_volume_db: Option<f32>,
+    volume_display: Option<String>,
+    quick_select: QuickSelectReport,
+    signal_details: SignalDetailsReport,
+    audio: AudioReport,
+    sources: BTreeMap<String, SourceReport>,
+    media: Option<NowPlayingReport>,
+    speaker_map: Option<SpeakerMapReport>,
+    unrecognised: Vec<String>,
+    capabilities: Option<CapabilitiesReport>,
+}
+
+impl SnapshotReport {
+    pub fn from_snapshot(device: &str, snapshot: &Snapshot) -> Self {
+        let state = &snapshot.state;
+        Self {
+            status: StatusReport::from_snapshot(device, snapshot),
+            maximum_volume_db: state.maximum_volume.map(Volume::decibels),
+            volume_display: state.main.volume_display.map(|display| match display {
+                VolumeDisplay::Absolute => "absolute".to_owned(),
+                VolumeDisplay::Relative => "relative".to_owned(),
+            }),
+            quick_select: QuickSelectReport {
+                main: state.main.quick_select,
+                zone2: state.zone2.quick_select,
+            },
+            signal_details: SignalDetailsReport {
+                input_resolution: state.signal.input_resolution.clone(),
+                output_resolution: state.signal.output_resolution.clone(),
+                active_speakers: state.signal.active_speakers.clone(),
+                input_channels: state.signal.input_channels.clone(),
+            },
+            audio: AudioReport::from_state(&state.audio),
+            sources: state
+                .sources
+                .iter()
+                .map(|(token, info)| {
+                    (
+                        token.clone(),
+                        SourceReport {
+                            name: info.name.clone(),
+                            used: info.used,
+                        },
+                    )
+                })
+                .collect(),
+            media: state.media.as_ref().map(NowPlayingReport::from),
+            speaker_map: state.speaker_map.as_ref().map(SpeakerMapReport::from),
+            unrecognised: state.unrecognised.iter().cloned().collect(),
+            capabilities: snapshot
+                .capabilities
+                .as_ref()
+                .map(|capabilities| CapabilitiesReport {
+                    model: capabilities.model.clone(),
+                    zones: capabilities.zones,
+                    has_dirac: capabilities.has_dirac,
+                    has_audyssey: capabilities.has_audyssey,
+                }),
+        }
+    }
+}
+
+impl AudioReport {
+    fn rows(&self) -> Rows {
+        let decibel_row =
+            |label: &str, value: Option<f32>| row(label, or_unknown(value.map(decibels)));
+        let flag_row = |label: &str, value: Option<bool>| row(label, or_unknown(value.map(on_off)));
+        let mut rows = vec![
+            flag_row("Dynamic EQ", self.dynamic_eq),
+            row("Dynamic volume", or_unknown(self.dynamic_volume.clone())),
+            row("MultEQ", or_unknown(self.mult_eq.clone())),
+            row(
+                "Reference level",
+                or_unknown(self.reference_level.map(|level| level.to_string())),
+            ),
+            flag_row("Tone control", self.tone_control),
+            flag_row("Subwoofer output", self.subwoofer_mode),
+            decibel_row("Bass", self.bass_db),
+            decibel_row("Treble", self.treble_db),
+            decibel_row("LFE", self.lfe_db),
+            row(
+                "Dynamic compression",
+                or_unknown(self.dynamic_compression.clone()),
+            ),
+            flag_row("Cinema EQ", self.cinema_eq),
+            flag_row("Loudness management", self.loudness_management),
+        ];
+        for (index, level) in &self.subwoofer_levels_db {
+            rows.push(row(format!("Subwoofer {index} level"), decibels(*level)));
+        }
+        for (channel, level) in &self.channel_volumes_db {
+            rows.push(row(format!("Channel {channel} level"), decibels(*level)));
+        }
+        for (index, slot) in &self.dirac_slots {
+            let loaded = slot
+                .filter_loaded
+                .map(|loaded| if loaded { "loaded" } else { "empty" });
+            let detail = joined(&[slot.name.as_deref(), slot.filter_type.as_deref(), loaded]);
+            rows.push(row(format!("Dirac slot {index}"), detail));
+        }
+        rows
+    }
+}
+
+impl SnapshotReport {
+    fn rows(&self) -> Rows {
+        let details = &self.signal_details;
+        let mut rows = self.status.rows();
+        rows.push(row(
+            "Maximum volume",
+            or_unknown(self.maximum_volume_db.map(decibels)),
+        ));
+        rows.push(row(
+            "Volume display",
+            or_unknown(self.volume_display.clone()),
+        ));
+        rows.push(row(
+            "Main quick select",
+            or_unknown(self.quick_select.main.map(|slot| slot.to_string())),
+        ));
+        rows.push(row(
+            "Zone 2 quick select",
+            or_unknown(self.quick_select.zone2.map(|slot| slot.to_string())),
+        ));
+        rows.push(row(
+            "Input resolution",
+            or_unknown(details.input_resolution.clone()),
+        ));
+        rows.push(row(
+            "Output resolution",
+            or_unknown(details.output_resolution.clone()),
+        ));
+        rows.push(row(
+            "Active speaker map",
+            or_unknown(details.active_speakers.clone()),
+        ));
+        rows.push(row(
+            "Input channel map",
+            or_unknown(details.input_channels.clone()),
+        ));
+        rows.extend(self.audio.rows());
+        for (token, source) in &self.sources {
+            let used = source.used.map(|used| if used { "used" } else { "unused" });
+            rows.push(row(
+                format!("Source {token}"),
+                joined(&[source.name.as_deref(), used]),
+            ));
+        }
+        if let Some(media) = &self.media {
+            rows.extend(media.rows());
+        }
+        if let Some(map) = &self.speaker_map {
+            rows.extend(map.rows());
+        }
+        for line in &self.unrecognised {
+            rows.push(row("Unrecognised", line.clone()));
+        }
+        rows
+    }
+
+    pub fn write(&self, stdout: &mut impl Write, json: bool) -> io::Result<()> {
+        if json {
+            return write_json(stdout, self);
+        }
+        writeln!(stdout, "{}", self.status.device)?;
+        write_rows(stdout, &self.rows())
+    }
+}

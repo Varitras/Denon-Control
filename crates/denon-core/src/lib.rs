@@ -13,7 +13,9 @@ mod telnet_io;
 
 #[cfg(feature = "test-support")]
 pub use actor::DevicePorts;
-pub use actor::{Confirmation, EVENT_CHANNEL_CAPACITY, Event, Receiver, ReceiverHandle, Snapshot};
+pub use actor::{
+    Confirmation, EVENT_CHANNEL_CAPACITY, Event, Receiver, ReceiverHandle, Snapshot, Startup,
+};
 pub use configuration::{Configuration, DeviceConfiguration};
 pub use connection::ConnectionState;
 /// Applications depend on denon-core only, so every protocol type the documented surface names
