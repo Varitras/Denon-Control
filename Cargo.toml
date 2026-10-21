@@ -9,6 +9,7 @@ version = "0.1.0"
 publish = false
 
 [workspace.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tokio = { version = "1.54", features = ["net", "io-util", "rt", "macros", "time", "sync"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

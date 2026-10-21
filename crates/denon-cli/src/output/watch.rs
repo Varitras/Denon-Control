@@ -1,0 +1,359 @@
+use std::io::{self, Write};
+
+use chrono::{DateTime, Local, SecondsFormat};
+use denon_core::{Changed, Event, SleepTimer, Zone};
+use serde::Serialize;
+
+use super::layout::{
+    UNKNOWN, decibels, dirac_slot, joined, on_off, on_standby, sleep_minutes, write_json,
+};
+use super::status::connection_name;
+
+const CLOCK_FORMAT: &str = "%H:%M:%S%.3f";
+const SEPARATOR: &str = "  ";
+const SYNCHRONISING_EVENT: &str = "synchronising";
+const CONNECTION_EVENT: &str = "connection";
+const UNRECOGNISED_EVENT: &str = "unrecognised";
+const LAGGED_EVENT: &str = "lagged";
+const NOTHING_PLAYING: &str = "nothing playing";
+
+/// One line of the watch stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WatchLine {
+    /// RFC 3339 in local time; empty until [`WatchLine::stamped`].
+    time: String,
+    #[serde(skip)]
+    clock: String,
+    device: String,
+    event: String,
+    zone: Option<&'static str>,
+    value: String,
+}
+
+impl WatchLine {
+    fn new(event: &str, zone: Option<Zone>, value: impl Into<String>) -> Self {
+        Self {
+            time: String::new(),
+            clock: String::new(),
+            device: String::new(),
+            event: event.to_owned(),
+            zone: zone.map(zone_name),
+            value: value.into(),
+        }
+    }
+
+    pub fn lagged(skipped: u64) -> Self {
+        Self::new(LAGGED_EVENT, None, format!("{skipped} events skipped"))
+    }
+
+    pub fn stamped(mut self, device: &str, now: DateTime<Local>) -> Self {
+        self.time = now.to_rfc3339_opts(SecondsFormat::Millis, false);
+        self.clock = now.format(CLOCK_FORMAT).to_string();
+        self.device = device.to_owned();
+        self
+    }
+
+    /// The device column only shows when several devices share the stream. Flushes, so a
+    /// pipe sees each line as it happens.
+    pub fn write(&self, stdout: &mut impl Write, json: bool, show_device: bool) -> io::Result<()> {
+        if json {
+            write_json(stdout, self)?;
+            return stdout.flush();
+        }
+        write!(stdout, "{}", self.clock)?;
+        if show_device {
+            write!(stdout, "{SEPARATOR}[{}]", self.device)?;
+        }
+        let zone = self.zone.unwrap_or(UNKNOWN);
+        writeln!(
+            stdout,
+            "{SEPARATOR}{}{SEPARATOR}{zone}{SEPARATOR}{}",
+            self.event, self.value
+        )?;
+        stdout.flush()
+    }
+}
+
+fn zone_name(zone: Zone) -> &'static str {
+    match zone {
+        Zone::Main => "main",
+        Zone::Zone2 => "zone2",
+    }
+}
+
+/// `None` for events the stream does not show: unrecognised lines unless asked for.
+pub fn describe_event(event: &Event, show_unrecognised: bool) -> Option<WatchLine> {
+    match event {
+        Event::Changed(change) => Some(describe_change(change)),
+        Event::Connection(state) => Some(WatchLine::new(
+            CONNECTION_EVENT,
+            None,
+            connection_name(*state),
+        )),
+        Event::StateReset => Some(WatchLine::new(SYNCHRONISING_EVENT, None, "")),
+        Event::UnrecognisedLine(line) => {
+            show_unrecognised.then(|| WatchLine::new(UNRECOGNISED_EVENT, None, line.as_str()))
+        }
+    }
+}
+
+fn timer_text(timer: SleepTimer) -> String {
+    match timer {
+        SleepTimer::Off => sleep_minutes(0),
+        SleepTimer::Minutes(minutes) => sleep_minutes(minutes),
+    }
+}
+
+fn used_text(used: bool) -> &'static str {
+    if used { "used" } else { "unused" }
+}
+
+fn loaded_text(loaded: bool) -> &'static str {
+    if loaded { "loaded" } else { "not loaded" }
+}
+
+/// Event names are the `Changed` variants in snake case; values read like the `status` rows.
+pub fn describe_change(change: &Changed) -> WatchLine {
+    match change {
+        Changed::SystemPower { on } => WatchLine::new("system_power", None, on_standby(*on)),
+        Changed::ZonePower { zone, on } => {
+            WatchLine::new("zone_power", Some(*zone), on_standby(*on))
+        }
+        Changed::ZoneVolume { zone, volume } => {
+            WatchLine::new("zone_volume", Some(*zone), decibels(volume.decibels()))
+        }
+        Changed::MaximumVolume(volume) => {
+            WatchLine::new("maximum_volume", None, decibels(volume.decibels()))
+        }
+        Changed::ZoneMute { zone, muted } => {
+            WatchLine::new("zone_mute", Some(*zone), on_off(*muted))
+        }
+        Changed::ZoneSource { zone, source } => {
+            WatchLine::new("zone_source", Some(*zone), source.to_string())
+        }
+        Changed::Sleep { zone, timer } => WatchLine::new("sleep", Some(*zone), timer_text(*timer)),
+        Changed::QuickSelect { zone, slot } => {
+            WatchLine::new("quick_select", Some(*zone), slot.to_string())
+        }
+        Changed::SoundMode(mode) => WatchLine::new("sound_mode", None, mode.to_string()),
+        Changed::DynamicEq(on) => WatchLine::new("dynamic_eq", None, on_off(*on)),
+        Changed::DynamicVolume(level) => WatchLine::new("dynamic_volume", None, level.to_string()),
+        Changed::MultEq(mode) => WatchLine::new("mult_eq", None, mode.to_string()),
+        Changed::ReferenceLevel(level) => {
+            WatchLine::new("reference_level", None, decibels(f32::from(*level)))
+        }
+        Changed::ToneControl(on) => WatchLine::new("tone_control", None, on_off(*on)),
+        Changed::SubwooferMode(on) => WatchLine::new("subwoofer_mode", None, on_off(*on)),
+        Changed::Bass(level) => WatchLine::new("bass", None, decibels(f32::from(*level))),
+        Changed::Treble(level) => WatchLine::new("treble", None, decibels(f32::from(*level))),
+        Changed::SubwooferLevel { index, level } => WatchLine::new(
+            "subwoofer_level",
+            None,
+            format!("{index}: {}", decibels(level.decibels())),
+        ),
+        Changed::ChannelVolume { channel, level } => WatchLine::new(
+            "channel_volume",
+            None,
+            format!("{channel}: {}", decibels(level.decibels())),
+        ),
+        Changed::Lfe(level) => WatchLine::new("lfe", None, decibels(f32::from(*level))),
+        Changed::DynamicCompression(mode) => {
+            WatchLine::new("dynamic_compression", None, mode.to_string())
+        }
+        Changed::CinemaEq(on) => WatchLine::new("cinema_eq", None, on_off(*on)),
+        Changed::LoudnessManagement(on) => WatchLine::new("loudness_management", None, on_off(*on)),
+        Changed::DiracActiveSlot(slot) => WatchLine::new(
+            "dirac_active_slot",
+            None,
+            dirac_slot(slot.unwrap_or_default()),
+        ),
+        Changed::DiracSlotName { index, name } => {
+            WatchLine::new("dirac_slot_name", None, format!("{index}: {name}"))
+        }
+        Changed::DiracSlotFilterLoaded { index, loaded } => WatchLine::new(
+            "dirac_slot_filter_loaded",
+            None,
+            format!("{index}: {}", loaded_text(*loaded)),
+        ),
+        Changed::DiracSlotFilterType { index, filter_type } => WatchLine::new(
+            "dirac_slot_filter_type",
+            None,
+            format!("{index}: {filter_type}"),
+        ),
+        Changed::InputFormat(text) => WatchLine::new("input_format", None, text.as_str()),
+        Changed::SampleRate(text) => WatchLine::new("sample_rate", None, text.as_str()),
+        Changed::ChannelLayout(text) => WatchLine::new("channel_layout", None, text.as_str()),
+        Changed::InputResolution(text) => WatchLine::new("input_resolution", None, text.as_str()),
+        Changed::OutputResolution(text) => WatchLine::new("output_resolution", None, text.as_str()),
+        Changed::ActiveSpeakers(map) => WatchLine::new("active_speakers", None, map.as_str()),
+        Changed::InputChannels(map) => WatchLine::new("input_channels", None, map.as_str()),
+        Changed::SourceName { source, name } => {
+            WatchLine::new("source_name", None, format!("{source}: {name}"))
+        }
+        Changed::SourceUsage { source, used } => WatchLine::new(
+            "source_usage",
+            None,
+            format!("{source}: {}", used_text(*used)),
+        ),
+        Changed::Firmware { part, version } => {
+            WatchLine::new("firmware", None, format!("{part} {version}"))
+        }
+        // The Debug form of an identifier is the shortened one; the full address stays out.
+        Changed::MacAddress(address) => WatchLine::new("mac_address", None, format!("{address:?}")),
+        Changed::SerialNumber(serial) => {
+            WatchLine::new("serial_number", None, format!("{serial:?}"))
+        }
+        Changed::Media(playing) => {
+            let text = playing.as_ref().map(|playing| {
+                joined(&[
+                    playing.song.as_deref(),
+                    playing.artist.as_deref(),
+                    playing.album.as_deref(),
+                    playing.station.as_deref(),
+                ])
+            });
+            WatchLine::new(
+                "media",
+                None,
+                text.unwrap_or_else(|| NOTHING_PLAYING.to_owned()),
+            )
+        }
+        Changed::SpeakerMap(map) => WatchLine::new(
+            "speaker_map",
+            None,
+            format!(
+                "{} input channels, {} speakers",
+                map.input_signal.len(),
+                map.active_speakers.len()
+            ),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use chrono::TimeZone;
+    use denon_core::{ChannelLevel, ConnectionState, Source, Volume};
+
+    #[test]
+    fn describe_change_volume() {
+        let change = Changed::ZoneVolume {
+            zone: Zone::Main,
+            volume: Volume::from_decibels(-30.0).unwrap(),
+        };
+        let line = describe_change(&change);
+        assert_eq!(line.event, "zone_volume");
+        assert_eq!(line.zone, Some("main"));
+        assert_eq!(line.value, "-30.0 dB");
+    }
+
+    #[test]
+    fn describe_change_power() {
+        let line = describe_change(&Changed::ZonePower {
+            zone: Zone::Zone2,
+            on: false,
+        });
+        assert_eq!(line.event, "zone_power");
+        assert_eq!(line.zone, Some("zone2"));
+        assert_eq!(line.value, "standby");
+        let line = describe_change(&Changed::SystemPower { on: true });
+        assert_eq!((line.zone, line.value.as_str()), (None, "on"));
+    }
+
+    #[test]
+    fn describe_change_source() {
+        let line = describe_change(&Changed::ZoneSource {
+            zone: Zone::Main,
+            source: Source::from_token("TV"),
+        });
+        assert_eq!(line.event, "zone_source");
+        assert_eq!(line.value, "TV");
+    }
+
+    #[test]
+    fn describe_change_indexed_and_named_values() {
+        let level = ChannelLevel::from_decibels(-3.5).unwrap();
+        let line = describe_change(&Changed::SubwooferLevel { index: 2, level });
+        assert_eq!(line.value, "2: -3.5 dB");
+        let line = describe_change(&Changed::DiracActiveSlot(None));
+        assert_eq!(line.value, "off");
+        let line = describe_change(&Changed::DiracActiveSlot(Some(3)));
+        assert_eq!(line.value, "slot 3");
+        let line = describe_change(&Changed::Sleep {
+            zone: Zone::Main,
+            timer: SleepTimer::Minutes(30),
+        });
+        assert_eq!(line.value, "30 min");
+        let line = describe_change(&Changed::Media(None));
+        assert_eq!(line.value, "nothing playing");
+    }
+
+    #[test]
+    fn identifiers_are_shortened() {
+        let identifier = denon_core::DeviceIdentifier::new("0005CD123456");
+        let line = describe_change(&Changed::MacAddress(identifier));
+        assert_eq!(line.value, "…3456");
+    }
+
+    #[test]
+    fn connection_and_reset_events() {
+        let line = describe_event(&Event::Connection(ConnectionState::Online), false).unwrap();
+        assert_eq!(
+            (line.event.as_str(), line.value.as_str()),
+            ("connection", "online")
+        );
+        let line = describe_event(&Event::StateReset, false).unwrap();
+        assert_eq!(line.event, "synchronising");
+    }
+
+    #[test]
+    fn unrecognised_lines_need_the_flag() {
+        let event = Event::UnrecognisedLine("XYZZY".to_owned());
+        assert!(describe_event(&event, false).is_none());
+        let line = describe_event(&event, true).unwrap();
+        assert_eq!(
+            (line.event.as_str(), line.value.as_str()),
+            ("unrecognised", "XYZZY")
+        );
+    }
+
+    #[test]
+    fn lagged_reports_the_skipped_count() {
+        let line = WatchLine::lagged(7);
+        assert_eq!(
+            (line.event.as_str(), line.value.as_str()),
+            ("lagged", "7 events skipped")
+        );
+    }
+
+    fn fixed_time() -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 10, 21, 8, 5, 3).unwrap()
+    }
+
+    #[test]
+    fn text_layout_shows_the_device_only_on_request() {
+        let line = WatchLine::new("zone_volume", Some(Zone::Main), "-30.0 dB")
+            .stamped("Living", fixed_time());
+        let mut text = Vec::new();
+        line.write(&mut text, false, false).unwrap();
+        line.write(&mut text, false, true).unwrap();
+        assert_eq!(
+            String::from_utf8(text).unwrap(),
+            "08:05:03.000  zone_volume  main  -30.0 dB\n\
+             08:05:03.000  [Living]  zone_volume  main  -30.0 dB\n"
+        );
+    }
+
+    #[test]
+    fn json_line_has_a_null_zone_when_there_is_none() {
+        let line = WatchLine::lagged(1).stamped("Living", fixed_time());
+        let mut json = Vec::new();
+        line.write(&mut json, true, false).unwrap();
+        let text = String::from_utf8(json).unwrap();
+        assert!(text.contains("\"zone\":null"), "{text}");
+        assert!(text.contains("\"device\":\"Living\""), "{text}");
+        assert!(!text.contains("clock"), "{text}");
+    }
+}

@@ -10,6 +10,7 @@ mod players;
 mod snapshot;
 mod speaker;
 mod status;
+mod watch;
 mod xml;
 
 pub use command::{CommandResult, describe, write_command_results};
@@ -21,4 +22,5 @@ pub use players::{PlayerReport, write_players};
 pub use snapshot::SnapshotReport;
 pub use speaker::{SpeakerMapReport, write_speaker_map};
 pub use status::{SignalReport, StatusReport, ZoneReport, write_status};
+pub use watch::{WatchLine, describe_event};
 pub use xml::{XmlReport, write_xml_tree, write_xml_trees};

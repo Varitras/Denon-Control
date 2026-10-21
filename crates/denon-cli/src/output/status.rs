@@ -3,7 +3,10 @@ use std::io::{self, Write};
 use denon_core::{ConnectionState, SleepTimer, Snapshot, Volume, ZoneState};
 use serde::Serialize;
 
-use super::layout::{Rows, decibels, on_off, on_standby, or_unknown, row, write_json, write_rows};
+use super::layout::{
+    Rows, decibels, dirac_slot, on_off, on_standby, or_unknown, row, sleep_minutes, write_json,
+    write_rows,
+};
 
 const UNREACHABLE: &str = "unreachable";
 const TWO_ZONES: u8 = 2;
@@ -100,7 +103,7 @@ impl StatusReport {
     }
 }
 
-fn connection_name(state: ConnectionState) -> &'static str {
+pub(super) fn connection_name(state: ConnectionState) -> &'static str {
     match state {
         ConnectionState::Disconnected => "disconnected",
         ConnectionState::Connecting => "connecting",
@@ -112,10 +115,7 @@ fn connection_name(state: ConnectionState) -> &'static str {
 
 impl ZoneReport {
     pub(super) fn rows(&self, prefix: &str) -> Rows {
-        let sleep = self.sleep_minutes.map(|minutes| match minutes {
-            0 => "off".to_owned(),
-            minutes => format!("{minutes} min"),
-        });
+        let sleep = self.sleep_minutes.map(sleep_minutes);
         vec![
             row(
                 format!("{prefix} power"),
@@ -137,10 +137,7 @@ impl ZoneReport {
 
 impl StatusReport {
     pub(super) fn rows(&self) -> Rows {
-        let dirac = self.dirac_slot.map(|slot| match slot {
-            0 => "off".to_owned(),
-            slot => format!("slot {slot}"),
-        });
+        let dirac = self.dirac_slot.map(dirac_slot);
         let signal = &self.input_signal;
         let mut rows = vec![
             row("Connection", self.connection.clone()),

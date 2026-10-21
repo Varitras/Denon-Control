@@ -6,6 +6,7 @@ pub mod output;
 pub mod paths;
 pub mod settings;
 pub mod translate;
+pub mod watch;
 
 use std::future::Future;
 use std::io::{self, Write};
@@ -105,11 +106,11 @@ pub struct Environment {
 pub async fn run(
     cli: Cli,
     environment: Environment,
-    _stop: impl Future<Output = ()>,
+    stop: impl Future<Output = ()>,
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Outcome {
-    match execute(&cli, &environment, stdout, stderr).await {
+    match execute(&cli, &environment, stop, stdout, stderr).await {
         Ok(outcome) => outcome,
         Err(error) => {
             // A closed stderr leaves nowhere to report to; the exit code still tells.
@@ -122,6 +123,7 @@ pub async fn run(
 async fn execute(
     cli: &Cli,
     environment: &Environment,
+    stop: impl Future<Output = ()>,
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Result<Outcome, CliError> {
@@ -154,6 +156,9 @@ async fn execute(
         }
         Action::Status => {
             return execute::status(connector, selection, cli.json, stdout, stderr).await;
+        }
+        Action::Watch { unrecognised } => {
+            return watch::run(connector, selection, *unrecognised, cli.json, stop, stdout).await;
         }
         Action::Read(action) => {
             let device = single_device(selection)?;

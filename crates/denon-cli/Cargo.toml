@@ -13,6 +13,7 @@ path = "src/main.rs"
 test-support = ["denon-core/test-support"]
 
 [dependencies]
+chrono.workspace = true
 clap.workspace = true
 denon-core = { path = "../denon-core" }
 serde.workspace = true

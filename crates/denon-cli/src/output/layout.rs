@@ -33,6 +33,22 @@ pub(super) fn on_standby(on: bool) -> String {
     if on { "on" } else { "standby" }.to_owned()
 }
 
+/// Dirac slot 0 means the filter is off.
+pub(super) fn dirac_slot(slot: u8) -> String {
+    match slot {
+        0 => "off".to_owned(),
+        slot => format!("slot {slot}"),
+    }
+}
+
+/// A sleep timer of 0 minutes means it is off.
+pub(super) fn sleep_minutes(minutes: u16) -> String {
+    match minutes {
+        0 => "off".to_owned(),
+        minutes => format!("{minutes} min"),
+    }
+}
+
 pub(super) fn decibels(value: f32) -> String {
     format!("{value:.1} dB")
 }

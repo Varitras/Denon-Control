@@ -11,6 +11,12 @@ use tokio::time::{Duration, Instant};
 /// Connecting gives up after ten seconds; the rest is slack for the simulated round trips.
 const UNREACHABLE_BUDGET: Duration = Duration::from_secs(11);
 
+/// Virtual time a watch test allows for its output to show up.
+const WATCH_BUDGET: Duration = Duration::from_secs(5);
+
+/// What `MV45` reads as; the initial synchronisation reports other volumes first.
+const CHANGED_VOLUME: &str = "-35.0 dB";
+
 struct Run {
     outcome: Outcome,
     stdout: String,
@@ -410,4 +416,151 @@ async fn read_app_command_renders_each_answer() {
     let answers: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
     assert_eq!(answers.as_array().unwrap().len(), 1, "{}", result.stdout);
     assert!(answers[0]["name"].is_string());
+}
+
+/// Runs `watch` until `ready` holds for the output, then stops it the way Ctrl+C does.
+async fn watch_until(
+    environment: Environment,
+    arguments_after_name: &[&str],
+    inject: impl FnOnce(),
+    ready: impl Fn(&str) -> bool,
+) -> Run {
+    let mut all: Vec<OsString> = vec!["denon".into()];
+    all.extend(arguments_after_name.iter().map(OsString::from));
+    let cli = arguments::parse(all).unwrap();
+    let (stdout, stderr) = (SharedBuffer::default(), SharedBuffer::default());
+    let (mut stdout_writer, mut stderr_writer) = (stdout.clone(), stderr.clone());
+    let (stop_sender, stop_receiver) = tokio::sync::oneshot::channel::<()>();
+    let stop = async move {
+        let _ = stop_receiver.await;
+    };
+    let watching = run(
+        cli,
+        environment,
+        stop,
+        &mut stdout_writer,
+        &mut stderr_writer,
+    );
+    let steering = async {
+        let wait = async {
+            // Events published before the watch subscribed are lost, so wait for the first one.
+            while !stdout.text().contains("online") {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            inject();
+            while !ready(&stdout.text()) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(WATCH_BUDGET, wait)
+            .await
+            .unwrap_or_else(|_| panic!("watch output never became ready: {}", stdout.text()));
+        stop_sender.send(()).unwrap();
+    };
+    let (outcome, ()) = tokio::join!(watching, steering);
+    Run {
+        outcome,
+        stdout: stdout.text(),
+        stderr: stderr.text(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_streams_changes_until_stopped() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = watch_until(
+        environment,
+        &["watch"],
+        || receivers[0].inject_line("MV45"),
+        |text| text.contains(CHANGED_VOLUME),
+    )
+    .await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let line = result
+        .stdout
+        .lines()
+        .find(|line| line.contains(CHANGED_VOLUME))
+        .unwrap();
+    assert!(line.ends_with("zone_volume  main  -35.0 dB"), "{line}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_json_lines_carry_device_and_local_time() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = watch_until(
+        environment,
+        &["--json", "watch"],
+        || receivers[0].inject_line("MV45"),
+        |text| text.contains(CHANGED_VOLUME),
+    )
+    .await;
+    let line = result
+        .stdout
+        .lines()
+        .find(|line| line.contains(CHANGED_VOLUME))
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(line).unwrap();
+    assert_eq!(value["device"], "X3800h");
+    assert_eq!(value["zone"], "main");
+    assert_eq!(value["value"], "-35.0 dB");
+    let time = value["time"].as_str().unwrap();
+    assert!(chrono::DateTime::parse_from_rfc3339(time).is_ok(), "{time}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_hides_unrecognised_by_default() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = watch_until(
+        environment,
+        &["watch"],
+        || {
+            receivers[0].inject_line("XYZZY");
+            receivers[0].inject_line("MV45");
+        },
+        |text| text.contains(CHANGED_VOLUME),
+    )
+    .await;
+    assert!(!result.stdout.contains("XYZZY"), "{}", result.stdout);
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_shows_unrecognised_on_request() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = watch_until(
+        environment,
+        &["watch", "--unrecognised"],
+        || receivers[0].inject_line("XYZZY"),
+        |text| text.contains("XYZZY"),
+    )
+    .await;
+    assert!(
+        result.stdout.contains("unrecognised  -  XYZZY"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_names_the_device_only_with_several() {
+    let (receivers, environment, _workspace) = simulated(&[
+        ("Living", SimulatorProfile::X3800h),
+        ("Bedroom", SimulatorProfile::X3800h),
+    ])
+    .await;
+    let result = watch_until(
+        environment,
+        &["--device", "all", "watch"],
+        || receivers[1].inject_line("MV45"),
+        |text| text.contains(CHANGED_VOLUME),
+    )
+    .await;
+    assert!(
+        result.stdout.contains("[Bedroom]  zone_volume"),
+        "{}",
+        result.stdout
+    );
 }
