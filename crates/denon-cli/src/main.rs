@@ -1,0 +1,44 @@
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+use denon_cli::paths::Paths;
+use denon_cli::{Environment, Outcome, arguments, logging, run};
+
+fn main() -> ExitCode {
+    let cli = match arguments::parse(std::env::args_os()) {
+        Ok(cli) => cli,
+        Err(error) => {
+            let _ = error.print();
+            let code = u8::try_from(error.exit_code()).unwrap_or(Outcome::Usage.code());
+            return ExitCode::from(code);
+        }
+    };
+    let mut stderr = io::stderr();
+    let paths = match Paths::from_executable() {
+        Ok(paths) => paths,
+        Err(error) => {
+            let _ = writeln!(stderr, "error: cannot locate the executable: {error}");
+            return ExitCode::from(Outcome::Usage.code());
+        }
+    };
+    if let Err(error) = logging::init(&paths.log(), cli.verbose) {
+        let _ = writeln!(stderr, "warning: logging disabled: {error}");
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let _ = writeln!(stderr, "error: cannot start the runtime: {error}");
+            return ExitCode::from(Outcome::Refused.code());
+        }
+    };
+    let mut stdout = io::stdout().lock();
+    let stop = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    let environment = Environment { paths };
+    let outcome = runtime.block_on(run(cli, environment, stop, &mut stdout, &mut stderr));
+    ExitCode::from(outcome.code())
+}

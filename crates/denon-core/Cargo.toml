@@ -24,4 +24,5 @@ tracing.workspace = true
 [dev-dependencies]
 cargo_metadata.workspace = true
 denon-core = { path = ".", features = ["test-support"] }
+serde_json.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
