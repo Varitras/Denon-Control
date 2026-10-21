@@ -36,6 +36,15 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// The more severe of two outcomes, by exit code.
+    pub fn max_by_code(self, other: Self) -> Self {
+        if other.code() > self.code() {
+            other
+        } else {
+            self
+        }
+    }
+
     pub fn code(self) -> u8 {
         match self {
             Self::Success => EXIT_SUCCESS,
@@ -100,7 +109,7 @@ pub async fn run(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Outcome {
-    match execute(&cli, &environment, stdout).await {
+    match execute(&cli, &environment, stdout, stderr).await {
         Ok(outcome) => outcome,
         Err(error) => {
             // A closed stderr leaves nowhere to report to; the exit code still tells.
@@ -114,6 +123,7 @@ async fn execute(
     cli: &Cli,
     environment: &Environment,
     stdout: &mut impl Write,
+    stderr: &mut impl Write,
 ) -> Result<Outcome, CliError> {
     let connector = &environment.connector;
     if let Action::Discover { host } = &cli.action {
@@ -142,7 +152,9 @@ async fn execute(
                 report.write_text(stdout)?;
             }
         }
-        Action::Status => return execute::status(connector, selection, cli.json, stdout).await,
+        Action::Status => {
+            return execute::status(connector, selection, cli.json, stdout, stderr).await;
+        }
         Action::Read(action) => {
             let device = single_device(selection)?;
             execute::read(connector, &device, action, cli.json, stdout).await?;

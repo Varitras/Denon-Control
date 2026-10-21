@@ -227,18 +227,40 @@ async fn status_all_reports_unreachable_device() {
         ("X3600h", SimulatorProfile::X3600h),
     ])
     .await;
-    // The second simulator stops listening; the first stays up.
+    // The first configured simulator stops listening, so the device that finishes first
+    // is the second one and a result in completion order would swap the blocks.
     let mut receivers = receivers.into_iter();
-    let _running = receivers.next().unwrap();
     drop(receivers.next().unwrap());
+    let _running = receivers.next().unwrap();
     let started = Instant::now();
     let result = run_in(environment, &["-d", "all", "status"]).await;
     assert_eq!(result.outcome, Outcome::Unreachable, "{}", result.stderr);
     assert!(started.elapsed() <= UNREACHABLE_BUDGET);
-    assert!(result.stdout.contains("X3800h"), "{}", result.stdout);
-    assert!(result.stdout.contains("X3600h"), "{}", result.stdout);
     assert_eq!(result.stdout.matches("unreachable").count(), 1);
-    assert!(result.stdout.contains("AVC-X3800H"), "{}", result.stdout);
+    assert!(result.stdout.contains("AVR-X3600H"), "{}", result.stdout);
+    let unreachable_block = result.stdout.find("X3800h").unwrap();
+    let online_block = result.stdout.find("X3600h").unwrap();
+    assert!(unreachable_block < online_block, "{}", result.stdout);
+    assert_eq!(
+        result.stderr,
+        "error: X3800h (127.0.0.1) not reachable within 10 s
+"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_of_unreachable_single_device_says_why() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    drop(receivers);
+    let result = run_in(environment, &["status"]).await;
+    assert_eq!(result.outcome, Outcome::Unreachable);
+    assert!(result.stdout.contains("unreachable"), "{}", result.stdout);
+    assert!(
+        result.stderr.contains("X3800h (127.0.0.1) not reachable"),
+        "{}",
+        result.stderr
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -373,4 +395,19 @@ async fn read_speaker_map_lists_channels() {
         "{}",
         result.stdout
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_app_command_renders_each_answer() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(
+        environment,
+        &["--json", "read", "app-command", "GetAllZonePowerStatus"],
+    )
+    .await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let answers: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(answers.as_array().unwrap().len(), 1, "{}", result.stdout);
+    assert!(answers[0]["name"].is_string());
 }

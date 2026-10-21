@@ -3,7 +3,6 @@
 use std::io::Write;
 
 use denon_core::{Command, DeviceConfiguration, ReceiverHandle, Startup};
-use tokio::task::JoinSet;
 
 use crate::arguments::ReadAction;
 use crate::connector::Connector;
@@ -43,51 +42,62 @@ pub async fn command(
 }
 
 /// Connects every selected device at once, so the run waits one deadline for all of them. A
-/// device that does not come online is reported as unreachable instead of failing the run;
-/// the outcome is the most severe one among the devices.
+/// device that does not come online, or whose task fails, is reported in its own block and on
+/// `stderr` instead of failing the run; the outcome is the most severe one among the devices.
 pub async fn status(
     connector: &Connector,
     selection: Selection,
     json: bool,
     stdout: &mut impl Write,
+    stderr: &mut impl Write,
 ) -> Result<Outcome, CliError> {
     let devices = match selection {
         Selection::One(device) => vec![device],
         Selection::All(devices) => devices,
     };
-    let mut tasks = JoinSet::new();
-    for (position, device) in devices.into_iter().enumerate() {
+    let mut tasks = Vec::new();
+    for device in devices {
         let connector = connector.clone();
-        tasks.spawn(async move { (position, status_of(&connector, &device).await) });
+        let name = device.name.clone();
+        let task = tokio::spawn(async move { status_of(&connector, &device).await });
+        tasks.push((name, task));
     }
-    let mut results = Vec::new();
-    while let Some(joined) = tasks.join_next().await {
-        let result =
-            joined.map_err(|error| CliError::Refused(format!("status task failed: {error}")))?;
-        results.push(result);
+    // Awaiting handle by handle keeps configuration order, and a failed task leaves the
+    // others running to their normal shutdown.
+    let mut reports = Vec::new();
+    let mut outcome = Outcome::Success;
+    for (name, task) in tasks {
+        let (report, failure) = match task.await {
+            Ok(result) => result,
+            Err(error) => (
+                StatusReport::unreachable(&name),
+                Some(CliError::Refused(format!(
+                    "{name}: status task failed: {error}"
+                ))),
+            ),
+        };
+        if let Some(error) = failure {
+            // A closed stderr leaves nowhere to report to; the exit code still tells.
+            let _ = writeln!(stderr, "error: {error}");
+            outcome = outcome.max_by_code(error.outcome());
+        }
+        reports.push(report);
     }
-    results.sort_by_key(|(position, _)| *position);
-    let outcome = results
-        .iter()
-        .map(|(_, (_, outcome))| *outcome)
-        .max_by_key(|outcome| outcome.code())
-        .unwrap_or(Outcome::Success);
-    let reports: Vec<StatusReport> = results.into_iter().map(|(_, (report, _))| report).collect();
     output::write_status(stdout, &reports, json)?;
     Ok(outcome)
 }
 
-async fn status_of(connector: &Connector, device: &DeviceConfiguration) -> (StatusReport, Outcome) {
+async fn status_of(
+    connector: &Connector,
+    device: &DeviceConfiguration,
+) -> (StatusReport, Option<CliError>) {
     match connector.connect(device, Startup::Full).await {
         Ok(handle) => {
             let snapshot = handle.snapshot();
             handle.shutdown().await;
-            (
-                StatusReport::from_snapshot(&device.name, &snapshot),
-                Outcome::Success,
-            )
+            (StatusReport::from_snapshot(&device.name, &snapshot), None)
         }
-        Err(error) => (StatusReport::unreachable(&device.name), error.outcome()),
+        Err(error) => (StatusReport::unreachable(&device.name), Some(error)),
     }
 }
 
