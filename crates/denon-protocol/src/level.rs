@@ -1,3 +1,4 @@
+use crate::volume::DECIBEL_OFFSET;
 use crate::{ProtocolError, Volume};
 
 /// Device value of a level line that means 0 dB (`CVFL 50`, `PSSWL 50`, `PSBAS 50`).
@@ -16,6 +17,12 @@ impl ChannelLevel {
 
     pub fn to_telnet(self) -> String {
         self.0.to_telnet()
+    }
+
+    /// Accepts the same 0.5 dB grid as `Volume::from_decibels`; its range error reports the
+    /// shifted volume scale.
+    pub fn from_decibels(decibels: f32) -> Result<Self, ProtocolError> {
+        Volume::from_decibels(decibels + f32::from(LEVEL_ZERO) - DECIBEL_OFFSET).map(Self)
     }
 
     pub fn decibels(self) -> f32 {
@@ -51,5 +58,15 @@ mod tests {
         for raw in ["", "5", "5055", "553", "+5"] {
             assert!(ChannelLevel::from_telnet(raw).is_err(), "{raw:?}");
         }
+    }
+
+    #[test]
+    fn from_decibels_round_trips_half_steps() {
+        assert_eq!(
+            ChannelLevel::from_decibels(-12.0).unwrap().to_telnet(),
+            "38"
+        );
+        assert_eq!(ChannelLevel::from_decibels(0.5).unwrap().to_telnet(), "505");
+        assert!(ChannelLevel::from_decibels(0.25).is_err());
     }
 }

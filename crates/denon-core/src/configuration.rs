@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 use serde::Deserialize;
@@ -31,7 +32,26 @@ impl Configuration {
         for device in &configuration.devices {
             device.validate()?;
         }
+        configuration.check_names()?;
         Ok(configuration)
+    }
+
+    /// Devices are looked up by name without regard to ASCII case, so names must be unique that
+    /// way, and a configuration without devices cannot control anything.
+    pub(crate) fn check_names(&self) -> Result<(), Error> {
+        if self.devices.is_empty() {
+            return Err(Error::Configuration("no devices configured".to_owned()));
+        }
+        let mut seen = BTreeSet::new();
+        for device in &self.devices {
+            if !seen.insert(device.name.to_ascii_lowercase()) {
+                return Err(Error::Configuration(format!(
+                    "device name {:?} is used twice",
+                    device.name
+                )));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -156,6 +176,29 @@ web_control_url = \"http://receiver.local:11080\"
         let text = "[[devices]]\nname = \"a\"\nhost = \" \"\n";
         assert!(matches!(
             Configuration::from_toml(text),
+            Err(Error::Configuration(_))
+        ));
+    }
+
+    #[test]
+    fn duplicate_names_differing_in_case_are_refused() {
+        let text = "[[devices]]
+name = \"X3800H\"
+host = \"a\"
+[[devices]]
+name = \"x3800h\"
+host = \"b\"
+";
+        assert!(matches!(
+            Configuration::from_toml(text),
+            Err(Error::Configuration(_))
+        ));
+    }
+
+    #[test]
+    fn empty_device_list_is_refused() {
+        assert!(matches!(
+            Configuration::from_toml("devices = []"),
             Err(Error::Configuration(_))
         ));
     }
