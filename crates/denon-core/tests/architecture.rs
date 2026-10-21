@@ -6,7 +6,8 @@ const FORBIDDEN_IN_PROTOCOL: &[&str] = &["tokio", "reqwest", "rustls", "hyper", 
 const PROTOCOL_PACKAGE: &str = "denon-protocol";
 const CORE_PACKAGE: &str = "denon-core";
 const CLI_PACKAGE: &str = "denon-cli";
-const FORBIDDEN_IN_CLI: &[&str] = &["reqwest", "rustls", "socket2"];
+const DESKTOP_PACKAGE: &str = "denon-desktop";
+const FORBIDDEN_IN_APPLICATIONS: &[&str] = &["reqwest", "rustls", "socket2"];
 
 #[test]
 fn protocol_crate_has_no_io_dependencies() {
@@ -29,6 +30,10 @@ fn application_crates_use_only_core() {
     assert!(
         application_packages.contains(&CLI_PACKAGE),
         "the guard must see the CLI crate, found: {application_packages:?}"
+    );
+    assert!(
+        application_packages.contains(&DESKTOP_PACKAGE),
+        "the guard must see the desktop crate, found: {application_packages:?}"
     );
     let violations = protocol_dependents(&packages);
     assert!(
@@ -66,24 +71,26 @@ fn filter_reports_protocol_dependent() {
 }
 
 #[test]
-fn cli_has_no_direct_network_dependencies() {
+fn applications_have_no_direct_network_dependencies() {
     let metadata = MetadataCommand::new().exec().expect("cargo metadata");
-    let cli = metadata
-        .workspace_packages()
-        .into_iter()
-        .find(|package| package.name == CLI_PACKAGE)
-        .expect("CLI crate exists in workspace");
-    let violations: Vec<&str> = cli
-        .dependencies
-        .iter()
-        .filter(|dependency| dependency.kind == DependencyKind::Normal)
-        .map(|dependency| dependency.name.as_str())
-        .filter(|name| FORBIDDEN_IN_CLI.contains(name))
-        .collect();
-    assert!(
-        violations.is_empty(),
-        "denon-cli must reach the network through denon-core only, found: {violations:?}"
-    );
+    for application in [CLI_PACKAGE, DESKTOP_PACKAGE] {
+        let package = metadata
+            .workspace_packages()
+            .into_iter()
+            .find(|package| package.name == application)
+            .unwrap_or_else(|| panic!("{application} exists in workspace"));
+        let violations: Vec<&str> = package
+            .dependencies
+            .iter()
+            .filter(|dependency| dependency.kind == DependencyKind::Normal)
+            .map(|dependency| dependency.name.as_str())
+            .filter(|name| FORBIDDEN_IN_APPLICATIONS.contains(name))
+            .collect();
+        assert!(
+            violations.is_empty(),
+            "{application} must reach the network through denon-core only, found: {violations:?}"
+        );
+    }
 }
 
 /// Application packages (everything but protocol and core) that depend on the protocol crate.
