@@ -211,6 +211,12 @@ mod tests {
     }
 
     #[test]
+    fn volume_step_count_of_zero_is_refused() {
+        assert_usage(&["volume", "up", "0"]);
+        assert_usage(&["volume", "down", "0"]);
+    }
+
+    #[test]
     fn zone_two_selects_zone() {
         assert_eq!(
             translated(&["power", "on", "-z", "2"]).unwrap(),
@@ -317,6 +323,9 @@ mod tests {
             translated(&["quick", "3"]).unwrap(),
             vec![Command::QuickSelectRecall(3)]
         );
-        assert!(parse(["denon", "quick", "5"].map(Into::into)).is_err());
+        assert_eq!(
+            translated(&["quick", "5"]).unwrap(),
+            vec![Command::QuickSelectRecall(5)]
+        );
     }
 }

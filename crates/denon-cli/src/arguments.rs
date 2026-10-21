@@ -7,10 +7,6 @@ use clap::{Parser, Subcommand, ValueEnum};
 /// `--device` value that selects every configured device.
 pub const ALL_DEVICES: &str = "all";
 
-/// Number of quick select slots on the receiver.
-const QUICK_SELECT_SLOTS: i64 = 4;
-/// Number of subwoofer outputs addressable by the protocol.
-const SUBWOOFER_COUNT: i64 = 4;
 const VOLUME_UP_WORD: &str = "up";
 const VOLUME_DOWN_WORD: &str = "down";
 const OFF_WORD: &str = "off";
@@ -107,6 +103,11 @@ impl VolumeSetting {
     /// `target` is a decibel value, `up` or `down`; `count` only applies to the steps (default 1).
     pub fn from_words(target: &str, count: Option<u8>) -> Result<Self, String> {
         let steps = count.unwrap_or(1);
+        let stepping = target.eq_ignore_ascii_case(VOLUME_UP_WORD)
+            || target.eq_ignore_ascii_case(VOLUME_DOWN_WORD);
+        if stepping && steps == 0 {
+            return Err("a step count must be at least 1".to_owned());
+        }
         if target.eq_ignore_ascii_case(VOLUME_UP_WORD) {
             return Ok(Self::Up(steps));
         }
@@ -180,7 +181,6 @@ pub enum Action {
     },
     /// Set the level of one subwoofer relative to its calibration
     Subwoofer {
-        #[arg(value_parser = clap::value_parser!(u8).range(1..=SUBWOOFER_COUNT))]
         index: u8,
         #[arg(allow_negative_numbers = true)]
         decibels: f32,
@@ -193,10 +193,7 @@ pub enum Action {
     /// Select a Dirac filter slot, or `off`
     Dirac { slot: SlotOrOff },
     /// Recall a quick select slot
-    Quick {
-        #[arg(value_parser = clap::value_parser!(u8).range(1..=QUICK_SELECT_SLOTS))]
-        slot: u8,
-    },
+    Quick { slot: u8 },
     /// Set the sleep timer in minutes, or `off`
     Sleep {
         minutes: MinutesOrOff,

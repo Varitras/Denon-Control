@@ -1,4 +1,6 @@
 pub mod arguments;
+pub mod connector;
+pub mod execute;
 pub mod logging;
 pub mod output;
 pub mod paths;
@@ -10,9 +12,11 @@ use std::io::{self, Write};
 
 use thiserror::Error;
 
-use crate::arguments::{Action, Cli};
+use crate::arguments::{ALL_DEVICES, Action, ActionKind, Cli};
+use crate::connector::Connector;
 use crate::output::{DeviceLine, DevicesReport};
 use crate::paths::Paths;
+use crate::settings::Selection;
 
 const COMMAND_NOT_AVAILABLE: &str = "command not available yet";
 const EXIT_SUCCESS: u8 = 0;
@@ -69,8 +73,23 @@ impl From<io::Error> for CliError {
     }
 }
 
+/// Whatever the receiver or the core declined is `Refused`; a lost connection is `Unreachable`.
+impl From<denon_core::Error> for CliError {
+    fn from(error: denon_core::Error) -> Self {
+        let message = error.to_string();
+        match error {
+            denon_core::Error::Connection(_) | denon_core::Error::Shutdown => {
+                Self::Unreachable(message)
+            }
+            denon_core::Error::Configuration(_) => Self::Configuration(message),
+            _ => Self::Refused(message),
+        }
+    }
+}
+
 pub struct Environment {
     pub paths: Paths,
+    pub connector: Connector,
 }
 
 pub async fn run(
@@ -80,7 +99,7 @@ pub async fn run(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Outcome {
-    match execute(&cli, &environment, stdout) {
+    match execute(&cli, &environment, stdout).await {
         Ok(()) => Outcome::Success,
         Err(error) => {
             // A closed stderr leaves nowhere to report to; the exit code still tells.
@@ -90,10 +109,14 @@ pub async fn run(
     }
 }
 
-fn execute(cli: &Cli, environment: &Environment, stdout: &mut impl Write) -> Result<(), CliError> {
+async fn execute(
+    cli: &Cli,
+    environment: &Environment,
+    stdout: &mut impl Write,
+) -> Result<(), CliError> {
     let configuration_path = environment.paths.configuration(cli.config.as_deref());
     let configuration = settings::load(&configuration_path)?;
-    match cli.action {
+    match &cli.action {
         Action::Devices => {
             let report = DevicesReport {
                 configuration: configuration_path.display().to_string(),
@@ -111,6 +134,18 @@ fn execute(cli: &Cli, environment: &Environment, stdout: &mut impl Write) -> Res
             } else {
                 report.write_text(stdout)?;
             }
+        }
+        action if action.kind() == ActionKind::Command => {
+            let device = match settings::select(&configuration, cli.device.as_deref())? {
+                Selection::One(device) => device,
+                Selection::All(_) => {
+                    return Err(CliError::Usage(format!(
+                        "`--device {ALL_DEVICES}` does not apply to commands; name one device"
+                    )));
+                }
+            };
+            let commands = translate::translate(&cli.action)?;
+            execute::command(&environment.connector, &device, commands, cli.json, stdout).await?;
         }
         _ => return Err(CliError::Usage(COMMAND_NOT_AVAILABLE.to_owned())),
     }

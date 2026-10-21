@@ -1,6 +1,7 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use denon_cli::connector::Connector;
 use denon_cli::paths::Paths;
 use denon_cli::{Environment, Outcome, arguments, logging, run};
 
@@ -38,7 +39,10 @@ fn main() -> ExitCode {
     let stop = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    let environment = Environment { paths };
+    let environment = Environment {
+        paths,
+        connector: Connector::new(),
+    };
     let outcome = runtime.block_on(run(cli, environment, stop, &mut stdout, &mut stderr));
     ExitCode::from(outcome.code())
 }
