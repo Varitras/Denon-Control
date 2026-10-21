@@ -15,141 +15,67 @@ pub enum Language {
     English,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Text {
-    MainZone,
-    Zone2,
-    Power,
-    Volume,
-    Mute,
-    Source,
-    SleepTimer,
-    SleepOff,
-    QuickSelect,
-    AllowLoud,
-    ZoneIsOff,
-    Reconnecting,
-    ReceiverDidNotConfirm,
-    SynchronisationRunning,
-    DeviceMenu,
-    SwitchReceiverOff,
-    ConfirmSwitchReceiverOff,
-    Cancel,
-    InputSignal,
-    ActiveSpeakers,
-    SoundMode,
-    DiracSlot,
-    DiracOff,
-    ToneControl,
-    Bass,
-    Treble,
-    Subwoofer,
-    NowPlaying,
+/// One list defines the variants, their translations and `Text::ALL`, so none can drift apart.
+macro_rules! texts {
+    ($($variant:ident => ($german:literal, $english:literal)),+ $(,)?) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub enum Text {
+            $($variant),+
+        }
+
+        impl Text {
+            pub const ALL: [Text; [$(Text::$variant),+].len()] = [$(Text::$variant),+];
+        }
+
+        fn german(text: Text) -> &'static str {
+            match text {
+                $(Text::$variant => $german),+
+            }
+        }
+
+        fn english(text: Text) -> &'static str {
+            match text {
+                $(Text::$variant => $english),+
+            }
+        }
+    };
 }
 
-impl Text {
-    pub const ALL: [Text; 28] = [
-        Text::MainZone,
-        Text::Zone2,
-        Text::Power,
-        Text::Volume,
-        Text::Mute,
-        Text::Source,
-        Text::SleepTimer,
-        Text::SleepOff,
-        Text::QuickSelect,
-        Text::AllowLoud,
-        Text::ZoneIsOff,
-        Text::Reconnecting,
-        Text::ReceiverDidNotConfirm,
-        Text::SynchronisationRunning,
-        Text::DeviceMenu,
-        Text::SwitchReceiverOff,
-        Text::ConfirmSwitchReceiverOff,
-        Text::Cancel,
-        Text::InputSignal,
-        Text::ActiveSpeakers,
-        Text::SoundMode,
-        Text::DiracSlot,
-        Text::DiracOff,
-        Text::ToneControl,
-        Text::Bass,
-        Text::Treble,
-        Text::Subwoofer,
-        Text::NowPlaying,
-    ];
+texts! {
+    MainZone => ("Hauptzone", "Main zone"),
+    Zone2 => ("Zone 2", "Zone 2"),
+    Power => ("Ein/Aus", "Power"),
+    Volume => ("Lautstärke", "Volume"),
+    Mute => ("Stumm", "Mute"),
+    Source => ("Quelle", "Source"),
+    SleepTimer => ("Einschlaf-Timer", "Sleep timer"),
+    SleepOff => ("Aus", "Off"),
+    QuickSelect => ("Schnellwahl", "Quick select"),
+    AllowLoud => ("Laut erlauben", "Allow loud"),
+    ZoneIsOff => ("Zone ist aus", "Zone is off"),
+    Reconnecting => ("Verbindung wird wiederhergestellt…", "Reconnecting…"),
+    ReceiverDidNotConfirm => ("Receiver hat nicht bestätigt – Zone im Standby?", "Receiver did not confirm – zone in standby?"),
+    SynchronisationRunning => ("Synchronisierung läuft", "Synchronisation running"),
+    DeviceMenu => ("Gerätemenü", "Device menu"),
+    SwitchReceiverOff => ("Ganzen Receiver ausschalten", "Switch whole receiver off"),
+    ConfirmSwitchReceiverOff => ("Ganzen Receiver wirklich ausschalten?", "Really switch the whole receiver off?"),
+    Cancel => ("Abbrechen", "Cancel"),
+    InputSignal => ("Eingangssignal", "Input signal"),
+    ActiveSpeakers => ("Aktive Lautsprecher", "Active speakers"),
+    SoundMode => ("Klangmodus", "Sound mode"),
+    DiracSlot => ("Dirac-Speicher", "Dirac slot"),
+    DiracOff => ("Dirac aus", "Dirac off"),
+    ToneControl => ("Klangregelung", "Tone control"),
+    Bass => ("Bass", "Bass"),
+    Treble => ("Höhen", "Treble"),
+    Subwoofer => ("Subwoofer", "Subwoofer"),
+    NowPlaying => ("Aktuelle Wiedergabe", "Now playing"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {
     match language {
         Language::German => german(text),
         Language::English => english(text),
-    }
-}
-
-fn german(text: Text) -> &'static str {
-    match text {
-        Text::MainZone => "Hauptzone",
-        Text::Zone2 => "Zone 2",
-        Text::Power => "Ein/Aus",
-        Text::Volume => "Lautstärke",
-        Text::Mute => "Stumm",
-        Text::Source => "Quelle",
-        Text::SleepTimer => "Einschlaf-Timer",
-        Text::SleepOff => "Aus",
-        Text::QuickSelect => "Schnellwahl",
-        Text::AllowLoud => "Laut erlauben",
-        Text::ZoneIsOff => "Zone ist aus",
-        Text::Reconnecting => "Verbindung wird wiederhergestellt…",
-        Text::ReceiverDidNotConfirm => "Receiver hat nicht bestätigt – Zone im Standby?",
-        Text::SynchronisationRunning => "Synchronisierung läuft",
-        Text::DeviceMenu => "Gerätemenü",
-        Text::SwitchReceiverOff => "Ganzen Receiver ausschalten",
-        Text::ConfirmSwitchReceiverOff => "Ganzen Receiver wirklich ausschalten?",
-        Text::Cancel => "Abbrechen",
-        Text::InputSignal => "Eingangssignal",
-        Text::ActiveSpeakers => "Aktive Lautsprecher",
-        Text::SoundMode => "Klangmodus",
-        Text::DiracSlot => "Dirac-Speicher",
-        Text::DiracOff => "Dirac aus",
-        Text::ToneControl => "Klangregelung",
-        Text::Bass => "Bass",
-        Text::Treble => "Höhen",
-        Text::Subwoofer => "Subwoofer",
-        Text::NowPlaying => "Aktuelle Wiedergabe",
-    }
-}
-
-fn english(text: Text) -> &'static str {
-    match text {
-        Text::MainZone => "Main zone",
-        Text::Zone2 => "Zone 2",
-        Text::Power => "Power",
-        Text::Volume => "Volume",
-        Text::Mute => "Mute",
-        Text::Source => "Source",
-        Text::SleepTimer => "Sleep timer",
-        Text::SleepOff => "Off",
-        Text::QuickSelect => "Quick select",
-        Text::AllowLoud => "Allow loud",
-        Text::ZoneIsOff => "Zone is off",
-        Text::Reconnecting => "Reconnecting…",
-        Text::ReceiverDidNotConfirm => "Receiver did not confirm – zone in standby?",
-        Text::SynchronisationRunning => "Synchronisation running",
-        Text::DeviceMenu => "Device menu",
-        Text::SwitchReceiverOff => "Switch whole receiver off",
-        Text::ConfirmSwitchReceiverOff => "Really switch the whole receiver off?",
-        Text::Cancel => "Cancel",
-        Text::InputSignal => "Input signal",
-        Text::ActiveSpeakers => "Active speakers",
-        Text::SoundMode => "Sound mode",
-        Text::DiracSlot => "Dirac slot",
-        Text::DiracOff => "Dirac off",
-        Text::ToneControl => "Tone control",
-        Text::Bass => "Bass",
-        Text::Treble => "Treble",
-        Text::Subwoofer => "Subwoofer",
-        Text::NowPlaying => "Now playing",
     }
 }
 
@@ -194,49 +120,6 @@ mod tests {
     use super::*;
 
     const LANGUAGES: [Language; 2] = [Language::German, Language::English];
-
-    /// Exhaustive on purpose: adding a variant fails to compile until `ALL` and this list follow.
-    fn position(text: Text) -> usize {
-        match text {
-            Text::MainZone => 0,
-            Text::Zone2 => 1,
-            Text::Power => 2,
-            Text::Volume => 3,
-            Text::Mute => 4,
-            Text::Source => 5,
-            Text::SleepTimer => 6,
-            Text::SleepOff => 7,
-            Text::QuickSelect => 8,
-            Text::AllowLoud => 9,
-            Text::ZoneIsOff => 10,
-            Text::Reconnecting => 11,
-            Text::ReceiverDidNotConfirm => 12,
-            Text::SynchronisationRunning => 13,
-            Text::DeviceMenu => 14,
-            Text::SwitchReceiverOff => 15,
-            Text::ConfirmSwitchReceiverOff => 16,
-            Text::Cancel => 17,
-            Text::InputSignal => 18,
-            Text::ActiveSpeakers => 19,
-            Text::SoundMode => 20,
-            Text::DiracSlot => 21,
-            Text::DiracOff => 22,
-            Text::ToneControl => 23,
-            Text::Bass => 24,
-            Text::Treble => 25,
-            Text::Subwoofer => 26,
-            Text::NowPlaying => 27,
-        }
-    }
-
-    #[test]
-    fn all_lists_every_text_once_in_declaration_order() {
-        for (index, text) in Text::ALL.iter().enumerate() {
-            assert_eq!(position(*text), index, "{text:?} is out of place in ALL");
-        }
-        let last = position(Text::NowPlaying);
-        assert_eq!(Text::ALL.len(), last + 1);
-    }
 
     #[test]
     fn every_text_is_non_empty_in_both_languages() {
