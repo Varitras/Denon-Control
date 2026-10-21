@@ -116,8 +116,16 @@ denon -d all status
 ```
 
 One-shot commands use a quick start that reads only what is needed to check the command, which is
-much faster than a full synchronisation. `status`, `watch` and `read snapshot` synchronise fully.
-A value the receiver already has is not sent again; the output then says `already set`.
+much faster than a full synchronisation. `status`, `watch`, `read snapshot` and `read now-playing`
+synchronise fully. A value the receiver already has is not sent again; the output then says
+`already set`.
+
+`<dB>` is always relative dB, also when the receiver displays absolute volume: absolute is dB plus
+80, so an absolute display of 40 is `volume -40`.
+
+`read snapshot` does not wait for HEOS or the speaker map. Now playing and the speaker map appear
+once they have been read (until then the text leaves them out and JSON shows `null`); use
+`read now-playing`, `read speaker-map` or `watch` for them.
 
 ### Watching
 
@@ -129,7 +137,8 @@ afterwards.
 
 ### JSON
 
-`--json` uses stable snake_case field names. `-d all` gives an array with one entry per device.
+`--json` uses stable snake_case field names. `status` always gives an array with one entry per
+device, also for a single device.
 `sleep_minutes` and `dirac_slot` use `null` for unknown and `0` for off.
 
 ### Exit codes
