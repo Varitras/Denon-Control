@@ -37,8 +37,19 @@ pub fn load(path: &Path) -> Result<Configuration, CliError> {
             )));
         }
     };
-    Configuration::from_toml(&text)
-        .map_err(|error| CliError::Configuration(format!("{}: {error}", path.display())))
+    let configuration = Configuration::from_toml(&text)
+        .map_err(|error| CliError::Configuration(format!("{}: {error}", path.display())))?;
+    let shadows_all = configuration
+        .devices
+        .iter()
+        .any(|device| device.name.eq_ignore_ascii_case(ALL_DEVICES));
+    if shadows_all {
+        return Err(CliError::Configuration(format!(
+            "{}: a device cannot be named {ALL_DEVICES:?}, it selects every device",
+            path.display()
+        )));
+    }
+    Ok(configuration)
 }
 
 pub fn select(configuration: &Configuration, device: Option<&str>) -> Result<Selection, CliError> {
@@ -50,7 +61,7 @@ pub fn select(configuration: &Configuration, device: Option<&str>) -> Result<Sel
             .map(Selection::One)
             .ok_or_else(|| CliError::Configuration("no devices configured".to_owned()));
     };
-    if requested == ALL_DEVICES {
+    if requested.eq_ignore_ascii_case(ALL_DEVICES) {
         return Ok(Selection::All(configuration.devices.clone()));
     }
     configuration
@@ -114,6 +125,31 @@ mod tests {
             panic!("expected all devices");
         };
         assert_eq!(devices.len(), 2);
+    }
+
+    #[test]
+    fn all_matches_ignoring_case() {
+        let selection = select(&configuration(), Some("ALL")).unwrap();
+        assert!(matches!(selection, Selection::All(_)));
+    }
+
+    #[test]
+    fn device_named_all_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[[devices]]
+name = \"All\"
+host = \"192.0.2.10\"
+",
+        )
+        .unwrap();
+        let error = load(&path).unwrap_err();
+        let CliError::Configuration(message) = error else {
+            panic!("expected a configuration error");
+        };
+        assert!(message.contains("cannot be named"), "{message}");
     }
 
     #[test]
