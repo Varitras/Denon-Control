@@ -3,6 +3,7 @@ pub mod logging;
 pub mod output;
 pub mod paths;
 pub mod settings;
+pub mod translate;
 
 use std::future::Future;
 use std::io::{self, Write};
@@ -13,6 +14,7 @@ use crate::arguments::{Action, Cli};
 use crate::output::{DeviceLine, DevicesReport};
 use crate::paths::Paths;
 
+const COMMAND_NOT_AVAILABLE: &str = "command not available yet";
 const EXIT_SUCCESS: u8 = 0;
 const EXIT_REFUSED: u8 = 1;
 const EXIT_USAGE: u8 = 2;
@@ -110,6 +112,7 @@ fn execute(cli: &Cli, environment: &Environment, stdout: &mut impl Write) -> Res
                 report.write_text(stdout)?;
             }
         }
+        _ => return Err(CliError::Usage(COMMAND_NOT_AVAILABLE.to_owned())),
     }
     Ok(())
 }
