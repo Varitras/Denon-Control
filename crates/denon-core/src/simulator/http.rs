@@ -190,6 +190,8 @@ where
         .await
         .ok()
         .flatten();
+    // Taken only now: a stalled request must still run into its read deadline.
+    let _hold = ClockHold::start();
     let available = side.available.load(Ordering::SeqCst);
     let response = match request {
         None => Response::empty(Status::BadRequest),
@@ -199,6 +201,42 @@ where
     // The client may already be gone; there is nobody left to tell.
     let _ = stream.write_all(&response.encode()).await;
     let _ = stream.shutdown().await;
+    wait_for_client_close(&mut stream).await;
+}
+
+/// Keeps tokio's paused clock still while it lives; a running clock is unaffected.
+///
+/// A paused runtime with nothing to do jumps to its next timer, even while bytes it already
+/// wrote are still in transit on loopback: a large response (`Deviceinfo.xml`, 55 kB) then
+/// timed out in the client after milliseconds of real time. Tokio does not auto-advance while
+/// a blocking task runs, so the hold is a blocking task that ends when the hold is dropped.
+struct ClockHold {
+    _release: std::sync::mpsc::Sender<()>,
+}
+
+impl ClockHold {
+    fn start() -> Self {
+        let (release, released) = std::sync::mpsc::channel();
+        tokio::task::spawn_blocking(move || {
+            // Nothing is ever sent: `recv` returns once the sender is dropped.
+            let _ = released.recv();
+        });
+        Self { _release: release }
+    }
+}
+
+/// The client closes after reading a `Connection: close` response, so its end of stream
+/// marks the response as delivered; an error ends the connection all the same.
+async fn wait_for_client_close<Stream>(stream: &mut Stream)
+where
+    Stream: AsyncRead + Unpin,
+{
+    let mut chunk = [0_u8; READ_CHUNK_LENGTH];
+    while let Ok(count) = stream.read(&mut chunk).await {
+        if count == 0 {
+            return;
+        }
+    }
 }
 
 async fn read_request<Stream>(stream: &mut Stream) -> Option<Request>
@@ -365,6 +403,8 @@ mod tests {
     const TEST_DEADLINE: Duration = Duration::from_secs(2);
     /// Lets the accept loop pick up the connection before the test acts on it.
     const SETTLE: Duration = Duration::from_millis(50);
+    /// Real time a client waits before reading; an idle runtime auto-advances long before.
+    const SLOW_READER_PAUSE: Duration = Duration::from_millis(200);
     const SINGLE_LINE_BODY: &str =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><tx><cmd id=\"1\">GetAllZoneVolume</cmd></tx>";
 
@@ -566,6 +606,38 @@ mod tests {
             .await
             .expect("connection closed before the read deadline");
         assert!(closed.is_err() || rest.is_empty(), "{rest:?}");
+    }
+
+    /// Incident: on the paused clock the runtime auto-advanced while a written response was
+    /// still in transit, so the actor's read of `Deviceinfo.xml` hit its deadline after
+    /// milliseconds of real time. The client runs on its own thread, so the runtime sees none
+    /// of its I/O and would idle while it reads.
+    #[tokio::test(start_paused = true)]
+    async fn response_in_transit_holds_the_paused_clock() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let address = receiver.http_address();
+        let request = get("/ajax/globals/get_config?type=4");
+        let (done, finished) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let mut stream = std::net::TcpStream::connect(address).expect("connect");
+            std::io::Write::write_all(&mut stream, request.as_bytes()).expect("write");
+            std::thread::sleep(SLOW_READER_PAUSE);
+            let mut raw = Vec::new();
+            std::io::Read::read_to_end(&mut stream, &mut raw).expect("read");
+            // Before closing, because the close releases the hold. The test may have failed
+            // and gone already.
+            let _ = done.send(raw);
+            drop(stream);
+        });
+        // Yielding instead of sleeping, so no virtual time passes before the response.
+        while receiver.ajax_reads("globals", "4") == 0 {
+            tokio::task::yield_now().await;
+        }
+        let raw = tokio::time::timeout(TEST_DEADLINE, finished)
+            .await
+            .expect("response read before the deadline")
+            .expect("reader thread");
+        assert!(raw.starts_with(b"HTTP/1.1 200"), "{raw:?}");
     }
 
     #[tokio::test]
