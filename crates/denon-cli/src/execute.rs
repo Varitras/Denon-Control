@@ -2,33 +2,40 @@
 
 use std::io::Write;
 
-use denon_core::{Command, DeviceConfiguration, ReceiverHandle, Startup};
+use denon_core::{DeviceConfiguration, ReceiverHandle, Startup};
 
 use crate::arguments::ReadAction;
 use crate::connector::Connector;
 use crate::output::{self, CommandResult, SnapshotReport, StatusReport};
 use crate::settings::Selection;
+use crate::translate::{self, Request};
 use crate::{CliError, Outcome};
 
-/// Sends `commands` one after the other and stops at the first failure. The confirmed ones are
-/// reported before the failure is returned.
+/// Sends the request's commands one after the other and stops at the first failure, or before
+/// the first one the 0 dB guard refuses. The confirmed ones are reported before the failure is
+/// returned.
 pub async fn command(
     connector: &Connector,
     device: &DeviceConfiguration,
-    commands: Vec<Command>,
+    request: Request,
     json: bool,
     stdout: &mut impl Write,
 ) -> Result<(), CliError> {
     let handle = connector.connect(device, Startup::Commands).await?;
     let mut results = Vec::new();
     let mut failure = None;
-    for command in commands {
+    for command in request.commands {
+        let state = handle.snapshot().state;
+        if let Err(error) = translate::check_quiet(&command, request.loud, &state) {
+            failure = Some(error);
+            break;
+        }
         match handle.send(command.clone()).await {
             Ok(confirmation) => {
                 results.push(CommandResult::new(&device.name, &command, confirmation));
             }
             Err(error) => {
-                failure = Some(error);
+                failure = Some(error.into());
                 break;
             }
         }
@@ -36,7 +43,7 @@ pub async fn command(
     handle.shutdown().await;
     let written = output::write_command_results(stdout, &results, json);
     if let Some(error) = failure {
-        return Err(error.into());
+        return Err(error);
     }
     Ok(written?)
 }

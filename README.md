@@ -83,7 +83,7 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `power on\|off [-z 2]` | Switch one zone. |
 | `system-power on\|off` | Switch the whole receiver. |
 | `volume <dB>` | Set the volume in dB on the 0.5 dB grid, for example `volume -30.5`. Above 0 dB needs `--loud`. |
-| `volume up\|down [count]` | Step the volume; `count` is at least 1 (default 1). |
+| `volume up\|down [count]` | Step the volume (main zone 0.5 dB, zone 2 1 dB per step); `count` is at least 1 (default 1). Without `--loud`, stepping up stops before the step that would pass 0 dB (exit code 2), and is refused while the zone's volume is unknown. |
 | `mute on\|off [-z 2]` | Mute or unmute a zone. |
 | `source <token>` | Select the input of the main zone, for example `bd`, `tv`, `sat/cbl` (case-insensitive). |
 | `sound-mode <token>` | Select a sound mode (case-insensitive). |

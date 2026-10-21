@@ -2,10 +2,20 @@
 
 use crate::CliError;
 use crate::arguments::{Action, MinutesOrOff, SlotOrOff, VolumeSetting, ZoneArgument};
-use denon_core::{ChannelLevel, Command, KnownSource, SoundMode, Source, Volume, Zone};
+use denon_core::{
+    ChannelLevel, Command, KnownSource, ReceiverState, SoundMode, Source, Volume, Zone,
+};
 
 /// Highest volume that needs no `--loud`.
 pub const MAXIMUM_QUIET_DECIBELS: f32 = 0.0;
+
+/// The commands of one action, and whether `--loud` lets them raise a zone above
+/// `MAXIMUM_QUIET_DECIBELS`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub commands: Vec<Command>,
+    pub loud: bool,
+}
 
 fn usage(error: impl ToString) -> CliError {
     CliError::Usage(error.to_string())
@@ -19,7 +29,7 @@ fn zone(argument: ZoneArgument) -> Zone {
 }
 
 /// Translates a receiver command action; reads and offline actions are not commands.
-pub fn translate(action: &Action) -> Result<Vec<Command>, CliError> {
+pub fn translate(action: &Action) -> Result<Request, CliError> {
     let command = match action {
         Action::Power {
             state,
@@ -35,7 +45,10 @@ pub fn translate(action: &Action) -> Result<Vec<Command>, CliError> {
             loud,
             zone: selected,
         } => {
-            return volume(target, *count, *loud, zone(*selected));
+            return Ok(Request {
+                commands: volume(target, *count, *loud, zone(*selected))?,
+                loud: *loud,
+            });
         }
         Action::Mute {
             state,
@@ -77,7 +90,40 @@ pub fn translate(action: &Action) -> Result<Vec<Command>, CliError> {
         | Action::Devices
         | Action::Discover { .. } => return Err(usage("not a receiver command")),
     };
-    Ok(vec![command])
+    Ok(Request {
+        commands: vec![command],
+        loud: false,
+    })
+}
+
+/// Checked before each send, against the state the previous steps left: without `--loud`, a
+/// step up must not end above `MAXIMUM_QUIET_DECIBELS`, and one from an unknown volume is
+/// refused because it could.
+pub fn check_quiet(command: &Command, loud: bool, state: &ReceiverState) -> Result<(), CliError> {
+    let Command::StepVolume { zone, up: true } = *command else {
+        return Ok(());
+    };
+    if loud {
+        return Ok(());
+    }
+    let current = match zone {
+        Zone::Main => state.main.volume,
+        Zone::Zone2 => state.zone2.volume,
+    };
+    let Some(current) = current else {
+        return Err(usage(format!(
+            "the current volume is not known, so a step up could pass \
+             {MAXIMUM_QUIET_DECIBELS} dB; add --loud to allow it"
+        )));
+    };
+    let stepped = current.decibels() + zone.volume_step_decibels();
+    if stepped > MAXIMUM_QUIET_DECIBELS {
+        return Err(usage(format!(
+            "a step up from {:.1} dB would pass {MAXIMUM_QUIET_DECIBELS} dB; add --loud to allow it",
+            current.decibels()
+        )));
+    }
+    Ok(())
 }
 
 fn volume(
@@ -141,11 +187,78 @@ mod tests {
     use crate::arguments::parse;
     use denon_core::{ChannelLevel, KnownSoundMode, KnownSource, SoundMode, Source, Volume, Zone};
 
-    fn translated(arguments: &[&str]) -> Result<Vec<Command>, CliError> {
+    fn requested(arguments: &[&str]) -> Result<Request, CliError> {
         let mut full = vec!["denon"];
         full.extend_from_slice(arguments);
         let cli = parse(full.into_iter().map(Into::into)).expect("arguments parse");
         translate(&cli.action)
+    }
+
+    fn translated(arguments: &[&str]) -> Result<Vec<Command>, CliError> {
+        requested(arguments).map(|request| request.commands)
+    }
+
+    fn state_with(zone: Zone, decibels: Option<f32>) -> ReceiverState {
+        let volume = decibels.map(|value| Volume::from_decibels(value).unwrap());
+        let mut state = ReceiverState::default();
+        match zone {
+            Zone::Main => state.main.volume = volume,
+            Zone::Zone2 => state.zone2.volume = volume,
+        }
+        state
+    }
+
+    fn step_up(zone: Zone) -> Command {
+        Command::StepVolume { zone, up: true }
+    }
+
+    fn quiet(zone: Zone, decibels: Option<f32>) -> Result<(), CliError> {
+        check_quiet(&step_up(zone), false, &state_with(zone, decibels))
+    }
+
+    #[test]
+    fn quiet_steps_end_at_zero_db() {
+        assert!(quiet(Zone::Main, Some(-1.0)).is_ok());
+        assert!(quiet(Zone::Main, Some(-0.5)).is_ok());
+        assert!(matches!(
+            quiet(Zone::Main, Some(0.0)),
+            Err(CliError::Usage(_))
+        ));
+        assert!(quiet(Zone::Zone2, Some(-1.0)).is_ok());
+        assert!(matches!(
+            quiet(Zone::Zone2, Some(-0.5)),
+            Err(CliError::Usage(_))
+        ));
+        assert!(matches!(
+            quiet(Zone::Zone2, Some(0.0)),
+            Err(CliError::Usage(_))
+        ));
+    }
+
+    #[test]
+    fn quiet_step_from_unknown_volume_is_refused() {
+        let result = quiet(Zone::Main, None);
+        let Err(CliError::Usage(message)) = result else {
+            panic!("expected a usage error: {result:?}");
+        };
+        assert!(message.contains("--loud"), "{message}");
+    }
+
+    #[test]
+    fn loud_and_downward_steps_are_not_checked() {
+        let at_zero = state_with(Zone::Main, Some(0.0));
+        assert!(check_quiet(&step_up(Zone::Main), true, &at_zero).is_ok());
+        let down = Command::StepVolume {
+            zone: Zone::Main,
+            up: false,
+        };
+        assert!(check_quiet(&down, false, &state_with(Zone::Main, None)).is_ok());
+    }
+
+    #[test]
+    fn loud_flag_reaches_the_request() {
+        assert!(requested(&["volume", "up", "--loud"]).unwrap().loud);
+        assert!(!requested(&["volume", "up"]).unwrap().loud);
     }
 
     fn assert_usage(arguments: &[&str]) {

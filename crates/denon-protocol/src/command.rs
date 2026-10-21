@@ -19,7 +19,7 @@ pub enum Command {
         zone: Zone,
         volume: Volume,
     },
-    /// One step: 0.5 dB in the main zone, 1 dB in zone 2.
+    /// One step of `Zone::volume_step_decibels`: 0.5 dB in the main zone, 1 dB in zone 2.
     StepVolume {
         zone: Zone,
         up: bool,

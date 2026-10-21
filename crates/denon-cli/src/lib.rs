@@ -180,8 +180,8 @@ async fn execute(
         | Action::Sleep { .. } => {
             let (_, _, selection) = configured(cli, environment)?;
             let device = single_device(selection)?;
-            let commands = translate::translate(&cli.action)?;
-            execute::command(connector, &device, commands, cli.json, stdout).await?;
+            let request = translate::translate(&cli.action)?;
+            execute::command(connector, &device, request, cli.json, stdout).await?;
         }
     }
     Ok(Outcome::Success)

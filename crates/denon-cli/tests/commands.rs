@@ -156,6 +156,62 @@ async fn all_is_refused_for_commands() {
     );
 }
 
+/// `MV79` and `Z279` read as -1.0 dB, `Z280` as 0.0 dB.
+const MAIN_ONE_DECIBEL_BELOW_ZERO: &str = "MV79";
+const ZONE2_AT_ZERO: &str = "Z280";
+
+fn count_of(receiver: &denon_core::SimulatedReceiver, line: &str) -> usize {
+    sent_lines(receiver)
+        .iter()
+        .filter(|sent| sent.as_str() == line)
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_steps_stop_at_zero_db_without_loud() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line(MAIN_ONE_DECIBEL_BELOW_ZERO);
+    let result = run_in(environment, &["volume", "up", "3"]).await;
+    assert_eq!(result.outcome, Outcome::Usage, "{}", result.stdout);
+    assert!(result.stderr.contains("--loud"), "{}", result.stderr);
+    assert_eq!(count_of(&receivers[0], "MVUP"), 2);
+    assert_eq!(result.stdout.lines().count(), 2, "{}", result.stdout);
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_steps_pass_zero_db_with_loud() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line(MAIN_ONE_DECIBEL_BELOW_ZERO);
+    let result = run_in(environment, &["volume", "up", "3", "--loud"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(count_of(&receivers[0], "MVUP"), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn zone2_step_at_zero_db_is_refused_before_sending() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line(ZONE2_AT_ZERO);
+    let result = run_in(environment, &["volume", "up", "-z", "2"]).await;
+    assert_eq!(result.outcome, Outcome::Usage, "{}", result.stdout);
+    assert!(result.stderr.contains("--loud"), "{}", result.stderr);
+    assert_eq!(count_of(&receivers[0], "Z2UP"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_step_up_from_unknown_volume_is_refused() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    // Without the capabilities the quick start skips the zone 2 query.
+    receivers[0].set_http_available(false);
+    let result = run_in(environment, &["volume", "up", "-z", "2"]).await;
+    assert_eq!(result.outcome, Outcome::Usage, "{}", result.stdout);
+    assert!(result.stderr.contains("--loud"), "{}", result.stderr);
+    assert_eq!(count_of(&receivers[0], "Z2UP"), 0);
+}
+
 #[tokio::test(start_paused = true)]
 async fn dirac_refused_on_model_without_dirac() {
     let (_receivers, environment, _workspace) =
