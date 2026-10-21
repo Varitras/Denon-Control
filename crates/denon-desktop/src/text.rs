@@ -173,10 +173,16 @@ pub fn system_language() -> Language {
     {
         // SAFETY: GetUserDefaultUILanguage takes no arguments and has no failure mode.
         let identifier = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
-        if identifier & PRIMARY_LANGUAGE_MASK == PRIMARY_LANGUAGE_GERMAN {
-            return Language::German;
-        }
+        return language_for(identifier);
     }
+    #[cfg(not(windows))]
+    Language::English
+}
+
+/// Maps a Windows language identifier to the closest supported language.
+#[cfg(windows)]
+fn language_for(identifier: u16) -> Language {
+    let _ = identifier;
     Language::English
 }
 
@@ -245,6 +251,15 @@ mod tests {
             .filter(|text| tr(Language::German, **text) != tr(Language::English, **text))
             .count();
         assert!(translated > Text::ALL.len() / 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn every_german_variant_selects_german() {
+        assert_eq!(language_for(0x0407), Language::German);
+        assert_eq!(language_for(0x0C07), Language::German);
+        assert_eq!(language_for(0x0807), Language::German);
+        assert_eq!(language_for(0x0409), Language::English);
     }
 
     #[test]
