@@ -1,1 +1,41 @@
+mod appcommand;
+mod capabilities;
+mod change;
+mod command;
+mod dirac;
+mod error;
+mod heos;
+mod level;
+mod speaker_map;
+mod state;
+mod status_lite;
+mod telnet;
+mod volume;
+mod xml_tree;
 
+pub use appcommand::{app_command_0300_request, app_command_request, parse_app_command_response};
+pub use capabilities::{Capabilities, parse_device_info};
+pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
+pub use heos::{
+    ENABLE_CHANGE_EVENTS, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND, HEOS_SCHEME, HeosMessage,
+    HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying, PLAYER_ID_KEY,
+    REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_now_playing, heos_players, parse_heos_line,
+};
+pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};
+pub use status_lite::{StatusLite, parse_status_lite};
+pub use xml_tree::{XmlElement, parse_xml_tree};
+
+pub use change::{
+    Changed, Channel, DeviceIdentifier, DynamicCompression, DynamicVolumeLevel, KnownChannel,
+    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSource,
+    MultEqMode, SleepTimer, SoundMode, Source, StateChange, Zone,
+};
+pub use command::{ChangeFamily, CoalescingKey, Command, ConfirmationRule, QueryTarget};
+pub use error::ProtocolError;
+pub use level::ChannelLevel;
+pub use state::{
+    AudioState, DiracSlotState, Identity, ReceiverState, SignalState, SourceInfo,
+    UNRECOGNISED_LINE_CAPACITY, ZoneState,
+};
+pub use telnet::{encode, parse_line};
+pub use volume::{Volume, VolumeDisplay};

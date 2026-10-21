@@ -1,0 +1,14 @@
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    "Zlib",
+    # Permissive licence of the root-certificate data in webpki-root-certs, which
+    # rustls-platform-verifier pulls in for reqwest.
+    "CDLA-Permissive-2.0",
+]
+# The workspace crates carry no licence until one is chosen; `publish = false` marks them private.
+private = { ignore = true }

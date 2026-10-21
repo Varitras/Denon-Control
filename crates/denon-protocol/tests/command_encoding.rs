@@ -1,0 +1,878 @@
+use std::collections::BTreeSet;
+
+use denon_protocol::{
+    Capabilities, ChannelLevel, CoalescingKey, Command, KnownSoundMode, KnownSource, ProtocolError,
+    QueryTarget, SoundMode, Source, StateChange, Volume, Zone, encode, parse_line,
+};
+
+const NOT_YET_KNOWN: &str = "capabilities not yet known";
+
+fn capabilities(has_dirac: bool, zones: u8) -> Capabilities {
+    Capabilities {
+        model: "AVC-TEST".to_owned(),
+        mac: None,
+        zones,
+        has_dirac,
+        has_audyssey: !has_dirac,
+        maximum_volume: None,
+        supported_commands: BTreeSet::new(),
+        sources: Vec::new(),
+    }
+}
+
+fn dirac_model() -> Capabilities {
+    capabilities(true, 2)
+}
+
+fn audyssey_model() -> Capabilities {
+    capabilities(false, 2)
+}
+
+fn volume(digits: &str) -> Volume {
+    Volume::from_telnet(digits).unwrap()
+}
+
+fn level(digits: &str) -> ChannelLevel {
+    ChannelLevel::from_telnet(digits).unwrap()
+}
+
+fn encoded(command: Command) -> String {
+    encode(&command, Some(&dirac_model())).unwrap_or_else(|error| panic!("{command:?}: {error}"))
+}
+
+fn is_out_of_range(command: Command, capabilities: &Capabilities) -> bool {
+    matches!(
+        encode(&command, Some(capabilities)),
+        Err(ProtocolError::OutOfRange { .. })
+    )
+}
+
+fn is_unsupported(command: Command, capabilities: Option<&Capabilities>) -> bool {
+    matches!(
+        encode(&command, capabilities),
+        Err(ProtocolError::Unsupported { .. })
+    )
+}
+
+#[test]
+fn encodes_zone_power_not_system_power() {
+    assert_eq!(
+        encoded(Command::ZonePower {
+            zone: Zone::Main,
+            on: true
+        }),
+        "ZMON"
+    );
+    assert_eq!(
+        encoded(Command::ZonePower {
+            zone: Zone::Main,
+            on: false
+        }),
+        "ZMOFF"
+    );
+    assert_eq!(
+        encoded(Command::ZonePower {
+            zone: Zone::Zone2,
+            on: true
+        }),
+        "Z2ON"
+    );
+    assert_eq!(
+        encoded(Command::ZonePower {
+            zone: Zone::Zone2,
+            on: false
+        }),
+        "Z2OFF"
+    );
+}
+
+#[test]
+fn system_power_is_explicit() {
+    assert_eq!(encoded(Command::SystemPower { on: true }), "PWON");
+    assert_eq!(encoded(Command::SystemPower { on: false }), "PWSTANDBY");
+}
+
+#[test]
+fn volume_encodes_half_steps() {
+    let set = |zone, digits| Command::SetVolume {
+        zone,
+        volume: volume(digits),
+    };
+    assert_eq!(encoded(set(Zone::Main, "555")), "MV555");
+    assert_eq!(encoded(set(Zone::Main, "05")), "MV05");
+    assert_eq!(encoded(set(Zone::Main, "00")), "MV00");
+    assert_eq!(encoded(set(Zone::Zone2, "40")), "Z240");
+}
+
+#[test]
+fn zone2_volume_is_whole_decibels_only() {
+    let half_step = Command::SetVolume {
+        zone: Zone::Zone2,
+        volume: volume("405"),
+    };
+    assert_eq!(
+        encode(&half_step, Some(&dirac_model())),
+        Err(ProtocolError::Unsupported {
+            reason: "zone 2 accepts whole dB only".to_owned()
+        })
+    );
+}
+
+#[test]
+fn volume_above_maximum_refused() {
+    let mut limited = dirac_model();
+    limited.maximum_volume = Some(volume("84"));
+    let main = |digits| Command::SetVolume {
+        zone: Zone::Main,
+        volume: volume(digits),
+    };
+    assert_eq!(encode(&main("84"), Some(&limited)).unwrap(), "MV84");
+    assert!(is_out_of_range(main("845"), &limited));
+    assert!(is_out_of_range(main("85"), &limited));
+}
+
+#[test]
+fn volume_above_sheet_range_refused_while_maximum_unknown() {
+    let main = |digits| Command::SetVolume {
+        zone: Zone::Main,
+        volume: volume(digits),
+    };
+    assert_eq!(encoded(main("98")), "MV98");
+    assert!(is_out_of_range(main("985"), &dirac_model()));
+    assert!(matches!(
+        encode(&main("99"), None),
+        Err(ProtocolError::OutOfRange { .. })
+    ));
+    let zone2 = Command::SetVolume {
+        zone: Zone::Zone2,
+        volume: volume("99"),
+    };
+    assert!(is_out_of_range(zone2, &dirac_model()));
+}
+
+#[test]
+fn main_zone_maximum_does_not_limit_zone2() {
+    let mut limited = dirac_model();
+    limited.maximum_volume = Some(volume("40"));
+    let zone2 = Command::SetVolume {
+        zone: Zone::Zone2,
+        volume: volume("60"),
+    };
+    assert_eq!(encode(&zone2, Some(&limited)).unwrap(), "Z260");
+}
+
+#[test]
+fn volume_steps_and_mute() {
+    let step = |zone, up| Command::StepVolume { zone, up };
+    assert_eq!(encoded(step(Zone::Main, true)), "MVUP");
+    assert_eq!(encoded(step(Zone::Main, false)), "MVDOWN");
+    assert_eq!(encoded(step(Zone::Zone2, true)), "Z2UP");
+    assert_eq!(encoded(step(Zone::Zone2, false)), "Z2DOWN");
+    let mute = |zone, muted| Command::Mute { zone, muted };
+    assert_eq!(encoded(mute(Zone::Main, true)), "MUON");
+    assert_eq!(encoded(mute(Zone::Main, false)), "MUOFF");
+    assert_eq!(encoded(mute(Zone::Zone2, true)), "Z2MUON");
+    assert_eq!(encoded(mute(Zone::Zone2, false)), "Z2MUOFF");
+}
+
+#[test]
+fn source_selection_uses_sheet_tokens() {
+    let select = |known| Command::SelectSource {
+        source: Source::Known(known),
+    };
+    assert_eq!(encoded(select(KnownSource::SatelliteCable)), "SISAT/CBL");
+    assert_eq!(encoded(select(KnownSource::Tv)), "SITV");
+    assert_eq!(encoded(select(KnownSource::Game1)), "SIGAME1");
+    assert_eq!(encoded(select(KnownSource::Bluetooth)), "SIBT");
+    let follow_main = select(KnownSource::FollowMainZone);
+    assert!(is_unsupported(follow_main, Some(&dirac_model())));
+    let unknown = Command::SelectSource {
+        source: Source::Unknown("DVD".to_owned()),
+    };
+    assert!(is_unsupported(unknown, Some(&dirac_model())));
+}
+
+#[test]
+fn sound_mode_selection_uses_sheet_tokens() {
+    let select = |known| Command::SelectSoundMode(SoundMode::Known(known));
+    assert_eq!(encoded(select(KnownSoundMode::Stereo)), "MSSTEREO");
+    assert_eq!(
+        encoded(select(KnownSoundMode::DtsHdWithNeuralX)),
+        "MSDTS HD+NEURAL:X"
+    );
+    assert_eq!(
+        encoded(select(
+            KnownSoundMode::DolbyAudioDolbyDigitalPlusWithDolbySurround
+        )),
+        "MSDOLBY AUDIO-DD+ +DSUR"
+    );
+    let injected = Command::SelectSoundMode(SoundMode::Unknown("STEREO\rPWSTANDBY".to_owned()));
+    assert!(is_unsupported(injected, Some(&dirac_model())));
+}
+
+#[test]
+fn sound_mode_meta_tokens_are_not_encodable() {
+    for token in [
+        "MOVIE", "MUSIC", "GAME", "AUTO", "STANDARD", "LEFT", "RIGHT",
+    ] {
+        let command = Command::SelectSoundMode(SoundMode::from_token(token));
+        assert!(
+            is_unsupported(command, Some(&dirac_model())),
+            "{token:?} echoes the resulting mode, so it cannot be confirmed"
+        );
+    }
+}
+
+#[test]
+fn tone_bass_and_treble() {
+    assert_eq!(encoded(Command::ToneControl(true)), "PSTONE CTRL ON");
+    assert_eq!(encoded(Command::ToneControl(false)), "PSTONE CTRL OFF");
+    assert_eq!(encoded(Command::Bass(-6)), "PSBAS 44");
+    assert_eq!(encoded(Command::Bass(0)), "PSBAS 50");
+    assert_eq!(encoded(Command::Treble(6)), "PSTRE 56");
+    for command in [
+        Command::Bass(7),
+        Command::Bass(-7),
+        Command::Treble(7),
+        Command::Treble(-7),
+        Command::Bass(i8::MIN),
+    ] {
+        assert!(
+            is_out_of_range(command.clone(), &dirac_model()),
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn subwoofer_level_and_mode() {
+    let set = |index, digits| Command::SubwooferLevel {
+        index,
+        level: level(digits),
+    };
+    assert_eq!(encoded(set(1, "505")), "PSSWL 505");
+    assert_eq!(encoded(set(2, "515")), "PSSWL2 515");
+    assert_eq!(encoded(set(3, "62")), "PSSWL3 62");
+    assert_eq!(encoded(set(4, "38")), "PSSWL4 38");
+    for command in [
+        set(1, "375"),
+        set(1, "625"),
+        set(1, "00"),
+        set(0, "50"),
+        set(5, "50"),
+    ] {
+        assert!(
+            is_out_of_range(command.clone(), &dirac_model()),
+            "{command:?}"
+        );
+    }
+    assert_eq!(encoded(Command::SubwooferMode(true)), "PSSWR ON");
+    assert_eq!(encoded(Command::SubwooferMode(false)), "PSSWR OFF");
+}
+
+#[test]
+fn dirac_slot_selection() {
+    assert_eq!(encoded(Command::DiracSlot(Some(1))), "PSDIRAC 1");
+    assert_eq!(encoded(Command::DiracSlot(Some(3))), "PSDIRAC 3");
+    assert_eq!(encoded(Command::DiracSlot(None)), "PSDIRAC OFF");
+    assert!(is_out_of_range(Command::DiracSlot(Some(0)), &dirac_model()));
+    assert!(is_out_of_range(Command::DiracSlot(Some(4)), &dirac_model()));
+}
+
+#[test]
+fn dirac_refused_on_audyssey_model() {
+    for command in [
+        Command::DiracSlot(Some(1)),
+        Command::DiracSlot(None),
+        Command::Query(QueryTarget::DiracSlot),
+        Command::Query(QueryTarget::DiracSlots),
+    ] {
+        assert!(
+            is_unsupported(command.clone(), Some(&audyssey_model())),
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn zone2_refused_on_single_zone_model() {
+    let single_zone = capabilities(true, 1);
+    for command in [
+        Command::ZonePower {
+            zone: Zone::Zone2,
+            on: true,
+        },
+        Command::StepVolume {
+            zone: Zone::Zone2,
+            up: true,
+        },
+        Command::Query(QueryTarget::Zone2),
+        Command::Query(QueryTarget::Mute(Zone::Zone2)),
+    ] {
+        assert!(
+            is_unsupported(command.clone(), Some(&single_zone)),
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn gated_command_refused_without_capabilities() {
+    for command in [
+        Command::DiracSlot(Some(1)),
+        Command::Query(QueryTarget::DiracSlots),
+        Command::Mute {
+            zone: Zone::Zone2,
+            muted: true,
+        },
+        Command::Sleep {
+            zone: Zone::Zone2,
+            minutes: None,
+        },
+    ] {
+        assert_eq!(
+            encode(&command, None),
+            Err(ProtocolError::Unsupported {
+                reason: NOT_YET_KNOWN.to_owned()
+            }),
+            "{command:?}"
+        );
+    }
+    let main_power = Command::ZonePower {
+        zone: Zone::Main,
+        on: true,
+    };
+    assert_eq!(encode(&main_power, None).unwrap(), "ZMON");
+}
+
+#[test]
+fn quick_select_recall_and_sleep() {
+    assert_eq!(encoded(Command::QuickSelectRecall(1)), "MSQUICK1");
+    assert_eq!(encoded(Command::QuickSelectRecall(5)), "MSQUICK5");
+    assert!(is_out_of_range(
+        Command::QuickSelectRecall(0),
+        &dirac_model()
+    ));
+    assert!(is_out_of_range(
+        Command::QuickSelectRecall(6),
+        &dirac_model()
+    ));
+    let sleep = |zone, minutes| Command::Sleep { zone, minutes };
+    assert_eq!(encoded(sleep(Zone::Main, Some(10))), "SLP010");
+    assert_eq!(encoded(sleep(Zone::Main, Some(120))), "SLP120");
+    assert_eq!(encoded(sleep(Zone::Main, None)), "SLPOFF");
+    assert_eq!(encoded(sleep(Zone::Zone2, Some(1))), "Z2SLP001");
+    assert_eq!(encoded(sleep(Zone::Zone2, None)), "Z2SLPOFF");
+    assert!(is_out_of_range(sleep(Zone::Main, Some(0)), &dirac_model()));
+    assert!(is_out_of_range(
+        sleep(Zone::Main, Some(121)),
+        &dirac_model()
+    ));
+}
+
+#[test]
+fn queries_use_measured_syntax() {
+    let expectations = [
+        (QueryTarget::SystemPower, "PW?"),
+        (QueryTarget::MainZonePower, "ZM?"),
+        (QueryTarget::MainVolume, "MV?"),
+        (QueryTarget::Mute(Zone::Main), "MU?"),
+        (QueryTarget::MainSource, "SI?"),
+        (QueryTarget::SoundMode, "MS?"),
+        (QueryTarget::Zone2, "Z2?"),
+        (QueryTarget::Mute(Zone::Zone2), "Z2MU?"),
+        (QueryTarget::DiracSlot, "PSDIRAC ?"),
+        (QueryTarget::ToneControl, "PSTONE CTRL ?"),
+        (QueryTarget::Bass, "PSBAS ?"),
+        (QueryTarget::Treble, "PSTRE ?"),
+        (QueryTarget::SubwooferLevels, "PSSWL ?"),
+        (QueryTarget::SubwooferMode, "PSSWR ?"),
+        (QueryTarget::SampleRate, "SSINFAISFSV ?"),
+        (QueryTarget::ChannelLayout, "SSINFAISFOR ?"),
+        (QueryTarget::Resolution, "SSINFSIGRES ?"),
+        (QueryTarget::SourceNames, "SSFUN ?"),
+        (QueryTarget::SourceUsage, "SSSOD ?"),
+        (QueryTarget::Sleep(Zone::Main), "SLP?"),
+        (QueryTarget::Sleep(Zone::Zone2), "Z2SLP?"),
+        (QueryTarget::QuickSelect, "MSQUICK ?"),
+        (QueryTarget::Firmware, "SSINFFRM ?"),
+        (QueryTarget::DiracSlots, "OPDLS ?"),
+        (QueryTarget::DynamicEq, "PSDYNEQ ?"),
+        (QueryTarget::DynamicVolume, "PSDYNVOL ?"),
+        (QueryTarget::MultEq, "PSMULTEQ: ?"),
+        (QueryTarget::ReferenceLevel, "PSREFLEV ?"),
+        (QueryTarget::CinemaEq, "PSCINEMA EQ. ?"),
+        (QueryTarget::LoudnessManagement, "PSLOM ?"),
+    ];
+    assert_eq!(expectations.len(), all_query_targets().len());
+    for (target, telnet) in expectations {
+        assert_eq!(target.telnet(), telnet, "{target:?}");
+        assert_eq!(encoded(Command::Query(target)), telnet, "{target:?}");
+    }
+}
+
+/// One prototype per query target, the start of `query_samples`.
+const QUERY_PROTOTYPES: &[QueryTarget] = &[
+    QueryTarget::SystemPower,
+    QueryTarget::MainZonePower,
+    QueryTarget::MainVolume,
+    QueryTarget::MainSource,
+    QueryTarget::Zone2,
+    QueryTarget::Mute(Zone::Main),
+    QueryTarget::Sleep(Zone::Main),
+    QueryTarget::SoundMode,
+    QueryTarget::ToneControl,
+    QueryTarget::Bass,
+    QueryTarget::Treble,
+    QueryTarget::SubwooferLevels,
+    QueryTarget::SubwooferMode,
+    QueryTarget::DiracSlot,
+    QueryTarget::DiracSlots,
+    QueryTarget::SampleRate,
+    QueryTarget::ChannelLayout,
+    QueryTarget::Resolution,
+    QueryTarget::SourceNames,
+    QueryTarget::SourceUsage,
+    QueryTarget::QuickSelect,
+    QueryTarget::Firmware,
+    QueryTarget::DynamicEq,
+    QueryTarget::DynamicVolume,
+    QueryTarget::MultEq,
+    QueryTarget::ReferenceLevel,
+    QueryTarget::CinemaEq,
+    QueryTarget::LoudnessManagement,
+];
+
+/// Every value of the prototype's variant. The match has no wildcard, so a new target does not
+/// compile until it gets its samples here; listing it in `QUERY_PROTOTYPES` stays a manual step,
+/// which `encode`'s own forbidden-fragment interlock backs up.
+fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
+    match prototype {
+        QueryTarget::Mute(_) => vec![
+            QueryTarget::Mute(Zone::Main),
+            QueryTarget::Mute(Zone::Zone2),
+        ],
+        QueryTarget::Sleep(_) => {
+            vec![
+                QueryTarget::Sleep(Zone::Main),
+                QueryTarget::Sleep(Zone::Zone2),
+            ]
+        }
+        QueryTarget::SystemPower
+        | QueryTarget::MainZonePower
+        | QueryTarget::MainVolume
+        | QueryTarget::MainSource
+        | QueryTarget::Zone2
+        | QueryTarget::SoundMode
+        | QueryTarget::ToneControl
+        | QueryTarget::Bass
+        | QueryTarget::Treble
+        | QueryTarget::SubwooferLevels
+        | QueryTarget::SubwooferMode
+        | QueryTarget::DiracSlot
+        | QueryTarget::DiracSlots
+        | QueryTarget::SampleRate
+        | QueryTarget::ChannelLayout
+        | QueryTarget::Resolution
+        | QueryTarget::SourceNames
+        | QueryTarget::SourceUsage
+        | QueryTarget::QuickSelect
+        | QueryTarget::Firmware
+        | QueryTarget::DynamicEq
+        | QueryTarget::DynamicVolume
+        | QueryTarget::MultEq
+        | QueryTarget::ReferenceLevel
+        | QueryTarget::CinemaEq
+        | QueryTarget::LoudnessManagement => vec![prototype],
+    }
+}
+
+fn all_query_targets() -> Vec<QueryTarget> {
+    QUERY_PROTOTYPES
+        .iter()
+        .flat_map(|prototype| query_samples(*prototype))
+        .collect()
+}
+
+const KNOWN_SOURCES: &[KnownSource] = &[
+    KnownSource::Phono,
+    KnownSource::Cd,
+    KnownSource::BluRay,
+    KnownSource::Tv,
+    KnownSource::SatelliteCable,
+    KnownSource::MediaPlayer,
+    KnownSource::Game1,
+    KnownSource::Tuner,
+    KnownSource::Aux1,
+    KnownSource::Aux2,
+    KnownSource::Network,
+    KnownSource::Bluetooth,
+];
+
+/// One prototype per set command variant, the start of `command_samples`.
+fn set_command_prototypes() -> Vec<Command> {
+    vec![
+        Command::ZonePower {
+            zone: Zone::Main,
+            on: true,
+        },
+        Command::SystemPower { on: true },
+        Command::SetVolume {
+            zone: Zone::Main,
+            volume: volume("40"),
+        },
+        Command::StepVolume {
+            zone: Zone::Main,
+            up: true,
+        },
+        Command::Mute {
+            zone: Zone::Main,
+            muted: true,
+        },
+        Command::SelectSource {
+            source: Source::Known(KnownSource::Tv),
+        },
+        Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Stereo)),
+        Command::ToneControl(true),
+        Command::Bass(0),
+        Command::Treble(0),
+        Command::SubwooferLevel {
+            index: 1,
+            level: level("50"),
+        },
+        Command::SubwooferMode(true),
+        Command::DiracSlot(None),
+        Command::QuickSelectRecall(1),
+        Command::Sleep {
+            zone: Zone::Main,
+            minutes: None,
+        },
+    ]
+}
+
+const ZONES: [Zone; 2] = [Zone::Main, Zone::Zone2];
+const SWITCH_STATES: [bool; 2] = [true, false];
+
+/// Boundary samples of the prototype's variant, each encodable on a Dirac model. The match has
+/// no wildcard, so a new variant does not compile until it gets its samples here; adding its
+/// prototype to `set_command_prototypes` stays a manual step, which `encode`'s own
+/// forbidden-fragment interlock backs up.
+fn command_samples(prototype: &Command) -> Vec<Command> {
+    match prototype {
+        Command::ZonePower { .. } => ZONES
+            .iter()
+            .flat_map(|zone| SWITCH_STATES.map(|on| Command::ZonePower { zone: *zone, on }))
+            .collect(),
+        Command::SystemPower { .. } => SWITCH_STATES.map(|on| Command::SystemPower { on }).to_vec(),
+        Command::SetVolume { .. } => {
+            let mut samples: Vec<Command> = ZONES
+                .iter()
+                .flat_map(|zone| {
+                    ["00", "40", "98"].map(|digits| Command::SetVolume {
+                        zone: *zone,
+                        volume: volume(digits),
+                    })
+                })
+                .collect();
+            samples.push(Command::SetVolume {
+                zone: Zone::Main,
+                volume: volume("555"),
+            });
+            samples
+        }
+        Command::StepVolume { .. } => ZONES
+            .iter()
+            .flat_map(|zone| SWITCH_STATES.map(|up| Command::StepVolume { zone: *zone, up }))
+            .collect(),
+        Command::Mute { .. } => ZONES
+            .iter()
+            .flat_map(|zone| SWITCH_STATES.map(|muted| Command::Mute { zone: *zone, muted }))
+            .collect(),
+        Command::SelectSource { .. } => KNOWN_SOURCES
+            .iter()
+            .map(|known| Command::SelectSource {
+                source: Source::Known(*known),
+            })
+            .collect(),
+        Command::SelectSoundMode(_) => [
+            KnownSoundMode::Stereo,
+            KnownSoundMode::MultiChIn,
+            KnownSoundMode::DolbyAudioDolbySurround,
+            KnownSoundMode::PureDirect,
+            KnownSoundMode::ImaxDtsXWithVirtualX,
+        ]
+        .map(|known| Command::SelectSoundMode(SoundMode::Known(known)))
+        .to_vec(),
+        Command::ToneControl(_) => SWITCH_STATES.map(Command::ToneControl).to_vec(),
+        Command::Bass(_) => [-6, 0, 6].map(Command::Bass).to_vec(),
+        Command::Treble(_) => [-6, 0, 6].map(Command::Treble).to_vec(),
+        Command::SubwooferLevel { .. } => (1..=4)
+            .flat_map(|index| {
+                ["38", "505", "62"].map(|digits| Command::SubwooferLevel {
+                    index,
+                    level: level(digits),
+                })
+            })
+            .collect(),
+        Command::SubwooferMode(_) => SWITCH_STATES.map(Command::SubwooferMode).to_vec(),
+        Command::DiracSlot(_) => [None, Some(1), Some(3)].map(Command::DiracSlot).to_vec(),
+        Command::QuickSelectRecall(_) => (1..=5).map(Command::QuickSelectRecall).collect(),
+        Command::Sleep { .. } => ZONES
+            .iter()
+            .flat_map(|zone| {
+                [None, Some(1), Some(120)].map(|minutes| Command::Sleep {
+                    zone: *zone,
+                    minutes,
+                })
+            })
+            .collect(),
+        Command::Query(_) => all_query_targets()
+            .into_iter()
+            .map(Command::Query)
+            .collect(),
+    }
+}
+
+fn set_commands() -> Vec<Command> {
+    set_command_prototypes()
+        .iter()
+        .flat_map(command_samples)
+        .collect()
+}
+
+fn all_commands() -> Vec<Command> {
+    let mut commands = set_commands();
+    commands.extend(command_samples(&Command::Query(QueryTarget::SystemPower)));
+    commands
+}
+
+#[test]
+fn every_prototype_yields_its_own_variant() {
+    for prototype in set_command_prototypes() {
+        let samples = command_samples(&prototype);
+        assert!(!samples.is_empty(), "{prototype:?}");
+        for sample in samples {
+            assert_eq!(
+                std::mem::discriminant(&sample),
+                std::mem::discriminant(&prototype),
+                "{sample:?}"
+            );
+        }
+    }
+    let distinct: BTreeSet<String> = all_query_targets()
+        .iter()
+        .map(|target| format!("{target:?}"))
+        .collect();
+    assert_eq!(distinct.len(), all_query_targets().len());
+}
+
+#[test]
+fn no_encoding_resets_stores_or_touches_the_tuner_page() {
+    for command in all_commands() {
+        let line = encoded(command.clone());
+        assert!(!line.contains("CVZRL"), "{command:?} -> {line:?}");
+        assert!(!line.contains("MEMORY"), "{command:?} -> {line:?}");
+        assert!(
+            !line.starts_with("formiPhoneApp"),
+            "{command:?} -> {line:?}"
+        );
+        assert!(!line.contains(['\r', '\n']), "{command:?} -> {line:?}");
+    }
+}
+
+#[test]
+fn every_set_command_is_confirmed_by_its_own_echo() {
+    for command in set_commands() {
+        if matches!(command, Command::StepVolume { .. }) {
+            continue;
+        }
+        let echo = parse_line(encoded(command.clone()).as_bytes());
+        assert!(
+            command.confirmation().is_confirmed_by(&echo),
+            "{command:?} not confirmed by {echo:?}"
+        );
+    }
+}
+
+fn confirms(command: &Command, line: &str) -> bool {
+    command
+        .confirmation()
+        .is_confirmed_by(&parse_line(line.as_bytes()))
+}
+
+#[test]
+fn confirmation_rule_matches_echo() {
+    let set_volume = Command::SetVolume {
+        zone: Zone::Main,
+        volume: volume("555"),
+    };
+    assert!(confirms(&set_volume, "MV555"));
+    assert!(!confirms(&set_volume, "MV55"));
+    assert!(!confirms(&set_volume, "Z2555"));
+
+    let step = Command::StepVolume {
+        zone: Zone::Zone2,
+        up: true,
+    };
+    assert!(confirms(&step, "Z241"));
+    assert!(!confirms(&step, "MV41"));
+    assert!(!confirms(&step, "Z2ON"));
+
+    let stereo = Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Stereo));
+    assert!(
+        !confirms(&stereo, "MSMULTI CH IN"),
+        "old mode is echoed first"
+    );
+    assert!(confirms(&stereo, "MSSTEREO"));
+
+    let subwoofer = Command::SubwooferLevel {
+        index: 2,
+        level: level("515"),
+    };
+    assert!(!confirms(&subwoofer, "SSLEVSW2 515"));
+    assert!(!confirms(&subwoofer, "PSSWL 515"));
+    assert!(confirms(&subwoofer, "PSSWL2 515"));
+
+    let game = Command::SelectSource {
+        source: Source::Known(KnownSource::Game1),
+    };
+    assert!(confirms(&game, "SIGAME1"));
+    assert!(!confirms(&game, "Z2GAME1"));
+}
+
+#[test]
+fn queries_are_confirmed_by_any_line_of_their_family() {
+    let cases: [(QueryTarget, &[&str], &[&str]); 8] = [
+        (
+            QueryTarget::Zone2,
+            &["Z2ON", "Z240", "Z2SOURCE"],
+            &["Z2MUOFF", "ZMON", "MV40"],
+        ),
+        (
+            QueryTarget::MainVolume,
+            &["MV40", "MV555"],
+            &["MVMAX 84", "Z240"],
+        ),
+        (
+            QueryTarget::Resolution,
+            &["SSINFSIGRES O1080p50", "SSINFSIGRES I---"],
+            &["SSINFAISFSV 48K"],
+        ),
+        (
+            QueryTarget::DiracSlots,
+            &["OPDLSSL1NAME SLOT_A", "OPDLSSL1TYP ART", "OPDLSSL3IMP OFF"],
+            &["PSDIRAC 1"],
+        ),
+        (
+            QueryTarget::DiracSlot,
+            &["PSDIRAC 1", "PSDIRAC OFF"],
+            &["OPDLSSL1TYP ART"],
+        ),
+        (
+            QueryTarget::SubwooferLevels,
+            &["PSSWL 50", "PSSWL2 51"],
+            &["CVSW 50"],
+        ),
+        (QueryTarget::SoundMode, &["MSSTEREO"], &["MSQUICK1"]),
+        (
+            QueryTarget::Sleep(Zone::Zone2),
+            &["Z2SLPOFF", "Z2SLP010"],
+            &["SLPOFF"],
+        ),
+    ];
+    for (target, confirming, other) in cases {
+        let query = Command::Query(target);
+        for line in confirming {
+            assert!(confirms(&query, line), "{target:?} by {line:?}");
+        }
+        for line in other {
+            assert!(!confirms(&query, line), "{target:?} by {line:?}");
+        }
+    }
+}
+
+#[test]
+fn every_query_is_confirmed_by_a_line_it_asks_for() {
+    let answers = [
+        "PWON",
+        "ZMON",
+        "MV40",
+        "SITV",
+        "Z2ON",
+        "MUOFF",
+        "Z2MUOFF",
+        "SLPOFF",
+        "Z2SLPOFF",
+        "MSSTEREO",
+        "PSTONE CTRL OFF",
+        "PSBAS 50",
+        "PSTRE 50",
+        "PSSWL 50",
+        "PSSWR ON",
+        "PSDIRAC 1",
+        "OPDLSSL1TYP ART",
+        "SSINFAISFSV 48K",
+        "SSINFAISFOR 3/2/.1",
+        "SSINFSIGRES O1080p50",
+        "SSFUNTV TV Audio",
+        "SSSODTV USE",
+        "MSQUICK0",
+        "SSINFFRMAVR 1.0",
+        "PSDYNEQ OFF",
+        "PSDYNVOL LIT",
+        "PSMULTEQ:OFF",
+        "PSREFLEV 0",
+        "PSCINEMA EQ.OFF",
+        "PSLOM ON",
+    ];
+    for target in all_query_targets() {
+        let query = Command::Query(target);
+        let answered = answers.iter().any(|line| confirms(&query, line));
+        assert!(answered, "no answer confirms {target:?}");
+    }
+    let unrelated = parse_line(b"SSINFAISSIG 02");
+    assert!(matches!(unrelated, StateChange::Ignored { .. }));
+    for target in all_query_targets() {
+        assert!(
+            !Command::Query(target)
+                .confirmation()
+                .is_confirmed_by(&unrelated)
+        );
+    }
+}
+
+#[test]
+fn volume_commands_coalesce_per_zone() {
+    let main = CoalescingKey::Volume(Zone::Main);
+    let set = Command::SetVolume {
+        zone: Zone::Main,
+        volume: volume("40"),
+    };
+    let zone2 = Command::SetVolume {
+        zone: Zone::Zone2,
+        volume: volume("40"),
+    };
+    assert_eq!(set.coalescing_key(), Some(main));
+    assert_eq!(
+        zone2.coalescing_key(),
+        Some(CoalescingKey::Volume(Zone::Zone2))
+    );
+    let mute = Command::Mute {
+        zone: Zone::Main,
+        muted: true,
+    };
+    assert_eq!(mute.coalescing_key(), None);
+}
+
+#[test]
+fn volume_steps_never_coalesce() {
+    for zone in [Zone::Main, Zone::Zone2] {
+        for up in [true, false] {
+            assert_eq!(Command::StepVolume { zone, up }.coalescing_key(), None);
+        }
+    }
+    assert_eq!(
+        Command::Query(QueryTarget::MainVolume).coalescing_key(),
+        None
+    );
+}

@@ -1,0 +1,577 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::ServerConfig;
+use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+
+use super::{Fixtures, fixture, lock};
+use crate::auxiliary::{
+    AJAX_PREFIX, AJAX_SUFFIX, AJAX_TYPE_PARAMETER, APP_COMMAND_PATH, DEVICE_INFO_PATH,
+    DIRAC_SLOTS_PATH, STATUS_LITE_PATH,
+};
+
+/// Measured: the receiver answers a single-line AppCommand body with this empty `<rx>`.
+const EMPTY_APP_COMMAND_RESPONSE: &str =
+    "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<rx>\n</rx>\n";
+/// The measured answer to an unknown AppCommand.
+const APP_COMMAND_ERROR: &str = fixture!("http/appcommand_error.xml");
+const APP_COMMAND_FIXTURES: &[(&str, &str)] = &[
+    (
+        "GetAllZonePowerStatus",
+        fixture!("http/appcommand_GetAllZonePowerStatus.xml"),
+    ),
+    (
+        "GetAllZoneVolume",
+        fixture!("http/appcommand_GetAllZoneVolume.xml"),
+    ),
+    (
+        "GetSourceRename",
+        fixture!("http/appcommand_GetSourceRename.xml"),
+    ),
+];
+const RESPONSE_OPEN: &str = "<rx>\n";
+const RESPONSE_CLOSE: &str = "</rx>";
+const COMMAND_OPEN: &str = "<cmd";
+const COMMAND_CLOSE: &str = "</cmd>";
+const NAME_OPEN: &str = "<name>";
+const NAME_CLOSE: &str = "</name>";
+
+const GET: &str = "GET";
+const POST: &str = "POST";
+const APP_COMMAND_0300_PATH: &str = "/goform/AppCommand0300.xml";
+
+const XML_CONTENT_TYPE: &str = "text/xml; charset=utf-8";
+const JSON_CONTENT_TYPE: &str = "application/json";
+const TEXT_CONTENT_TYPE: &str = "text/plain";
+const HEADER_END: &[u8] = b"\r\n\r\n";
+const CONTENT_LENGTH_HEADER: &str = "content-length";
+/// Far above any request the client sends; stops a broken peer from growing the buffer.
+const MAXIMUM_HEADER_LENGTH: usize = 16 * 1024;
+const READ_CHUNK_LENGTH: usize = 4096;
+/// AppCommand bodies are a few hundred bytes; anything far larger is a broken client.
+const MAXIMUM_BODY_LENGTH: usize = 64 * 1024;
+/// A client that stalls mid-request must not keep a simulator task alive forever.
+const HTTP_READ_DEADLINE: Duration = Duration::from_secs(2);
+/// Deliberately not the test host: the client must accept the certificate because it is the
+/// configured host's, not because the name in it matches.
+const CERTIFICATE_NAME: &str = "receiver.invalid";
+
+/// Web Control page key: area and `type` parameter.
+type AjaxPage = (String, String);
+
+pub(super) struct HttpSide {
+    fixtures: Fixtures,
+    available: AtomicBool,
+    /// Pages a test replaced, served instead of the fixture.
+    replaced_ajax: Mutex<HashMap<AjaxPage, String>>,
+    ajax_reads: Mutex<HashMap<AjaxPage, usize>>,
+}
+
+impl HttpSide {
+    pub(super) fn new(fixtures: Fixtures) -> Self {
+        Self {
+            fixtures,
+            available: AtomicBool::new(true),
+            replaced_ajax: Mutex::new(HashMap::new()),
+            ajax_reads: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub(super) fn replace_ajax_page(&self, area: &str, config_type: &str, body: String) {
+        lock(&self.replaced_ajax).insert((area.to_owned(), config_type.to_owned()), body);
+    }
+
+    pub(super) fn ajax_reads(&self, area: &str, config_type: &str) -> usize {
+        let page = (area.to_owned(), config_type.to_owned());
+        lock(&self.ajax_reads).get(&page).copied().unwrap_or(0)
+    }
+
+    pub(super) fn set_available(&self, available: bool) {
+        self.available.store(available, Ordering::SeqCst);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Ok,
+    BadRequest,
+    NotFound,
+    ServiceUnavailable,
+}
+
+impl Status {
+    fn line(self) -> &'static str {
+        match self {
+            Self::Ok => "200 OK",
+            Self::BadRequest => "400 Bad Request",
+            Self::NotFound => "404 Not Found",
+            Self::ServiceUnavailable => "503 Service Unavailable",
+        }
+    }
+}
+
+struct Request {
+    method: String,
+    target: String,
+    body: String,
+}
+
+struct Response {
+    status: Status,
+    content_type: &'static str,
+    body: String,
+}
+
+impl Response {
+    fn ok(content_type: &'static str, body: &str) -> Self {
+        Self {
+            status: Status::Ok,
+            content_type,
+            body: body.to_owned(),
+        }
+    }
+
+    fn empty(status: Status) -> Self {
+        Self {
+            status,
+            content_type: TEXT_CONTENT_TYPE,
+            body: String::new(),
+        }
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let head = format!(
+            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            self.status.line(),
+            self.content_type,
+            self.body.len()
+        );
+        [head.as_bytes(), self.body.as_bytes()].concat()
+    }
+}
+
+/// A fresh self-signed certificate, like the receivers ship for Web Control on 10443.
+pub(super) fn tls_acceptor() -> TlsAcceptor {
+    let certified = rcgen::generate_simple_self_signed(vec![CERTIFICATE_NAME.to_owned()])
+        .expect("self-signed certificate");
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+        certified.signing_key.serialize_der(),
+    ));
+    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    let configuration = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("ring supports the default protocol versions")
+        .with_no_client_auth()
+        .with_single_cert(vec![certified.cert.der().clone()], key)
+        .expect("generated key matches its certificate");
+    TlsAcceptor::from(Arc::new(configuration))
+}
+
+/// A failed handshake (the client refused the certificate) ends the connection unanswered.
+pub(super) async fn serve_tls(stream: TcpStream, acceptor: TlsAcceptor, side: Arc<HttpSide>) {
+    let Ok(Ok(stream)) = tokio::time::timeout(HTTP_READ_DEADLINE, acceptor.accept(stream)).await
+    else {
+        return;
+    };
+    serve(stream, side).await;
+}
+
+/// One request per connection, answered with `Connection: close`.
+pub(super) async fn serve<Stream>(mut stream: Stream, side: Arc<HttpSide>)
+where
+    Stream: AsyncRead + AsyncWrite + Unpin,
+{
+    let request = tokio::time::timeout(HTTP_READ_DEADLINE, read_request(&mut stream))
+        .await
+        .ok()
+        .flatten();
+    let available = side.available.load(Ordering::SeqCst);
+    let response = match request {
+        None => Response::empty(Status::BadRequest),
+        Some(_) if !available => Response::empty(Status::ServiceUnavailable),
+        Some(request) => route(&side, &request),
+    };
+    // The client may already be gone; there is nobody left to tell.
+    let _ = stream.write_all(&response.encode()).await;
+    let _ = stream.shutdown().await;
+}
+
+async fn read_request<Stream>(stream: &mut Stream) -> Option<Request>
+where
+    Stream: AsyncRead + Unpin,
+{
+    let mut received = Vec::new();
+    let mut chunk = [0_u8; READ_CHUNK_LENGTH];
+    let header_length = loop {
+        if let Some(position) = find(&received, HEADER_END) {
+            break position + HEADER_END.len();
+        }
+        if received.len() > MAXIMUM_HEADER_LENGTH {
+            return None;
+        }
+        let count = stream.read(&mut chunk).await.ok()?;
+        if count == 0 {
+            return None;
+        }
+        received.extend_from_slice(&chunk[..count]);
+    };
+    let head = String::from_utf8_lossy(&received[..header_length]).into_owned();
+    let mut lines = head.split("\r\n");
+    let mut request_line = lines.next()?.split(' ');
+    let method = request_line.next()?.to_owned();
+    let target = request_line.next()?.to_owned();
+    request_line.next()?;
+    let content_length = lines
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case(CONTENT_LENGTH_HEADER))
+        .map_or(Some(0), |(_, value)| value.trim().parse::<usize>().ok())?;
+    if content_length > MAXIMUM_BODY_LENGTH {
+        return None;
+    }
+    let mut body = received[header_length..].to_vec();
+    while body.len() < content_length {
+        let count = stream.read(&mut chunk).await.ok()?;
+        if count == 0 {
+            return None;
+        }
+        body.extend_from_slice(&chunk[..count]);
+    }
+    body.truncate(content_length);
+    Some(Request {
+        method,
+        target,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    })
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn route(side: &HttpSide, request: &Request) -> Response {
+    let fixtures = &side.fixtures;
+    let (path, query) = request
+        .target
+        .split_once('?')
+        .unwrap_or((&request.target, ""));
+    let not_found = || Response::empty(Status::NotFound);
+    match (request.method.as_str(), path) {
+        (GET, DEVICE_INFO_PATH) => Response::ok(XML_CONTENT_TYPE, fixtures.device_info),
+        (GET, STATUS_LITE_PATH) => Response::ok(XML_CONTENT_TYPE, fixtures.status_lite),
+        (POST, APP_COMMAND_PATH | APP_COMMAND_0300_PATH) => {
+            Response::ok(XML_CONTENT_TYPE, &app_command_response(&request.body))
+        }
+        (GET, DIRAC_SLOTS_PATH) => fixtures
+            .dirac_slots
+            .map_or_else(not_found, |slots| Response::ok(JSON_CONTENT_TYPE, slots)),
+        (GET, path) => ajax_response(side, path, query).unwrap_or_else(not_found),
+        _ => not_found(),
+    }
+}
+
+fn ajax_response(side: &HttpSide, path: &str, query: &str) -> Option<Response> {
+    let area = path.strip_prefix(AJAX_PREFIX)?.strip_suffix(AJAX_SUFFIX)?;
+    let config_type = query
+        .split('&')
+        .find_map(|parameter| parameter.strip_prefix(AJAX_TYPE_PARAMETER))?;
+    let page = (area.to_owned(), config_type.to_owned());
+    *lock(&side.ajax_reads).entry(page.clone()).or_default() += 1;
+    if let Some(body) = lock(&side.replaced_ajax).get(&page) {
+        return Some(Response::ok(XML_CONTENT_TYPE, body));
+    }
+    let fixture = side
+        .fixtures
+        .ajax
+        .iter()
+        .find(|fixture| fixture.area == area && fixture.config_type == config_type)?;
+    Some(Response::ok(XML_CONTENT_TYPE, fixture.body))
+}
+
+/// Answers every requested command from its fixture; one unknown command makes the whole
+/// answer the measured `<error>2</error>`.
+fn app_command_response(body: &str) -> String {
+    let names = command_names(body);
+    if names.is_empty() || !is_multi_line(body) {
+        return EMPTY_APP_COMMAND_RESPONSE.to_owned();
+    }
+    let mut response = String::new();
+    for name in names {
+        let Some((_, fixture)) = APP_COMMAND_FIXTURES
+            .iter()
+            .find(|(known, _)| *known == name)
+        else {
+            return APP_COMMAND_ERROR.to_owned();
+        };
+        let Some((declaration, content)) = fixture.split_once(RESPONSE_OPEN) else {
+            return APP_COMMAND_ERROR.to_owned();
+        };
+        if response.is_empty() {
+            response.push_str(declaration);
+            response.push_str(RESPONSE_OPEN);
+        }
+        let inner = content
+            .rsplit_once(RESPONSE_CLOSE)
+            .map_or(content, |(inner, _)| inner);
+        response.push_str(inner);
+    }
+    response.push_str(RESPONSE_CLOSE);
+    response.push('\n');
+    response
+}
+
+/// Every `<cmd` must start on its own line; the measured device ignores single-line bodies.
+fn is_multi_line(body: &str) -> bool {
+    body.match_indices(COMMAND_OPEN).all(|(position, _)| {
+        body[..position]
+            .trim_end_matches([' ', '\t'])
+            .ends_with('\n')
+    })
+}
+
+/// `<cmd id="1">Name</cmd>` for AppCommand, `<cmd id="3"><name>Name</name>…</cmd>` for 0300.
+fn command_names(body: &str) -> Vec<&str> {
+    body.split(COMMAND_OPEN)
+        .skip(1)
+        .filter_map(|element| {
+            let (_, content) = element.split_once('>')?;
+            let (content, _) = content.split_once(COMMAND_CLOSE)?;
+            let name = match content.split_once(NAME_OPEN) {
+                Some((_, rest)) => rest.split_once(NAME_CLOSE)?.0,
+                None => content,
+            };
+            Some(name.trim())
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+    use std::time::Duration;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+
+    use super::*;
+    use crate::simulator::{SimulatedReceiver, SimulatorProfile};
+
+    const TEST_DEADLINE: Duration = Duration::from_secs(2);
+    /// Lets the accept loop pick up the connection before the test acts on it.
+    const SETTLE: Duration = Duration::from_millis(50);
+    const SINGLE_LINE_BODY: &str =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><tx><cmd id=\"1\">GetAllZoneVolume</cmd></tx>";
+
+    fn route_get(profile: SimulatorProfile, target: &str) -> Response {
+        route(
+            &HttpSide::new(profile.fixtures()),
+            &Request {
+                method: GET.into(),
+                target: target.into(),
+                body: String::new(),
+            },
+        )
+    }
+
+    fn route_post(profile: SimulatorProfile, target: &str, body: &str) -> Response {
+        route(
+            &HttpSide::new(profile.fixtures()),
+            &Request {
+                method: POST.into(),
+                target: target.into(),
+                body: body.into(),
+            },
+        )
+    }
+
+    async fn exchange(address: SocketAddr, request: &str) -> (u16, String) {
+        let mut stream = TcpStream::connect(address).await.expect("connect");
+        stream.write_all(request.as_bytes()).await.expect("write");
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.expect("read");
+        let text = String::from_utf8(raw).expect("utf-8 response");
+        let (head, body) = text.split_once("\r\n\r\n").expect("header end");
+        let status = head
+            .split(' ')
+            .nth(1)
+            .and_then(|code| code.parse().ok())
+            .expect("status code");
+        (status, body.to_owned())
+    }
+
+    fn get(path: &str) -> String {
+        format!("GET {path} HTTP/1.1\r\nHost: simulator\r\n\r\n")
+    }
+
+    fn post(path: &str, body: &str) -> String {
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: simulator\r\nContent-Type: text/xml\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[test]
+    fn device_info_and_status_come_from_the_profile() {
+        let fixtures = SimulatorProfile::X3600h.fixtures();
+        let info = route_get(SimulatorProfile::X3600h, "/goform/Deviceinfo.xml");
+        assert_eq!(info.status, Status::Ok);
+        assert_eq!(info.body, fixtures.device_info);
+        let status = route_get(
+            SimulatorProfile::X3600h,
+            "/goform/formMainZone_MainZoneXmlStatusLite.xml",
+        );
+        assert_eq!(status.body, fixtures.status_lite);
+    }
+
+    #[test]
+    fn multi_line_app_command_answers_from_fixtures() {
+        let body =
+            denon_protocol::app_command_request(&["GetAllZonePowerStatus", "GetAllZoneVolume"]);
+        let response = route_post(SimulatorProfile::X3800h, "/goform/AppCommand.xml", &body);
+        assert_eq!(response.status, Status::Ok);
+        let elements =
+            denon_protocol::parse_app_command_response(&response.body).expect("valid rx");
+        assert_eq!(elements.len(), 2);
+    }
+
+    #[test]
+    fn single_line_app_command_gets_an_empty_rx() {
+        let response = route_post(
+            SimulatorProfile::X3800h,
+            "/goform/AppCommand.xml",
+            SINGLE_LINE_BODY,
+        );
+        assert_eq!(response.status, Status::Ok);
+        assert_eq!(response.body, EMPTY_APP_COMMAND_RESPONSE);
+    }
+
+    #[test]
+    fn unknown_app_command_reports_error_two() {
+        let body = denon_protocol::app_command_request(&["GetNothing"]);
+        let response = route_post(SimulatorProfile::X3800h, "/goform/AppCommand.xml", &body);
+        let result = denon_protocol::parse_app_command_response(&response.body);
+        assert_eq!(
+            result,
+            Err(denon_protocol::ProtocolError::DeviceReported { code: 2 })
+        );
+    }
+
+    #[test]
+    fn app_command_0300_answers_by_name() {
+        let body = denon_protocol::app_command_0300_request("GetSourceRename", &["CD"]);
+        let response = route_post(
+            SimulatorProfile::X3800h,
+            "/goform/AppCommand0300.xml",
+            &body,
+        );
+        let elements =
+            denon_protocol::parse_app_command_response(&response.body).expect("valid rx");
+        assert_eq!(elements.len(), 1);
+    }
+
+    #[test]
+    fn ajax_and_dirac_follow_the_profile() {
+        let ajax = route_get(SimulatorProfile::X3800h, "/ajax/globals/get_config?type=12");
+        assert_eq!(ajax.status, Status::Ok);
+        let missing_type = route_get(SimulatorProfile::X3800h, "/ajax/globals/get_config?type=99");
+        assert_eq!(missing_type.status, Status::NotFound);
+        let slots = route_get(SimulatorProfile::X3800h, "/api/list-slots");
+        assert_eq!(slots.status, Status::Ok);
+        let audyssey_model = route_get(SimulatorProfile::X3600h, "/api/list-slots");
+        assert_eq!(audyssey_model.status, Status::NotFound);
+    }
+
+    #[test]
+    fn unknown_paths_and_methods_are_not_found() {
+        assert_eq!(
+            route_get(SimulatorProfile::X3800h, "/goform/nothing.xml").status,
+            Status::NotFound
+        );
+        assert_eq!(
+            route_post(SimulatorProfile::X3800h, "/goform/Deviceinfo.xml", "").status,
+            Status::NotFound
+        );
+    }
+
+    #[tokio::test]
+    async fn serves_get_and_post_over_tcp() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let address = receiver.http_address();
+        let (status, body) = exchange(address, &get("/goform/Deviceinfo.xml")).await;
+        assert_eq!(status, 200);
+        assert_eq!(body, SimulatorProfile::X3800h.fixtures().device_info);
+        let request = denon_protocol::app_command_request(&["GetAllZonePowerStatus"]);
+        let (status, body) = exchange(address, &post("/goform/AppCommand.xml", &request)).await;
+        assert_eq!(status, 200);
+        assert!(body.contains("<zone1>ON</zone1>"), "{body}");
+        let (status, _) = exchange(address, &get("/missing")).await;
+        assert_eq!(status, 404);
+        assert!(receiver.http_base().starts_with("http://127.0.0.1:"));
+    }
+
+    #[tokio::test]
+    async fn unavailable_http_answers_service_unavailable() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_http_available(false);
+        let (status, _) = exchange(receiver.http_address(), &get("/goform/Deviceinfo.xml")).await;
+        assert_eq!(status, 503);
+        receiver.set_http_available(true);
+        let (status, _) = exchange(receiver.http_address(), &get("/goform/Deviceinfo.xml")).await;
+        assert_eq!(status, 200);
+    }
+
+    #[tokio::test]
+    async fn oversized_body_is_rejected() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let request = format!(
+            "POST {APP_COMMAND_PATH} HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            MAXIMUM_BODY_LENGTH + 1
+        );
+        let (status, _) =
+            tokio::time::timeout(TEST_DEADLINE, exchange(receiver.http_address(), &request))
+                .await
+                .expect("answer before deadline");
+        assert_eq!(status, 400);
+    }
+
+    #[tokio::test]
+    async fn stalled_request_times_out() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let deadline = HTTP_READ_DEADLINE + TEST_DEADLINE;
+        let partial = "GET /goform/Deviceinfo.xml HTTP/1.1\r\n";
+        let (status, _) =
+            tokio::time::timeout(deadline, exchange(receiver.http_address(), partial))
+                .await
+                .expect("answer before deadline");
+        assert_eq!(status, 400);
+    }
+
+    #[tokio::test]
+    async fn open_connections_close_when_the_simulator_is_dropped() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let mut stream = TcpStream::connect(receiver.http_address())
+            .await
+            .expect("connect");
+        stream.write_all(b"GET /").await.expect("write");
+        tokio::time::sleep(SETTLE).await;
+        drop(receiver);
+        let mut rest = Vec::new();
+        let closed = tokio::time::timeout(HTTP_READ_DEADLINE / 2, stream.read_to_end(&mut rest))
+            .await
+            .expect("connection closed before the read deadline");
+        assert!(closed.is_err() || rest.is_empty(), "{rest:?}");
+    }
+
+    #[tokio::test]
+    async fn malformed_request_is_rejected() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let (status, _) = exchange(receiver.http_address(), "NONSENSE\r\n\r\n").await;
+        assert_eq!(status, 400);
+    }
+}

@@ -1,0 +1,376 @@
+use std::fmt::Display;
+use std::ops::RangeInclusive;
+
+use super::parse::{FIRST_SUBWOOFER, OFF, ON, STANDBY};
+use crate::change::{KnownSource, SoundMode, Source, Zone};
+use crate::command::{Command, QueryTarget};
+use crate::level::LEVEL_ZERO;
+use crate::{Capabilities, ChannelLevel, ProtocolError, Volume};
+
+const CAPABILITIES_UNKNOWN: &str = "capabilities not yet known";
+const NO_DIRAC: &str = "Dirac Live is not available on this model";
+const NO_ZONE2: &str = "zone 2 is not available on this model";
+const FOLLOW_MAIN_ZONE: &str = "following the main zone is a zone 2 source";
+const SOURCE_NOT_IN_SHEET: &str = "source token is not in the protocol sheet";
+const SOUND_MODE_NOT_IN_SHEET: &str = "sound mode token is not in the protocol sheet";
+const ZONE2_WHOLE_DECIBELS: &str = "zone 2 accepts whole dB only";
+const FORBIDDEN_LINE: &str = "line contains a forbidden fragment";
+const FORBIDDEN_FRAGMENTS: &[&str] = &["CVZRL", "MEMORY", "formiPhoneApp", "\r", "\n"];
+const ZONES_WITH_ZONE2: u8 = 2;
+
+/// Highest absolute volume the protocol sheet accepts: `98` = +18 dB.
+const MAXIMUM_SET_VOLUME: f32 = 98.0;
+/// The receiver operates bass and treble only within -6..+6 dB (`44`-`56`).
+const BASS_TREBLE_DECIBELS: RangeInclusive<i8> = -6..=6;
+/// `38`-`62`; `00` (subwoofer off) is not offered.
+const SUBWOOFER_LEVEL_LIMIT_DECIBELS: f32 = 12.0;
+const SUBWOOFER_INDICES: RangeInclusive<u8> = 1..=4;
+const DIRAC_SLOTS: RangeInclusive<u8> = 1..=3;
+const QUICK_SELECT_SLOTS: RangeInclusive<u8> = 1..=5;
+const SLEEP_MINUTES: RangeInclusive<u16> = 1..=120;
+
+const SYSTEM_POWER: &str = "PW";
+const STEP_UP: &str = "UP";
+const STEP_DOWN: &str = "DOWN";
+const MAIN_SOURCE: &str = "SI";
+const SOUND_MODE: &str = "MS";
+const TONE_CONTROL: &str = "PSTONE CTRL ";
+const BASS: &str = "PSBAS ";
+const TREBLE: &str = "PSTRE ";
+const SUBWOOFER_LEVEL: &str = "PSSWL";
+const SUBWOOFER_MODE: &str = "PSSWR ";
+const DIRAC_SLOT: &str = "PSDIRAC ";
+const QUICK_SELECT: &str = "MSQUICK";
+
+enum Requirement {
+    Dirac,
+    Zone2,
+}
+
+impl Requirement {
+    fn check(self, capabilities: Option<&Capabilities>) -> Result<(), ProtocolError> {
+        let capabilities = capabilities.ok_or_else(|| unsupported(CAPABILITIES_UNKNOWN))?;
+        let (available, reason) = match self {
+            Self::Dirac => (capabilities.has_dirac, NO_DIRAC),
+            Self::Zone2 => (capabilities.zones >= ZONES_WITH_ZONE2, NO_ZONE2),
+        };
+        if !available {
+            return Err(unsupported(reason));
+        }
+        Ok(())
+    }
+}
+
+fn unsupported(reason: &str) -> ProtocolError {
+    ProtocolError::Unsupported {
+        reason: reason.to_owned(),
+    }
+}
+
+fn out_of_range(
+    value: impl Display,
+    minimum: impl Display,
+    maximum: impl Display,
+) -> ProtocolError {
+    ProtocolError::OutOfRange {
+        value: value.to_string(),
+        minimum: minimum.to_string(),
+        maximum: maximum.to_string(),
+    }
+}
+
+fn zone_requirement(zone: Zone) -> Option<Requirement> {
+    match zone {
+        Zone::Main => None,
+        Zone::Zone2 => Some(Requirement::Zone2),
+    }
+}
+
+fn requirement(command: &Command) -> Option<Requirement> {
+    match command {
+        Command::ZonePower { zone, .. }
+        | Command::SetVolume { zone, .. }
+        | Command::StepVolume { zone, .. }
+        | Command::Mute { zone, .. }
+        | Command::Sleep { zone, .. }
+        | Command::Query(QueryTarget::Mute(zone) | QueryTarget::Sleep(zone)) => {
+            zone_requirement(*zone)
+        }
+        Command::Query(QueryTarget::Zone2) => Some(Requirement::Zone2),
+        Command::DiracSlot(_)
+        | Command::Query(QueryTarget::DiracSlot | QueryTarget::DiracSlots) => {
+            Some(Requirement::Dirac)
+        }
+        Command::SystemPower { .. }
+        | Command::SelectSource { .. }
+        | Command::SelectSoundMode(_)
+        | Command::ToneControl(_)
+        | Command::Bass(_)
+        | Command::Treble(_)
+        | Command::SubwooferLevel { .. }
+        | Command::SubwooferMode(_)
+        | Command::QuickSelectRecall(_)
+        | Command::Query(
+            QueryTarget::SystemPower
+            | QueryTarget::MainZonePower
+            | QueryTarget::MainVolume
+            | QueryTarget::MainSource
+            | QueryTarget::SoundMode
+            | QueryTarget::ToneControl
+            | QueryTarget::Bass
+            | QueryTarget::Treble
+            | QueryTarget::SubwooferLevels
+            | QueryTarget::SubwooferMode
+            | QueryTarget::SampleRate
+            | QueryTarget::ChannelLayout
+            | QueryTarget::Resolution
+            | QueryTarget::SourceNames
+            | QueryTarget::SourceUsage
+            | QueryTarget::QuickSelect
+            | QueryTarget::Firmware
+            | QueryTarget::DynamicEq
+            | QueryTarget::DynamicVolume
+            | QueryTarget::MultEq
+            | QueryTarget::ReferenceLevel
+            | QueryTarget::CinemaEq
+            | QueryTarget::LoudnessManagement,
+        ) => None,
+    }
+}
+
+fn power_prefix(zone: Zone) -> &'static str {
+    match zone {
+        Zone::Main => "ZM",
+        Zone::Zone2 => "Z2",
+    }
+}
+
+fn volume_prefix(zone: Zone) -> &'static str {
+    match zone {
+        Zone::Main => "MV",
+        Zone::Zone2 => "Z2",
+    }
+}
+
+fn mute_prefix(zone: Zone) -> &'static str {
+    match zone {
+        Zone::Main => "MU",
+        Zone::Zone2 => "Z2MU",
+    }
+}
+
+fn sleep_prefix(zone: Zone) -> &'static str {
+    match zone {
+        Zone::Main => "SLP",
+        Zone::Zone2 => "Z2SLP",
+    }
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { ON } else { OFF }
+}
+
+impl QueryTarget {
+    /// The query line as measured on the receiver (without the trailing `\r`). For
+    /// denon-core's own use; applications send `Command::Query`.
+    #[doc(hidden)]
+    pub fn telnet(&self) -> &'static str {
+        match self {
+            Self::SystemPower => "PW?",
+            Self::MainZonePower => "ZM?",
+            Self::MainVolume => "MV?",
+            Self::MainSource => "SI?",
+            Self::Zone2 => "Z2?",
+            Self::Mute(Zone::Main) => "MU?",
+            Self::Mute(Zone::Zone2) => "Z2MU?",
+            Self::Sleep(Zone::Main) => "SLP?",
+            Self::Sleep(Zone::Zone2) => "Z2SLP?",
+            Self::SoundMode => "MS?",
+            Self::ToneControl => "PSTONE CTRL ?",
+            Self::Bass => "PSBAS ?",
+            Self::Treble => "PSTRE ?",
+            Self::SubwooferLevels => "PSSWL ?",
+            Self::SubwooferMode => "PSSWR ?",
+            Self::DiracSlot => "PSDIRAC ?",
+            Self::DiracSlots => "OPDLS ?",
+            Self::SampleRate => "SSINFAISFSV ?",
+            Self::ChannelLayout => "SSINFAISFOR ?",
+            Self::Resolution => "SSINFSIGRES ?",
+            Self::SourceNames => "SSFUN ?",
+            Self::SourceUsage => "SSSOD ?",
+            Self::QuickSelect => "MSQUICK ?",
+            Self::Firmware => "SSINFFRM ?",
+            Self::DynamicEq => "PSDYNEQ ?",
+            Self::DynamicVolume => "PSDYNVOL ?",
+            Self::MultEq => "PSMULTEQ: ?",
+            Self::ReferenceLevel => "PSREFLEV ?",
+            Self::CinemaEq => "PSCINEMA EQ. ?",
+            Self::LoudnessManagement => "PSLOM ?",
+        }
+    }
+}
+
+/// The Telnet line for `command` (without the trailing `\r`), or why it must not be sent.
+/// Capability-gated commands need `capabilities`; while they are unknown they are refused.
+pub fn encode(
+    command: &Command,
+    capabilities: Option<&Capabilities>,
+) -> Result<String, ProtocolError> {
+    encode_line(command, capabilities).and_then(refuse_forbidden)
+}
+
+/// Last line of defence behind every encoding path: `CVZRL` resets all channel levels,
+/// `MEMORY` overwrites a quick select slot, `formiPhoneApp` pages stall the HTTP server, and a
+/// line break would smuggle in a second command.
+fn refuse_forbidden(line: String) -> Result<String, ProtocolError> {
+    let is_forbidden = FORBIDDEN_FRAGMENTS
+        .iter()
+        .any(|fragment| line.contains(fragment));
+    if is_forbidden {
+        return Err(unsupported(FORBIDDEN_LINE));
+    }
+    Ok(line)
+}
+
+fn encode_line(
+    command: &Command,
+    capabilities: Option<&Capabilities>,
+) -> Result<String, ProtocolError> {
+    if let Some(requirement) = requirement(command) {
+        requirement.check(capabilities)?;
+    }
+    match command {
+        Command::ZonePower { zone, on } => Ok(format!("{}{}", power_prefix(*zone), on_off(*on))),
+        Command::SystemPower { on } => {
+            let state = if *on { ON } else { STANDBY };
+            Ok(format!("{SYSTEM_POWER}{state}"))
+        }
+        Command::SetVolume { zone, volume } => set_volume(*zone, *volume, capabilities),
+        Command::StepVolume { zone, up } => {
+            let direction = if *up { STEP_UP } else { STEP_DOWN };
+            Ok(format!("{}{direction}", volume_prefix(*zone)))
+        }
+        Command::Mute { zone, muted } => Ok(format!("{}{}", mute_prefix(*zone), on_off(*muted))),
+        Command::SelectSource { source } => select_source(source),
+        Command::SelectSoundMode(mode) => select_sound_mode(mode),
+        Command::ToneControl(on) => Ok(format!("{TONE_CONTROL}{}", on_off(*on))),
+        Command::Bass(decibels) => bass_treble(BASS, *decibels),
+        Command::Treble(decibels) => bass_treble(TREBLE, *decibels),
+        Command::SubwooferLevel { index, level } => subwoofer_level(*index, *level),
+        Command::SubwooferMode(on) => Ok(format!("{SUBWOOFER_MODE}{}", on_off(*on))),
+        Command::DiracSlot(slot) => dirac_slot(*slot),
+        Command::QuickSelectRecall(slot) => {
+            require_within(*slot, &QUICK_SELECT_SLOTS)?;
+            Ok(format!("{QUICK_SELECT}{slot}"))
+        }
+        Command::Sleep { zone, minutes } => sleep(*zone, *minutes),
+        Command::Query(target) => Ok(target.telnet().to_owned()),
+    }
+}
+
+fn require_within<T: PartialOrd + Display>(
+    value: T,
+    range: &RangeInclusive<T>,
+) -> Result<(), ProtocolError> {
+    if range.contains(&value) {
+        return Ok(());
+    }
+    Err(out_of_range(value, range.start(), range.end()))
+}
+
+/// `MVMAX` limits only the main zone; zone 2 takes whole dB only (half steps get no echo).
+fn set_volume(
+    zone: Zone,
+    volume: Volume,
+    capabilities: Option<&Capabilities>,
+) -> Result<String, ProtocolError> {
+    let main_zone_maximum = capabilities
+        .and_then(|capabilities| capabilities.maximum_volume)
+        .filter(|_| zone == Zone::Main)
+        .map(Volume::absolute);
+    let maximum = main_zone_maximum
+        .unwrap_or(MAXIMUM_SET_VOLUME)
+        .min(MAXIMUM_SET_VOLUME);
+    let is_half_step = volume.absolute().fract() != 0.0;
+    if zone == Zone::Zone2 && is_half_step {
+        return Err(unsupported(ZONE2_WHOLE_DECIBELS));
+    }
+    if volume.absolute() > maximum {
+        return Err(out_of_range(volume.absolute(), 0, maximum));
+    }
+    Ok(format!("{}{}", volume_prefix(zone), volume.to_telnet()))
+}
+
+fn select_source(source: &Source) -> Result<String, ProtocolError> {
+    match source {
+        Source::Known(KnownSource::FollowMainZone) => Err(unsupported(FOLLOW_MAIN_ZONE)),
+        Source::Known(known) => Ok(format!("{MAIN_SOURCE}{}", known.token())),
+        Source::Unknown(_) => Err(unsupported(SOURCE_NOT_IN_SHEET)),
+    }
+}
+
+fn select_sound_mode(mode: &SoundMode) -> Result<String, ProtocolError> {
+    match mode {
+        SoundMode::Known(known) => Ok(format!("{SOUND_MODE}{}", known.token())),
+        SoundMode::Unknown(_) => Err(unsupported(SOUND_MODE_NOT_IN_SHEET)),
+    }
+}
+
+fn bass_treble(prefix: &str, decibels: i8) -> Result<String, ProtocolError> {
+    require_within(decibels, &BASS_TREBLE_DECIBELS)?;
+    Ok(format!("{prefix}{:02}", LEVEL_ZERO + decibels))
+}
+
+/// The first subwoofer has no index digit (`PSSWL 50`, `PSSWL2 50`).
+fn subwoofer_level(index: u8, level: ChannelLevel) -> Result<String, ProtocolError> {
+    require_within(index, &SUBWOOFER_INDICES)?;
+    let limits = -SUBWOOFER_LEVEL_LIMIT_DECIBELS..=SUBWOOFER_LEVEL_LIMIT_DECIBELS;
+    require_within(level.decibels(), &limits)?;
+    let level = level.to_telnet();
+    if index == FIRST_SUBWOOFER {
+        return Ok(format!("{SUBWOOFER_LEVEL} {level}"));
+    }
+    Ok(format!("{SUBWOOFER_LEVEL}{index} {level}"))
+}
+
+fn dirac_slot(slot: Option<u8>) -> Result<String, ProtocolError> {
+    let Some(slot) = slot else {
+        return Ok(format!("{DIRAC_SLOT}{OFF}"));
+    };
+    require_within(slot, &DIRAC_SLOTS)?;
+    Ok(format!("{DIRAC_SLOT}{slot}"))
+}
+
+fn sleep(zone: Zone, minutes: Option<u16>) -> Result<String, ProtocolError> {
+    let prefix = sleep_prefix(zone);
+    let Some(minutes) = minutes else {
+        return Ok(format!("{prefix}{OFF}"));
+    };
+    require_within(minutes, &SLEEP_MINUTES)?;
+    Ok(format!("{prefix}{minutes:03}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forbidden_fragments_never_leave_the_encoder() {
+        for line in [
+            "CVZRL",
+            "CVZRL ?",
+            "MSQUICK1 MEMORY",
+            "formiPhoneAppTuner",
+            "MV50\rPWSTANDBY",
+        ] {
+            assert!(
+                matches!(
+                    refuse_forbidden(line.to_owned()),
+                    Err(ProtocolError::Unsupported { .. })
+                ),
+                "{line:?}"
+            );
+        }
+        assert_eq!(refuse_forbidden("MV50".to_owned()), Ok("MV50".to_owned()));
+    }
+}

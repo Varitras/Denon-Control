@@ -1,0 +1,252 @@
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use denon_protocol::Command;
+use tokio::time::Instant;
+
+use crate::telnet_io::TELNET_COMMAND_INTERVAL;
+
+/// A command arriving exactly one interval after the previous one can reach the receiver
+/// slightly closer than that and be dropped, so sends keep a little extra distance.
+pub(crate) const TELNET_SEND_MARGIN: Duration = Duration::from_millis(20);
+/// The protocol sheet (note J) asks for at least one second after `PWON` before the next
+/// command; the receiver is still starting up and may ignore what arrives earlier.
+pub(crate) const POWER_ON_SETTLE: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Priority {
+    Application,
+    Internal,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct QueuedCommand {
+    pub command: Command,
+    /// Lets the actor match a coalesced-away item to the caller waiting for it.
+    pub ticket: u64,
+}
+
+/// Paced send queue. Time is passed in (tokio's `Instant`, so the actor can run it on a
+/// paused clock); the queue never reads a clock itself.
+#[derive(Debug)]
+pub(crate) struct CommandQueue {
+    application: VecDeque<QueuedCommand>,
+    internal: VecDeque<QueuedCommand>,
+    ready_at: Instant,
+}
+
+impl CommandQueue {
+    pub fn new(now: Instant) -> Self {
+        Self {
+            application: VecDeque::new(),
+            internal: VecDeque::new(),
+            ready_at: now,
+        }
+    }
+
+    /// Returns the older item that `item` replaced, if any, so its caller can be answered.
+    /// Coalescing works within one priority lane only: application commands and internal
+    /// queries never share a coalescing key, so merging across lanes would gain nothing.
+    ///
+    /// The replacement takes the older item's queue position: a volume drag must not jump
+    /// behind commands that were queued after its first move.
+    pub fn push(&mut self, item: QueuedCommand, priority: Priority) -> Option<QueuedCommand> {
+        let lane = match priority {
+            Priority::Application => &mut self.application,
+            Priority::Internal => &mut self.internal,
+        };
+        let Some(key) = item.command.coalescing_key() else {
+            lane.push_back(item);
+            return None;
+        };
+        let existing = lane
+            .iter_mut()
+            .find(|queued| queued.command.coalescing_key() == Some(key));
+        match existing {
+            Some(queued) => Some(std::mem::replace(queued, item)),
+            None => {
+                lane.push_back(item);
+                None
+            }
+        }
+    }
+
+    pub fn pop_ready(&mut self, now: Instant) -> Option<QueuedCommand> {
+        if now < self.ready_at {
+            return None;
+        }
+        let popped = self
+            .application
+            .pop_front()
+            .or_else(|| self.internal.pop_front())?;
+        self.ready_at = now + TELNET_COMMAND_INTERVAL + TELNET_SEND_MARGIN;
+        Some(popped)
+    }
+
+    /// Holds the next send until `POWER_ON_SETTLE` after `sent_at`, the moment `PWON` went out.
+    pub fn hold_after_power_on(&mut self, sent_at: Instant) {
+        self.ready_at = self.ready_at.max(sent_at + POWER_ON_SETTLE);
+    }
+
+    pub fn next_ready_at(&self) -> Option<Instant> {
+        if self.is_empty() {
+            return None;
+        }
+        Some(self.ready_at)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.application.is_empty() && self.internal.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use denon_protocol::{Volume, Zone};
+
+    fn set_volume(zone: Zone, digits: &str) -> Command {
+        Command::SetVolume {
+            zone,
+            volume: Volume::from_telnet(digits).unwrap(),
+        }
+    }
+
+    fn item(command: Command, ticket: u64) -> QueuedCommand {
+        QueuedCommand { command, ticket }
+    }
+
+    fn mute(ticket: u64) -> QueuedCommand {
+        item(
+            Command::Mute {
+                zone: Zone::Main,
+                muted: true,
+            },
+            ticket,
+        )
+    }
+
+    const STEP: Duration = Duration::from_millis(10);
+
+    fn drain(queue: &mut CommandQueue, start: Instant) -> Vec<(Duration, QueuedCommand)> {
+        let mut popped = Vec::new();
+        let mut now = start;
+        while !queue.is_empty() {
+            if let Some(entry) = queue.pop_ready(now) {
+                popped.push((now - start, entry));
+            }
+            now += STEP;
+        }
+        popped
+    }
+
+    #[test]
+    fn never_two_pops_within_interval() {
+        let start = Instant::now();
+        let mut queue = CommandQueue::new(start);
+        for ticket in 0..5 {
+            queue.push(mute(ticket), Priority::Application);
+        }
+        let pops = drain(&mut queue, start);
+        assert_eq!(pops.len(), 5);
+        assert_eq!(pops[0].0, Duration::ZERO);
+        for pair in pops.windows(2) {
+            assert!(pair[1].0 - pair[0].0 >= TELNET_COMMAND_INTERVAL + TELNET_SEND_MARGIN);
+        }
+    }
+
+    #[test]
+    fn next_ready_at_reports_the_paced_instant() {
+        let start = Instant::now();
+        let mut queue = CommandQueue::new(start);
+        assert_eq!(queue.next_ready_at(), None);
+        queue.push(mute(1), Priority::Application);
+        queue.push(mute(2), Priority::Application);
+        assert_eq!(queue.next_ready_at(), Some(start));
+        queue.pop_ready(start).unwrap();
+        let expected = start + TELNET_COMMAND_INTERVAL + TELNET_SEND_MARGIN;
+        assert_eq!(queue.next_ready_at(), Some(expected));
+        assert!(queue.pop_ready(expected - STEP).is_none());
+        assert_eq!(queue.pop_ready(expected).unwrap().ticket, 2);
+    }
+
+    #[test]
+    fn power_on_holds_the_next_send() {
+        let start = Instant::now();
+        let mut queue = CommandQueue::new(start);
+        queue.push(mute(1), Priority::Application);
+        queue.push(mute(2), Priority::Application);
+        queue.pop_ready(start).unwrap();
+        queue.hold_after_power_on(start);
+        assert_eq!(queue.next_ready_at(), Some(start + POWER_ON_SETTLE));
+        assert!(queue.pop_ready(start + POWER_ON_SETTLE - STEP).is_none());
+        assert_eq!(queue.pop_ready(start + POWER_ON_SETTLE).unwrap().ticket, 2);
+    }
+
+    #[test]
+    fn application_before_internal() {
+        let start = Instant::now();
+        let mut queue = CommandQueue::new(start);
+        queue.push(mute(1), Priority::Internal);
+        queue.push(mute(2), Priority::Application);
+        queue.push(mute(3), Priority::Application);
+        let order: Vec<u64> = drain(&mut queue, start)
+            .into_iter()
+            .map(|(_, popped)| popped.ticket)
+            .collect();
+        assert_eq!(order, vec![2, 3, 1]);
+    }
+
+    #[test]
+    fn volume_commands_coalesce_per_zone() {
+        let start = Instant::now();
+        let mut queue = CommandQueue::new(start);
+        assert!(
+            queue
+                .push(item(set_volume(Zone::Main, "40"), 1), Priority::Application)
+                .is_none()
+        );
+        queue.push(
+            item(set_volume(Zone::Zone2, "30"), 2),
+            Priority::Application,
+        );
+        let first = queue
+            .push(item(set_volume(Zone::Main, "41"), 3), Priority::Application)
+            .unwrap();
+        let second = queue
+            .push(item(set_volume(Zone::Main, "42"), 4), Priority::Application)
+            .unwrap();
+        assert_eq!((first.ticket, second.ticket), (1, 3));
+
+        let remaining: Vec<QueuedCommand> = drain(&mut queue, start)
+            .into_iter()
+            .map(|(_, popped)| popped)
+            .collect();
+        // The merged item keeps the first item's position (ahead of Zone2) but carries the
+        // newest content, so a volume drag does not jump behind later commands.
+        assert_eq!(
+            remaining,
+            vec![
+                item(set_volume(Zone::Main, "42"), 4),
+                item(set_volume(Zone::Zone2, "30"), 2),
+            ]
+        );
+    }
+
+    #[test]
+    fn step_volume_never_coalesces() {
+        let mut queue = CommandQueue::new(Instant::now());
+        let step = |ticket| {
+            item(
+                Command::StepVolume {
+                    zone: Zone::Main,
+                    up: true,
+                },
+                ticket,
+            )
+        };
+        assert!(queue.push(step(1), Priority::Application).is_none());
+        assert!(queue.push(step(2), Priority::Application).is_none());
+        assert!(!queue.is_empty());
+    }
+}

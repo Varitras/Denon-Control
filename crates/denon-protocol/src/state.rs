@@ -1,0 +1,584 @@
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
+
+use crate::change::{
+    Changed, Channel, DynamicCompression, DynamicVolumeLevel, MultEqMode, SleepTimer, SoundMode,
+    Source, StateChange, Zone, shortened,
+};
+use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume, VolumeDisplay};
+
+pub const UNRECOGNISED_LINE_CAPACITY: usize = 200;
+const WIRED_MAC_INTERFACE: &str = "MAC";
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Identity {
+    pub model: String,
+    pub mac: Option<String>,
+    pub serial: Option<String>,
+    /// Version per firmware part: the `SSINFFRM` parts (`AVR`, `DTS` …) and the version
+    /// entries of the `VIALL` dump (`MAIN`, `DSP`, `HEOSVER` …) under the device's names.
+    pub firmware: BTreeMap<String, String>,
+}
+
+impl fmt::Debug for Identity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Identity")
+            .field("model", &self.model)
+            .field("mac", &self.mac.as_deref().map(shortened))
+            .field("serial", &self.serial.as_deref().map(shortened))
+            .field("firmware", &self.firmware)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ZoneState {
+    pub power: Option<bool>,
+    pub volume: Option<Volume>,
+    /// The device's display preference for volume; read over HTTP during synchronisation,
+    /// so only the main zone carries it.
+    pub volume_display: Option<VolumeDisplay>,
+    pub muted: Option<bool>,
+    pub source: Option<Source>,
+    pub sleep: Option<SleepTimer>,
+    pub quick_select: Option<u8>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiracSlotState {
+    pub name: Option<String>,
+    pub filter_loaded: Option<bool>,
+    pub filter_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AudioState {
+    pub sound_mode: Option<SoundMode>,
+    pub dynamic_eq: Option<bool>,
+    pub dynamic_volume: Option<DynamicVolumeLevel>,
+    pub mult_eq: Option<MultEqMode>,
+    pub reference_level: Option<u8>,
+    /// `Some(None)` when the receiver reported the Dirac filter off.
+    pub dirac_active_slot: Option<Option<u8>>,
+    pub dirac_slots: BTreeMap<u8, DiracSlotState>,
+    pub tone_control: Option<bool>,
+    pub subwoofer_mode: Option<bool>,
+    pub bass: Option<i8>,
+    pub treble: Option<i8>,
+    pub subwoofer_levels: BTreeMap<u8, ChannelLevel>,
+    pub channel_volumes: BTreeMap<Channel, ChannelLevel>,
+    pub lfe: Option<i8>,
+    pub dynamic_compression: Option<DynamicCompression>,
+    pub cinema_eq: Option<bool>,
+    pub loudness_management: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignalState {
+    pub input_format: Option<String>,
+    pub sample_rate: Option<String>,
+    pub channel_layout: Option<String>,
+    pub input_resolution: Option<String>,
+    pub output_resolution: Option<String>,
+    /// Raw `OPINFASP` digit map; not decoded because its channel order is undocumented.
+    pub active_speakers: Option<String>,
+    /// Raw `OPINFINS` digit map; not decoded because its channel order is undocumented.
+    pub input_channels: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceInfo {
+    pub name: Option<String>,
+    pub used: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReceiverState {
+    /// Established by synchronisation from `Deviceinfo.xml`; firmware, MAC and serial lines
+    /// only complete it and are dropped while it is `None`, because a model is always required.
+    pub identity: Option<Identity>,
+    pub system_power: Option<bool>,
+    /// Main zone volume limit (`MVMAX`); the receiver reports none for zone 2.
+    pub maximum_volume: Option<Volume>,
+    pub main: ZoneState,
+    pub zone2: ZoneState,
+    pub audio: AudioState,
+    pub signal: SignalState,
+    /// Keyed by the device source token (`Source`'s `Display`).
+    pub sources: BTreeMap<String, SourceInfo>,
+    /// HEOS now playing, kept only while the main zone plays a HEOS source.
+    pub media: Option<NowPlaying>,
+    /// Input signal and active speakers as the receiver's info screen shows them; read over
+    /// Web Control, so `None` until the first read after synchronisation succeeded.
+    pub speaker_map: Option<SpeakerMap>,
+    /// The most recent lines no parser rule recognised, oldest first. Diagnostics, not a
+    /// value change, so `apply` returns `None` for them.
+    pub unrecognised: VecDeque<String>,
+}
+
+impl ReceiverState {
+    /// Applies one parsed line; returns `Some` only when a stored value changed. For
+    /// denon-core's own use; `StateChange` is not part of the application surface.
+    #[doc(hidden)]
+    pub fn apply(&mut self, change: StateChange) -> Option<Changed> {
+        match change {
+            StateChange::SystemPower { on } => {
+                update(&mut self.system_power, on).then_some(Changed::SystemPower { on })
+            }
+            StateChange::ZonePower { zone, on } => update(&mut self.zone_mut(zone).power, on)
+                .then_some(Changed::ZonePower { zone, on }),
+            StateChange::ZoneVolume { zone, volume } => {
+                update(&mut self.zone_mut(zone).volume, volume)
+                    .then_some(Changed::ZoneVolume { zone, volume })
+            }
+            StateChange::MaximumVolume(volume) => {
+                update(&mut self.maximum_volume, volume).then_some(Changed::MaximumVolume(volume))
+            }
+            StateChange::ZoneMute { zone, muted } => update(&mut self.zone_mut(zone).muted, muted)
+                .then_some(Changed::ZoneMute { zone, muted }),
+            StateChange::ZoneSource { zone, source } => {
+                update(&mut self.zone_mut(zone).source, source.clone())
+                    .then_some(Changed::ZoneSource { zone, source })
+            }
+            StateChange::Sleep { zone, timer } => update(&mut self.zone_mut(zone).sleep, timer)
+                .then_some(Changed::Sleep { zone, timer }),
+            StateChange::QuickSelect { zone, slot } => {
+                update(&mut self.zone_mut(zone).quick_select, slot)
+                    .then_some(Changed::QuickSelect { zone, slot })
+            }
+            StateChange::SoundMode(mode) => {
+                update(&mut self.audio.sound_mode, mode.clone()).then_some(Changed::SoundMode(mode))
+            }
+            StateChange::DynamicEq(on) => {
+                update(&mut self.audio.dynamic_eq, on).then_some(Changed::DynamicEq(on))
+            }
+            StateChange::DynamicVolume(level) => {
+                update(&mut self.audio.dynamic_volume, level.clone())
+                    .then_some(Changed::DynamicVolume(level))
+            }
+            StateChange::MultEq(mode) => {
+                update(&mut self.audio.mult_eq, mode.clone()).then_some(Changed::MultEq(mode))
+            }
+            StateChange::ReferenceLevel(level) => update(&mut self.audio.reference_level, level)
+                .then_some(Changed::ReferenceLevel(level)),
+            StateChange::ToneControl(on) => {
+                update(&mut self.audio.tone_control, on).then_some(Changed::ToneControl(on))
+            }
+            StateChange::SubwooferMode(on) => {
+                update(&mut self.audio.subwoofer_mode, on).then_some(Changed::SubwooferMode(on))
+            }
+            StateChange::Bass(level) => {
+                update(&mut self.audio.bass, level).then_some(Changed::Bass(level))
+            }
+            StateChange::Treble(level) => {
+                update(&mut self.audio.treble, level).then_some(Changed::Treble(level))
+            }
+            StateChange::SubwooferLevel { index, level } => {
+                update_entry(&mut self.audio.subwoofer_levels, index, level)
+                    .then_some(Changed::SubwooferLevel { index, level })
+            }
+            StateChange::ChannelVolume { channel, level } => {
+                update_entry(&mut self.audio.channel_volumes, channel.clone(), level)
+                    .then_some(Changed::ChannelVolume { channel, level })
+            }
+            StateChange::Lfe(level) => {
+                update(&mut self.audio.lfe, level).then_some(Changed::Lfe(level))
+            }
+            StateChange::DynamicCompression(level) => {
+                update(&mut self.audio.dynamic_compression, level.clone())
+                    .then_some(Changed::DynamicCompression(level))
+            }
+            StateChange::CinemaEq(on) => {
+                update(&mut self.audio.cinema_eq, on).then_some(Changed::CinemaEq(on))
+            }
+            StateChange::LoudnessManagement(on) => update(&mut self.audio.loudness_management, on)
+                .then_some(Changed::LoudnessManagement(on)),
+            StateChange::DiracActiveSlot(slot) => update(&mut self.audio.dirac_active_slot, slot)
+                .then_some(Changed::DiracActiveSlot(slot)),
+            StateChange::DiracSlotName { index, name } => {
+                update(&mut self.dirac_slot_mut(index).name, name.clone())
+                    .then_some(Changed::DiracSlotName { index, name })
+            }
+            StateChange::DiracSlotFilterLoaded { index, loaded } => {
+                update(&mut self.dirac_slot_mut(index).filter_loaded, loaded)
+                    .then_some(Changed::DiracSlotFilterLoaded { index, loaded })
+            }
+            StateChange::DiracSlotFilterType { index, filter_type } => update(
+                &mut self.dirac_slot_mut(index).filter_type,
+                filter_type.clone(),
+            )
+            .then_some(Changed::DiracSlotFilterType { index, filter_type }),
+            StateChange::InputFormat(format) => {
+                update(&mut self.signal.input_format, format.clone())
+                    .then_some(Changed::InputFormat(format))
+            }
+            StateChange::SampleRate(rate) => update(&mut self.signal.sample_rate, rate.clone())
+                .then_some(Changed::SampleRate(rate)),
+            StateChange::ChannelLayout(layout) => {
+                update(&mut self.signal.channel_layout, layout.clone())
+                    .then_some(Changed::ChannelLayout(layout))
+            }
+            StateChange::InputResolution(resolution) => {
+                update(&mut self.signal.input_resolution, resolution.clone())
+                    .then_some(Changed::InputResolution(resolution))
+            }
+            StateChange::OutputResolution(resolution) => {
+                update(&mut self.signal.output_resolution, resolution.clone())
+                    .then_some(Changed::OutputResolution(resolution))
+            }
+            StateChange::ActiveSpeakers(map) => {
+                update(&mut self.signal.active_speakers, map.clone())
+                    .then_some(Changed::ActiveSpeakers(map))
+            }
+            StateChange::InputChannels(map) => update(&mut self.signal.input_channels, map.clone())
+                .then_some(Changed::InputChannels(map)),
+            StateChange::SourceName { source, name } => {
+                update(&mut self.source_mut(&source).name, name.clone())
+                    .then_some(Changed::SourceName { source, name })
+            }
+            StateChange::SourceUsage { source, used } => {
+                update(&mut self.source_mut(&source).used, used)
+                    .then_some(Changed::SourceUsage { source, used })
+            }
+            StateChange::Firmware { part, version } => {
+                let firmware = &mut self.identity.as_mut()?.firmware;
+                update_entry(firmware, part.clone(), version.clone())
+                    .then_some(Changed::Firmware { part, version })
+            }
+            StateChange::MacAddress { interface, address } => {
+                // Identity holds the wired MAC only; Wi-Fi and Bluetooth addresses are dropped.
+                if interface != WIRED_MAC_INTERFACE {
+                    return None;
+                }
+                let mac = &mut self.identity.as_mut()?.mac;
+                update(mac, address.as_str().to_owned()).then_some(Changed::MacAddress(address))
+            }
+            StateChange::SerialNumber(serial) => {
+                let stored = &mut self.identity.as_mut()?.serial;
+                update(stored, serial.as_str().to_owned()).then_some(Changed::SerialNumber(serial))
+            }
+            StateChange::Ignored { .. } => None,
+            StateChange::Unrecognised(line) => {
+                self.remember_unrecognised(line);
+                None
+            }
+        }
+    }
+
+    /// Media comes from HEOS, not from a Telnet line, so it has its own entry point.
+    pub fn set_media(&mut self, media: Option<NowPlaying>) -> Option<Changed> {
+        if self.media == media {
+            return None;
+        }
+        self.media.clone_from(&media);
+        Some(Changed::Media(media))
+    }
+
+    /// The speaker map comes from Web Control, not from a Telnet line.
+    pub fn set_speaker_map(&mut self, map: SpeakerMap) -> Option<Changed> {
+        update(&mut self.speaker_map, map.clone()).then_some(Changed::SpeakerMap(map))
+    }
+
+    fn zone_mut(&mut self, zone: Zone) -> &mut ZoneState {
+        match zone {
+            Zone::Main => &mut self.main,
+            Zone::Zone2 => &mut self.zone2,
+        }
+    }
+
+    fn dirac_slot_mut(&mut self, index: u8) -> &mut DiracSlotState {
+        self.audio.dirac_slots.entry(index).or_default()
+    }
+
+    fn source_mut(&mut self, source: &Source) -> &mut SourceInfo {
+        self.sources.entry(source.to_string()).or_default()
+    }
+
+    fn remember_unrecognised(&mut self, line: String) {
+        if self.unrecognised.len() >= UNRECOGNISED_LINE_CAPACITY {
+            self.unrecognised.pop_front();
+        }
+        self.unrecognised.push_back(line);
+    }
+}
+
+/// Stores `value`; true when it differs from what was stored before.
+fn update<T: PartialEq>(slot: &mut Option<T>, value: T) -> bool {
+    if slot.as_ref() == Some(&value) {
+        return false;
+    }
+    *slot = Some(value);
+    true
+}
+
+fn update_entry<K: Ord, V: PartialEq>(map: &mut BTreeMap<K, V>, key: K, value: V) -> bool {
+    if map.get(&key) == Some(&value) {
+        return false;
+    }
+    map.insert(key, value);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn volume(digits: &str) -> Volume {
+        Volume::from_telnet(digits).unwrap()
+    }
+
+    #[test]
+    fn apply_reports_change_only_once() {
+        let mut state = ReceiverState::default();
+        let change = StateChange::ZoneVolume {
+            zone: Zone::Main,
+            volume: volume("55"),
+        };
+        assert_eq!(
+            state.apply(change.clone()),
+            Some(Changed::ZoneVolume {
+                zone: Zone::Main,
+                volume: volume("55")
+            })
+        );
+        assert_eq!(state.apply(change), None);
+        assert_eq!(state.main.volume, Some(volume("55")));
+        assert_eq!(state.zone2.volume, None);
+    }
+
+    #[test]
+    fn unknown_values_stay_none() {
+        let state = ReceiverState::default();
+        assert_eq!(state.main.volume, None);
+        assert_eq!(state.main.power, None);
+        assert_eq!(state.audio.sound_mode, None);
+        assert_eq!(state.signal.sample_rate, None);
+        assert!(state.identity.is_none());
+    }
+
+    #[test]
+    fn unrecognised_buffer_is_capped() {
+        let mut state = ReceiverState::default();
+        for number in 0..250 {
+            state.apply(StateChange::Unrecognised(format!("LINE{number}")));
+        }
+        assert_eq!(state.unrecognised.len(), UNRECOGNISED_LINE_CAPACITY);
+        assert_eq!(
+            state.unrecognised.front().map(String::as_str),
+            Some("LINE50")
+        );
+        assert_eq!(
+            state.unrecognised.back().map(String::as_str),
+            Some("LINE249")
+        );
+    }
+
+    #[test]
+    fn identity_debug_hides_mac_and_serial() {
+        let identity = Identity {
+            model: "AVC-X3800H".to_owned(),
+            mac: Some("020000000001".to_owned()),
+            serial: Some("ABCD0123456789".to_owned()),
+            firmware: BTreeMap::new(),
+        };
+        let debug = format!("{identity:?}");
+        assert!(!debug.contains("02000000"), "{debug}");
+        assert!(!debug.contains("ABCD012345"), "{debug}");
+        assert!(debug.contains("0001") && debug.contains("6789"), "{debug}");
+    }
+
+    #[test]
+    fn identity_details_complete_an_established_identity_only() {
+        let mut state = ReceiverState::default();
+        let firmware = StateChange::Firmware {
+            part: "AVR".to_owned(),
+            version: "1.0".to_owned(),
+        };
+        assert_eq!(state.apply(firmware.clone()), None);
+        assert!(state.identity.is_none());
+
+        state.identity = Some(Identity {
+            model: "AVC-X3800H".to_owned(),
+            mac: None,
+            serial: None,
+            firmware: BTreeMap::new(),
+        });
+        assert!(state.apply(firmware).is_some());
+        let mac = crate::DeviceIdentifier::new("020000000001");
+        assert_eq!(
+            state.apply(StateChange::MacAddress {
+                interface: "WIFIMAC".to_owned(),
+                address: mac.clone()
+            }),
+            None
+        );
+        assert_eq!(
+            state.apply(StateChange::MacAddress {
+                interface: "MAC".to_owned(),
+                address: mac.clone()
+            }),
+            Some(Changed::MacAddress(mac))
+        );
+        let identity = state.identity.unwrap();
+        assert_eq!(
+            identity.firmware.get("AVR").map(String::as_str),
+            Some("1.0")
+        );
+        assert_eq!(identity.mac.as_deref(), Some("020000000001"));
+    }
+
+    #[test]
+    fn map_entries_report_changes_per_key() {
+        let mut state = ReceiverState::default();
+        let zero = ChannelLevel::from_telnet("50").unwrap();
+        let first = StateChange::SubwooferLevel {
+            index: 1,
+            level: zero,
+        };
+        let second = StateChange::SubwooferLevel {
+            index: 2,
+            level: zero,
+        };
+        assert!(state.apply(first.clone()).is_some());
+        assert!(state.apply(second).is_some());
+        assert_eq!(state.apply(first), None);
+        assert_eq!(state.audio.subwoofer_levels.len(), 2);
+
+        let tv = Source::from_token("TV");
+        assert!(
+            state
+                .apply(StateChange::SourceName {
+                    source: tv.clone(),
+                    name: "TV Audio".to_owned()
+                })
+                .is_some()
+        );
+        assert!(
+            state
+                .apply(StateChange::SourceUsage {
+                    source: tv,
+                    used: true
+                })
+                .is_some()
+        );
+        assert_eq!(
+            state.sources.get("TV"),
+            Some(&SourceInfo {
+                name: Some("TV Audio".to_owned()),
+                used: Some(true)
+            })
+        );
+    }
+
+    #[test]
+    fn undocumented_device_info_never_reaches_identity() {
+        let mut state = ReceiverState {
+            identity: Some(Identity {
+                model: "AVC-X3800H".to_owned(),
+                mac: None,
+                serial: None,
+                firmware: BTreeMap::new(),
+            }),
+            ..ReceiverState::default()
+        };
+        for line in [
+            "VIALLPRODUCTID:000100000001",
+            "VIALLRSTR:000000000001",
+            "VIALLHEOSLCL:en_EU",
+            "VIALLHEOSCNF:Production",
+            "VIALLCMP:NG",
+        ] {
+            assert_eq!(
+                state.apply(crate::parse_line(line.as_bytes())),
+                None,
+                "{line}"
+            );
+        }
+        assert!(state.apply(crate::parse_line(b"VIALLDSP:39.30")).is_some());
+        let firmware = &state.identity.as_ref().unwrap().firmware;
+        assert_eq!(firmware.keys().collect::<Vec<_>>(), ["DSP"]);
+        assert!(state.unrecognised.is_empty(), "{:?}", state.unrecognised);
+    }
+
+    #[test]
+    fn dirac_slot_details_are_stored_per_slot() {
+        let mut state = ReceiverState::default();
+        for line in [
+            "OPDLSSL1NAME SLOT_ONE",
+            "OPDLSSL1IMP ON",
+            "OPDLSSL2TYP FULL",
+        ] {
+            assert!(
+                state.apply(crate::parse_line(line.as_bytes())).is_some(),
+                "{line}"
+            );
+        }
+        assert_eq!(
+            state.audio.dirac_slots.get(&1),
+            Some(&DiracSlotState {
+                name: Some("SLOT_ONE".to_owned()),
+                filter_loaded: Some(true),
+                filter_type: None,
+            })
+        );
+        assert_eq!(
+            state
+                .audio
+                .dirac_slots
+                .get(&2)
+                .and_then(|slot| slot.filter_type.as_deref()),
+            Some("FULL")
+        );
+    }
+
+    #[test]
+    fn subwoofer_mode_is_stored() {
+        let mut state = ReceiverState::default();
+        assert_eq!(
+            state.apply(StateChange::SubwooferMode(false)),
+            Some(Changed::SubwooferMode(false))
+        );
+        assert_eq!(state.audio.subwoofer_mode, Some(false));
+    }
+
+    #[test]
+    fn media_change_is_reported_once() {
+        let mut state = ReceiverState::default();
+        let playing = NowPlaying {
+            song: Some("SONG".to_owned()),
+            ..NowPlaying::default()
+        };
+        assert_eq!(
+            state.set_media(Some(playing.clone())),
+            Some(Changed::Media(Some(playing.clone())))
+        );
+        assert_eq!(state.set_media(Some(playing)), None);
+        assert_eq!(state.set_media(None), Some(Changed::Media(None)));
+        assert_eq!(state.set_media(None), None);
+        assert_eq!(state.media, None);
+    }
+
+    #[test]
+    fn speaker_map_change_is_reported_once() {
+        let mut state = ReceiverState::default();
+        let map = SpeakerMap {
+            input_signal: Vec::new(),
+            active_speakers: Vec::new(),
+            skipped_entries: 0,
+        };
+        assert_eq!(
+            state.set_speaker_map(map.clone()),
+            Some(Changed::SpeakerMap(map.clone()))
+        );
+        assert_eq!(state.set_speaker_map(map.clone()), None);
+        assert_eq!(state.speaker_map, Some(map));
+    }
+
+    #[test]
+    fn maximum_volume_belongs_to_the_receiver() {
+        let mut state = ReceiverState::default();
+        state.apply(StateChange::MaximumVolume(volume("84")));
+        assert_eq!(state.maximum_volume, Some(volume("84")));
+    }
+}

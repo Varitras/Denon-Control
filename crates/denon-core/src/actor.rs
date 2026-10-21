@@ -1,0 +1,940 @@
+//! One task per receiver owns its Telnet connection, the paced command queue, the connection
+//! state machine and the state model; consumers talk to it through a `ReceiverHandle`.
+
+mod pending;
+mod sync;
+
+use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use denon_protocol::{
+    Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity, NowPlaying, QueryTarget,
+    ReceiverState, SpeakerMap, StateChange, VolumeDisplay, XmlElement, Zone, encode, parse_line,
+};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::time::Instant;
+use tracing::Instrument;
+
+use self::pending::{Confirmations, Reply, Resolved, answer};
+use self::sync::{Progress, SYNCHRONISATION_QUERIES, Synchronisation};
+use crate::auxiliary::{Auxiliary, HeosSession, is_heos_source};
+use crate::configuration::DeviceConfiguration;
+use crate::connection::{
+    BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
+};
+use crate::error::Error;
+use crate::heos_link::HEOS_PORT;
+use crate::http::{DEVICE_INFO_PORT, DIRAC_PORT, WEB_CONTROL_HTTP_PORT, WEB_CONTROL_HTTPS_PORT};
+use crate::queue::{CommandQueue, Priority, QueuedCommand};
+use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
+
+/// A subscriber that falls further behind gets `Lagged` and resynchronises from `snapshot()`.
+pub const EVENT_CHANNEL_CAPACITY: usize = 256;
+/// Callers wait for room instead of piling up requests without bound.
+const REQUEST_CHANNEL_CAPACITY: usize = 64;
+
+/// What subscribers receive. A subscriber that mirrors the state from events must drop its
+/// mirror on `StateReset`: values the new connection does not report again (push-only channel
+/// volumes, slots or sources the device no longer has, the identity) produce no `Changed` event
+/// that would overwrite them. The snapshot holds the reset state when the event arrives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Changed(Changed),
+    Connection(ConnectionState),
+    UnrecognisedLine(String),
+    /// Published at the start of every synchronisation, before its `Changed` events.
+    StateReset,
+}
+
+/// A command the receiver carried out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Confirmation {
+    /// The Telnet line of the command; for coalesced callers the line actually sent.
+    pub line: String,
+    /// From sending to the confirming line; zero when the value was already current and
+    /// nothing was sent.
+    pub latency: Duration,
+}
+
+/// The connection lives here, not in `ReceiverState`, because `ConnectionState` is a core type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    pub connection: ConnectionState,
+    pub state: ReceiverState,
+    /// What the receiver reported about itself in `Deviceinfo.xml` (zone count, Dirac,
+    /// Audyssey), so applications can hide controls the model lacks. `None` until that read
+    /// succeeded on the current connection. Its `maximum_volume` stays `None`; the live limit
+    /// is `state.maximum_volume`.
+    pub capabilities: Option<Capabilities>,
+}
+
+/// Ports other than the receiver's fixed ones exist only for the simulator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DevicePorts {
+    pub telnet: u16,
+    pub device_info: u16,
+    /// First Web Control candidate, plain HTTP.
+    pub web_control_http: u16,
+    /// Second Web Control candidate, HTTPS with a self-signed certificate.
+    pub web_control_https: u16,
+    pub dirac: u16,
+    pub heos: u16,
+}
+
+impl Default for DevicePorts {
+    fn default() -> Self {
+        Self {
+            telnet: TELNET_PORT,
+            device_info: DEVICE_INFO_PORT,
+            web_control_http: WEB_CONTROL_HTTP_PORT,
+            web_control_https: WEB_CONTROL_HTTPS_PORT,
+            dirac: DIRAC_PORT,
+            heos: HEOS_PORT,
+        }
+    }
+}
+
+pub struct Receiver;
+
+impl Receiver {
+    /// Starts the actor on the current tokio runtime; it connects right away.
+    pub fn spawn(device: DeviceConfiguration) -> ReceiverHandle {
+        Self::spawn_at(device, DevicePorts::default())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn spawn_with_ports(device: DeviceConfiguration, ports: DevicePorts) -> ReceiverHandle {
+        Self::spawn_at(device, ports)
+    }
+
+    fn spawn_at(device: DeviceConfiguration, ports: DevicePorts) -> ReceiverHandle {
+        let (requests, request_receiver) = mpsc::channel(REQUEST_CHANNEL_CAPACITY);
+        let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
+        let (snapshot, snapshot_receiver) = watch::channel(Snapshot {
+            connection: ConnectionState::Disconnected,
+            state: ReceiverState::default(),
+            capabilities: None,
+        });
+        let (queue_idle, queue_idle_receiver) = watch::channel(true);
+        let (published_capabilities, capabilities_receiver) = watch::channel(None);
+        let auxiliary = Arc::new(Auxiliary::new(
+            &device,
+            ports,
+            queue_idle_receiver,
+            capabilities_receiver,
+        ));
+        let span = tracing::info_span!("receiver", name = %device.name);
+        let actor = Actor {
+            host: device.host,
+            ports,
+            auxiliary: Arc::clone(&auxiliary),
+            queue_idle,
+            published_capabilities,
+            heos_session: None,
+            heos_retry_at: None,
+            heos_failures: 0,
+            requests: request_receiver,
+            events: events.clone(),
+            snapshot,
+            machine: ConnectionMachine::new(),
+            queue: CommandQueue::new(Instant::now()),
+            queued_replies: HashMap::new(),
+            confirmations: Confirmations::default(),
+            synchronisation: None,
+            capabilities: None,
+            device_info_retry_at: None,
+            device_info_failures: 0,
+            next_ticket: 0,
+            reader: None,
+            writer: None,
+            connecting: None,
+            device_info_read: None,
+            speaker_map_read: None,
+            speaker_map_outdated: false,
+            speaker_map_unsupported: false,
+        };
+        tokio::spawn(actor.run().instrument(span));
+        ReceiverHandle {
+            requests,
+            events,
+            snapshot: snapshot_receiver,
+            auxiliary,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct ReceiverHandle {
+    requests: mpsc::Sender<Request>,
+    events: broadcast::Sender<Event>,
+    snapshot: watch::Receiver<Snapshot>,
+    auxiliary: Arc<Auxiliary>,
+}
+
+impl ReceiverHandle {
+    /// Queues `command` and waits until the receiver confirmed it or
+    /// `COMMAND_CONFIRM_DEADLINE` passed. Fails at once while the receiver is not online.
+    #[must_use = "a command can be refused or stay unconfirmed"]
+    pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
+        let (reply, answer) = oneshot::channel();
+        self.requests
+            .send(Request::Command { command, reply })
+            .await
+            .map_err(|_| Error::Shutdown)?;
+        answer.await.map_err(|_| Error::Shutdown)?
+    }
+
+    /// Changes from now on; see `Event::StateReset` for mirroring the state from events.
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.snapshot.borrow().clone()
+    }
+
+    /// One Web Control `/ajax` setup page (`area`, `type=kind`) with its raw codes. The Web
+    /// Control address is detected on the first read. Auxiliary reads of one receiver run one
+    /// at a time and only while no Telnet command is queued. A page the model does not offer
+    /// is `Error::Unsupported`.
+    pub async fn read_setup(&self, area: &str, kind: u16) -> Result<XmlElement, Error> {
+        self.auxiliary.read_setup(area, kind).await
+    }
+
+    /// `Error::Unsupported` on models without Dirac Live and while the capabilities are not
+    /// yet known.
+    pub async fn read_dirac_slots(&self) -> Result<Vec<DiracSlot>, Error> {
+        self.auxiliary.read_dirac_slots().await
+    }
+
+    /// The answers to the named AppCommand `Get…` commands, one element per command.
+    pub async fn read_app_command(&self, commands: &[&str]) -> Result<Vec<XmlElement>, Error> {
+        self.auxiliary.read_app_command(commands).await
+    }
+
+    /// HEOS now playing; `None` while the main zone plays no HEOS source, because HEOS
+    /// describes its streaming module, not what the receiver plays.
+    pub async fn read_now_playing(&self) -> Result<Option<NowPlaying>, Error> {
+        let snapshot = self.snapshot();
+        if !is_heos_source(snapshot.state.main.source.as_ref()) {
+            return Ok(None);
+        }
+        // The actor's session keeps the snapshot current; a second connection adds nothing.
+        if self.auxiliary.following_media() {
+            return Ok(snapshot.state.media);
+        }
+        self.auxiliary.read_now_playing().await
+    }
+
+    /// The info screen's input signal and active speakers, read now over Web Control; the
+    /// snapshot keeps its own copy current without this call.
+    pub async fn read_speaker_map(&self) -> Result<SpeakerMap, Error> {
+        self.auxiliary.read_speaker_map().await
+    }
+
+    /// Stops the actor of every clone of this handle; waiting callers get `Error::Shutdown`.
+    pub async fn shutdown(self) {
+        let (done, finished) = oneshot::channel();
+        if self.requests.send(Request::Shutdown(done)).await.is_err() {
+            return;
+        }
+        // An actor that is already gone has nothing left to finish.
+        let _ = finished.await;
+    }
+}
+
+enum Request {
+    Command { command: Command, reply: Reply },
+    Shutdown(oneshot::Sender<()>),
+}
+
+type Connecting = Pin<Box<dyn Future<Output = Result<(TelnetReader, TelnetWriter), Error>> + Send>>;
+type DeviceInfoRead = Pin<Box<dyn Future<Output = DeviceInfo> + Send>>;
+type SpeakerMapRead = Pin<Box<dyn Future<Output = Result<SpeakerMap, Error>> + Send>>;
+
+struct DeviceInfo {
+    capabilities: Result<Capabilities, Error>,
+    volume_display: Result<VolumeDisplay, Error>,
+}
+
+enum SynchronisationPhase {
+    ReadingDeviceInfo,
+    Querying(Synchronisation),
+}
+
+struct Actor {
+    host: String,
+    ports: DevicePorts,
+    auxiliary: Arc<Auxiliary>,
+    /// Auxiliary reads wait for `true`.
+    queue_idle: watch::Sender<bool>,
+    /// The copy of `capabilities` that auxiliary reads check.
+    published_capabilities: watch::Sender<Option<Capabilities>>,
+    heos_session: Option<HeosSession>,
+    /// Set after a HEOS session failed while the main zone still plays a HEOS source.
+    heos_retry_at: Option<Instant>,
+    heos_failures: usize,
+    requests: mpsc::Receiver<Request>,
+    events: broadcast::Sender<Event>,
+    /// The single copy of the state: the actor mutates it in place, handles clone it.
+    snapshot: watch::Sender<Snapshot>,
+    machine: ConnectionMachine,
+    queue: CommandQueue,
+    /// Callers per queued ticket; a coalesced ticket's callers move to its replacement.
+    queued_replies: HashMap<u64, Vec<Reply>>,
+    confirmations: Confirmations,
+    synchronisation: Option<SynchronisationPhase>,
+    /// Unknown until `Deviceinfo.xml` was read; capability-gated commands are refused until then.
+    capabilities: Option<Capabilities>,
+    device_info_retry_at: Option<Instant>,
+    device_info_failures: usize,
+    next_ticket: u64,
+    reader: Option<TelnetReader>,
+    writer: Option<TelnetWriter>,
+    connecting: Option<Connecting>,
+    device_info_read: Option<DeviceInfoRead>,
+    speaker_map_read: Option<SpeakerMapRead>,
+    /// The signal changed while `speaker_map_read` ran, so its page may predate the change.
+    speaker_map_outdated: bool,
+    /// The model does not offer the info page; reset with each connection.
+    speaker_map_unsupported: bool,
+}
+
+impl Actor {
+    async fn run(mut self) {
+        self.start_connecting(Instant::now());
+        loop {
+            let wake_at = self.next_wake_at(Instant::now());
+            tokio::select! {
+                request = self.requests.recv() => {
+                    let Some(Request::Command { command, reply }) = request else {
+                        self.stop();
+                        if let Some(Request::Shutdown(done)) = request {
+                            // The caller may have stopped waiting; the actor ends either way.
+                            let _ = done.send(());
+                        }
+                        return;
+                    };
+                    self.submit(command, reply);
+                }
+                connected = completion(&mut self.connecting) => {
+                    self.connecting = None;
+                    self.on_connected(connected);
+                }
+                device_info = completion(&mut self.device_info_read) => {
+                    self.device_info_read = None;
+                    self.on_device_info(device_info);
+                }
+                speaker_map = completion(&mut self.speaker_map_read) => {
+                    self.speaker_map_read = None;
+                    self.on_speaker_map(speaker_map);
+                }
+                media = next_media(&mut self.heos_session) => self.on_media(media),
+                line = next_line(&mut self.reader) => self.on_line(line),
+                () = sleep_until(wake_at) => self.on_timer().await,
+            }
+        }
+    }
+
+    /// Clamped to `now`: a past instant would make the timer fire on every loop turn.
+    fn next_wake_at(&self, now: Instant) -> Option<Instant> {
+        let queue = self
+            .writer
+            .as_ref()
+            .and(self.queue.next_ready_at())
+            .map(|ready_at| ready_at.max(now));
+        [
+            queue,
+            self.confirmations.next_deadline(),
+            self.machine.next_check_at(),
+            self.device_info_retry_at,
+            self.heos_retry_at,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    fn start_connecting(&mut self, now: Instant) {
+        self.machine.on_connect_started(now);
+        self.publish_connection();
+        let host = self.host.clone();
+        let port = self.ports.telnet;
+        self.connecting = Some(Box::pin(async move {
+            TelnetLink::connect(&host, port, CONNECT_DEADLINE).await
+        }));
+    }
+
+    fn on_connected(&mut self, connected: Result<(TelnetReader, TelnetWriter), Error>) {
+        let (reader, writer) = match connected {
+            Ok(link) => link,
+            Err(error) => return self.fail(Instant::now(), error),
+        };
+        if !self.machine.on_connected() {
+            return;
+        }
+        self.reader = Some(reader);
+        self.writer = Some(writer);
+        self.forget_previous_connection();
+        self.publish_connection();
+        self.synchronisation = Some(SynchronisationPhase::ReadingDeviceInfo);
+        self.start_device_info_read();
+    }
+
+    /// Push-only values (channel volumes) would otherwise stay stale forever, old capabilities
+    /// would bypass fail-closed gating, and a different device on the same host would merge
+    /// into the old identity. Last-known values stay visible while `Waiting`, marked by the
+    /// connection state; the diagnostics buffer is history, not state, and is kept.
+    fn forget_previous_connection(&mut self) {
+        self.speaker_map_unsupported = false;
+        self.set_capabilities(None);
+        self.clear_heos();
+        self.device_info_failures = 0;
+        self.snapshot.send_modify(|snapshot| {
+            let unrecognised = std::mem::take(&mut snapshot.state.unrecognised);
+            snapshot.state = ReceiverState {
+                unrecognised,
+                ..ReceiverState::default()
+            };
+        });
+        self.publish(Event::StateReset);
+    }
+
+    fn start_device_info_read(&mut self) {
+        let auxiliary = Arc::clone(&self.auxiliary);
+        self.device_info_read = Some(Box::pin(async move {
+            let (capabilities, volume_display) = tokio::join!(
+                auxiliary.read_capabilities(),
+                auxiliary.read_volume_display()
+            );
+            DeviceInfo {
+                capabilities,
+                volume_display,
+            }
+        }));
+    }
+
+    fn on_device_info(&mut self, device_info: DeviceInfo) {
+        let now = Instant::now();
+        // Identity and volume display publish no event: no `Changed` variant carries them and
+        // subscribers read them from the snapshot.
+        if let Ok(display) = device_info.volume_display {
+            self.snapshot
+                .send_modify(|snapshot| snapshot.state.main.volume_display = Some(display));
+        }
+        let learned = match device_info.capabilities {
+            Ok(capabilities) => {
+                self.establish_identity(&capabilities);
+                self.set_capabilities(Some(capabilities));
+                self.device_info_failures = 0;
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, "device info unavailable");
+                false
+            }
+        };
+        let reading_for_synchronisation = matches!(
+            self.synchronisation,
+            Some(SynchronisationPhase::ReadingDeviceInfo)
+        );
+        if reading_for_synchronisation {
+            self.start_synchronisation_queries();
+            return;
+        }
+        if learned {
+            // Queries for gated families were skipped while capabilities were unknown.
+            self.enqueue_queries();
+            return;
+        }
+        self.schedule_device_info_retry(now);
+    }
+
+    fn set_capabilities(&mut self, capabilities: Option<Capabilities>) {
+        self.published_capabilities
+            .send_replace(capabilities.clone());
+        self.snapshot
+            .send_modify(|snapshot| snapshot.capabilities.clone_from(&capabilities));
+        self.capabilities = capabilities;
+    }
+
+    /// Identity must exist before the firmware lines arrive, or the state model drops them.
+    fn establish_identity(&mut self, capabilities: &Capabilities) {
+        self.snapshot.send_modify(|snapshot| {
+            let identity = snapshot.state.identity.get_or_insert_with(|| Identity {
+                model: capabilities.model.clone(),
+                mac: None,
+                serial: None,
+                firmware: BTreeMap::new(),
+            });
+            identity.model.clone_from(&capabilities.model);
+            if let Some(mac) = &capabilities.mac {
+                identity.mac = Some(mac.as_str().to_owned());
+            }
+        });
+    }
+
+    fn schedule_device_info_retry(&mut self, now: Instant) {
+        self.device_info_retry_at = Some(now + next_backoff(&mut self.device_info_failures));
+    }
+
+    fn start_synchronisation_queries(&mut self) {
+        let mut round = Synchronisation::default();
+        for target in SYNCHRONISATION_QUERIES {
+            let command = Command::Query(target);
+            if self.encode_for_device(&command).is_err() {
+                continue;
+            }
+            let ticket = self.enqueue(command, Priority::Internal, Vec::new());
+            round.track(ticket, target);
+        }
+        self.synchronisation = Some(SynchronisationPhase::Querying(round));
+    }
+
+    fn enqueue_queries(&mut self) {
+        for target in SYNCHRONISATION_QUERIES {
+            let command = Command::Query(target);
+            if self.encode_for_device(&command).is_ok() {
+                self.enqueue(command, Priority::Internal, Vec::new());
+            }
+        }
+    }
+
+    fn on_line(&mut self, line: Result<Vec<u8>, Error>) {
+        let now = Instant::now();
+        let bytes = match line {
+            Ok(bytes) => bytes,
+            Err(error) => return self.fail(now, error),
+        };
+        self.machine.on_line_received(now);
+        let change = parse_line(&bytes);
+        let unrecognised = match &change {
+            StateChange::Unrecognised(line) => Some(line.clone()),
+            _ => None,
+        };
+        self.apply(change.clone());
+        if let Some(line) = unrecognised {
+            self.publish(Event::UnrecognisedLine(line));
+        }
+        for resolved in self.confirmations.on_change(&change, now) {
+            self.on_resolved(resolved, now);
+        }
+    }
+
+    /// The state is updated before the event goes out, so a subscriber that reads the
+    /// snapshot on an event already sees the new value.
+    fn apply(&mut self, change: StateChange) {
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.apply(change);
+            changed.is_some()
+        });
+        let Some(changed) = changed else {
+            return;
+        };
+        let main_source_changed = matches!(
+            changed,
+            Changed::ZoneSource {
+                zone: Zone::Main,
+                ..
+            }
+        );
+        let signal_channels_changed = matches!(
+            changed,
+            Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
+        );
+        self.publish(Event::Changed(changed));
+        if main_source_changed {
+            self.follow_heos_source();
+        }
+        // During synchronisation the read that follows it covers the change.
+        if signal_channels_changed && self.machine.state() == ConnectionState::Online {
+            self.refresh_speaker_map();
+        }
+    }
+
+    /// The Telnet digit maps only tell that the channels changed; their order is unverified,
+    /// so the grids come from the info page. One read at a time: a change during a read
+    /// queues exactly one more.
+    fn refresh_speaker_map(&mut self) {
+        if self.speaker_map_unsupported {
+            return;
+        }
+        if self.speaker_map_read.is_some() {
+            self.speaker_map_outdated = true;
+            return;
+        }
+        let auxiliary = Arc::clone(&self.auxiliary);
+        self.speaker_map_read = Some(Box::pin(async move { auxiliary.read_speaker_map().await }));
+    }
+
+    /// A failed read keeps the map the snapshot already has.
+    fn on_speaker_map(&mut self, result: Result<SpeakerMap, Error>) {
+        match result {
+            Ok(map) => self.set_speaker_map(map),
+            Err(Error::Unsupported(reason)) => {
+                tracing::debug!(%reason, "speaker map not offered by this model");
+                self.speaker_map_unsupported = true;
+                self.speaker_map_outdated = false;
+            }
+            Err(error) => tracing::warn!(%error, "speaker map unavailable"),
+        }
+        if std::mem::take(&mut self.speaker_map_outdated) {
+            self.refresh_speaker_map();
+        }
+    }
+
+    fn set_speaker_map(&mut self, map: SpeakerMap) {
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_speaker_map(map);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
+        }
+    }
+
+    /// A read started on a previous connection could describe another signal or device.
+    fn cancel_speaker_map_read(&mut self) {
+        self.speaker_map_read = None;
+        self.speaker_map_outdated = false;
+    }
+
+    /// HEOS describes its streaming module, so its media is only the receiver's while the main
+    /// zone plays a HEOS source; the HEOS connection with its change events lives that long.
+    fn follow_heos_source(&mut self) {
+        if !self.heos_source_active() {
+            self.clear_heos();
+            return self.set_media(None);
+        }
+        let idle = self.heos_session.is_none() && self.heos_retry_at.is_none();
+        if idle {
+            self.start_heos_session();
+        }
+    }
+
+    fn heos_source_active(&self) -> bool {
+        is_heos_source(self.snapshot.borrow().state.main.source.as_ref())
+    }
+
+    fn start_heos_session(&mut self) {
+        self.heos_session = Some(HeosSession::start(Arc::clone(&self.auxiliary)));
+    }
+
+    /// Without publishing: callers either publish `Media(None)` or reset the whole state.
+    fn clear_heos(&mut self) {
+        self.heos_session = None;
+        self.heos_retry_at = None;
+        self.heos_failures = 0;
+        self.auxiliary.set_following_media(false);
+    }
+
+    /// `None` from the session means it ended (HEOS failed); its media is then unknown, and
+    /// the session is re-armed with backoff while the HEOS source stays active.
+    fn on_media(&mut self, media: Option<Option<NowPlaying>>) {
+        let Some(media) = media else {
+            return self.on_heos_session_ended(Instant::now());
+        };
+        self.heos_failures = 0;
+        self.auxiliary.set_following_media(true);
+        self.set_media(media);
+    }
+
+    fn on_heos_session_ended(&mut self, now: Instant) {
+        self.heos_session = None;
+        self.auxiliary.set_following_media(false);
+        self.set_media(None);
+        if self.heos_source_active() {
+            self.heos_retry_at = Some(now + next_backoff(&mut self.heos_failures));
+        }
+    }
+
+    fn set_media(&mut self, media: Option<NowPlaying>) {
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_media(media);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
+        }
+    }
+
+    fn submit(&mut self, command: Command, reply: Reply) {
+        if self.machine.state() != ConnectionState::Online {
+            let error = Error::Connection("receiver is not online".to_owned());
+            return answer(vec![reply], &Err(error));
+        }
+        if let Err(error) = self.encode_for_device(&command) {
+            return answer(vec![reply], &Err(error));
+        }
+        self.enqueue(command, Priority::Application, vec![reply]);
+    }
+
+    fn enqueue(&mut self, command: Command, priority: Priority, mut replies: Vec<Reply>) -> u64 {
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        let item = QueuedCommand { command, ticket };
+        if let Some(replaced) = self.queue.push(item, priority) {
+            // The replaced caller gets the result of the command that is actually sent.
+            let earlier = self.queued_replies.remove(&replaced.ticket);
+            replies.extend(earlier.into_iter().flatten());
+        }
+        self.queued_replies.insert(ticket, replies);
+        self.publish_queue_idle();
+        ticket
+    }
+
+    fn publish_queue_idle(&self) {
+        let idle = self.queue.is_empty();
+        self.queue_idle.send_if_modified(|published| {
+            let changed = *published != idle;
+            *published = idle;
+            changed
+        });
+    }
+
+    /// `MVMAX` follows the input signal, so the volume limit comes from the live state rather
+    /// than from the capabilities read at connect.
+    fn encode_for_device(&mut self, command: &Command) -> Result<String, Error> {
+        let maximum_volume = self.snapshot.borrow().state.maximum_volume;
+        if let Some(capabilities) = &mut self.capabilities {
+            capabilities.maximum_volume = maximum_volume;
+        }
+        Ok(encode(command, self.capabilities.as_ref())?)
+    }
+
+    async fn on_timer(&mut self) {
+        let now = Instant::now();
+        if let ConnectionState::Waiting { retry_at } = self.machine.state()
+            && now >= retry_at
+        {
+            return self.start_connecting(now);
+        }
+        if self.machine.connect_deadline_passed(now) {
+            let error = Error::Connection(format!(
+                "connect and synchronisation took longer than {CONNECT_DEADLINE:?}"
+            ));
+            return self.fail(now, error);
+        }
+        if self.machine.liveness_failed(now) {
+            let error = Error::Connection("no answer to the liveness probe".to_owned());
+            return self.fail(now, error);
+        }
+        if self.machine.liveness_due(now) {
+            let probe = Command::Query(QueryTarget::SystemPower);
+            self.enqueue(probe, Priority::Internal, Vec::new());
+            self.machine.on_liveness_probe_sent(now);
+        }
+        for resolved in self.confirmations.expire(now) {
+            self.on_resolved(resolved, now);
+        }
+        if self
+            .device_info_retry_at
+            .is_some_and(|retry_at| now >= retry_at)
+        {
+            // Exempt from waiting for an empty queue: the read is plain HTTP on 8080, not
+            // `/ajax`, and gated commands stay refused until it succeeds.
+            self.device_info_retry_at = None;
+            self.start_device_info_read();
+        }
+        if self.heos_retry_at.is_some_and(|retry_at| now >= retry_at) {
+            self.heos_retry_at = None;
+            self.follow_heos_source();
+        }
+        self.send_ready(now).await;
+    }
+
+    async fn send_ready(&mut self, now: Instant) {
+        if self.writer.is_none() {
+            return;
+        }
+        let Some(item) = self.queue.pop_ready(now) else {
+            return;
+        };
+        self.publish_queue_idle();
+        let replies = self.queued_replies.remove(&item.ticket).unwrap_or_default();
+        let line = match self.encode_for_device(&item.command) {
+            Ok(line) => line,
+            Err(error) => {
+                answer(replies, &Err(error));
+                return self.on_resolved(resolved(item.ticket, false), now);
+            }
+        };
+        let rule = item.command.confirmation();
+        if self.is_already_current(&item.command, &rule) {
+            let confirmation = Confirmation {
+                line,
+                latency: Duration::ZERO,
+            };
+            answer(replies, &Ok(confirmation));
+            return self.on_resolved(resolved(item.ticket, true), now);
+        }
+        self.confirmations
+            .expect(item.ticket, line.clone(), rule, now, replies);
+        let Some(writer) = self.writer.as_mut() else {
+            return;
+        };
+        // A peer that stops reading fills the socket buffer; the write must not stall the actor.
+        let sent = tokio::time::timeout(LIVENESS_DEADLINE, writer.send(&line)).await;
+        let result = sent.unwrap_or_else(|_| {
+            Err(Error::Connection(format!(
+                "telnet write took longer than {LIVENESS_DEADLINE:?}"
+            )))
+        });
+        if let Err(error) = result {
+            return self.fail(now, error);
+        }
+        if item.command == (Command::SystemPower { on: true }) {
+            self.queue.hold_after_power_on(now);
+        }
+    }
+
+    /// The receiver sends no echo for a value it already has, so sending would only end in
+    /// `Unconfirmed`. Resolving without a send is preferred over a confirming query: the
+    /// broadcast bus keeps the state current, so the query could only repeat what it holds,
+    /// at the cost of a paced slot. Not while a sent command of the same kind still waits,
+    /// because the receiver may yet move away from the value. Quick select recall and the
+    /// sleep timer are actions, not value setters: recalling the current slot reapplies its
+    /// settings and setting the timer restarts it, so they are always sent.
+    fn is_already_current(&self, command: &Command, rule: &ConfirmationRule) -> bool {
+        if matches!(
+            command,
+            Command::QuickSelectRecall(_) | Command::Sleep { .. }
+        ) {
+            return false;
+        }
+        let ConfirmationRule::Exact(expected) = rule else {
+            return false;
+        };
+        if self.confirmations.may_change(expected) {
+            return false;
+        }
+        // `apply` reports whether a value would change; a scratch copy reuses that comparison.
+        let mut scratch = self.snapshot.borrow().state.clone();
+        scratch.apply(expected.clone()).is_none()
+    }
+
+    fn on_resolved(&mut self, resolved: Resolved, now: Instant) {
+        let Some(SynchronisationPhase::Querying(round)) = &mut self.synchronisation else {
+            return;
+        };
+        match round.on_resolved(resolved.ticket, resolved.confirmed) {
+            Progress::Running => {}
+            Progress::Complete => self.complete_synchronisation(now),
+            Progress::Failed => {
+                let error = Error::Connection("receiver left the power query unanswered".into());
+                self.fail(now, error);
+            }
+        }
+    }
+
+    fn complete_synchronisation(&mut self, now: Instant) {
+        self.synchronisation = None;
+        if !self.machine.on_synchronised(now) {
+            return;
+        }
+        self.publish_connection();
+        self.refresh_speaker_map();
+        if self.capabilities.is_none() {
+            self.schedule_device_info_retry(now);
+        }
+    }
+
+    /// Every error of the link — I/O, end of stream, an over-long line, a missed deadline —
+    /// ends the connection and schedules the next attempt.
+    fn fail(&mut self, now: Instant, error: Error) {
+        tracing::warn!(%error, "receiver connection lost");
+        self.reader = None;
+        self.writer = None;
+        self.connecting = None;
+        self.device_info_read = None;
+        self.cancel_speaker_map_read();
+        self.synchronisation = None;
+        self.device_info_retry_at = None;
+        self.device_info_failures = 0;
+        let lost = match error {
+            Error::Connection(_) => error,
+            other => Error::Connection(other.to_string()),
+        };
+        self.answer_waiting(&lost, now);
+        self.machine.on_failure(now);
+        self.publish_connection();
+    }
+
+    fn stop(&mut self) {
+        let now = Instant::now();
+        self.answer_waiting(&Error::Shutdown, now);
+        self.reader = None;
+        self.writer = None;
+        self.clear_heos();
+        self.machine.on_shutdown();
+        self.publish_connection();
+    }
+
+    fn answer_waiting(&mut self, error: &Error, now: Instant) {
+        self.confirmations.fail_all(error);
+        for (_, replies) in self.queued_replies.drain() {
+            answer(replies, &Err(error.clone()));
+        }
+        self.queue = CommandQueue::new(now);
+        self.publish_queue_idle();
+    }
+
+    fn publish_connection(&mut self) {
+        let state = self.machine.state();
+        self.snapshot
+            .send_modify(|snapshot| snapshot.connection = state);
+        self.publish(Event::Connection(state));
+    }
+
+    fn publish(&self, event: Event) {
+        // Having no subscriber is normal; the snapshot still holds everything.
+        let _ = self.events.send(event);
+    }
+}
+
+/// The next delay of `BACKOFF_STEPS` after `failures` failures in a row, counting this one.
+fn next_backoff(failures: &mut usize) -> Duration {
+    let step = (*failures).min(BACKOFF_STEPS.len() - 1);
+    *failures += 1;
+    BACKOFF_STEPS[step]
+}
+
+fn resolved(ticket: u64, confirmed: bool) -> Resolved {
+    Resolved { ticket, confirmed }
+}
+
+async fn completion<Output>(
+    slot: &mut Option<Pin<Box<dyn Future<Output = Output> + Send>>>,
+) -> Output {
+    match slot {
+        Some(future) => future.await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn next_media(session: &mut Option<HeosSession>) -> Option<Option<NowPlaying>> {
+    match session {
+        Some(session) => session.updates.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn next_line(reader: &mut Option<TelnetReader>) -> Result<Vec<u8>, Error> {
+    match reader {
+        Some(reader) => reader.next_line().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn sleep_until(wake_at: Option<Instant>) {
+    match wake_at {
+        Some(wake_at) => tokio::time::sleep_until(wake_at).await,
+        None => std::future::pending().await,
+    }
+}

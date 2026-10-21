@@ -6,13 +6,17 @@ members = ["crates/denon-protocol", "crates/denon-core"]
 edition = "2024"
 rust-version = "1.95"
 version = "0.1.0"
+publish = false
 
 [workspace.dependencies]
-tokio = "1.54"
+tokio = { version = "1.54", features = ["net", "io-util", "rt", "macros", "time", "sync"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Simulator only (feature test-support): self-signed certificate and TLS for Web Control 10443.
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
 quick-xml = "0.42"
-serde = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1.1"
 thiserror = "2"

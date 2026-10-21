@@ -1,0 +1,400 @@
+use std::str::FromStr;
+
+use super::ignored::IGNORED_FAMILIES;
+use crate::change::{
+    Channel, DeviceIdentifier, DynamicCompression, DynamicVolumeLevel, MultEqMode, SleepTimer,
+    SoundMode, Source, StateChange, Zone,
+};
+use crate::level::LEVEL_ZERO;
+use crate::{ChannelLevel, Volume};
+
+pub(super) const ON: &str = "ON";
+pub(super) const OFF: &str = "OFF";
+pub(super) const STANDBY: &str = "STANDBY";
+const SOURCE_IN_USE: &str = "USE";
+const SOURCE_DELETED: &str = "DEL";
+const DIRAC_FILTER_LOADED: &str = "IMP ";
+const DIRAC_FILTER_TYPE: &str = "TYP ";
+const DIRAC_SLOT_NAME: &str = "NAME";
+const INPUT_RESOLUTION_MARK: char = 'I';
+const OUTPUT_RESOLUTION_MARK: char = 'O';
+const DEVICE_INFO_FAMILY: &str = "VIALL";
+const DEVICE_INFO_SERIAL: &str = "S/N.";
+const DEVICE_INFO_SEPARATOR: char = ':';
+const DEVICE_INFO_MAC_SUFFIX: &str = "MAC";
+/// `VIALL` entries known to be module versions; the dump also carries ids and attributes of
+/// unknown meaning (`RSTR`, `PRODUCTID` …) that must not be stored.
+const DEVICE_INFO_FIRMWARE_PARTS: &[&str] = &[
+    "MAIN", "MAINFBL", "DSP", "APLD", "GUIDAT", "PIMG", "HEOSVER", "HEOSBLD", "HEOSMOD", "AUDYIF",
+];
+/// Zone 2 setting families that share the `Z2` prefix but are no source; `Z2MU`, `Z2SLP` and
+/// `Z2QUICK` have rules of their own, everything else after `Z2` is a source token.
+const ZONE2_SETTING_FAMILIES: &[&str] = &["CV", "HPF", "STBY", "PS", "CS", "HDA"];
+/// Factory names (`SSFUNGDN…`) and group markers (`SSFUNGAR…`) share the `SSFUN` prefix.
+const SOURCE_NAME_SUBFAMILIES: &[&str] = &["GDN", "GAR"];
+const BASS_TREBLE_DIGITS: usize = 2;
+const LFE_DIGITS: usize = 2;
+const MAXIMUM_SLEEP_DIGITS: usize = 3;
+/// `PSSWL 50` without an index is the first subwoofer.
+pub(super) const FIRST_SUBWOOFER: u8 = 1;
+
+type Rule = fn(&str) -> Option<StateChange>;
+
+/// Line prefix → rule for the rest of the line. The longest matching prefix decides alone,
+/// so `Z2MU` never falls back to the zone 2 source rule of `Z2`.
+const RULES: &[(&str, Rule)] = &[
+    ("PW", system_power),
+    ("ZM", |value| zone_power(Zone::Main, value)),
+    ("MVMAX ", |value| {
+        Volume::from_telnet(value)
+            .ok()
+            .map(StateChange::MaximumVolume)
+    }),
+    ("MV", |value| zone_volume(Zone::Main, value)),
+    ("MU", |value| zone_mute(Zone::Main, value)),
+    ("SI", |value| {
+        non_empty(value).map(|token| zone_source(Zone::Main, Source::from_token(token)))
+    }),
+    ("SLP", |value| sleep(Zone::Main, value)),
+    ("MSQUICK", |value| quick_select(Zone::Main, value)),
+    ("MS", |value| {
+        non_empty(value).map(|mode| StateChange::SoundMode(SoundMode::from_token(mode)))
+    }),
+    ("Z2", zone2),
+    ("Z2MU", |value| zone_mute(Zone::Zone2, value)),
+    ("Z2SLP", |value| sleep(Zone::Zone2, value)),
+    ("Z2QUICK", |value| quick_select(Zone::Zone2, value)),
+    ("PSDYNEQ ", |value| {
+        on_off(value).map(StateChange::DynamicEq)
+    }),
+    ("PSDYNVOL ", |value| {
+        non_empty(value)
+            .map(|level| StateChange::DynamicVolume(DynamicVolumeLevel::from_token(level)))
+    }),
+    ("PSMULTEQ:", |value| {
+        non_empty(value).map(|mode| StateChange::MultEq(MultEqMode::from_token(mode)))
+    }),
+    ("PSREFLEV ", |value| {
+        number(value).map(StateChange::ReferenceLevel)
+    }),
+    ("PSTONE CTRL ", |value| {
+        on_off(value).map(StateChange::ToneControl)
+    }),
+    ("PSBAS ", |value| bass_treble(value).map(StateChange::Bass)),
+    ("PSTRE ", |value| {
+        bass_treble(value).map(StateChange::Treble)
+    }),
+    ("PSSWL", subwoofer_level),
+    ("PSSWR ", |value| {
+        on_off(value).map(StateChange::SubwooferMode)
+    }),
+    ("PSLFE ", lfe),
+    ("PSDRC ", |value| {
+        non_empty(value)
+            .map(|level| StateChange::DynamicCompression(DynamicCompression::from_token(level)))
+    }),
+    ("PSCINEMA EQ.", |value| {
+        on_off(value).map(StateChange::CinemaEq)
+    }),
+    ("PSLOM ", |value| {
+        on_off(value).map(StateChange::LoudnessManagement)
+    }),
+    ("PSDIRAC ", dirac_active_slot),
+    ("CV", channel_volume),
+    ("OPDLSSL", dirac_slot),
+    ("OPINFASP ", |value| {
+        non_empty(value).map(|map| StateChange::ActiveSpeakers(map.to_owned()))
+    }),
+    ("OPINFINS ", |value| {
+        non_empty(value).map(|map| StateChange::InputChannels(map.to_owned()))
+    }),
+    ("SYSDA ", |value| {
+        non_empty(value).map(|format| StateChange::InputFormat(format.to_owned()))
+    }),
+    ("SSINFAISFSV ", |value| {
+        non_empty(value).map(|rate| StateChange::SampleRate(rate.to_owned()))
+    }),
+    ("SSINFAISFOR ", |value| {
+        non_empty(value).map(|layout| StateChange::ChannelLayout(layout.to_owned()))
+    }),
+    ("SSINFSIGRES ", resolution),
+    ("SSINFFRM", firmware),
+    ("SSFUN", source_name),
+    ("SSSOD", source_usage),
+    (DEVICE_INFO_FAMILY, device_info),
+];
+
+/// Decodes one Telnet line (without its `\r`); never panics, invalid UTF-8 is decoded lossily.
+pub fn parse_line(line: &[u8]) -> StateChange {
+    let decoded = String::from_utf8_lossy(line);
+    let text = decoded.trim_end();
+    let rule_prefix_length = longest_match(RULES, text).map_or(0, |(prefix, _)| prefix.len());
+    let ignored = longest_match(IGNORED_FAMILIES, text)
+        .filter(|(family, _)| family.len() > rule_prefix_length);
+    if let Some((family, _)) = ignored {
+        return StateChange::Ignored { family };
+    }
+    apply_rules(text).unwrap_or_else(|| StateChange::Unrecognised(text.to_owned()))
+}
+
+/// The parser without the ignored-family table; `None` when no rule accepts the line.
+pub(super) fn apply_rules(text: &str) -> Option<StateChange> {
+    let (prefix, rule) = longest_match(RULES, text)?;
+    rule(&text[prefix.len()..])
+}
+
+#[cfg(test)]
+pub(super) fn rule_prefixes() -> impl Iterator<Item = &'static str> {
+    RULES.iter().map(|(prefix, _)| *prefix)
+}
+
+fn longest_match<T>(
+    table: &'static [(&'static str, T)],
+    text: &str,
+) -> Option<&'static (&'static str, T)> {
+    table
+        .iter()
+        .filter(|(prefix, _)| text.starts_with(prefix))
+        .max_by_key(|(prefix, _)| prefix.len())
+}
+
+fn non_empty(value: &str) -> Option<&str> {
+    (!value.is_empty()).then_some(value)
+}
+
+fn on_off(value: &str) -> Option<bool> {
+    match value {
+        ON => Some(true),
+        OFF => Some(false),
+        _ => None,
+    }
+}
+
+fn is_digits(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Plain decimal digits only; `str::parse` alone would also accept a sign.
+fn number<T: FromStr>(value: &str) -> Option<T> {
+    if !is_digits(value) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+/// `PSBAS`/`PSTRE` use whole dB steps around 50 = 0 dB.
+fn bass_treble(value: &str) -> Option<i8> {
+    if value.len() != BASS_TREBLE_DIGITS {
+        return None;
+    }
+    number::<i8>(value).map(|raw| raw - LEVEL_ZERO)
+}
+
+fn system_power(value: &str) -> Option<StateChange> {
+    match value {
+        ON => Some(StateChange::SystemPower { on: true }),
+        STANDBY => Some(StateChange::SystemPower { on: false }),
+        _ => None,
+    }
+}
+
+fn zone_power(zone: Zone, value: &str) -> Option<StateChange> {
+    on_off(value).map(|on| StateChange::ZonePower { zone, on })
+}
+
+fn zone_volume(zone: Zone, value: &str) -> Option<StateChange> {
+    Volume::from_telnet(value)
+        .ok()
+        .map(|volume| StateChange::ZoneVolume { zone, volume })
+}
+
+fn zone_mute(zone: Zone, value: &str) -> Option<StateChange> {
+    on_off(value).map(|muted| StateChange::ZoneMute { zone, muted })
+}
+
+fn zone_source(zone: Zone, source: Source) -> StateChange {
+    StateChange::ZoneSource { zone, source }
+}
+
+/// `Z2` carries power (`ON`/`OFF`), volume (digits) and the source; the setting families
+/// in `ZONE2_SETTING_FAMILIES` are excluded so they never pose as a source.
+fn zone2(value: &str) -> Option<StateChange> {
+    if let Some(change) = zone_power(Zone::Zone2, value) {
+        return Some(change);
+    }
+    if is_digits(value) {
+        return zone_volume(Zone::Zone2, value);
+    }
+    let is_setting = ZONE2_SETTING_FAMILIES
+        .iter()
+        .any(|family| value.starts_with(family));
+    if is_setting {
+        return None;
+    }
+    non_empty(value).map(|token| zone_source(Zone::Zone2, Source::from_token(token)))
+}
+
+fn sleep(zone: Zone, value: &str) -> Option<StateChange> {
+    if value == OFF {
+        return Some(StateChange::Sleep {
+            zone,
+            timer: SleepTimer::Off,
+        });
+    }
+    if value.len() > MAXIMUM_SLEEP_DIGITS {
+        return None;
+    }
+    let minutes = number(value)?;
+    Some(StateChange::Sleep {
+        zone,
+        timer: SleepTimer::Minutes(minutes),
+    })
+}
+
+fn quick_select(zone: Zone, value: &str) -> Option<StateChange> {
+    let slot = number(value)?;
+    Some(StateChange::QuickSelect { zone, slot })
+}
+
+fn dirac_active_slot(value: &str) -> Option<StateChange> {
+    if value == OFF {
+        return Some(StateChange::DiracActiveSlot(None));
+    }
+    number(value).map(|slot| StateChange::DiracActiveSlot(Some(slot)))
+}
+
+/// `PSSWL 50` (first subwoofer) or `PSSWL2 505`.
+fn subwoofer_level(value: &str) -> Option<StateChange> {
+    let (index, raw_level) = value.split_once(' ')?;
+    let index = match index {
+        "" => FIRST_SUBWOOFER,
+        digits => number(digits)?,
+    };
+    let level = ChannelLevel::from_telnet(raw_level).ok()?;
+    Some(StateChange::SubwooferLevel { index, level })
+}
+
+/// `PSLFE 10` means 10 dB below reference.
+fn lfe(value: &str) -> Option<StateChange> {
+    if value.len() != LFE_DIGITS {
+        return None;
+    }
+    let attenuation: i8 = number(value)?;
+    Some(StateChange::Lfe(-attenuation))
+}
+
+fn channel_volume(value: &str) -> Option<StateChange> {
+    let (channel, raw_level) = value.split_once(' ')?;
+    let channel = non_empty(channel)?;
+    let level = ChannelLevel::from_telnet(raw_level).ok()?;
+    Some(StateChange::ChannelVolume {
+        channel: Channel::from_token(channel),
+        level,
+    })
+}
+
+/// `OPDLSSL<n>NAME <name>`, `OPDLSSL<n>IMP ON|OFF`, `OPDLSSL<n>TYP <type>`.
+fn dirac_slot(value: &str) -> Option<StateChange> {
+    let digits_end = value
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(value.len());
+    let index = number(&value[..digits_end])?;
+    let field = &value[digits_end..];
+    if let Some(name) = field.strip_prefix(DIRAC_SLOT_NAME) {
+        let name = name.strip_prefix(' ').unwrap_or(name);
+        return Some(StateChange::DiracSlotName {
+            index,
+            name: name.to_owned(),
+        });
+    }
+    if let Some(loaded) = field.strip_prefix(DIRAC_FILTER_LOADED) {
+        let loaded = on_off(loaded)?;
+        return Some(StateChange::DiracSlotFilterLoaded { index, loaded });
+    }
+    let filter_type = non_empty(field.strip_prefix(DIRAC_FILTER_TYPE)?)?;
+    Some(StateChange::DiracSlotFilterType {
+        index,
+        filter_type: filter_type.to_owned(),
+    })
+}
+
+/// `SSINFSIGRES I<input>` and `SSINFSIGRES O<output>` arrive as separate lines.
+fn resolution(value: &str) -> Option<StateChange> {
+    if let Some(input) = value.strip_prefix(INPUT_RESOLUTION_MARK) {
+        return non_empty(input).map(|input| StateChange::InputResolution(input.to_owned()));
+    }
+    let output = non_empty(value.strip_prefix(OUTPUT_RESOLUTION_MARK)?)?;
+    Some(StateChange::OutputResolution(output.to_owned()))
+}
+
+/// `<word> <rest>` with a non-empty word, e.g. `TV TV Audio` or `AVR 6000-1060`.
+fn keyed(value: &str) -> Option<(&str, &str)> {
+    let (key, rest) = value.split_once(' ')?;
+    Some((non_empty(key)?, rest))
+}
+
+fn firmware(value: &str) -> Option<StateChange> {
+    let (part, version) = keyed(value)?;
+    Some(StateChange::Firmware {
+        part: part.to_owned(),
+        version: non_empty(version)?.to_owned(),
+    })
+}
+
+fn source_name(value: &str) -> Option<StateChange> {
+    let is_subfamily = SOURCE_NAME_SUBFAMILIES
+        .iter()
+        .any(|family| value.starts_with(family));
+    if is_subfamily {
+        return None;
+    }
+    let (source, name) = keyed(value)?;
+    Some(StateChange::SourceName {
+        source: Source::from_token(source),
+        name: name.to_owned(),
+    })
+}
+
+fn source_usage(value: &str) -> Option<StateChange> {
+    let (source, usage) = keyed(value)?;
+    let used = match usage {
+        SOURCE_IN_USE => true,
+        SOURCE_DELETED => false,
+        _ => return None,
+    };
+    Some(StateChange::SourceUsage {
+        source: Source::from_token(source),
+        used,
+    })
+}
+
+/// The `VIALL` dump: `S/N.<serial>`, `<KEY>MAC:<address>` and `<KEY>:<value>`. Identifiers get
+/// their own variants; every other entry except known firmware parts is dropped without its
+/// value, so nothing of the dump reaches the unrecognised-line log.
+fn device_info(value: &str) -> Option<StateChange> {
+    let dropped = Some(StateChange::Ignored {
+        family: DEVICE_INFO_FAMILY,
+    });
+    if let Some(serial) = value.strip_prefix(DEVICE_INFO_SERIAL) {
+        let Some(serial) = non_empty(serial) else {
+            return dropped;
+        };
+        return Some(StateChange::SerialNumber(DeviceIdentifier::new(serial)));
+    }
+    let Some((key, entry)) = value.split_once(DEVICE_INFO_SEPARATOR) else {
+        return dropped;
+    };
+    if key.ends_with(DEVICE_INFO_MAC_SUFFIX) {
+        return Some(StateChange::MacAddress {
+            interface: key.to_owned(),
+            address: DeviceIdentifier::new(entry),
+        });
+    }
+    if !DEVICE_INFO_FIRMWARE_PARTS.contains(&key) {
+        return dropped;
+    }
+    Some(StateChange::Firmware {
+        part: key.to_owned(),
+        version: entry.to_owned(),
+    })
+}

@@ -1,1 +1,37 @@
+mod actor;
+mod auxiliary;
+mod configuration;
+mod connection;
+mod devices;
+mod error;
+mod heos_link;
+mod http;
+mod queue;
+#[cfg(feature = "test-support")]
+mod simulator;
+mod telnet_io;
 
+#[cfg(feature = "test-support")]
+pub use actor::DevicePorts;
+pub use actor::{Confirmation, EVENT_CHANNEL_CAPACITY, Event, Receiver, ReceiverHandle, Snapshot};
+pub use configuration::{Configuration, DeviceConfiguration};
+pub use connection::ConnectionState;
+/// Applications depend on denon-core only, so every protocol type the documented surface names
+/// (commands, events, the snapshot with state and capabilities, the auxiliary reads) is
+/// re-exported here. Protocol methods that exist for denon-core itself and name types outside
+/// this list (`Command::confirmation`, `ReceiverState::apply` …) are `#[doc(hidden)]`.
+pub use denon_protocol::{
+    AudioState, Capabilities, Changed, Channel, ChannelCell, ChannelLevel, ChannelPresence,
+    Command, DeviceIdentifier, DiracChannel, DiracSlot, DiracSlotState, DynamicCompression,
+    DynamicVolumeLevel, HeosPlayer, Identity, KnownChannel, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSource, MultEqMode, NowPlaying,
+    ProtocolError, QueryTarget, ReceiverState, SignalState, SleepTimer, SoundMode, Source,
+    SourceInfo, SpeakerMap, UNRECOGNISED_LINE_CAPACITY, Volume, VolumeDisplay, XmlElement, Zone,
+    ZoneState,
+};
+#[cfg(feature = "test-support")]
+pub use devices::discover_via_heos_with_port;
+pub use devices::{Devices, discover_via_heos};
+pub use error::Error;
+#[cfg(feature = "test-support")]
+pub use simulator::{SimulatedReceiver, SimulatorProfile};

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<rx>
+<cmd>
+<name>GetSourceRename</name>
+<list>
+<param name="CBL/SAT" control="2">CBL/SAT         </param>
+<param name="Media Player" control="2">Media Player    </param>
+<param name="Blu-ray" control="2">Blu-ray         </param>
+<param name="GAME1" control="2">Game            </param>
+<param name="AUX1" control="2">AUX1            </param>
+<param name="AUX2" control="2">AUX2            </param>
+<param name="TV AUDIO" control="2">TV Audio        </param>
+<param name="CD" control="2">CD              </param>
+<param name="PHONO" control="2">Phono           </param>
+<param name="TUNER" control="2">Tuner           </param>
+</list>
+</cmd>
+</rx>
