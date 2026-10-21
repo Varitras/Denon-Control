@@ -19,7 +19,7 @@ use tokio::time::Instant;
 use tracing::Instrument;
 
 use self::pending::{Confirmations, Reply, Resolved, answer};
-use self::sync::{Progress, SYNCHRONISATION_QUERIES, Synchronisation};
+use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
 use crate::auxiliary::{Auxiliary, HeosSession, is_heos_source};
 use crate::configuration::DeviceConfiguration;
 use crate::connection::{
@@ -97,20 +97,49 @@ impl Default for DevicePorts {
     }
 }
 
+/// How much state the actor reads after connecting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Startup {
+    /// Reads the whole state (30 queries) and the speaker map; for long-running applications.
+    Full,
+    /// Reads only power and main volume and never the speaker map, so a one-shot command
+    /// goes out after a few round trips instead of the full synchronisation. The snapshot
+    /// stays sparse: a command whose value is unknown is sent rather than skipped.
+    Commands,
+}
+
 pub struct Receiver;
 
 impl Receiver {
     /// Starts the actor on the current tokio runtime; it connects right away.
     pub fn spawn(device: DeviceConfiguration) -> ReceiverHandle {
-        Self::spawn_at(device, DevicePorts::default())
+        Self::spawn_with(device, Startup::Full)
+    }
+
+    /// Like `spawn`, with the choice of how much state to read after connecting.
+    pub fn spawn_with(device: DeviceConfiguration, startup: Startup) -> ReceiverHandle {
+        Self::spawn_at(device, DevicePorts::default(), startup)
     }
 
     #[cfg(feature = "test-support")]
     pub fn spawn_with_ports(device: DeviceConfiguration, ports: DevicePorts) -> ReceiverHandle {
-        Self::spawn_at(device, ports)
+        Self::spawn_at(device, ports, Startup::Full)
     }
 
-    fn spawn_at(device: DeviceConfiguration, ports: DevicePorts) -> ReceiverHandle {
+    #[cfg(feature = "test-support")]
+    pub fn spawn_with_ports_and_startup(
+        device: DeviceConfiguration,
+        ports: DevicePorts,
+        startup: Startup,
+    ) -> ReceiverHandle {
+        Self::spawn_at(device, ports, startup)
+    }
+
+    fn spawn_at(
+        device: DeviceConfiguration,
+        ports: DevicePorts,
+        startup: Startup,
+    ) -> ReceiverHandle {
         let (requests, request_receiver) = mpsc::channel(REQUEST_CHANNEL_CAPACITY);
         let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
         let (snapshot, snapshot_receiver) = watch::channel(Snapshot {
@@ -128,6 +157,7 @@ impl Receiver {
         ));
         let span = tracing::info_span!("receiver", name = %device.name);
         let actor = Actor {
+            startup,
             host: device.host,
             ports,
             auxiliary: Arc::clone(&auxiliary),
@@ -266,6 +296,7 @@ enum SynchronisationPhase {
 }
 
 struct Actor {
+    startup: Startup,
     host: String,
     ports: DevicePorts,
     auxiliary: Arc<Auxiliary>,
@@ -445,7 +476,7 @@ impl Actor {
             self.start_synchronisation_queries();
             return;
         }
-        if learned {
+        if learned && self.startup == Startup::Full {
             // Queries for gated families were skipped while capabilities were unknown.
             self.enqueue_queries();
             return;
@@ -483,7 +514,11 @@ impl Actor {
 
     fn start_synchronisation_queries(&mut self) {
         let mut round = Synchronisation::default();
-        for target in SYNCHRONISATION_QUERIES {
+        let targets: &[QueryTarget] = match self.startup {
+            Startup::Full => &SYNCHRONISATION_QUERIES,
+            Startup::Commands => &QUICK_START_QUERIES,
+        };
+        for &target in targets {
             let command = Command::Query(target);
             if self.encode_for_device(&command).is_err() {
                 continue;
@@ -560,7 +595,7 @@ impl Actor {
     /// so the grids come from the info page. One read at a time: a change during a read
     /// queues exactly one more.
     fn refresh_speaker_map(&mut self) {
-        if self.speaker_map_unsupported {
+        if self.startup == Startup::Commands || self.speaker_map_unsupported {
             return;
         }
         if self.speaker_map_read.is_some() {
