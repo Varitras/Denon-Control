@@ -223,7 +223,7 @@ pub enum ReadAction {
     Setup { area: String, kind: u16 },
     /// Names and filter details of all Dirac slots
     DiracSlots,
-    /// Run read-only AppCommand queries
+    /// Run read-only AppCommand queries (`Get…` names only)
     AppCommand {
         #[arg(required = true)]
         commands: Vec<String>,

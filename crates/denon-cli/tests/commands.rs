@@ -433,6 +433,16 @@ async fn read_app_command_renders_each_answer() {
     assert!(answers[0]["name"].is_string());
 }
 
+#[tokio::test(start_paused = true)]
+async fn read_app_command_refuses_a_setter_name() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "app-command", "SetAudyssey"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(result.stderr.contains("SetAudyssey"), "{}", result.stderr);
+    assert!(result.stdout.is_empty(), "{}", result.stdout);
+}
+
 /// Runs `watch` until `ready` holds for the output, then stops it the way Ctrl+C does.
 async fn watch_until(
     environment: Environment,

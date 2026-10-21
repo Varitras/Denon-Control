@@ -98,7 +98,7 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `watch [--unrecognised]` | Stream changes until Ctrl+C. |
 | `read setup <area> <type>` | Read a setup page. |
 | `read dirac-slots` | Names and filter details of all Dirac slots. |
-| `read app-command <command>...` | Read-only AppCommand queries. |
+| `read app-command <command>...` | Read-only AppCommand queries; only `Get…` names are accepted. |
 | `read now-playing` | What the receiver is playing. |
 | `read speaker-map` | The speaker configuration. |
 | `read snapshot` | Complete state and capabilities. |

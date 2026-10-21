@@ -242,7 +242,8 @@ impl ReceiverHandle {
         self.auxiliary.read_dirac_slots().await
     }
 
-    /// The answers to the named AppCommand `Get…` commands, one element per command.
+    /// The answers to the named AppCommand `Get…` commands, one element per command. Any
+    /// other name is `Error::Unsupported` and nothing is sent.
     pub async fn read_app_command(&self, commands: &[&str]) -> Result<Vec<XmlElement>, Error> {
         self.auxiliary.read_app_command(commands).await
     }

@@ -20,6 +20,8 @@ use crate::http::{DeviceHttp, detect_web_control};
 pub(crate) const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
 pub(crate) const STATUS_LITE_PATH: &str = "/goform/formMainZone_MainZoneXmlStatusLite.xml";
 pub(crate) const APP_COMMAND_PATH: &str = "/goform/AppCommand.xml";
+/// Prefix of the AppCommand names that only read.
+const APP_COMMAND_QUERY_PREFIX: &str = "Get";
 pub(crate) const DIRAC_SLOTS_PATH: &str = "/api/list-slots";
 /// A Web Control setup page is `{AJAX_PREFIX}{area}{AJAX_SUFFIX}?{AJAX_TYPE_PARAMETER}{kind}`.
 pub(crate) const AJAX_PREFIX: &str = "/ajax/";
@@ -149,9 +151,9 @@ impl Auxiliary {
         &self,
         commands: &[&str],
     ) -> Result<Vec<XmlElement>, Error> {
-        if let Some(invalid) = commands.iter().find(|command| !is_command_name(command)) {
+        if let Some(invalid) = commands.iter().find(|command| !is_query_name(command)) {
             return Err(Error::Unsupported(format!(
-                "not an AppCommand name: {invalid:?}"
+                "not an AppCommand query: {invalid:?}; only `{APP_COMMAND_QUERY_PREFIX}…` names are read"
             )));
         }
         let _turn = self.take_turn().await?;
@@ -228,9 +230,10 @@ pub(crate) fn is_heos_source(source: Option<&Source>) -> bool {
 }
 
 /// The name becomes element text of the request body; letters and digits only, as every
-/// documented AppCommand name is.
-fn is_command_name(command: &str) -> bool {
-    !command.is_empty()
+/// documented AppCommand name is. Only `Get…` names are let through, so this path stays
+/// read-only: the other AppCommand names are undocumented setters.
+fn is_query_name(command: &str) -> bool {
+    command.starts_with(APP_COMMAND_QUERY_PREFIX)
         && command
             .chars()
             .all(|character| character.is_ascii_alphanumeric())
@@ -373,6 +376,22 @@ mod tests {
             .read_app_command(&["GetAllZoneVolume</cmd><cmd>"])
             .await;
         assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn app_command_refuses_names_that_are_not_get_queries() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let harness = harness(&receiver);
+        let refused = harness
+            .auxiliary
+            .read_app_command(&["GetAllZoneVolume", "SetAudyssey"])
+            .await;
+        assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+        let query = harness
+            .auxiliary
+            .read_app_command(&["GetAllZoneVolume"])
+            .await;
+        assert!(query.is_ok(), "{query:?}");
     }
 
     #[tokio::test]
