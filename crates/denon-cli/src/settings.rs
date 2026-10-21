@@ -153,6 +153,19 @@ host = \"192.0.2.10\"
     }
 
     #[test]
+    fn unreadable_configuration_is_not_reported_as_missing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("config.toml");
+        std::fs::create_dir(&path).unwrap();
+        let error = load(&path).unwrap_err();
+        let CliError::Configuration(message) = error else {
+            panic!("expected a configuration error");
+        };
+        assert!(message.starts_with("cannot read "), "{message}");
+        assert!(!message.contains("not found"), "{message}");
+    }
+
+    #[test]
     fn missing_file_names_path_and_example() {
         let path = Path::new("no-such-folder").join("config.toml");
         let error = load(&path).unwrap_err();
