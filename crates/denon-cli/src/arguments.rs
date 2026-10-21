@@ -12,7 +12,7 @@ const VOLUME_DOWN_WORD: &str = "down";
 const OFF_WORD: &str = "off";
 
 #[derive(Debug, Parser)]
-#[command(name = "denon", version, about = "Control Denon and Marantz receivers")]
+#[command(name = "denon", version, about = "Control Denon receivers")]
 pub struct Cli {
     /// Device name from the configuration, or `all`; defaults to the first configured device
     #[arg(short = 'd', long = "device", global = true)]
@@ -200,7 +200,7 @@ pub enum Action {
         #[arg(short = 'z', long, value_enum, default_value_t)]
         zone: ZoneArgument,
     },
-    /// Show the complete receiver state
+    /// Show an overview of power, volume, source and signal; `read snapshot` has everything
     Status,
     /// Print state changes as they happen
     Watch {
@@ -266,6 +266,19 @@ mod tests {
             panic!("expected a read");
         };
         read
+    }
+
+    #[test]
+    fn help_claims_only_what_was_verified() {
+        use clap::CommandFactory;
+        let mut command = Cli::command();
+        let help = command.render_long_help().to_string();
+        assert!(!help.contains("Marantz"), "{help}");
+        let status_line = help
+            .lines()
+            .find(|line| line.trim_start().starts_with("status"))
+            .expect("status is listed");
+        assert!(status_line.contains("overview"), "{status_line}");
     }
 
     #[test]
