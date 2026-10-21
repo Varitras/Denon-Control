@@ -11,8 +11,8 @@ use tokio::time::{Duration, Instant};
 /// Connecting gives up after ten seconds; the rest is slack for the simulated round trips.
 const UNREACHABLE_BUDGET: Duration = Duration::from_secs(11);
 
-/// Virtual time a watch test allows for its output to show up.
-const WATCH_BUDGET: Duration = Duration::from_secs(5);
+/// Virtual time a watch test allows for its output to show up; a reconnect waits out its back-off.
+const WATCH_BUDGET: Duration = Duration::from_secs(30);
 
 /// What `MV45` reads as; the initial synchronisation reports other volumes first.
 const CHANGED_VOLUME: &str = "-35.0 dB";
@@ -560,6 +560,93 @@ async fn watch_names_the_device_only_with_several() {
     .await;
     assert!(
         result.stdout.contains("[Bedroom]  zone_volume"),
+        "{}",
+        result.stdout
+    );
+}
+
+struct ClosedPipe;
+
+impl std::io::Write for ClosedPipe {
+    fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_ends_quietly_when_stdout_closes() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let cli = arguments::parse(["denon", "watch"].map(OsString::from)).unwrap();
+    let stderr = SharedBuffer::default();
+    let mut stderr_writer = stderr.clone();
+    let outcome = tokio::time::timeout(
+        WATCH_BUDGET,
+        run(
+            cli,
+            environment,
+            std::future::pending(),
+            &mut ClosedPipe,
+            &mut stderr_writer,
+        ),
+    )
+    .await
+    .expect("watch kept running after stdout closed");
+    assert_eq!(outcome, Outcome::Success);
+    assert_eq!(stderr.text(), "");
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_reports_a_lost_connection_and_keeps_running() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let injected = std::cell::Cell::new(false);
+    let result = watch_until(
+        environment,
+        &["watch"],
+        || receivers[0].drop_connections(),
+        |text| {
+            let reconnected = text.matches("connection  -  online").count() >= 2;
+            if reconnected && !injected.replace(true) {
+                receivers[0].inject_line("MV45");
+            }
+            text.contains(CHANGED_VOLUME)
+        },
+    )
+    .await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(
+        result.stdout.contains("connection  -  waiting"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_shows_current_state_after_events_were_skipped() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let burst = || {
+        for round in 0..2 * denon_core::EVENT_CHANNEL_CAPACITY {
+            let volume = if round % 2 == 0 { "MV40" } else { "MV45" };
+            receivers[0].inject_line(volume);
+        }
+    };
+    let result = watch_until(environment, &["watch"], burst, |text| {
+        text.contains("  state  ")
+    })
+    .await;
+    assert!(
+        result.stdout.contains("events skipped"),
+        "{}",
+        result.stdout
+    );
+    assert!(
+        result.stdout.contains("power on, volume"),
         "{}",
         result.stdout
     );

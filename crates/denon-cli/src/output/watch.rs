@@ -5,20 +5,22 @@ use denon_core::{Changed, Event, SleepTimer, Zone};
 use serde::Serialize;
 
 use super::layout::{
-    UNKNOWN, decibels, dirac_slot, joined, on_off, on_standby, sleep_minutes, write_json,
+    UNKNOWN, decibels, dirac_slot, joined, on_off, on_standby, or_unknown, sleep_minutes,
+    write_json,
 };
-use super::status::connection_name;
+use super::status::{StatusReport, connection_name};
 
 const CLOCK_FORMAT: &str = "%H:%M:%S%.3f";
 const SEPARATOR: &str = "  ";
 const SYNCHRONISING_EVENT: &str = "synchronising";
 const CONNECTION_EVENT: &str = "connection";
 const UNRECOGNISED_EVENT: &str = "unrecognised";
+const STATE_EVENT: &str = "state";
 const LAGGED_EVENT: &str = "lagged";
 const NOTHING_PLAYING: &str = "nothing playing";
 
 /// One line of the watch stream.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct WatchLine {
     /// RFC 3339 in local time; empty until [`WatchLine::stamped`].
     time: String,
@@ -28,6 +30,9 @@ pub struct WatchLine {
     event: String,
     zone: Option<&'static str>,
     value: String,
+    /// Only on `state` lines: the full status report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<StatusReport>,
 }
 
 impl WatchLine {
@@ -39,11 +44,29 @@ impl WatchLine {
             event: event.to_owned(),
             zone: zone.map(zone_name),
             value: value.into(),
+            state: None,
         }
     }
 
     pub fn lagged(skipped: u64) -> Self {
         Self::new(LAGGED_EVENT, None, format!("{skipped} events skipped"))
+    }
+
+    /// The device's current state, after events were skipped: a one-line summary in text, the
+    /// whole report in JSON.
+    pub fn state(report: &StatusReport) -> Self {
+        let main = &report.main;
+        let summary = format!(
+            "power {}, volume {}, muted {}, source {}, sound mode {}",
+            or_unknown(main.power.map(on_standby)),
+            or_unknown(main.volume_db.map(decibels)),
+            or_unknown(main.muted.map(on_off)),
+            or_unknown(main.source.clone()),
+            or_unknown(report.sound_mode.clone()),
+        );
+        let mut line = Self::new(STATE_EVENT, None, summary);
+        line.state = Some(report.clone());
+        line
     }
 
     pub fn stamped(mut self, device: &str, now: DateTime<Local>) -> Self {
@@ -326,6 +349,29 @@ mod tests {
             (line.event.as_str(), line.value.as_str()),
             ("lagged", "7 events skipped")
         );
+    }
+
+    #[test]
+    fn state_line_summarises_text_and_carries_the_report_in_json() {
+        let mut report = StatusReport::unreachable("Living");
+        report.main.power = Some(true);
+        report.main.volume_db = Some(-30.0);
+        report.main.source = Some("TV".to_owned());
+        let line = WatchLine::state(&report).stamped("Living", fixed_time());
+        assert_eq!(
+            line.value,
+            "power on, volume -30.0 dB, muted -, source TV, sound mode -"
+        );
+        let mut json = Vec::new();
+        line.write(&mut json, true, false).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(value["event"], "state");
+        assert_eq!(value["state"]["main"]["volume_db"], -30.0);
+        assert_eq!(value["state"]["device"], "Living");
+        let plain = WatchLine::lagged(1).stamped("Living", fixed_time());
+        let mut json = Vec::new();
+        plain.write(&mut json, true, false).unwrap();
+        assert!(!String::from_utf8(json).unwrap().contains("\"state\""));
     }
 
     fn fixed_time() -> DateTime<Local> {

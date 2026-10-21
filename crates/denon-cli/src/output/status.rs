@@ -11,7 +11,7 @@ use super::layout::{
 const UNREACHABLE: &str = "unreachable";
 const TWO_ZONES: u8 = 2;
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct ZoneReport {
     pub power: Option<bool>,
     pub volume_db: Option<f32>,
@@ -36,14 +36,14 @@ impl ZoneReport {
     }
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct SignalReport {
     pub format: Option<String>,
     pub sample_rate: Option<String>,
     pub channels: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct StatusReport {
     pub device: String,
     pub connection: String,
