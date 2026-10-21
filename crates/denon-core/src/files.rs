@@ -90,7 +90,6 @@ fn rolled_path(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
     #[test]
     fn missing_configuration_is_missing() {

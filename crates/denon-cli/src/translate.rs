@@ -105,7 +105,7 @@ fn refusal(refusal: QuietRefusal) -> CliError {
             "volume above {MAXIMUM_QUIET_DECIBELS} dB needs --loud"
         )),
         QuietRefusal::UnknownVolume => usage(format!(
-            "the current volume is not known, so a step up could pass              {MAXIMUM_QUIET_DECIBELS} dB; add --loud to allow it"
+            "the current volume is not known, so a step up could pass {MAXIMUM_QUIET_DECIBELS} dB; add --loud to allow it"
         )),
         QuietRefusal::StepWouldPassQuiet { from_decibels } => usage(format!(
             "a step up from {from_decibels:.1} dB would pass {MAXIMUM_QUIET_DECIBELS} dB; add --loud to allow it"
@@ -236,6 +236,25 @@ mod tests {
             up: false,
         };
         assert!(check_quiet(&down, false, &state_with(Zone::Main, None)).is_ok());
+    }
+
+    #[test]
+    fn refusal_messages_keep_their_exact_wording() {
+        let unknown = quiet(Zone::Main, None);
+        assert_eq!(
+            unknown.unwrap_err().to_string(),
+            "the current volume is not known, so a step up could pass 0 dB; add --loud to allow it"
+        );
+        let passing = quiet(Zone::Main, Some(0.0));
+        assert_eq!(
+            passing.unwrap_err().to_string(),
+            "a step up from 0.0 dB would pass 0 dB; add --loud to allow it"
+        );
+        let above = translated(&["volume", "10"]);
+        assert_eq!(
+            above.unwrap_err().to_string(),
+            "volume above 0 dB needs --loud"
+        );
     }
 
     #[test]
