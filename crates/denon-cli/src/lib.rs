@@ -10,6 +10,7 @@ pub mod translate;
 use std::future::Future;
 use std::io::{self, Write};
 
+use denon_core::DeviceConfiguration;
 use thiserror::Error;
 
 use crate::arguments::{ALL_DEVICES, Action, ActionKind, Cli};
@@ -100,7 +101,7 @@ pub async fn run(
     stderr: &mut impl Write,
 ) -> Outcome {
     match execute(&cli, &environment, stdout).await {
-        Ok(()) => Outcome::Success,
+        Ok(outcome) => outcome,
         Err(error) => {
             // A closed stderr leaves nowhere to report to; the exit code still tells.
             let _ = writeln!(stderr, "error: {error}");
@@ -113,9 +114,15 @@ async fn execute(
     cli: &Cli,
     environment: &Environment,
     stdout: &mut impl Write,
-) -> Result<(), CliError> {
+) -> Result<Outcome, CliError> {
+    let connector = &environment.connector;
+    if let Action::Discover { host } = &cli.action {
+        execute::discover(connector, host, cli.json, stdout).await?;
+        return Ok(Outcome::Success);
+    }
     let configuration_path = environment.paths.configuration(cli.config.as_deref());
     let configuration = settings::load(&configuration_path)?;
+    let selection = settings::select(&configuration, cli.device.as_deref())?;
     match &cli.action {
         Action::Devices => {
             let report = DevicesReport {
@@ -135,19 +142,26 @@ async fn execute(
                 report.write_text(stdout)?;
             }
         }
+        Action::Status => return execute::status(connector, selection, cli.json, stdout).await,
+        Action::Read(action) => {
+            let device = single_device(selection)?;
+            execute::read(connector, &device, action, cli.json, stdout).await?;
+        }
         _ if cli.action.kind() == ActionKind::Command => {
-            let device = match settings::select(&configuration, cli.device.as_deref())? {
-                Selection::One(device) => device,
-                Selection::All(_) => {
-                    return Err(CliError::Usage(format!(
-                        "`--device {ALL_DEVICES}` does not apply to commands; name one device"
-                    )));
-                }
-            };
+            let device = single_device(selection)?;
             let commands = translate::translate(&cli.action)?;
-            execute::command(&environment.connector, &device, commands, cli.json, stdout).await?;
+            execute::command(connector, &device, commands, cli.json, stdout).await?;
         }
         _ => return Err(CliError::Usage(COMMAND_NOT_AVAILABLE.to_owned())),
     }
-    Ok(())
+    Ok(Outcome::Success)
+}
+
+fn single_device(selection: Selection) -> Result<DeviceConfiguration, CliError> {
+    match selection {
+        Selection::One(device) => Ok(device),
+        Selection::All(_) => Err(CliError::Usage(format!(
+            "`--device {ALL_DEVICES}` only applies to status; name one device"
+        ))),
+    }
 }

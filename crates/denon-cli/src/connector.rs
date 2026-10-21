@@ -6,7 +6,9 @@ use std::time::Duration;
 
 #[cfg(feature = "test-support")]
 use denon_core::DevicePorts;
-use denon_core::{ConnectionState, DeviceConfiguration, Event, Receiver, ReceiverHandle, Startup};
+use denon_core::{
+    ConnectionState, DeviceConfiguration, Event, HeosPlayer, Receiver, ReceiverHandle, Startup,
+};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::CliError;
@@ -14,11 +16,15 @@ use crate::CliError;
 /// How long a run waits for the receiver to come online before it reports it unreachable.
 pub const ONLINE_DEADLINE: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Connector {
     /// Simulator ports by device name; real devices use the fixed ports of the core.
     #[cfg(feature = "test-support")]
     ports: BTreeMap<String, DevicePorts>,
+    /// `discover` starts from a bare host, not a configured device, so its simulator port
+    /// cannot come from `ports`.
+    #[cfg(feature = "test-support")]
+    heos_port: Option<u16>,
 }
 
 impl Connector {
@@ -28,7 +34,16 @@ impl Connector {
 
     #[cfg(feature = "test-support")]
     pub fn with_ports(ports: BTreeMap<String, DevicePorts>) -> Self {
-        Self { ports }
+        Self {
+            ports,
+            heos_port: None,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_heos_port(mut self, port: u16) -> Self {
+        self.heos_port = Some(port);
+        self
     }
 
     pub fn spawn(&self, device: &DeviceConfiguration, startup: Startup) -> ReceiverHandle {
@@ -37,6 +52,14 @@ impl Connector {
             return Receiver::spawn_with_ports_and_startup(device.clone(), *ports, startup);
         }
         Receiver::spawn_with(device.clone(), startup)
+    }
+
+    pub async fn discover(&self, host: &str) -> Result<Vec<HeosPlayer>, CliError> {
+        #[cfg(feature = "test-support")]
+        if let Some(port) = self.heos_port {
+            return Ok(denon_core::discover_via_heos_with_port(host, port).await?);
+        }
+        Ok(denon_core::discover_via_heos(host).await?)
     }
 
     /// The core reconnects forever, so the deadline lives here: past it the handle is shut
