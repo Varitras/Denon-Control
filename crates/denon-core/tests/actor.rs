@@ -721,6 +721,7 @@ async fn sound_mode_is_confirmed_only_by_the_new_mode() {
 
 const POWER_QUERY: &str = "PW?";
 const VOLUME_QUERY: &str = "MV?";
+const ZONE2_QUERY: &str = "Z2?";
 /// Differs from the fixture's `OPINFASP`, so the state model reports a signal change.
 const CHANGED_ACTIVE_SPEAKERS: &str = "OPINFASP 22222200000000000000000000000000";
 const INFO_AREA: &str = "info";
@@ -729,9 +730,11 @@ const INFO_TYPE: &str = "2";
 const ABOVE_DEVICE_MAXIMUM: &str = "85";
 /// The simulator reports `MV55` after connecting.
 const REPORTED_VOLUME: &str = "55";
+/// The simulator reports `Z240` after connecting.
+const REPORTED_ZONE2_VOLUME: &str = "40";
 
 #[tokio::test(start_paused = true)]
-async fn quick_start_sends_only_power_and_volume_queries() {
+async fn quick_start_sends_only_power_and_zone_volume_queries() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
     let (_handle, mut events) = spawn_quick(&receiver);
     wait_for_connection(&mut events, ConnectionState::Online).await;
@@ -741,7 +744,17 @@ async fn quick_start_sends_only_power_and_volume_queries() {
         .into_iter()
         .map(|(_, line)| line)
         .collect();
-    assert_eq!(sent, [POWER_QUERY, VOLUME_QUERY]);
+    assert_eq!(sent, [POWER_QUERY, VOLUME_QUERY, ZONE2_QUERY]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_knows_the_volume_of_both_zones() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    let state = handle.snapshot().state;
+    assert_eq!(state.main.volume, Some(volume(REPORTED_VOLUME)));
+    assert_eq!(state.zone2.volume, Some(volume(REPORTED_ZONE2_VOLUME)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -833,5 +846,6 @@ async fn quick_start_enqueues_nothing_on_late_device_info() {
         .into_iter()
         .map(|(_, line)| line)
         .collect();
+    // Zone 2 needs the capabilities, so its query is skipped and not caught up later.
     assert_eq!(sent, [POWER_QUERY, VOLUME_QUERY]);
 }

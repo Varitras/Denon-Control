@@ -40,10 +40,14 @@ pub(super) const SYNCHRONISATION_QUERIES: [QueryTarget; 30] = [
     QueryTarget::SourceUsage,
 ];
 
-/// What a one-shot command needs: the power state it is refused on, and the volume it
-/// compares against (the answer carries `MVMAX`).
-pub(super) const QUICK_START_QUERIES: [QueryTarget; 2] =
-    [QueryTarget::SystemPower, QueryTarget::MainVolume];
+/// What a one-shot command needs: the power state it is refused on, and the volume of each
+/// zone it compares against (the main zone's answer carries `MVMAX`). A model without zone 2
+/// skips that query like in the full round.
+pub(super) const QUICK_START_QUERIES: [QueryTarget; 3] = [
+    QueryTarget::SystemPower,
+    QueryTarget::MainVolume,
+    QueryTarget::Zone2,
+];
 
 /// Answered in every power state; a receiver that leaves it unanswered is not listening, and
 /// going online then would publish a state that was never read.
