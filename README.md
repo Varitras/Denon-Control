@@ -180,3 +180,7 @@ $env:DENON_TEST_HOST = "<receiver address>"
 cargo test -p denon-core --test real_device -- --ignored --nocapture
 cargo test -p denon-cli --all-features --test real_device -- --ignored --nocapture
 ```
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).

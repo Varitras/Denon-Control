@@ -10,5 +10,5 @@ accepted = [
     # rustls-platform-verifier pulls in for reqwest.
     "CDLA-Permissive-2.0",
 ]
-# The workspace crates carry no licence until one is chosen; `publish = false` marks them private.
+# The workspace crates are the project itself (MIT, see LICENSE), not third-party code.
 private = { ignore = true }
