@@ -1,0 +1,24 @@
+//! What the commands print: one file per report family, each mapping core types to a
+//! serialisable report and rendering it as text or JSON.
+
+mod command;
+mod devices;
+mod dirac;
+mod layout;
+mod media;
+mod players;
+mod snapshot;
+mod speaker;
+mod status;
+mod xml;
+
+pub use command::{CommandResult, describe, write_command_results};
+pub use devices::{DeviceLine, DevicesReport};
+pub use dirac::write_dirac_slots;
+pub use layout::write_json;
+pub use media::{NowPlayingReport, write_now_playing};
+pub use players::{PlayerReport, write_players};
+pub use snapshot::SnapshotReport;
+pub use speaker::{SpeakerMapReport, write_speaker_map};
+pub use status::{SignalReport, StatusReport, ZoneReport, write_status};
+pub use xml::{XmlReport, write_xml_tree, write_xml_trees};
