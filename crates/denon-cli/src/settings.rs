@@ -1,19 +1,12 @@
-use std::io::ErrorKind;
 use std::path::Path;
 
+use denon_core::files::{self, ConfigurationLoadError};
 use denon_core::{Configuration, DeviceConfiguration};
 
 use crate::CliError;
 use crate::arguments::ALL_DEVICES;
 
-pub const CONFIGURATION_EXAMPLE: &str = r#"[[devices]]
-name = "Living room"
-host = "192.0.2.10"
-
-[[devices]]
-name = "Bedroom"
-host = "192.0.2.11"
-"#;
+pub use denon_core::files::CONFIGURATION_EXAMPLE;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Selection {
@@ -22,23 +15,7 @@ pub enum Selection {
 }
 
 pub fn load(path: &Path) -> Result<Configuration, CliError> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Err(CliError::Configuration(format!(
-                "configuration file {} not found; create it, for example:\n{CONFIGURATION_EXAMPLE}",
-                path.display()
-            )));
-        }
-        Err(error) => {
-            return Err(CliError::Configuration(format!(
-                "cannot read {}: {error}",
-                path.display()
-            )));
-        }
-    };
-    let configuration = Configuration::from_toml(&text)
-        .map_err(|error| CliError::Configuration(format!("{}: {error}", path.display())))?;
+    let configuration = files::load_configuration(path).map_err(describe)?;
     let shadows_all = configuration
         .devices
         .iter()
@@ -50,6 +27,23 @@ pub fn load(path: &Path) -> Result<Configuration, CliError> {
         )));
     }
     Ok(configuration)
+}
+
+fn describe(error: ConfigurationLoadError) -> CliError {
+    let message = match error {
+        ConfigurationLoadError::Missing { path } => format!(
+            "configuration file {} not found; create it, for example:
+{CONFIGURATION_EXAMPLE}",
+            path.display()
+        ),
+        ConfigurationLoadError::Unreadable { path, error } => {
+            format!("cannot read {}: {error}", path.display())
+        }
+        ConfigurationLoadError::Invalid { path, error } => {
+            format!("{}: {error}", path.display())
+        }
+    };
+    CliError::Configuration(message)
 }
 
 pub fn select(configuration: &Configuration, device: Option<&str>) -> Result<Selection, CliError> {

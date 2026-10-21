@@ -1,7 +1,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-const CONFIGURATION_FILE: &str = "config.toml";
+use denon_core::files::{self, CONFIGURATION_FILE};
+
 const LOG_FILE: &str = "denon.log";
 
 /// Portable layout: configuration and log live next to the executable. This is the only place
@@ -13,12 +14,8 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_executable() -> io::Result<Self> {
-        let executable = std::env::current_exe()?;
-        let base_folder = executable.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, "executable has no parent folder")
-        })?;
         Ok(Self {
-            base_folder: base_folder.to_path_buf(),
+            base_folder: files::executable_folder()?,
         })
     }
 
