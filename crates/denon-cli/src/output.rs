@@ -38,6 +38,7 @@ pub struct CommandResult {
     value: String,
     line: String,
     latency: Duration,
+    sent: bool,
 }
 
 #[derive(Serialize)]
@@ -58,12 +59,12 @@ impl CommandResult {
             value,
             line: confirmation.line,
             latency: confirmation.latency,
+            sent: confirmation.sent,
         }
     }
 
-    /// A zero latency is the core's report that nothing had to be sent.
     fn already_set(&self) -> bool {
-        self.latency.is_zero()
+        !self.sent
     }
 
     fn write_text(&self, stdout: &mut impl Write) -> io::Result<()> {
@@ -141,8 +142,8 @@ pub fn describe(command: &Command) -> (String, String) {
         Command::SelectSource { source } => ("Main zone source".to_owned(), source.to_string()),
         Command::SelectSoundMode(mode) => ("Sound mode".to_owned(), mode.to_string()),
         Command::ToneControl(on) => ("Tone control".to_owned(), on_off(*on)),
-        Command::Bass(level) => ("Bass".to_owned(), format!("{level} dB")),
-        Command::Treble(level) => ("Treble".to_owned(), format!("{level} dB")),
+        Command::Bass(level) => ("Bass".to_owned(), decibels(f32::from(*level))),
+        Command::Treble(level) => ("Treble".to_owned(), decibels(f32::from(*level))),
         Command::SubwooferLevel { index, level } => (
             format!("Subwoofer {index} level"),
             decibels(level.decibels()),
@@ -179,13 +180,25 @@ mod tests {
     }
 
     #[test]
-    fn zero_latency_reads_as_already_set() {
+    fn every_decibel_value_has_one_decimal() {
+        let level = denon_core::ChannelLevel::from_decibels(-3.5).unwrap();
+        assert_eq!(describe(&Command::Bass(-6)).1, "-6.0 dB");
+        assert_eq!(describe(&Command::Treble(4)).1, "4.0 dB");
+        assert_eq!(
+            describe(&Command::SubwooferLevel { index: 2, level }).1,
+            "-3.5 dB"
+        );
+    }
+
+    #[test]
+    fn unsent_command_reads_as_already_set() {
         let result = CommandResult::new(
             "Living room",
             &Command::ToneControl(true),
             Confirmation {
                 line: "PSTONE CTRL ON".to_owned(),
                 latency: Duration::ZERO,
+                sent: false,
             },
         );
         let mut text = Vec::new();

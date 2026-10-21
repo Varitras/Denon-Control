@@ -135,7 +135,7 @@ async fn execute(
                 report.write_text(stdout)?;
             }
         }
-        action if action.kind() == ActionKind::Command => {
+        _ if cli.action.kind() == ActionKind::Command => {
             let device = match settings::select(&configuration, cli.device.as_deref())? {
                 Selection::One(device) => device,
                 Selection::All(_) => {

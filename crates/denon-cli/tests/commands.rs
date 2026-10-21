@@ -92,9 +92,7 @@ fn sent_lines(receiver: &denon_core::SimulatedReceiver) -> Vec<String> {
         .collect()
 }
 
-// Real clock: on the paused clock a loopback round trip takes no simulated time, and the core
-// reports a zero latency as "already set".
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn volume_sets_and_confirms() {
     let (receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
@@ -156,9 +154,7 @@ async fn dirac_refused_on_model_without_dirac() {
     assert!(result.stderr.starts_with("error: "), "{}", result.stderr);
 }
 
-// Real clock: on the paused clock a loopback round trip takes no simulated time, and the core
-// reports a zero latency as "already set".
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn json_output_lists_each_command() {
     let (_receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;

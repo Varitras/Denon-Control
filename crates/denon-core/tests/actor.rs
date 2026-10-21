@@ -480,7 +480,7 @@ async fn command_for_current_value_is_confirmed_without_sending() {
         })
         .await;
     let confirmation = result.expect("already current counts as confirmed");
-    assert_eq!(confirmation.latency, Duration::ZERO);
+    assert!(!confirmation.sent);
     assert_eq!(receiver.sent_lines().len(), before);
 }
 
@@ -696,6 +696,7 @@ async fn coalesced_callers_receive_the_line_actually_sent() {
     assert_eq!(first.line, "MV40");
     assert_eq!(second.line, "MV42");
     assert_eq!(third.line, "MV42");
+    assert!(first.sent && second.sent && third.sent);
     assert!(!receiver.sent_lines().iter().any(|(_, line)| line == "MV41"));
 }
 
@@ -715,6 +716,7 @@ async fn sound_mode_is_confirmed_only_by_the_new_mode() {
         .expect("send task")
         .expect("new mode confirms");
     assert_eq!(confirmation.line, "MSSTEREO");
+    assert!(confirmation.sent);
 }
 
 const POWER_QUERY: &str = "PW?";
@@ -784,7 +786,7 @@ async fn quick_start_skips_current_volume() {
         })
         .await
         .expect("current volume counts as confirmed");
-    assert_eq!(confirmation.latency, Duration::ZERO);
+    assert!(!confirmation.sent);
     assert_eq!(receiver.sent_lines().len(), before);
 }
 

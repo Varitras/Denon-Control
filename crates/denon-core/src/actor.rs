@@ -54,9 +54,11 @@ pub enum Event {
 pub struct Confirmation {
     /// The Telnet line of the command; for coalesced callers the line actually sent.
     pub line: String,
-    /// From sending to the confirming line; zero when the value was already current and
-    /// nothing was sent.
+    /// From sending to the confirming line; zero when nothing was sent.
     pub latency: Duration,
+    /// False when the value was already current and nothing went out; true when the line was
+    /// sent and the receiver confirmed it.
+    pub sent: bool,
 }
 
 /// The connection lives here, not in `ReceiverState`, because `ConnectionState` is a core type.
@@ -808,6 +810,7 @@ impl Actor {
             let confirmation = Confirmation {
                 line,
                 latency: Duration::ZERO,
+                sent: false,
             };
             answer(replies, &Ok(confirmation));
             return self.on_resolved(resolved(item.ticket, true), now);
