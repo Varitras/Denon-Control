@@ -816,3 +816,20 @@ async fn quick_start_reads_no_speaker_map() {
     tokio::time::sleep(CONFIRM_DEADLINE).await;
     assert_eq!(receiver.ajax_reads(INFO_AREA, INFO_TYPE), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_enqueues_nothing_on_late_device_info() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    receiver.set_http_available(true);
+    wait_for_snapshot(&handle, |snapshot| snapshot.capabilities.is_some()).await;
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    let sent: Vec<String> = receiver
+        .sent_lines()
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    assert_eq!(sent, [POWER_QUERY, VOLUME_QUERY]);
+}

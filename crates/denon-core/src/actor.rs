@@ -476,7 +476,7 @@ impl Actor {
             self.start_synchronisation_queries();
             return;
         }
-        if learned && self.startup == Startup::Full {
+        if learned {
             // Queries for gated families were skipped while capabilities were unknown.
             self.enqueue_queries();
             return;
@@ -530,6 +530,9 @@ impl Actor {
     }
 
     fn enqueue_queries(&mut self) {
+        if self.startup == Startup::Commands {
+            return;
+        }
         for target in SYNCHRONISATION_QUERIES {
             let command = Command::Query(target);
             if self.encode_for_device(&command).is_ok() {
