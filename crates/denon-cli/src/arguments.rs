@@ -236,30 +236,16 @@ pub enum ReadAction {
     Snapshot,
 }
 
-/// How much of the receiver state a run has to learn before it acts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActionKind {
-    Command,
-    Read {
-        needs_full_state: bool,
-    },
-    /// Needs no receiver connection from the configuration (device list, HEOS discovery).
-    Offline,
-}
-
-impl Action {
-    pub fn kind(&self) -> ActionKind {
+impl ReadAction {
+    /// Whether the read needs the full synchronisation instead of the quick start: the
+    /// snapshot reports everything, and now playing follows HEOS only once the main zone's
+    /// source is known.
+    pub fn needs_full_state(&self) -> bool {
         match self {
-            Self::Status | Self::Watch { .. } | Self::Read(ReadAction::Snapshot) => {
-                ActionKind::Read {
-                    needs_full_state: true,
-                }
+            Self::Snapshot | Self::NowPlaying => true,
+            Self::Setup { .. } | Self::DiracSlots | Self::AppCommand { .. } | Self::SpeakerMap => {
+                false
             }
-            Self::Read(_) => ActionKind::Read {
-                needs_full_state: false,
-            },
-            Self::Devices | Self::Discover { .. } => ActionKind::Offline,
-            _ => ActionKind::Command,
         }
     }
 }
@@ -272,37 +258,23 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Cli, clap:
 mod tests {
     use super::*;
 
-    fn kind_of(arguments: &[&str]) -> ActionKind {
-        let mut full = vec!["denon"];
+    fn read_of(arguments: &[&str]) -> ReadAction {
+        let mut full = vec!["denon", "read"];
         full.extend_from_slice(arguments);
-        parse(full.into_iter().map(Into::into))
-            .unwrap()
-            .action
-            .kind()
+        let action = parse(full.into_iter().map(Into::into)).unwrap().action;
+        let Action::Read(read) = action else {
+            panic!("expected a read");
+        };
+        read
     }
 
     #[test]
-    fn action_kinds_decide_how_much_state_is_needed() {
-        assert_eq!(kind_of(&["volume", "-30"]), ActionKind::Command);
-        assert_eq!(
-            kind_of(&["status"]),
-            ActionKind::Read {
-                needs_full_state: true
-            }
-        );
-        assert_eq!(
-            kind_of(&["read", "snapshot"]),
-            ActionKind::Read {
-                needs_full_state: true
-            }
-        );
-        assert_eq!(
-            kind_of(&["read", "now-playing"]),
-            ActionKind::Read {
-                needs_full_state: false
-            }
-        );
-        assert_eq!(kind_of(&["devices"]), ActionKind::Offline);
-        assert_eq!(kind_of(&["discover", "192.0.2.10"]), ActionKind::Offline);
+    fn reads_that_need_the_source_or_everything_use_the_full_start() {
+        assert!(read_of(&["snapshot"]).needs_full_state());
+        assert!(read_of(&["now-playing"]).needs_full_state());
+        assert!(!read_of(&["dirac-slots"]).needs_full_state());
+        assert!(!read_of(&["speaker-map"]).needs_full_state());
+        assert!(!read_of(&["setup", "info", "2"]).needs_full_state());
+        assert!(!read_of(&["app-command", "GetAllZoneVolume"]).needs_full_state());
     }
 }

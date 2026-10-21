@@ -149,6 +149,11 @@ async fn all_is_refused_for_commands() {
     let result = run_in(environment, &["-d", "all", "volume", "-30"]).await;
     assert_eq!(result.outcome, Outcome::Usage, "{}", result.stderr);
     assert!(sent_lines(&receivers[0]).is_empty());
+    assert_eq!(
+        result.stderr,
+        "error: `--device all` only applies to status and watch; name one device
+"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -388,6 +393,16 @@ async fn read_now_playing_without_heos_source_says_so() {
     let result = run_in(environment, &["read", "now-playing"]).await;
     assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
     assert_eq!(result.stdout, "Nothing playing\n");
+}
+
+#[tokio::test(start_paused = true)]
+async fn now_playing_reports_heos_media_while_source_is_net() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
+    let result = run_in(environment, &["read", "now-playing"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(result.stdout.contains("SONG_TITLE"), "{}", result.stdout);
 }
 
 #[tokio::test(start_paused = true)]

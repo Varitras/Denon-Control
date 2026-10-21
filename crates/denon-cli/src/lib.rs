@@ -10,17 +10,17 @@ pub mod watch;
 
 use std::future::Future;
 use std::io::{self, Write};
+use std::path::PathBuf;
 
-use denon_core::DeviceConfiguration;
+use denon_core::{Configuration, DeviceConfiguration};
 use thiserror::Error;
 
-use crate::arguments::{ALL_DEVICES, Action, ActionKind, Cli};
+use crate::arguments::{ALL_DEVICES, Action, Cli};
 use crate::connector::Connector;
 use crate::output::{DeviceLine, DevicesReport};
 use crate::paths::Paths;
 use crate::settings::Selection;
 
-const COMMAND_NOT_AVAILABLE: &str = "command not available yet";
 const EXIT_SUCCESS: u8 = 0;
 const EXIT_REFUSED: u8 = 1;
 const EXIT_USAGE: u8 = 2;
@@ -128,15 +128,12 @@ async fn execute(
     stderr: &mut impl Write,
 ) -> Result<Outcome, CliError> {
     let connector = &environment.connector;
-    if let Action::Discover { host } = &cli.action {
-        execute::discover(connector, host, cli.json, stdout).await?;
-        return Ok(Outcome::Success);
-    }
-    let configuration_path = environment.paths.configuration(cli.config.as_deref());
-    let configuration = settings::load(&configuration_path)?;
-    let selection = settings::select(&configuration, cli.device.as_deref())?;
     match &cli.action {
+        Action::Discover { host } => {
+            execute::discover(connector, host, cli.json, stdout).await?;
+        }
         Action::Devices => {
+            let (configuration_path, configuration, _) = configured(cli, environment)?;
             let report = DevicesReport {
                 configuration: configuration_path.display().to_string(),
                 devices: configuration
@@ -155,30 +152,58 @@ async fn execute(
             }
         }
         Action::Status => {
+            let (_, _, selection) = configured(cli, environment)?;
             return execute::status(connector, selection, cli.json, stdout, stderr).await;
         }
         Action::Watch { unrecognised } => {
+            let (_, _, selection) = configured(cli, environment)?;
             return watch::run(connector, selection, *unrecognised, cli.json, stop, stdout).await;
         }
         Action::Read(action) => {
+            let (_, _, selection) = configured(cli, environment)?;
             let device = single_device(selection)?;
             execute::read(connector, &device, action, cli.json, stdout).await?;
         }
-        _ if cli.action.kind() == ActionKind::Command => {
+        Action::Power { .. }
+        | Action::SystemPower { .. }
+        | Action::Volume { .. }
+        | Action::Mute { .. }
+        | Action::Source { .. }
+        | Action::SoundMode { .. }
+        | Action::Tone { .. }
+        | Action::Bass { .. }
+        | Action::Treble { .. }
+        | Action::Subwoofer { .. }
+        | Action::SubwooferMode { .. }
+        | Action::Dirac { .. }
+        | Action::Quick { .. }
+        | Action::Sleep { .. } => {
+            let (_, _, selection) = configured(cli, environment)?;
             let device = single_device(selection)?;
             let commands = translate::translate(&cli.action)?;
             execute::command(connector, &device, commands, cli.json, stdout).await?;
         }
-        _ => return Err(CliError::Usage(COMMAND_NOT_AVAILABLE.to_owned())),
     }
     Ok(Outcome::Success)
+}
+
+/// The configuration file, its devices and the `--device` selection; every action except
+/// HEOS discovery needs them.
+fn configured(
+    cli: &Cli,
+    environment: &Environment,
+) -> Result<(PathBuf, Configuration, Selection), CliError> {
+    let configuration_path = environment.paths.configuration(cli.config.as_deref());
+    let configuration = settings::load(&configuration_path)?;
+    let selection = settings::select(&configuration, cli.device.as_deref())?;
+    Ok((configuration_path, configuration, selection))
 }
 
 fn single_device(selection: Selection) -> Result<DeviceConfiguration, CliError> {
     match selection {
         Selection::One(device) => Ok(device),
         Selection::All(_) => Err(CliError::Usage(format!(
-            "`--device {ALL_DEVICES}` only applies to status; name one device"
+            "`--device {ALL_DEVICES}` only applies to status and watch; name one device"
         ))),
     }
 }

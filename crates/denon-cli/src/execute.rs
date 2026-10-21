@@ -108,9 +108,10 @@ pub async fn read(
     json: bool,
     stdout: &mut impl Write,
 ) -> Result<(), CliError> {
-    let startup = match action {
-        ReadAction::Snapshot => Startup::Full,
-        _ => Startup::Commands,
+    let startup = if action.needs_full_state() {
+        Startup::Full
+    } else {
+        Startup::Commands
     };
     let handle = connector.connect(device, startup).await?;
     let result = read_from(&handle, device, action, json, stdout).await;
