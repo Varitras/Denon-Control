@@ -168,21 +168,24 @@ pub fn decibels(language: Language, value: f32) -> String {
 }
 
 /// The Windows UI language decides the first start; everything else falls back to English.
+#[cfg(windows)]
 pub fn system_language() -> Language {
-    #[cfg(windows)]
-    {
-        // SAFETY: GetUserDefaultUILanguage takes no arguments and has no failure mode.
-        let identifier = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
-        return language_for(identifier);
-    }
-    #[cfg(not(windows))]
+    // SAFETY: GetUserDefaultUILanguage takes no arguments and has no failure mode.
+    let identifier = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+    language_for(identifier)
+}
+
+#[cfg(not(windows))]
+pub fn system_language() -> Language {
     Language::English
 }
 
 /// Maps a Windows language identifier to the closest supported language.
 #[cfg(windows)]
 fn language_for(identifier: u16) -> Language {
-    let _ = identifier;
+    if identifier & PRIMARY_LANGUAGE_MASK == PRIMARY_LANGUAGE_GERMAN {
+        return Language::German;
+    }
     Language::English
 }
 
