@@ -34,6 +34,119 @@ A Rust library for reading and controlling Denon AV receivers over the local net
 | --- | --- |
 | `denon-protocol` | Pure protocol logic: parsing and encoding of Telnet lines, XML and JSON replies, typed state. No I/O. |
 | `denon-core` | Connection handling, receiver state and events, auxiliary reads, configuration. Applications depend on this crate only. `Receiver::spawn_with(device, Startup::Commands)` skips the full state synchronisation (it reads only power and main volume) for one-shot commands. |
+| `denon-cli` | The `denon` command-line program. Depends on `denon-core` only. |
+
+## Command-line program
+
+`denon` controls receivers from a shell or a script, and streams their changes.
+
+### Build and set up
+
+```powershell
+cargo build --release -p denon-cli
+```
+
+This produces `target/release/denon.exe`. The program is portable: it reads `config.toml` and
+writes `denon.log` next to `denon.exe`, and touches nothing else on the machine. Create
+`config.toml` there (the format of the core configuration); the first entry is the default device:
+
+```toml
+[[devices]]
+name = "Living room"
+host = "192.0.2.10"
+
+[[devices]]
+name = "Bedroom"
+host = "192.0.2.11"
+```
+
+`--config <path>` reads another file. A missing file is a configuration error that names the
+expected path; the program never creates it. Device names are matched case-insensitively and must
+be unique; a device may not be named `all`.
+
+### Usage
+
+```text
+denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-d`, `--device <name>\|all` | Device from `config.toml`; defaults to the first one. `all` addresses every device and works for `status` and `watch` only. |
+| `--json` | Print JSON instead of text. |
+| `--config <path>` | Configuration file to read. |
+| `-v` | Log at debug level (default: info). |
+| `-z main\|2` | Per command: the zone, default `main`. |
+
+| Command | Effect |
+| --- | --- |
+| `power on\|off [-z 2]` | Switch one zone. |
+| `system-power on\|off` | Switch the whole receiver. |
+| `volume <dB>` | Set the volume in dB on the 0.5 dB grid, for example `volume -30.5`. Above 0 dB needs `--loud`. |
+| `volume up\|down [count]` | Step the volume; `count` is at least 1 (default 1). |
+| `mute on\|off [-z 2]` | Mute or unmute a zone. |
+| `source <token>` | Select the input of the main zone, for example `bd`, `tv`, `sat/cbl` (case-insensitive). |
+| `sound-mode <token>` | Select a sound mode (case-insensitive). |
+| `tone on\|off` | Tone control. |
+| `bass <dB>`, `treble <dB>` | Tone levels in whole dB. |
+| `subwoofer <1-4> <dB>` | Level of one subwoofer. |
+| `subwoofer-mode on\|off` | Subwoofer output in the 2-channel modes. |
+| `dirac <slot>\|off` | Select a Dirac filter slot. |
+| `quick <n>` | Recall a quick select slot; storing a slot is not possible. |
+| `sleep <minutes>\|off [-z 2]` | Sleep timer. |
+| `status` | Overview: power, volume, mute, source, sound mode, input signal, Dirac slot, zone 2. |
+| `watch [--unrecognised]` | Stream changes until Ctrl+C. |
+| `read setup <area> <type>` | Read a setup page. |
+| `read dirac-slots` | Names and filter details of all Dirac slots. |
+| `read app-command <command>...` | Read-only AppCommand queries. |
+| `read now-playing` | What the receiver is playing. |
+| `read speaker-map` | The speaker configuration. |
+| `read snapshot` | Complete state and capabilities. |
+| `devices` | List the configured devices and the file they came from. |
+| `discover <host>` | Find further receivers through HEOS, starting from a known host. |
+
+Slot numbers and indices outside what the receiver supports are refused (exit code 1).
+
+```powershell
+denon volume -30
+denon volume up 3
+denon -d bedroom power off
+denon --json status
+denon -d all status
+```
+
+One-shot commands use a quick start that reads only what is needed to check the command, which is
+much faster than a full synchronisation. `status`, `watch` and `read snapshot` synchronise fully.
+A value the receiver already has is not sent again; the output then says `already set`.
+
+### Watching
+
+`watch` prints changes as they happen, one line each, or one JSON object per line with `--json`
+(JSON Lines). With `-d all` every device is watched and each line names its device. It keeps
+running while the connection is lost and re-established, and ends on Ctrl+C or when the output
+pipe closes. If it has to skip events because the output is too slow, it prints the current state
+afterwards.
+
+### JSON
+
+`--json` uses stable snake_case field names. `-d all` gives an array with one entry per device.
+`sleep_minutes` and `dirac_slot` use `null` for unknown and `0` for off.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success. |
+| 1 | The receiver or the core refused or did not confirm the request, for example volume while the zone is in standby. |
+| 2 | Usage or configuration error. |
+| 3 | The receiver is not reachable within 10 seconds. |
+
+With `-d all` every device is reported (an unreachable one as `unreachable`) and the exit code is
+the highest of all devices.
+
+### Log file
+
+`denon.log` is appended to; above 1 MB it is rolled once to `denon.log.1`.
 
 ## Checks
 
@@ -47,12 +160,14 @@ pwsh ./check.ps1
 It needs a Rust toolchain with `rustfmt` and `clippy`, plus `cargo-audit` and `cargo-about`
 (`cargo install cargo-audit cargo-about`).
 
-## Real-device test
+## Real-device tests
 
-`crates/denon-core/tests/real_device.rs` talks to a physical receiver and only sends queries. It
-is ignored by default and skips itself while `DENON_TEST_HOST` is unset:
+`crates/denon-core/tests/real_device.rs` and `crates/denon-cli/tests/real_device.rs` talk to a
+physical receiver and only read: they send queries, or set a value the receiver already has. They
+are ignored by default and skip themselves while `DENON_TEST_HOST` is unset:
 
 ```powershell
 $env:DENON_TEST_HOST = "<receiver address>"
 cargo test -p denon-core --test real_device -- --ignored --nocapture
+cargo test -p denon-cli --all-features --test real_device -- --ignored --nocapture
 ```
