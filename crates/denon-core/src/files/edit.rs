@@ -516,6 +516,23 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), COMMENTED);
     }
 
+    #[test]
+    fn update_of_a_host_changed_meanwhile_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(&path, COMMENTED).unwrap();
+        let stale = update("zebra", "192.0.2.77", "192.0.2.99", None);
+
+        let error = apply_changes(&path, &[stale]).unwrap_err();
+
+        assert!(
+            matches!(error, ConfigurationEditError::Invalid(_)),
+            "{error:?}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), COMMENTED);
+        assert!(backups(folder.path()).is_empty());
+    }
+
     const MAC: &str = "02:00:00:00:00:01";
     const OTHER_MAC: &str = "02:00:00:00:00:02";
 
