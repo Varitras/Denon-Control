@@ -39,14 +39,15 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, _actions: &mut V
                 "active-speakers",
             ),
         ];
+        let mut skipped_entries = map.skipped_entries;
         for (title, cells, id_salt) in grids {
             ui.add_space(ui.spacing().item_spacing.y);
             section_label(ui, tr(language, title));
-            speaker_grid::show(ui, cells, id_salt);
+            skipped_entries += speaker_grid::show(ui, cells, id_salt);
         }
-        if map.skipped_entries > 0 {
+        if skipped_entries > 0 {
             let skipped = tr(language, Text::SkippedEntries);
-            ui.label(format!("{skipped}: {}", map.skipped_entries));
+            ui.label(format!("{skipped}: {skipped_entries}"));
         }
     });
 }

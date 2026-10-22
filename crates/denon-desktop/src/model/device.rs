@@ -16,7 +16,8 @@ use crate::text::Text;
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
 
-/// How a device is shown at a glance, derived from the connection.
+/// How a device is shown at a glance, derived from the connection and the whole-receiver
+/// power.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceStatus {
     /// Online and controllable.

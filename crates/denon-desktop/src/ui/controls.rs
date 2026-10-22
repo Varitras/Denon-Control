@@ -124,9 +124,12 @@ fn volume_rows(
         .step_by(f64::from(zone.volume_step_decibels()))
         .clamping(SliderClamping::Edits)
         .show_value(false);
-    ui.spacing_mut().slider_width = ui.available_width();
     let response = ui
-        .add_enabled(current.is_some(), slider)
+        .scope(|ui| {
+            ui.spacing_mut().slider_width = ui.available_width();
+            ui.add_enabled(current.is_some(), slider)
+        })
+        .inner
         .labelled_by(label.id);
     if response.changed() {
         actions.push(Action::SetVolume {

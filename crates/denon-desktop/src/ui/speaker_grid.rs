@@ -16,16 +16,20 @@ const CELL_GAP: f32 = 6.0;
 const CELL_RADIUS: f32 = 3.0;
 const CELL_TEXT_SIZE: f32 = 11.0;
 
-/// `id_salt` keeps the cells of two grids apart.
-pub fn show(ui: &mut Ui, cells: &[ChannelCell], id_salt: &str) {
-    let Some(rows) = cells.iter().map(|cell| cell.row + 1).max() else {
-        return;
+/// `id_salt` keeps the cells of two grids apart. Returns how many cells lay outside the five
+/// columns and were left out, so the caller counts them with the other skipped entries.
+pub fn show(ui: &mut Ui, cells: &[ChannelCell], id_salt: &str) -> usize {
+    let (on_grid, off_grid): (Vec<&ChannelCell>, Vec<&ChannelCell>) =
+        cells.iter().partition(|cell| cell.column < GRID_COLUMNS);
+    let Some(rows) = on_grid.iter().map(|cell| cell.row.saturating_add(1)).max() else {
+        return off_grid.len();
     };
     let size = vec2(span(GRID_COLUMNS, CELL_SIZE.x), span(rows, CELL_SIZE.y));
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
-    for cell in cells {
+    for cell in on_grid {
         draw_cell(ui, area.min, cell, id_salt);
     }
+    off_grid.len()
 }
 
 fn span(count: u8, cell_length: f32) -> f32 {

@@ -117,7 +117,8 @@ fn device_menu(
     language: Language,
 ) -> Option<HeaderRequest> {
     let can_switch_off = model.is_some_and(|model| {
-        model.can_control() && !model.pending().is_pending(ControlId::SystemPower)
+        model.status() == DeviceStatus::Online
+            && !model.pending().is_pending(ControlId::SystemPower)
     });
     ui.menu_button(tr(language, Text::DeviceMenu), |ui| {
         let button = Button::new(tr(language, Text::SwitchReceiverOff));

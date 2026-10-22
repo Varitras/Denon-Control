@@ -143,21 +143,28 @@ fn tone_rows(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut
     if let Some(on) = toggle_row(ui, tr(language, Text::ToneControl), tone_on, tone_pending) {
         actions.push(Action::ToneControl(on));
     }
-    let bass = tone_row(ui, model, language, Text::Bass, audio.bass, ControlId::Bass);
-    if let Some(level) = bass {
-        actions.push(Action::Bass(level));
+    // The receiver ignores bass and treble while tone control is off.
+    let tone_off = audio.tone_control == Some(false);
+    if tone_off {
+        ui.label(tr(language, Text::ToneControlIsOff));
     }
-    let treble = tone_row(
-        ui,
-        model,
-        language,
-        Text::Treble,
-        audio.treble,
-        ControlId::Treble,
-    );
-    if let Some(level) = treble {
-        actions.push(Action::Treble(level));
-    }
+    ui.add_enabled_ui(!tone_off, |ui| {
+        let bass = tone_row(ui, model, language, Text::Bass, audio.bass, ControlId::Bass);
+        if let Some(level) = bass {
+            actions.push(Action::Bass(level));
+        }
+        let treble = tone_row(
+            ui,
+            model,
+            language,
+            Text::Treble,
+            audio.treble,
+            ControlId::Treble,
+        );
+        if let Some(level) = treble {
+            actions.push(Action::Treble(level));
+        }
+    });
 }
 
 /// One bass or treble stepper; returns the level a click asks for.
