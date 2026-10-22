@@ -125,6 +125,8 @@ fn run(discoverer: &dyn Discoverer, lookup: Lookup) -> LookupResult {
             LookupResult::Confirmed { host, receiver }
         }
     };
+    // Dropping the runtime would wait for a name lookup that is still blocked in the pool.
+    runtime.shutdown_background();
     result
 }
 
