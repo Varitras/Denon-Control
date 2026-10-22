@@ -8,22 +8,26 @@ mod session;
 use std::io::{self, ErrorKind};
 use std::mem;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use denon_core::files::{
-    CONFIGURATION_FILE, ConfigurationLoadError, create_configuration, load_configuration,
+    CONFIGURATION_FILE, ConfigurationLoadError, DeviceChange, apply_changes, create_configuration,
+    load_configuration,
 };
 use denon_core::{Configuration, FoundReceiver};
 use eframe::egui::{CentralPanel, Context, Ui};
 
 use self::discovery::{DiscoveryState, Notice, Phase};
 use self::problem::StartupProblem;
-use self::search::{Lookup, LookupResult, SearchJob, Services};
+use self::search::{Discoverer, Lookup, LookupResult, SearchJob, Services};
 use self::session::Session;
 use crate::Dashboard;
 use crate::bridge::Bridge;
 use crate::settings::load_state;
 use crate::text::{Language, system_language};
-use crate::ui::discovery::{self as discovery_view, DiscoveryAction, DiscoveryView, NoticeView};
+use crate::ui::discovery::{
+    self as discovery_view, DiscoveryAction, DiscoveryView, NoticeView, RowKind,
+};
 use crate::ui::problem as problem_view;
 
 pub struct DenonApp {
@@ -31,6 +35,9 @@ pub struct DenonApp {
     folder: PathBuf,
     dashboard: Dashboard,
     content: Content,
+    services: Services,
+    /// The search opened from the device menu over the running dashboard.
+    menu_search: Option<Search>,
 }
 
 enum Content {
@@ -61,16 +68,14 @@ struct Search {
     job: Option<SearchJob>,
     /// The text of the address field.
     address: String,
-    services: Services,
 }
 
 impl Search {
-    fn new(services: Services) -> Self {
+    fn new(state: DiscoveryState) -> Self {
         Self {
-            state: DiscoveryState::new(),
+            state,
             job: None,
             address: String::new(),
-            services,
         }
     }
 
@@ -82,10 +87,22 @@ impl Search {
             Phase::Listed(candidates) => discovery_view::Stage::Listed(
                 candidates
                     .iter()
-                    .map(|candidate| discovery_view::Row {
-                        host: candidate.receiver.host.clone(),
-                        label: receiver_label(&candidate.receiver),
-                        checked: candidate.checked,
+                    .map(|candidate| {
+                        let (label, kind) = match &candidate.change {
+                            None => (receiver_label(&candidate.receiver), RowKind::Configured),
+                            Some(DeviceChange::Add(_)) => {
+                                (receiver_label(&candidate.receiver), RowKind::New)
+                            }
+                            Some(DeviceChange::UpdateHost { name, .. }) => {
+                                (name.clone(), RowKind::Moved)
+                            }
+                        };
+                        discovery_view::Row {
+                            host: candidate.receiver.host.clone(),
+                            label,
+                            checked: candidate.checked,
+                            kind,
+                        }
                     })
                     .collect(),
             ),
@@ -101,9 +118,42 @@ impl Search {
         }
     }
 
-    fn start(&mut self, lookup: Lookup, wake: impl FnOnce() + Send + 'static) {
-        let discoverer = self.services.discoverer.clone();
+    fn start(
+        &mut self,
+        discoverer: Arc<dyn Discoverer>,
+        lookup: Lookup,
+        wake: impl FnOnce() + Send + 'static,
+    ) {
         self.job = Some(SearchJob::spawn(discoverer, lookup, wake));
+    }
+
+    /// Carries out what only concerns the search itself; hands back the actions that touch the
+    /// configuration file or leave the search.
+    fn perform(
+        &mut self,
+        action: DiscoveryAction,
+        discoverer: &Arc<dyn Discoverer>,
+        ctx: &Context,
+    ) -> Option<DiscoveryAction> {
+        match action {
+            DiscoveryAction::Search => {
+                if self.state.begin_search() {
+                    self.start(Arc::clone(discoverer), Lookup::Search, repaint_waker(ctx));
+                }
+            }
+            DiscoveryAction::Toggle(host) => self.state.toggle(&host),
+            DiscoveryAction::CheckAddress(text) => {
+                if let Some(host) = self.state.begin_confirm(&text) {
+                    self.start(
+                        Arc::clone(discoverer),
+                        Lookup::Confirm(host),
+                        repaint_waker(ctx),
+                    );
+                }
+            }
+            DiscoveryAction::Apply | DiscoveryAction::Close => return Some(action),
+        }
+        None
     }
 
     /// Takes over the result of a finished lookup.
@@ -136,26 +186,27 @@ impl DenonApp {
     /// connects to the configured receivers; the bridge calls `waker` when the window has
     /// something to collect. Any problem becomes the message window.
     pub fn start(folder: io::Result<PathBuf>, waker: impl Fn() + Send + Sync + 'static) -> Self {
+        let services = Services::network(waker);
         let folder = match folder {
             Ok(folder) => folder,
             Err(error) => {
                 let failure = Failure::without_search(StartupProblem::FolderUnknown(error));
-                return Self::failed(PathBuf::new(), system_language(), failure);
+                return Self::failed(PathBuf::new(), system_language(), failure, services);
             }
         };
         match load_configuration(&folder.join(CONFIGURATION_FILE)) {
             Ok(configuration) => {
                 let names = device_names(&configuration);
-                let bridge = Bridge::start(configuration, waker);
-                Self::with_bridge(folder, &names, bridge)
+                let bridge = (services.launcher)(configuration);
+                Self::with_bridge(folder, &names, bridge, services)
             }
             Err(ConfigurationLoadError::Missing { .. }) => {
-                Self::missing_configuration(folder, Services::network(waker))
+                Self::missing_configuration(folder, services)
             }
             Err(error) => {
                 let language = saved_language(&folder);
                 let problem = StartupProblem::Configuration(error);
-                Self::failed(folder, language, Failure::without_search(problem))
+                Self::failed(folder, language, Failure::without_search(problem), services)
             }
         }
     }
@@ -167,32 +218,45 @@ impl DenonApp {
         let path = folder.join(CONFIGURATION_FILE);
         let failure = Failure {
             problem: StartupProblem::Configuration(ConfigurationLoadError::Missing { path }),
-            search: Some(Box::new(Search::new(services))),
+            search: Some(Box::new(Search::new(DiscoveryState::new()))),
         };
-        Self::failed(folder, language, failure)
+        Self::failed(folder, language, failure, services)
     }
 
     /// Runs with an already started bridge; `start` is this with the configured receivers.
-    pub fn with_bridge(folder: PathBuf, device_names: &[String], bridge: Bridge) -> Self {
+    /// `services` serve the search from the device menu and the restart after it.
+    pub fn with_bridge(
+        folder: PathBuf,
+        device_names: &[String],
+        bridge: Bridge,
+        services: Services,
+    ) -> Self {
         let language = saved_language(&folder);
         Self {
             content: running_or_failed(device_names, bridge),
             dashboard: Dashboard::new(language, folder.clone()),
             folder,
+            services,
+            menu_search: None,
         }
     }
 
-    fn failed(folder: PathBuf, language: Language, failure: Failure) -> Self {
+    fn failed(folder: PathBuf, language: Language, failure: Failure, services: Services) -> Self {
         Self {
             dashboard: Dashboard::new(language, folder.clone()),
             folder,
             content: Content::Failed(failure),
+            services,
+            menu_search: None,
         }
     }
 
     /// Runs before each frame: collects what the receivers reported and lets the models act on
     /// elapsed time.
     pub fn update_state(&mut self, ctx: &Context) {
+        if let Some(search) = &mut self.menu_search {
+            search.collect();
+        }
         let session = match &mut self.content {
             Content::Running(session) => session,
             Content::Failed(failure) => {
@@ -235,6 +299,7 @@ impl DenonApp {
             }
             Content::Closed => {}
         }
+        self.show_menu_search(ui.ctx());
     }
 
     fn handle_search(&mut self, actions: Vec<DiscoveryAction>, ctx: &Context) {
@@ -246,22 +311,116 @@ impl DenonApp {
             else {
                 return;
             };
-            let waker = repaint_waker(ctx);
-            match action {
-                DiscoveryAction::Search => {
-                    if search.state.begin_search() {
-                        search.start(Lookup::Search, waker);
-                    }
-                }
-                DiscoveryAction::Toggle(host) => search.state.toggle(&host),
-                DiscoveryAction::CheckAddress(text) => {
-                    if let Some(host) = search.state.begin_confirm(&text) {
-                        search.start(Lookup::Confirm(host), waker);
-                    }
-                }
-                DiscoveryAction::Apply => self.apply_search(),
+            let discoverer = &self.services.discoverer;
+            if search.perform(action, discoverer, ctx) == Some(DiscoveryAction::Apply) {
+                self.apply_search();
             }
         }
+    }
+
+    /// Opens the search when the device menu asked for it, and draws it while it is open.
+    fn show_menu_search(&mut self, ctx: &Context) {
+        if self.dashboard.take_search_request() {
+            self.open_menu_search(ctx);
+        }
+        let Some(search) = &mut self.menu_search else {
+            return;
+        };
+        let language = self.dashboard.view.language;
+        let view = search.view();
+        let actions = discovery_view::modal(ctx, language, &view, &mut search.address);
+        self.handle_menu_search(actions, ctx);
+    }
+
+    /// Compares the receivers on the network with the file as it is now, so the search starts at
+    /// once; a file that cannot be read is reported in the search itself.
+    fn open_menu_search(&mut self, ctx: &Context) {
+        let running = matches!(self.content, Content::Running(_));
+        if !running || self.menu_search.is_some() {
+            return;
+        }
+        let path = self.folder.join(CONFIGURATION_FILE);
+        let search = match load_configuration(&path) {
+            Ok(configuration) => {
+                let mut search = Search::new(DiscoveryState::editing(configuration));
+                search.perform(DiscoveryAction::Search, &self.services.discoverer, ctx);
+                search
+            }
+            Err(error) => {
+                let empty = Configuration {
+                    devices: Vec::new(),
+                };
+                let mut search = Search::new(DiscoveryState::editing(empty));
+                search
+                    .state
+                    .apply_failed(Notice::EditFailed(error.to_string()));
+                search
+            }
+        };
+        self.menu_search = Some(search);
+    }
+
+    fn handle_menu_search(&mut self, actions: Vec<DiscoveryAction>, ctx: &Context) {
+        for action in actions {
+            let Some(search) = &mut self.menu_search else {
+                return;
+            };
+            match search.perform(action, &self.services.discoverer, ctx) {
+                Some(DiscoveryAction::Apply) => self.apply_menu_search(),
+                Some(DiscoveryAction::Close) => self.menu_search = None,
+                Some(_) | None => {}
+            }
+        }
+    }
+
+    /// Edits `config.toml` with the checked changes and, once that worked, restarts the bridge
+    /// with the new file. Whatever fails leaves the file and the running dashboard as they were.
+    fn apply_menu_search(&mut self) {
+        let Some(search) = &mut self.menu_search else {
+            return;
+        };
+        let changes = search.state.checked_changes();
+        if changes.is_empty() {
+            return;
+        }
+        let path = self.folder.join(CONFIGURATION_FILE);
+        if let Err(error) = apply_changes(&path, &changes) {
+            search
+                .state
+                .apply_failed(Notice::EditFailed(error.to_string()));
+            return;
+        }
+        match load_configuration(&path) {
+            Ok(configuration) => self.restart(configuration),
+            Err(error) => search
+                .state
+                .apply_failed(Notice::EditFailed(error.to_string())),
+        }
+    }
+
+    /// Replaces the bridge: the old connections end before the new ones start, because a
+    /// receiver may allow a single Telnet client. Open notices and pending requests of the old
+    /// models are dropped with them.
+    fn restart(&mut self, configuration: Configuration) {
+        let names = device_names(&configuration);
+        let shown = self.shown_device();
+        if let Content::Running(session) = mem::replace(&mut self.content, Content::Closed) {
+            session.shutdown();
+        }
+        let bridge = (self.services.launcher)(configuration);
+        self.content = running_or_failed(&names, bridge);
+        self.dashboard.selected = shown
+            .and_then(|name| names.iter().position(|candidate| *candidate == name))
+            .unwrap_or(0);
+        self.menu_search = None;
+    }
+
+    fn shown_device(&self) -> Option<String> {
+        let Content::Running(session) = &self.content else {
+            return None;
+        };
+        let model = session.models().get(self.dashboard.selected)?;
+        Some(model.name.clone())
     }
 
     /// Writes `config.toml` from the checked receivers and starts the dashboard like a normal
@@ -290,7 +449,7 @@ impl DenonApp {
         match load_configuration(&path) {
             Ok(configuration) => {
                 let names = device_names(&configuration);
-                let bridge = (search.services.launcher)(configuration);
+                let bridge = (self.services.launcher)(configuration);
                 self.content = running_or_failed(&names, bridge);
             }
             Err(error) => *problem = StartupProblem::Configuration(error),

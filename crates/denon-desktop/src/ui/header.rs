@@ -25,6 +25,8 @@ pub enum HeaderRequest {
     Loud(bool),
     /// Ask before switching the selected receiver off as a whole.
     AskSystemPowerOff,
+    /// Open the search for receivers over the dashboard.
+    SearchForReceivers,
 }
 
 /// How the confirmation was closed.
@@ -121,12 +123,16 @@ fn device_menu(
             && !model.pending().is_pending(ControlId::SystemPower)
     });
     ui.menu_button(tr(language, Text::DeviceMenu), |ui| {
+        let search = ui.button(tr(language, Text::SearchFromMenu)).clicked();
         let button = Button::new(tr(language, Text::SwitchReceiverOff));
-        let clicked = ui.add_enabled(can_switch_off, button).clicked();
-        if clicked {
+        let switch_off = ui.add_enabled(can_switch_off, button).clicked();
+        if search || switch_off {
             ui.close();
         }
-        clicked.then_some(HeaderRequest::AskSystemPowerOff)
+        if search {
+            return Some(HeaderRequest::SearchForReceivers);
+        }
+        switch_off.then_some(HeaderRequest::AskSystemPowerOff)
     })
     .inner
     .flatten()

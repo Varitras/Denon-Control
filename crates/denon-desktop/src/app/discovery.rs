@@ -1,9 +1,11 @@
 //! What the search for receivers has found and what the user chose: the state behind the
-//! message window's search section. No window types, so every transition is testable.
+//! message window's search section and the device menu's search. No window types, so every
+//! transition is testable.
 
 use std::net::IpAddr;
 
-use denon_core::FoundReceiver;
+use denon_core::files::{DeviceChange, plan_changes};
+use denon_core::{Configuration, FoundReceiver};
 
 use crate::text::Text;
 
@@ -13,8 +15,11 @@ const MAXIMUM_LABEL_LENGTH: usize = 63;
 /// A receiver the user may take over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
+    /// With the name the configuration would give it when it is new.
     pub receiver: FoundReceiver,
     pub checked: bool,
+    /// What taking it over does to the file; `None` for a receiver that is configured already.
+    pub change: Option<DeviceChange>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +38,8 @@ pub enum Notice {
     /// `config.toml` exists although the search started without one; it was left alone.
     ConfigurationAppeared,
     WriteFailed(String),
+    /// The edit of an existing `config.toml` was refused or its result could not be loaded.
+    EditFailed(String),
 }
 
 impl Notice {
@@ -43,20 +50,37 @@ impl Notice {
             Self::NotAReceiver(host) => (Text::NoticeNotAReceiver, Some(host.clone())),
             Self::ConfigurationAppeared => (Text::NoticeConfigurationAppeared, None),
             Self::WriteFailed(reason) => (Text::NoticeWriteFailed, Some(reason.clone())),
+            Self::EditFailed(reason) => (Text::NoticeEditFailed, Some(reason.clone())),
         }
     }
 }
 
 #[derive(Debug)]
 pub struct DiscoveryState {
+    /// The configuration the found receivers are compared with; `None` while there is no file
+    /// and every found receiver is new.
+    configuration: Option<Configuration>,
+    found: Vec<FoundReceiver>,
     phase: Phase,
     confirming: bool,
     notice: Option<Notice>,
 }
 
 impl DiscoveryState {
+    /// For a window without a configuration file.
     pub fn new() -> Self {
+        Self::with_configuration(None)
+    }
+
+    /// For the device menu: found receivers are compared with `configuration`.
+    pub fn editing(configuration: Configuration) -> Self {
+        Self::with_configuration(Some(configuration))
+    }
+
+    fn with_configuration(configuration: Option<Configuration>) -> Self {
         Self {
+            configuration,
+            found: Vec::new(),
             phase: Phase::Idle,
             confirming: false,
             notice: None,
@@ -91,10 +115,11 @@ impl DiscoveryState {
     }
 
     pub fn finish_search(&mut self, found: Vec<FoundReceiver>) {
-        self.phase = if found.is_empty() {
+        self.found = found;
+        self.phase = if self.found.is_empty() {
             Phase::NothingFound
         } else {
-            Phase::Listed(found.into_iter().map(checked).collect())
+            Phase::Listed(self.candidates())
         };
     }
 
@@ -102,10 +127,10 @@ impl DiscoveryState {
         let Phase::Listed(candidates) = &mut self.phase else {
             return;
         };
-        for candidate in candidates
-            .iter_mut()
-            .filter(|candidate| candidate.receiver.host == host)
-        {
+        let has_check_box = |candidate: &&mut Candidate| {
+            candidate.receiver.host == host && candidate.change.is_some()
+        };
+        for candidate in candidates.iter_mut().filter(has_check_box) {
             candidate.checked = !candidate.checked;
         }
     }
@@ -132,18 +157,49 @@ impl DiscoveryState {
             self.notice = Some(Notice::NotAReceiver(host.to_owned()));
             return;
         };
-        let mut candidates = match std::mem::replace(&mut self.phase, Phase::Idle) {
+        let previous = match std::mem::replace(&mut self.phase, Phase::Idle) {
             Phase::Listed(candidates) => candidates,
             Phase::Idle | Phase::Searching | Phase::NothingFound => Vec::new(),
         };
-        match candidates
-            .iter_mut()
-            .find(|candidate| candidate.receiver.host == receiver.host)
-        {
-            Some(known) => known.checked = true,
-            None => candidates.push(checked(receiver)),
+        let host = receiver.host.clone();
+        if !self.found.iter().any(|known| known.host == host) {
+            self.found.push(receiver);
+        }
+        let mut candidates = self.candidates();
+        for candidate in &mut candidates {
+            let was_unchecked = previous.iter().any(|earlier| {
+                earlier.receiver.host == candidate.receiver.host && !earlier.checked
+            });
+            let confirmed = candidate.receiver.host == host;
+            candidate.checked = candidate.change.is_some() && (confirmed || !was_unchecked);
         }
         self.phase = Phase::Listed(candidates);
+    }
+
+    /// One candidate per found receiver, in the order found: checked when it brings a change,
+    /// plain when the configuration has it already.
+    fn candidates(&self) -> Vec<Candidate> {
+        let changes = match &self.configuration {
+            Some(configuration) => plan_changes(configuration, &self.found),
+            None => self.found.iter().cloned().map(DeviceChange::Add).collect(),
+        };
+        self.found
+            .iter()
+            .map(|receiver| {
+                let change = changes
+                    .iter()
+                    .find(|change| change_host(change) == receiver.host);
+                let receiver = match change {
+                    Some(DeviceChange::Add(planned)) => planned.clone(),
+                    Some(DeviceChange::UpdateHost { .. }) | None => receiver.clone(),
+                };
+                Candidate {
+                    receiver,
+                    checked: change.is_some(),
+                    change: change.cloned(),
+                }
+            })
+            .collect()
     }
 
     pub fn checked_receivers(&self) -> Vec<FoundReceiver> {
@@ -157,8 +213,19 @@ impl DiscoveryState {
             .collect()
     }
 
+    pub fn checked_changes(&self) -> Vec<DeviceChange> {
+        let Phase::Listed(candidates) = &self.phase else {
+            return Vec::new();
+        };
+        candidates
+            .iter()
+            .filter(|candidate| candidate.checked)
+            .filter_map(|candidate| candidate.change.clone())
+            .collect()
+    }
+
     pub fn can_apply(&self) -> bool {
-        !self.is_busy() && !self.checked_receivers().is_empty()
+        !self.is_busy() && !self.checked_changes().is_empty()
     }
 
     pub fn apply_failed(&mut self, notice: Notice) {
@@ -166,10 +233,11 @@ impl DiscoveryState {
     }
 }
 
-fn checked(receiver: FoundReceiver) -> Candidate {
-    Candidate {
-        receiver,
-        checked: true,
+/// The address the change is about, which is the address of the receiver that caused it.
+fn change_host(change: &DeviceChange) -> &str {
+    match change {
+        DeviceChange::Add(receiver) => &receiver.host,
+        DeviceChange::UpdateHost { new_host, .. } => new_host,
     }
 }
 
@@ -197,7 +265,8 @@ fn is_host_label(label: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use denon_core::FoundReceiver;
+    use denon_core::files::DeviceChange;
+    use denon_core::{Configuration, DeviceConfiguration, FoundReceiver};
 
     use super::*;
 
@@ -366,6 +435,140 @@ mod tests {
         assert!(matches!(state.phase(), Phase::NothingFound));
         assert!(matches!(state.notice(), Some(Notice::NotAReceiver(host)) if host == "192.0.2.10"));
         assert!(!state.is_confirming());
+    }
+
+    fn configured(name: &str, host: &str) -> DeviceConfiguration {
+        DeviceConfiguration {
+            name: name.to_owned(),
+            host: host.to_owned(),
+            mac: None,
+            web_control_url: None,
+        }
+    }
+
+    fn named_receiver(name: &str, host: &str) -> FoundReceiver {
+        FoundReceiver {
+            name: name.to_owned(),
+            ..receiver(host)
+        }
+    }
+
+    /// "Alpha" moved, "Gamma" is new and "Beta" is configured unchanged.
+    fn edited() -> DiscoveryState {
+        let configuration = Configuration {
+            devices: vec![
+                configured("Alpha", "192.0.2.10"),
+                configured("Beta", "192.0.2.20"),
+            ],
+        };
+        let mut state = DiscoveryState::editing(configuration);
+        assert!(state.begin_search());
+        state.finish_search(vec![
+            named_receiver("Alpha", "192.0.2.11"),
+            named_receiver("Gamma", "192.0.2.30"),
+            named_receiver("Beta", "192.0.2.20"),
+        ]);
+        state
+    }
+
+    fn candidates(state: &DiscoveryState) -> &[Candidate] {
+        match state.phase() {
+            Phase::Listed(candidates) => candidates,
+            other => panic!("not listed: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn edit_mode_lists_moved_new_and_configured_receivers() {
+        let state = edited();
+
+        let rows: Vec<(&str, bool, Option<&DeviceChange>)> = candidates(&state)
+            .iter()
+            .map(|candidate| {
+                let host = candidate.receiver.host.as_str();
+                (host, candidate.checked, candidate.change.as_ref())
+            })
+            .collect();
+        assert!(matches!(
+            rows[0],
+            ("192.0.2.11", true, Some(DeviceChange::UpdateHost { .. }))
+        ));
+        assert!(matches!(
+            rows[1],
+            ("192.0.2.30", true, Some(DeviceChange::Add(_)))
+        ));
+        assert!(matches!(rows[2], ("192.0.2.20", false, None)));
+    }
+
+    #[test]
+    fn only_checked_changes_are_applied() {
+        let mut state = edited();
+        state.toggle("192.0.2.30");
+
+        let changes = state.checked_changes();
+
+        assert_eq!(changes.len(), 1);
+        assert!(matches!(
+            &changes[0],
+            DeviceChange::UpdateHost { name, new_host, .. }
+                if name == "Alpha" && new_host == "192.0.2.11"
+        ));
+    }
+
+    #[test]
+    fn a_configured_receiver_has_no_check_box_to_toggle() {
+        let mut state = edited();
+
+        state.toggle("192.0.2.20");
+
+        assert!(!candidates(&state)[2].checked);
+    }
+
+    #[test]
+    fn only_configured_receivers_leave_nothing_to_apply() {
+        let configuration = Configuration {
+            devices: vec![configured("Beta", "192.0.2.20")],
+        };
+        let mut state = DiscoveryState::editing(configuration);
+        assert!(state.begin_search());
+
+        state.finish_search(vec![named_receiver("Beta", "192.0.2.20")]);
+
+        assert!(!state.can_apply());
+        assert!(state.checked_changes().is_empty());
+    }
+
+    #[test]
+    fn a_confirmed_receiver_is_planned_against_the_configuration() {
+        let mut state = edited();
+        state.toggle("192.0.2.30");
+        assert!(state.begin_confirm("192.0.2.40").is_some());
+
+        state.finish_confirm("192.0.2.40", Some(named_receiver("Delta", "192.0.2.40")));
+
+        let hosts: Vec<(&str, bool)> = candidates(&state)
+            .iter()
+            .map(|candidate| (candidate.receiver.host.as_str(), candidate.checked))
+            .collect();
+        assert_eq!(
+            hosts,
+            [
+                ("192.0.2.11", true),
+                ("192.0.2.30", false),
+                ("192.0.2.20", false),
+                ("192.0.2.40", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_edit_keeps_the_list_and_shows_the_reason() {
+        let mut state = edited();
+
+        state.apply_failed(Notice::EditFailed("no [[devices]] list".to_owned()));
+
+        assert!(matches!(state.notice(), Some(Notice::EditFailed(_))));
+        assert_eq!(state.checked_changes().len(), 2);
     }
 
     #[test]

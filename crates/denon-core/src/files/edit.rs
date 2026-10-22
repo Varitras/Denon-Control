@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -32,6 +33,17 @@ pub enum ConfigurationEditError {
     Parse(String),
     Invalid(Error),
     Write(io::Error),
+}
+
+impl fmt::Display for ConfigurationEditError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Read(error) => write!(formatter, "cannot read the file: {error}"),
+            Self::Parse(reason) => write!(formatter, "the file is not valid TOML: {reason}"),
+            Self::Invalid(error) => write!(formatter, "the edited file would be invalid: {error}"),
+            Self::Write(error) => write!(formatter, "cannot write the file: {error}"),
+        }
+    }
 }
 
 /// The CLI refuses a device named `all` (it addresses every device), so discovery never
@@ -455,6 +467,7 @@ mod tests {
             matches!(error, ConfigurationEditError::Invalid(_)),
             "{error:?}"
         );
+        assert!(error.to_string().contains("zebra"), "{error}");
         assert_eq!(fs::read_to_string(&path).unwrap(), COMMENTED);
         assert!(backups(folder.path()).is_empty());
     }
