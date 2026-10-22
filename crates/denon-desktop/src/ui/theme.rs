@@ -24,7 +24,7 @@ const SIZE_HEADING: f32 = 15.0;
 
 const RADIUS_SMALL: u8 = 3;
 const RADIUS_MENU: u8 = 4;
-const RADIUS_WINDOW: u8 = 6;
+pub const RADIUS_WINDOW: u8 = 6;
 
 const ITEM_SPACING: Vec2 = Vec2::new(8.0, 6.0);
 const BUTTON_PADDING: Vec2 = Vec2::new(10.0, 4.0);
@@ -307,6 +307,7 @@ mod tests {
             Tokens::light().canvas
         );
         assert!(!ctx.global_style().visuals.dark_mode);
+        assert_eq!(Tokens::get(&ctx), Tokens::light());
     }
 
     #[test]
@@ -318,7 +319,12 @@ mod tests {
             .textures_delta
             .clear();
 
-        let families = [FontFamily::Proportional, FontFamily::Monospace];
+        let families = [
+            FontFamily::Proportional,
+            FontFamily::Monospace,
+            FontFamily::Name(FAMILY_MEDIUM.into()),
+            FontFamily::Name(FAMILY_SEMI_BOLD.into()),
+        ];
         let mut missing = Vec::new();
         ctx.fonts_mut(|fonts| {
             for family in families {

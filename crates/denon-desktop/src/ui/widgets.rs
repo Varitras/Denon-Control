@@ -6,9 +6,9 @@ use eframe::egui::{
     StrokeKind, Ui, Vec2, WidgetInfo,
 };
 
-use super::theme::{FAMILY_MEDIUM, Tokens};
+use super::theme::{FAMILY_MEDIUM, RADIUS_WINDOW, Tokens};
+use crate::model::device::DeviceStatus;
 
-const CARD_RADIUS: u8 = 6;
 const CARD_MARGIN: i8 = 12;
 const CARD_TITLE_GAP: f32 = 6.0;
 const SECTION_LABEL_SIZE: f32 = 11.5;
@@ -16,19 +16,13 @@ const STATUS_DOT_DIAMETER: f32 = 9.0;
 const TOGGLE_SIZE: Vec2 = Vec2::new(34.0, 18.0);
 const TOGGLE_KNOB_INSET: f32 = 2.0;
 const DISABLED_OVERLAY: f32 = 0.5;
+const FOCUS_RING_GAP: f32 = 1.0;
+const FOCUS_RING_WIDTH: f32 = 2.0;
 const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
 const NOTICE_MARKER: &str = "·";
 const PENDING_MARKER: &str = "…";
 const MINUS: &str = "−";
 const PLUS: &str = "+";
-
-/// How a device tab or card header reports its connection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeviceStatus {
-    Online,
-    Busy,
-    Offline,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StepperResponse {
@@ -45,7 +39,7 @@ pub fn card<R>(
     Frame::new()
         .fill(tokens.card)
         .stroke(Stroke::new(1.0, tokens.card_border))
-        .corner_radius(CARD_RADIUS)
+        .corner_radius(RADIUS_WINDOW)
         .inner_margin(Margin::same(CARD_MARGIN))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -64,14 +58,16 @@ pub fn section_label(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).font(font).color(tokens.text_faint));
 }
 
-pub fn status_dot(ui: &mut Ui, status: DeviceStatus) {
+/// `description` is the translated status name; it is the dot's accessible text.
+pub fn status_dot(ui: &mut Ui, status: DeviceStatus, description: &str) {
     let tokens = Tokens::get(ui.ctx());
     let colour = match status {
         DeviceStatus::Online => tokens.success,
         DeviceStatus::Busy => tokens.warning,
         DeviceStatus::Offline => tokens.text_faint,
     };
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(STATUS_DOT_DIAMETER), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(STATUS_DOT_DIAMETER), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, description));
     ui.painter()
         .circle_filled(rect.center(), STATUS_DOT_DIAMETER / 2.0, colour);
 }
@@ -103,7 +99,8 @@ pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse 
 }
 
 /// A switch showing `on`. Returns the requested new state on a click, never changes by itself.
-pub fn toggle(ui: &mut Ui, on: bool, enabled: bool) -> Option<bool> {
+/// `label` is the accessible name only; it is not drawn.
+pub fn toggle(ui: &mut Ui, label: &str, on: bool, enabled: bool) -> Option<bool> {
     let tokens = Tokens::get(ui.ctx());
     let sense = if enabled {
         Sense::click()
@@ -111,7 +108,7 @@ pub fn toggle(ui: &mut Ui, on: bool, enabled: bool) -> Option<bool> {
         Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(TOGGLE_SIZE, sense);
-    response.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, on, ""));
+    response.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, on, label));
 
     let track = if on {
         tokens.accent
@@ -139,6 +136,14 @@ pub fn toggle(ui: &mut Ui, on: bool, enabled: bool) -> Option<bool> {
         radius - TOGGLE_KNOB_INSET,
         knob,
     );
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect.expand(FOCUS_RING_GAP),
+            radius + FOCUS_RING_GAP,
+            Stroke::new(FOCUS_RING_WIDTH, tokens.accent),
+            StrokeKind::Outside,
+        );
+    }
     if !enabled {
         painter.rect_filled(rect, radius, tokens.card.gamma_multiply(DISABLED_OVERLAY));
     }
@@ -199,29 +204,28 @@ mod tests {
         for dark in [true, false] {
             let tokens = Tokens::for_mode(dark);
             let fills = fills_of(dark, |ui| {
-                card(ui, "Title", |ui| status_dot(ui, DeviceStatus::Online));
+                card(ui, "Title", |ui| {
+                    status_dot(ui, DeviceStatus::Online, "Online")
+                });
             });
             assert!(fills.contains(&tokens.card), "card fill, dark={dark}");
             assert!(fills.contains(&tokens.success), "dot fill, dark={dark}");
         }
     }
 
-    /// A harness with fonts and theme ready; the toggle has no label of its own, so the
-    /// accessibility name check is off (the caller labels the row).
+    /// A harness with fonts and theme ready, accessibility check on.
     fn harness_with_state<S>(
         mut draw: impl FnMut(&mut Ui, &mut S) + 'static,
         state: S,
     ) -> Harness<'static, S> {
-        let mut harness = Harness::builder()
-            .with_accessibility_check(false)
-            .build_ui_state(
-                move |ui, state| {
-                    if testing::ready(ui) {
-                        draw(ui, state);
-                    }
-                },
-                state,
-            );
+        let mut harness = Harness::builder().build_ui_state(
+            move |ui, state| {
+                if testing::ready(ui) {
+                    draw(ui, state);
+                }
+            },
+            state,
+        );
         harness.step();
         harness
     }
@@ -229,7 +233,7 @@ mod tests {
     fn toggle_harness(on: bool, enabled: bool) -> Harness<'static, Option<bool>> {
         harness_with_state(
             move |ui, requested| {
-                if let Some(value) = toggle(ui, on, enabled) {
+                if let Some(value) = toggle(ui, "Mute", on, enabled) {
                     *requested = Some(value);
                 }
             },
@@ -238,11 +242,29 @@ mod tests {
     }
 
     #[test]
+    fn status_dot_has_the_token_colour_of_every_status() {
+        for dark in [true, false] {
+            let tokens = Tokens::for_mode(dark);
+            let expected = [
+                (DeviceStatus::Online, tokens.success),
+                (DeviceStatus::Busy, tokens.warning),
+                (DeviceStatus::Offline, tokens.text_faint),
+            ];
+            for (status, colour) in expected {
+                let fills = fills_of(dark, |ui| status_dot(ui, status, "status"));
+                assert_eq!(fills, vec![colour], "{status:?}, dark={dark}");
+            }
+        }
+    }
+
+    #[test]
     fn toggle_requests_the_opposite_state_without_changing_itself() {
-        let mut harness = toggle_harness(false, true);
-        harness.get_by_role(Role::Switch).click();
-        harness.run();
-        assert_eq!(*harness.state(), Some(true));
+        for on in [false, true] {
+            let mut harness = toggle_harness(on, true);
+            harness.get_by_role(Role::Switch).click();
+            harness.run();
+            assert_eq!(*harness.state(), Some(!on), "from on={on}");
+        }
     }
 
     #[test]
@@ -255,22 +277,33 @@ mod tests {
 
     #[test]
     fn stepper_reports_the_clicked_side_only() {
-        let mut harness = harness_with_state(
-            |ui, response: &mut StepperResponse| {
-                let clicked = stepper(ui, "-30,0 dB", true);
-                response.down |= clicked.down;
-                response.up |= clicked.up;
-            },
-            StepperResponse::default(),
-        );
-        harness.get_by_label("+").click();
-        harness.run();
-        assert_eq!(
-            *harness.state(),
-            StepperResponse {
-                down: false,
-                up: true
-            }
-        );
+        for (label, expected) in [
+            (
+                "+",
+                StepperResponse {
+                    down: false,
+                    up: true,
+                },
+            ),
+            (
+                "−",
+                StepperResponse {
+                    down: true,
+                    up: false,
+                },
+            ),
+        ] {
+            let mut harness = harness_with_state(
+                |ui, response: &mut StepperResponse| {
+                    let clicked = stepper(ui, "-30,0 dB", true);
+                    response.down |= clicked.down;
+                    response.up |= clicked.up;
+                },
+                StepperResponse::default(),
+            );
+            harness.get_by_label(label).click();
+            harness.run();
+            assert_eq!(*harness.state(), expected, "clicked {label}");
+        }
     }
 }
