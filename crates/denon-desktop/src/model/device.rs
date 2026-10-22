@@ -102,7 +102,13 @@ impl DeviceModel {
     }
 
     pub fn status(&self) -> DeviceStatus {
-        DeviceStatus::Offline
+        match self.connection {
+            ConnectionState::Online => DeviceStatus::Online,
+            ConnectionState::Connecting | ConnectionState::Synchronising => DeviceStatus::Busy,
+            ConnectionState::Disconnected | ConnectionState::Waiting { .. } => {
+                DeviceStatus::Offline
+            }
+        }
     }
 
     pub fn can_control(&self) -> bool {
