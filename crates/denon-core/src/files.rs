@@ -11,7 +11,8 @@ use crate::{Configuration, Error};
 mod edit;
 
 pub use edit::{
-    ConfigurationEditError, DeviceChange, apply_changes, create_configuration, plan_changes,
+    ConfigurationEditError, DeviceChange, apply_changes, configuration_snippet,
+    create_configuration, plan_changes,
 };
 
 pub const CONFIGURATION_FILE: &str = "config.toml";

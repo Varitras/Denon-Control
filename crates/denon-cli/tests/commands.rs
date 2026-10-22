@@ -428,6 +428,63 @@ async fn discover_json_carries_every_player_field() {
     assert_eq!(players[0]["version"], "3.139.173");
 }
 
+/// Real timers: the search waits on a UDP socket, which paused time would skip over.
+const SEARCH_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
+
+fn searching_connector(receiver: &denon_core::SimulatedReceiver) -> Connector {
+    Connector::new().with_ssdp(
+        receiver.ssdp_address(),
+        receiver.device_ports(),
+        SEARCH_WAIT,
+    )
+}
+
+#[tokio::test]
+async fn discover_without_host_lists_and_prints_snippet() {
+    let receiver = denon_core::SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let workspace = Workspace::new();
+    let environment = workspace.environment(searching_connector(&receiver));
+    let result = run_in(environment, &["discover"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let lines: Vec<&str> = result.stdout.lines().collect();
+    assert!(lines[0].ends_with("  127.0.0.1"), "{}", result.stdout);
+    assert!(lines[0].contains("AVC-X3800H"), "{}", result.stdout);
+    let snippet = result.stdout.split_once("[[devices]]").expect("snippet").1;
+    assert!(snippet.contains("host = \"127.0.0.1\""), "{snippet}");
+}
+
+#[tokio::test]
+async fn discover_without_host_json() {
+    let receiver = denon_core::SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let workspace = Workspace::new();
+    let environment = workspace.environment(searching_connector(&receiver));
+    let result = run_in(environment, &["--json", "discover"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let found: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(found[0]["host"], "127.0.0.1");
+    assert_eq!(found[0]["model"], "AVC-X3800H");
+    assert!(found[0]["name"].is_string());
+    assert!(found[0].get("mac").is_none(), "{}", result.stdout);
+}
+
+#[tokio::test]
+async fn discover_finds_nothing() {
+    let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let workspace = Workspace::new();
+    let connector = Connector::new().with_ssdp(
+        silent.local_addr().unwrap(),
+        denon_core::DevicePorts::default(),
+        SEARCH_WAIT,
+    );
+    let result = run_in(workspace.environment(connector), &["discover"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        "No receivers found
+"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn read_snapshot_text_lists_state_rows() {
     let (_receivers, environment, _workspace) =

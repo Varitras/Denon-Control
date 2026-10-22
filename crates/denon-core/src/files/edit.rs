@@ -144,16 +144,27 @@ fn unique_name(receiver: &FoundReceiver, taken: &BTreeSet<String>) -> String {
         .unwrap_or(with_host)
 }
 
+/// The `[[devices]]` text for a new configuration, in the entry format `create_configuration`
+/// writes. Clashing names are made distinct the way `plan_changes` does for additions.
+pub fn configuration_snippet(receivers: &[FoundReceiver]) -> String {
+    let empty = Configuration {
+        devices: Vec::new(),
+    };
+    let mut devices = ArrayOfTables::new();
+    for change in plan_changes(&empty, receivers) {
+        if let DeviceChange::Add(receiver) = change {
+            devices.push(device_table(&receiver));
+        }
+    }
+    let mut document = DocumentMut::new();
+    document[DEVICES_KEY] = Item::ArrayOfTables(devices);
+    document.to_string()
+}
+
 /// Writes a new configuration file; refuses when the file exists already, also when it appeared
 /// after the caller looked.
 pub fn create_configuration(path: &Path, receivers: &[FoundReceiver]) -> io::Result<()> {
-    let mut document = DocumentMut::new();
-    let mut devices = ArrayOfTables::new();
-    for receiver in receivers {
-        devices.push(device_table(receiver));
-    }
-    document[DEVICES_KEY] = Item::ArrayOfTables(devices);
-    let text = document.to_string();
+    let text = configuration_snippet(receivers);
     Configuration::from_toml(&text)
         .map_err(|error| io::Error::new(ErrorKind::InvalidInput, error.to_string()))?;
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
@@ -286,6 +297,22 @@ mod tests {
             mac: Some(mac_address(mac)),
             ..found(name, model, host)
         }
+    }
+
+    #[test]
+    fn snippet_gives_clashing_names_distinct_entries_and_parses() {
+        let receivers = [
+            found_with_mac("Denon", "AVR-X3600H", "192.0.2.10", "AA:BB:CC:DD:EE:01"),
+            found("Denon", "AVR-X3600H", "192.0.2.11"),
+        ];
+        let text = configuration_snippet(&receivers);
+        let parsed = Configuration::from_toml(&text).unwrap();
+        assert_eq!(parsed.devices.len(), 2);
+        assert_eq!(
+            parsed.devices[0].mac,
+            Some(mac_address("AA:BB:CC:DD:EE:01"))
+        );
+        assert_ne!(parsed.devices[0].name, parsed.devices[1].name);
     }
 
     /// Texts of all backups in the folder, shortest first (every apply here makes the file longer).

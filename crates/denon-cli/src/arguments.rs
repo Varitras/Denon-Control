@@ -213,8 +213,8 @@ pub enum Action {
     Read(ReadAction),
     /// List the configured devices
     Devices,
-    /// Find receivers through HEOS, starting from a known host
-    Discover { host: String },
+    /// Find receivers: through HEOS from a known host, or by searching the local network
+    Discover { host: Option<String> },
 }
 
 #[derive(Debug, Subcommand)]
