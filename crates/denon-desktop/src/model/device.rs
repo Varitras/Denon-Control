@@ -1,7 +1,7 @@
 //! The mirror of one receiver: what the UI shows, whether it may send, and what is awaiting a
 //! confirmation. Time is passed in as plain seconds so nothing here depends on a window.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 
 use denon_core::{
     Capabilities, Command, Confirmation, ConnectionState, Error, Event, KnownSoundMode,
@@ -9,35 +9,12 @@ use denon_core::{
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
+use super::pending::{Pending, PendingRequests};
 use super::throttle::VolumeThrottle;
 use crate::text::Text;
 
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
-
-/// Above the core's one second confirmation deadline plus queue pacing. A UI safety net only:
-/// normally the bridge reports the result first.
-pub const PENDING_TIMEOUT_SECONDS: f64 = 3.0;
-
-/// Requests of one control that were sent and have no result yet.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Pending {
-    pub control: ControlId,
-    /// Send times on the caller's clock, oldest first; a slider drag can have several in flight.
-    sent_at: VecDeque<f64>,
-}
-
-impl Pending {
-    /// When the oldest still unanswered request was sent. The timeout counts from here, so a
-    /// request that was answered never keeps it running.
-    pub fn since(&self) -> Option<f64> {
-        self.sent_at.front().copied()
-    }
-
-    pub fn in_flight(&self) -> usize {
-        self.sent_at.len()
-    }
-}
 
 /// The last problem worth telling the user about.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,7 +36,7 @@ pub struct DeviceModel {
     pub capabilities: Option<Capabilities>,
     /// The connection was lost after having been online: `state` is the last known, not live.
     pub stale: bool,
-    pending: BTreeMap<ControlId, Pending>,
+    pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
     notice: Option<Notice>,
     has_been_online: bool,
@@ -73,7 +50,7 @@ impl DeviceModel {
             state: ReceiverState::default(),
             capabilities: None,
             stale: false,
-            pending: BTreeMap::new(),
+            pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
             notice: None,
             has_been_online: false,
@@ -193,20 +170,19 @@ impl DeviceModel {
 
     /// The next time `tick` has something to do, for `request_repaint_after`; `None` when idle.
     pub fn next_deadline(&self) -> Option<f64> {
-        let timeouts = self
-            .pending
-            .values()
-            .filter_map(Pending::since)
-            .map(|since| since + PENDING_TIMEOUT_SECONDS);
         let flushes = self
             .throttles
             .values()
             .filter_map(VolumeThrottle::next_deadline);
-        timeouts.chain(flushes).reduce(f64::min)
+        self.pending
+            .next_deadline()
+            .into_iter()
+            .chain(flushes)
+            .reduce(f64::min)
     }
 
     pub fn pending(&self, control: ControlId) -> Option<&Pending> {
-        self.pending.get(&control)
+        self.pending.get(control)
     }
 
     pub fn notice(&self) -> Option<&Notice> {
@@ -218,7 +194,7 @@ impl DeviceModel {
     /// the zone's throttle paces: a volume that comes too soon is `Deferred` until `tick`.
     pub fn submit(&mut self, action: &Action, now: f64, loud: bool) -> Outcome {
         let control = action.control();
-        let waiting = self.pending.contains_key(&control) && !action.ignores_pending();
+        let waiting = self.pending.is_pending(control) && !action.ignores_pending();
         if !self.can_control() || waiting {
             return Outcome::Dropped;
         }
@@ -255,14 +231,7 @@ impl DeviceModel {
     }
 
     fn register_sent(&mut self, control: ControlId, now: f64) {
-        self.pending
-            .entry(control)
-            .or_insert_with(|| Pending {
-                control,
-                sent_at: VecDeque::new(),
-            })
-            .sent_at
-            .push_back(now);
+        self.pending.register(control, now);
     }
 
     fn flush_volume(&mut self, zone: Zone, now: f64, loud: bool) -> Option<(ControlId, Command)> {
@@ -285,35 +254,20 @@ impl DeviceModel {
     }
 
     fn expire_stale(&mut self, now: f64) {
-        let before = self.pending.len();
-        self.pending.retain(|_, pending| {
-            let expires_at = pending.since().map(|since| since + PENDING_TIMEOUT_SECONDS);
-            expires_at.is_none_or(|expires_at| now < expires_at)
-        });
-        if self.pending.len() < before {
+        if self.pending.expire(now) {
             self.notice = Some(Notice::Unconfirmed);
         }
     }
 
     /// Releases the newest request, one that was submitted but never reached the receiver.
     pub fn cancel_pending(&mut self, control: ControlId) {
-        self.release(control, VecDeque::pop_back);
-    }
-
-    fn release(&mut self, control: ControlId, take: fn(&mut VecDeque<f64>) -> Option<f64>) {
-        let Some(pending) = self.pending.get_mut(&control) else {
-            return;
-        };
-        take(&mut pending.sent_at);
-        if pending.sent_at.is_empty() {
-            self.pending.remove(&control);
-        }
+        self.pending.cancel(control);
     }
 
     /// Answers the oldest request of a control; results arrive in send order. The control shows
     /// `state` again either way: the receiver's value is the only truth.
     pub fn on_result(&mut self, control: ControlId, result: Result<Confirmation, Error>) {
-        self.release(control, VecDeque::pop_front);
+        self.pending.answer(control);
         self.notice = match result {
             Ok(_) => None,
             Err(Error::Unconfirmed { .. }) => Some(Notice::Unconfirmed),
@@ -419,6 +373,7 @@ mod tests {
 
     use super::*;
     use crate::model::action::{Action, ControlId, Outcome, Refusal};
+    use crate::model::pending::PENDING_TIMEOUT_SECONDS;
 
     fn capabilities(zones: u8) -> Capabilities {
         Capabilities {
