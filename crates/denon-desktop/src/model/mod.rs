@@ -1,0 +1,7 @@
+//! The dashboard's data and rules, free of any window code: a mirror of one receiver and the
+//! translation of user actions into commands.
+
+pub mod action;
+pub mod device;
+pub mod pending;
+pub mod throttle;

@@ -1,0 +1,57 @@
+//! Everything that draws: theme, fonts, the small widget kit and the dashboard views. Reads
+//! state and reports actions, never sends.
+
+pub mod controls;
+pub mod header;
+pub mod layout;
+pub mod problem;
+pub mod signal;
+pub mod sound;
+pub mod speaker_grid;
+pub mod theme;
+pub mod widgets;
+
+use crate::text::Language;
+
+/// What the views need to know about the window besides the device itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewState {
+    pub language: Language,
+    /// "Allow loud": volumes above 0 dB, for this window session only.
+    pub loud: bool,
+    /// Whether the dark theme is applied.
+    pub dark: bool,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing {
+    use eframe::egui::{Id, Ui};
+
+    use super::theme::{apply, install_fonts};
+
+    const FONTS_REQUESTED: &str = "test-fonts-requested";
+    const THEME_APPLIED: &str = "test-theme-applied";
+
+    /// Fonts installed in a frame arrive in the next one, and the style names a font family that
+    /// must exist by then: the first frame only installs, the second applies the dark theme
+    /// once, and from then on the caller draws.
+    pub fn ready(ui: &Ui) -> bool {
+        let ctx = ui.ctx();
+        let flag = |name: &str| {
+            ctx.data(|data| data.get_temp::<bool>(Id::unique(name)))
+                .is_some()
+        };
+        let set = |name: &str| ctx.data_mut(|data| data.insert_temp(Id::unique(name), true));
+        if !flag(FONTS_REQUESTED) {
+            install_fonts(ctx);
+            set(FONTS_REQUESTED);
+            ctx.request_repaint();
+            return false;
+        }
+        if !flag(THEME_APPLIED) {
+            apply(ctx, true);
+            set(THEME_APPLIED);
+        }
+        true
+    }
+}

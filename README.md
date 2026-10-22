@@ -35,6 +35,7 @@ A Rust library for reading and controlling Denon AV receivers over the local net
 | `denon-protocol` | Pure protocol logic: parsing and encoding of Telnet lines, XML and JSON replies, typed state. No I/O. |
 | `denon-core` | Connection handling, receiver state and events, auxiliary reads, configuration. Applications depend on this crate only. `Receiver::spawn_with(device, Startup::Commands)` skips the full state synchronisation (it reads only power and the volume of each zone) for one-shot commands. |
 | `denon-cli` | The `denon` command-line program. Depends on `denon-core` only. |
+| `denon-desktop` | The `denon-desktop` window program. Depends on `denon-core` only. |
 
 ## Command-line program
 
@@ -156,6 +157,48 @@ the highest of all devices.
 ### Log file
 
 `denon.log` is appended to; above 1 MB it is rolled once to `denon.log.1`.
+
+## Desktop app
+
+`denon-desktop` is a window for the same receivers: one tab per device in `config.toml`, each tab
+with a status dot (online, standby, connecting, unreachable), live values and the controls.
+
+```powershell
+cargo build --release -p denon-desktop
+```
+
+This produces `target/release/denon-desktop.exe`. Like the command-line program it is portable
+and keeps its files next to the executable:
+
+| File | Purpose |
+| --- | --- |
+| `config.toml` | The receivers, in the format shown above. Read at start; the app never writes it. |
+| `denon-desktop.log` | Log, rolled once to `denon-desktop.log.1` above 1 MB. |
+| `denon-desktop.state.toml` | The chosen language. |
+
+If `config.toml` is missing, unreadable or invalid (including duplicate device names), the window
+opens anyway and shows the expected path, the reason and an example file, in German and English.
+
+A tab shows three columns (stacked in a narrow window):
+
+- **Controls:** power, volume (slider and steps), mute and sleep timer for the main zone and
+  zone 2; source and quick select for the main zone only.
+- **Signal:** input format, sample rate, channel layout, input and output resolution, and the
+  active speakers.
+- **Sound:** sound mode, Dirac slot, tone control, subwoofer levels, channel levels and what is
+  playing.
+
+The device menu switches the whole receiver off after a confirmation. While a receiver is not
+reachable its tab shows a grey status dot (hover it for the status), its last values stay
+visible but dimmed with the note "Reconnecting…", and nothing is sent until the connection returns.
+
+Volume above 0 dB is refused unless **Allow loud** is on. The switch applies to the open window
+only and is never stored. The language switch **DE | EN** in the header changes the language at
+once and remembers it; the first start follows the Windows display language. Dragging the volume
+slider sends at most one command per 100 ms and ends on the value where it was released.
+
+If the folder is not writable, no log file is written and the app runs without one. Closing the
+window can take up to 5 seconds while a receiver does not answer.
 
 ## Checks
 

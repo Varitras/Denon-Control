@@ -1,0 +1,502 @@
+//! The small widget kit the dashboard is built from. Colours come from [`Tokens`] only; no
+//! widget keeps state, so every control shows what the caller passes in.
+
+use eframe::egui::{
+    self, Align, Button, ComboBox, Frame, InnerResponse, Layout, Margin, RichText, Role, Sense,
+    Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+};
+
+use super::theme::{FAMILY_MEDIUM, RADIUS_WINDOW, Tokens};
+use crate::model::device::DeviceStatus;
+
+const CARD_MARGIN: i8 = 12;
+const CARD_TITLE_GAP: f32 = 6.0;
+const SECTION_LABEL_SIZE: f32 = 11.5;
+const STATUS_DOT_DIAMETER: f32 = 9.0;
+const TOGGLE_SIZE: Vec2 = Vec2::new(34.0, 18.0);
+const TOGGLE_KNOB_INSET: f32 = 2.0;
+const DISABLED_OVERLAY: f32 = 0.5;
+const FOCUS_RING_GAP: f32 = 1.0;
+const FOCUS_RING_WIDTH: f32 = 2.0;
+const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
+const NOTICE_MARKER: &str = "·";
+const PENDING_MARKER: &str = "…";
+const MINUS: &str = "−";
+const PLUS: &str = "+";
+const COMBO_WIDTH: f32 = 170.0;
+
+/// Shown where the receiver has not reported a value yet.
+pub const UNKNOWN_VALUE: &str = "–";
+/// Space between cards in a column.
+pub const CARD_GAP: f32 = 12.0;
+
+#[derive(Clone, Copy)]
+enum StepperPart {
+    Minus,
+    Value,
+    Plus,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepperResponse {
+    pub down: bool,
+    pub up: bool,
+}
+
+pub fn card<R>(
+    ui: &mut Ui,
+    title: &str,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<R> {
+    let tokens = Tokens::get(ui.ctx());
+    Frame::new()
+        .fill(tokens.card)
+        .stroke(Stroke::new(1.0, tokens.card_border))
+        .corner_radius(RADIUS_WINDOW)
+        .inner_margin(Margin::same(CARD_MARGIN))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title).heading());
+            ui.add_space(CARD_TITLE_GAP);
+            add_contents(ui)
+        })
+}
+
+pub fn section_label(ui: &mut Ui, text: &str) {
+    let tokens = Tokens::get(ui.ctx());
+    let font = egui::FontId::new(
+        SECTION_LABEL_SIZE,
+        egui::FontFamily::Name(FAMILY_MEDIUM.into()),
+    );
+    ui.label(RichText::new(text).font(font).color(tokens.text_faint));
+}
+
+/// `description` is the translated status name; it is the dot's accessible text and its tooltip.
+pub fn status_dot(ui: &mut Ui, status: DeviceStatus, description: &str) {
+    let tokens = Tokens::get(ui.ctx());
+    let colour = match status {
+        DeviceStatus::Online => tokens.success,
+        DeviceStatus::Standby => tokens.text_dim,
+        DeviceStatus::Busy => tokens.warning,
+        DeviceStatus::Offline => tokens.text_faint,
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(STATUS_DOT_DIAMETER), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, description));
+    ui.painter()
+        .circle_filled(rect.center(), STATUS_DOT_DIAMETER / 2.0, colour);
+    response.on_hover_text(description);
+}
+
+/// A dimmed label on the left, the value in the monospace font on the right.
+pub fn value_row(ui: &mut Ui, label: &str, value: &str) {
+    labelled_row(ui, label, |ui| {
+        ui.label(RichText::new(value).monospace());
+    });
+}
+
+/// A switch row for a receiver setting. `pending` disables the switch and shows the marker
+/// until the receiver confirms; a disabled `ui` disables it too.
+pub fn toggle_row(ui: &mut Ui, label: &str, on: bool, pending: bool) -> Option<bool> {
+    let enabled = ui.is_enabled() && !pending;
+    labelled_row(ui, label, |ui| {
+        let requested = toggle(ui, label, on, enabled);
+        if pending {
+            pending_marker(ui);
+        }
+        requested
+    })
+}
+
+/// A stepper row for a receiver setting, disabled like [`toggle_row`].
+pub fn stepper_row(ui: &mut Ui, label: &str, value_text: &str, pending: bool) -> StepperResponse {
+    let enabled = ui.is_enabled() && !pending;
+    labelled_row(ui, label, |ui| {
+        if pending {
+            pending_marker(ui);
+        }
+        stepper(ui, value_text, enabled)
+    })
+}
+
+/// A drop-down row named by its label, disabled like [`toggle_row`]. `add_choices` draws the
+/// entries and returns what was picked.
+pub fn combo_row<R>(
+    ui: &mut Ui,
+    label: &str,
+    id_salt: &str,
+    selected_text: &str,
+    pending: bool,
+    add_choices: impl FnOnce(&mut Ui) -> Option<R>,
+) -> Option<R> {
+    let tokens = Tokens::get(ui.ctx());
+    ui.horizontal(|ui| {
+        let label_response = ui.label(RichText::new(label).color(tokens.text_dim));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if pending {
+                pending_marker(ui);
+            }
+            ui.add_enabled_ui(!pending, |ui| {
+                let combo = ComboBox::from_id_salt(id_salt)
+                    .width(COMBO_WIDTH)
+                    .selected_text(selected_text)
+                    .show_ui(ui, add_choices);
+                combo.response.labelled_by(label_response.id);
+                combo.inner.flatten()
+            })
+            .inner
+        })
+        .inner
+    })
+    .inner
+}
+
+/// Minus, value and plus. It only reports clicks; the caller sends and the value shown stays
+/// whatever the receiver last reported.
+pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
+    // `horizontal` inherits a right-to-left parent; adding in reverse there keeps the minus on
+    // the left.
+    let parts = if ui.layout().prefer_right_to_left() {
+        [StepperPart::Plus, StepperPart::Value, StepperPart::Minus]
+    } else {
+        [StepperPart::Minus, StepperPart::Value, StepperPart::Plus]
+    };
+    ui.horizontal(|ui| {
+        let mut response = StepperResponse::default();
+        for part in parts {
+            match part {
+                StepperPart::Minus => {
+                    response.down = ui.add_enabled(enabled, Button::new(MINUS)).clicked();
+                }
+                StepperPart::Value => {
+                    ui.add_sized(
+                        [STEPPER_VALUE_MINIMUM_WIDTH, ui.spacing().interact_size.y],
+                        egui::Label::new(RichText::new(value_text).monospace()),
+                    );
+                }
+                StepperPart::Plus => {
+                    response.up = ui.add_enabled(enabled, Button::new(PLUS)).clicked();
+                }
+            }
+        }
+        response
+    })
+    .inner
+}
+
+/// A switch showing `on`. Returns the requested new state on a click, never changes by itself.
+/// `label` is the accessible name only; it is not drawn.
+pub fn toggle(ui: &mut Ui, label: &str, on: bool, enabled: bool) -> Option<bool> {
+    let tokens = Tokens::get(ui.ctx());
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(TOGGLE_SIZE, sense);
+    response.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, on, label));
+
+    let hovered = enabled && response.hovered();
+    let track = match (on, hovered) {
+        (true, true) => tokens.accent_hover,
+        (true, false) => tokens.accent,
+        (false, true) => tokens.hover,
+        (false, false) => tokens.field_border,
+    };
+    let knob = if on {
+        tokens.accent_text
+    } else {
+        tokens.text_dim
+    };
+    let radius = rect.height() / 2.0;
+    let travel = rect.width() - rect.height();
+    let knob_offset = if on { travel } else { 0.0 };
+    let knob_x = rect.left() + radius + knob_offset;
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        radius,
+        track,
+        Stroke::new(1.0, tokens.card_border),
+        StrokeKind::Inside,
+    );
+    painter.circle_filled(
+        egui::pos2(knob_x, rect.center().y),
+        radius - TOGGLE_KNOB_INSET,
+        knob,
+    );
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect.expand(FOCUS_RING_GAP),
+            radius + FOCUS_RING_GAP,
+            Stroke::new(FOCUS_RING_WIDTH, tokens.accent),
+            StrokeKind::Outside,
+        );
+    }
+    if !enabled {
+        painter.rect_filled(rect, radius, tokens.card.gamma_multiply(DISABLED_OVERLAY));
+    }
+    response.clicked().then_some(!on)
+}
+
+/// A dimmed label on the left and the caller's control on the right; the control is added
+/// right to left, so the first widget added ends up at the far right.
+pub fn labelled_row<R>(ui: &mut Ui, label: &str, add_control: impl FnOnce(&mut Ui) -> R) -> R {
+    let tokens = Tokens::get(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).color(tokens.text_dim));
+        ui.with_layout(Layout::right_to_left(Align::Center), add_control)
+            .inner
+    })
+    .inner
+}
+
+/// Shown beside a control whose command is sent but not yet echoed by the receiver.
+pub fn pending_marker(ui: &mut Ui) {
+    let tokens = Tokens::get(ui.ctx());
+    ui.label(RichText::new(PENDING_MARKER).color(tokens.accent));
+}
+
+pub fn notice_line(ui: &mut Ui, text: &str) {
+    let tokens = Tokens::get(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(NOTICE_MARKER).color(tokens.warning));
+        ui.label(RichText::new(text).color(tokens.warning));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{Context, RawInput, Shape};
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    use super::*;
+    use crate::ui::testing;
+    use crate::ui::theme::{apply, install_fonts};
+
+    fn collect(shape: &Shape, out: &mut Vec<egui::Color32>) {
+        match shape {
+            Shape::Rect(rect) => out.push(rect.fill),
+            Shape::Circle(circle) => out.push(circle.fill),
+            Shape::Vec(shapes) => shapes.iter().for_each(|inner| collect(inner, out)),
+            _ => {}
+        }
+    }
+
+    fn fills_of(dark: bool, draw: impl FnMut(&mut Ui)) -> Vec<egui::Color32> {
+        let ctx = Context::default();
+        install_fonts(&ctx);
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        apply(&ctx, dark);
+        let mut output = ctx.run_ui(RawInput::default(), draw);
+        output.textures_delta.clear();
+        let mut fills = Vec::new();
+        output
+            .shapes
+            .iter()
+            .for_each(|clipped| collect(&clipped.shape, &mut fills));
+        fills
+    }
+
+    #[test]
+    fn widgets_use_token_colours() {
+        for dark in [true, false] {
+            let tokens = Tokens::for_mode(dark);
+            let fills = fills_of(dark, |ui| {
+                card(ui, "Title", |ui| {
+                    status_dot(ui, DeviceStatus::Online, "Online")
+                });
+            });
+            assert!(fills.contains(&tokens.card), "card fill, dark={dark}");
+            assert!(fills.contains(&tokens.success), "dot fill, dark={dark}");
+        }
+    }
+
+    /// A harness with fonts and theme ready, accessibility check on.
+    fn harness_with_state<S>(
+        mut draw: impl FnMut(&mut Ui, &mut S) + 'static,
+        state: S,
+    ) -> Harness<'static, S> {
+        let mut harness = Harness::builder().build_ui_state(
+            move |ui, state| {
+                if testing::ready(ui) {
+                    draw(ui, state);
+                }
+            },
+            state,
+        );
+        harness.step();
+        harness
+    }
+
+    fn toggle_harness(on: bool, enabled: bool) -> Harness<'static, Option<bool>> {
+        harness_with_state(
+            move |ui, requested| {
+                if let Some(value) = toggle(ui, "Mute", on, enabled) {
+                    *requested = Some(value);
+                }
+            },
+            None,
+        )
+    }
+
+    #[test]
+    fn status_dot_has_the_token_colour_of_every_status() {
+        for dark in [true, false] {
+            let tokens = Tokens::for_mode(dark);
+            let expected = [
+                (DeviceStatus::Online, tokens.success),
+                (DeviceStatus::Standby, tokens.text_dim),
+                (DeviceStatus::Busy, tokens.warning),
+                (DeviceStatus::Offline, tokens.text_faint),
+            ];
+            for (status, colour) in expected {
+                let fills = fills_of(dark, |ui| status_dot(ui, status, "status"));
+                assert_eq!(fills, vec![colour], "{status:?}, dark={dark}");
+            }
+        }
+    }
+
+    #[test]
+    fn toggle_requests_the_opposite_state_without_changing_itself() {
+        for on in [false, true] {
+            let mut harness = toggle_harness(on, true);
+            harness.get_by_role(Role::Switch).click();
+            harness.run();
+            assert_eq!(*harness.state(), Some(!on), "from on={on}");
+        }
+    }
+
+    fn painted_fills<S>(harness: &Harness<'_, S>) -> Vec<egui::Color32> {
+        let mut fills = Vec::new();
+        for clipped in &harness.output().shapes {
+            collect(&clipped.shape, &mut fills);
+        }
+        fills
+    }
+
+    fn painted_ring_colours<S>(harness: &Harness<'_, S>) -> Vec<egui::Color32> {
+        fn walk(shape: &Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                Shape::Rect(rect) if rect.stroke.width == FOCUS_RING_WIDTH => {
+                    out.push(rect.stroke.color)
+                }
+                Shape::Vec(shapes) => shapes.iter().for_each(|inner| walk(inner, out)),
+                _ => {}
+            }
+        }
+        let mut colours = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut colours);
+        }
+        colours
+    }
+
+    #[test]
+    fn hovered_enabled_toggle_draws_the_hover_colour() {
+        let tokens = Tokens::dark();
+        let mut harness = toggle_harness(false, true);
+        assert!(!painted_fills(&harness).contains(&tokens.hover));
+        harness.get_by_role(Role::Switch).hover();
+        harness.run();
+        assert!(painted_fills(&harness).contains(&tokens.hover));
+    }
+
+    #[test]
+    fn hovered_on_toggle_draws_the_hover_accent() {
+        let tokens = Tokens::dark();
+        let mut harness = toggle_harness(true, true);
+        assert!(painted_fills(&harness).contains(&tokens.accent));
+        harness.get_by_role(Role::Switch).hover();
+        harness.run();
+        assert!(painted_fills(&harness).contains(&tokens.accent_hover));
+    }
+
+    #[test]
+    fn hovered_disabled_toggle_draws_no_hover_colour() {
+        let tokens = Tokens::dark();
+        for on in [false, true] {
+            let mut harness = toggle_harness(on, false);
+            harness.get_by_role(Role::Switch).hover();
+            harness.run();
+            let fills = painted_fills(&harness);
+            assert!(!fills.contains(&tokens.hover), "off/on={on}");
+            assert!(!fills.contains(&tokens.accent_hover), "off/on={on}");
+        }
+    }
+
+    #[test]
+    fn focused_toggle_draws_the_focus_ring() {
+        let tokens = Tokens::dark();
+        let mut harness = toggle_harness(false, true);
+        assert!(!painted_ring_colours(&harness).contains(&tokens.accent));
+        harness.get_by_role(Role::Switch).focus();
+        harness.run();
+        assert!(painted_ring_colours(&harness).contains(&tokens.accent));
+    }
+
+    #[test]
+    fn disabled_toggle_requests_nothing() {
+        let mut harness = toggle_harness(false, false);
+        harness.get_by_role(Role::Switch).click();
+        harness.run();
+        assert_eq!(*harness.state(), None);
+    }
+
+    #[test]
+    fn stepper_reports_the_clicked_side_only() {
+        for (label, expected) in [
+            (
+                "+",
+                StepperResponse {
+                    down: false,
+                    up: true,
+                },
+            ),
+            (
+                "−",
+                StepperResponse {
+                    down: true,
+                    up: false,
+                },
+            ),
+        ] {
+            let mut harness = harness_with_state(
+                |ui, response: &mut StepperResponse| {
+                    let clicked = stepper(ui, "-30,0 dB", true);
+                    response.down |= clicked.down;
+                    response.up |= clicked.up;
+                },
+                StepperResponse::default(),
+            );
+            harness.get_by_label(label).click();
+            harness.run();
+            assert_eq!(*harness.state(), expected, "clicked {label}");
+        }
+    }
+
+    #[test]
+    fn stepper_keeps_minus_on_the_left_in_a_right_to_left_row() {
+        let mut harness = harness_with_state(
+            |ui, response: &mut StepperResponse| {
+                let clicked = labelled_row(ui, "Bass", |ui| stepper(ui, "0,0 dB", true));
+                response.down |= clicked.down;
+                response.up |= clicked.up;
+            },
+            StepperResponse::default(),
+        );
+        let minus = harness.get_by_label("−").rect();
+        let plus = harness.get_by_label("+").rect();
+        assert!(minus.right() < plus.left());
+        harness.get_by_label("−").click();
+        harness.run();
+        assert_eq!(
+            *harness.state(),
+            StepperResponse {
+                down: true,
+                up: false
+            }
+        );
+    }
+}

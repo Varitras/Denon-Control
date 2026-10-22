@@ -1,0 +1,340 @@
+//! The running window's link to the receivers: applies what the bridge reports to the device
+//! models and turns the user's actions into commands. It knows nothing about egui.
+
+use std::time::Duration;
+
+use denon_core::Command;
+
+use crate::bridge::{Bridge, BridgeMessage};
+use crate::model::action::{Action, Outcome};
+use crate::model::device::DeviceModel;
+use crate::model::pending::RequestId;
+
+pub struct Session {
+    bridge: Bridge,
+    models: Vec<DeviceModel>,
+}
+
+impl Session {
+    /// One model per name the bridge knows, in the order given.
+    pub fn new(bridge: Bridge, device_names: &[String]) -> Self {
+        let models = device_names
+            .iter()
+            .filter_map(|name| {
+                let snapshot = bridge.snapshot(name)?;
+                Some(DeviceModel::from_snapshot(name.clone(), snapshot))
+            })
+            .collect();
+        Self { bridge, models }
+    }
+
+    /// The names among `device_names` the bridge has no connection for.
+    pub fn unstarted(&self, device_names: &[String]) -> Vec<String> {
+        device_names
+            .iter()
+            .filter(|name| !self.models.iter().any(|model| &model.name == *name))
+            .cloned()
+            .collect()
+    }
+
+    pub fn models(&self) -> &[DeviceModel] {
+        &self.models
+    }
+
+    /// Applies everything the bridge has reported since the last call.
+    pub fn receive(&mut self) {
+        for message in self.bridge.drain() {
+            self.apply(message);
+        }
+    }
+
+    fn apply(&mut self, message: BridgeMessage) {
+        match message {
+            BridgeMessage::Event { device, event } => {
+                let Some(snapshot) = self.bridge.snapshot(&device) else {
+                    return;
+                };
+                if let Some(model) = model_named(&mut self.models, &device) {
+                    model.apply(&event, || snapshot);
+                }
+            }
+            BridgeMessage::Resync { device } => {
+                let Some(snapshot) = self.bridge.snapshot(&device) else {
+                    return;
+                };
+                if let Some(model) = model_named(&mut self.models, &device) {
+                    model.resync(snapshot);
+                }
+            }
+            BridgeMessage::Result {
+                device,
+                request,
+                result,
+            } => {
+                if let Some(model) = model_named(&mut self.models, &device) {
+                    model.on_result(request, result);
+                }
+            }
+        }
+    }
+
+    /// Lets the models expire stale requests and send volumes whose throttle interval is over.
+    pub fn tick(&mut self, now: f64, loud: bool) {
+        for model in &mut self.models {
+            for (request, command) in model.tick(now, loud) {
+                send(&self.bridge, model, request, command);
+            }
+        }
+    }
+
+    /// Hands what the user asked of which device (by name) to the models; what they accept goes
+    /// to the bridge.
+    pub fn dispatch(&mut self, requests: Vec<(String, Action)>, now: f64, loud: bool) {
+        for (device, action) in requests {
+            let Some(model) = model_named(&mut self.models, &device) else {
+                continue;
+            };
+            if let Outcome::Send(command, request) = model.submit(&action, now, loud) {
+                send(&self.bridge, model, request, command);
+            }
+        }
+    }
+
+    /// How long until a model needs `tick` again; `None` when nothing is due, so an idle window
+    /// requests no repaint at all.
+    pub fn repaint_delay(&self, now: f64) -> Option<Duration> {
+        let deadline = self
+            .models
+            .iter()
+            .filter_map(DeviceModel::next_deadline)
+            .reduce(f64::min)?;
+        Some(Duration::from_secs_f64((deadline - now).max(0.0)))
+    }
+
+    /// Stops the receivers' connections; bounded by the bridge's shutdown deadline.
+    pub fn shutdown(self) {
+        self.bridge.shutdown();
+    }
+}
+
+fn model_named<'a>(models: &'a mut [DeviceModel], name: &str) -> Option<&'a mut DeviceModel> {
+    models.iter_mut().find(|model| model.name == name)
+}
+
+fn send(bridge: &Bridge, model: &mut DeviceModel, request: RequestId, command: Command) {
+    if let Err(error) = bridge.submit(&model.name, request, command) {
+        tracing::warn!(device = %model.name, ?error, "command not handed to the bridge");
+        model.not_sent(request);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::time::Instant;
+
+    use denon_core::{
+        Capabilities, Configuration, ConnectionState, DeviceConfiguration, QuietRefusal,
+        ReceiverState, SimulatedReceiver, SimulatorProfile, Snapshot, Zone,
+    };
+    use tokio::sync::mpsc;
+
+    use super::*;
+    use crate::model::action::{ControlId, Refusal};
+    use crate::model::device::Notice;
+    use crate::model::pending::PENDING_TIMEOUT_SECONDS;
+
+    const DEVICE: &str = "Living room";
+    const WAIT_DEADLINE: Duration = Duration::from_secs(30);
+    const WAIT_SLICE: Duration = Duration::from_millis(50);
+    /// A volume sent now, then one inside the throttle interval, then one after it.
+    const FIRST_SEND: f64 = 10.0;
+    const INSIDE_INTERVAL: f64 = 10.01;
+    const AFTER_INTERVAL: f64 = 10.2;
+
+    struct Fixture {
+        simulator: SimulatedReceiver,
+        session: Session,
+        wakes: mpsc::UnboundedReceiver<()>,
+    }
+
+    impl Fixture {
+        async fn online() -> Self {
+            let simulator = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+            let configuration = Configuration {
+                devices: vec![DeviceConfiguration {
+                    name: DEVICE.to_owned(),
+                    host: simulator.telnet_address().ip().to_string(),
+                    web_control_url: None,
+                }],
+            };
+            let ports = BTreeMap::from([(DEVICE.to_owned(), simulator.device_ports())]);
+            let (wake_sender, wakes) = mpsc::unbounded_channel();
+            let bridge = Bridge::start_with_ports(configuration, ports, move || {
+                let _ = wake_sender.send(());
+            });
+            let session = Session::new(bridge, &[DEVICE.to_owned()]);
+            let mut fixture = Self {
+                simulator,
+                session,
+                wakes,
+            };
+            fixture
+                .receive_until(|session| session.models()[0].can_control())
+                .await;
+            fixture
+        }
+
+        async fn receive_until(&mut self, done: impl Fn(&Session) -> bool) {
+            let deadline = Instant::now() + WAIT_DEADLINE;
+            loop {
+                self.session.receive();
+                if done(&self.session) {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "the condition never held");
+                let _ = tokio::time::timeout(WAIT_SLICE, self.wakes.recv()).await;
+            }
+        }
+
+        fn volume(decibels: f32) -> Vec<(String, Action)> {
+            let action = Action::SetVolume {
+                zone: Zone::Main,
+                decibels,
+            };
+            vec![(DEVICE.to_owned(), action)]
+        }
+
+        fn in_flight(&self) -> usize {
+            let control = ControlId::Volume(Zone::Main);
+            self.session.models()[0].pending().in_flight(control)
+        }
+
+        fn notice(&self) -> Option<&Notice> {
+            self.session.models()[0].notice()
+        }
+    }
+
+    fn above_quiet() -> Notice {
+        Notice::Refused(Refusal::Quiet(QuietRefusal::AboveQuiet))
+    }
+
+    #[tokio::test]
+    async fn a_volume_above_zero_is_refused_while_loud_is_off() {
+        let mut fixture = Fixture::online().await;
+
+        fixture
+            .session
+            .dispatch(Fixture::volume(0.5), FIRST_SEND, false);
+
+        assert_eq!(fixture.notice(), Some(&above_quiet()));
+        assert_eq!(fixture.in_flight(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_volume_above_zero_is_sent_while_loud_is_on() {
+        let mut fixture = Fixture::online().await;
+
+        fixture
+            .session
+            .dispatch(Fixture::volume(0.5), FIRST_SEND, true);
+
+        assert_eq!(fixture.in_flight(), 1);
+        assert_eq!(fixture.notice(), None);
+        fixture
+            .receive_until(|session| session.models()[0].pending().next_deadline().is_none())
+            .await;
+        assert!(
+            fixture
+                .simulator
+                .sent_lines()
+                .iter()
+                .any(|(_, line)| line.starts_with("MV80")),
+            "the volume reached the receiver"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_waiting_volume_is_checked_against_loud_when_it_is_sent() {
+        let mut fixture = Fixture::online().await;
+        fixture
+            .session
+            .dispatch(Fixture::volume(-30.0), FIRST_SEND, true);
+        fixture
+            .session
+            .dispatch(Fixture::volume(0.5), INSIDE_INTERVAL, true);
+        assert_eq!(fixture.in_flight(), 1, "the second volume waits");
+
+        fixture.session.tick(AFTER_INTERVAL, false);
+
+        assert_eq!(fixture.in_flight(), 1, "nothing more was sent");
+        assert_eq!(fixture.notice(), Some(&above_quiet()));
+    }
+
+    #[tokio::test]
+    async fn a_waiting_volume_is_sent_when_loud_is_on() {
+        let mut fixture = Fixture::online().await;
+        fixture
+            .session
+            .dispatch(Fixture::volume(-30.0), FIRST_SEND, true);
+        fixture
+            .session
+            .dispatch(Fixture::volume(0.5), INSIDE_INTERVAL, true);
+
+        fixture.session.tick(AFTER_INTERVAL, true);
+
+        assert_eq!(fixture.in_flight(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_pending_request_sets_a_repaint_deadline_and_idle_sets_none() {
+        let mut fixture = Fixture::online().await;
+        assert_eq!(fixture.session.repaint_delay(FIRST_SEND), None);
+
+        fixture
+            .session
+            .dispatch(Fixture::volume(-30.0), FIRST_SEND, false);
+
+        let timeout = Duration::from_secs_f64(PENDING_TIMEOUT_SECONDS);
+        assert_eq!(fixture.session.repaint_delay(FIRST_SEND), Some(timeout));
+        let overdue = FIRST_SEND + PENDING_TIMEOUT_SECONDS + 1.0;
+        assert_eq!(fixture.session.repaint_delay(overdue), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn a_command_the_bridge_cannot_take_is_released_with_a_notice() {
+        let bridge = Bridge::start(Configuration { devices: vec![] }, || {});
+        let snapshot = Snapshot {
+            connection: ConnectionState::Online,
+            state: ReceiverState::default(),
+            capabilities: Some(Capabilities {
+                model: "Test".to_owned(),
+                mac: None,
+                zones: 2,
+                has_dirac: false,
+                has_audyssey: false,
+                maximum_volume: None,
+                supported_commands: BTreeSet::new(),
+                sources: Vec::new(),
+            }),
+        };
+        let mut session = Session {
+            bridge,
+            models: vec![DeviceModel::from_snapshot("Ghost", snapshot)],
+        };
+        let action = Action::ZonePower {
+            zone: Zone::Main,
+            on: true,
+        };
+
+        session.dispatch(
+            vec![("Ghost".to_owned(), action.clone())],
+            FIRST_SEND,
+            false,
+        );
+
+        let model = &session.models()[0];
+        assert!(!model.pending().is_pending(action.control()));
+        assert_eq!(model.notice(), Some(&Notice::Unreachable));
+    }
+}

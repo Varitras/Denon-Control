@@ -1,0 +1,271 @@
+//! Connects the window to the receivers: a background thread with its own tokio runtime keeps
+//! every configured receiver connected and exchanges messages with the UI thread.
+//!
+//! The UI thread never blocks on the network. It reads `snapshot` synchronously, hands commands
+//! to `submit` and collects what happened with `drain`; the waker tells the window that there
+//! is something to collect.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use denon_core::{
+    Command, Configuration, Confirmation, Devices, Error, Event, ReceiverHandle, Snapshot,
+};
+use tokio::sync::broadcast;
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::mpsc as tokio_mpsc;
+
+use crate::model::pending::RequestId;
+
+/// How long closing the window waits for the receivers' connections to wind down.
+pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Below `SHUTDOWN_DEADLINE`: blocking-pool work (name resolution) must not hold the thread.
+const RUNTIME_SHUTDOWN_BUDGET: Duration = Duration::from_secs(2);
+
+const THREAD_NAME: &str = "denon-bridge";
+
+/// What the background thread reports to the UI thread.
+#[derive(Debug, Clone)]
+pub enum BridgeMessage {
+    Event {
+        device: String,
+        event: Event,
+    },
+    /// The UI fell too far behind the receiver's events: rebuild the device from `snapshot`.
+    Resync {
+        device: String,
+    },
+    /// The outcome of a submitted command, keyed by the id `submit` was given.
+    Result {
+        device: String,
+        request: RequestId,
+        result: Result<Confirmation, Error>,
+    },
+}
+
+/// A command that was not handed to the bridge: no result will arrive, so the caller releases
+/// its pending request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmitError {
+    UnknownDevice,
+    /// The background thread has ended.
+    Stopped,
+}
+
+type Waker = Arc<dyn Fn() + Send + Sync>;
+type Handles = BTreeMap<String, ReceiverHandle>;
+
+struct Job {
+    device: String,
+    request: RequestId,
+    handle: ReceiverHandle,
+    command: Command,
+}
+
+/// Posts messages to the UI thread and wakes it.
+#[derive(Clone)]
+struct Outbox {
+    messages: mpsc::Sender<BridgeMessage>,
+    waker: Waker,
+}
+
+impl Outbox {
+    fn post(&self, message: BridgeMessage) {
+        // The receiving end is gone only when the `Bridge` was dropped; nobody is left to wake.
+        if self.messages.send(message).is_err() {
+            return;
+        }
+        (self.waker)();
+    }
+}
+
+pub struct Bridge {
+    handles: Handles,
+    jobs: tokio_mpsc::UnboundedSender<Job>,
+    messages: mpsc::Receiver<BridgeMessage>,
+    finished: mpsc::Receiver<()>,
+    thread: JoinHandle<()>,
+}
+
+impl Bridge {
+    /// Starts the thread and connects every device of `configuration`. With a configuration
+    /// the core rejects (duplicate names) the bridge runs without devices and logs the reason.
+    pub fn start(configuration: Configuration, waker: impl Fn() + Send + Sync + 'static) -> Self {
+        Self::launch(configuration, Arc::new(waker), |configuration| {
+            Devices::start(configuration)
+        })
+    }
+
+    /// Like `start`, with other ports for the devices named in `ports`, for the simulator.
+    #[cfg(feature = "test-support")]
+    pub fn start_with_ports(
+        configuration: Configuration,
+        ports: BTreeMap<String, denon_core::DevicePorts>,
+        waker: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        Self::launch(configuration, Arc::new(waker), move |configuration| {
+            Devices::start_with_ports(configuration, &ports)
+        })
+    }
+
+    fn launch(
+        configuration: Configuration,
+        waker: Waker,
+        start_devices: impl FnOnce(&Configuration) -> Result<Devices, Error> + Send + 'static,
+    ) -> Self {
+        let (message_sender, messages) = mpsc::channel();
+        let (job_sender, job_receiver) = tokio_mpsc::unbounded_channel();
+        let (ready_sender, ready) = mpsc::channel();
+        let (finished_sender, finished) = mpsc::channel();
+        let outbox = Outbox {
+            messages: message_sender,
+            waker,
+        };
+        let thread = thread::Builder::new()
+            .name(THREAD_NAME.to_owned())
+            .spawn(move || {
+                run(
+                    &configuration,
+                    start_devices,
+                    job_receiver,
+                    &outbox,
+                    &ready_sender,
+                );
+                drop(finished_sender);
+            })
+            .expect("the operating system starts a thread");
+        // The thread ends without handing over a map only when it could not start the
+        // receivers; the bridge then has no devices.
+        let handles = ready.recv().unwrap_or_default();
+        Self {
+            handles,
+            jobs: job_sender,
+            messages,
+            finished,
+            thread,
+        }
+    }
+
+    /// Synchronous; `None` for a device that is not configured.
+    pub fn snapshot(&self, device: &str) -> Option<Snapshot> {
+        self.handles.get(device).map(ReceiverHandle::snapshot)
+    }
+
+    /// Queues `command`; its outcome arrives as `BridgeMessage::Result` carrying `request`.
+    pub fn submit(
+        &self,
+        device: &str,
+        request: RequestId,
+        command: Command,
+    ) -> Result<(), SubmitError> {
+        let handle = self.handles.get(device).ok_or(SubmitError::UnknownDevice)?;
+        let job = Job {
+            device: device.to_owned(),
+            request,
+            handle: handle.clone(),
+            command,
+        };
+        self.jobs.send(job).map_err(|_| SubmitError::Stopped)
+    }
+
+    pub fn drain(&self) -> Vec<BridgeMessage> {
+        self.messages.try_iter().collect()
+    }
+
+    /// Stops the receivers and the thread. Gives up waiting after `SHUTDOWN_DEADLINE`.
+    pub fn shutdown(self) {
+        // Closing the job channel is the signal for the thread to wind down.
+        drop(self.jobs);
+        match self.finished.recv_timeout(SHUTDOWN_DEADLINE) {
+            Err(RecvTimeoutError::Timeout) => {
+                tracing::warn!("the bridge thread did not stop in time; leaving it behind");
+            }
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                if self.thread.join().is_err() {
+                    tracing::error!("the bridge thread panicked");
+                }
+            }
+        }
+    }
+}
+
+fn run(
+    configuration: &Configuration,
+    start_devices: impl FnOnce(&Configuration) -> Result<Devices, Error>,
+    mut jobs: tokio_mpsc::UnboundedReceiver<Job>,
+    outbox: &Outbox,
+    ready: &mpsc::Sender<Handles>,
+) {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            tracing::error!(%error, "cannot start the bridge runtime");
+            return;
+        }
+    };
+    runtime.block_on(async {
+        let devices = match start_devices(configuration) {
+            Ok(devices) => devices,
+            Err(error) => {
+                tracing::error!(%error, "cannot start the receivers");
+                return;
+            }
+        };
+        let handles: Handles = devices
+            .names()
+            .filter_map(|name| {
+                let handle = devices.get(name)?;
+                Some((name.to_owned(), handle.clone()))
+            })
+            .collect();
+        // Subscribing before the first await: the actors cannot publish before then, so no
+        // event of the first connection is missed.
+        for (name, handle) in &handles {
+            let events = handle.subscribe();
+            tokio::spawn(forward_events(name.clone(), events, outbox.clone()));
+        }
+        if ready.send(handles).is_err() {
+            return;
+        }
+        while let Some(job) = jobs.recv().await {
+            tokio::spawn(run_job(job, outbox.clone()));
+        }
+        devices.shutdown().await;
+    });
+    runtime.shutdown_timeout(RUNTIME_SHUTDOWN_BUDGET);
+}
+
+async fn forward_events(device: String, mut events: broadcast::Receiver<Event>, outbox: Outbox) {
+    loop {
+        let message = match events.recv().await {
+            Ok(event) => BridgeMessage::Event {
+                device: device.clone(),
+                event,
+            },
+            Err(RecvError::Lagged(missed)) => {
+                tracing::warn!(device, missed, "events lost; asking for a resync");
+                BridgeMessage::Resync {
+                    device: device.clone(),
+                }
+            }
+            Err(RecvError::Closed) => return,
+        };
+        outbox.post(message);
+    }
+}
+
+async fn run_job(job: Job, outbox: Outbox) {
+    let result = job.handle.send(job.command).await;
+    outbox.post(BridgeMessage::Result {
+        device: job.device,
+        request: job.request,
+        result,
+    });
+}

@@ -1,0 +1,161 @@
+//! Portable file rules shared by the applications: configuration loading with distinct
+//! failure kinds, and the bounded append-only log file.
+
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
+use crate::{Configuration, Error};
+
+pub const CONFIGURATION_FILE: &str = "config.toml";
+
+/// A valid two-device configuration, shown to users whose file is missing.
+pub const CONFIGURATION_EXAMPLE: &str = r#"[[devices]]
+name = "Living room"
+host = "192.0.2.10"
+
+[[devices]]
+name = "Bedroom"
+host = "192.0.2.11"
+"#;
+
+const ROLL_THRESHOLD_BYTES: u64 = 1_048_576;
+const ROLLED_SUFFIX: &str = ".1";
+
+/// Why a configuration file could not be used; each kind needs a different message.
+#[derive(Debug)]
+pub enum ConfigurationLoadError {
+    Missing { path: PathBuf },
+    Unreadable { path: PathBuf, error: io::Error },
+    Invalid { path: PathBuf, error: Error },
+}
+
+/// The folder of the running executable, where portable applications keep their files.
+pub fn executable_folder() -> io::Result<PathBuf> {
+    let executable = std::env::current_exe()?;
+    let folder = executable
+        .parent()
+        .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "executable has no parent folder"))?;
+    Ok(folder.to_path_buf())
+}
+
+/// Reads and parses the configuration file at `path`.
+pub fn load_configuration(path: &Path) -> Result<Configuration, ConfigurationLoadError> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Err(ConfigurationLoadError::Missing {
+                path: path.to_path_buf(),
+            });
+        }
+        Err(error) => {
+            return Err(ConfigurationLoadError::Unreadable {
+                path: path.to_path_buf(),
+                error,
+            });
+        }
+    };
+    Configuration::from_toml(&text).map_err(|error| ConfigurationLoadError::Invalid {
+        path: path.to_path_buf(),
+        error,
+    })
+}
+
+/// Opens the log for appending; a file above the threshold is first moved aside to
+/// `<name>.1`, so the log stays bounded without a background task.
+pub fn open_log(path: &Path) -> io::Result<File> {
+    roll_if_large(path)?;
+    OpenOptions::new().create(true).append(true).open(path)
+}
+
+fn roll_if_large(path: &Path) -> io::Result<()> {
+    let size = match fs::metadata(path) {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if size <= ROLL_THRESHOLD_BYTES {
+        return Ok(());
+    }
+    fs::rename(path, rolled_path(path))
+}
+
+fn rolled_path(path: &Path) -> PathBuf {
+    let mut name = OsString::from(path.as_os_str());
+    name.push(ROLLED_SUFFIX);
+    PathBuf::from(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_configuration_is_missing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        let error = load_configuration(&path).unwrap_err();
+        assert!(
+            matches!(error, ConfigurationLoadError::Missing { path: ref reported } if *reported == path)
+        );
+    }
+
+    #[test]
+    fn folder_as_configuration_is_unreadable_not_missing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::create_dir(&path).unwrap();
+        let error = load_configuration(&path).unwrap_err();
+        assert!(
+            matches!(error, ConfigurationLoadError::Unreadable { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn invalid_toml_is_invalid() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(&path, "[[devices]\nnot toml").unwrap();
+        let error = load_configuration(&path).unwrap_err();
+        assert!(
+            matches!(error, ConfigurationLoadError::Invalid { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn valid_configuration_loads() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(&path, CONFIGURATION_EXAMPLE).unwrap();
+        assert_eq!(load_configuration(&path).unwrap().devices.len(), 2);
+    }
+
+    #[test]
+    fn large_log_is_rolled_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("denon.log");
+        let rolled = folder.path().join("denon.log.1");
+        fs::write(&rolled, b"older").unwrap();
+        let content = vec![b'x'; ROLL_THRESHOLD_BYTES as usize + 1];
+        fs::write(&log, &content).unwrap();
+
+        drop(open_log(&log).unwrap());
+
+        assert_eq!(fs::read(&rolled).unwrap(), content);
+        assert_eq!(fs::read(&log).unwrap(), b"");
+    }
+
+    #[test]
+    fn small_or_missing_log_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("denon.log");
+        drop(open_log(&log).unwrap());
+        fs::write(&log, b"small").unwrap();
+        drop(open_log(&log).unwrap());
+        assert_eq!(fs::read(&log).unwrap(), b"small");
+        assert!(!folder.path().join("denon.log.1").exists());
+    }
+}

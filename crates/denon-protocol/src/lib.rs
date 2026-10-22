@@ -38,4 +38,4 @@ pub use state::{
     UNRECOGNISED_LINE_CAPACITY, ZoneState,
 };
 pub use telnet::{encode, parse_line};
-pub use volume::{Volume, VolumeDisplay};
+pub use volume::{MAXIMUM_SET_DECIBELS, MAXIMUM_SET_VOLUME, Volume, VolumeDisplay};

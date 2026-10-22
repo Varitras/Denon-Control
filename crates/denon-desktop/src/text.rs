@@ -1,0 +1,218 @@
+//! User-visible strings in German and English. Presentation data only: no egui types, so the
+//! model stays testable without a window. Denon tokens (STEREO, MULTI CH IN) are never translated.
+
+use serde::{Deserialize, Serialize};
+
+/// Low ten bits of a Windows language identifier; the rest is the sublanguage.
+#[cfg(windows)]
+const PRIMARY_LANGUAGE_MASK: u16 = 0x3ff;
+#[cfg(windows)]
+const PRIMARY_LANGUAGE_GERMAN: u16 = 0x07;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Language {
+    German,
+    English,
+}
+
+/// One list defines the variants, their translations and `Text::ALL`, so none can drift apart.
+macro_rules! texts {
+    ($($variant:ident => ($german:literal, $english:literal)),+ $(,)?) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub enum Text {
+            $($variant),+
+        }
+
+        impl Text {
+            pub const ALL: [Text; [$(Text::$variant),+].len()] = [$(Text::$variant),+];
+        }
+
+        fn german(text: Text) -> &'static str {
+            match text {
+                $(Text::$variant => $german),+
+            }
+        }
+
+        fn english(text: Text) -> &'static str {
+            match text {
+                $(Text::$variant => $english),+
+            }
+        }
+    };
+}
+
+texts! {
+    MainZone => ("Hauptzone", "Main zone"),
+    Zone2 => ("Zone 2", "Zone 2"),
+    Power => ("Ein/Aus", "Power"),
+    Volume => ("Lautstärke", "Volume"),
+    Mute => ("Stumm", "Mute"),
+    Source => ("Quelle", "Source"),
+    SleepTimer => ("Einschlaf-Timer", "Sleep timer"),
+    SleepOff => ("Aus", "Off"),
+    QuickSelect => ("Schnellwahl", "Quick select"),
+    AllowLoud => ("Laut erlauben", "Allow loud"),
+    ZoneIsOff => ("Zone ist aus", "Zone is off"),
+    Reconnecting => ("Verbindung wird wiederhergestellt…", "Reconnecting…"),
+    ReceiverDidNotConfirm => ("Receiver hat nicht bestätigt – Zone im Standby?", "Receiver did not confirm – zone in standby?"),
+    SynchronisationRunning => ("Synchronisierung läuft", "Synchronisation running"),
+    DeviceMenu => ("Gerätemenü", "Device menu"),
+    SwitchReceiverOff => ("Ganzen Receiver ausschalten", "Switch whole receiver off"),
+    ConfirmSwitchReceiverOff => ("Ganzen Receiver wirklich ausschalten?", "Really switch the whole receiver off?"),
+    Cancel => ("Abbrechen", "Cancel"),
+    InputSignal => ("Eingangssignal", "Input signal"),
+    ActiveSpeakers => ("Aktive Lautsprecher", "Active speakers"),
+    SoundMode => ("Klangmodus", "Sound mode"),
+    DiracSlot => ("Dirac-Speicher", "Dirac slot"),
+    DiracOff => ("Dirac aus", "Dirac off"),
+    ToneControl => ("Klangregelung", "Tone control"),
+    ToneControlIsOff => ("Klangregelung ist aus", "Tone control is off"),
+    Bass => ("Bass", "Bass"),
+    Treble => ("Höhen", "Treble"),
+    Subwoofer => ("Subwoofer", "Subwoofer"),
+    NowPlaying => ("Aktuelle Wiedergabe", "Now playing"),
+    SoundGroupStereo => ("Stereo und Direkt", "Stereo and direct"),
+    SoundGroupDolby => ("Dolby", "Dolby"),
+    SoundGroupDts => ("DTS", "DTS"),
+    SoundGroupMultiChannelInput => ("Mehrkanal-Eingang", "Multi-channel input"),
+    SoundGroupOther => ("Weitere Modi", "Other modes"),
+    StatusOnline => ("Online", "Online"),
+    StatusStandby => ("Standby", "Standby"),
+    StatusConnecting => ("Verbindung wird aufgebaut…", "Connecting…"),
+    StatusUnreachable => ("Nicht erreichbar", "Unreachable"),
+    LanguageGerman => ("DE", "DE"),
+    LanguageEnglish => ("EN", "EN"),
+    SwitchOff => ("Ausschalten", "Switch off"),
+    Signal => ("Signal", "Signal"),
+    InputFormat => ("Eingangsformat", "Input format"),
+    SampleRate => ("Abtastrate", "Sample rate"),
+    ChannelLayout => ("Kanalbelegung", "Channel layout"),
+    InputResolution => ("Eingangsauflösung", "Input resolution"),
+    OutputResolution => ("Ausgangsauflösung", "Output resolution"),
+    SkippedEntries => ("Nicht zugeordnete Einträge", "Unassigned entries"),
+    Sound => ("Klang", "Sound"),
+    SubwooferMode => ("Subwoofer-Modus", "Subwoofer mode"),
+    DynamicEq => ("Dynamic EQ", "Dynamic EQ"),
+    DynamicVolume => ("Dynamic Volume", "Dynamic Volume"),
+    MultEq => ("MultEQ", "MultEQ"),
+    ReferenceLevel => ("Referenzpegel-Offset", "Reference level offset"),
+    CinemaEq => ("Cinema EQ", "Cinema EQ"),
+    ChannelLevels => ("Kanalpegel", "Channel levels"),
+    On => ("Ein", "On"),
+    Off => ("Aus", "Off"),
+    DynamicVolumeLight => ("Leicht", "Light"),
+    DynamicVolumeMedium => ("Mittel", "Medium"),
+    DynamicVolumeHeavy => ("Stark", "Heavy"),
+    MultEqAudyssey => ("Audyssey", "Audyssey"),
+    MultEqBypassLeftRight => ("Bypass L/R", "Bypass L/R"),
+    MultEqFlat => ("Flach", "Flat"),
+    MultEqManual => ("Manuell", "Manual"),
+    Minutes => ("min", "min"),
+    Song => ("Titel", "Song"),
+    Artist => ("Interpret", "Artist"),
+    Album => ("Album", "Album"),
+    Station => ("Sender", "Station"),
+    NoticeAboveQuiet => ("Über 0 dB nur mit „Laut erlauben“", "Above 0 dB only with “Allow loud”"),
+    NoticeUnknownVolume => ("Lautstärke noch unbekannt – lauter gesperrt", "Volume not known yet – louder blocked"),
+    NoticeOutOfRange => ("Wert außerhalb des Bereichs des Receivers", "Value outside the receiver's range"),
+    NoticeDeviceReported => ("Der Receiver hat einen Fehler gemeldet", "The receiver reported an error"),
+    NoticeUnsupported => ("Vom Receiver nicht unterstützt", "Not supported by the receiver"),
+    NoticeFailed => ("Anfrage fehlgeschlagen", "Request failed"),
+    NoticeUnreachable => ("Receiver nicht erreichbar", "Receiver not reachable"),
+    ConfigurationMissing => ("Es wurde keine Konfiguration gefunden. Lege diese Datei an:", "No configuration was found. Create this file:"),
+    ConfigurationUnreadable => ("Die Konfiguration kann nicht gelesen werden:", "The configuration cannot be read:"),
+    ConfigurationInvalid => ("Die Konfiguration ist ungültig:", "The configuration is invalid:"),
+    ConfigurationExample => ("Beispiel für den Inhalt", "Example content"),
+    ProgramFolderUnknown => ("Der Ordner des Programms ist nicht bekannt.", "The program's folder is not known."),
+    DevicesNotStarted => ("Die Verbindung zu diesen Receivern konnte nicht gestartet werden:", "The connection to these receivers could not be started:"),
+}
+
+pub fn tr(language: Language, text: Text) -> &'static str {
+    match language {
+        Language::German => german(text),
+        Language::English => english(text),
+    }
+}
+
+/// One decimal place with the language's separator; the only place numbers are formatted.
+pub fn decibels(language: Language, value: f32) -> String {
+    let formatted = format!("{value:.1}");
+    let number = if formatted == "-0.0" {
+        "0.0"
+    } else {
+        &formatted
+    };
+    match language {
+        Language::German => format!("{} dB", number.replace('.', ",")),
+        Language::English => format!("{number} dB"),
+    }
+}
+
+/// The Windows UI language decides the first start; everything else falls back to English.
+#[cfg(windows)]
+pub fn system_language() -> Language {
+    // SAFETY: GetUserDefaultUILanguage takes no arguments and has no failure mode.
+    let identifier = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+    language_for(identifier)
+}
+
+#[cfg(not(windows))]
+pub fn system_language() -> Language {
+    Language::English
+}
+
+/// Maps a Windows language identifier to the closest supported language.
+#[cfg(windows)]
+fn language_for(identifier: u16) -> Language {
+    if identifier & PRIMARY_LANGUAGE_MASK == PRIMARY_LANGUAGE_GERMAN {
+        return Language::German;
+    }
+    Language::English
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LANGUAGES: [Language; 2] = [Language::German, Language::English];
+
+    #[test]
+    fn every_text_is_non_empty_in_both_languages() {
+        for language in LANGUAGES {
+            for text in Text::ALL {
+                assert!(!tr(language, text).is_empty(), "{text:?} in {language:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn languages_differ_for_translated_texts() {
+        let translated = Text::ALL
+            .iter()
+            .filter(|text| tr(Language::German, **text) != tr(Language::English, **text))
+            .count();
+        assert!(translated > Text::ALL.len() / 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn every_german_variant_selects_german() {
+        assert_eq!(language_for(0x0407), Language::German);
+        assert_eq!(language_for(0x0C07), Language::German);
+        assert_eq!(language_for(0x0807), Language::German);
+        assert_eq!(language_for(0x0409), Language::English);
+    }
+
+    #[test]
+    fn decibels_follow_language() {
+        assert_eq!(decibels(Language::German, -25.0), "-25,0 dB");
+        assert_eq!(decibels(Language::English, -25.0), "-25.0 dB");
+        assert_eq!(decibels(Language::German, 0.5), "0,5 dB");
+    }
+
+    #[test]
+    fn decibels_never_show_negative_zero() {
+        assert_eq!(decibels(Language::English, -0.0), "0.0 dB");
+        assert_eq!(decibels(Language::English, -0.04), "0.0 dB");
+    }
+}

@@ -1,0 +1,173 @@
+//! Requests that were sent and have no result yet. Each request has an id that the result
+//! carries back, so bookkeeping does not depend on the order results arrive in.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::action::ControlId;
+
+/// Above the core's one second confirmation deadline plus queue pacing. A UI safety net only:
+/// normally the bridge reports the result first.
+pub const PENDING_TIMEOUT_SECONDS: f64 = 3.0;
+
+/// Names one sent request; the bridge hands it back with the result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RequestId(u64);
+
+#[derive(Debug, Clone, Copy)]
+struct Request {
+    control: ControlId,
+    /// Seconds on the caller's clock.
+    sent_at: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PendingRequests {
+    next_id: u64,
+    in_flight: BTreeMap<RequestId, Request>,
+    /// Ids given up on whose result may still arrive; kept so that a late result is recognised
+    /// and cannot release a newer request. Removed when the result arrives.
+    expired: BTreeSet<RequestId>,
+}
+
+impl PendingRequests {
+    pub fn register(&mut self, control: ControlId, now: f64) -> RequestId {
+        let id = RequestId(self.next_id);
+        self.next_id += 1;
+        self.in_flight.insert(
+            id,
+            Request {
+                control,
+                sent_at: now,
+            },
+        );
+        id
+    }
+
+    pub fn is_pending(&self, control: ControlId) -> bool {
+        self.of(control).next().is_some()
+    }
+
+    /// When the oldest still unanswered request of the control was sent.
+    pub fn since(&self, control: ControlId) -> Option<f64> {
+        self.of(control).copied().reduce(f64::min)
+    }
+
+    pub fn in_flight(&self, control: ControlId) -> usize {
+        self.of(control).count()
+    }
+
+    /// Releases the request a result belongs to. False when the request had already expired or
+    /// is unknown: that result must not change anything.
+    pub fn answer(&mut self, id: RequestId) -> bool {
+        if self.in_flight.remove(&id).is_some() {
+            return true;
+        }
+        let was_expired = self.expired.remove(&id);
+        tracing::debug!(
+            ?id,
+            was_expired,
+            "result for a request that is no longer pending"
+        );
+        false
+    }
+
+    /// Releases a request that was submitted but never reached the receiver.
+    pub fn cancel(&mut self, id: RequestId) {
+        self.in_flight.remove(&id);
+        self.expired.remove(&id);
+    }
+
+    /// Gives up on requests older than the timeout; true if any was given up.
+    pub fn expire(&mut self, now: f64) -> bool {
+        let stale: Vec<RequestId> = self
+            .in_flight
+            .iter()
+            .filter(|(_, request)| now >= request.sent_at + PENDING_TIMEOUT_SECONDS)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &stale {
+            self.in_flight.remove(id);
+            self.expired.insert(*id);
+        }
+        !stale.is_empty()
+    }
+
+    pub fn next_deadline(&self) -> Option<f64> {
+        self.in_flight
+            .values()
+            .map(|request| request.sent_at + PENDING_TIMEOUT_SECONDS)
+            .reduce(f64::min)
+    }
+
+    fn of(&self, control: ControlId) -> impl Iterator<Item = &f64> {
+        self.in_flight
+            .values()
+            .filter(move |request| request.control == control)
+            .map(|request| &request.sent_at)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use denon_core::Zone;
+
+    use super::*;
+
+    const CONTROL: ControlId = ControlId::Volume(Zone::Main);
+
+    #[test]
+    fn results_out_of_order_release_the_right_requests() {
+        let mut pending = PendingRequests::default();
+        let first = pending.register(CONTROL, 1.0);
+        let second = pending.register(CONTROL, 2.0);
+        assert!(pending.answer(second));
+        assert_eq!(pending.since(CONTROL), Some(1.0));
+        assert_eq!(pending.in_flight(CONTROL), 1);
+        assert!(pending.answer(first));
+        assert!(!pending.is_pending(CONTROL));
+    }
+
+    #[test]
+    fn an_answered_request_cannot_be_answered_twice() {
+        let mut pending = PendingRequests::default();
+        let first = pending.register(CONTROL, 1.0);
+        let second = pending.register(CONTROL, 2.0);
+        assert!(pending.answer(first));
+        assert!(!pending.answer(first));
+        assert!(pending.is_pending(CONTROL));
+        pending.cancel(second);
+        assert!(!pending.is_pending(CONTROL));
+    }
+
+    #[test]
+    fn an_expired_request_is_forgotten_after_its_late_result() {
+        let mut pending = PendingRequests::default();
+        let old = pending.register(CONTROL, 1.0);
+        assert!(pending.expire(1.0 + PENDING_TIMEOUT_SECONDS));
+        let newer = pending.register(CONTROL, 5.0);
+        assert!(!pending.answer(old));
+        assert!(pending.is_pending(CONTROL));
+        assert!(pending.answer(newer));
+        assert!(pending.expired.is_empty());
+    }
+
+    #[test]
+    fn requests_expire_one_by_one() {
+        let mut pending = PendingRequests::default();
+        pending.register(CONTROL, 1.0);
+        pending.register(CONTROL, 3.5);
+        assert!(pending.expire(1.0 + PENDING_TIMEOUT_SECONDS));
+        assert_eq!(pending.since(CONTROL), Some(3.5));
+        assert_eq!(pending.next_deadline(), Some(3.5 + PENDING_TIMEOUT_SECONDS));
+        assert!(!pending.expire(3.5 + PENDING_TIMEOUT_SECONDS - 0.1));
+    }
+
+    #[test]
+    fn cancelling_an_expired_request_forgets_it() {
+        let mut pending = PendingRequests::default();
+        let request = pending.register(CONTROL, 1.0);
+        assert!(pending.expire(1.0 + PENDING_TIMEOUT_SECONDS));
+        pending.cancel(request);
+        assert!(pending.expired.is_empty());
+    }
+}

@@ -5,6 +5,7 @@ use super::parse::{FIRST_SUBWOOFER, OFF, ON, STANDBY};
 use crate::change::{KnownSource, SoundMode, Source, Zone};
 use crate::command::{Command, QueryTarget};
 use crate::level::LEVEL_ZERO;
+use crate::volume::MAXIMUM_SET_VOLUME;
 use crate::{Capabilities, ChannelLevel, ProtocolError, Volume};
 
 const CAPABILITIES_UNKNOWN: &str = "capabilities not yet known";
@@ -18,8 +19,6 @@ const FORBIDDEN_LINE: &str = "line contains a forbidden fragment";
 const FORBIDDEN_FRAGMENTS: &[&str] = &["CVZRL", "MEMORY", "formiPhoneApp", "\r", "\n"];
 const ZONES_WITH_ZONE2: u8 = 2;
 
-/// Highest absolute volume the protocol sheet accepts: `98` = +18 dB.
-const MAXIMUM_SET_VOLUME: f32 = 98.0;
 /// The receiver operates bass and treble only within -6..+6 dB (`44`-`56`).
 const BASS_TREBLE_DECIBELS: RangeInclusive<i8> = -6..=6;
 /// `38`-`62`; `00` (subwoofer off) is not offered.
@@ -353,6 +352,17 @@ fn sleep(zone: Zone, minutes: Option<u16>) -> Result<String, ProtocolError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settable_maximum_is_accepted_and_nothing_above_it() {
+        let set = |decibels: f32| Command::SetVolume {
+            zone: Zone::Main,
+            volume: Volume::from_decibels(decibels).unwrap(),
+        };
+        let maximum = crate::volume::MAXIMUM_SET_DECIBELS;
+        assert!(encode_line(&set(maximum), None).is_ok());
+        assert!(encode_line(&set(maximum + 0.5), None).is_err());
+    }
 
     #[test]
     fn forbidden_fragments_never_leave_the_encoder() {

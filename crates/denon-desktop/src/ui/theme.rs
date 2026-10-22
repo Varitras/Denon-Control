@@ -1,0 +1,349 @@
+//! Colour tokens, fonts and the egui style derived from them. Widgets read colours only from
+//! [`Tokens`], so a theme change reaches every custom widget.
+
+use std::sync::Arc;
+
+use eframe::egui::{
+    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
+    Shadow, Stroke, Style, TextStyle, Theme, ThemePreference, Vec2, Visuals,
+    style::{HandleShape, WidgetVisuals},
+};
+
+const FONT_REGULAR: &str = "Inter-Regular";
+const FONT_MEDIUM: &str = "Inter-Medium";
+const FONT_SEMI_BOLD: &str = "Inter-SemiBold";
+const FONT_MONOSPACE: &str = "JetBrainsMono-Regular";
+
+/// Named families for the heavier Inter weights; egui only knows the regular one by default.
+pub const FAMILY_MEDIUM: &str = FONT_MEDIUM;
+const FAMILY_SEMI_BOLD: &str = FONT_SEMI_BOLD;
+
+const SIZE_SMALL: f32 = 11.0;
+const SIZE_BODY: f32 = 13.0;
+const SIZE_HEADING: f32 = 15.0;
+
+const RADIUS_SMALL: u8 = 3;
+const RADIUS_MENU: u8 = 4;
+pub const RADIUS_WINDOW: u8 = 6;
+
+const ITEM_SPACING: Vec2 = Vec2::new(8.0, 6.0);
+const BUTTON_PADDING: Vec2 = Vec2::new(10.0, 4.0);
+const INTERACT_SIZE: Vec2 = Vec2::new(24.0, 24.0);
+const WINDOW_MARGIN: i8 = 16;
+const MENU_MARGIN: i8 = 6;
+const TOOLTIP_WIDTH: f32 = 280.0;
+const WINDOW_SHADOW_OFFSET: i8 = 10;
+const WINDOW_SHADOW_BLUR: u8 = 32;
+const POPUP_SHADOW_OFFSET: i8 = 6;
+const POPUP_SHADOW_BLUR: u8 = 20;
+const SHADOW_ALPHA: u8 = 90;
+
+const TOKENS_ID: &str = "denon-desktop-tokens";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tokens {
+    pub dark: bool,
+    pub canvas: Color32,
+    pub card: Color32,
+    pub card_border: Color32,
+    pub separator: Color32,
+    pub field: Color32,
+    pub field_border: Color32,
+    pub hover: Color32,
+    pub pressed: Color32,
+    pub text: Color32,
+    pub text_dim: Color32,
+    pub text_faint: Color32,
+    pub accent: Color32,
+    pub accent_hover: Color32,
+    pub accent_text: Color32,
+    pub success: Color32,
+    pub warning: Color32,
+    pub danger: Color32,
+}
+
+impl Tokens {
+    /// The "Pro" dark look: neutral greys with a blue accent.
+    pub fn dark() -> Self {
+        Self {
+            dark: true,
+            canvas: Color32::from_gray(40),
+            card: Color32::from_gray(50),
+            card_border: Color32::from_gray(30),
+            separator: Color32::from_gray(30),
+            field: Color32::from_gray(36),
+            field_border: Color32::from_gray(74),
+            hover: Color32::from_gray(66),
+            pressed: Color32::from_gray(78),
+            text: Color32::from_gray(222),
+            text_dim: Color32::from_gray(178),
+            text_faint: Color32::from_gray(128),
+            accent: Color32::from_rgb(55, 142, 240),
+            accent_hover: Color32::from_rgb(98, 166, 244),
+            accent_text: Color32::WHITE,
+            success: Color32::from_rgb(86, 190, 120),
+            warning: Color32::from_rgb(232, 176, 70),
+            danger: Color32::from_rgb(236, 91, 98),
+        }
+    }
+
+    /// The light counterpart: same blue accent family and small radii.
+    pub fn light() -> Self {
+        Self {
+            dark: false,
+            canvas: Color32::from_gray(238),
+            card: Color32::from_gray(252),
+            card_border: Color32::from_gray(214),
+            separator: Color32::from_gray(222),
+            field: Color32::from_gray(244),
+            field_border: Color32::from_gray(190),
+            hover: Color32::from_gray(232),
+            pressed: Color32::from_gray(218),
+            text: Color32::from_gray(24),
+            text_dim: Color32::from_gray(84),
+            text_faint: Color32::from_gray(128),
+            accent: Color32::from_rgb(30, 110, 220),
+            accent_hover: Color32::from_rgb(62, 133, 232),
+            accent_text: Color32::WHITE,
+            success: Color32::from_rgb(34, 150, 80),
+            warning: Color32::from_rgb(196, 124, 10),
+            danger: Color32::from_rgb(208, 52, 62),
+        }
+    }
+
+    pub fn for_mode(dark: bool) -> Self {
+        if dark { Self::dark() } else { Self::light() }
+    }
+
+    /// The tokens of the last [`apply`]; the dark ones before any was made.
+    pub fn get(ctx: &Context) -> Self {
+        ctx.data(|data| data.get_temp(Id::unique(TOKENS_ID)))
+            .unwrap_or_else(Self::dark)
+    }
+}
+
+fn embedded(name: &str, bytes: &'static [u8], fonts: &mut FontDefinitions) {
+    fonts
+        .font_data
+        .insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
+}
+
+/// The app's own fonts are the only fonts (eframe is built without the default ones), so every
+/// glyph the UI shows must exist in Inter or JetBrains Mono. Takes effect from the next pass.
+pub fn install_fonts(ctx: &Context) {
+    let mut fonts = FontDefinitions::empty();
+    embedded(
+        FONT_REGULAR,
+        include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
+        &mut fonts,
+    );
+    embedded(
+        FONT_MEDIUM,
+        include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
+        &mut fonts,
+    );
+    embedded(
+        FONT_SEMI_BOLD,
+        include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+        &mut fonts,
+    );
+    embedded(
+        FONT_MONOSPACE,
+        include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
+        &mut fonts,
+    );
+    let families = [
+        (FontFamily::Proportional, FONT_REGULAR),
+        (FontFamily::Monospace, FONT_MONOSPACE),
+        (FontFamily::Name(FAMILY_MEDIUM.into()), FONT_MEDIUM),
+        (FontFamily::Name(FAMILY_SEMI_BOLD.into()), FONT_SEMI_BOLD),
+    ];
+    for (family, font) in families {
+        fonts.families.insert(family, vec![font.to_owned()]);
+    }
+    ctx.set_fonts(fonts);
+}
+
+fn widget_visuals(
+    fill: Color32,
+    stroke: Stroke,
+    text: Color32,
+    radius: CornerRadius,
+) -> WidgetVisuals {
+    WidgetVisuals {
+        bg_fill: fill,
+        weak_bg_fill: fill,
+        bg_stroke: stroke,
+        corner_radius: radius,
+        fg_stroke: Stroke::new(1.0, text),
+        expansion: 0.0,
+    }
+}
+
+fn visuals(tokens: &Tokens) -> Visuals {
+    let mut visuals = if tokens.dark {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    };
+    let small = CornerRadius::same(RADIUS_SMALL);
+    let border = Stroke::new(1.0, tokens.field_border);
+    let shadow = |offset: i8, blur: u8| Shadow {
+        offset: [0, offset],
+        blur,
+        spread: 0,
+        color: Color32::from_black_alpha(SHADOW_ALPHA),
+    };
+
+    visuals.override_text_color = Some(tokens.text);
+    visuals.panel_fill = tokens.canvas;
+    visuals.window_fill = tokens.card;
+    visuals.window_stroke = Stroke::new(1.0, tokens.card_border);
+    visuals.extreme_bg_color = tokens.field;
+    visuals.faint_bg_color = tokens.card;
+    visuals.hyperlink_color = tokens.accent;
+    visuals.warn_fg_color = tokens.warning;
+    visuals.error_fg_color = tokens.danger;
+    visuals.selection.bg_fill = tokens.accent;
+    visuals.selection.stroke = Stroke::new(1.0, tokens.accent_text);
+    visuals.window_corner_radius = CornerRadius::same(RADIUS_WINDOW);
+    visuals.menu_corner_radius = CornerRadius::same(RADIUS_MENU);
+    visuals.window_shadow = shadow(WINDOW_SHADOW_OFFSET, WINDOW_SHADOW_BLUR);
+    visuals.popup_shadow = shadow(POPUP_SHADOW_OFFSET, POPUP_SHADOW_BLUR);
+    visuals.slider_trailing_fill = true;
+    visuals.handle_shape = HandleShape::Circle;
+    visuals.striped = false;
+    visuals.indent_has_left_vline = false;
+    visuals.widgets.noninteractive = widget_visuals(
+        tokens.card,
+        Stroke::new(1.0, tokens.separator),
+        tokens.text_dim,
+        small,
+    );
+    visuals.widgets.inactive = widget_visuals(tokens.card, Stroke::NONE, tokens.text, small);
+    visuals.widgets.hovered = widget_visuals(tokens.hover, border, tokens.text, small);
+    visuals.widgets.active = widget_visuals(tokens.pressed, border, tokens.text, small);
+    visuals.widgets.open = widget_visuals(tokens.pressed, border, tokens.text, small);
+    visuals
+}
+
+fn style(tokens: &Tokens) -> Style {
+    let mut style = Style {
+        visuals: visuals(tokens),
+        ..Style::default()
+    };
+    style.text_styles = [
+        (
+            TextStyle::Small,
+            FontId::new(SIZE_SMALL, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Body,
+            FontId::new(SIZE_BODY, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Button,
+            FontId::new(SIZE_BODY, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Heading,
+            FontId::new(SIZE_HEADING, FontFamily::Name(FAMILY_SEMI_BOLD.into())),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(SIZE_BODY, FontFamily::Monospace),
+        ),
+    ]
+    .into();
+    style.spacing.item_spacing = ITEM_SPACING;
+    style.spacing.button_padding = BUTTON_PADDING;
+    style.spacing.interact_size = INTERACT_SIZE;
+    style.spacing.window_margin = Margin::same(WINDOW_MARGIN);
+    style.spacing.menu_margin = Margin::same(MENU_MARGIN);
+    style.spacing.tooltip_width = TOOLTIP_WIDTH;
+    style
+}
+
+/// Writes the same style into both egui themes: egui picks one from the OS appearance, so an
+/// OS light/dark switch would otherwise swap in egui's default style.
+pub fn apply(ctx: &Context, dark: bool) {
+    let tokens = Tokens::for_mode(dark);
+    let style = Arc::new(style(&tokens));
+    ctx.set_theme(ThemePreference::System);
+    ctx.set_style_of(Theme::Light, Arc::clone(&style));
+    ctx.set_style_of(Theme::Dark, style);
+    ctx.data_mut(|data| data.insert_temp(Id::unique(TOKENS_ID), tokens));
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{RawInput, ThemePreference};
+
+    use super::*;
+    use crate::text::{Language, Text, tr};
+
+    /// Symbols the widgets draw themselves, outside the translated texts.
+    const WIDGET_SYMBOLS: &str = "−+…·°|–";
+
+    #[test]
+    fn theme_survives_os_light_dark_switch() {
+        let ctx = Context::default();
+        apply(&ctx, true);
+        ctx.set_theme(ThemePreference::Light);
+        let light = ctx.global_style();
+        ctx.set_theme(ThemePreference::Dark);
+        let dark = ctx.global_style();
+
+        assert_eq!(light, dark);
+        assert_eq!(dark.visuals.panel_fill, Tokens::dark().canvas);
+        assert_eq!(Tokens::get(&ctx), Tokens::dark());
+    }
+
+    #[test]
+    fn light_mode_uses_light_tokens_in_both_themes() {
+        let ctx = Context::default();
+        apply(&ctx, false);
+        ctx.set_theme(ThemePreference::Dark);
+
+        assert_eq!(
+            ctx.global_style().visuals.panel_fill,
+            Tokens::light().canvas
+        );
+        assert!(!ctx.global_style().visuals.dark_mode);
+        assert_eq!(Tokens::get(&ctx), Tokens::light());
+    }
+
+    #[test]
+    fn every_ui_text_has_glyphs() {
+        let ctx = Context::default();
+        install_fonts(&ctx);
+        // Fonts installed during a pass take effect in the next one.
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+
+        let families = [
+            FontFamily::Proportional,
+            FontFamily::Monospace,
+            FontFamily::Name(FAMILY_MEDIUM.into()),
+            FontFamily::Name(FAMILY_SEMI_BOLD.into()),
+        ];
+        let mut missing = Vec::new();
+        ctx.fonts_mut(|fonts| {
+            for family in families {
+                let font = FontId::new(SIZE_BODY, family);
+                for language in [Language::German, Language::English] {
+                    for text in Text::ALL {
+                        if !fonts.has_glyphs(&font, tr(language, text)) {
+                            missing.push(format!("{text:?} {language:?}"));
+                        }
+                    }
+                }
+                if !fonts.has_glyphs(&font, WIDGET_SYMBOLS) {
+                    missing.push(format!("widget symbols in {:?}", font.family));
+                }
+            }
+        });
+        assert!(missing.is_empty(), "missing glyphs: {missing:?}");
+    }
+}

@@ -1,0 +1,153 @@
+//! The header: one tab per device with its status, the device menu, "Allow loud" and the
+//! language switch, plus the confirmation before the whole receiver is switched off. It only
+//! reports what was asked for; the dashboard applies it.
+
+use eframe::egui::{Align, Button, Context, Id, Layout, Modal, Ui};
+
+use super::ViewState;
+use super::widgets::{status_dot, toggle};
+use crate::model::action::ControlId;
+use crate::model::device::{DeviceModel, DeviceStatus};
+use crate::text::{Language, Text, tr};
+
+const LANGUAGE_SEPARATOR: &str = "|";
+const CONFIRMATION_ID: &str = "system-power-off-confirmation";
+/// A label-only modal is as wide as its text; this keeps the question readable.
+const CONFIRMATION_MINIMUM_WIDTH: f32 = 320.0;
+const CONFIRMATION_BUTTON_GAP: f32 = 12.0;
+
+/// What a click in the header asks the dashboard to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderRequest {
+    /// Show the device at this position.
+    Select(usize),
+    Language(Language),
+    Loud(bool),
+    /// Ask before switching the selected receiver off as a whole.
+    AskSystemPowerOff,
+}
+
+/// How the confirmation was closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Confirmed,
+    Cancelled,
+}
+
+fn status_text(status: DeviceStatus) -> Text {
+    match status {
+        DeviceStatus::Online => Text::StatusOnline,
+        DeviceStatus::Standby => Text::StatusStandby,
+        DeviceStatus::Busy => Text::StatusConnecting,
+        DeviceStatus::Offline => Text::StatusUnreachable,
+    }
+}
+
+pub fn show(
+    ui: &mut Ui,
+    devices: &[DeviceModel],
+    selected: usize,
+    view: &ViewState,
+) -> Option<HeaderRequest> {
+    ui.horizontal(|ui| {
+        let tab = tabs(ui, devices, selected, view.language);
+        let settings = ui
+            .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let language = language_switch(ui, view.language);
+                let loud = loud_switch(ui, view);
+                let menu = device_menu(ui, devices.get(selected), view.language);
+                language.or(loud).or(menu)
+            })
+            .inner;
+        tab.or(settings)
+    })
+    .inner
+}
+
+fn tabs(
+    ui: &mut Ui,
+    devices: &[DeviceModel],
+    selected: usize,
+    language: Language,
+) -> Option<HeaderRequest> {
+    let mut request = None;
+    for (index, model) in devices.iter().enumerate() {
+        ui.push_id(("tab", model.name.as_str()), |ui| {
+            let status = model.status();
+            status_dot(ui, status, tr(language, status_text(status)));
+            let tab = ui.selectable_label(index == selected, &model.name);
+            if tab.clicked() {
+                request = Some(HeaderRequest::Select(index));
+            }
+        });
+    }
+    request
+}
+
+/// Drawn right to left: "DE | EN" reads left to right.
+fn language_switch(ui: &mut Ui, current: Language) -> Option<HeaderRequest> {
+    let mut request = None;
+    let choices = [
+        (Language::English, Text::LanguageEnglish),
+        (Language::German, Text::LanguageGerman),
+    ];
+    for (position, (language, text)) in choices.into_iter().enumerate() {
+        if position > 0 {
+            ui.label(LANGUAGE_SEPARATOR);
+        }
+        let selected = language == current;
+        let clicked = ui.selectable_label(selected, tr(current, text)).clicked();
+        if clicked && !selected {
+            request = Some(HeaderRequest::Language(language));
+        }
+    }
+    request
+}
+
+fn loud_switch(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
+    let label = tr(view.language, Text::AllowLoud);
+    let requested = toggle(ui, label, view.loud, true);
+    ui.label(label);
+    requested.map(HeaderRequest::Loud)
+}
+
+fn device_menu(
+    ui: &mut Ui,
+    model: Option<&DeviceModel>,
+    language: Language,
+) -> Option<HeaderRequest> {
+    let can_switch_off = model.is_some_and(|model| {
+        model.status() == DeviceStatus::Online
+            && !model.pending().is_pending(ControlId::SystemPower)
+    });
+    ui.menu_button(tr(language, Text::DeviceMenu), |ui| {
+        let button = Button::new(tr(language, Text::SwitchReceiverOff));
+        let clicked = ui.add_enabled(can_switch_off, button).clicked();
+        if clicked {
+            ui.close();
+        }
+        clicked.then_some(HeaderRequest::AskSystemPowerOff)
+    })
+    .inner
+    .flatten()
+}
+
+/// The modal asking before the whole receiver goes off; `None` while it stays open.
+pub fn confirm_system_power_off(ctx: &Context, language: Language) -> Option<Answer> {
+    let modal = Modal::new(Id::unique(CONFIRMATION_ID)).show(ctx, |ui| {
+        ui.set_min_width(CONFIRMATION_MINIMUM_WIDTH);
+        ui.label(tr(language, Text::ConfirmSwitchReceiverOff));
+        ui.add_space(CONFIRMATION_BUTTON_GAP);
+        ui.horizontal(|ui| {
+            let confirmed = ui.button(tr(language, Text::SwitchOff)).clicked();
+            let cancelled = ui.button(tr(language, Text::Cancel)).clicked();
+            if confirmed {
+                return Some(Answer::Confirmed);
+            }
+            cancelled.then_some(Answer::Cancelled)
+        })
+        .inner
+    });
+    let dismissed = modal.should_close().then_some(Answer::Cancelled);
+    modal.inner.or(dismissed)
+}

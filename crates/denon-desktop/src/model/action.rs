@@ -1,0 +1,381 @@
+//! What the user can ask of a receiver, and how each request becomes a typed command.
+
+use denon_core::{
+    ChannelLevel, Command, Error, KnownSoundMode, ProtocolError, QuietRefusal, SoundMode, Source,
+    Volume, Zone, check_step, check_volume,
+};
+
+use super::device::DeviceModel;
+use super::pending::RequestId;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    ZonePower {
+        zone: Zone,
+        on: bool,
+    },
+    SystemPower {
+        on: bool,
+    },
+    SetVolume {
+        zone: Zone,
+        decibels: f32,
+    },
+    StepVolume {
+        zone: Zone,
+        up: bool,
+    },
+    Mute {
+        zone: Zone,
+        muted: bool,
+    },
+    /// The receiver's source token, for example `BD`.
+    Source(String),
+    SoundMode(KnownSoundMode),
+    ToneControl(bool),
+    Bass(i8),
+    Treble(i8),
+    SubwooferLevel {
+        index: u8,
+        decibels: f32,
+    },
+    SubwooferMode(bool),
+    /// `None` switches the Dirac filter off.
+    Dirac(Option<u8>),
+    QuickSelect(u8),
+    /// `None` switches the sleep timer off.
+    Sleep {
+        zone: Zone,
+        minutes: Option<u16>,
+    },
+}
+
+/// One id per control on the dashboard; the model keeps a pending request per id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ControlId {
+    ZonePower(Zone),
+    SystemPower,
+    /// Slider and stepper of a zone share one id: a step must not overtake a slider command.
+    Volume(Zone),
+    Mute(Zone),
+    Source,
+    SoundMode,
+    ToneControl,
+    Bass,
+    Treble,
+    SubwooferLevel(u8),
+    SubwooferMode,
+    Dirac,
+    QuickSelect,
+    Sleep(Zone),
+}
+
+impl Action {
+    pub fn control(&self) -> ControlId {
+        match self {
+            Self::ZonePower { zone, .. } => ControlId::ZonePower(*zone),
+            Self::SystemPower { .. } => ControlId::SystemPower,
+            Self::SetVolume { zone, .. } | Self::StepVolume { zone, .. } => {
+                ControlId::Volume(*zone)
+            }
+            Self::Mute { zone, .. } => ControlId::Mute(*zone),
+            Self::Source(_) => ControlId::Source,
+            Self::SoundMode(_) => ControlId::SoundMode,
+            Self::ToneControl(_) => ControlId::ToneControl,
+            Self::Bass(_) => ControlId::Bass,
+            Self::Treble(_) => ControlId::Treble,
+            Self::SubwooferLevel { index, .. } => ControlId::SubwooferLevel(*index),
+            Self::SubwooferMode(_) => ControlId::SubwooferMode,
+            Self::Dirac(_) => ControlId::Dirac,
+            Self::QuickSelect(_) => ControlId::QuickSelect,
+            Self::Sleep { zone, .. } => ControlId::Sleep(*zone),
+        }
+    }
+
+    /// A slider drag produces many absolute volumes; the sender throttles them and the core
+    /// coalesces them, so they must not wait for the previous confirmation as a step does.
+    pub fn ignores_pending(&self) -> bool {
+        matches!(self, Self::SetVolume { .. })
+    }
+}
+
+/// What `DeviceModel::submit` decided.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// The request id comes back with the result.
+    Send(Command, RequestId),
+    /// A volume that came too soon after the previous one; `DeviceModel::tick` hands it out later.
+    Deferred,
+    /// The device cannot be controlled right now, or the control still awaits its confirmation.
+    Dropped,
+    /// The action was rejected before sending; the model holds the notice.
+    Refused,
+}
+
+/// Why a request was refused, before sending or by the receiver. Typed so the UI can phrase it
+/// in either language; the raw text goes to the log only.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Refusal {
+    Quiet(QuietRefusal),
+    OutOfRange,
+    DeviceReported,
+    Unsupported,
+    Other,
+}
+
+impl From<QuietRefusal> for Refusal {
+    fn from(refusal: QuietRefusal) -> Self {
+        Self::Quiet(refusal)
+    }
+}
+
+impl From<&Error> for Refusal {
+    fn from(error: &Error) -> Self {
+        match error {
+            Error::OutOfRange(_) => Self::OutOfRange,
+            Error::DeviceReported(_) => Self::DeviceReported,
+            Error::Unsupported(_) => Self::Unsupported,
+            _ => Self::Other,
+        }
+    }
+}
+
+fn out_of_range(error: ProtocolError) -> Refusal {
+    tracing::debug!(%error, "value outside what the receiver accepts");
+    Refusal::OutOfRange
+}
+
+/// Builds the command for an action; volume changes pass the core's quiet-volume guard against
+/// the receiver's last reported state.
+pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Command, Refusal> {
+    let command = match action {
+        Action::ZonePower { zone, on } => Command::ZonePower {
+            zone: *zone,
+            on: *on,
+        },
+        Action::SystemPower { on } => Command::SystemPower { on: *on },
+        Action::SetVolume { zone, decibels } => {
+            check_volume(*decibels, loud)?;
+            Command::SetVolume {
+                zone: *zone,
+                volume: Volume::from_decibels(*decibels).map_err(out_of_range)?,
+            }
+        }
+        Action::StepVolume { zone, up } => Command::StepVolume {
+            zone: *zone,
+            up: *up,
+        },
+        Action::Mute { zone, muted } => Command::Mute {
+            zone: *zone,
+            muted: *muted,
+        },
+        Action::Source(token) => Command::SelectSource {
+            source: Source::from_token(token),
+        },
+        Action::SoundMode(mode) => Command::SelectSoundMode(SoundMode::Known(*mode)),
+        Action::ToneControl(on) => Command::ToneControl(*on),
+        Action::Bass(decibels) => Command::Bass(*decibels),
+        Action::Treble(decibels) => Command::Treble(*decibels),
+        Action::SubwooferLevel { index, decibels } => Command::SubwooferLevel {
+            index: *index,
+            level: ChannelLevel::from_decibels(*decibels).map_err(out_of_range)?,
+        },
+        Action::SubwooferMode(on) => Command::SubwooferMode(*on),
+        Action::Dirac(slot) => Command::DiracSlot(*slot),
+        Action::QuickSelect(slot) => Command::QuickSelectRecall(*slot),
+        Action::Sleep { zone, minutes } => Command::Sleep {
+            zone: *zone,
+            minutes: *minutes,
+        },
+    };
+    check_step(&command, loud, &model.state)?;
+    Ok(command)
+}
+
+#[cfg(test)]
+mod tests {
+    use denon_core::{
+        ChannelLevel, Command, ConnectionState, KnownSoundMode, QuietRefusal, ReceiverState,
+        Snapshot, SoundMode, Source, Volume, Zone,
+    };
+
+    use super::*;
+    use crate::model::device::DeviceModel;
+
+    fn model_with_main_volume(decibels: Option<f32>) -> DeviceModel {
+        let mut state = ReceiverState::default();
+        state.main.volume = decibels.map(|value| Volume::from_decibels(value).unwrap());
+        DeviceModel::from_snapshot(
+            "Test",
+            Snapshot {
+                connection: ConnectionState::Online,
+                state,
+                capabilities: None,
+            },
+        )
+    }
+
+    fn command(action: &Action, loud: bool) -> Result<Command, Refusal> {
+        to_command(action, &model_with_main_volume(Some(-30.0)), loud)
+    }
+
+    #[test]
+    fn set_volume_above_zero_without_loud_is_refused() {
+        let action = Action::SetVolume {
+            zone: Zone::Main,
+            decibels: 0.5,
+        };
+        assert_eq!(
+            command(&action, false),
+            Err(Refusal::Quiet(QuietRefusal::AboveQuiet))
+        );
+        assert!(command(&action, true).is_ok());
+    }
+
+    #[test]
+    fn set_volume_converts_decibels() {
+        let action = Action::SetVolume {
+            zone: Zone::Zone2,
+            decibels: -25.0,
+        };
+        assert_eq!(
+            command(&action, false),
+            Ok(Command::SetVolume {
+                zone: Zone::Zone2,
+                volume: Volume::from_decibels(-25.0).unwrap(),
+            })
+        );
+    }
+
+    #[test]
+    fn set_volume_off_the_half_step_grid_is_out_of_range() {
+        let action = Action::SetVolume {
+            zone: Zone::Main,
+            decibels: -25.3,
+        };
+        assert!(matches!(command(&action, false), Err(Refusal::OutOfRange)));
+        let beyond = Action::SetVolume {
+            zone: Zone::Main,
+            decibels: -90.0,
+        };
+        assert!(matches!(command(&beyond, false), Err(Refusal::OutOfRange)));
+    }
+
+    #[test]
+    fn step_up_uses_core_guard() {
+        let step = Action::StepVolume {
+            zone: Zone::Main,
+            up: true,
+        };
+        let at_zero = to_command(&step, &model_with_main_volume(Some(0.0)), false);
+        assert_eq!(
+            at_zero,
+            Err(Refusal::Quiet(QuietRefusal::StepWouldPassQuiet {
+                from_decibels: 0.0
+            }))
+        );
+        let unknown = to_command(&step, &model_with_main_volume(None), false);
+        assert_eq!(unknown, Err(Refusal::Quiet(QuietRefusal::UnknownVolume)));
+        assert!(to_command(&step, &model_with_main_volume(Some(0.0)), true).is_ok());
+        let down = Action::StepVolume {
+            zone: Zone::Main,
+            up: false,
+        };
+        assert!(to_command(&down, &model_with_main_volume(None), false).is_ok());
+    }
+
+    #[test]
+    fn plain_actions_map_to_their_commands() {
+        let cases = [
+            (
+                Action::ZonePower {
+                    zone: Zone::Zone2,
+                    on: true,
+                },
+                Command::ZonePower {
+                    zone: Zone::Zone2,
+                    on: true,
+                },
+            ),
+            (
+                Action::SystemPower { on: false },
+                Command::SystemPower { on: false },
+            ),
+            (
+                Action::Mute {
+                    zone: Zone::Main,
+                    muted: true,
+                },
+                Command::Mute {
+                    zone: Zone::Main,
+                    muted: true,
+                },
+            ),
+            (
+                Action::Source("BD".to_owned()),
+                Command::SelectSource {
+                    source: Source::from_token("BD"),
+                },
+            ),
+            (
+                Action::SoundMode(KnownSoundMode::Stereo),
+                Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Stereo)),
+            ),
+            (Action::ToneControl(true), Command::ToneControl(true)),
+            (Action::Bass(-2), Command::Bass(-2)),
+            (Action::Treble(3), Command::Treble(3)),
+            (Action::SubwooferMode(true), Command::SubwooferMode(true)),
+            (Action::Dirac(Some(2)), Command::DiracSlot(Some(2))),
+            (Action::Dirac(None), Command::DiracSlot(None)),
+            (Action::QuickSelect(3), Command::QuickSelectRecall(3)),
+            (
+                Action::Sleep {
+                    zone: Zone::Main,
+                    minutes: Some(30),
+                },
+                Command::Sleep {
+                    zone: Zone::Main,
+                    minutes: Some(30),
+                },
+            ),
+        ];
+        for (action, expected) in cases {
+            assert_eq!(command(&action, false), Ok(expected), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn subwoofer_level_converts_decibels() {
+        let action = Action::SubwooferLevel {
+            index: 2,
+            decibels: -3.5,
+        };
+        assert_eq!(
+            command(&action, false),
+            Ok(Command::SubwooferLevel {
+                index: 2,
+                level: ChannelLevel::from_decibels(-3.5).unwrap(),
+            })
+        );
+        let invalid = Action::SubwooferLevel {
+            index: 1,
+            decibels: -3.3,
+        };
+        assert!(matches!(command(&invalid, false), Err(Refusal::OutOfRange)));
+    }
+
+    #[test]
+    fn every_action_names_its_control() {
+        let step = Action::StepVolume {
+            zone: Zone::Zone2,
+            up: false,
+        };
+        assert_eq!(step.control(), ControlId::Volume(Zone::Zone2));
+        let level = Action::SubwooferLevel {
+            index: 3,
+            decibels: 0.0,
+        };
+        assert_eq!(level.control(), ControlId::SubwooferLevel(3));
+        assert_eq!(Action::Dirac(None).control(), ControlId::Dirac);
+    }
+}

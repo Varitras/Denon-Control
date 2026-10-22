@@ -1,0 +1,611 @@
+//! The dashboard views with the app's fonts and theme, on hand-built device models. Every test
+//! steps a fixed number of frames: nothing here waits on a thread or the clock.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use denon_core::{
+    Capabilities, ChannelCell, ChannelPresence, ConnectionState, DiracSlotState,
+    DynamicVolumeLevel, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode,
+    MAXIMUM_SET_DECIBELS, MultEqMode, ReceiverState, Snapshot, SoundMode, Source, SourceInfo,
+    SpeakerMap, Volume, Zone,
+};
+use denon_desktop::Dashboard;
+use denon_desktop::model::action::Action;
+use denon_desktop::model::device::DeviceModel;
+use denon_desktop::settings::load_state;
+use denon_desktop::text::{Language, Text, tr};
+use denon_desktop::ui::testing;
+use denon_desktop::ui::theme::Tokens;
+use eframe::egui::{Rect, Role, Theme, Vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+const LIVING_ROOM: &str = "Living room";
+const STUDIO: &str = "Studio";
+const WIDE: Vec2 = Vec2::new(1400.0, 900.0);
+const NARROW: Vec2 = Vec2::new(700.0, 900.0);
+/// Enough for fonts, theme, the first sizing passes and one reaction to a click.
+const SETTLE_FRAMES: usize = 6;
+/// Positions computed from the same row or column must agree to within this.
+const SAME_LINE: f32 = 1.0;
+
+struct Fixture {
+    dashboard: Dashboard,
+    devices: Vec<DeviceModel>,
+    actions: Vec<(String, Action)>,
+}
+
+fn english(text: Text) -> &'static str {
+    tr(Language::English, text)
+}
+
+fn volume(decibels: f32) -> Volume {
+    Volume::from_decibels(decibels).expect("valid volume")
+}
+
+fn capabilities(zones: u8, has_dirac: bool) -> Capabilities {
+    Capabilities {
+        model: "Test".to_owned(),
+        mac: None,
+        zones,
+        has_dirac,
+        has_audyssey: !has_dirac,
+        maximum_volume: None,
+        supported_commands: BTreeSet::new(),
+        sources: Vec::new(),
+    }
+}
+
+/// A receiver that is on, playing a Blu-ray in stereo.
+fn playing_state() -> ReceiverState {
+    let mut state = ReceiverState {
+        system_power: Some(true),
+        sources: BTreeMap::from([(
+            "BD".to_owned(),
+            SourceInfo {
+                name: Some("Blu-ray".to_owned()),
+                used: Some(true),
+            },
+        )]),
+        ..ReceiverState::default()
+    };
+    state.main.power = Some(true);
+    state.main.volume = Some(volume(-30.0));
+    state.main.muted = Some(false);
+    state.main.source = Some(Source::from_token("BD"));
+    state.zone2.power = Some(true);
+    state.zone2.volume = Some(volume(-40.0));
+    state.zone2.muted = Some(false);
+    state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+    state.audio.tone_control = Some(false);
+    state.audio.bass = Some(0);
+    state.audio.treble = Some(0);
+    state.audio.dirac_active_slot = Some(Some(1));
+    state.audio.dirac_slots = BTreeMap::from([(
+        1,
+        DiracSlotState {
+            name: Some("Movie".to_owned()),
+            filter_loaded: Some(true),
+            filter_type: None,
+        },
+    )]);
+    state.signal.input_format = Some("Dolby Atmos".to_owned());
+    state
+}
+
+fn device(name: &str, zones: u8, has_dirac: bool, state: ReceiverState) -> DeviceModel {
+    DeviceModel::from_snapshot(
+        name,
+        Snapshot {
+            connection: ConnectionState::Online,
+            state,
+            capabilities: Some(capabilities(zones, has_dirac)),
+        },
+    )
+}
+
+fn living_room() -> DeviceModel {
+    device(LIVING_ROOM, 2, true, playing_state())
+}
+
+fn harness_in(
+    devices: Vec<DeviceModel>,
+    language: Language,
+    size: Vec2,
+    state_folder: &Path,
+) -> Harness<'static, Fixture> {
+    let fixture = Fixture {
+        dashboard: Dashboard::new(language, state_folder.to_path_buf()),
+        devices,
+        actions: Vec::new(),
+    };
+    let mut harness = Harness::builder().with_size(size).build_ui_state(
+        |ui, fixture: &mut Fixture| {
+            if !testing::ready(ui) {
+                return;
+            }
+            let actions = fixture.dashboard.show(ui, &fixture.devices);
+            fixture.actions.extend(actions);
+        },
+        fixture,
+    );
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+}
+
+fn harness(devices: Vec<DeviceModel>, size: Vec2) -> Harness<'static, Fixture> {
+    let folder = std::env::temp_dir();
+    harness_in(devices, Language::English, size, &folder)
+}
+
+fn rect_of(harness: &Harness<'_, Fixture>, label: &str) -> Rect {
+    harness.get_by_label(label).rect()
+}
+
+fn first_switch_disabled(harness: &Harness<'_, Fixture>, label: &str) -> bool {
+    harness
+        .get_all_by_role_and_label(Role::Switch, label)
+        .next()
+        .expect("switch")
+        .accesskit_node()
+        .is_disabled()
+}
+
+#[test]
+fn three_columns_side_by_side_on_wide_window() {
+    let harness = harness(vec![living_room()], WIDE);
+    let controls = rect_of(&harness, english(Text::MainZone));
+    let signal = rect_of(&harness, english(Text::Signal));
+    let sound = rect_of(&harness, english(Text::Sound));
+
+    assert!((controls.top() - signal.top()).abs() < SAME_LINE);
+    assert!((signal.top() - sound.top()).abs() < SAME_LINE);
+    assert!(controls.left() < signal.left() && signal.left() < sound.left());
+    // 1 : 1.2 : 1 — the middle column is the widest.
+    let first_width = signal.left() - controls.left();
+    let second_width = sound.left() - signal.left();
+    assert!(
+        second_width > first_width * 1.1,
+        "{first_width} {second_width}"
+    );
+    harness.check_accessibility();
+}
+
+#[test]
+fn columns_stack_on_narrow_window() {
+    let harness = harness(vec![living_room()], NARROW);
+    let controls = rect_of(&harness, english(Text::MainZone));
+    let signal = rect_of(&harness, english(Text::Signal));
+    let sound = rect_of(&harness, english(Text::Sound));
+
+    assert!((controls.left() - signal.left()).abs() < SAME_LINE);
+    assert!((signal.left() - sound.left()).abs() < SAME_LINE);
+    assert!(controls.top() < signal.top() && signal.top() < sound.top());
+}
+
+#[test]
+fn switching_tab_shows_other_device() {
+    let mut studio_state = playing_state();
+    studio_state.signal.input_format = Some("PCM".to_owned());
+    let studio = device(STUDIO, 1, false, studio_state);
+    let mut harness = harness(vec![living_room(), studio], WIDE);
+    assert!(harness.query_by_label("Dolby Atmos").is_some());
+    assert!(harness.query_by_label("PCM").is_none());
+
+    harness.get_by_label(STUDIO).click();
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert_eq!(harness.state().dashboard.selected, 1);
+    assert!(harness.query_by_label("PCM").is_some());
+    assert!(harness.query_by_label("Dolby Atmos").is_none());
+}
+
+#[test]
+fn standby_zone_dims_controls_but_keeps_power() {
+    let mut state = playing_state();
+    state.main.power = Some(false);
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, state)], WIDE);
+
+    assert!(harness.query_by_label(english(Text::ZoneIsOff)).is_some());
+    assert!(!first_switch_disabled(&harness, english(Text::Power)));
+    assert!(first_switch_disabled(&harness, english(Text::Mute)));
+    let slider = harness.get_by_role(Role::Slider);
+    assert!(slider.accesskit_node().is_disabled());
+
+    harness
+        .get_all_by_role_and_label(Role::Switch, english(Text::Power))
+        .next()
+        .expect("power switch")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::ZonePower {
+                zone: Zone::Main,
+                on: true
+            }
+        )]
+    );
+}
+
+#[test]
+fn offline_device_shows_reconnecting() {
+    let mut model = living_room();
+    model.resync(Snapshot {
+        connection: ConnectionState::Disconnected,
+        state: playing_state(),
+        capabilities: Some(capabilities(2, true)),
+    });
+    let mut harness = harness(vec![model], WIDE);
+
+    assert!(
+        harness
+            .query_by_label(english(Text::Reconnecting))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, english(Text::StatusUnreachable))
+            .is_some()
+    );
+    assert!(first_switch_disabled(&harness, english(Text::Power)));
+    assert!(harness.query_by_label("Dolby Atmos").is_some());
+
+    harness
+        .get_all_by_role_and_label(Role::Switch, english(Text::Power))
+        .next()
+        .expect("power switch")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().actions.is_empty());
+}
+
+#[test]
+fn status_dot_describes_the_status_on_hover() {
+    let mut model = living_room();
+    model.resync(Snapshot {
+        connection: ConnectionState::Disconnected,
+        state: playing_state(),
+        capabilities: Some(capabilities(2, true)),
+    });
+    let mut harness = harness(vec![model], WIDE);
+    let tooltip = |harness: &Harness<'_, Fixture>| {
+        harness
+            .query_by_role_and_label(Role::Label, english(Text::StatusUnreachable))
+            .is_some()
+    };
+    assert!(!tooltip(&harness));
+
+    harness
+        .get_by_role_and_label(Role::Image, english(Text::StatusUnreachable))
+        .hover();
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert!(tooltip(&harness));
+}
+
+#[test]
+fn audio_states_are_translated_for_known_device_values() {
+    let count_off = |state: ReceiverState| {
+        let folder = std::env::temp_dir();
+        let model = device(LIVING_ROOM, 2, true, state);
+        let harness = harness_in(vec![model], Language::German, WIDE, &folder);
+        let off = tr(Language::German, Text::Off);
+        let raw = harness.query_all_by_label("OFF").count();
+        (harness.query_all_by_label(off).count(), raw)
+    };
+    let (before, _) = count_off(playing_state());
+    let mut state = playing_state();
+    state.audio.dynamic_volume = Some(DynamicVolumeLevel::Known(KnownDynamicVolumeLevel::Off));
+    state.audio.mult_eq = Some(MultEqMode::Known(KnownMultEqMode::Off));
+
+    let (after, raw) = count_off(state);
+
+    assert_eq!(raw, 0);
+    assert_eq!(after, before + 2);
+}
+
+#[test]
+fn synchronising_device_says_so_and_waits() {
+    let model = DeviceModel::from_snapshot(
+        LIVING_ROOM,
+        Snapshot {
+            connection: ConnectionState::Synchronising,
+            state: playing_state(),
+            capabilities: Some(capabilities(2, true)),
+        },
+    );
+    let harness = harness(vec![model], WIDE);
+    assert!(
+        harness
+            .query_by_label(english(Text::SynchronisationRunning))
+            .is_some()
+    );
+    assert!(first_switch_disabled(&harness, english(Text::Power)));
+}
+
+#[test]
+fn language_switch_changes_labels() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let mut harness = harness_in(vec![living_room()], Language::German, WIDE, folder.path());
+    let german = tr(Language::German, Text::MainZone);
+    assert!(harness.query_by_label(german).is_some());
+
+    harness.get_by_label(english(Text::LanguageEnglish)).click();
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert!(harness.query_by_label(english(Text::MainZone)).is_some());
+    assert!(harness.query_by_label(german).is_none());
+    assert_eq!(harness.state().dashboard.view.language, Language::English);
+    assert_eq!(load_state(folder.path()).language, Some(Language::English));
+}
+
+#[test]
+fn slider_stops_at_zero_without_allow_loud() {
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, playing_state())], WIDE);
+    let maximum = harness
+        .get_by_role(Role::Slider)
+        .accesskit_node()
+        .max_numeric_value();
+    assert_eq!(maximum, Some(0.0));
+
+    harness.get_by_role(Role::Slider).set_value_accesskit(6.0);
+    harness.run_steps(SETTLE_FRAMES);
+    let quiet = Action::SetVolume {
+        zone: Zone::Main,
+        decibels: 0.0,
+    };
+    assert_eq!(
+        harness.state().actions,
+        vec![(LIVING_ROOM.to_owned(), quiet)]
+    );
+
+    harness
+        .get_by_role_and_label(Role::Switch, english(Text::AllowLoud))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().dashboard.view.loud);
+    let maximum = harness
+        .get_by_role(Role::Slider)
+        .accesskit_node()
+        .max_numeric_value();
+    assert_eq!(maximum, Some(f64::from(MAXIMUM_SET_DECIBELS)));
+
+    harness.get_by_role(Role::Slider).set_value_accesskit(6.0);
+    harness.run_steps(SETTLE_FRAMES);
+    let loud = Action::SetVolume {
+        zone: Zone::Main,
+        decibels: 6.0,
+    };
+    assert_eq!(
+        harness.state().actions.last(),
+        Some(&(LIVING_ROOM.to_owned(), loud))
+    );
+}
+
+#[test]
+fn volume_above_the_ceiling_is_shown_without_sending() {
+    let mut state = playing_state();
+    state.main.volume = Some(volume(3.0));
+    let harness = harness(vec![device(LIVING_ROOM, 1, true, state)], WIDE);
+    assert!(harness.state().actions.is_empty());
+    assert!(harness.query_by_label("3.0 dB").is_some());
+    let reported = harness
+        .get_by_role(Role::Slider)
+        .accesskit_node()
+        .numeric_value();
+    assert_eq!(reported, Some(3.0));
+}
+
+#[test]
+fn system_power_off_needs_confirmation() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    let question = english(Text::ConfirmSwitchReceiverOff);
+
+    for (answer, expected) in [
+        (Text::Cancel, Vec::new()),
+        (
+            Text::SwitchOff,
+            vec![(LIVING_ROOM.to_owned(), Action::SystemPower { on: false })],
+        ),
+    ] {
+        harness.get_by_label(english(Text::DeviceMenu)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        harness
+            .get_by_label(english(Text::SwitchReceiverOff))
+            .click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_label(question).is_some());
+        assert!(harness.state().actions.is_empty());
+
+        harness.get_by_label(english(answer)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_label(question).is_none(), "{answer:?}");
+        assert_eq!(harness.state().actions, expected, "{answer:?}");
+    }
+}
+
+fn cell(label: &'static str, index: u8, row: u8, column: u8, active: bool) -> ChannelCell {
+    let presence = if active {
+        ChannelPresence::Active
+    } else {
+        ChannelPresence::Inactive
+    };
+    ChannelCell {
+        label,
+        index,
+        row,
+        column,
+        presence,
+    }
+}
+
+fn with_speaker_map(skipped_entries: usize) -> DeviceModel {
+    let mut state = playing_state();
+    state.speaker_map = Some(SpeakerMap {
+        input_signal: vec![
+            cell("FHL", 12, 0, 0, false),
+            cell("FL", 0, 1, 1, true),
+            cell("C", 2, 1, 2, false),
+            cell("FR", 1, 1, 3, true),
+            cell("SL", 5, 2, 1, true),
+        ],
+        active_speakers: Vec::new(),
+        skipped_entries,
+    });
+    device(LIVING_ROOM, 2, true, state)
+}
+
+#[test]
+fn speaker_grid_places_cells_by_row_and_column() {
+    let harness = harness(vec![with_speaker_map(0)], WIDE);
+    let cell_rect = |label: &str| harness.get_by_role_and_label(Role::Cell, label).rect();
+    let (front_height_left, front_left, centre, front_right, surround_left) = (
+        cell_rect("FHL"),
+        cell_rect("FL"),
+        cell_rect("C"),
+        cell_rect("FR"),
+        cell_rect("SL"),
+    );
+
+    assert!((front_left.top() - centre.top()).abs() < SAME_LINE);
+    assert!((centre.top() - front_right.top()).abs() < SAME_LINE);
+    assert!(front_left.right() < centre.left() && centre.right() < front_right.left());
+    assert!((surround_left.left() - front_left.left()).abs() < SAME_LINE);
+    assert!(surround_left.top() > front_left.bottom());
+    assert!(front_height_left.right() < front_left.left());
+    assert!(front_height_left.bottom() < front_left.top());
+    let column_step = centre.left() - front_left.left();
+    assert!((front_right.left() - centre.left() - column_step).abs() < SAME_LINE);
+    assert!((front_left.left() - front_height_left.left() - column_step).abs() < SAME_LINE);
+    assert_eq!(front_left.size(), centre.size());
+
+    let toggled = |label: &str| {
+        harness
+            .get_by_role_and_label(Role::Cell, label)
+            .accesskit_node()
+            .toggled()
+    };
+    assert_eq!(toggled("FL"), Some(eframe::egui::accesskit::Toggled::True));
+    assert_eq!(toggled("C"), Some(eframe::egui::accesskit::Toggled::False));
+}
+
+#[test]
+fn skipped_speaker_entries_are_counted_only_when_present() {
+    let skipped = english(Text::SkippedEntries);
+    let none = harness(vec![with_speaker_map(0)], WIDE);
+    assert!(none.query_by_label_contains(skipped).is_none());
+    let some = harness(vec![with_speaker_map(2)], WIDE);
+    assert!(some.query_by_label(&format!("{skipped}: 2")).is_some());
+}
+
+#[test]
+fn zone2_card_hidden_on_single_zone_model() {
+    let single = harness(vec![device(LIVING_ROOM, 1, true, playing_state())], WIDE);
+    assert!(single.query_by_label(english(Text::Zone2)).is_none());
+    let double = harness(vec![device(LIVING_ROOM, 2, true, playing_state())], WIDE);
+    assert!(double.query_by_label(english(Text::Zone2)).is_some());
+}
+
+#[test]
+fn dirac_hidden_on_model_without_dirac() {
+    let without = harness(vec![device(LIVING_ROOM, 2, false, playing_state())], WIDE);
+    assert!(without.query_by_label(english(Text::DiracSlot)).is_none());
+    let with = harness(vec![device(LIVING_ROOM, 2, true, playing_state())], WIDE);
+    assert!(with.query_by_label(english(Text::DiracSlot)).is_some());
+}
+
+#[test]
+fn pending_control_is_disabled_with_marker() {
+    let mut model = living_room();
+    let mute = Action::Mute {
+        zone: Zone::Main,
+        muted: true,
+    };
+    model.submit(&mute, 0.0, false);
+    let harness = harness(vec![model], WIDE);
+    assert!(first_switch_disabled(&harness, english(Text::Mute)));
+    assert!(!first_switch_disabled(&harness, english(Text::Power)));
+    assert!(harness.query_by_label("…").is_some());
+}
+
+#[test]
+fn refusal_shows_its_message() {
+    let mut model = living_room();
+    let loud = Action::SetVolume {
+        zone: Zone::Main,
+        decibels: 3.0,
+    };
+    model.submit(&loud, 0.0, false);
+    let harness = harness(vec![model], WIDE);
+    assert!(
+        harness
+            .query_by_label(english(Text::NoticeAboveQuiet))
+            .is_some()
+    );
+}
+
+#[test]
+fn theme_follows_the_system_light_mode() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    assert!(harness.state().dashboard.view.dark);
+    harness.input_mut().system_theme = Some(Theme::Light);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!harness.state().dashboard.view.dark);
+    assert_eq!(Tokens::get(&harness.ctx), Tokens::light());
+}
+
+#[test]
+fn receiver_already_off_cannot_be_switched_off_again() {
+    let mut state = playing_state();
+    state.system_power = Some(false);
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let item = harness.get_by_role_and_label(Role::Button, english(Text::SwitchReceiverOff));
+    assert!(item.accesskit_node().is_disabled());
+}
+
+/// The buttons on the same line as `label`.
+fn buttons_in_row(harness: &Harness<'_, Fixture>, label: &str) -> Vec<bool> {
+    let row = harness.get_by_label(label).rect();
+    harness
+        .get_all_by_role(Role::Button)
+        .filter(|button| (button.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .map(|button| button.accesskit_node().is_disabled())
+        .collect()
+}
+
+#[test]
+fn tone_steppers_wait_for_tone_control() {
+    let off = harness(vec![living_room()], WIDE);
+    assert!(
+        off.query_by_label(english(Text::ToneControlIsOff))
+            .is_some()
+    );
+    for label in [Text::Bass, Text::Treble] {
+        let disabled = buttons_in_row(&off, english(label));
+        assert_eq!(disabled, vec![true, true], "{label:?}");
+    }
+
+    let mut state = playing_state();
+    state.audio.tone_control = Some(true);
+    let on = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(on.query_by_label(english(Text::ToneControlIsOff)).is_none());
+    assert_eq!(buttons_in_row(&on, english(Text::Bass)), vec![false, false]);
+}
+
+#[test]
+fn cells_outside_the_grid_are_counted_not_drawn() {
+    let mut model = with_speaker_map(0);
+    if let Some(map) = model.state.speaker_map.as_mut() {
+        map.input_signal.push(cell("X", 40, 0, 5, true));
+    }
+    let harness = harness(vec![model], WIDE);
+    assert!(harness.query_by_role_and_label(Role::Cell, "X").is_none());
+    let skipped = english(Text::SkippedEntries);
+    assert!(harness.query_by_label(&format!("{skipped}: 1")).is_some());
+}

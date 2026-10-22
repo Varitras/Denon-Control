@@ -3,14 +3,12 @@
 use crate::CliError;
 use crate::arguments::{Action, MinutesOrOff, SlotOrOff, VolumeSetting, ZoneArgument};
 use denon_core::{
-    ChannelLevel, Command, KnownSource, ReceiverState, SoundMode, Source, Volume, Zone,
+    ChannelLevel, Command, KnownSource, MAXIMUM_QUIET_DECIBELS, QuietRefusal, ReceiverState,
+    SoundMode, Source, Volume, Zone, check_step, check_volume,
 };
 
-/// Highest volume that needs no `--loud`.
-pub const MAXIMUM_QUIET_DECIBELS: f32 = 0.0;
-
 /// The commands of one action, and whether `--loud` lets them raise a zone above
-/// `MAXIMUM_QUIET_DECIBELS`.
+/// `denon_core::MAXIMUM_QUIET_DECIBELS`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Request {
     pub commands: Vec<Command>,
@@ -96,34 +94,23 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
     })
 }
 
-/// Checked before each send, against the state the previous steps left: without `--loud`, a
-/// step up must not end above `MAXIMUM_QUIET_DECIBELS`, and one from an unknown volume is
-/// refused because it could.
+/// Applies the core guard before each send and words its refusal for the command line.
 pub fn check_quiet(command: &Command, loud: bool, state: &ReceiverState) -> Result<(), CliError> {
-    let Command::StepVolume { zone, up: true } = *command else {
-        return Ok(());
-    };
-    if loud {
-        return Ok(());
+    check_step(command, loud, state).map_err(refusal)
+}
+
+fn refusal(refusal: QuietRefusal) -> CliError {
+    match refusal {
+        QuietRefusal::AboveQuiet => usage(format!(
+            "volume above {MAXIMUM_QUIET_DECIBELS} dB needs --loud"
+        )),
+        QuietRefusal::UnknownVolume => usage(format!(
+            "the current volume is not known, so a step up could pass {MAXIMUM_QUIET_DECIBELS} dB; add --loud to allow it"
+        )),
+        QuietRefusal::StepWouldPassQuiet { from_decibels } => usage(format!(
+            "a step up from {from_decibels:.1} dB would pass {MAXIMUM_QUIET_DECIBELS} dB; add --loud to allow it"
+        )),
     }
-    let current = match zone {
-        Zone::Main => state.main.volume,
-        Zone::Zone2 => state.zone2.volume,
-    };
-    let Some(current) = current else {
-        return Err(usage(format!(
-            "the current volume is not known, so a step up could pass \
-             {MAXIMUM_QUIET_DECIBELS} dB; add --loud to allow it"
-        )));
-    };
-    let stepped = current.decibels() + zone.volume_step_decibels();
-    if stepped > MAXIMUM_QUIET_DECIBELS {
-        return Err(usage(format!(
-            "a step up from {:.1} dB would pass {MAXIMUM_QUIET_DECIBELS} dB; add --loud to allow it",
-            current.decibels()
-        )));
-    }
-    Ok(())
 }
 
 fn volume(
@@ -136,11 +123,7 @@ fn volume(
         VolumeSetting::Up(steps) => Ok(steps_of(selected, true, steps)),
         VolumeSetting::Down(steps) => Ok(steps_of(selected, false, steps)),
         VolumeSetting::Decibels(decibels) => {
-            if decibels > MAXIMUM_QUIET_DECIBELS && !loud {
-                return Err(usage(format!(
-                    "volume above {MAXIMUM_QUIET_DECIBELS} dB needs --loud"
-                )));
-            }
+            check_volume(decibels, loud).map_err(refusal)?;
             let volume = Volume::from_decibels(decibels).map_err(usage)?;
             Ok(vec![Command::SetVolume {
                 zone: selected,
@@ -253,6 +236,25 @@ mod tests {
             up: false,
         };
         assert!(check_quiet(&down, false, &state_with(Zone::Main, None)).is_ok());
+    }
+
+    #[test]
+    fn refusal_messages_keep_their_exact_wording() {
+        let unknown = quiet(Zone::Main, None);
+        assert_eq!(
+            unknown.unwrap_err().to_string(),
+            "the current volume is not known, so a step up could pass 0 dB; add --loud to allow it"
+        );
+        let passing = quiet(Zone::Main, Some(0.0));
+        assert_eq!(
+            passing.unwrap_err().to_string(),
+            "a step up from 0.0 dB would pass 0 dB; add --loud to allow it"
+        );
+        let above = translated(&["volume", "10"]);
+        assert_eq!(
+            above.unwrap_err().to_string(),
+            "volume above 0 dB needs --loud"
+        );
     }
 
     #[test]
