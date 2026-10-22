@@ -665,6 +665,48 @@ mod tests {
     }
 
     #[test]
+    fn step_waits_for_every_slider_request_in_flight() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-30.0));
+        let set = |decibels| Action::SetVolume {
+            zone: Zone::Main,
+            decibels,
+        };
+        let step = Action::StepVolume {
+            zone: Zone::Main,
+            up: false,
+        };
+        model.submit(&set(-40.0), 1.0, false);
+        model.submit(&set(-39.0), 1.1, false);
+        model.on_result(ControlId::Volume(Zone::Main), Ok(confirmation()));
+        assert!(matches!(model.submit(&step, 1.2, false), Outcome::Dropped));
+        model.on_result(ControlId::Volume(Zone::Main), Ok(confirmation()));
+        assert!(matches!(model.submit(&step, 1.3, false), Outcome::Send(_)));
+    }
+
+    #[test]
+    fn cancel_pending_releases_a_request_that_was_never_delivered() {
+        let mut model = online_model();
+        let mute = Action::Mute {
+            zone: Zone::Main,
+            muted: true,
+        };
+        model.submit(&mute, 1.0, false);
+        model.cancel_pending(ControlId::Mute(Zone::Main));
+        assert!(model.pending(ControlId::Mute(Zone::Main)).is_none());
+        assert_eq!(model.notice(), None);
+        assert!(matches!(model.submit(&mute, 1.1, false), Outcome::Send(_)));
+    }
+
+    #[test]
+    fn a_result_without_a_request_is_harmless() {
+        let mut model = online_model();
+        model.on_result(ControlId::Mute(Zone::Main), Ok(confirmation()));
+        model.cancel_pending(ControlId::Mute(Zone::Main));
+        assert!(model.pending(ControlId::Mute(Zone::Main)).is_none());
+    }
+
+    #[test]
     fn pending_records_the_start_time() {
         let mut model = online_model();
         model.submit(
