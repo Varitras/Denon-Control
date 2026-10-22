@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 
 use denon_core::{
     Capabilities, Confirmation, ConnectionState, Error, Event, KnownSoundMode,
-    MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState, Snapshot, Zone,
+    MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, ReceiverState, Snapshot, Zone,
 };
 
-use super::action::{Action, ControlId, Outcome, to_command};
+use super::action::{Action, ControlId, Outcome, Refusal, to_command};
 use crate::text::Text;
 
 /// Zone 2 exists on receivers that report at least this many zones.
@@ -25,8 +25,8 @@ pub struct Pending {
 /// The last problem worth telling the user about.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
-    /// The receiver or the guard rejected the request; carries the reason.
-    Refused(String),
+    /// The receiver or the guard rejected the request.
+    Refused(Refusal),
     /// The receiver did not echo the request in time.
     Unconfirmed,
     /// The connection was down or shut down.
@@ -186,7 +186,7 @@ impl DeviceModel {
                 Outcome::Send(command)
             }
             Err(refusal) => {
-                self.notice = Some(Notice::Refused(refusal.to_string()));
+                self.notice = Some(Notice::Refused(refusal));
                 Outcome::Refused
             }
         }
@@ -199,7 +199,10 @@ impl DeviceModel {
             Ok(_) => None,
             Err(Error::Unconfirmed { .. }) => Some(Notice::Unconfirmed),
             Err(Error::Connection(_) | Error::Shutdown) => Some(Notice::Unreachable),
-            Err(other) => Some(Notice::Refused(other.to_string())),
+            Err(other) => {
+                tracing::warn!(error = %other, ?control, "request refused");
+                Some(Notice::Refused(Refusal::from(&other)))
+            }
         };
     }
 }
@@ -291,7 +294,7 @@ mod tests {
 
     use denon_core::{
         Capabilities, Changed, ConnectionState, Error, Event, KnownSoundMode, MAXIMUM_SET_DECIBELS,
-        ReceiverState, Snapshot, SourceInfo, Volume, Zone,
+        QuietRefusal, ReceiverState, Snapshot, SourceInfo, Volume, Zone,
     };
     use tokio::time::Instant;
 

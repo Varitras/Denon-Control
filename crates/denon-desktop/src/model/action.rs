@@ -1,10 +1,8 @@
 //! What the user can ask of a receiver, and how each request becomes a typed command.
 
-use std::fmt;
-
 use denon_core::{
-    ChannelLevel, Command, KnownSoundMode, ProtocolError, QuietRefusal, SoundMode, Source, Volume,
-    Zone, check_step, check_volume,
+    ChannelLevel, Command, Error, KnownSoundMode, ProtocolError, QuietRefusal, SoundMode, Source,
+    Volume, Zone, check_step, check_volume,
 };
 
 use super::device::DeviceModel;
@@ -110,11 +108,15 @@ pub enum Outcome {
     Refused,
 }
 
-/// Why an action never became a command.
-#[derive(Debug, Clone, PartialEq)]
+/// Why a request was refused, before sending or by the receiver. Typed so the UI can phrase it
+/// in either language; the raw text goes to the log only.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Refusal {
     Quiet(QuietRefusal),
-    OutOfRange(String),
+    OutOfRange,
+    DeviceReported,
+    Unsupported,
+    Other,
 }
 
 impl From<QuietRefusal> for Refusal {
@@ -123,17 +125,20 @@ impl From<QuietRefusal> for Refusal {
     }
 }
 
-impl fmt::Display for Refusal {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Quiet(refusal) => write!(formatter, "{refusal:?}"),
-            Self::OutOfRange(reason) => formatter.write_str(reason),
+impl From<&Error> for Refusal {
+    fn from(error: &Error) -> Self {
+        match error {
+            Error::OutOfRange(_) => Self::OutOfRange,
+            Error::DeviceReported(_) => Self::DeviceReported,
+            Error::Unsupported(_) => Self::Unsupported,
+            _ => Self::Other,
         }
     }
 }
 
 fn out_of_range(error: ProtocolError) -> Refusal {
-    Refusal::OutOfRange(error.to_string())
+    tracing::debug!(%error, "value outside what the receiver accepts");
+    Refusal::OutOfRange
 }
 
 /// Builds the command for an action; volume changes pass the core's quiet-volume guard against
