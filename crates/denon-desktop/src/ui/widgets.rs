@@ -267,6 +267,70 @@ mod tests {
         }
     }
 
+    fn painted_fills<S>(harness: &Harness<'_, S>) -> Vec<egui::Color32> {
+        let mut fills = Vec::new();
+        for clipped in &harness.output().shapes {
+            collect(&clipped.shape, &mut fills);
+        }
+        fills
+    }
+
+    fn painted_ring_colours<S>(harness: &Harness<'_, S>) -> Vec<egui::Color32> {
+        fn walk(shape: &Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                Shape::Rect(rect) if rect.stroke.width == FOCUS_RING_WIDTH => {
+                    out.push(rect.stroke.color)
+                }
+                Shape::Vec(shapes) => shapes.iter().for_each(|inner| walk(inner, out)),
+                _ => {}
+            }
+        }
+        let mut colours = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut colours);
+        }
+        colours
+    }
+
+    #[test]
+    fn hovered_enabled_toggle_draws_the_hover_colour() {
+        let tokens = Tokens::dark();
+        let mut harness = toggle_harness(false, true);
+        assert!(!painted_fills(&harness).contains(&tokens.pressed));
+        harness.get_by_role(Role::Switch).hover();
+        harness.run();
+        assert!(painted_fills(&harness).contains(&tokens.pressed));
+    }
+
+    #[test]
+    fn hovered_on_toggle_draws_the_hover_accent() {
+        let tokens = Tokens::dark();
+        let mut harness = toggle_harness(true, true);
+        assert!(painted_fills(&harness).contains(&tokens.accent));
+        harness.get_by_role(Role::Switch).hover();
+        harness.run();
+        assert!(!painted_fills(&harness).contains(&tokens.accent));
+    }
+
+    #[test]
+    fn hovered_disabled_toggle_draws_no_hover_colour() {
+        let tokens = Tokens::dark();
+        let mut harness = toggle_harness(false, false);
+        harness.get_by_role(Role::Switch).hover();
+        harness.run();
+        assert!(!painted_fills(&harness).contains(&tokens.pressed));
+    }
+
+    #[test]
+    fn focused_toggle_draws_the_focus_ring() {
+        let tokens = Tokens::dark();
+        let mut harness = toggle_harness(false, true);
+        assert!(!painted_ring_colours(&harness).contains(&tokens.accent));
+        harness.get_by_role(Role::Switch).focus();
+        harness.run();
+        assert!(painted_ring_colours(&harness).contains(&tokens.accent));
+    }
+
     #[test]
     fn disabled_toggle_requests_nothing() {
         let mut harness = toggle_harness(false, false);
