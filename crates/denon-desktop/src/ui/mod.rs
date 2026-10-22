@@ -2,6 +2,7 @@
 //! state and reports actions, never sends.
 
 pub mod controls;
+pub mod discovery;
 pub mod header;
 pub mod layout;
 pub mod problem;
