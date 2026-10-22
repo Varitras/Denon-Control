@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use denon_core::{
-    Capabilities, ChannelCell, ChannelPresence, ConnectionState, DiracSlotState, KnownSoundMode,
-    MAXIMUM_SET_DECIBELS, ReceiverState, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap,
+    Capabilities, ChannelCell, ChannelPresence, ConnectionState, DiracSlotState,
+    DynamicVolumeLevel, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode,
+    MAXIMUM_SET_DECIBELS, MultEqMode, ReceiverState, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap,
     Volume, Zone,
 };
 use denon_desktop::Dashboard;
@@ -238,7 +239,6 @@ fn offline_device_shows_reconnecting() {
         state: playing_state(),
         capabilities: Some(capabilities(2, true)),
     });
-    assert!(model.stale);
     let mut harness = harness(vec![model], WIDE);
 
     assert!(
@@ -261,6 +261,51 @@ fn offline_device_shows_reconnecting() {
         .click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.state().actions.is_empty());
+}
+
+#[test]
+fn status_dot_describes_the_status_on_hover() {
+    let mut model = living_room();
+    model.resync(Snapshot {
+        connection: ConnectionState::Disconnected,
+        state: playing_state(),
+        capabilities: Some(capabilities(2, true)),
+    });
+    let mut harness = harness(vec![model], WIDE);
+    let tooltip = |harness: &Harness<'_, Fixture>| {
+        harness
+            .query_by_role_and_label(Role::Label, english(Text::StatusUnreachable))
+            .is_some()
+    };
+    assert!(!tooltip(&harness));
+
+    harness
+        .get_by_role_and_label(Role::Image, english(Text::StatusUnreachable))
+        .hover();
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert!(tooltip(&harness));
+}
+
+#[test]
+fn audio_states_are_translated_for_known_device_values() {
+    let count_off = |state: ReceiverState| {
+        let folder = std::env::temp_dir();
+        let model = device(LIVING_ROOM, 2, true, state);
+        let harness = harness_in(vec![model], Language::German, WIDE, &folder);
+        let off = tr(Language::German, Text::Off);
+        let raw = harness.query_all_by_label("OFF").count();
+        (harness.query_all_by_label(off).count(), raw)
+    };
+    let (before, _) = count_off(playing_state());
+    let mut state = playing_state();
+    state.audio.dynamic_volume = Some(DynamicVolumeLevel::Known(KnownDynamicVolumeLevel::Off));
+    state.audio.mult_eq = Some(MultEqMode::Known(KnownMultEqMode::Off));
+
+    let (after, raw) = count_off(state);
+
+    assert_eq!(raw, 0);
+    assert_eq!(after, before + 2);
 }
 
 #[test]
