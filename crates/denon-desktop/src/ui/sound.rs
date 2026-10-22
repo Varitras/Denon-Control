@@ -1,7 +1,10 @@
 //! Column 3: sound mode, Dirac, tone and subwoofer controls, the read-only audio states and
 //! channel levels, and what HEOS plays.
 
-use denon_core::{ChannelLevel, KnownSoundMode, NowPlaying, SoundMode};
+use denon_core::{
+    ChannelLevel, DynamicVolumeLevel, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode,
+    MultEqMode, NowPlaying, SoundMode,
+};
 use eframe::egui::Ui;
 
 use super::ViewState;
@@ -229,9 +232,36 @@ fn subwoofer_rows(ui: &mut Ui, model: &DeviceModel, language: Language, actions:
     }
 }
 
+/// Known values are translated; a token this build does not know is shown as the device sent it.
+fn dynamic_volume_text(language: Language, level: Option<&DynamicVolumeLevel>) -> String {
+    let text = match level {
+        None => return UNKNOWN_VALUE.to_owned(),
+        Some(DynamicVolumeLevel::Unknown(raw)) => return raw.clone(),
+        Some(DynamicVolumeLevel::Known(KnownDynamicVolumeLevel::Off)) => Text::Off,
+        Some(DynamicVolumeLevel::Known(KnownDynamicVolumeLevel::Light)) => Text::DynamicVolumeLight,
+        Some(DynamicVolumeLevel::Known(KnownDynamicVolumeLevel::Medium)) => {
+            Text::DynamicVolumeMedium
+        }
+        Some(DynamicVolumeLevel::Known(KnownDynamicVolumeLevel::Heavy)) => Text::DynamicVolumeHeavy,
+    };
+    tr(language, text).to_owned()
+}
+
+fn mult_eq_text(language: Language, mode: Option<&MultEqMode>) -> String {
+    let text = match mode {
+        None => return UNKNOWN_VALUE.to_owned(),
+        Some(MultEqMode::Unknown(raw)) => return raw.clone(),
+        Some(MultEqMode::Known(KnownMultEqMode::Off)) => Text::Off,
+        Some(MultEqMode::Known(KnownMultEqMode::Audyssey)) => Text::MultEqAudyssey,
+        Some(MultEqMode::Known(KnownMultEqMode::BypassLeftRight)) => Text::MultEqBypassLeftRight,
+        Some(MultEqMode::Known(KnownMultEqMode::Flat)) => Text::MultEqFlat,
+        Some(MultEqMode::Known(KnownMultEqMode::Manual)) => Text::MultEqManual,
+    };
+    tr(language, text).to_owned()
+}
+
 fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
     let audio = &model.state.audio;
-    let token = |value: Option<String>| value.unwrap_or_else(|| UNKNOWN_VALUE.to_owned());
     let reference_level = audio.reference_level.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
         |level| decibels(language, f32::from(level)),
@@ -243,12 +273,9 @@ fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
         ),
         (
             Text::DynamicVolume,
-            token(audio.dynamic_volume.as_ref().map(ToString::to_string)),
+            dynamic_volume_text(language, audio.dynamic_volume.as_ref()),
         ),
-        (
-            Text::MultEq,
-            token(audio.mult_eq.as_ref().map(ToString::to_string)),
-        ),
+        (Text::MultEq, mult_eq_text(language, audio.mult_eq.as_ref())),
         (Text::ReferenceLevel, reference_level),
         (Text::CinemaEq, on_off(language, audio.cinema_eq).to_owned()),
     ];

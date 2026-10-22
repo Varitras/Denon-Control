@@ -71,7 +71,7 @@ pub fn section_label(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).font(font).color(tokens.text_faint));
 }
 
-/// `description` is the translated status name; it is the dot's accessible text.
+/// `description` is the translated status name; it is the dot's accessible text and its tooltip.
 pub fn status_dot(ui: &mut Ui, status: DeviceStatus, description: &str) {
     let tokens = Tokens::get(ui.ctx());
     let colour = match status {
@@ -84,6 +84,7 @@ pub fn status_dot(ui: &mut Ui, status: DeviceStatus, description: &str) {
     response.widget_info(|| WidgetInfo::labeled(Role::Image, true, description));
     ui.painter()
         .circle_filled(rect.center(), STATUS_DOT_DIAMETER / 2.0, colour);
+    response.on_hover_text(description);
 }
 
 /// A dimmed label on the left, the value in the monospace font on the right.
