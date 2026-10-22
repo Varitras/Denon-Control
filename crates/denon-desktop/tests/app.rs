@@ -546,13 +546,17 @@ impl Editing {
         }
     }
 
-    /// Opens the search from the device menu and waits for the list.
-    async fn search_from_menu(&mut self) {
+    fn open_menu_search(&mut self) {
         self.harness.get_by_label(english(Text::DeviceMenu)).click();
         self.harness.run_steps(SETTLE_FRAMES);
         self.harness
             .get_by_role_and_label(Role::Button, english(Text::SearchFromMenu))
             .click();
+    }
+
+    /// Opens the search from the device menu and waits for the list.
+    async fn search_from_menu(&mut self) {
+        self.open_menu_search();
         self.step_until(|harness| harness.query_by_role(Role::CheckBox).is_some())
             .await;
         // The modal is centred and moves while its content grows; a click needs it at rest.
@@ -652,4 +656,42 @@ async fn apply_failure_keeps_old_configuration() {
     assert!(is_online(&editing.harness));
     let one_client = editing.simulator.wait_for_telnet_clients_exactly(1);
     assert!(tokio::time::timeout(WAIT_SLICE, one_client).await.is_ok());
+}
+
+#[tokio::test]
+async fn apply_after_a_hand_edit_of_the_file_is_refused() {
+    let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
+    editing.search_from_menu().await;
+    let handmade = format!(
+        "{}
+[[devices]]
+name = \"Handmade\"
+host = \"{SIMULATED_RECEIVER_HOST}\"
+",
+        std::fs::read_to_string(editing.configuration_path()).expect("read")
+    );
+    std::fs::write(editing.configuration_path(), &handmade).expect("write");
+
+    editing.click(Text::DiscoveryApply);
+
+    let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(content, handmade);
+    assert_eq!(editing.backups(), 0);
+    assert!(is_online(&editing.harness));
+}
+
+#[tokio::test]
+async fn search_is_not_offered_for_an_unreadable_file() {
+    let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
+    std::fs::write(editing.configuration_path(), "[[devices]
+broken").expect("write");
+
+    editing.open_menu_search();
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    let search = editing
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::SearchForReceivers));
+    assert!(search.accesskit_node().is_disabled());
+    assert!(editing.harness.query_by_role(Role::CheckBox).is_none());
 }
