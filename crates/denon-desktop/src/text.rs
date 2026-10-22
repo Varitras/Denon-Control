@@ -143,6 +143,12 @@ texts! {
     NoticeInvalidAddress => ("Das ist keine gültige IP-Adresse und kein gültiger Rechnername.", "This is neither a valid IP address nor a valid host name."),
     NoticeNotAReceiver => ("An dieser Adresse antwortet kein Denon-Receiver:", "No Denon receiver answers at this address:"),
     NoticeConfigurationAppeared => ("Inzwischen gibt es eine Konfiguration. Sie wurde nicht verändert. Starte das Programm neu, um sie zu verwenden.", "A configuration exists now. It was left unchanged. Restart the program to use it."),
+    SetupTitle => ("Denon Control einrichten", "Set up Denon Control"),
+    SetupSearching => ("Im Netzwerk wird nach Receivern gesucht…", "Searching for receivers in the network…"),
+    SetupNothingFound => ("Es wurde kein Receiver gefunden", "No receivers found"),
+    SetupSearchAgain => ("Erneut suchen", "Search again"),
+    SetupFirewallHint => ("Wenn Windows nach einer Firewall-Freigabe gefragt hat, erlaube sie und suche erneut.", "If Windows asked for firewall access, allow it and search again."),
+    SetupEnterAddress => ("Adresse selbst eingeben", "Enter address yourself"),
     NoticeWriteFailed => ("Die Konfiguration konnte nicht geschrieben werden:", "The configuration could not be written:"),
 }
 

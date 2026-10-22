@@ -70,20 +70,19 @@ fn problem_harness(folder: &Path) -> Harness<'static, DenonApp> {
     harness
 }
 
+/// Nothing on screen may point at the file or show its format.
+fn assert_no_file_texts(harness: &Harness<'_, DenonApp>) {
+    for forbidden in ["config.toml", "[[devices]]"] {
+        let found = harness.query_all_by_label_contains(forbidden).count();
+        assert_eq!(found, 0, "{forbidden} is on screen");
+    }
+}
+
 fn assert_message_window(harness: &Harness<'_, DenonApp>, headline: Text, path: &Path) {
     harness.get_by_label(german(headline));
     harness.get_by_label(english(headline));
     harness.get_by_label_contains(&path.display().to_string());
     harness.get_by_label_contains("[[devices]]");
-}
-
-#[test]
-fn missing_configuration_shows_message_window() {
-    let folder = tempfile::tempdir().expect("temporary folder");
-    let harness = problem_harness(folder.path());
-
-    let path = folder.path().join("config.toml");
-    assert_message_window(&harness, Text::ConfigurationMissing, &path);
 }
 
 #[test]
@@ -362,7 +361,7 @@ impl Searching {
         };
         save_state(folder.path(), &state).expect("state");
         let services = simulator_services(target, ports);
-        let app = DenonApp::missing_configuration(folder.path().to_path_buf(), services);
+        let app = DenonApp::setup(folder.path().to_path_buf(), services);
         let mut harness = harness(app);
         harness.run_steps(SETTLE_FRAMES);
         Self {
@@ -395,8 +394,8 @@ impl Searching {
         }
     }
 
+    /// The setup screen searches by itself; this waits for its list.
     async fn search_until_listed(&mut self) {
-        self.click(Text::SearchForReceivers);
         self.step_until(|harness| harness.query_by_role(Role::CheckBox).is_some())
             .await;
     }
@@ -405,11 +404,10 @@ impl Searching {
 #[tokio::test]
 async fn missing_config_search_applies_and_starts_dashboard() {
     let mut searching = Searching::start(true).await;
-    searching
-        .harness
-        .get_by_label(english(Text::ConfigurationMissing));
+    searching.harness.get_by_label(english(Text::SetupTitle));
 
     searching.search_until_listed().await;
+    assert_no_file_texts(&searching.harness);
     let row = searching.harness.get_by_role(Role::CheckBox);
     assert_eq!(row.accesskit_node().toggled(), Some(Toggled::True));
     searching
@@ -428,15 +426,26 @@ async fn missing_config_search_applies_and_starts_dashboard() {
 async fn nothing_found_allows_manual_address() {
     let mut searching = Searching::start(false).await;
 
-    searching.click(Text::SearchForReceivers);
+    searching
+        .harness
+        .get_by_label(english(Text::SetupSearching));
     searching
         .step_until(|harness| {
             harness
-                .query_by_label(english(Text::DiscoveryNothingFound))
+                .query_by_label(english(Text::SetupNothingFound))
                 .is_some()
         })
         .await;
     assert!(searching.harness.query_by_role(Role::CheckBox).is_none());
+    searching
+        .harness
+        .get_by_label(english(Text::SetupSearchAgain));
+    searching
+        .harness
+        .get_by_label(english(Text::SetupFirewallHint));
+    assert_no_file_texts(&searching.harness);
+    assert!(searching.harness.query_by_role(Role::TextInput).is_none());
+    searching.click(Text::SetupEnterAddress);
     searching.harness.get_by_role(Role::TextInput).click();
     searching
         .harness
