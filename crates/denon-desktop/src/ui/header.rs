@@ -27,6 +27,10 @@ pub enum HeaderRequest {
     AskSystemPowerOff,
     /// Open the search for receivers over the dashboard.
     SearchForReceivers,
+    /// Ask for a new name for the selected device.
+    RenameDevice,
+    /// Ask before removing the selected device from the configuration.
+    RemoveDevice,
 }
 
 /// How the confirmation was closed.
@@ -124,15 +128,25 @@ fn device_menu(
     });
     ui.menu_button(tr(language, Text::DeviceMenu), |ui| {
         let search = ui.button(tr(language, Text::SearchFromMenu)).clicked();
+        let has_device = model.is_some();
+        let rename = Button::new(tr(language, Text::DeviceRename));
+        let rename = ui.add_enabled(has_device, rename).clicked();
+        let remove = Button::new(tr(language, Text::DeviceRemove));
+        let remove = ui.add_enabled(has_device, remove).clicked();
         let button = Button::new(tr(language, Text::SwitchReceiverOff));
         let switch_off = ui.add_enabled(can_switch_off, button).clicked();
-        if search || switch_off {
+        if search || rename || remove || switch_off {
             ui.close();
         }
-        if search {
-            return Some(HeaderRequest::SearchForReceivers);
-        }
-        switch_off.then_some(HeaderRequest::AskSystemPowerOff)
+        let requests = [
+            (search, HeaderRequest::SearchForReceivers),
+            (rename, HeaderRequest::RenameDevice),
+            (remove, HeaderRequest::RemoveDevice),
+            (switch_off, HeaderRequest::AskSystemPowerOff),
+        ];
+        requests
+            .into_iter()
+            .find_map(|(clicked, request)| clicked.then_some(request))
     })
     .inner
     .flatten()

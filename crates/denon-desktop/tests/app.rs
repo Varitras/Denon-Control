@@ -20,7 +20,7 @@ use denon_desktop::settings::{DesktopState, save_state};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
 use eframe::egui::accesskit::Toggled;
-use eframe::egui::{Role, Vec2};
+use eframe::egui::{Key, Modifiers, Role, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use tokio::net::UdpSocket;
@@ -529,6 +529,8 @@ async fn existing_file_is_not_overwritten() {
 /// does not list it by that address, so the search sees it as new or moved.
 const ALIAS_HOST: &str = "localhost";
 const SECOND_DEVICE: &str = "Bedroom";
+const COMMENT: &str = "# my receivers\n";
+const NEW_NAME: &str = "Den";
 const REPLACEMENT_MARKER: &str = "# edited while the search ran\n";
 
 /// A running dashboard whose `config.toml` the device menu search edits.
@@ -616,6 +618,32 @@ impl Editing {
     fn click(&mut self, text: Text) {
         self.harness.get_by_label(english(text)).click();
         self.harness.run_steps(SETTLE_FRAMES);
+    }
+
+    /// Opens an entry of the device menu.
+    fn menu_item(&mut self, text: Text) {
+        self.harness.get_by_label(english(Text::DeviceMenu)).click();
+        self.harness.run_steps(SETTLE_FRAMES);
+        self.harness
+            .get_by_role_and_label(Role::Button, english(text))
+            .click();
+        self.harness.run_steps(SETTLE_FRAMES);
+    }
+
+    /// Replaces the text of the open dialog's field.
+    fn type_name(&mut self, name: &str) {
+        self.harness.get_by_role(Role::TextInput).click();
+        self.harness.run_steps(SETTLE_FRAMES);
+        self.harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        self.harness.get_by_role(Role::TextInput).type_text(name);
+        self.harness.run_steps(SETTLE_FRAMES);
+    }
+
+    /// Puts a comment above the entries, as a user's hand-edited file would have.
+    fn add_comment(&self) {
+        let text = std::fs::read_to_string(self.configuration_path()).expect("read");
+        let commented = format!("{COMMENT}{text}");
+        std::fs::write(self.configuration_path(), commented).expect("write");
     }
 
     fn written(&self) -> Configuration {
@@ -754,4 +782,152 @@ broken",
     editing
         .harness
         .get_by_label_contains(english(Text::NoticeConfigurationUnreadable));
+}
+
+fn tab_names(harness: &Harness<'_, DenonApp>, names: &[&str]) -> usize {
+    names
+        .iter()
+        .filter(|name| harness.query_by_label(name).is_some())
+        .count()
+}
+
+#[tokio::test]
+async fn renaming_a_device_edits_the_file_and_keeps_the_tab() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.add_comment();
+    editing.harness.get_by_label(SECOND_DEVICE).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+    editing.click(Text::RenameApply);
+    editing
+        .step_until(|harness| harness.query_by_label(NEW_NAME).is_some())
+        .await;
+    editing
+        .step_until(|harness| online_devices(harness) == devices.len())
+        .await;
+
+    let text = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert!(text.starts_with(COMMENT), "{text}");
+    let names: Vec<String> = editing
+        .written()
+        .devices
+        .into_iter()
+        .map(|device| device.name)
+        .collect();
+    assert_eq!(names, [DEVICE, NEW_NAME]);
+    assert_eq!(editing.backups(), 1);
+    assert_eq!(tab_names(&editing.harness, &[SECOND_DEVICE]), 0);
+    let selected = editing.harness.get_by_label(NEW_NAME);
+    assert_eq!(selected.accesskit_node().toggled(), Some(Toggled::True));
+}
+
+#[tokio::test]
+async fn a_name_that_cannot_be_used_is_explained_and_not_applied() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let cases = [
+        ("bedroom", Text::NameTaken),
+        ("all", Text::NameReserved),
+        (" ", Text::NameEmpty),
+    ];
+    let mut editing = Editing::online(&devices).await;
+    editing.menu_item(Text::DeviceRename);
+
+    for (name, explanation) in cases {
+        editing.type_name(name);
+
+        editing.harness.get_by_label(english(explanation));
+        let apply = editing
+            .harness
+            .get_by_role_and_label(Role::Button, english(Text::RenameApply));
+        assert!(apply.accesskit_node().is_disabled(), "{name}");
+    }
+    assert_eq!(editing.backups(), 0);
+}
+
+#[tokio::test]
+async fn removing_a_device_edits_the_file_after_a_confirmation() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.add_comment();
+    editing.harness.get_by_label(SECOND_DEVICE).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    editing.menu_item(Text::DeviceRemove);
+    editing.harness.get_by_label(english(Text::RemoveQuestion));
+    assert_eq!(editing.backups(), 0);
+    editing.click(Text::DeviceRemove);
+    editing
+        .step_until(|harness| harness.query_by_label(SECOND_DEVICE).is_none())
+        .await;
+    editing
+        .step_until(|harness| online_devices(harness) == 1)
+        .await;
+
+    let text = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert!(text.starts_with(COMMENT), "{text}");
+    let names: Vec<String> = editing
+        .written()
+        .devices
+        .into_iter()
+        .map(|device| device.name)
+        .collect();
+    assert_eq!(names, [DEVICE]);
+    assert_eq!(editing.backups(), 1);
+}
+
+#[tokio::test]
+async fn removing_the_last_device_opens_the_setup() {
+    let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
+
+    editing.menu_item(Text::DeviceRemove);
+    editing.harness.get_by_label(english(Text::RemoveLastHint));
+    editing.click(Text::DeviceRemove);
+
+    editing.harness.get_by_label(english(Text::SetupTitle));
+    assert!(!editing.configuration_path().exists());
+    assert_eq!(editing.backups(), 1);
+    let disconnected = editing.simulator.wait_for_telnet_clients_exactly(0);
+    assert!(
+        tokio::time::timeout(SHUTDOWN_DEADLINE, disconnected)
+            .await
+            .is_ok(),
+        "the receiver still has a client"
+    );
+}
+
+#[tokio::test]
+async fn a_file_changed_meanwhile_refuses_rename_and_remove() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+    let changed = format!(
+        "{}\n[[devices]]\nname = \"Handmade\"\nhost = \"{ALIAS_HOST}\"\n",
+        std::fs::read_to_string(editing.configuration_path()).expect("read")
+    );
+    std::fs::write(editing.configuration_path(), &changed).expect("write");
+
+    editing.click(Text::RenameApply);
+
+    editing
+        .harness
+        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+    let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(content, changed);
+    assert_eq!(editing.backups(), 0);
+
+    editing.click(Text::Cancel);
+    editing.menu_item(Text::DeviceRemove);
+    editing.click(Text::DeviceRemove);
+
+    editing
+        .harness
+        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+    let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(content, changed);
+    assert_eq!(editing.backups(), 0);
+    assert_eq!(online_devices(&editing.harness), devices.len());
 }

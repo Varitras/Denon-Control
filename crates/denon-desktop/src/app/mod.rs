@@ -1,5 +1,6 @@
 //! The window: either the running dashboard or, when the app cannot start, a message window.
 
+mod device_dialog;
 mod discovery;
 mod problem;
 pub mod search;
@@ -17,6 +18,7 @@ use denon_core::files::{
 use denon_core::{Configuration, FoundReceiver};
 use eframe::egui::{CentralPanel, Context, Ui};
 
+use self::device_dialog::DeviceDialog;
 use self::discovery::{DiscoveryState, Notice, Phase};
 use self::problem::StartupProblem;
 use self::search::{Discoverer, Lookup, LookupResult, SearchJob, Services};
@@ -39,6 +41,8 @@ pub struct DenonApp {
     services: Services,
     /// The search opened from the device menu over the running dashboard.
     menu_search: Option<Search>,
+    /// The question the device menu opened: a new name, or the confirmation of a removal.
+    device_dialog: Option<DeviceDialog>,
 }
 
 enum Content {
@@ -231,6 +235,7 @@ impl DenonApp {
             content: Content::Setup(search),
             services,
             menu_search: None,
+            device_dialog: None,
         }
     }
 
@@ -249,6 +254,7 @@ impl DenonApp {
             folder,
             services,
             menu_search: None,
+            device_dialog: None,
         }
     }
 
@@ -264,6 +270,7 @@ impl DenonApp {
             content: Content::Failed(Failure::new(problem)),
             services,
             menu_search: None,
+            device_dialog: None,
         }
     }
 
@@ -329,6 +336,7 @@ impl DenonApp {
             Content::Closed => {}
         }
         self.show_menu_search(ui.ctx());
+        self.show_device_dialog(ui.ctx());
     }
 
     /// Moves the unusable `config.toml` aside as a backup and opens the setup screen. A file
@@ -346,7 +354,7 @@ impl DenonApp {
             }
             return;
         }
-        self.content = Content::Setup(Box::new(Search::new(DiscoveryState::new())));
+        self.open_setup();
     }
 
     fn handle_setup(&mut self, actions: Vec<DiscoveryAction>, ctx: &Context) {
@@ -434,7 +442,10 @@ impl DenonApp {
             return;
         }
         match apply_changes(&path, &changes) {
-            Ok(written) => self.restart(written),
+            Ok(written) => {
+                let shown = self.shown_device();
+                self.restart(written, shown);
+            }
             Err(error) => search
                 .state
                 .apply_failed(Notice::EditFailed(error.to_string())),
@@ -445,9 +456,8 @@ impl DenonApp {
     /// a receiver may allow a single Telnet client; if an old connection outlives the deadline
     /// the new ones retry until it has ended. Open notices and pending requests of the old
     /// models are dropped with them.
-    fn restart(&mut self, configuration: Configuration) {
+    fn restart(&mut self, configuration: Configuration, shown: Option<String>) {
         let names = device_names(&configuration);
-        let shown = self.shown_device();
         if let Content::Running(session) = mem::replace(&mut self.content, Content::Closed) {
             session.shutdown();
         }
@@ -457,6 +467,17 @@ impl DenonApp {
             .and_then(|name| names.iter().position(|candidate| *candidate == name))
             .unwrap_or(0);
         self.menu_search = None;
+        self.device_dialog = None;
+    }
+
+    /// Shuts the connections down and opens the setup screen with a fresh search.
+    fn open_setup(&mut self) {
+        if let Content::Running(session) = mem::replace(&mut self.content, Content::Closed) {
+            session.shutdown();
+        }
+        self.menu_search = None;
+        self.device_dialog = None;
+        self.content = Content::Setup(Box::new(Search::new(DiscoveryState::new())));
     }
 
     fn shown_device(&self) -> Option<String> {

@@ -95,7 +95,7 @@ pub fn show(
         Stage::NothingFound => nothing_found(ui, language, view, address, &mut actions),
         Stage::Listed(rows) => listed(ui, language, view, rows, &mut actions),
     }
-    notice(ui, language, view);
+    notice(ui, language, view.notice.as_ref());
     ui.add_space(SECTION_GAP);
     actions
 }
@@ -162,8 +162,8 @@ pub(super) fn address_row(
 }
 
 /// What went wrong with the last action, under the stage.
-pub(super) fn notice(ui: &mut Ui, language: Language, view: &DiscoveryView) {
-    let Some(notice) = &view.notice else {
+pub(super) fn notice(ui: &mut Ui, language: Language, notice: Option<&NoticeView>) {
+    let Some(notice) = notice else {
         return;
     };
     ui.add_space(SECTION_GAP);

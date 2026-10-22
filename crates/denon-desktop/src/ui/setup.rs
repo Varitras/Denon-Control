@@ -25,7 +25,7 @@ pub fn show(
         Stage::NothingFound => nothing_found(ui, language, view, address, &mut actions),
         Stage::Listed(rows) => discovery::listed(ui, language, view, rows, &mut actions),
     }
-    discovery::notice(ui, language, view);
+    discovery::notice(ui, language, view.notice.as_ref());
     actions
 }
 
