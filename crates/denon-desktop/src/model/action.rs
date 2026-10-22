@@ -102,6 +102,8 @@ impl Action {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
     Send(Command),
+    /// A volume that came too soon after the previous one; `DeviceModel::tick` hands it out later.
+    Deferred,
     /// The device cannot be controlled right now, or the control still awaits its confirmation.
     Dropped,
     /// The action was rejected before sending; the model holds the notice.

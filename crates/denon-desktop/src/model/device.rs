@@ -1,27 +1,42 @@
 //! The mirror of one receiver: what the UI shows, whether it may send, and what is awaiting a
 //! confirmation. Time is passed in as plain seconds so nothing here depends on a window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use denon_core::{
-    Capabilities, Confirmation, ConnectionState, Error, Event, KnownSoundMode,
+    Capabilities, Command, Confirmation, ConnectionState, Error, Event, KnownSoundMode,
     MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, ReceiverState, Snapshot, Zone,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
+use super::throttle::VolumeThrottle;
 use crate::text::Text;
 
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
 
-/// A request that was sent and has no result yet.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Above the core's one second confirmation deadline plus queue pacing. A UI safety net only:
+/// normally the bridge reports the result first.
+pub const PENDING_TIMEOUT_SECONDS: f64 = 3.0;
+
+/// Requests of one control that were sent and have no result yet.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Pending {
-    /// Seconds on the caller's clock when the oldest unanswered request was sent.
-    pub since: f64,
     pub control: ControlId,
-    /// Requests sent and not yet answered; a slider drag can have several.
-    pub in_flight: u32,
+    /// Send times on the caller's clock, oldest first; a slider drag can have several in flight.
+    sent_at: VecDeque<f64>,
+}
+
+impl Pending {
+    /// When the oldest still unanswered request was sent. The timeout counts from here, so a
+    /// request that was answered never keeps it running.
+    pub fn since(&self) -> Option<f64> {
+        self.sent_at.front().copied()
+    }
+
+    pub fn in_flight(&self) -> usize {
+        self.sent_at.len()
+    }
 }
 
 /// The last problem worth telling the user about.
@@ -45,6 +60,7 @@ pub struct DeviceModel {
     /// The connection was lost after having been online: `state` is the last known, not live.
     pub stale: bool,
     pending: BTreeMap<ControlId, Pending>,
+    throttles: BTreeMap<Zone, VolumeThrottle>,
     notice: Option<Notice>,
     has_been_online: bool,
 }
@@ -58,6 +74,7 @@ impl DeviceModel {
             capabilities: None,
             stale: false,
             pending: BTreeMap::new(),
+            throttles: BTreeMap::new(),
             notice: None,
             has_been_online: false,
         };
@@ -162,6 +179,32 @@ impl DeviceModel {
             .collect()
     }
 
+    /// Call whenever time has passed. Marks requests nobody answered as unconfirmed and returns
+    /// the volumes whose throttle interval is over; the caller sends them and reports each
+    /// result under the returned control.
+    pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(ControlId, Command)> {
+        self.expire_stale(now);
+        let zones: Vec<Zone> = self.throttles.keys().copied().collect();
+        zones
+            .into_iter()
+            .filter_map(|zone| self.flush_volume(zone, now, loud))
+            .collect()
+    }
+
+    /// The next time `tick` has something to do, for `request_repaint_after`; `None` when idle.
+    pub fn next_deadline(&self) -> Option<f64> {
+        let timeouts = self
+            .pending
+            .values()
+            .filter_map(Pending::since)
+            .map(|since| since + PENDING_TIMEOUT_SECONDS);
+        let flushes = self
+            .throttles
+            .values()
+            .filter_map(VolumeThrottle::next_deadline);
+        timeouts.chain(flushes).reduce(f64::min)
+    }
+
     pub fn pending(&self, control: ControlId) -> Option<&Pending> {
         self.pending.get(&control)
     }
@@ -171,47 +214,106 @@ impl DeviceModel {
     }
 
     /// Decides what an action does. A control that still awaits its confirmation drops further
-    /// actions (each stepper step is confirmed before the next), except absolute volumes.
+    /// actions (each stepper step is confirmed before the next), except absolute volumes, which
+    /// the zone's throttle paces: a volume that comes too soon is `Deferred` until `tick`.
     pub fn submit(&mut self, action: &Action, now: f64, loud: bool) -> Outcome {
         let control = action.control();
         let waiting = self.pending.contains_key(&control) && !action.ignores_pending();
         if !self.can_control() || waiting {
             return Outcome::Dropped;
         }
-        match to_command(action, self, loud) {
+        let command = match to_command(action, self, loud) {
+            Ok(command) => command,
+            Err(refusal) => {
+                self.notice = Some(Notice::Refused(refusal));
+                return Outcome::Refused;
+            }
+        };
+        if self.throttle_defers(action, now) {
+            return Outcome::Deferred;
+        }
+        self.register_sent(control, now);
+        Outcome::Send(command)
+    }
+
+    /// Whether the throttle holds the action back. A step sent now makes an older waiting
+    /// volume of that zone obsolete.
+    fn throttle_defers(&mut self, action: &Action, now: f64) -> bool {
+        match action {
+            Action::SetVolume { zone, decibels } => self
+                .throttles
+                .entry(*zone)
+                .or_default()
+                .offer(now, *decibels)
+                .is_none(),
+            Action::StepVolume { zone, .. } => {
+                self.throttles.entry(*zone).or_default().discard_waiting();
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn register_sent(&mut self, control: ControlId, now: f64) {
+        self.pending
+            .entry(control)
+            .or_insert_with(|| Pending {
+                control,
+                sent_at: VecDeque::new(),
+            })
+            .sent_at
+            .push_back(now);
+    }
+
+    fn flush_volume(&mut self, zone: Zone, now: f64, loud: bool) -> Option<(ControlId, Command)> {
+        let decibels = self.throttles.get_mut(&zone)?.due(now)?;
+        if !self.can_control() {
+            return None;
+        }
+        let action = Action::SetVolume { zone, decibels };
+        match to_command(&action, self, loud) {
             Ok(command) => {
-                self.pending
-                    .entry(control)
-                    .or_insert(Pending {
-                        since: now,
-                        control,
-                        in_flight: 0,
-                    })
-                    .in_flight += 1;
-                Outcome::Send(command)
+                let control = action.control();
+                self.register_sent(control, now);
+                Some((control, command))
             }
             Err(refusal) => {
                 self.notice = Some(Notice::Refused(refusal));
-                Outcome::Refused
+                None
             }
         }
     }
 
-    /// Releases one request that was submitted but never reached the receiver.
+    fn expire_stale(&mut self, now: f64) {
+        let before = self.pending.len();
+        self.pending.retain(|_, pending| {
+            let expires_at = pending.since().map(|since| since + PENDING_TIMEOUT_SECONDS);
+            expires_at.is_none_or(|expires_at| now < expires_at)
+        });
+        if self.pending.len() < before {
+            self.notice = Some(Notice::Unconfirmed);
+        }
+    }
+
+    /// Releases the newest request, one that was submitted but never reached the receiver.
     pub fn cancel_pending(&mut self, control: ControlId) {
+        self.release(control, VecDeque::pop_back);
+    }
+
+    fn release(&mut self, control: ControlId, take: fn(&mut VecDeque<f64>) -> Option<f64>) {
         let Some(pending) = self.pending.get_mut(&control) else {
             return;
         };
-        pending.in_flight -= 1;
-        if pending.in_flight == 0 {
+        take(&mut pending.sent_at);
+        if pending.sent_at.is_empty() {
             self.pending.remove(&control);
         }
     }
 
-    /// Answers one request of a control. The control shows `state` again either way: the
-    /// receiver's value is the only truth.
+    /// Answers the oldest request of a control; results arrive in send order. The control shows
+    /// `state` again either way: the receiver's value is the only truth.
     pub fn on_result(&mut self, control: ControlId, result: Result<Confirmation, Error>) {
-        self.cancel_pending(control);
+        self.release(control, VecDeque::pop_front);
         self.notice = match result {
             Ok(_) => None,
             Err(Error::Unconfirmed { .. }) => Some(Notice::Unconfirmed),
@@ -735,8 +837,152 @@ mod tests {
             false,
         );
         let pending = model.pending(ControlId::Mute(Zone::Zone2)).unwrap();
-        assert_eq!(pending.since, 4.5);
+        assert_eq!(pending.since(), Some(4.5));
         assert_eq!(pending.control, ControlId::Mute(Zone::Zone2));
+    }
+
+    fn mute(zone: Zone) -> Action {
+        Action::Mute { zone, muted: true }
+    }
+
+    fn set_main_volume(decibels: f32) -> Action {
+        Action::SetVolume {
+            zone: Zone::Main,
+            decibels,
+        }
+    }
+
+    #[test]
+    fn the_pending_timeout_is_judged_from_the_oldest_unanswered_request() {
+        let mut model = online_model();
+        let control = ControlId::Volume(Zone::Main);
+        model.submit(&set_main_volume(-40.0), 1.0, false);
+        model.submit(&set_main_volume(-39.0), 3.5, false);
+        model.on_result(control, Ok(confirmation()));
+        assert_eq!(model.pending(control).unwrap().since(), Some(3.5));
+        model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
+        assert!(model.pending(control).is_some());
+        assert_eq!(model.notice(), None);
+        model.tick(3.5 + PENDING_TIMEOUT_SECONDS, false);
+        assert!(model.pending(control).is_none());
+        assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
+    }
+
+    #[test]
+    fn a_cancelled_request_does_not_move_the_oldest_send_time() {
+        let mut model = online_model();
+        let control = ControlId::Volume(Zone::Main);
+        model.submit(&set_main_volume(-40.0), 1.0, false);
+        model.submit(&set_main_volume(-39.0), 2.0, false);
+        model.cancel_pending(control);
+        assert_eq!(model.pending(control).unwrap().since(), Some(1.0));
+    }
+
+    #[test]
+    fn stale_pending_becomes_unconfirmed() {
+        let mut model = online_model();
+        model.submit(&mute(Zone::Main), 1.0, false);
+        model.tick(1.0 + PENDING_TIMEOUT_SECONDS - 0.5, false);
+        assert!(model.pending(ControlId::Mute(Zone::Main)).is_some());
+        model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
+        assert!(model.pending(ControlId::Mute(Zone::Main)).is_none());
+        assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
+        assert!(matches!(
+            model.submit(&mute(Zone::Main), 5.0, false),
+            Outcome::Send(_)
+        ));
+    }
+
+    #[test]
+    fn no_deadline_when_idle() {
+        let mut model = online_model();
+        assert_eq!(model.next_deadline(), None);
+        model.submit(&mute(Zone::Main), 1.0, false);
+        assert_eq!(model.next_deadline(), Some(1.0 + PENDING_TIMEOUT_SECONDS));
+        model.on_result(ControlId::Mute(Zone::Main), Ok(confirmation()));
+        assert_eq!(model.next_deadline(), None);
+    }
+
+    #[test]
+    fn a_volume_drag_is_throttled_and_ends_on_the_final_value() {
+        let mut model = online_model();
+        let control = ControlId::Volume(Zone::Main);
+        let first = model.submit(&set_main_volume(-40.0), 1.0, false);
+        assert!(matches!(first, Outcome::Send(_)));
+        let second = model.submit(&set_main_volume(-39.0), 1.02, false);
+        let third = model.submit(&set_main_volume(-38.0), 1.04, false);
+        assert!(matches!(second, Outcome::Deferred));
+        assert!(matches!(third, Outcome::Deferred));
+        assert_eq!(model.pending(control).unwrap().in_flight(), 1);
+        let deadline = model.next_deadline().unwrap();
+        assert!(deadline < 1.0 + PENDING_TIMEOUT_SECONDS);
+        assert!(model.tick(1.05, false).is_empty());
+        let due = model.tick(deadline, false);
+        let expected = Command::SetVolume {
+            zone: Zone::Main,
+            volume: volume(-38.0),
+        };
+        assert_eq!(due, vec![(control, expected)]);
+        assert_eq!(model.pending(control).unwrap().in_flight(), 2);
+        assert!(model.tick(deadline + 1.0, false).is_empty());
+    }
+
+    #[test]
+    fn each_zone_has_its_own_throttle() {
+        let mut model = online_model();
+        model.submit(&set_main_volume(-40.0), 1.0, false);
+        let zone2 = Action::SetVolume {
+            zone: Zone::Zone2,
+            decibels: -40.0,
+        };
+        assert!(matches!(
+            model.submit(&zone2, 1.01, false),
+            Outcome::Send(_)
+        ));
+    }
+
+    #[test]
+    fn a_deferred_volume_is_checked_again_when_it_is_due() {
+        let mut model = online_model();
+        model.submit(&set_main_volume(-40.0), 1.0, false);
+        let loud = Action::SetVolume {
+            zone: Zone::Main,
+            decibels: 3.0,
+        };
+        assert!(matches!(model.submit(&loud, 1.01, true), Outcome::Deferred));
+        assert!(model.tick(1.2, false).is_empty());
+        assert!(matches!(model.notice(), Some(Notice::Refused(_))));
+        assert_eq!(model.next_deadline(), Some(1.0 + PENDING_TIMEOUT_SECONDS));
+    }
+
+    #[test]
+    fn a_deferred_volume_is_discarded_when_the_device_cannot_be_controlled() {
+        let mut model = online_model();
+        model.submit(&set_main_volume(-40.0), 1.0, false);
+        model.submit(&set_main_volume(-39.0), 1.01, false);
+        model.apply(
+            &Event::Connection(ConnectionState::Synchronising),
+            no_snapshot,
+        );
+        assert!(model.tick(1.2, false).is_empty());
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(model.tick(1.3, false).is_empty());
+    }
+
+    #[test]
+    fn a_step_makes_a_waiting_volume_obsolete() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-30.0));
+        let control = ControlId::Volume(Zone::Main);
+        model.submit(&set_main_volume(-40.0), 1.0, false);
+        model.submit(&set_main_volume(-39.0), 1.01, false);
+        model.on_result(control, Ok(confirmation()));
+        let step = Action::StepVolume {
+            zone: Zone::Main,
+            up: true,
+        };
+        assert!(matches!(model.submit(&step, 1.02, false), Outcome::Send(_)));
+        assert!(model.tick(1.2, false).is_empty());
     }
 
     #[test]

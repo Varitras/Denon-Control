@@ -3,3 +3,4 @@
 
 pub mod action;
 pub mod device;
+pub mod throttle;
