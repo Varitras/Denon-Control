@@ -42,6 +42,7 @@ async fn connect(host: String) -> (ReceiverHandle, broadcast::Receiver<Event>) {
     let handle = Receiver::spawn(DeviceConfiguration {
         name: "Real receiver".to_owned(),
         host,
+        mac: None,
         web_control_url: None,
     });
     let events = handle.subscribe();

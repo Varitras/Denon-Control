@@ -165,6 +165,7 @@ mod tests {
                 devices: vec![DeviceConfiguration {
                     name: DEVICE.to_owned(),
                     host: simulator.telnet_address().ip().to_string(),
+                    mac: None,
                     web_control_url: None,
                 }],
             };

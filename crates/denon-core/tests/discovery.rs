@@ -81,6 +81,7 @@ async fn receiver_found_by_ssdp_and_confirmed() {
             name: "PLAYER_NAME_1".to_owned(),
             model: "AVC-X3800H".to_owned(),
             host: "127.0.0.1".to_owned(),
+            mac: None,
         }]
     );
 }

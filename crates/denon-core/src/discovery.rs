@@ -37,6 +37,8 @@ pub struct FoundReceiver {
     pub name: String,
     pub model: String,
     pub host: String,
+    /// `AA:BB:CC:DD:EE:FF` when the receiver reports a readable MAC address.
+    pub mac: Option<String>,
 }
 
 impl Ord for FoundReceiver {
@@ -119,7 +121,18 @@ fn receiver_named_by(players: &[HeosPlayer], host: String, model: String) -> Fou
         .iter()
         .find(|player| same_host(&player.ip, &host))
         .map_or_else(|| model.clone(), |player| player.name.clone());
-    FoundReceiver { name, model, host }
+    FoundReceiver {
+        name,
+        model,
+        host,
+        mac: None,
+    }
+}
+
+/// `AA:BB:CC:DD:EE:FF` from a MAC address written with or without separators; `None` when the
+/// text is not twelve hexadecimal digits.
+fn normalise_mac(text: &str) -> Option<String> {
+    None
 }
 
 /// HEOS reports IP addresses; a player whose `ip` is anything else is not looked up, so no
@@ -224,7 +237,19 @@ mod tests {
             name: "Name".to_owned(),
             model: "Model".to_owned(),
             host: host.to_owned(),
+            mac: None,
         }
+    }
+
+    #[test]
+    fn mac_is_normalised() {
+        let expected = Some("02:00:00:00:00:01".to_owned());
+        assert_eq!(normalise_mac("020000000001"), expected);
+        assert_eq!(normalise_mac("02-00-00-00-00-01"), expected);
+        assert_eq!(normalise_mac("02:00:00:00:00:01"), expected);
+        assert_eq!(normalise_mac("MAC_REDACTED"), None);
+        assert_eq!(normalise_mac("02000000000"), None);
+        assert_eq!(normalise_mac(""), None);
     }
 
     #[test]

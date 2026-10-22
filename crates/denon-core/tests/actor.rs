@@ -38,6 +38,7 @@ fn spawn(receiver: &SimulatedReceiver) -> (ReceiverHandle, broadcast::Receiver<E
     let device = DeviceConfiguration {
         name: "Simulated".to_owned(),
         host: receiver.telnet_address().ip().to_string(),
+        mac: None,
         web_control_url: None,
     };
     let handle = Receiver::spawn_with_ports(device, receiver.device_ports());
@@ -50,6 +51,7 @@ fn spawn_quick(receiver: &SimulatedReceiver) -> (ReceiverHandle, broadcast::Rece
     let device = DeviceConfiguration {
         name: "Simulated".to_owned(),
         host: receiver.telnet_address().ip().to_string(),
+        mac: None,
         web_control_url: None,
     };
     let handle =

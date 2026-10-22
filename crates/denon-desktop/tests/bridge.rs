@@ -40,6 +40,7 @@ impl Harness {
             devices: vec![DeviceConfiguration {
                 name: DEVICE.to_owned(),
                 host: simulator.telnet_address().ip().to_string(),
+                mac: None,
                 web_control_url: None,
             }],
         };
@@ -248,6 +249,7 @@ async fn invalid_configuration_runs_without_devices() {
     let device = DeviceConfiguration {
         name: DEVICE.to_owned(),
         host: "192.0.2.1".to_owned(),
+        mac: None,
         web_control_url: None,
     };
     let configuration = Configuration {

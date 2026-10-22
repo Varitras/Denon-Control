@@ -88,6 +88,7 @@ async fn an_application_needs_only_denon_core() {
     let device = DeviceConfiguration {
         name: "Simulated".to_owned(),
         host: device_host.clone(),
+        mac: None,
         web_control_url: None,
     };
     let handle = Receiver::spawn_with_ports(device, receiver.device_ports());
@@ -147,6 +148,7 @@ async fn an_application_needs_only_denon_core() {
         devices: vec![DeviceConfiguration {
             name: "Listed".to_owned(),
             host: device_host,
+            mac: None,
             web_control_url: None,
         }],
     };

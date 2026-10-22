@@ -111,6 +111,7 @@ mod tests {
         DeviceConfiguration {
             name: name.to_owned(),
             host: "127.0.0.1".to_owned(),
+            mac: None,
             web_control_url: None,
         }
     }

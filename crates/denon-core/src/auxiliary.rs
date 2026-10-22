@@ -287,6 +287,7 @@ mod tests {
         let device = DeviceConfiguration {
             name: "Simulated".to_owned(),
             host: receiver.telnet_address().ip().to_string(),
+            mac: None,
             web_control_url: None,
         };
         let (queue_idle, idle_receiver) = watch::channel(true);

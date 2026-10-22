@@ -20,6 +20,8 @@ pub enum DeviceChange {
         name: String,
         old_host: String,
         new_host: String,
+        /// Set on the entry when it has none.
+        mac: Option<String>,
     },
 }
 
@@ -68,6 +70,7 @@ pub fn plan_changes(configuration: &Configuration, found: &[FoundReceiver]) -> V
                 name: device.name.clone(),
                 old_host: device.host.clone(),
                 new_host: receiver.host.clone(),
+                mac: None,
             });
             continue;
         }
@@ -192,6 +195,14 @@ mod tests {
             name: name.to_owned(),
             model: model.to_owned(),
             host: host.to_owned(),
+            mac: None,
+        }
+    }
+
+    fn found_with_mac(name: &str, model: &str, host: &str, mac: &str) -> FoundReceiver {
+        FoundReceiver {
+            mac: Some(mac.to_owned()),
+            ..found(name, model, host)
         }
     }
 
@@ -221,6 +232,7 @@ mod tests {
                     name: "Apple".to_owned(),
                     old_host: "192.0.2.11".to_owned(),
                     new_host: "192.0.2.52".to_owned(),
+                    mac: None,
                 },
                 DeviceChange::Add(found("Kitchen", "X1800H", "192.0.2.53")),
                 DeviceChange::Add(found("Kitchen (S760H)", "S760H", "192.0.2.54")),
@@ -301,6 +313,7 @@ mod tests {
             name: "zebra".to_owned(),
             old_host: "192.0.2.10".to_owned(),
             new_host: "192.0.2.99".to_owned(),
+            mac: None,
         };
 
         apply_changes(&path, &[change]).unwrap();
@@ -360,6 +373,7 @@ mod tests {
             name: "Nobody".to_owned(),
             old_host: "192.0.2.1".to_owned(),
             new_host: "192.0.2.2".to_owned(),
+            mac: None,
         };
         let error = apply_changes(&path, &[change]).unwrap_err();
         assert!(
@@ -367,5 +381,172 @@ mod tests {
             "{error:?}"
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), COMMENTED);
+    }
+
+    const MAC: &str = "02:00:00:00:00:01";
+    const OTHER_MAC: &str = "02:00:00:00:00:02";
+
+    fn update(name: &str, old_host: &str, new_host: &str) -> DeviceChange {
+        DeviceChange::UpdateHost {
+            name: name.to_owned(),
+            old_host: old_host.to_owned(),
+            new_host: new_host.to_owned(),
+            mac: None,
+        }
+    }
+
+    #[test]
+    fn moved_receiver_with_mac_is_updated_not_added() {
+        let current = configuration(&format!(
+            "[[devices]]
+name = \"Living room\"
+host = \"192.0.2.10\"
+mac = \"{MAC}\"
+"
+        ));
+        let changes = plan_changes(
+            &current,
+            &[found_with_mac(
+                "PLAYER_NAME_1",
+                "AVC-X3800H",
+                "192.0.2.50",
+                MAC,
+            )],
+        );
+        assert_eq!(changes, [update("Living room", "192.0.2.10", "192.0.2.50")]);
+    }
+
+    #[test]
+    fn configured_host_is_skipped_even_with_other_name_and_mac() {
+        let current = configuration(&format!(
+            "[[devices]]
+name = \"Living room\"
+host = \"192.0.2.10\"
+mac = \"{OTHER_MAC}\"
+"
+        ));
+        let changes = plan_changes(
+            &current,
+            &[found_with_mac(
+                "PLAYER_NAME_1",
+                "AVC-X3800H",
+                "192.0.2.10",
+                MAC,
+            )],
+        );
+        assert_eq!(changes, []);
+    }
+
+    #[test]
+    fn moved_hand_written_entry_matched_by_model() {
+        let current = configuration(
+            "[[devices]]
+name = \"avc-x3800h\"
+host = \"192.0.2.10\"
+",
+        );
+        let changes = plan_changes(
+            &current,
+            &[found("PLAYER_NAME_1", "AVC-X3800H", "192.0.2.50")],
+        );
+        assert_eq!(changes, [update("avc-x3800h", "192.0.2.10", "192.0.2.50")]);
+    }
+
+    #[test]
+    fn ambiguous_orphans_stay_add() {
+        let current = configuration(
+            "[[devices]]
+name = \"AVC-X3800H\"
+host = \"192.0.2.10\"
+",
+        );
+        let changes = plan_changes(
+            &current,
+            &[
+                found("PLAYER_1", "AVC-X3800H", "192.0.2.50"),
+                found("PLAYER_2", "AVC-X3800H", "192.0.2.51"),
+            ],
+        );
+        assert_eq!(
+            changes,
+            [
+                DeviceChange::Add(found("PLAYER_1", "AVC-X3800H", "192.0.2.50")),
+                DeviceChange::Add(found("PLAYER_2", "AVC-X3800H", "192.0.2.51")),
+            ]
+        );
+    }
+
+    #[test]
+    fn same_name_with_other_mac_is_a_different_receiver() {
+        let current = configuration(&format!(
+            "[[devices]]
+name = \"Den\"
+host = \"192.0.2.10\"
+mac = \"{OTHER_MAC}\"
+"
+        ));
+        let changes = plan_changes(
+            &current,
+            &[found_with_mac("Den", "S760H", "192.0.2.50", MAC)],
+        );
+        assert_eq!(
+            changes,
+            [DeviceChange::Add(found_with_mac(
+                "Den (S760H)",
+                "S760H",
+                "192.0.2.50",
+                MAC
+            ))]
+        );
+    }
+
+    #[test]
+    fn mac_written_for_new_entries() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        create_configuration(&path, &[found_with_mac("A", "M", "192.0.2.1", MAC)]).unwrap();
+        let created = load_configuration(&path).unwrap();
+        assert_eq!(created.devices[0].mac.as_deref(), Some(MAC));
+
+        let change = DeviceChange::Add(found_with_mac("B", "M", "192.0.2.2", OTHER_MAC));
+        apply_changes(&path, &[change]).unwrap();
+        let edited = load_configuration(&path).unwrap();
+        assert_eq!(edited.devices[1].mac.as_deref(), Some(OTHER_MAC));
+    }
+
+    #[test]
+    fn update_adds_mac_to_entry_without_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(&path, COMMENTED).unwrap();
+        let change = DeviceChange::UpdateHost {
+            name: "Apple".to_owned(),
+            old_host: "192.0.2.11".to_owned(),
+            new_host: "192.0.2.52".to_owned(),
+            mac: Some(MAC.to_owned()),
+        };
+        apply_changes(&path, &[change]).unwrap();
+        let edited = load_configuration(&path).unwrap();
+        assert_eq!(edited.devices[1].mac.as_deref(), Some(MAC));
+        assert_eq!(edited.devices[1].host, "192.0.2.52");
+    }
+
+    #[test]
+    fn two_applies_keep_two_backups() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(&path, COMMENTED).unwrap();
+        apply_changes(&path, &[DeviceChange::Add(found("K", "M", "192.0.2.53"))]).unwrap();
+        let after_first = fs::read_to_string(&path).unwrap();
+        apply_changes(&path, &[DeviceChange::Add(found("L", "M", "192.0.2.54"))]).unwrap();
+
+        let mut backups: Vec<String> = fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "bak"))
+            .map(|path| fs::read_to_string(path).unwrap())
+            .collect();
+        backups.sort_by_key(String::len);
+        assert_eq!(backups, [COMMENTED.to_owned(), after_first]);
     }
 }
