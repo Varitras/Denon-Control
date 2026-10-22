@@ -17,7 +17,21 @@ impl MacAddress {
     /// Reads a MAC address written with or without separators; `None` when the text is not
     /// twelve hexadecimal digits.
     pub fn parse(text: &str) -> Option<Self> {
-        Some(Self(DeviceIdentifier::new(text)))
+        let digits: String = text
+            .chars()
+            .filter(|character| !matches!(character, ':' | '-'))
+            .map(|character| character.to_ascii_uppercase())
+            .collect();
+        let well_formed =
+            digits.len() == MAC_DIGITS && digits.chars().all(|digit| digit.is_ascii_hexdigit());
+        if !well_formed {
+            return None;
+        }
+        let pairs: Vec<&str> = (0..MAC_DIGITS)
+            .step_by(2)
+            .map(|start| &digits[start..start + 2])
+            .collect();
+        Some(Self(DeviceIdentifier::new(pairs.join(":"))))
     }
 
     pub fn as_str(&self) -> &str {
@@ -35,7 +49,7 @@ impl TryFrom<String> for MacAddress {
 
 impl fmt::Debug for MacAddress {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
+        fmt::Debug::fmt(&self.0, formatter)
     }
 }
 
