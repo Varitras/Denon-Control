@@ -62,7 +62,12 @@ impl PartialOrd for FoundReceiver {
 /// Searches the local network; no network or no answers give an empty list.
 pub async fn discover_receivers() -> Vec<FoundReceiver> {
     let multicast = SocketAddr::from((SSDP_MULTICAST_ADDRESS, SSDP_PORT));
-    discover(multicast, DevicePorts::default(), SSDP_WAIT).await
+    let mut sources = local_search_addresses();
+    if sources.is_empty() {
+        tracing::debug!("no usable network interface found, searching from the default one");
+        sources.push(Ipv4Addr::UNSPECIFIED);
+    }
+    discover(multicast, &sources, DevicePorts::default(), SSDP_WAIT).await
 }
 
 /// Confirms a hand-entered address as a Denon AV receiver and names it from HEOS when
@@ -79,7 +84,7 @@ pub async fn discover_receivers_with(
     ports: DevicePorts,
     wait: Duration,
 ) -> Vec<FoundReceiver> {
-    discover(target, ports, wait).await
+    discover(target, &[Ipv4Addr::UNSPECIFIED], ports, wait).await
 }
 
 /// `confirm_receiver` with other ports, for the simulator.
@@ -94,8 +99,13 @@ struct Confirmed {
     mac: Option<MacAddress>,
 }
 
-async fn discover(target: SocketAddr, ports: DevicePorts, wait: Duration) -> Vec<FoundReceiver> {
-    let responders = search(target, wait).await;
+async fn discover(
+    target: SocketAddr,
+    sources: &[Ipv4Addr],
+    ports: DevicePorts,
+    wait: Duration,
+) -> Vec<FoundReceiver> {
+    let responders = search(target, sources, wait).await;
     let mut models = confirm_models(responders.iter().map(IpAddr::to_string), ports).await;
     let players = match models.first_key_value() {
         Some((seed, _)) => players_of(seed, ports).await,
@@ -143,18 +153,79 @@ fn is_address(text: &str) -> bool {
     text.parse::<IpAddr>().is_ok()
 }
 
-/// Sends one search and returns the distinct addresses that answered within `wait`.
-async fn search(target: SocketAddr, wait: Duration) -> BTreeSet<IpAddr> {
+/// An address of this host as the interface list reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct InterfaceAddress {
+    address: IpAddr,
+    is_up: bool,
+}
+
+/// The addresses to send the search from: IPv4 addresses of interfaces that are up, without
+/// loopback and link-local (169.254/16) ones. A multicast sent from the unspecified address
+/// leaves on the interface Windows prefers, which on a host with several adapters may not be
+/// the one the receivers are on.
+fn search_addresses(interfaces: &[InterfaceAddress]) -> Vec<Ipv4Addr> {
+    let usable: BTreeSet<Ipv4Addr> = interfaces
+        .iter()
+        .filter(|interface| interface.is_up)
+        .filter_map(|interface| match interface.address {
+            IpAddr::V4(address) => Some(address),
+            IpAddr::V6(_) => None,
+        })
+        .filter(|address| !address.is_loopback() && !address.is_link_local())
+        .collect();
+    usable.into_iter().collect()
+}
+
+fn local_search_addresses() -> Vec<Ipv4Addr> {
+    match if_addrs::get_if_addrs() {
+        Ok(interfaces) => {
+            let listed: Vec<InterfaceAddress> = interfaces
+                .iter()
+                .map(|interface| InterfaceAddress {
+                    address: interface.ip(),
+                    is_up: interface.is_oper_up(),
+                })
+                .collect();
+            search_addresses(&listed)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "network interfaces unavailable");
+            Vec::new()
+        }
+    }
+}
+
+/// Sends the search from each of `sources` and returns the distinct addresses that answered
+/// any of them within `wait`.
+async fn search(target: SocketAddr, sources: &[Ipv4Addr], wait: Duration) -> BTreeSet<IpAddr> {
+    tracing::debug!(?sources, "SSDP search from these addresses");
+    let mut searches = JoinSet::new();
+    for source in sources {
+        searches.spawn(search_from(*source, target, wait));
+    }
     let mut responders = BTreeSet::new();
-    let socket = match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await {
+    while let Some(joined) = searches.join_next().await {
+        if let Ok(answered) = joined {
+            responders.extend(answered);
+        }
+    }
+    tracing::debug!(count = responders.len(), "SSDP responders");
+    responders
+}
+
+/// Sends one search from the socket bound to `source`.
+async fn search_from(source: Ipv4Addr, target: SocketAddr, wait: Duration) -> BTreeSet<IpAddr> {
+    let mut responders = BTreeSet::new();
+    let socket = match UdpSocket::bind((source, 0)).await {
         Ok(socket) => socket,
         Err(error) => {
-            tracing::warn!(%error, "SSDP socket unavailable");
+            tracing::warn!(%source, %error, "SSDP socket unavailable");
             return responders;
         }
     };
     if let Err(error) = socket.send_to(SEARCH_REQUEST.as_bytes(), target).await {
-        tracing::warn!(%error, "SSDP search not sent");
+        tracing::warn!(%source, %error, "SSDP search not sent");
         return responders;
     }
     let deadline = Instant::now() + wait;
@@ -238,6 +309,8 @@ async fn players_of(host: &str, ports: DevicePorts) -> Vec<HeosPlayer> {
 
 #[cfg(test)]
 mod tests {
+    use tokio::task::JoinHandle;
+
     use super::*;
 
     fn receiver(host: &str) -> FoundReceiver {
@@ -259,6 +332,76 @@ mod tests {
         found.sort();
         let hosts: Vec<&str> = found.iter().map(|found| found.host.as_str()).collect();
         assert_eq!(hosts, ["receiver.local", "192.0.2.9", "192.0.2.10"]);
+    }
+
+    fn interface(address: &str, is_up: bool) -> InterfaceAddress {
+        InterfaceAddress {
+            address: address.parse().unwrap(),
+            is_up,
+        }
+    }
+
+    #[test]
+    fn search_addresses_keep_only_routable_addresses_of_interfaces_that_are_up() {
+        let interfaces = [
+            interface("127.0.0.1", true),
+            interface("169.254.10.20", true),
+            interface("169.254.30.40", true),
+            interface("192.0.2.5", true),
+            interface("198.51.100.7", false),
+            interface("fe80::1", true),
+            interface("2001:db8::1", true),
+            interface("192.0.2.5", true),
+            interface("10.0.0.2", true),
+        ];
+        let addresses = search_addresses(&interfaces);
+        let expected: Vec<Ipv4Addr> = ["10.0.0.2", "192.0.2.5"]
+            .iter()
+            .map(|text| text.parse().unwrap())
+            .collect();
+        assert_eq!(addresses, expected);
+    }
+
+    #[test]
+    fn no_usable_interface_gives_no_search_address() {
+        let interfaces = [interface("127.0.0.1", true), interface("169.254.1.1", true)];
+        assert!(search_addresses(&interfaces).is_empty());
+    }
+
+    /// Answers only searches that come from `answered_source`, and records every source.
+    async fn answer_one_source(answered_source: Ipv4Addr) -> (SocketAddr, JoinHandle<Vec<IpAddr>>) {
+        let responder = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let target = responder.local_addr().unwrap();
+        let sources = tokio::spawn(async move {
+            let mut seen = Vec::new();
+            let mut buffer = [0_u8; 512];
+            while seen.len() < 2 {
+                let (_, source) = responder.recv_from(&mut buffer).await.unwrap();
+                seen.push(source.ip());
+                if source.ip() == IpAddr::V4(answered_source) {
+                    responder
+                        .send_to(b"HTTP/1.1 200 OK\r\n\r\n", source)
+                        .await
+                        .unwrap();
+                }
+            }
+            seen
+        });
+        (target, sources)
+    }
+
+    #[tokio::test]
+    async fn search_is_sent_from_every_source_and_answers_of_each_are_collected() {
+        let first: Ipv4Addr = "127.0.0.1".parse().unwrap();
+        let second: Ipv4Addr = "127.0.0.2".parse().unwrap();
+        let (target, sources) = answer_one_source(second).await;
+
+        let responders = search(target, &[first, second], Duration::from_millis(400)).await;
+
+        let mut seen = sources.await.unwrap();
+        seen.sort();
+        assert_eq!(seen, [IpAddr::V4(first), IpAddr::V4(second)]);
+        assert_eq!(responders, BTreeSet::from([target.ip()]));
     }
 
     #[test]

@@ -11,6 +11,7 @@ test-support = ["dep:serde_json", "dep:rcgen", "dep:tokio-rustls"]
 
 [dependencies]
 denon-protocol = { path = "../denon-protocol" }
+if-addrs.workspace = true
 rcgen = { workspace = true, optional = true }
 reqwest.workspace = true
 rustls.workspace = true

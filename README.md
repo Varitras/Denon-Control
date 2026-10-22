@@ -107,7 +107,7 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `read speaker-map` | The speaker configuration. |
 | `read snapshot` | Complete state and capabilities. |
 | `devices` | List the configured devices and the file they came from. |
-| `discover [host]` | Without a host, search the local network for receivers and print a `config.toml` snippet (MAC address included when the receiver reports one). With a host, find further receivers through HEOS, starting from that known host. |
+| `discover [host]` | Without a host, search the local network for receivers (sent from every active IPv4 network interface) and print a `config.toml` snippet (MAC address included when the receiver reports one). With a host, find further receivers through HEOS, starting from that known host. |
 
 Slot numbers and indices outside what the receiver supports are refused (exit code 1).
 
