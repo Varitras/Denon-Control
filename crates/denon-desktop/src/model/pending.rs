@@ -160,4 +160,13 @@ mod tests {
         assert_eq!(pending.next_deadline(), Some(3.5 + PENDING_TIMEOUT_SECONDS));
         assert!(!pending.expire(3.5 + PENDING_TIMEOUT_SECONDS - 0.1));
     }
+
+    #[test]
+    fn cancelling_an_expired_request_forgets_it() {
+        let mut pending = PendingRequests::default();
+        let request = pending.register(CONTROL, 1.0);
+        assert!(pending.expire(1.0 + PENDING_TIMEOUT_SECONDS));
+        pending.cancel(request);
+        assert!(pending.expired.is_empty());
+    }
 }
