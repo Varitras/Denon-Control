@@ -301,10 +301,10 @@ mod tests {
     fn hovered_enabled_toggle_draws_the_hover_colour() {
         let tokens = Tokens::dark();
         let mut harness = toggle_harness(false, true);
-        assert!(!painted_fills(&harness).contains(&tokens.pressed));
+        assert!(!painted_fills(&harness).contains(&tokens.hover));
         harness.get_by_role(Role::Switch).hover();
         harness.run();
-        assert!(painted_fills(&harness).contains(&tokens.pressed));
+        assert!(painted_fills(&harness).contains(&tokens.hover));
     }
 
     #[test]
@@ -314,16 +314,20 @@ mod tests {
         assert!(painted_fills(&harness).contains(&tokens.accent));
         harness.get_by_role(Role::Switch).hover();
         harness.run();
-        assert!(!painted_fills(&harness).contains(&tokens.accent));
+        assert!(painted_fills(&harness).contains(&tokens.accent_hover));
     }
 
     #[test]
     fn hovered_disabled_toggle_draws_no_hover_colour() {
         let tokens = Tokens::dark();
-        let mut harness = toggle_harness(false, false);
-        harness.get_by_role(Role::Switch).hover();
-        harness.run();
-        assert!(!painted_fills(&harness).contains(&tokens.pressed));
+        for on in [false, true] {
+            let mut harness = toggle_harness(on, false);
+            harness.get_by_role(Role::Switch).hover();
+            harness.run();
+            let fills = painted_fills(&harness);
+            assert!(!fills.contains(&tokens.hover), "off/on={on}");
+            assert!(!fills.contains(&tokens.accent_hover), "off/on={on}");
+        }
     }
 
     #[test]
