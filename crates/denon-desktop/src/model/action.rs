@@ -6,6 +6,7 @@ use denon_core::{
 };
 
 use super::device::DeviceModel;
+use super::pending::RequestId;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -101,7 +102,8 @@ impl Action {
 /// What `DeviceModel::submit` decided.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
-    Send(Command),
+    /// The request id comes back with the result.
+    Send(Command, RequestId),
     /// A volume that came too soon after the previous one; `DeviceModel::tick` hands it out later.
     Deferred,
     /// The device cannot be controlled right now, or the control still awaits its confirmation.

@@ -8,8 +8,8 @@ use denon_core::{
     MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, ReceiverState, Snapshot, Zone,
 };
 
-use super::action::{Action, ControlId, Outcome, Refusal, to_command};
-use super::pending::{Pending, PendingRequests};
+use super::action::{Action, Outcome, Refusal, to_command};
+use super::pending::{PendingRequests, RequestId};
 use super::throttle::VolumeThrottle;
 use crate::text::Text;
 
@@ -159,7 +159,7 @@ impl DeviceModel {
     /// Call whenever time has passed. Marks requests nobody answered as unconfirmed and returns
     /// the volumes whose throttle interval is over; the caller sends them and reports each
     /// result under the returned control.
-    pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(ControlId, Command)> {
+    pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
         self.expire_stale(now);
         let zones: Vec<Zone> = self.throttles.keys().copied().collect();
         zones
@@ -181,8 +181,8 @@ impl DeviceModel {
             .reduce(f64::min)
     }
 
-    pub fn pending(&self, control: ControlId) -> Option<&Pending> {
-        self.pending.get(control)
+    pub fn pending(&self) -> &PendingRequests {
+        &self.pending
     }
 
     pub fn notice(&self) -> Option<&Notice> {
@@ -208,8 +208,8 @@ impl DeviceModel {
         if self.throttle_defers(action, now) {
             return Outcome::Deferred;
         }
-        self.register_sent(control, now);
-        Outcome::Send(command)
+        let request_id = self.pending.register(control, now);
+        Outcome::Send(command, request_id)
     }
 
     /// Whether the throttle holds the action back. A step sent now makes an older waiting
@@ -230,21 +230,19 @@ impl DeviceModel {
         }
     }
 
-    fn register_sent(&mut self, control: ControlId, now: f64) {
-        self.pending.register(control, now);
-    }
-
-    fn flush_volume(&mut self, zone: Zone, now: f64, loud: bool) -> Option<(ControlId, Command)> {
-        let decibels = self.throttles.get_mut(&zone)?.due(now)?;
-        if !self.can_control() {
+    fn flush_volume(&mut self, zone: Zone, now: f64, loud: bool) -> Option<(RequestId, Command)> {
+        let controllable = self.can_control();
+        let throttle = self.throttles.get_mut(&zone)?;
+        if !controllable {
+            throttle.discard_waiting();
             return None;
         }
+        let decibels = throttle.due(now)?;
         let action = Action::SetVolume { zone, decibels };
         match to_command(&action, self, loud) {
             Ok(command) => {
-                let control = action.control();
-                self.register_sent(control, now);
-                Some((control, command))
+                let request_id = self.pending.register(action.control(), now);
+                Some((request_id, command))
             }
             Err(refusal) => {
                 self.notice = Some(Notice::Refused(refusal));
@@ -254,26 +252,29 @@ impl DeviceModel {
     }
 
     fn expire_stale(&mut self, now: f64) {
-        if self.pending.expire(now) {
+        let replaceable = matches!(self.notice, None | Some(Notice::Unconfirmed));
+        if self.pending.expire(now) && replaceable {
             self.notice = Some(Notice::Unconfirmed);
         }
     }
 
-    /// Releases the newest request, one that was submitted but never reached the receiver.
-    pub fn cancel_pending(&mut self, control: ControlId) {
-        self.pending.cancel(control);
+    /// Releases a request that was submitted but never reached the receiver.
+    pub fn cancel_pending(&mut self, request_id: RequestId) {
+        self.pending.cancel(request_id);
     }
 
-    /// Answers the oldest request of a control; results arrive in send order. The control shows
-    /// `state` again either way: the receiver's value is the only truth.
-    pub fn on_result(&mut self, control: ControlId, result: Result<Confirmation, Error>) {
-        self.pending.answer(control);
+    /// Answers one request. The control shows `state` again either way: the receiver's value is
+    /// the only truth. A result for a request that already timed out changes nothing.
+    pub fn on_result(&mut self, request_id: RequestId, result: Result<Confirmation, Error>) {
+        if !self.pending.answer(request_id) {
+            return;
+        }
         self.notice = match result {
             Ok(_) => None,
             Err(Error::Unconfirmed { .. }) => Some(Notice::Unconfirmed),
             Err(Error::Connection(_) | Error::Shutdown) => Some(Notice::Unreachable),
             Err(other) => {
-                tracing::warn!(error = %other, ?control, "request refused");
+                tracing::warn!(error = %other, ?request_id, "request refused");
                 Some(Notice::Refused(Refusal::from(&other)))
             }
         };
@@ -373,7 +374,7 @@ mod tests {
 
     use super::*;
     use crate::model::action::{Action, ControlId, Outcome, Refusal};
-    use crate::model::pending::PENDING_TIMEOUT_SECONDS;
+    use crate::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
 
     fn capabilities(zones: u8) -> Capabilities {
         Capabilities {
@@ -556,7 +557,7 @@ mod tests {
         };
         assert!(matches!(
             model.submit(&ceiling, 1.0, true),
-            Outcome::Send(_)
+            Outcome::Send(..)
         ));
     }
 
@@ -615,25 +616,37 @@ mod tests {
         assert_eq!(grouped.len(), KnownSoundMode::ALL.len());
     }
 
+    fn mute(zone: Zone) -> Action {
+        Action::Mute { zone, muted: true }
+    }
+
+    fn set_main_volume(decibels: f32) -> Action {
+        Action::SetVolume {
+            zone: Zone::Main,
+            decibels,
+        }
+    }
+
+    fn send(model: &mut DeviceModel, action: &Action, now: f64) -> RequestId {
+        match model.submit(action, now, false) {
+            Outcome::Send(_, request_id) => request_id,
+            other => panic!("expected a send, got {other:?}"),
+        }
+    }
+
+    fn is_pending(model: &DeviceModel, control: ControlId) -> bool {
+        model.pending().is_pending(control)
+    }
+
     #[test]
     fn refused_command_returns_control_to_receiver_value() {
         let mut model = online_model();
         model.state.main.volume = Some(volume(-30.0));
-        let outcome = model.submit(
-            &Action::SetVolume {
-                zone: Zone::Main,
-                decibels: -20.0,
-            },
-            1.0,
-            false,
-        );
-        assert!(matches!(outcome, Outcome::Send(_)));
-        assert!(model.pending(ControlId::Volume(Zone::Main)).is_some());
-        model.on_result(
-            ControlId::Volume(Zone::Main),
-            Err(Error::DeviceReported("4".to_owned())),
-        );
-        assert!(model.pending(ControlId::Volume(Zone::Main)).is_none());
+        let control = ControlId::Volume(Zone::Main);
+        let request_id = send(&mut model, &set_main_volume(-20.0), 1.0);
+        assert!(is_pending(&model, control));
+        model.on_result(request_id, Err(Error::DeviceReported("4".to_owned())));
+        assert!(!is_pending(&model, control));
         assert_eq!(
             model.notice(),
             Some(&Notice::Refused(Refusal::DeviceReported))
@@ -655,7 +668,8 @@ mod tests {
         ];
         for (error, expected) in cases {
             let mut model = online_model();
-            model.on_result(ControlId::Source, Err(error));
+            let request_id = send(&mut model, &Action::Source("BD".to_owned()), 1.0);
+            model.on_result(request_id, Err(error));
             assert_eq!(model.notice(), Some(&Notice::Refused(expected)));
         }
     }
@@ -663,32 +677,29 @@ mod tests {
     #[test]
     fn unconfirmed_and_unreachable_results_set_their_notice() {
         let mut model = online_model();
-        let control = ControlId::Mute(Zone::Main);
         let unconfirmed = Error::Unconfirmed {
             command: "MUON".to_owned(),
         };
-        model.on_result(control, Err(unconfirmed));
-        assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
-        model.on_result(control, Err(Error::Shutdown));
-        assert_eq!(model.notice(), Some(&Notice::Unreachable));
-        model.on_result(control, Err(Error::Connection("down".to_owned())));
-        assert_eq!(model.notice(), Some(&Notice::Unreachable));
+        let cases = [
+            (unconfirmed, Notice::Unconfirmed),
+            (Error::Shutdown, Notice::Unreachable),
+            (Error::Connection("down".to_owned()), Notice::Unreachable),
+        ];
+        for (error, expected) in cases {
+            let request_id = send(&mut model, &mute(Zone::Main), 1.0);
+            model.on_result(request_id, Err(error));
+            assert_eq!(model.notice(), Some(&expected));
+        }
     }
 
     #[test]
     fn a_confirmation_clears_pending_and_the_notice() {
         let mut model = online_model();
-        model.on_result(ControlId::Mute(Zone::Main), Err(Error::Shutdown));
-        model.submit(
-            &Action::Mute {
-                zone: Zone::Main,
-                muted: true,
-            },
-            1.0,
-            false,
-        );
-        model.on_result(ControlId::Mute(Zone::Main), Ok(confirmation()));
-        assert!(model.pending(ControlId::Mute(Zone::Main)).is_none());
+        let failed = send(&mut model, &mute(Zone::Main), 1.0);
+        model.on_result(failed, Err(Error::Shutdown));
+        let request_id = send(&mut model, &mute(Zone::Main), 1.1);
+        model.on_result(request_id, Ok(confirmation()));
+        assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
         assert_eq!(model.notice(), None);
     }
 
@@ -708,7 +719,7 @@ mod tests {
             model.notice(),
             Some(&Notice::Refused(Refusal::Quiet(QuietRefusal::AboveQuiet)))
         );
-        assert!(model.pending(ControlId::Volume(Zone::Main)).is_none());
+        assert!(!is_pending(&model, ControlId::Volume(Zone::Main)));
     }
 
     #[test]
@@ -719,107 +730,96 @@ mod tests {
             zone: Zone::Main,
             up: true,
         };
-        assert!(matches!(model.submit(&step, 1.0, false), Outcome::Send(_)));
+        let request_id = send(&mut model, &step, 1.0);
         assert!(matches!(model.submit(&step, 1.1, false), Outcome::Dropped));
-        model.on_result(ControlId::Volume(Zone::Main), Ok(confirmation()));
-        assert!(matches!(model.submit(&step, 1.2, false), Outcome::Send(_)));
+        model.on_result(request_id, Ok(confirmation()));
+        assert!(matches!(model.submit(&step, 1.2, false), Outcome::Send(..)));
     }
 
     #[test]
     fn set_volume_is_not_dropped_while_pending() {
         let mut model = online_model();
-        let set = |decibels| Action::SetVolume {
-            zone: Zone::Main,
-            decibels,
-        };
-        let first = model.submit(&set(-40.0), 1.0, false);
-        let second = model.submit(&set(-39.0), 1.1, false);
-        assert!(matches!(first, Outcome::Send(_)));
-        assert!(matches!(second, Outcome::Send(_)));
+        let first = model.submit(&set_main_volume(-40.0), 1.0, false);
+        let second = model.submit(&set_main_volume(-39.0), 1.1, false);
+        assert!(matches!(first, Outcome::Send(..)));
+        assert!(matches!(second, Outcome::Send(..)));
     }
 
     #[test]
     fn step_waits_for_every_slider_request_in_flight() {
         let mut model = online_model();
         model.state.main.volume = Some(volume(-30.0));
-        let set = |decibels| Action::SetVolume {
-            zone: Zone::Main,
-            decibels,
-        };
         let step = Action::StepVolume {
             zone: Zone::Main,
             up: false,
         };
-        model.submit(&set(-40.0), 1.0, false);
-        model.submit(&set(-39.0), 1.1, false);
-        model.on_result(ControlId::Volume(Zone::Main), Ok(confirmation()));
+        let first = send(&mut model, &set_main_volume(-40.0), 1.0);
+        let second = send(&mut model, &set_main_volume(-39.0), 1.1);
+        model.on_result(first, Ok(confirmation()));
         assert!(matches!(model.submit(&step, 1.2, false), Outcome::Dropped));
-        model.on_result(ControlId::Volume(Zone::Main), Ok(confirmation()));
-        assert!(matches!(model.submit(&step, 1.3, false), Outcome::Send(_)));
+        model.on_result(second, Ok(confirmation()));
+        assert!(matches!(model.submit(&step, 1.3, false), Outcome::Send(..)));
+    }
+
+    #[test]
+    fn results_out_of_order_release_the_right_requests() {
+        let mut model = online_model();
+        let control = ControlId::Volume(Zone::Main);
+        let first = send(&mut model, &set_main_volume(-40.0), 1.0);
+        let second = send(&mut model, &set_main_volume(-39.0), 1.1);
+        model.on_result(second, Ok(confirmation()));
+        assert_eq!(model.pending().since(control), Some(1.0));
+        model.on_result(first, Ok(confirmation()));
+        assert!(!is_pending(&model, control));
     }
 
     #[test]
     fn cancel_pending_releases_a_request_that_was_never_delivered() {
         let mut model = online_model();
-        let mute = Action::Mute {
-            zone: Zone::Main,
-            muted: true,
-        };
-        model.submit(&mute, 1.0, false);
-        model.cancel_pending(ControlId::Mute(Zone::Main));
-        assert!(model.pending(ControlId::Mute(Zone::Main)).is_none());
+        let request_id = send(&mut model, &mute(Zone::Main), 1.0);
+        model.cancel_pending(request_id);
+        assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
         assert_eq!(model.notice(), None);
-        assert!(matches!(model.submit(&mute, 1.1, false), Outcome::Send(_)));
+        assert!(matches!(
+            model.submit(&mute(Zone::Main), 1.1, false),
+            Outcome::Send(..)
+        ));
     }
 
     #[test]
-    fn a_result_without_a_request_is_harmless() {
+    fn a_result_for_an_unknown_request_is_harmless() {
         let mut model = online_model();
-        model.on_result(ControlId::Mute(Zone::Main), Ok(confirmation()));
-        model.cancel_pending(ControlId::Mute(Zone::Main));
-        assert!(model.pending(ControlId::Mute(Zone::Main)).is_none());
+        let request_id = send(&mut model, &mute(Zone::Main), 1.0);
+        model.on_result(request_id, Ok(confirmation()));
+        model.on_result(request_id, Err(Error::Shutdown));
+        model.cancel_pending(request_id);
+        assert_eq!(model.notice(), None);
+        assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
     }
 
     #[test]
     fn pending_records_the_start_time() {
         let mut model = online_model();
-        model.submit(
-            &Action::Mute {
-                zone: Zone::Zone2,
-                muted: true,
-            },
-            4.5,
-            false,
+        send(&mut model, &mute(Zone::Zone2), 4.5);
+        assert_eq!(
+            model.pending().since(ControlId::Mute(Zone::Zone2)),
+            Some(4.5)
         );
-        let pending = model.pending(ControlId::Mute(Zone::Zone2)).unwrap();
-        assert_eq!(pending.since(), Some(4.5));
-        assert_eq!(pending.control, ControlId::Mute(Zone::Zone2));
-    }
-
-    fn mute(zone: Zone) -> Action {
-        Action::Mute { zone, muted: true }
-    }
-
-    fn set_main_volume(decibels: f32) -> Action {
-        Action::SetVolume {
-            zone: Zone::Main,
-            decibels,
-        }
     }
 
     #[test]
     fn the_pending_timeout_is_judged_from_the_oldest_unanswered_request() {
         let mut model = online_model();
         let control = ControlId::Volume(Zone::Main);
-        model.submit(&set_main_volume(-40.0), 1.0, false);
-        model.submit(&set_main_volume(-39.0), 3.5, false);
-        model.on_result(control, Ok(confirmation()));
-        assert_eq!(model.pending(control).unwrap().since(), Some(3.5));
+        let first = send(&mut model, &set_main_volume(-40.0), 1.0);
+        send(&mut model, &set_main_volume(-39.0), 3.5);
+        model.on_result(first, Ok(confirmation()));
+        assert_eq!(model.pending().since(control), Some(3.5));
         model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
-        assert!(model.pending(control).is_some());
+        assert!(is_pending(&model, control));
         assert_eq!(model.notice(), None);
         model.tick(3.5 + PENDING_TIMEOUT_SECONDS, false);
-        assert!(model.pending(control).is_none());
+        assert!(!is_pending(&model, control));
         assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
     }
 
@@ -827,34 +827,56 @@ mod tests {
     fn a_cancelled_request_does_not_move_the_oldest_send_time() {
         let mut model = online_model();
         let control = ControlId::Volume(Zone::Main);
-        model.submit(&set_main_volume(-40.0), 1.0, false);
-        model.submit(&set_main_volume(-39.0), 2.0, false);
-        model.cancel_pending(control);
-        assert_eq!(model.pending(control).unwrap().since(), Some(1.0));
+        send(&mut model, &set_main_volume(-40.0), 1.0);
+        let second = send(&mut model, &set_main_volume(-39.0), 2.0);
+        model.cancel_pending(second);
+        assert_eq!(model.pending().since(control), Some(1.0));
     }
 
     #[test]
     fn stale_pending_becomes_unconfirmed() {
         let mut model = online_model();
-        model.submit(&mute(Zone::Main), 1.0, false);
+        send(&mut model, &mute(Zone::Main), 1.0);
         model.tick(1.0 + PENDING_TIMEOUT_SECONDS - 0.5, false);
-        assert!(model.pending(ControlId::Mute(Zone::Main)).is_some());
+        assert!(is_pending(&model, ControlId::Mute(Zone::Main)));
         model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
-        assert!(model.pending(ControlId::Mute(Zone::Main)).is_none());
+        assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
         assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
         assert!(matches!(
             model.submit(&mute(Zone::Main), 5.0, false),
-            Outcome::Send(_)
+            Outcome::Send(..)
         ));
+    }
+
+    #[test]
+    fn late_result_of_expired_request_does_not_release_newer_one() {
+        let mut model = online_model();
+        let control = ControlId::Volume(Zone::Main);
+        let expired = send(&mut model, &set_main_volume(-40.0), 1.0);
+        model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
+        send(&mut model, &set_main_volume(-39.0), 4.5);
+        model.on_result(expired, Ok(confirmation()));
+        assert!(is_pending(&model, control));
+        assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
+    }
+
+    #[test]
+    fn expiry_keeps_a_more_specific_notice() {
+        let mut model = online_model();
+        send(&mut model, &mute(Zone::Main), 1.0);
+        let other = send(&mut model, &Action::Source("BD".to_owned()), 1.0);
+        model.on_result(other, Err(Error::Shutdown));
+        model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
+        assert_eq!(model.notice(), Some(&Notice::Unreachable));
     }
 
     #[test]
     fn no_deadline_when_idle() {
         let mut model = online_model();
         assert_eq!(model.next_deadline(), None);
-        model.submit(&mute(Zone::Main), 1.0, false);
+        let request_id = send(&mut model, &mute(Zone::Main), 1.0);
         assert_eq!(model.next_deadline(), Some(1.0 + PENDING_TIMEOUT_SECONDS));
-        model.on_result(ControlId::Mute(Zone::Main), Ok(confirmation()));
+        model.on_result(request_id, Ok(confirmation()));
         assert_eq!(model.next_deadline(), None);
     }
 
@@ -862,13 +884,12 @@ mod tests {
     fn a_volume_drag_is_throttled_and_ends_on_the_final_value() {
         let mut model = online_model();
         let control = ControlId::Volume(Zone::Main);
-        let first = model.submit(&set_main_volume(-40.0), 1.0, false);
-        assert!(matches!(first, Outcome::Send(_)));
+        send(&mut model, &set_main_volume(-40.0), 1.0);
         let second = model.submit(&set_main_volume(-39.0), 1.02, false);
         let third = model.submit(&set_main_volume(-38.0), 1.04, false);
         assert!(matches!(second, Outcome::Deferred));
         assert!(matches!(third, Outcome::Deferred));
-        assert_eq!(model.pending(control).unwrap().in_flight(), 1);
+        assert_eq!(model.pending().in_flight(control), 1);
         let deadline = model.next_deadline().unwrap();
         assert!(deadline < 1.0 + PENDING_TIMEOUT_SECONDS);
         assert!(model.tick(1.05, false).is_empty());
@@ -877,8 +898,9 @@ mod tests {
             zone: Zone::Main,
             volume: volume(-38.0),
         };
-        assert_eq!(due, vec![(control, expected)]);
-        assert_eq!(model.pending(control).unwrap().in_flight(), 2);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].1, expected);
+        assert_eq!(model.pending().in_flight(control), 2);
         assert!(model.tick(deadline + 1.0, false).is_empty());
     }
 
@@ -892,7 +914,7 @@ mod tests {
         };
         assert!(matches!(
             model.submit(&zone2, 1.01, false),
-            Outcome::Send(_)
+            Outcome::Send(..)
         ));
     }
 
@@ -925,27 +947,6 @@ mod tests {
     }
 
     #[test]
-    fn late_result_of_expired_request_does_not_release_newer_one() {
-        let mut model = online_model();
-        let control = ControlId::Volume(Zone::Main);
-        model.submit(&set_main_volume(-40.0), 1.0, false);
-        model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
-        model.submit(&set_main_volume(-39.0), 4.5, false);
-        model.on_result(control, Ok(confirmation()));
-        assert!(model.pending(control).is_some());
-        assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
-    }
-
-    #[test]
-    fn expiry_keeps_a_more_specific_notice() {
-        let mut model = online_model();
-        model.submit(&mute(Zone::Main), 1.0, false);
-        model.on_result(ControlId::Source, Err(Error::Shutdown));
-        model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
-        assert_eq!(model.notice(), Some(&Notice::Unreachable));
-    }
-
-    #[test]
     fn a_volume_dropped_offline_does_not_count_as_sent() {
         let mut model = online_model();
         model.submit(&set_main_volume(-40.0), 1.0, false);
@@ -957,38 +958,42 @@ mod tests {
         model.tick(1.1, false);
         model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
         let outcome = model.submit(&set_main_volume(-38.0), 1.15, false);
-        assert!(matches!(outcome, Outcome::Send(_)));
+        assert!(matches!(outcome, Outcome::Send(..)));
     }
 
     #[test]
     fn a_step_makes_a_waiting_volume_obsolete() {
         let mut model = online_model();
         model.state.main.volume = Some(volume(-30.0));
-        let control = ControlId::Volume(Zone::Main);
-        model.submit(&set_main_volume(-40.0), 1.0, false);
+        let first = send(&mut model, &set_main_volume(-40.0), 1.0);
         model.submit(&set_main_volume(-39.0), 1.01, false);
-        model.on_result(control, Ok(confirmation()));
+        model.on_result(first, Ok(confirmation()));
         let step = Action::StepVolume {
             zone: Zone::Main,
             up: true,
         };
-        assert!(matches!(model.submit(&step, 1.02, false), Outcome::Send(_)));
+        assert!(matches!(
+            model.submit(&step, 1.02, false),
+            Outcome::Send(..)
+        ));
         assert!(model.tick(1.2, false).is_empty());
     }
 
     #[test]
     fn controls_do_not_block_each_other() {
         let mut model = online_model();
-        let mute = Action::Mute {
-            zone: Zone::Main,
-            muted: true,
-        };
         let power = Action::ZonePower {
             zone: Zone::Main,
             on: true,
         };
-        assert!(matches!(model.submit(&mute, 1.0, false), Outcome::Send(_)));
-        assert!(matches!(model.submit(&power, 1.0, false), Outcome::Send(_)));
+        assert!(matches!(
+            model.submit(&mute(Zone::Main), 1.0, false),
+            Outcome::Send(..)
+        ));
+        assert!(matches!(
+            model.submit(&power, 1.0, false),
+            Outcome::Send(..)
+        ));
     }
 
     #[test]
@@ -998,11 +1003,10 @@ mod tests {
             &Event::Connection(ConnectionState::Synchronising),
             no_snapshot,
         );
-        let mute = Action::Mute {
-            zone: Zone::Main,
-            muted: true,
-        };
-        assert!(matches!(model.submit(&mute, 1.0, false), Outcome::Dropped));
-        assert!(model.pending(ControlId::Mute(Zone::Main)).is_none());
+        assert!(matches!(
+            model.submit(&mute(Zone::Main), 1.0, false),
+            Outcome::Dropped
+        ));
+        assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
     }
 }
