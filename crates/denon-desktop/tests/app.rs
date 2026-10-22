@@ -3,20 +3,27 @@
 //! with a bounded wait between steps that ends early when the bridge wakes the window.
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use denon_core::files::CONFIGURATION_EXAMPLE;
-use denon_core::{Configuration, DeviceConfiguration, SimulatedReceiver, SimulatorProfile};
+use denon_core::files::{CONFIGURATION_EXAMPLE, CONFIGURATION_FILE, load_configuration};
+use denon_core::{
+    Configuration, DeviceConfiguration, DevicePorts, FoundReceiver, SimulatedReceiver,
+    SimulatorProfile, confirm_receiver_with, discover_receivers_with,
+};
 use denon_desktop::DenonApp;
+use denon_desktop::app::search::{BoxFuture, Discoverer, Services};
 use denon_desktop::bridge::{Bridge, SHUTDOWN_DEADLINE};
 use denon_desktop::settings::{DesktopState, save_state};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
-use eframe::egui::Vec2;
+use eframe::egui::accesskit::Toggled;
+use eframe::egui::{Role, Vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
+use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 
 const DEVICE: &str = "Living room";
@@ -130,6 +137,7 @@ impl Running {
             devices: vec![DeviceConfiguration {
                 name: DEVICE.to_owned(),
                 host: simulator.telnet_address().ip().to_string(),
+                mac: None,
                 web_control_url: None,
             }],
         };
@@ -138,7 +146,13 @@ impl Running {
         let bridge = Bridge::start_with_ports(configuration, ports, move || {
             let _ = wake_sender.send(());
         });
-        let app = DenonApp::with_bridge(folder.path().to_path_buf(), &[DEVICE.to_owned()], bridge);
+        let services = simulator_services(simulator.ssdp_address(), simulator.device_ports());
+        let app = DenonApp::with_bridge(
+            folder.path().to_path_buf(),
+            &[DEVICE.to_owned()],
+            bridge,
+            services,
+        );
         Self {
             simulator,
             harness: harness(app),
@@ -165,6 +179,13 @@ impl Running {
             let _ = tokio::time::timeout(WAIT_SLICE, self.wakes.recv()).await;
         }
     }
+}
+
+/// How many devices show "Online" in the tabs.
+fn online_devices(harness: &Harness<'_, DenonApp>) -> usize {
+    harness
+        .query_all_by_label_contains(english(Text::StatusOnline))
+        .count()
 }
 
 fn is_online(harness: &Harness<'_, DenonApp>) -> bool {
@@ -265,11 +286,422 @@ async fn closing_the_app_disconnects_from_the_receiver() {
 fn a_bridge_without_all_devices_shows_message_window() {
     let folder = tempfile::tempdir().expect("temporary folder");
     let bridge = Bridge::start(Configuration { devices: vec![] }, || {});
-    let app = DenonApp::with_bridge(folder.path().to_path_buf(), &[DEVICE.to_owned()], bridge);
+    let services = Services::network(|| {});
+    let names = [DEVICE.to_owned()];
+    let app = DenonApp::with_bridge(folder.path().to_path_buf(), &names, bridge, services);
     let mut harness = harness(app);
     harness.run_steps(SETTLE_FRAMES);
 
     harness.get_by_label(german(Text::DevicesNotStarted));
     harness.get_by_label(english(Text::DevicesNotStarted));
     harness.get_by_label_contains(DEVICE);
+}
+
+/// Short: the simulator answers at once, a silent target must not slow the tests down.
+const SEARCH_WAIT: Duration = Duration::from_millis(300);
+const SIMULATED_RECEIVER_NAME: &str = "PLAYER_NAME_1";
+const SIMULATED_RECEIVER_HOST: &str = "127.0.0.1";
+
+/// Searches the simulator instead of the network.
+struct SimulatorDiscoverer {
+    target: SocketAddr,
+    ports: DevicePorts,
+}
+
+impl Discoverer for SimulatorDiscoverer {
+    fn search(&self) -> BoxFuture<'_, Vec<FoundReceiver>> {
+        Box::pin(discover_receivers_with(
+            self.target,
+            self.ports,
+            SEARCH_WAIT,
+        ))
+    }
+
+    fn confirm(&self, host: String) -> BoxFuture<'_, Option<FoundReceiver>> {
+        Box::pin(async move { confirm_receiver_with(&host, self.ports).await })
+    }
+}
+
+/// Searches and connects to the simulator, whatever the configuration says about hosts.
+fn simulator_services(target: SocketAddr, ports: DevicePorts) -> Services {
+    Services {
+        discoverer: Arc::new(SimulatorDiscoverer { target, ports }),
+        launcher: Box::new(move |configuration| {
+            let by_name = configuration
+                .devices
+                .iter()
+                .map(|device| (device.name.clone(), ports))
+                .collect();
+            Bridge::start_with_ports(configuration, by_name, || {})
+        }),
+    }
+}
+
+struct Searching {
+    harness: Harness<'static, DenonApp>,
+    folder: tempfile::TempDir,
+    /// Keeps the simulator and the silent search target alive.
+    _simulator: SimulatedReceiver,
+    _silent: UdpSocket,
+}
+
+impl Searching {
+    /// `answers`: whether the search reaches the simulator or a socket that never answers.
+    async fn start(answers: bool) -> Self {
+        let simulator = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let silent = UdpSocket::bind("127.0.0.1:0").await.expect("silent socket");
+        let target = if answers {
+            simulator.ssdp_address()
+        } else {
+            silent.local_addr().expect("silent address")
+        };
+        let ports = simulator.device_ports();
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let state = DesktopState {
+            language: Some(Language::English),
+        };
+        save_state(folder.path(), &state).expect("state");
+        let services = simulator_services(target, ports);
+        let app = DenonApp::missing_configuration(folder.path().to_path_buf(), services);
+        let mut harness = harness(app);
+        harness.run_steps(SETTLE_FRAMES);
+        Self {
+            harness,
+            folder,
+            _simulator: simulator,
+            _silent: silent,
+        }
+    }
+
+    fn click(&mut self, text: Text) {
+        self.harness.get_by_label(english(text)).click();
+        self.harness.run_steps(SETTLE_FRAMES);
+    }
+
+    fn configuration_path(&self) -> std::path::PathBuf {
+        self.folder.path().join(CONFIGURATION_FILE)
+    }
+
+    /// Steps frames until `done` holds; the background thread needs real time.
+    async fn step_until(&mut self, done: impl Fn(&Harness<'_, DenonApp>) -> bool) {
+        let deadline = Instant::now() + WAIT_DEADLINE;
+        loop {
+            self.harness.step();
+            if done(&self.harness) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the condition never held");
+            tokio::time::sleep(WAIT_SLICE).await;
+        }
+    }
+
+    async fn search_until_listed(&mut self) {
+        self.click(Text::SearchForReceivers);
+        self.step_until(|harness| harness.query_by_role(Role::CheckBox).is_some())
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn missing_config_search_applies_and_starts_dashboard() {
+    let mut searching = Searching::start(true).await;
+    searching
+        .harness
+        .get_by_label(english(Text::ConfigurationMissing));
+
+    searching.search_until_listed().await;
+    let row = searching.harness.get_by_role(Role::CheckBox);
+    assert_eq!(row.accesskit_node().toggled(), Some(Toggled::True));
+    searching
+        .harness
+        .get_by_label_contains(SIMULATED_RECEIVER_NAME);
+    searching.click(Text::DiscoveryApply);
+    searching.step_until(is_online).await;
+
+    let written = load_configuration(&searching.configuration_path()).expect("written file");
+    assert_eq!(written.devices.len(), 1);
+    assert_eq!(written.devices[0].name, SIMULATED_RECEIVER_NAME);
+    assert_eq!(written.devices[0].host, SIMULATED_RECEIVER_HOST);
+}
+
+#[tokio::test]
+async fn nothing_found_allows_manual_address() {
+    let mut searching = Searching::start(false).await;
+
+    searching.click(Text::SearchForReceivers);
+    searching
+        .step_until(|harness| {
+            harness
+                .query_by_label(english(Text::DiscoveryNothingFound))
+                .is_some()
+        })
+        .await;
+    assert!(searching.harness.query_by_role(Role::CheckBox).is_none());
+    searching.harness.get_by_role(Role::TextInput).click();
+    searching
+        .harness
+        .get_by_role(Role::TextInput)
+        .type_text(SIMULATED_RECEIVER_HOST);
+    searching.click(Text::DiscoveryCheckAddress);
+    searching
+        .step_until(|harness| harness.query_by_role(Role::CheckBox).is_some())
+        .await;
+    searching
+        .harness
+        .get_by_label_contains(SIMULATED_RECEIVER_NAME);
+    searching.click(Text::DiscoveryApply);
+    searching.step_until(is_online).await;
+
+    let written = load_configuration(&searching.configuration_path()).expect("written file");
+    assert_eq!(written.devices[0].host, SIMULATED_RECEIVER_HOST);
+}
+
+#[tokio::test]
+async fn existing_file_is_not_overwritten() {
+    const OWN_CONTENT: &str = "# written by hand while the search ran
+";
+    let mut searching = Searching::start(true).await;
+    searching.search_until_listed().await;
+    std::fs::write(searching.configuration_path(), OWN_CONTENT).expect("write");
+
+    searching.click(Text::DiscoveryApply);
+
+    searching
+        .harness
+        .get_by_label_contains(english(Text::NoticeConfigurationAppeared));
+    let content = std::fs::read_to_string(searching.configuration_path()).expect("read");
+    assert_eq!(content, OWN_CONTENT);
+    assert!(!is_online(&searching.harness));
+    searching.harness.get_by_role(Role::CheckBox);
+}
+
+/// The simulator answers on the loopback address; a configuration that names it `localhost`
+/// does not list it by that address, so the search sees it as new or moved.
+const ALIAS_HOST: &str = "localhost";
+const SECOND_DEVICE: &str = "Bedroom";
+const REPLACEMENT_MARKER: &str = "# edited while the search ran\n";
+
+/// A running dashboard whose `config.toml` the device menu search edits.
+struct Editing {
+    harness: Harness<'static, DenonApp>,
+    folder: tempfile::TempDir,
+    simulator: SimulatedReceiver,
+}
+
+impl Editing {
+    /// `devices`: (name, host) of the configured devices; all connect to the simulator.
+    async fn online(devices: &[(&str, &str)]) -> Self {
+        let simulator = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let state = DesktopState {
+            language: Some(Language::English),
+        };
+        save_state(folder.path(), &state).expect("state");
+        let text: String = devices
+            .iter()
+            .map(|(name, host)| format!("[[devices]]\nname = \"{name}\"\nhost = \"{host}\"\n\n"))
+            .collect();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        std::fs::write(&path, text).expect("write");
+        let services = simulator_services(simulator.ssdp_address(), simulator.device_ports());
+        let configuration = load_configuration(&path).expect("configuration");
+        let names: Vec<String> = devices.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let bridge = (services.launcher)(configuration);
+        let app = DenonApp::with_bridge(folder.path().to_path_buf(), &names, bridge, services);
+        let mut editing = Self {
+            harness: harness(app),
+            folder,
+            simulator,
+        };
+        let configured = devices.len();
+        editing
+            .step_until(|harness| online_devices(harness) == configured)
+            .await;
+        editing
+    }
+
+    fn configuration_path(&self) -> std::path::PathBuf {
+        self.folder.path().join(CONFIGURATION_FILE)
+    }
+
+    fn backups(&self) -> usize {
+        std::fs::read_dir(self.folder.path())
+            .expect("folder")
+            .filter(|entry| {
+                let path = entry.as_ref().expect("entry").path();
+                path.extension().is_some_and(|extension| extension == "bak")
+            })
+            .count()
+    }
+
+    async fn step_until(&mut self, done: impl Fn(&Harness<'_, DenonApp>) -> bool) {
+        let deadline = Instant::now() + WAIT_DEADLINE;
+        loop {
+            self.harness.step();
+            if done(&self.harness) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the condition never held");
+            tokio::time::sleep(WAIT_SLICE).await;
+        }
+    }
+
+    fn open_menu_search(&mut self) {
+        self.harness.get_by_label(english(Text::DeviceMenu)).click();
+        self.harness.run_steps(SETTLE_FRAMES);
+        self.harness
+            .get_by_role_and_label(Role::Button, english(Text::SearchFromMenu))
+            .click();
+    }
+
+    /// Opens the search from the device menu and waits for the list.
+    async fn search_from_menu(&mut self) {
+        self.open_menu_search();
+        self.step_until(|harness| harness.query_by_role(Role::CheckBox).is_some())
+            .await;
+        // The modal is centred and moves while its content grows; a click needs it at rest.
+        self.harness.run_steps(SETTLE_FRAMES);
+    }
+
+    fn click(&mut self, text: Text) {
+        self.harness.get_by_label(english(text)).click();
+        self.harness.run_steps(SETTLE_FRAMES);
+    }
+
+    fn written(&self) -> Configuration {
+        load_configuration(&self.configuration_path()).expect("configuration")
+    }
+}
+
+#[tokio::test]
+async fn menu_search_adds_new_receiver_and_restarts() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let names_after = [DEVICE, SECOND_DEVICE, SIMULATED_RECEIVER_NAME];
+    let mut editing = Editing::online(&devices).await;
+    editing.simulator.wait_for_telnet_clients_exactly(2).await;
+    editing.harness.get_by_label(SECOND_DEVICE).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    editing.search_from_menu().await;
+    let row = editing.harness.get_by_role(Role::CheckBox);
+    assert_eq!(row.accesskit_node().toggled(), Some(Toggled::True));
+    editing
+        .harness
+        .get_by_label_contains(SIMULATED_RECEIVER_NAME);
+    editing.click(Text::DiscoveryApply);
+
+    let appeared =
+        |harness: &Harness<'_, DenonApp>| harness.query_by_label(SIMULATED_RECEIVER_NAME).is_some();
+    editing.step_until(appeared).await;
+    editing
+        .step_until(|harness| online_devices(harness) == names_after.len())
+        .await;
+    let written = editing.written().devices;
+    let names: Vec<&str> = written.iter().map(|device| device.name.as_str()).collect();
+    assert_eq!(names, names_after);
+    assert_eq!(editing.backups(), 1);
+    let replaced = editing.simulator.wait_for_telnet_clients_exactly(3);
+    assert!(
+        tokio::time::timeout(SHUTDOWN_DEADLINE, replaced)
+            .await
+            .is_ok(),
+        "the old connections were not replaced"
+    );
+    let selected = editing.harness.get_by_label(SECOND_DEVICE);
+    assert_eq!(selected.accesskit_node().toggled(), Some(Toggled::True));
+}
+
+#[tokio::test]
+async fn menu_search_updates_moved_receiver() {
+    let mut editing = Editing::online(&[(SIMULATED_RECEIVER_NAME, ALIAS_HOST)]).await;
+
+    editing.search_from_menu().await;
+    let moved = format!(
+        "{SIMULATED_RECEIVER_NAME}: {} {SIMULATED_RECEIVER_HOST}",
+        english(Text::DiscoveryNow)
+    );
+    editing.harness.get_by_label_contains(&moved);
+    editing.click(Text::DiscoveryApply);
+    editing
+        .step_until(|harness| harness.query_by_role(Role::CheckBox).is_none())
+        .await;
+    editing.step_until(is_online).await;
+
+    let devices = editing.written().devices;
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].host, SIMULATED_RECEIVER_HOST);
+    assert_eq!(editing.backups(), 1);
+}
+
+#[tokio::test]
+async fn a_refused_edit_keeps_old_configuration() {
+    let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
+    editing.search_from_menu().await;
+    let clashing = format!(
+        "{}[[devices]]\nname = \"{SIMULATED_RECEIVER_NAME}\"\nhost = \"{ALIAS_HOST}\"\n",
+        std::fs::read_to_string(editing.configuration_path()).expect("read")
+    );
+    let changed = format!("{REPLACEMENT_MARKER}{clashing}");
+    std::fs::write(editing.configuration_path(), &changed).expect("write");
+
+    editing.click(Text::DiscoveryApply);
+
+    editing
+        .harness
+        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+    let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(content, changed);
+    assert_eq!(editing.backups(), 0);
+    assert!(editing.harness.query_by_role(Role::CheckBox).is_none());
+    assert!(is_online(&editing.harness));
+    let one_client = editing.simulator.wait_for_telnet_clients_exactly(1);
+    assert!(tokio::time::timeout(WAIT_SLICE, one_client).await.is_ok());
+}
+
+#[tokio::test]
+async fn apply_after_a_hand_edit_of_the_file_is_refused() {
+    let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
+    editing.search_from_menu().await;
+    let handmade = format!(
+        "{}
+[[devices]]
+name = \"Handmade\"
+host = \"{SIMULATED_RECEIVER_HOST}\"
+",
+        std::fs::read_to_string(editing.configuration_path()).expect("read")
+    );
+    std::fs::write(editing.configuration_path(), &handmade).expect("write");
+
+    editing.click(Text::DiscoveryApply);
+
+    let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(content, handmade);
+    assert_eq!(editing.backups(), 0);
+    editing
+        .harness
+        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+    assert!(is_online(&editing.harness));
+}
+
+#[tokio::test]
+async fn search_is_not_offered_for_an_unreadable_file() {
+    let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
+    std::fs::write(
+        editing.configuration_path(),
+        "[[devices]
+broken",
+    )
+    .expect("write");
+
+    editing.open_menu_search();
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    let search = editing
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::SearchForReceivers));
+    assert!(search.accesskit_node().is_disabled());
+    assert!(editing.harness.query_by_role(Role::CheckBox).is_none());
+    editing
+        .harness
+        .get_by_label_contains(english(Text::NoticeConfigurationUnreadable));
 }

@@ -130,7 +130,7 @@ async fn execute(
     let connector = &environment.connector;
     match &cli.action {
         Action::Discover { host } => {
-            execute::discover(connector, host, cli.json, stdout).await?;
+            execute::discover(connector, host.as_deref(), cli.json, stdout).await?;
         }
         Action::Devices => {
             let (configuration_path, configuration, _) = configured(cli, environment)?;

@@ -165,10 +165,14 @@ async fn read_from(
 
 pub async fn discover(
     connector: &Connector,
-    host: &str,
+    host: Option<&str>,
     json: bool,
     stdout: &mut impl Write,
 ) -> Result<(), CliError> {
+    let Some(host) = host else {
+        let found = connector.search().await;
+        return Ok(output::write_found_receivers(stdout, &found, json)?);
+    };
     let players = connector.discover(host).await?;
     Ok(output::write_players(stdout, &players, json)?)
 }

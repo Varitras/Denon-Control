@@ -60,6 +60,7 @@ fn device(receiver: &SimulatedReceiver, web_control_url: Option<String>) -> Devi
     DeviceConfiguration {
         name: "Simulated".to_owned(),
         host: receiver.telnet_address().ip().to_string(),
+        mac: None,
         web_control_url,
     }
 }

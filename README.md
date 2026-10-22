@@ -65,6 +65,9 @@ host = "192.0.2.11"
 expected path; the program never creates it. Device names are matched case-insensitively and must
 be unique; a device may not be named `all`.
 
+An entry may also carry `mac = "AA:BB:CC:DD:EE:FF"` (optional). Receiver discovery writes it so a
+receiver that got a new address is recognised and updated instead of being added a second time.
+
 ### Usage
 
 ```text
@@ -104,7 +107,7 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `read speaker-map` | The speaker configuration. |
 | `read snapshot` | Complete state and capabilities. |
 | `devices` | List the configured devices and the file they came from. |
-| `discover <host>` | Find further receivers through HEOS, starting from a known host. |
+| `discover [host]` | Without a host, search the local network for receivers (sent from every active IPv4 network interface) and print a `config.toml` snippet (MAC address included when the receiver reports one). With a host, find further receivers through HEOS, starting from that known host. |
 
 Slot numbers and indices outside what the receiver supports are refused (exit code 1).
 
@@ -172,12 +175,17 @@ and keeps its files next to the executable:
 
 | File | Purpose |
 | --- | --- |
-| `config.toml` | The receivers, in the format shown above. Read at start; the app never writes it. |
+| `config.toml` | The receivers, in the format shown above. Read at start; written only when you press **Apply** in a receiver search (see below). |
+| `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every **Apply** that edits it. Never overwritten or deleted by the app. |
 | `denon-desktop.log` | Log, rolled once to `denon-desktop.log.1` above 1 MB. |
 | `denon-desktop.state.toml` | The chosen language. |
 
-If `config.toml` is missing, unreadable or invalid (including duplicate device names), the window
-opens anyway and shows the expected path, the reason and an example file, in German and English.
+If `config.toml` is unreadable or invalid (including duplicate device names), the window opens
+anyway and shows the expected path, the reason and an example file, in German and English. If it
+is missing, the window also offers **Search for receivers**, which lists the receivers found on
+the local network with check boxes (all checked); **Apply** creates `config.toml` from the checked
+ones and starts the dashboard. When nothing is found you can type an address by hand; it is
+checked like a found receiver.
 
 A tab shows three columns (stacked in a narrow window):
 
@@ -188,7 +196,18 @@ A tab shows three columns (stacked in a narrow window):
 - **Sound:** sound mode, Dirac slot, tone control, subwoofer levels, channel levels and what is
   playing.
 
-The device menu switches the whole receiver off after a confirmation. While a receiver is not
+The device menu switches the whole receiver off after a confirmation. Its entry **Search for
+receivers…** looks for receivers on the local network while the dashboard keeps running and lists
+them: new receivers and receivers that now have another address ("now 192.0.2.52") with a check
+box, receivers that are configured already without one. `config.toml` is edited only when you
+press **Apply**, and only with the checked entries: comments and order of the existing entries
+stay, the previous file is kept as a `.bak` backup next to it, and nothing invalid is written.
+After a successful **Apply** the app reloads the file and reconnects to all receivers; the tab
+you were looking at stays selected. **Apply** compares the file with what the search saw: if it
+changed meanwhile, a notice asks you to search again, and if the edit is refused for another
+reason, a notice says why; in both cases the file and the running dashboard stay as they were.
+If `config.toml` cannot be read when the search opens, the search shows why and does not run.
+The search only reads from the receivers; it never sends a Telnet command. While a receiver is not
 reachable its tab shows a grey status dot (hover it for the status), its last values stay
 visible but dimmed with the note "Reconnecting…", and nothing is sent until the connection returns.
 
@@ -198,7 +217,8 @@ once and remembers it; the first start follows the Windows display language. Dra
 slider sends at most one command per 100 ms and ends on the value where it was released.
 
 If the folder is not writable, no log file is written and the app runs without one. Closing the
-window can take up to 5 seconds while a receiver does not answer.
+window, or applying a change in the receiver search, can take up to 5 seconds while a receiver
+does not answer.
 
 ## Checks
 

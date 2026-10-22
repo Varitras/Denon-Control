@@ -32,6 +32,8 @@ pub struct Dashboard {
     state_folder: PathBuf,
     /// The device the "switch whole receiver off" confirmation was opened for.
     confirming_power_off: Option<String>,
+    /// The device menu asked for the search for receivers; the app answers it.
+    search_requested: bool,
     theme_applied: bool,
 }
 
@@ -46,6 +48,7 @@ impl Dashboard {
             },
             state_folder,
             confirming_power_off: None,
+            search_requested: false,
             theme_applied: false,
         }
     }
@@ -72,6 +75,11 @@ impl Dashboard {
         requests
     }
 
+    /// Whether the user asked for the search for receivers since the last call.
+    pub fn take_search_request(&mut self) -> bool {
+        std::mem::take(&mut self.search_requested)
+    }
+
     /// egui keeps a style per OS theme; the app's tokens follow the OS light or dark mode.
     pub fn follow_system_theme(&mut self, ctx: &Context) {
         let dark = ctx
@@ -91,6 +99,7 @@ impl Dashboard {
             HeaderRequest::Select(index) => self.selected = index,
             HeaderRequest::Loud(loud) => self.view.loud = loud,
             HeaderRequest::Language(language) => self.change_language(language),
+            HeaderRequest::SearchForReceivers => self.search_requested = true,
             HeaderRequest::AskSystemPowerOff => {
                 self.confirming_power_off =
                     devices.get(self.selected).map(|model| model.name.clone());

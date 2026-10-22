@@ -3,7 +3,10 @@
 
 mod heos;
 mod http;
+mod ssdp;
 mod telnet;
+
+pub use ssdp::SsdpAnswer;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -14,7 +17,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::OwnedWriteHalf;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
@@ -116,6 +119,7 @@ pub struct SimulatedReceiver {
     telnet: Arc<telnet::TelnetSide>,
     http: Arc<http::HttpSide>,
     heos: Arc<heos::HeosSide>,
+    ssdp: Arc<ssdp::SsdpSide>,
     telnet_address: SocketAddr,
     http_address: SocketAddr,
     tls_address: SocketAddr,
@@ -142,6 +146,14 @@ impl SimulatedReceiver {
         let (tls_listener, tls_address) = bind().await;
         let (closed_listener, closed_address) = bind().await;
         let (heos_listener, heos_address) = bind().await;
+        let ssdp_socket = UdpSocket::bind((SIMULATOR_HOST, 0))
+            .await
+            .expect("simulator binds a localhost UDP port");
+        let ssdp = Arc::new(ssdp::SsdpSide::new(
+            ssdp_socket
+                .local_addr()
+                .expect("bound socket has an address"),
+        ));
 
         let telnet_side = Arc::clone(&telnet);
         let http_side = Arc::clone(&http);
@@ -163,12 +175,18 @@ impl SimulatedReceiver {
             tokio::spawn(accept_loop(heos_listener, move |stream| {
                 heos::serve(stream, Arc::clone(&heos_side))
             })),
+            tokio::spawn(ssdp::serve(
+                ssdp_socket,
+                Arc::clone(&ssdp),
+                format!("http://{http_address}/"),
+            )),
         ];
         Self {
             profile,
             telnet,
             http,
             heos,
+            ssdp,
             telnet_address,
             http_address,
             tls_address,
@@ -212,6 +230,16 @@ impl SimulatedReceiver {
     /// `http://127.0.0.1:<port>`; Device info, AppCommand, `/ajax` and Dirac share this server.
     pub fn http_base(&self) -> String {
         format!("http://{}", self.http_address)
+    }
+
+    /// The UDP address an `M-SEARCH` can be sent to; it answers like the receiver's SSDP.
+    pub fn ssdp_address(&self) -> SocketAddr {
+        self.ssdp.address
+    }
+
+    /// Later searches get `answer` instead of the default device types.
+    pub fn set_ssdp_answer(&self, answer: SsdpAnswer) {
+        self.ssdp.set_answer(answer);
     }
 
     pub fn heos_address(&self) -> SocketAddr {

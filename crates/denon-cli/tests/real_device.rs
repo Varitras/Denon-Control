@@ -66,6 +66,7 @@ async fn current_main_volume(host: &str) -> f32 {
     let handle = Receiver::spawn(DeviceConfiguration {
         name: DEVICE_NAME.to_owned(),
         host: host.to_owned(),
+        mac: None,
         web_control_url: None,
     });
     let mut events = handle.subscribe();

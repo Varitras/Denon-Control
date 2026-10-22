@@ -2,11 +2,19 @@
 //! failure kinds, and the bounded append-only log file.
 
 use std::ffi::OsString;
+use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use crate::{Configuration, Error};
+
+mod edit;
+
+pub use edit::{
+    ConfigurationEditError, DeviceChange, apply_changes, configuration_snippet,
+    create_configuration, plan_changes,
+};
 
 pub const CONFIGURATION_FILE: &str = "config.toml";
 
@@ -29,6 +37,20 @@ pub enum ConfigurationLoadError {
     Missing { path: PathBuf },
     Unreadable { path: PathBuf, error: io::Error },
     Invalid { path: PathBuf, error: Error },
+}
+
+impl fmt::Display for ConfigurationLoadError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing { path } => write!(formatter, "{} does not exist", path.display()),
+            Self::Unreadable { path, error } => {
+                write!(formatter, "cannot read {}: {error}", path.display())
+            }
+            Self::Invalid { path, error } => {
+                write!(formatter, "{} is invalid: {error}", path.display())
+            }
+        }
+    }
 }
 
 /// The folder of the running executable, where portable applications keep their files.

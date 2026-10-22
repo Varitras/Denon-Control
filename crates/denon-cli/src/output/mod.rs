@@ -4,6 +4,7 @@
 mod command;
 mod devices;
 mod dirac;
+mod discovery;
 mod layout;
 mod media;
 mod players;
@@ -16,6 +17,7 @@ mod xml;
 pub use command::{CommandResult, describe, write_command_results};
 pub use devices::{DeviceLine, DevicesReport};
 pub use dirac::write_dirac_slots;
+pub use discovery::{FoundReceiverReport, write_found_receivers};
 pub use layout::write_json;
 pub use media::{NowPlayingReport, write_now_playing};
 pub use players::{PlayerReport, write_players};

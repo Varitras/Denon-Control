@@ -2,12 +2,15 @@
 
 #[cfg(feature = "test-support")]
 use std::collections::BTreeMap;
+#[cfg(feature = "test-support")]
+use std::net::SocketAddr;
 use std::time::Duration;
 
 #[cfg(feature = "test-support")]
 use denon_core::DevicePorts;
 use denon_core::{
-    ConnectionState, DeviceConfiguration, Event, HeosPlayer, Receiver, ReceiverHandle, Startup,
+    ConnectionState, DeviceConfiguration, Event, FoundReceiver, HeosPlayer, Receiver,
+    ReceiverHandle, Startup,
 };
 use tokio::sync::broadcast::error::RecvError;
 
@@ -25,6 +28,17 @@ pub struct Connector {
     /// cannot come from `ports`.
     #[cfg(feature = "test-support")]
     heos_port: Option<u16>,
+    #[cfg(feature = "test-support")]
+    ssdp: Option<SsdpTarget>,
+}
+
+/// Where the simulator answers the network search, standing in for the multicast group.
+#[cfg(feature = "test-support")]
+#[derive(Debug, Clone)]
+struct SsdpTarget {
+    address: SocketAddr,
+    ports: DevicePorts,
+    wait: Duration,
 }
 
 impl Connector {
@@ -37,12 +51,23 @@ impl Connector {
         Self {
             ports,
             heos_port: None,
+            ssdp: None,
         }
     }
 
     #[cfg(feature = "test-support")]
     pub fn with_heos_port(mut self, port: u16) -> Self {
         self.heos_port = Some(port);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_ssdp(mut self, address: SocketAddr, ports: DevicePorts, wait: Duration) -> Self {
+        self.ssdp = Some(SsdpTarget {
+            address,
+            ports,
+            wait,
+        });
         self
     }
 
@@ -60,6 +85,16 @@ impl Connector {
             return Ok(denon_core::discover_via_heos_with_port(host, port).await?);
         }
         Ok(denon_core::discover_via_heos(host).await?)
+    }
+
+    /// Searches the local network for receivers; no answers give an empty list.
+    pub async fn search(&self) -> Vec<FoundReceiver> {
+        #[cfg(feature = "test-support")]
+        if let Some(target) = &self.ssdp {
+            return denon_core::discover_receivers_with(target.address, target.ports, target.wait)
+                .await;
+        }
+        denon_core::discover_receivers().await
     }
 
     /// The core reconnects forever, so the deadline lives here: past it the handle is shut

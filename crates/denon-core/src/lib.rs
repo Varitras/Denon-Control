@@ -3,10 +3,12 @@ mod auxiliary;
 mod configuration;
 mod connection;
 mod devices;
+mod discovery;
 mod error;
 pub mod files;
 mod heos_link;
 mod http;
+mod mac;
 mod queue;
 #[cfg(feature = "test-support")]
 mod simulator;
@@ -36,7 +38,11 @@ pub use denon_protocol::{
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;
 pub use devices::{Devices, discover_via_heos};
-pub use error::Error;
+pub use discovery::{FoundReceiver, confirm_receiver, discover_receivers};
 #[cfg(feature = "test-support")]
-pub use simulator::{SimulatedReceiver, SimulatorProfile};
+pub use discovery::{confirm_receiver_with, discover_receivers_with};
+pub use error::Error;
+pub use mac::MacAddress;
+#[cfg(feature = "test-support")]
+pub use simulator::{SimulatedReceiver, SimulatorProfile, SsdpAnswer};
 pub use volume_guard::{MAXIMUM_QUIET_DECIBELS, QuietRefusal, check_step, check_volume};
