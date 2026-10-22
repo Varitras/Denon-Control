@@ -1,10 +1,15 @@
 //! Desktop dashboard for Denon receivers.
 
+pub mod app;
 pub mod bridge;
+pub mod logging;
 pub mod model;
 pub mod settings;
 pub mod text;
 pub mod ui;
+pub mod window;
+
+pub use app::DenonApp;
 
 use std::path::PathBuf;
 
@@ -68,7 +73,7 @@ impl Dashboard {
     }
 
     /// egui keeps a style per OS theme; the app's tokens follow the OS light or dark mode.
-    fn follow_system_theme(&mut self, ctx: &Context) {
+    pub fn follow_system_theme(&mut self, ctx: &Context) {
         let dark = ctx
             .system_theme()
             .map_or(self.view.dark, |theme| theme == Theme::Dark);

@@ -112,6 +112,11 @@ texts! {
     NoticeUnsupported => ("Vom Receiver nicht unterstützt", "Not supported by the receiver"),
     NoticeFailed => ("Anfrage fehlgeschlagen", "Request failed"),
     NoticeUnreachable => ("Receiver nicht erreichbar", "Receiver not reachable"),
+    ConfigurationMissing => ("Es wurde keine Konfiguration gefunden. Lege diese Datei an:", "No configuration was found. Create this file:"),
+    ConfigurationUnreadable => ("Die Konfiguration kann nicht gelesen werden:", "The configuration cannot be read:"),
+    ConfigurationInvalid => ("Die Konfiguration ist ungültig:", "The configuration is invalid:"),
+    ConfigurationExample => ("Beispiel für den Inhalt", "Example content"),
+    ProgramFolderUnknown => ("Der Ordner des Programms ist nicht bekannt.", "The program's folder is not known."),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {

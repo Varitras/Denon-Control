@@ -307,6 +307,13 @@ impl DeviceModel {
         self.pending.cancel(request_id);
     }
 
+    /// A request the bridge would not take: releases it and tells the user that the receiver
+    /// cannot be reached.
+    pub fn not_sent(&mut self, request_id: RequestId) {
+        self.cancel_pending(request_id);
+        self.notice = Some(Notice::Unreachable);
+    }
+
     /// Answers one request. The control shows `state` again either way: the receiver's value is
     /// the only truth. A result for a request that already timed out changes nothing.
     pub fn on_result(&mut self, request_id: RequestId, result: Result<Confirmation, Error>) {
@@ -443,6 +450,24 @@ mod tests {
 
     fn online_model() -> DeviceModel {
         DeviceModel::from_snapshot("Living room", snapshot(ConnectionState::Online, 2))
+    }
+
+    #[test]
+    fn a_request_the_bridge_would_not_take_is_released_with_an_unreachable_notice() {
+        let mut model = online_model();
+        let action = Action::ZonePower {
+            zone: Zone::Main,
+            on: true,
+        };
+        let Outcome::Send(_, request_id) = model.submit(&action, 0.0, false) else {
+            panic!("the action is sent");
+        };
+        assert!(model.pending().is_pending(action.control()));
+
+        model.not_sent(request_id);
+
+        assert!(!model.pending().is_pending(action.control()));
+        assert_eq!(model.notice(), Some(&Notice::Unreachable));
     }
 
     #[test]

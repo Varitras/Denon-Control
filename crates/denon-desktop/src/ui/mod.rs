@@ -4,6 +4,7 @@
 pub mod controls;
 pub mod header;
 pub mod layout;
+pub mod problem;
 pub mod signal;
 pub mod sound;
 pub mod speaker_grid;

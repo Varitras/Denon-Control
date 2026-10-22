@@ -1,23 +1,26 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use eframe::egui;
-
-const WINDOW_TITLE: &str = "Denon Control";
-
-struct Placeholder;
-
-impl eframe::App for Placeholder {
-    fn ui(&mut self, _ui: &mut egui::Ui, _frame: &mut eframe::Frame) {}
-}
+use denon_core::files::executable_folder;
+use denon_desktop::DenonApp;
+use denon_desktop::logging::{self, LOG_FILE};
+use denon_desktop::ui::theme::install_fonts;
+use denon_desktop::window::{WINDOW_TITLE, native_options};
 
 fn main() -> eframe::Result {
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title(WINDOW_TITLE),
-        ..Default::default()
-    };
+    let folder = executable_folder();
+    if let Ok(folder) = &folder {
+        // The release build has no console, so a log that cannot be opened has nowhere to
+        // report to; the app runs without one.
+        let _ = logging::init(&folder.join(LOG_FILE));
+    }
     eframe::run_native(
         WINDOW_TITLE,
-        options,
-        Box::new(|_creation_context| Ok(Box::new(Placeholder))),
+        native_options(),
+        Box::new(move |creation_context| {
+            install_fonts(&creation_context.egui_ctx);
+            let context = creation_context.egui_ctx.clone();
+            let app = DenonApp::start(folder, move || context.request_repaint());
+            Ok(Box::new(app))
+        }),
     )
 }
