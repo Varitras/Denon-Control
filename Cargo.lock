@@ -941,6 +941,7 @@ dependencies = [
  "egui_kittest",
  "serde",
  "tempfile",
+ "tokio",
  "toml",
  "tracing",
  "windows-sys 0.61.2",

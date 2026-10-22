@@ -31,6 +31,9 @@ macro_rules! token_enumeration {
         }
 
         impl $known {
+            /// Every variant, generated with the enum so it cannot drift from it.
+            pub const ALL: &[$known] = &[$($known::$variant),+];
+
             pub fn token(self) -> &'static str {
                 match self {
                     $(Self::$variant => $token),+

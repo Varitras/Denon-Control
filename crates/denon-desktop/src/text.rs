@@ -70,6 +70,11 @@ texts! {
     Treble => ("Höhen", "Treble"),
     Subwoofer => ("Subwoofer", "Subwoofer"),
     NowPlaying => ("Aktuelle Wiedergabe", "Now playing"),
+    SoundGroupStereo => ("Stereo und Direkt", "Stereo and direct"),
+    SoundGroupDolby => ("Dolby", "Dolby"),
+    SoundGroupDts => ("DTS", "DTS"),
+    SoundGroupMultiChannelInput => ("Mehrkanal-Eingang", "Multi-channel input"),
+    SoundGroupOther => ("Weitere Modi", "Other modes"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {
