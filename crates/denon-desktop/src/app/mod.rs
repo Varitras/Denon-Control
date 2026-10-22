@@ -60,10 +60,24 @@ impl DenonApp {
     /// Runs with an already started bridge; `start` is this with the configured receivers.
     pub fn with_bridge(folder: PathBuf, device_names: &[String], bridge: Bridge) -> Self {
         let language = saved_language(&folder);
-        Self {
-            dashboard: Dashboard::new(language, folder),
-            content: Content::Running(Session::new(bridge, device_names)),
+        let session = Session::new(bridge, device_names);
+        let unstarted = session.unstarted(device_names);
+        if unstarted.is_empty() {
+            return Self {
+                dashboard: Dashboard::new(language, folder),
+                content: Content::Running(session),
+            };
         }
+        tracing::error!(
+            ?unstarted,
+            "no connection could be started for these devices"
+        );
+        session.shutdown();
+        Self::failed(
+            folder,
+            language,
+            StartupProblem::DevicesNotStarted(unstarted),
+        )
     }
 
     fn failed(folder: PathBuf, language: Language, problem: StartupProblem) -> Self {

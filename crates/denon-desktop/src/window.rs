@@ -101,6 +101,9 @@ fn glyph_coverage(x: u32, y: u32) -> f32 {
     inside as f32 / (GLYPH_SAMPLES * GLYPH_SAMPLES) as f32
 }
 
+/// Coordinates are pixels on the 64 px icon grid, vertically centred on y = 32: the body spans
+/// x 14 to 24, the cone widens from x 24 to 38 (half height 7 to 19), and one sound wave is a
+/// ring of radius 11 to 15 around the cone's mouth at (38, 32), kept to x 44 and beyond.
 fn in_glyph(x: f32, y: f32) -> bool {
     let body = (14.0..24.0).contains(&x) && (25.0..39.0).contains(&y);
     let cone_progress = (x - 24.0) / 14.0;

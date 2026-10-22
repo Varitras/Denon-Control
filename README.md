@@ -197,6 +197,9 @@ only and is never stored. The language switch **DE | EN** in the header changes 
 once and remembers it; the first start follows the Windows display language. Dragging the volume
 slider sends at most one command per 100 ms and ends on the value where it was released.
 
+If the folder is not writable, no log file is written and the app runs without one. Closing the
+window can take up to 5 seconds while a receiver does not answer.
+
 ## Checks
 
 `check.ps1` is the definition of done. It runs formatting, a dependency guard, clippy, the tests,

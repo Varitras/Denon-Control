@@ -28,6 +28,15 @@ impl Session {
         Self { bridge, models }
     }
 
+    /// The names among `device_names` the bridge has no connection for.
+    pub fn unstarted(&self, device_names: &[String]) -> Vec<String> {
+        device_names
+            .iter()
+            .filter(|name| !self.models.iter().any(|model| &model.name == *name))
+            .cloned()
+            .collect()
+    }
+
     pub fn models(&self) -> &[DeviceModel] {
         &self.models
     }
