@@ -73,3 +73,37 @@ fn draw_cell(ui: &Ui, origin: Pos2, cell: &ChannelCell, id_salt: &str) {
         text_colour,
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use denon_core::{ChannelCell, ChannelPresence};
+    use eframe::egui::Role;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::show;
+    use crate::ui::testing;
+
+    fn cell(label: &'static str, row: u8, column: u8) -> ChannelCell {
+        ChannelCell {
+            label,
+            index: column,
+            row,
+            column,
+            presence: ChannelPresence::Active,
+        }
+    }
+
+    #[test]
+    fn cells_beyond_the_grid_are_not_drawn() {
+        let cells = vec![cell("FL", 0, 1), cell("X", 0, 5), cell("Y", u8::MAX, 0)];
+        let mut harness = Harness::new_ui(move |ui| {
+            if testing::ready(ui) {
+                show(ui, &cells, "grid");
+            }
+        });
+        harness.run_steps(3);
+        assert!(harness.query_by_role_and_label(Role::Cell, "FL").is_some());
+        assert!(harness.query_by_role_and_label(Role::Cell, "X").is_none());
+    }
+}

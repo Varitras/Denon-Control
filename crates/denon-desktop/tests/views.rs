@@ -512,3 +512,55 @@ fn theme_follows_the_system_light_mode() {
     assert!(!harness.state().dashboard.view.dark);
     assert_eq!(Tokens::get(&harness.ctx), Tokens::light());
 }
+
+#[test]
+fn receiver_already_off_cannot_be_switched_off_again() {
+    let mut state = playing_state();
+    state.system_power = Some(false);
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let item = harness.get_by_role_and_label(Role::Button, english(Text::SwitchReceiverOff));
+    assert!(item.accesskit_node().is_disabled());
+}
+
+/// The buttons on the same line as `label`.
+fn buttons_in_row(harness: &Harness<'_, Fixture>, label: &str) -> Vec<bool> {
+    let row = harness.get_by_label(label).rect();
+    harness
+        .get_all_by_role(Role::Button)
+        .filter(|button| (button.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .map(|button| button.accesskit_node().is_disabled())
+        .collect()
+}
+
+#[test]
+fn tone_steppers_wait_for_tone_control() {
+    let off = harness(vec![living_room()], WIDE);
+    assert!(
+        off.query_by_label(english(Text::ToneControlIsOff))
+            .is_some()
+    );
+    for label in [Text::Bass, Text::Treble] {
+        let disabled = buttons_in_row(&off, english(label));
+        assert_eq!(disabled, vec![true, true], "{label:?}");
+    }
+
+    let mut state = playing_state();
+    state.audio.tone_control = Some(true);
+    let on = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(on.query_by_label(english(Text::ToneControlIsOff)).is_none());
+    assert_eq!(buttons_in_row(&on, english(Text::Bass)), vec![false, false]);
+}
+
+#[test]
+fn cells_outside_the_grid_are_counted_not_drawn() {
+    let mut model = with_speaker_map(0);
+    if let Some(map) = model.state.speaker_map.as_mut() {
+        map.input_signal.push(cell("X", 40, 0, 5, true));
+    }
+    let harness = harness(vec![model], WIDE);
+    assert!(harness.query_by_role_and_label(Role::Cell, "X").is_none());
+    let skipped = english(Text::SkippedEntries);
+    assert!(harness.query_by_label(&format!("{skipped}: 1")).is_some());
+}

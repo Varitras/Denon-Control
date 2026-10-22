@@ -66,6 +66,7 @@ texts! {
     DiracSlot => ("Dirac-Speicher", "Dirac slot"),
     DiracOff => ("Dirac aus", "Dirac off"),
     ToneControl => ("Klangregelung", "Tone control"),
+    ToneControlIsOff => ("Klangregelung ist aus", "Tone control is off"),
     Bass => ("Bass", "Bass"),
     Treble => ("Höhen", "Treble"),
     Subwoofer => ("Subwoofer", "Subwoofer"),
