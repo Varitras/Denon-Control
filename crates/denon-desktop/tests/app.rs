@@ -16,7 +16,7 @@ use denon_core::{
 use denon_desktop::DenonApp;
 use denon_desktop::app::search::{BoxFuture, Discoverer, Services};
 use denon_desktop::bridge::{Bridge, SHUTDOWN_DEADLINE};
-use denon_desktop::settings::{DesktopState, save_state};
+use denon_desktop::settings::{DesktopState, load_state, save_state};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
 use eframe::egui::accesskit::Toggled;
@@ -124,6 +124,7 @@ fn unknown_program_folder_shows_message_window() {
     assert!(harness.query_by_label(english(Text::SetUpAgain)).is_none());
     assert!(harness.query_by_label(german(Text::SetUpAgain)).is_none());
 }
+
 struct Running {
     simulator: SimulatedReceiver,
     harness: Harness<'static, DenonApp>,
@@ -305,6 +306,7 @@ fn a_bridge_without_all_devices_shows_a_plain_message() {
     assert_settings_message(&harness);
     assert_eq!(harness.query_all_by_label_contains(DEVICE).count(), 0);
 }
+
 /// Short: the simulator answers at once, a silent target must not slow the tests down.
 const SEARCH_WAIT: Duration = Duration::from_millis(300);
 const SIMULATED_RECEIVER_NAME: &str = "PLAYER_NAME_1";
@@ -930,4 +932,121 @@ async fn a_file_changed_meanwhile_refuses_rename_and_remove() {
     assert_eq!(content, changed);
     assert_eq!(editing.backups(), 0);
     assert_eq!(online_devices(&editing.harness), devices.len());
+}
+
+/// What a failed action may show: the plain sentence, never the file, a path or the reason.
+fn assert_no_technical_texts(harness: &Harness<'_, DenonApp>, folder: &Path) {
+    let path = folder.display().to_string();
+    for forbidden in ["config.toml", "TOML", "os error", "\\", path.as_str()] {
+        let found = harness.query_all_by_label_contains(forbidden).count();
+        assert_eq!(found, 0, "{forbidden:?} is on screen");
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_file_under_an_open_dialog_shows_only_a_plain_sentence() {
+    let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+    std::fs::write(editing.configuration_path(), "[[devices]\nbroken").expect("write");
+
+    editing.click(Text::RenameApply);
+
+    editing
+        .harness
+        .get_by_label(english(Text::NoticeConfigurationUnreadable));
+    assert_no_technical_texts(&editing.harness, editing.folder.path());
+}
+
+#[tokio::test]
+async fn a_failed_write_in_the_setup_shows_only_a_plain_sentence() {
+    let mut searching = Searching::start(true).await;
+    searching.search_until_listed().await;
+    std::fs::remove_dir_all(searching.folder.path()).expect("remove the folder");
+
+    searching.click(Text::DiscoveryApply);
+
+    searching
+        .harness
+        .get_by_label(english(Text::NoticeWriteFailed));
+    assert_no_technical_texts(&searching.harness, searching.folder.path());
+}
+
+#[tokio::test]
+async fn a_host_edited_meanwhile_refuses_rename() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+    let text = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    let edited = text.replacen(ALIAS_HOST, SIMULATED_RECEIVER_HOST, 1);
+    std::fs::write(editing.configuration_path(), &edited).expect("write");
+
+    editing.click(Text::RenameApply);
+
+    editing
+        .harness
+        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+    let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(content, edited);
+    assert_eq!(editing.backups(), 0);
+}
+
+#[tokio::test]
+async fn enter_applies_a_valid_name() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+
+    editing.harness.key_press(Key::Enter);
+    editing
+        .step_until(|harness| harness.query_by_label(NEW_NAME).is_some())
+        .await;
+
+    assert_eq!(editing.written().devices[0].name, NEW_NAME);
+}
+
+#[tokio::test]
+async fn enter_does_not_apply_a_name_that_cannot_be_used() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name("bedroom");
+
+    editing.harness.key_press(Key::Enter);
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    editing.harness.get_by_label(english(Text::NameTaken));
+    assert_eq!(editing.backups(), 0);
+}
+
+#[test]
+fn the_message_window_switches_the_language() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(folder.path().join("config.toml"), "[[devices]\nbroken").expect("write");
+    let mut harness = problem_harness(folder.path());
+    harness.get_by_label(english(Text::SettingsUnreadable));
+
+    harness.get_by_label(german(Text::LanguageGerman)).click();
+    harness.run_steps(SETTLE_FRAMES);
+
+    harness.get_by_label(german(Text::SettingsUnreadable));
+    assert_eq!(load_state(folder.path()).language, Some(Language::German));
+}
+
+#[tokio::test]
+async fn the_setup_screen_switches_the_language() {
+    let mut searching = Searching::start(true).await;
+    searching.harness.get_by_label(english(Text::SetupTitle));
+
+    searching
+        .harness
+        .get_by_label(german(Text::LanguageGerman))
+        .click();
+    searching.harness.run_steps(SETTLE_FRAMES);
+
+    searching.harness.get_by_label(german(Text::SetupTitle));
+    let saved = load_state(searching.folder.path());
+    assert_eq!(saved.language, Some(Language::German));
 }
