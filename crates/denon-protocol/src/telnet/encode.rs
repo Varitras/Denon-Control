@@ -5,6 +5,7 @@ use super::parse::{FIRST_SUBWOOFER, OFF, ON, STANDBY};
 use crate::change::{KnownSource, SoundMode, Source, Zone};
 use crate::command::{Command, QueryTarget};
 use crate::level::LEVEL_ZERO;
+use crate::volume::MAXIMUM_SET_VOLUME;
 use crate::{Capabilities, ChannelLevel, ProtocolError, Volume};
 
 const CAPABILITIES_UNKNOWN: &str = "capabilities not yet known";
@@ -18,8 +19,6 @@ const FORBIDDEN_LINE: &str = "line contains a forbidden fragment";
 const FORBIDDEN_FRAGMENTS: &[&str] = &["CVZRL", "MEMORY", "formiPhoneApp", "\r", "\n"];
 const ZONES_WITH_ZONE2: u8 = 2;
 
-/// Highest absolute volume the protocol sheet accepts: `98` = +18 dB.
-const MAXIMUM_SET_VOLUME: f32 = 98.0;
 /// The receiver operates bass and treble only within -6..+6 dB (`44`-`56`).
 const BASS_TREBLE_DECIBELS: RangeInclusive<i8> = -6..=6;
 /// `38`-`62`; `00` (subwoofer off) is not offered.

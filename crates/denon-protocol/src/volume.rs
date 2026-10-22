@@ -3,6 +3,11 @@ use crate::ProtocolError;
 pub(crate) const HALF_STEPS_PER_UNIT: f32 = 2.0;
 pub(crate) const MAXIMUM_HALF_STEPS: u16 = 199;
 pub(crate) const DECIBEL_OFFSET: f32 = 80.0;
+/// Highest absolute volume the protocol sheet accepts for a set: `98` = +18 dB, whatever limit
+/// the device reports.
+pub const MAXIMUM_SET_VOLUME: f32 = 98.0;
+/// `MAXIMUM_SET_VOLUME` as decibels.
+pub const MAXIMUM_SET_DECIBELS: f32 = MAXIMUM_SET_VOLUME - DECIBEL_OFFSET;
 const HALF_STEP_DIGIT: u8 = b'5';
 const NOT_A_HALF_STEP: &str = "volume must be a multiple of 0.5 dB";
 

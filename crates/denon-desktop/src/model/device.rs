@@ -5,15 +5,12 @@ use std::collections::BTreeMap;
 
 use denon_core::{
     Capabilities, Confirmation, ConnectionState, Error, Event, KnownSoundMode,
-    MAXIMUM_QUIET_DECIBELS, ReceiverState, Snapshot, Zone,
+    MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, ReceiverState, Snapshot, Zone,
 };
 
 use super::action::{Action, ControlId, Outcome, to_command};
 use crate::text::Text;
 
-/// Highest volume the protocol can express (99.5 absolute); the bound when the receiver has not
-/// reported its own limit.
-const LOUDEST_DECIBELS: f32 = 19.5;
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
 
@@ -125,7 +122,9 @@ impl DeviceModel {
             Zone::Main => self.state.maximum_volume.map(|volume| volume.decibels()),
             Zone::Zone2 => None,
         };
-        let limit = device_limit.unwrap_or(LOUDEST_DECIBELS);
+        let limit = device_limit
+            .unwrap_or(MAXIMUM_SET_DECIBELS)
+            .min(MAXIMUM_SET_DECIBELS);
         if loud {
             return limit;
         }
