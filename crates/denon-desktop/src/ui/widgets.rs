@@ -1,0 +1,276 @@
+//! The small widget kit the dashboard is built from. Colours come from [`Tokens`] only; no
+//! widget keeps state, so every control shows what the caller passes in.
+
+use eframe::egui::{
+    self, Align, Button, Frame, InnerResponse, Layout, Margin, RichText, Role, Sense, Stroke,
+    StrokeKind, Ui, Vec2, WidgetInfo,
+};
+
+use super::theme::{FAMILY_MEDIUM, Tokens};
+
+const CARD_RADIUS: u8 = 6;
+const CARD_MARGIN: i8 = 12;
+const CARD_TITLE_GAP: f32 = 6.0;
+const SECTION_LABEL_SIZE: f32 = 11.5;
+const STATUS_DOT_DIAMETER: f32 = 9.0;
+const TOGGLE_SIZE: Vec2 = Vec2::new(34.0, 18.0);
+const TOGGLE_KNOB_INSET: f32 = 2.0;
+const DISABLED_OVERLAY: f32 = 0.5;
+const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
+const NOTICE_MARKER: &str = "·";
+const PENDING_MARKER: &str = "…";
+const MINUS: &str = "−";
+const PLUS: &str = "+";
+
+/// How a device tab or card header reports its connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceStatus {
+    Online,
+    Busy,
+    Offline,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepperResponse {
+    pub down: bool,
+    pub up: bool,
+}
+
+pub fn card<R>(
+    ui: &mut Ui,
+    title: &str,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<R> {
+    let tokens = Tokens::get(ui.ctx());
+    Frame::new()
+        .fill(tokens.card)
+        .stroke(Stroke::new(1.0, tokens.card_border))
+        .corner_radius(CARD_RADIUS)
+        .inner_margin(Margin::same(CARD_MARGIN))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title).heading());
+            ui.add_space(CARD_TITLE_GAP);
+            add_contents(ui)
+        })
+}
+
+pub fn section_label(ui: &mut Ui, text: &str) {
+    let tokens = Tokens::get(ui.ctx());
+    let font = egui::FontId::new(
+        SECTION_LABEL_SIZE,
+        egui::FontFamily::Name(FAMILY_MEDIUM.into()),
+    );
+    ui.label(RichText::new(text).font(font).color(tokens.text_faint));
+}
+
+pub fn status_dot(ui: &mut Ui, status: DeviceStatus) {
+    let tokens = Tokens::get(ui.ctx());
+    let colour = match status {
+        DeviceStatus::Online => tokens.success,
+        DeviceStatus::Busy => tokens.warning,
+        DeviceStatus::Offline => tokens.text_faint,
+    };
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(STATUS_DOT_DIAMETER), Sense::hover());
+    ui.painter()
+        .circle_filled(rect.center(), STATUS_DOT_DIAMETER / 2.0, colour);
+}
+
+/// A dimmed label on the left, the value in the monospace font on the right.
+pub fn value_row(ui: &mut Ui, label: &str, value: &str) {
+    let tokens = Tokens::get(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).color(tokens.text_dim));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(value).monospace());
+        });
+    });
+}
+
+/// Minus, value and plus. It only reports clicks; the caller sends and the value shown stays
+/// whatever the receiver last reported.
+pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
+    ui.horizontal(|ui| {
+        let down = ui.add_enabled(enabled, Button::new(MINUS)).clicked();
+        ui.add_sized(
+            [STEPPER_VALUE_MINIMUM_WIDTH, ui.spacing().interact_size.y],
+            egui::Label::new(RichText::new(value_text).monospace()),
+        );
+        let up = ui.add_enabled(enabled, Button::new(PLUS)).clicked();
+        StepperResponse { down, up }
+    })
+    .inner
+}
+
+/// A switch showing `on`. Returns the requested new state on a click, never changes by itself.
+pub fn toggle(ui: &mut Ui, on: bool, enabled: bool) -> Option<bool> {
+    let tokens = Tokens::get(ui.ctx());
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(TOGGLE_SIZE, sense);
+    response.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, on, ""));
+
+    let track = if on {
+        tokens.accent
+    } else {
+        tokens.field_border
+    };
+    let knob = if on {
+        tokens.accent_text
+    } else {
+        tokens.text_dim
+    };
+    let radius = rect.height() / 2.0;
+    let travel = rect.width() - rect.height();
+    let knob_x = rect.left() + radius + if on { travel } else { 0.0 };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        radius,
+        track,
+        Stroke::new(1.0, tokens.card_border),
+        StrokeKind::Inside,
+    );
+    painter.circle_filled(
+        egui::pos2(knob_x, rect.center().y),
+        radius - TOGGLE_KNOB_INSET,
+        knob,
+    );
+    if !enabled {
+        painter.rect_filled(rect, radius, tokens.card.gamma_multiply(DISABLED_OVERLAY));
+    }
+    response.clicked().then_some(!on)
+}
+
+/// Shown beside a control whose command is sent but not yet echoed by the receiver.
+pub fn pending_marker(ui: &mut Ui) {
+    let tokens = Tokens::get(ui.ctx());
+    ui.label(RichText::new(PENDING_MARKER).color(tokens.accent));
+}
+
+pub fn notice_line(ui: &mut Ui, text: &str) {
+    let tokens = Tokens::get(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(NOTICE_MARKER).color(tokens.warning));
+        ui.label(RichText::new(text).color(tokens.warning));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{Context, RawInput, Shape};
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    use super::*;
+    use crate::ui::testing;
+    use crate::ui::theme::{apply, install_fonts};
+
+    fn collect(shape: &Shape, out: &mut Vec<egui::Color32>) {
+        match shape {
+            Shape::Rect(rect) => out.push(rect.fill),
+            Shape::Circle(circle) => out.push(circle.fill),
+            Shape::Vec(shapes) => shapes.iter().for_each(|inner| collect(inner, out)),
+            _ => {}
+        }
+    }
+
+    fn fills_of(dark: bool, draw: impl FnMut(&mut Ui)) -> Vec<egui::Color32> {
+        let ctx = Context::default();
+        install_fonts(&ctx);
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        apply(&ctx, dark);
+        let mut output = ctx.run_ui(RawInput::default(), draw);
+        output.textures_delta.clear();
+        let mut fills = Vec::new();
+        output
+            .shapes
+            .iter()
+            .for_each(|clipped| collect(&clipped.shape, &mut fills));
+        fills
+    }
+
+    #[test]
+    fn widgets_use_token_colours() {
+        for dark in [true, false] {
+            let tokens = Tokens::for_mode(dark);
+            let fills = fills_of(dark, |ui| {
+                card(ui, "Title", |ui| status_dot(ui, DeviceStatus::Online));
+            });
+            assert!(fills.contains(&tokens.card), "card fill, dark={dark}");
+            assert!(fills.contains(&tokens.success), "dot fill, dark={dark}");
+        }
+    }
+
+    /// A harness with fonts and theme ready; the toggle has no label of its own, so the
+    /// accessibility name check is off (the caller labels the row).
+    fn harness_with_state<S>(
+        mut draw: impl FnMut(&mut Ui, &mut S) + 'static,
+        state: S,
+    ) -> Harness<'static, S> {
+        let mut harness = Harness::builder()
+            .with_accessibility_check(false)
+            .build_ui_state(
+                move |ui, state| {
+                    if testing::ready(ui) {
+                        draw(ui, state);
+                    }
+                },
+                state,
+            );
+        harness.step();
+        harness
+    }
+
+    fn toggle_harness(on: bool, enabled: bool) -> Harness<'static, Option<bool>> {
+        harness_with_state(
+            move |ui, requested| {
+                if let Some(value) = toggle(ui, on, enabled) {
+                    *requested = Some(value);
+                }
+            },
+            None,
+        )
+    }
+
+    #[test]
+    fn toggle_requests_the_opposite_state_without_changing_itself() {
+        let mut harness = toggle_harness(false, true);
+        harness.get_by_role(Role::Switch).click();
+        harness.run();
+        assert_eq!(*harness.state(), Some(true));
+    }
+
+    #[test]
+    fn disabled_toggle_requests_nothing() {
+        let mut harness = toggle_harness(false, false);
+        harness.get_by_role(Role::Switch).click();
+        harness.run();
+        assert_eq!(*harness.state(), None);
+    }
+
+    #[test]
+    fn stepper_reports_the_clicked_side_only() {
+        let mut harness = harness_with_state(
+            |ui, response: &mut StepperResponse| {
+                let clicked = stepper(ui, "-30,0 dB", true);
+                response.down |= clicked.down;
+                response.up |= clicked.up;
+            },
+            StepperResponse::default(),
+        );
+        harness.get_by_label("+").click();
+        harness.run();
+        assert_eq!(
+            *harness.state(),
+            StepperResponse {
+                down: false,
+                up: true
+            }
+        );
+    }
+}
