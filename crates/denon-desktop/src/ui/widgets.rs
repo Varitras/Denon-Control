@@ -2,8 +2,8 @@
 //! widget keeps state, so every control shows what the caller passes in.
 
 use eframe::egui::{
-    self, Align, Button, Color32, Frame, InnerResponse, Layout, Margin, RichText, Role, Sense,
-    Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    self, Align, Button, Frame, InnerResponse, Layout, Margin, RichText, Role, Sense, Stroke,
+    StrokeKind, Ui, Vec2, WidgetInfo,
 };
 
 use super::theme::{FAMILY_MEDIUM, RADIUS_WINDOW, Tokens};
@@ -16,7 +16,6 @@ const STATUS_DOT_DIAMETER: f32 = 9.0;
 const TOGGLE_SIZE: Vec2 = Vec2::new(34.0, 18.0);
 const TOGGLE_KNOB_INSET: f32 = 2.0;
 const DISABLED_OVERLAY: f32 = 0.5;
-const ACCENT_HOVER_LIGHTEN: f32 = 0.2;
 const FOCUS_RING_GAP: f32 = 1.0;
 const FOCUS_RING_WIDTH: f32 = 2.0;
 const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
@@ -113,11 +112,9 @@ pub fn toggle(ui: &mut Ui, label: &str, on: bool, enabled: bool) -> Option<bool>
 
     let hovered = enabled && response.hovered();
     let track = match (on, hovered) {
-        (true, true) => tokens
-            .accent
-            .lerp_to_gamma(Color32::WHITE, ACCENT_HOVER_LIGHTEN),
+        (true, true) => tokens.accent_hover,
         (true, false) => tokens.accent,
-        (false, true) => tokens.pressed,
+        (false, true) => tokens.hover,
         (false, false) => tokens.field_border,
     };
     let knob = if on {
@@ -127,7 +124,8 @@ pub fn toggle(ui: &mut Ui, label: &str, on: bool, enabled: bool) -> Option<bool>
     };
     let radius = rect.height() / 2.0;
     let travel = rect.width() - rect.height();
-    let knob_x = rect.left() + radius + if on { travel } else { 0.0 };
+    let knob_offset = if on { travel } else { 0.0 };
+    let knob_x = rect.left() + radius + knob_offset;
     let painter = ui.painter();
     painter.rect(
         rect,
