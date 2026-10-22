@@ -355,6 +355,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_settable_maximum_is_accepted_and_nothing_above_it() {
+        let set = |decibels: f32| Command::SetVolume {
+            zone: Zone::Main,
+            volume: Volume::from_decibels(decibels).unwrap(),
+        };
+        let maximum = crate::volume::MAXIMUM_SET_DECIBELS;
+        assert!(encode_line(&set(maximum), None).is_ok());
+        assert!(encode_line(&set(maximum + 0.5), None).is_err());
+    }
+
+    #[test]
     fn forbidden_fragments_never_leave_the_encoder() {
         for line in [
             "CVZRL",

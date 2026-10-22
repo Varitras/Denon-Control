@@ -291,8 +291,8 @@ mod tests {
     use std::time::Duration;
 
     use denon_core::{
-        Capabilities, Changed, ConnectionState, Error, Event, KnownSoundMode, ReceiverState,
-        Snapshot, SourceInfo, Volume, Zone,
+        Capabilities, Changed, ConnectionState, Error, Event, KnownSoundMode, MAXIMUM_SET_DECIBELS,
+        ReceiverState, Snapshot, SourceInfo, Volume, Zone,
     };
     use tokio::time::Instant;
 
@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(model.volume_ceiling(Zone::Main, true), 10.0);
         model.state.maximum_volume = None;
         assert_eq!(model.volume_ceiling(Zone::Main, false), 0.0);
-        assert_eq!(model.volume_ceiling(Zone::Main, true), LOUDEST_DECIBELS);
+        assert_eq!(model.volume_ceiling(Zone::Main, true), MAXIMUM_SET_DECIBELS);
     }
 
     #[test]
@@ -463,15 +463,25 @@ mod tests {
         let mut model = online_model();
         model.state.maximum_volume = Some(volume(-10.0));
         assert_eq!(model.volume_ceiling(Zone::Zone2, false), 0.0);
-        assert_eq!(model.volume_ceiling(Zone::Zone2, true), LOUDEST_DECIBELS);
+        assert_eq!(
+            model.volume_ceiling(Zone::Zone2, true),
+            MAXIMUM_SET_DECIBELS
+        );
     }
 
     #[test]
-    fn loudest_decibels_match_the_protocol_maximum() {
-        assert_eq!(
-            Volume::from_telnet("995").unwrap().decibels(),
-            LOUDEST_DECIBELS
-        );
+    fn loud_ceiling_never_exceeds_what_the_encoder_accepts() {
+        let mut model = online_model();
+        model.state.maximum_volume = Some(volume(19.0));
+        assert_eq!(model.volume_ceiling(Zone::Main, true), MAXIMUM_SET_DECIBELS);
+        let ceiling = Action::SetVolume {
+            zone: Zone::Main,
+            decibels: model.volume_ceiling(Zone::Main, true),
+        };
+        assert!(matches!(
+            model.submit(&ceiling, 1.0, true),
+            Outcome::Send(_)
+        ));
     }
 
     #[test]
