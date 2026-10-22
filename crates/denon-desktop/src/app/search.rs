@@ -118,13 +118,14 @@ fn run(discoverer: &dyn Discoverer, lookup: Lookup) -> LookupResult {
             return empty_result(&lookup);
         }
     };
-    match lookup {
+    let result = match lookup {
         Lookup::Search => LookupResult::Found(runtime.block_on(discoverer.search())),
         Lookup::Confirm(host) => {
             let receiver = runtime.block_on(discoverer.confirm(host.clone()));
             LookupResult::Confirmed { host, receiver }
         }
-    }
+    };
+    result
 }
 
 fn empty_result(lookup: &Lookup) -> LookupResult {
@@ -134,5 +135,43 @@ fn empty_result(lookup: &Lookup) -> LookupResult {
             host: host.clone(),
             receiver: None,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    const LINGERING_TASK: Duration = Duration::from_secs(3);
+    const RESULT_DEADLINE: Duration = Duration::from_secs(1);
+    const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+    /// Leaves a blocking task behind, as a name lookup that has not returned yet does.
+    struct Lingering;
+
+    impl Discoverer for Lingering {
+        fn search(&self) -> BoxFuture<'_, Vec<FoundReceiver>> {
+            Box::pin(async {
+                tokio::task::spawn_blocking(|| thread::sleep(LINGERING_TASK));
+                Vec::new()
+            })
+        }
+
+        fn confirm(&self, _host: String) -> BoxFuture<'_, Option<FoundReceiver>> {
+            Box::pin(async { None })
+        }
+    }
+
+    #[test]
+    fn a_lingering_blocking_task_does_not_delay_the_result() {
+        let mut job = SearchJob::spawn(Arc::new(Lingering), Lookup::Search, || {});
+        let started = Instant::now();
+
+        while job.poll().is_none() {
+            assert!(started.elapsed() < RESULT_DEADLINE, "the result came late");
+            thread::sleep(POLL_INTERVAL);
+        }
     }
 }
