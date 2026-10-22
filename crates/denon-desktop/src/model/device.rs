@@ -17,9 +17,11 @@ const ZONES_WITH_ZONE2: u8 = 2;
 /// A request that was sent and has no result yet.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pending {
-    /// Seconds on the caller's clock when the request was sent.
+    /// Seconds on the caller's clock when the oldest unanswered request was sent.
     pub since: f64,
     pub control: ControlId,
+    /// Requests sent and not yet answered; a slider drag can have several.
+    pub in_flight: u32,
 }
 
 /// The last problem worth telling the user about.
@@ -178,11 +180,14 @@ impl DeviceModel {
         }
         match to_command(action, self, loud) {
             Ok(command) => {
-                let pending = Pending {
-                    since: now,
-                    control,
-                };
-                self.pending.insert(control, pending);
+                self.pending
+                    .entry(control)
+                    .or_insert(Pending {
+                        since: now,
+                        control,
+                        in_flight: 0,
+                    })
+                    .in_flight += 1;
                 Outcome::Send(command)
             }
             Err(refusal) => {
@@ -192,9 +197,21 @@ impl DeviceModel {
         }
     }
 
-    /// The control shows `state` again either way: the receiver's value is the only truth.
+    /// Releases one request that was submitted but never reached the receiver.
+    pub fn cancel_pending(&mut self, control: ControlId) {
+        let Some(pending) = self.pending.get_mut(&control) else {
+            return;
+        };
+        pending.in_flight -= 1;
+        if pending.in_flight == 0 {
+            self.pending.remove(&control);
+        }
+    }
+
+    /// Answers one request of a control. The control shows `state` again either way: the
+    /// receiver's value is the only truth.
     pub fn on_result(&mut self, control: ControlId, result: Result<Confirmation, Error>) {
-        self.pending.remove(&control);
+        self.cancel_pending(control);
         self.notice = match result {
             Ok(_) => None,
             Err(Error::Unconfirmed { .. }) => Some(Notice::Unconfirmed),
