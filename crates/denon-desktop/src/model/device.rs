@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use denon_core::{
     Capabilities, Confirmation, ConnectionState, Error, Event, KnownSoundMode,
-    MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, ReceiverState, Snapshot, Zone,
+    MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState, Snapshot, Zone,
 };
 
 use super::action::{Action, ControlId, Outcome, to_command};
@@ -296,7 +296,7 @@ mod tests {
     use tokio::time::Instant;
 
     use super::*;
-    use crate::model::action::{Action, ControlId, Outcome};
+    use crate::model::action::{Action, ControlId, Outcome, Refusal};
 
     fn capabilities(zones: u8) -> Capabilities {
         Capabilities {
@@ -557,8 +557,30 @@ mod tests {
             Err(Error::DeviceReported("4".to_owned())),
         );
         assert!(model.pending(ControlId::Volume(Zone::Main)).is_none());
-        assert!(matches!(model.notice(), Some(Notice::Refused(_))));
+        assert_eq!(
+            model.notice(),
+            Some(&Notice::Refused(Refusal::DeviceReported))
+        );
         assert_eq!(model.state.main.volume, Some(volume(-30.0)));
+    }
+
+    #[test]
+    fn errors_map_to_typed_reasons() {
+        let cases = [
+            (Error::OutOfRange("x".to_owned()), Refusal::OutOfRange),
+            (
+                Error::DeviceReported("4".to_owned()),
+                Refusal::DeviceReported,
+            ),
+            (Error::Unsupported("x".to_owned()), Refusal::Unsupported),
+            (Error::Malformed("x".to_owned()), Refusal::Other),
+            (Error::Configuration("x".to_owned()), Refusal::Other),
+        ];
+        for (error, expected) in cases {
+            let mut model = online_model();
+            model.on_result(ControlId::Source, Err(error));
+            assert_eq!(model.notice(), Some(&Notice::Refused(expected)));
+        }
     }
 
     #[test]
@@ -605,7 +627,10 @@ mod tests {
             false,
         );
         assert!(matches!(outcome, Outcome::Refused));
-        assert!(matches!(model.notice(), Some(Notice::Refused(_))));
+        assert_eq!(
+            model.notice(),
+            Some(&Notice::Refused(Refusal::Quiet(QuietRefusal::AboveQuiet)))
+        );
         assert!(model.pending(ControlId::Volume(Zone::Main)).is_none());
     }
 

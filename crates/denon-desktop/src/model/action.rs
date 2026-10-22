@@ -244,18 +244,12 @@ mod tests {
             zone: Zone::Main,
             decibels: -25.3,
         };
-        assert!(matches!(
-            command(&action, false),
-            Err(Refusal::OutOfRange(_))
-        ));
+        assert!(matches!(command(&action, false), Err(Refusal::OutOfRange)));
         let beyond = Action::SetVolume {
             zone: Zone::Main,
             decibels: -90.0,
         };
-        assert!(matches!(
-            command(&beyond, false),
-            Err(Refusal::OutOfRange(_))
-        ));
+        assert!(matches!(command(&beyond, false), Err(Refusal::OutOfRange)));
     }
 
     #[test]
@@ -358,10 +352,7 @@ mod tests {
             index: 1,
             decibels: -3.3,
         };
-        assert!(matches!(
-            command(&invalid, false),
-            Err(Refusal::OutOfRange(_))
-        ));
+        assert!(matches!(command(&invalid, false), Err(Refusal::OutOfRange)));
     }
 
     #[test]
