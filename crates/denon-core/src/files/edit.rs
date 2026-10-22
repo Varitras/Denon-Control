@@ -6,11 +6,12 @@ use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value, value};
 
 use crate::configuration::same_host;
-use crate::{Configuration, Error, FoundReceiver};
+use crate::{Configuration, DeviceConfiguration, Error, FoundReceiver};
 
 /// One difference between the configuration and the receivers found on the network.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,12 +40,17 @@ const RESERVED_NAME: &str = "all";
 const DEVICES_KEY: &str = "devices";
 const NAME_KEY: &str = "name";
 const HOST_KEY: &str = "host";
+const MAC_KEY: &str = "mac";
 const BACKUP_SUFFIX: &str = ".bak";
 const TEMPORARY_SUFFIX: &str = ".tmp";
 
-/// Compares the configuration with the found receivers: a configured host is skipped, a
-/// configured name on another host is an update, anything else is added. A new name that is
-/// taken (or reserved) gets the model appended, and the host if that is taken as well.
+/// Compares the configuration with the found receivers. A configured host is skipped. Otherwise
+/// the receiver is recognised, in this order, by MAC address, by name, and, for hand-written
+/// entries without a MAC address, by an entry named like the model or name whose host no
+/// receiver has any more. A match with another host is an update, no match is an add. The
+/// last rule never guesses: an entry that more than one receiver would claim is left alone.
+/// A new name that is taken (or reserved) gets the model appended, and the host if that is
+/// taken as well.
 pub fn plan_changes(configuration: &Configuration, found: &[FoundReceiver]) -> Vec<DeviceChange> {
     let mut taken: BTreeSet<String> = configuration
         .devices
@@ -52,8 +58,12 @@ pub fn plan_changes(configuration: &Configuration, found: &[FoundReceiver]) -> V
         .map(|device| device.name.to_ascii_lowercase())
         .collect();
     taken.insert(RESERVED_NAME.to_owned());
+    let recognised: Vec<Option<&DeviceConfiguration>> = found
+        .iter()
+        .map(|receiver| recognise(configuration, found, receiver))
+        .collect();
     let mut changes = Vec::new();
-    for receiver in found {
+    for (receiver, device) in found.iter().zip(&recognised) {
         let configured_host = configuration
             .devices
             .iter()
@@ -61,16 +71,19 @@ pub fn plan_changes(configuration: &Configuration, found: &[FoundReceiver]) -> V
         if configured_host {
             continue;
         }
-        let same_name = configuration
-            .devices
-            .iter()
-            .find(|device| device.name.eq_ignore_ascii_case(&receiver.name));
-        if let Some(device) = same_name {
+        let claimed_twice = device.is_some_and(|device| {
+            let claims = recognised
+                .iter()
+                .flatten()
+                .filter(|other| other.name == device.name);
+            claims.count() > 1
+        });
+        if let (Some(device), false) = (device, claimed_twice) {
             changes.push(DeviceChange::UpdateHost {
                 name: device.name.clone(),
                 old_host: device.host.clone(),
                 new_host: receiver.host.clone(),
-                mac: None,
+                mac: receiver.mac.clone(),
             });
             continue;
         }
@@ -82,6 +95,45 @@ pub fn plan_changes(configuration: &Configuration, found: &[FoundReceiver]) -> V
         }));
     }
     changes
+}
+
+fn recognise<'a>(
+    configuration: &'a Configuration,
+    found: &[FoundReceiver],
+    receiver: &FoundReceiver,
+) -> Option<&'a DeviceConfiguration> {
+    let devices = &configuration.devices;
+    let same_mac = |device: &&DeviceConfiguration| {
+        receiver.mac.is_some() && device.mac.as_deref() == receiver.mac.as_deref()
+    };
+    if let Some(device) = devices.iter().find(same_mac) {
+        return Some(device);
+    }
+    let same_name = devices
+        .iter()
+        .find(|device| device.name.eq_ignore_ascii_case(&receiver.name));
+    if let Some(device) = same_name {
+        let different_macs = device.mac.is_some() && receiver.mac.is_some();
+        return (!different_macs).then_some(device);
+    }
+    let named_like_receiver = |device: &&DeviceConfiguration| {
+        let name = device.name.as_str();
+        name.eq_ignore_ascii_case(&receiver.model) || name.eq_ignore_ascii_case(&receiver.name)
+    };
+    let host_is_gone = |device: &&DeviceConfiguration| {
+        !found
+            .iter()
+            .any(|other| same_host(&other.host, &device.host))
+    };
+    let mut orphans = devices
+        .iter()
+        .filter(|device| device.mac.is_none())
+        .filter(host_is_gone)
+        .filter(named_like_receiver);
+    match (orphans.next(), orphans.next()) {
+        (Some(device), None) => Some(device),
+        _ => None,
+    }
 }
 
 fn unique_name(receiver: &FoundReceiver, taken: &BTreeSet<String>) -> String {
@@ -110,7 +162,7 @@ pub fn create_configuration(path: &Path, receivers: &[FoundReceiver]) -> io::Res
 }
 
 /// Applies the changes to the existing file. The result must pass `Configuration::from_toml`,
-/// otherwise nothing is written; the old file is kept as `<file>.bak`.
+/// otherwise nothing is written; the old text is kept as a backup next to the file.
 pub fn apply_changes(path: &Path, changes: &[DeviceChange]) -> Result<(), ConfigurationEditError> {
     let text = fs::read_to_string(path).map_err(ConfigurationEditError::Read)?;
     let mut document: DocumentMut = text
@@ -123,9 +175,12 @@ pub fn apply_changes(path: &Path, changes: &[DeviceChange]) -> Result<(), Config
     for change in changes {
         match change {
             DeviceChange::Add(receiver) => devices.push(device_table(receiver)),
-            DeviceChange::UpdateHost { name, new_host, .. } => {
-                update_host(devices, name, new_host)?
-            }
+            DeviceChange::UpdateHost {
+                name,
+                new_host,
+                mac,
+                ..
+            } => update_host(devices, name, new_host, mac.as_deref())?,
         }
     }
     let edited = document.to_string();
@@ -141,10 +196,10 @@ fn device_table(receiver: &FoundReceiver) -> Table {
     let mut table = Table::new();
     table.insert(NAME_KEY, value(&receiver.name));
     table.insert(HOST_KEY, value(&receiver.host));
-    table.decor_mut().set_prefix(
-        "
-",
-    );
+    if let Some(mac) = &receiver.mac {
+        table.insert(MAC_KEY, value(mac));
+    }
+    table.decor_mut().set_prefix("\n");
     table
 }
 
@@ -152,6 +207,7 @@ fn update_host(
     devices: &mut ArrayOfTables,
     name: &str,
     new_host: &str,
+    mac: Option<&str>,
 ) -> Result<(), ConfigurationEditError> {
     let table = devices
         .iter_mut()
@@ -167,14 +223,37 @@ fn update_host(
     let decor = old.decor().clone();
     *old = Value::from(new_host);
     *old.decor_mut() = decor;
+    if let (Some(mac), false) = (mac, table.contains_key(MAC_KEY)) {
+        table.insert(MAC_KEY, value(mac));
+    }
     Ok(())
 }
 
+/// Earlier backups are never overwritten or deleted: each apply keeps the text it replaced as
+/// `<file>.<unix seconds>.bak`, with `-1`, `-2` … when that name exists.
 fn write_with_backup(path: &Path, text: &str) -> io::Result<()> {
-    fs::copy(path, sibling(path, BACKUP_SUFFIX))?;
+    let backup = free_backup_path(path)?;
+    fs::copy(path, backup)?;
     let temporary = sibling(path, TEMPORARY_SUFFIX);
-    fs::write(&temporary, text)?;
-    fs::rename(&temporary, path)
+    let written = fs::write(&temporary, text).and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
+fn free_backup_path(path: &Path) -> io::Result<PathBuf> {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_secs();
+    let first = sibling(path, &format!(".{seconds}{BACKUP_SUFFIX}"));
+    let numbered =
+        (1..).map(|number| sibling(path, &format!(".{seconds}-{number}{BACKUP_SUFFIX}")));
+    Ok(std::iter::once(first)
+        .chain(numbered)
+        .find(|candidate| !candidate.exists())
+        .expect("an endless iterator has a free name"))
 }
 
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
@@ -204,6 +283,18 @@ mod tests {
             mac: Some(mac.to_owned()),
             ..found(name, model, host)
         }
+    }
+
+    /// Texts of all backups in the folder, shortest first (every apply here makes the file longer).
+    fn backups(folder: &Path) -> Vec<String> {
+        let mut texts: Vec<String> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "bak"))
+            .map(|path| fs::read_to_string(path).unwrap())
+            .collect();
+        texts.sort_by_key(String::len);
+        texts
     }
 
     fn configuration(text: &str) -> Configuration {
@@ -298,8 +389,7 @@ mod tests {
         let expected =
             format!("{COMMENTED}\n[[devices]]\nname = \"Kitchen\"\nhost = \"192.0.2.53\"\n");
         assert_eq!(fs::read_to_string(&path).unwrap(), expected);
-        let backup = folder.path().join("config.toml.bak");
-        assert_eq!(fs::read_to_string(backup).unwrap(), COMMENTED);
+        assert_eq!(backups(folder.path()), [COMMENTED]);
         assert!(!folder.path().join("config.toml.tmp").exists());
     }
 
@@ -336,7 +426,7 @@ mod tests {
             "{error:?}"
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), COMMENTED);
-        assert!(!folder.path().join("config.toml.bak").exists());
+        assert!(backups(folder.path()).is_empty());
     }
 
     #[test]
@@ -386,12 +476,12 @@ mod tests {
     const MAC: &str = "02:00:00:00:00:01";
     const OTHER_MAC: &str = "02:00:00:00:00:02";
 
-    fn update(name: &str, old_host: &str, new_host: &str) -> DeviceChange {
+    fn update(name: &str, old_host: &str, new_host: &str, mac: Option<&str>) -> DeviceChange {
         DeviceChange::UpdateHost {
             name: name.to_owned(),
             old_host: old_host.to_owned(),
             new_host: new_host.to_owned(),
-            mac: None,
+            mac: mac.map(str::to_owned),
         }
     }
 
@@ -413,7 +503,8 @@ mac = \"{MAC}\"
                 MAC,
             )],
         );
-        assert_eq!(changes, [update("Living room", "192.0.2.10", "192.0.2.50")]);
+        let expected = update("Living room", "192.0.2.10", "192.0.2.50", Some(MAC));
+        assert_eq!(changes, [expected]);
     }
 
     #[test]
@@ -449,7 +540,10 @@ host = \"192.0.2.10\"
             &current,
             &[found("PLAYER_NAME_1", "AVC-X3800H", "192.0.2.50")],
         );
-        assert_eq!(changes, [update("avc-x3800h", "192.0.2.10", "192.0.2.50")]);
+        assert_eq!(
+            changes,
+            [update("avc-x3800h", "192.0.2.10", "192.0.2.50", None)]
+        );
     }
 
     #[test]
@@ -540,13 +634,6 @@ mac = \"{OTHER_MAC}\"
         let after_first = fs::read_to_string(&path).unwrap();
         apply_changes(&path, &[DeviceChange::Add(found("L", "M", "192.0.2.54"))]).unwrap();
 
-        let mut backups: Vec<String> = fs::read_dir(folder.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "bak"))
-            .map(|path| fs::read_to_string(path).unwrap())
-            .collect();
-        backups.sort_by_key(String::len);
-        assert_eq!(backups, [COMMENTED.to_owned(), after_first]);
+        assert_eq!(backups(folder.path()), [COMMENTED, after_first.as_str()]);
     }
 }

@@ -28,6 +28,7 @@ const CONFIRM_DEADLINE: Duration = Duration::from_secs(5);
 /// `ssdp:all` because after a UPnP hang the receiver may announce only its Dirac Live service,
 /// so no single device type is reliable.
 const SEARCH_REQUEST: &str = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: ssdp:all\r\n\r\n";
+const MAC_DIGITS: usize = 12;
 const DATAGRAM_CAPACITY: usize = 1500;
 
 /// A confirmed Denon AV receiver.
@@ -87,6 +88,12 @@ pub async fn confirm_receiver_with(host: &str, ports: DevicePorts) -> Option<Fou
     confirm(host, ports).await
 }
 
+/// What `Deviceinfo.xml` tells about a receiver.
+struct Confirmed {
+    model: String,
+    mac: Option<String>,
+}
+
 async fn discover(target: SocketAddr, ports: DevicePorts, wait: Duration) -> Vec<FoundReceiver> {
     let responders = search(target, wait).await;
     let mut models = confirm_models(responders.iter().map(IpAddr::to_string), ports).await;
@@ -103,7 +110,7 @@ async fn discover(target: SocketAddr, ports: DevicePorts, wait: Duration) -> Vec
     models.extend(confirm_models(unconfirmed.into_iter().map(str::to_owned), ports).await);
     let mut found: Vec<FoundReceiver> = models
         .into_iter()
-        .map(|(host, model)| receiver_named_by(&players, host, model))
+        .map(|(host, confirmed)| receiver_named_by(&players, host, confirmed))
         .collect();
     found.sort();
     found.dedup_by(|second, first| same_host(&first.host, &second.host));
@@ -111,12 +118,13 @@ async fn discover(target: SocketAddr, ports: DevicePorts, wait: Duration) -> Vec
 }
 
 async fn confirm(host: &str, ports: DevicePorts) -> Option<FoundReceiver> {
-    let model = confirm_model(host, ports).await?;
+    let confirmed = confirm_model(host, ports).await?;
     let players = players_of(host, ports).await;
-    Some(receiver_named_by(&players, host.to_owned(), model))
+    Some(receiver_named_by(&players, host.to_owned(), confirmed))
 }
 
-fn receiver_named_by(players: &[HeosPlayer], host: String, model: String) -> FoundReceiver {
+fn receiver_named_by(players: &[HeosPlayer], host: String, confirmed: Confirmed) -> FoundReceiver {
+    let Confirmed { model, mac } = confirmed;
     let name = players
         .iter()
         .find(|player| same_host(&player.ip, &host))
@@ -125,14 +133,27 @@ fn receiver_named_by(players: &[HeosPlayer], host: String, model: String) -> Fou
         name,
         model,
         host,
-        mac: None,
+        mac,
     }
 }
 
 /// `AA:BB:CC:DD:EE:FF` from a MAC address written with or without separators; `None` when the
 /// text is not twelve hexadecimal digits.
 fn normalise_mac(text: &str) -> Option<String> {
-    None
+    let digits: String = text
+        .chars()
+        .filter(|character| !matches!(character, ':' | '-'))
+        .map(|character| character.to_ascii_uppercase())
+        .collect();
+    let well_formed = digits.len() == MAC_DIGITS && digits.chars().all(|c| c.is_ascii_hexdigit());
+    if !well_formed {
+        return None;
+    }
+    let pairs: Vec<&str> = (0..MAC_DIGITS)
+        .step_by(2)
+        .map(|start| &digits[start..start + 2])
+        .collect();
+    Some(pairs.join(":"))
 }
 
 /// HEOS reports IP addresses; a player whose `ip` is anything else is not looked up, so no
@@ -177,31 +198,37 @@ async fn search(target: SocketAddr, wait: Duration) -> BTreeSet<IpAddr> {
 async fn confirm_models(
     hosts: impl IntoIterator<Item = String>,
     ports: DevicePorts,
-) -> BTreeMap<String, String> {
+) -> BTreeMap<String, Confirmed> {
     let mut confirmations = JoinSet::new();
     for host in hosts {
         confirmations.spawn(async move {
-            let model = confirm_model(&host, ports).await;
-            (host, model)
+            let confirmed = confirm_model(&host, ports).await;
+            (host, confirmed)
         });
     }
     let mut models = BTreeMap::new();
     while let Some(joined) = confirmations.join_next().await {
-        if let Ok((host, Some(model))) = joined {
-            models.insert(host, model);
+        if let Ok((host, Some(confirmed))) = joined {
+            models.insert(host, confirmed);
         }
     }
     models
 }
 
-/// The model if `host` answers `Deviceinfo.xml` as a Denon receiver.
-async fn confirm_model(host: &str, ports: DevicePorts) -> Option<String> {
+/// The model and MAC address if `host` answers `Deviceinfo.xml` as a Denon receiver.
+async fn confirm_model(host: &str, ports: DevicePorts) -> Option<Confirmed> {
     let confirmation = async {
         let http = DeviceHttp::new(host, ports)?;
         fetch_capabilities(&http).await
     };
     match timeout(CONFIRM_DEADLINE, confirmation).await {
-        Ok(Ok(capabilities)) => Some(capabilities.model),
+        Ok(Ok(capabilities)) => Some(Confirmed {
+            model: capabilities.model,
+            mac: capabilities
+                .mac
+                .as_ref()
+                .and_then(|address| normalise_mac(address.as_str())),
+        }),
         Ok(Err(error)) => {
             tracing::debug!(host, %error, "not a Denon receiver");
             None

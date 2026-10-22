@@ -65,6 +65,9 @@ host = "192.0.2.11"
 expected path; the program never creates it. Device names are matched case-insensitively and must
 be unique; a device may not be named `all`.
 
+An entry may also carry `mac = "AA:BB:CC:DD:EE:FF"` (optional). Receiver discovery writes it so a
+receiver that got a new address is recognised and updated instead of being added a second time.
+
 ### Usage
 
 ```text
