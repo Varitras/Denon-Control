@@ -183,9 +183,14 @@ pub fn create_configuration(path: &Path, receivers: &[FoundReceiver]) -> io::Res
     file.write_all(text.as_bytes())
 }
 
-/// Applies the changes to the existing file. The result must pass `Configuration::from_toml`,
-/// otherwise nothing is written; the old text is kept as a backup next to the file.
-pub fn apply_changes(path: &Path, changes: &[DeviceChange]) -> Result<(), ConfigurationEditError> {
+/// Applies the changes to the existing file and returns the configuration that was written. The
+/// result must pass `Configuration::from_toml`, otherwise nothing is written; the old text is
+/// kept as a backup next to the file. An update is refused when the entry no longer has the
+/// host the change was planned against.
+pub fn apply_changes(
+    path: &Path,
+    changes: &[DeviceChange],
+) -> Result<Configuration, ConfigurationEditError> {
     let text = fs::read_to_string(path).map_err(ConfigurationEditError::Read)?;
     let mut document: DocumentMut = text
         .parse()
@@ -199,15 +204,17 @@ pub fn apply_changes(path: &Path, changes: &[DeviceChange]) -> Result<(), Config
             DeviceChange::Add(receiver) => devices.push(device_table(receiver)),
             DeviceChange::UpdateHost {
                 name,
+                old_host,
                 new_host,
                 mac,
-                ..
-            } => update_host(devices, name, new_host, mac.as_ref())?,
+            } => update_host(devices, name, old_host, new_host, mac.as_ref())?,
         }
     }
     let edited = document.to_string();
-    Configuration::from_toml(&edited).map_err(ConfigurationEditError::Invalid)?;
-    write_with_backup(path, &edited).map_err(ConfigurationEditError::Write)
+    let configuration =
+        Configuration::from_toml(&edited).map_err(ConfigurationEditError::Invalid)?;
+    write_with_backup(path, &edited).map_err(ConfigurationEditError::Write)?;
+    Ok(configuration)
 }
 
 fn invalid(reason: &str) -> ConfigurationEditError {
@@ -228,6 +235,7 @@ fn device_table(receiver: &FoundReceiver) -> Table {
 fn update_host(
     devices: &mut ArrayOfTables,
     name: &str,
+    old_host: &str,
     new_host: &str,
     mac: Option<&MacAddress>,
 ) -> Result<(), ConfigurationEditError> {
@@ -242,6 +250,12 @@ fn update_host(
         .get_mut(HOST_KEY)
         .and_then(Item::as_value_mut)
         .ok_or_else(|| invalid(&format!("device {name:?} has no host")))?;
+    let current = old.as_str().unwrap_or_default();
+    if !same_host(current, old_host) {
+        return Err(invalid(&format!(
+            "device {name:?} is no longer at {old_host}"
+        )));
+    }
     let decor = old.decor().clone();
     *old = Value::from(new_host);
     *old.decor_mut() = decor;
@@ -433,6 +447,19 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), expected);
         assert_eq!(backups(folder.path()), [COMMENTED]);
         assert!(!folder.path().join("config.toml.tmp").exists());
+    }
+
+    #[test]
+    fn apply_returns_the_configuration_it_wrote() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(&path, COMMENTED).unwrap();
+        let change = DeviceChange::Add(found("Kitchen", "X1800H", "192.0.2.53"));
+
+        let written = apply_changes(&path, &[change]).unwrap();
+
+        assert_eq!(written, load_configuration(&path).unwrap());
+        assert_eq!(written.devices.len(), 3);
     }
 
     #[test]

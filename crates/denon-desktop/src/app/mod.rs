@@ -114,6 +114,7 @@ impl Search {
                 let (text, detail) = notice.message();
                 NoticeView { text, detail }
             }),
+            can_search: self.state.can_search(),
             can_apply: self.state.can_apply(),
         }
     }
@@ -346,16 +347,7 @@ impl DenonApp {
                 search.perform(DiscoveryAction::Search, &self.services.discoverer, ctx);
                 search
             }
-            Err(error) => {
-                let empty = Configuration {
-                    devices: Vec::new(),
-                };
-                let mut search = Search::new(DiscoveryState::editing(empty));
-                search
-                    .state
-                    .apply_failed(Notice::EditFailed(error.to_string()));
-                search
-            }
+            Err(error) => Search::new(DiscoveryState::unreadable(error.to_string())),
         };
         self.menu_search = Some(search);
     }
@@ -374,7 +366,9 @@ impl DenonApp {
     }
 
     /// Edits `config.toml` with the checked changes and, once that worked, restarts the bridge
-    /// with the new file. Whatever fails leaves the file and the running dashboard as they were.
+    /// with the configuration that was written. The changes were planned against the file as the
+    /// search saw it; a file that differs now is refused and compared again by the next search.
+    /// Whatever fails leaves the file and the running dashboard as they were.
     fn apply_menu_search(&mut self) {
         let Some(search) = &mut self.menu_search else {
             return;
@@ -384,22 +378,30 @@ impl DenonApp {
             return;
         }
         let path = self.folder.join(CONFIGURATION_FILE);
-        if let Err(error) = apply_changes(&path, &changes) {
-            search
-                .state
-                .apply_failed(Notice::EditFailed(error.to_string()));
+        let current = match load_configuration(&path) {
+            Ok(current) => current,
+            Err(error) => {
+                let notice = Notice::ConfigurationUnreadable(error.to_string());
+                search.state.apply_failed(notice);
+                return;
+            }
+        };
+        if search.state.configuration() != Some(&current) {
+            search.state = DiscoveryState::editing(current);
+            search.state.apply_failed(Notice::ConfigurationChanged);
             return;
         }
-        match load_configuration(&path) {
-            Ok(configuration) => self.restart(configuration),
+        match apply_changes(&path, &changes) {
+            Ok(written) => self.restart(written),
             Err(error) => search
                 .state
                 .apply_failed(Notice::EditFailed(error.to_string())),
         }
     }
 
-    /// Replaces the bridge: the old connections end before the new ones start, because a
-    /// receiver may allow a single Telnet client. Open notices and pending requests of the old
+    /// Replaces the bridge: the old one is shut down first (up to the shutdown deadline), because
+    /// a receiver may allow a single Telnet client; if an old connection outlives the deadline
+    /// the new ones retry until it has ended. Open notices and pending requests of the old
     /// models are dropped with them.
     fn restart(&mut self, configuration: Configuration) {
         let names = device_names(&configuration);

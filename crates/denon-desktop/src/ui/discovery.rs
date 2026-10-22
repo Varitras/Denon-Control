@@ -1,5 +1,6 @@
-//! The search section of the message window: a button, the result list with check boxes and
-//! an address field when nothing was found. Draws a view and reports actions, never searches.
+//! The receiver search: a button, the result list with check boxes and an address field when
+//! nothing was found, as a section of the message window and as a modal over the dashboard.
+//! Draws a view and reports actions, never searches.
 
 use eframe::egui::{Button, Context, Id, Modal, Spinner, TextEdit, Ui};
 
@@ -20,6 +21,7 @@ pub struct DiscoveryView {
     /// A hand-entered address is being checked.
     pub confirming: bool,
     pub notice: Option<NoticeView>,
+    pub can_search: bool,
     pub can_apply: bool,
 }
 
@@ -75,10 +77,12 @@ pub fn show(
 ) -> Vec<DiscoveryAction> {
     let mut actions = Vec::new();
     ui.add_space(SECTION_GAP);
-    let busy = view.confirming || view.stage == Stage::Searching;
     ui.horizontal(|ui| {
         let search = tr(language, Text::SearchForReceivers);
-        if ui.add_enabled(!busy, Button::new(search)).clicked() {
+        if ui
+            .add_enabled(view.can_search, Button::new(search))
+            .clicked()
+        {
             actions.push(DiscoveryAction::Search);
         }
         if view.stage == Stage::Searching {

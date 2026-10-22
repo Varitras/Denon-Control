@@ -38,8 +38,12 @@ pub enum Notice {
     /// `config.toml` exists although the search started without one; it was left alone.
     ConfigurationAppeared,
     WriteFailed(String),
-    /// The edit of an existing `config.toml` was refused or its result could not be loaded.
+    /// The edit of an existing `config.toml` was refused; nothing was written.
     EditFailed(String),
+    /// `config.toml` could not be read, so there is nothing to compare the receivers with.
+    ConfigurationUnreadable(String),
+    /// `config.toml` differs from what the found receivers were compared with.
+    ConfigurationChanged,
 }
 
 impl Notice {
@@ -51,6 +55,10 @@ impl Notice {
             Self::ConfigurationAppeared => (Text::NoticeConfigurationAppeared, None),
             Self::WriteFailed(reason) => (Text::NoticeWriteFailed, Some(reason.clone())),
             Self::EditFailed(reason) => (Text::NoticeEditFailed, Some(reason.clone())),
+            Self::ConfigurationUnreadable(reason) => {
+                (Text::NoticeConfigurationUnreadable, Some(reason.clone()))
+            }
+            Self::ConfigurationChanged => (Text::NoticeConfigurationChanged, None),
         }
     }
 }
@@ -64,6 +72,8 @@ pub struct DiscoveryState {
     phase: Phase,
     confirming: bool,
     notice: Option<Notice>,
+    /// The search cannot be started because there is no configuration to compare with.
+    blocked: bool,
 }
 
 impl DiscoveryState {
@@ -77,6 +87,15 @@ impl DiscoveryState {
         Self::with_configuration(Some(configuration))
     }
 
+    /// For the device menu when `config.toml` cannot be read: it shows why and searches nothing,
+    /// because every receiver would look new.
+    pub fn unreadable(reason: String) -> Self {
+        let mut state = Self::with_configuration(None);
+        state.notice = Some(Notice::ConfigurationUnreadable(reason));
+        state.blocked = true;
+        state
+    }
+
     fn with_configuration(configuration: Option<Configuration>) -> Self {
         Self {
             configuration,
@@ -84,7 +103,13 @@ impl DiscoveryState {
             phase: Phase::Idle,
             confirming: false,
             notice: None,
+            blocked: false,
         }
+    }
+
+    /// The configuration the found receivers are compared with.
+    pub fn configuration(&self) -> Option<&Configuration> {
+        self.configuration.as_ref()
     }
 
     pub fn phase(&self) -> &Phase {
@@ -104,9 +129,13 @@ impl DiscoveryState {
         self.confirming || self.phase == Phase::Searching
     }
 
+    pub fn can_search(&self) -> bool {
+        !self.blocked && !self.is_busy()
+    }
+
     /// Starts a search unless one is running; returns whether the caller should start it.
     pub fn begin_search(&mut self) -> bool {
-        if self.is_busy() {
+        if !self.can_search() {
             return false;
         }
         self.phase = Phase::Searching;
@@ -292,6 +321,18 @@ mod tests {
             .into_iter()
             .map(|receiver| receiver.host)
             .collect()
+    }
+
+    #[test]
+    fn an_unreadable_configuration_blocks_the_search_and_says_why() {
+        let mut state = DiscoveryState::unreadable("broken".to_owned());
+        assert!(!state.can_search());
+        assert!(!state.begin_search());
+        assert_eq!(*state.phase(), Phase::Idle);
+        assert_eq!(
+            state.notice(),
+            Some(&Notice::ConfigurationUnreadable("broken".to_owned()))
+        );
     }
 
     #[test]

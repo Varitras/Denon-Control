@@ -33,7 +33,8 @@ impl Discoverer for NetworkDiscoverer {
     }
 }
 
-/// What a window without a configuration needs besides its own state.
+/// What the receiver search and the connections it replaces need besides the window's own
+/// state: the network lookups and the way to start a bridge.
 pub struct Services {
     pub discoverer: Arc<dyn Discoverer>,
     /// Connects to the receivers of a configuration that was just written.
