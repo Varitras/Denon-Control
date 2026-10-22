@@ -128,8 +128,8 @@ texts! {
     DiscoveryNow => ("jetzt", "now"),
     DiscoveryConfigured => ("bereits eingerichtet", "already configured"),
     DiscoveryClose => ("Schließen", "Close"),
-    NoticeEditFailed => ("Die Konfiguration konnte nicht geändert werden:", "The configuration could not be changed:"),
-    NoticeConfigurationUnreadable => ("Die Konfiguration konnte nicht gelesen werden:", "The configuration could not be read:"),
+    NoticeEditFailed => ("Die Konfiguration konnte nicht geändert werden.", "The configuration could not be changed."),
+    NoticeConfigurationUnreadable => ("Die Konfiguration konnte nicht gelesen werden.", "The configuration could not be read."),
     NoticeConfigurationChanged => ("Die Konfiguration hat sich seit der Suche geändert – bitte erneut suchen.", "The configuration changed since the search – search again."),
     DiscoverySearching => ("Suche läuft…", "Searching…"),
     DiscoveryFound => ("Gefundene Receiver", "Found receivers"),
@@ -156,7 +156,7 @@ texts! {
     SetupSearchAgain => ("Erneut suchen", "Search again"),
     SetupFirewallHint => ("Wenn Windows nach einer Firewall-Freigabe gefragt hat, erlaube sie und suche erneut.", "If Windows asked for firewall access, allow it and search again."),
     SetupEnterAddress => ("Adresse selbst eingeben", "Enter address yourself"),
-    NoticeWriteFailed => ("Die Konfiguration konnte nicht geschrieben werden:", "The configuration could not be written:"),
+    NoticeWriteFailed => ("Die Konfiguration konnte nicht geschrieben werden.", "The configuration could not be written."),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {

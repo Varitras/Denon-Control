@@ -180,7 +180,7 @@ and keeps its files next to the executable:
 | `denon-desktop.log` | Log, rolled once to `denon-desktop.log.1` above 1 MB. |
 | `denon-desktop.state.toml` | The chosen language. |
 
-The app needs no file editing. Without a `config.toml` it opens the setup screen, which searches
+The app needs no file editing, and the setup and message screens have the **DE | EN** switch too. Without a `config.toml` it opens the setup screen, which searches
 the local network by itself and lists the receivers found with check boxes (all checked);
 **Apply** creates `config.toml` from the checked ones and starts the dashboard. When nothing is
 found, the screen offers **Search again**, reminds you to allow the firewall request Windows may
@@ -202,12 +202,12 @@ A tab shows three columns (stacked in a narrow window):
   playing.
 
 The device menu switches the whole receiver off after a confirmation. **Rename…** asks for a new
-name for the shown device (not empty, not used by another device, not `all`) and **Remove**
-removes it from the list after a confirmation; removing the last device opens the setup screen.
-Both edit `config.toml` the same careful way as the search below (comments and order of the other
-entries stay, the previous file is kept as a `.bak` backup, nothing invalid is written, a file
-that lists other devices than the window shows is refused) and then reconnect. Its entry **Search for
-receivers…** looks for receivers on the local network while the dashboard keeps running and lists
+name for the shown device (not empty, not used by another device, not `all`; Enter confirms) and
+**Remove** removes it from the list after a confirmation; removing the last device opens the
+setup screen. Both edit `config.toml` the same careful way as the search below (comments and order
+of the other entries stay, the previous file is kept as a `.bak` backup, nothing invalid is
+written, a file that changed since the dialog opened is refused) and then reconnect.
+**Search for receivers…** looks for receivers on the local network while the dashboard keeps running and lists
 them: new receivers and receivers that now have another address ("now 192.0.2.52") with a check
 box, receivers that are configured already without one. `config.toml` is edited only when you
 press **Apply**, and only with the checked entries: comments and order of the existing entries

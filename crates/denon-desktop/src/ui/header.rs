@@ -59,7 +59,7 @@ pub fn show(
         let tab = tabs(ui, devices, selected, view.language);
         let settings = ui
             .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let language = language_switch(ui, view.language);
+                let language = language_switch(ui, view.language).map(HeaderRequest::Language);
                 let loud = loud_switch(ui, view);
                 let menu = device_menu(ui, devices.get(selected), view.language);
                 language.or(loud).or(menu)
@@ -90,8 +90,19 @@ fn tabs(
     request
 }
 
+/// The switch alone in a row at the right edge, for the screens that have no header.
+pub fn language_bar(ui: &mut Ui, current: Language) -> Option<Language> {
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            language_switch(ui, current)
+        })
+        .inner
+    })
+    .inner
+}
+
 /// Drawn right to left: "DE | EN" reads left to right.
-fn language_switch(ui: &mut Ui, current: Language) -> Option<HeaderRequest> {
+fn language_switch(ui: &mut Ui, current: Language) -> Option<Language> {
     let mut request = None;
     let choices = [
         (Language::English, Text::LanguageEnglish),
@@ -104,7 +115,7 @@ fn language_switch(ui: &mut Ui, current: Language) -> Option<HeaderRequest> {
         let selected = language == current;
         let clicked = ui.selectable_label(selected, tr(current, text)).clicked();
         if clicked && !selected {
-            request = Some(HeaderRequest::Language(language));
+            request = Some(language);
         }
     }
     request

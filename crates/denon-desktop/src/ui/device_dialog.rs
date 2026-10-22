@@ -1,7 +1,7 @@
 //! The questions the device menu asks before it changes the configuration: a new name, or the
 //! confirmation of a removal. Draws a view and reports actions; the app validates and edits.
 
-use eframe::egui::{Button, Id, Modal, TextEdit, Ui};
+use eframe::egui::{Button, Id, Key, Modal, TextEdit, Ui};
 
 use super::discovery::{self, NoticeView};
 use crate::text::{Language, Text, tr};
@@ -49,12 +49,19 @@ pub fn show(
 ) -> Vec<DialogAction> {
     let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
         ui.set_min_width(MODAL_MINIMUM_WIDTH);
-        match view.kind {
+        let submitted = match view.kind {
             DialogKind::Rename => rename_body(ui, language, view, name),
-            DialogKind::Remove => remove_body(ui, language, view),
-        }
+            DialogKind::Remove => {
+                remove_body(ui, language, view);
+                false
+            }
+        };
         let can_apply = view.problem.is_none();
-        buttons(ui, language, view.kind, can_apply)
+        let mut actions = buttons(ui, language, view.kind, can_apply);
+        if submitted && can_apply {
+            actions.push(DialogAction::Apply);
+        }
+        actions
     });
     let dismissed = modal.should_close();
     let mut actions = modal.inner;
@@ -64,18 +71,23 @@ pub fn show(
     actions
 }
 
-fn rename_body(ui: &mut Ui, language: Language, view: &DialogView, name: &mut String) {
+/// Returns whether Enter was pressed in the field.
+fn rename_body(ui: &mut Ui, language: Language, view: &DialogView, name: &mut String) -> bool {
     ui.strong(tr(language, Text::RenameNewName));
-    ui.push_id(FIELD_SCOPE, |ui| {
-        let field = ui.add(TextEdit::singleline(name).desired_width(f32::INFINITY));
-        if view.request_focus {
-            field.request_focus();
-        }
-    });
+    let submitted = ui
+        .push_id(FIELD_SCOPE, |ui| {
+            let field = ui.add(TextEdit::singleline(name).desired_width(f32::INFINITY));
+            if view.request_focus {
+                field.request_focus();
+            }
+            field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
+        })
+        .inner;
     if let Some(problem) = view.problem {
         ui.label(tr(language, problem));
     }
     discovery::notice(ui, language, view.notice.as_ref());
+    submitted
 }
 
 fn remove_body(ui: &mut Ui, language: Language, view: &DialogView) {

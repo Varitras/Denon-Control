@@ -30,6 +30,7 @@ use crate::text::{Language, Text, system_language};
 use crate::ui::discovery::{
     self as discovery_view, DiscoveryAction, DiscoveryView, NoticeView, RowKind,
 };
+use crate::ui::header;
 use crate::ui::problem as problem_view;
 use crate::ui::setup as setup_view;
 
@@ -314,11 +315,16 @@ impl DenonApp {
                     search.perform(DiscoveryAction::Search, discoverer, ui.ctx());
                 }
                 let view = search.view();
-                let actions = CentralPanel::default()
+                let (chosen, actions) = CentralPanel::default()
                     .show(ui, |ui| {
-                        setup_view::show(ui, language, &view, &mut search.address)
+                        let chosen = header::language_bar(ui, language);
+                        (
+                            chosen,
+                            setup_view::show(ui, language, &view, &mut search.address),
+                        )
                     })
                     .inner;
+                self.choose_language(chosen);
                 self.handle_setup(actions, ui.ctx());
             }
             Content::Failed(failure) => {
@@ -326,9 +332,13 @@ impl DenonApp {
                 let language = self.dashboard.view.language;
                 let notice = failure.backup_failed.then_some(Text::SetupBackupFailed);
                 let view = failure.problem.view(notice);
-                let set_up = CentralPanel::default()
-                    .show(ui, |ui| problem_view::show(ui, language, &view))
+                let (chosen, set_up) = CentralPanel::default()
+                    .show(ui, |ui| {
+                        let chosen = header::language_bar(ui, language);
+                        (chosen, problem_view::show(ui, language, &view))
+                    })
                     .inner;
+                self.choose_language(chosen);
                 if set_up {
                     self.set_up_again();
                 }
@@ -337,6 +347,12 @@ impl DenonApp {
         }
         self.show_menu_search(ui.ctx());
         self.show_device_dialog(ui.ctx());
+    }
+
+    fn choose_language(&mut self, chosen: Option<Language>) {
+        if let Some(language) = chosen {
+            self.dashboard.change_language(language);
+        }
     }
 
     /// Moves the unusable `config.toml` aside as a backup and opens the setup screen. A file
@@ -397,7 +413,10 @@ impl DenonApp {
                 search.perform(DiscoveryAction::Search, &self.services.discoverer, ctx);
                 search
             }
-            Err(error) => Search::new(DiscoveryState::unreadable(error.to_string())),
+            Err(error) => {
+                tracing::error!(%error, "the configuration cannot be read for the search");
+                Search::new(DiscoveryState::unreadable())
+            }
         };
         self.menu_search = Some(search);
     }
@@ -431,8 +450,8 @@ impl DenonApp {
         let current = match load_configuration(&path) {
             Ok(current) => current,
             Err(error) => {
-                let notice = Notice::ConfigurationUnreadable(error.to_string());
-                search.state.apply_failed(notice);
+                tracing::error!(%error, "the configuration cannot be read");
+                search.state.apply_failed(Notice::ConfigurationUnreadable);
                 return;
             }
         };
@@ -446,9 +465,10 @@ impl DenonApp {
                 let shown = self.shown_device();
                 self.restart(written, shown);
             }
-            Err(error) => search
-                .state
-                .apply_failed(Notice::EditFailed(error.to_string())),
+            Err(error) => {
+                tracing::error!(%error, "the configuration cannot be edited");
+                search.state.apply_failed(Notice::EditFailed);
+            }
         }
     }
 
@@ -500,9 +520,10 @@ impl DenonApp {
         }
         let path = self.folder.join(CONFIGURATION_FILE);
         if let Err(error) = create_configuration(&path, &receivers) {
+            tracing::error!(%error, "the configuration cannot be written");
             let notice = match error.kind() {
                 ErrorKind::AlreadyExists => Notice::ConfigurationAppeared,
-                _ => Notice::WriteFailed(error.to_string()),
+                _ => Notice::WriteFailed,
             };
             search.state.apply_failed(notice);
             return;

@@ -118,7 +118,8 @@ impl Dashboard {
         }
     }
 
-    fn change_language(&mut self, language: Language) {
+    /// Applies and stores the language chosen on any screen.
+    pub fn change_language(&mut self, language: Language) {
         self.view.language = language;
         let state = DesktopState {
             language: Some(language),
