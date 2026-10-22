@@ -8,6 +8,12 @@ use std::path::{Path, PathBuf};
 
 use crate::{Configuration, Error};
 
+mod edit;
+
+pub use edit::{
+    ConfigurationEditError, DeviceChange, apply_changes, create_configuration, plan_changes,
+};
+
 pub const CONFIGURATION_FILE: &str = "config.toml";
 
 /// A valid two-device configuration, shown to users whose file is missing.
