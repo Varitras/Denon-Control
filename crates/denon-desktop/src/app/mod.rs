@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use denon_core::files::{
-    CONFIGURATION_FILE, ConfigurationLoadError, DeviceChange, apply_changes, create_configuration,
-    load_configuration,
+    CONFIGURATION_FILE, ConfigurationLoadError, DeviceChange, apply_changes, backup_configuration,
+    create_configuration, load_configuration,
 };
 use denon_core::{Configuration, FoundReceiver};
 use eframe::egui::{CentralPanel, Context, Ui};
@@ -24,7 +24,7 @@ use self::session::Session;
 use crate::Dashboard;
 use crate::bridge::Bridge;
 use crate::settings::load_state;
-use crate::text::{Language, system_language};
+use crate::text::{Language, Text, system_language};
 use crate::ui::discovery::{
     self as discovery_view, DiscoveryAction, DiscoveryView, NoticeView, RowKind,
 };
@@ -46,9 +46,24 @@ enum Content {
     /// There is no `config.toml`: the search for receivers creates it.
     Setup(Box<Search>),
     /// The app could not start; no bridge exists.
-    Failed(StartupProblem),
+    Failed(Failure),
     /// The window is closing and the receivers are disconnected.
     Closed,
+}
+
+struct Failure {
+    problem: StartupProblem,
+    /// Moving the unusable file aside failed when the user asked to set up again.
+    backup_failed: bool,
+}
+
+impl Failure {
+    fn new(problem: StartupProblem) -> Self {
+        Self {
+            problem,
+            backup_failed: false,
+        }
+    }
 }
 
 struct Search {
@@ -177,13 +192,18 @@ impl DenonApp {
     /// the message window.
     pub fn start(folder: io::Result<PathBuf>, waker: impl Fn() + Send + Sync + 'static) -> Self {
         let services = Services::network(waker);
-        let folder = match folder {
-            Ok(folder) => folder,
+        match folder {
+            Ok(folder) => Self::start_with(folder, services),
             Err(error) => {
-                let problem = StartupProblem::FolderUnknown(error);
-                return Self::failed(PathBuf::new(), system_language(), problem, services);
+                tracing::error!(%error, "the program's folder is not known");
+                let problem = StartupProblem::FolderUnknown;
+                Self::failed(PathBuf::new(), system_language(), problem, services)
             }
-        };
+        }
+    }
+
+    /// `start` with the given lookups and connections instead of the network's.
+    pub fn start_with(folder: PathBuf, services: Services) -> Self {
         match load_configuration(&folder.join(CONFIGURATION_FILE)) {
             Ok(configuration) => {
                 let names = device_names(&configuration);
@@ -192,16 +212,17 @@ impl DenonApp {
             }
             Err(ConfigurationLoadError::Missing { .. }) => Self::setup(folder, services),
             Err(error) => {
+                tracing::error!(%error, "the configuration cannot be used");
                 let language = saved_language(&folder);
-                let problem = StartupProblem::Configuration(error);
+                let problem = StartupProblem::SettingsUnusable;
                 Self::failed(folder, language, problem, services)
             }
         }
     }
 
     /// The setup screen: it searches for receivers by itself and creates `config.toml` from the
-    /// ones the user keeps; `start` is this with the real network.
-    pub fn setup(folder: PathBuf, services: Services) -> Self {
+    /// ones the user keeps.
+    fn setup(folder: PathBuf, services: Services) -> Self {
         let language = saved_language(&folder);
         let search = Box::new(Search::new(DiscoveryState::new()));
         Self {
@@ -240,7 +261,7 @@ impl DenonApp {
         Self {
             dashboard: Dashboard::new(language, folder.clone()),
             folder,
-            content: Content::Failed(problem),
+            content: Content::Failed(Failure::new(problem)),
             services,
             menu_search: None,
         }
@@ -293,14 +314,39 @@ impl DenonApp {
                     .inner;
                 self.handle_setup(actions, ui.ctx());
             }
-            Content::Failed(problem) => {
+            Content::Failed(failure) => {
                 self.dashboard.follow_system_theme(ui.ctx());
-                let message = problem.message();
-                CentralPanel::default().show(ui, |ui| problem_view::show(ui, &message));
+                let language = self.dashboard.view.language;
+                let notice = failure.backup_failed.then_some(Text::SetupBackupFailed);
+                let view = failure.problem.view(notice);
+                let set_up = CentralPanel::default()
+                    .show(ui, |ui| problem_view::show(ui, language, &view))
+                    .inner;
+                if set_up {
+                    self.set_up_again();
+                }
             }
             Content::Closed => {}
         }
         self.show_menu_search(ui.ctx());
+    }
+
+    /// Moves the unusable `config.toml` aside as a backup and opens the setup screen. A file
+    /// that vanished meanwhile needs no backup; any other failure keeps the message window.
+    fn set_up_again(&mut self) {
+        let path = self.folder.join(CONFIGURATION_FILE);
+        let outcome = backup_configuration(&path);
+        let vanished = outcome
+            .as_ref()
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound);
+        if let (Err(error), false) = (&outcome, vanished) {
+            tracing::error!(%error, "cannot move the unusable configuration aside");
+            if let Content::Failed(failure) = &mut self.content {
+                failure.backup_failed = true;
+            }
+            return;
+        }
+        self.content = Content::Setup(Box::new(Search::new(DiscoveryState::new())));
     }
 
     fn handle_setup(&mut self, actions: Vec<DiscoveryAction>, ctx: &Context) {
@@ -446,7 +492,11 @@ impl DenonApp {
                 let bridge = (self.services.launcher)(configuration);
                 self.content = running_or_failed(&names, bridge);
             }
-            Err(error) => self.content = Content::Failed(StartupProblem::Configuration(error)),
+            Err(error) => {
+                tracing::error!(%error, "the configuration just written cannot be used");
+                let problem = StartupProblem::SettingsUnusable;
+                self.content = Content::Failed(Failure::new(problem));
+            }
         }
     }
 
@@ -499,7 +549,7 @@ fn running_or_failed(device_names: &[String], bridge: Bridge) -> Content {
         "no connection could be started for these devices"
     );
     session.shutdown();
-    Content::Failed(StartupProblem::DevicesNotStarted(unstarted))
+    Content::Failed(Failure::new(StartupProblem::SettingsUnusable))
 }
 
 fn saved_language(folder: &std::path::Path) -> Language {

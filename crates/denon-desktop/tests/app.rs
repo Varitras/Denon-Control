@@ -65,6 +65,10 @@ fn harness(app: DenonApp) -> Harness<'static, DenonApp> {
 }
 
 fn problem_harness(folder: &Path) -> Harness<'static, DenonApp> {
+    let state = DesktopState {
+        language: Some(Language::English),
+    };
+    save_state(folder, &state).expect("state");
     let mut harness = harness(DenonApp::start(Ok(folder.to_path_buf()), || {}));
     harness.run_steps(SETTLE_FRAMES);
     harness
@@ -78,33 +82,33 @@ fn assert_no_file_texts(harness: &Harness<'_, DenonApp>) {
     }
 }
 
-fn assert_message_window(harness: &Harness<'_, DenonApp>, headline: Text, path: &Path) {
-    harness.get_by_label(german(headline));
-    harness.get_by_label(english(headline));
-    harness.get_by_label_contains(&path.display().to_string());
-    harness.get_by_label_contains("[[devices]]");
+/// The plain message: no path, no reason, one way out.
+fn assert_settings_message(harness: &Harness<'_, DenonApp>) {
+    harness.get_by_label(english(Text::SettingsUnreadable));
+    harness.get_by_role_and_label(Role::Button, english(Text::SetUpAgain));
+    assert_no_file_texts(harness);
+    assert_eq!(harness.query_all_by_label_contains("twice").count(), 0);
 }
 
 #[test]
-fn unreadable_configuration_shows_message_window() {
-    let folder = tempfile::tempdir().expect("temporary folder");
-    let path = folder.path().join("config.toml");
-    std::fs::create_dir(&path).expect("a folder where the file should be");
-    let harness = problem_harness(folder.path());
-
-    assert_message_window(&harness, Text::ConfigurationUnreadable, &path);
-}
-
-#[test]
-fn invalid_configuration_shows_message_window_with_the_reason() {
+fn an_invalid_configuration_shows_a_plain_message() {
     let folder = tempfile::tempdir().expect("temporary folder");
     let path = folder.path().join("config.toml");
     let duplicates = CONFIGURATION_EXAMPLE.replace("Bedroom", "Living room");
     std::fs::write(&path, duplicates).expect("write");
     let harness = problem_harness(folder.path());
 
-    assert_message_window(&harness, Text::ConfigurationInvalid, &path);
-    harness.get_by_label_contains("is used twice");
+    assert_settings_message(&harness);
+}
+
+#[test]
+fn an_unreadable_configuration_shows_a_plain_message() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let path = folder.path().join("config.toml");
+    std::fs::create_dir(&path).expect("a folder where the file should be");
+    let harness = problem_harness(folder.path());
+
+    assert_settings_message(&harness);
 }
 
 #[test]
@@ -113,10 +117,13 @@ fn unknown_program_folder_shows_message_window() {
     let mut harness = harness(DenonApp::start(Err(error), || {}));
     harness.run_steps(SETTLE_FRAMES);
 
-    harness.get_by_label(german(Text::ProgramFolderUnknown));
-    harness.get_by_label(english(Text::ProgramFolderUnknown));
+    let message = harness
+        .query_by_label(german(Text::ProgramFolderUnknown))
+        .or_else(|| harness.query_by_label(english(Text::ProgramFolderUnknown)));
+    assert!(message.is_some());
+    assert!(harness.query_by_label(english(Text::SetUpAgain)).is_none());
+    assert!(harness.query_by_label(german(Text::SetUpAgain)).is_none());
 }
-
 struct Running {
     simulator: SimulatedReceiver,
     harness: Harness<'static, DenonApp>,
@@ -282,8 +289,12 @@ async fn closing_the_app_disconnects_from_the_receiver() {
 }
 
 #[test]
-fn a_bridge_without_all_devices_shows_message_window() {
+fn a_bridge_without_all_devices_shows_a_plain_message() {
     let folder = tempfile::tempdir().expect("temporary folder");
+    let state = DesktopState {
+        language: Some(Language::English),
+    };
+    save_state(folder.path(), &state).expect("state");
     let bridge = Bridge::start(Configuration { devices: vec![] }, || {});
     let services = Services::network(|| {});
     let names = [DEVICE.to_owned()];
@@ -291,11 +302,9 @@ fn a_bridge_without_all_devices_shows_message_window() {
     let mut harness = harness(app);
     harness.run_steps(SETTLE_FRAMES);
 
-    harness.get_by_label(german(Text::DevicesNotStarted));
-    harness.get_by_label(english(Text::DevicesNotStarted));
-    harness.get_by_label_contains(DEVICE);
+    assert_settings_message(&harness);
+    assert_eq!(harness.query_all_by_label_contains(DEVICE).count(), 0);
 }
-
 /// Short: the simulator answers at once, a silent target must not slow the tests down.
 const SEARCH_WAIT: Duration = Duration::from_millis(300);
 const SIMULATED_RECEIVER_NAME: &str = "PLAYER_NAME_1";
@@ -347,6 +356,11 @@ struct Searching {
 impl Searching {
     /// `answers`: whether the search reaches the simulator or a socket that never answers.
     async fn start(answers: bool) -> Self {
+        Self::start_with_file(answers, None).await
+    }
+
+    /// `file`: the content of a `config.toml` that exists before the app starts.
+    async fn start_with_file(answers: bool, file: Option<&str>) -> Self {
         let simulator = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let silent = UdpSocket::bind("127.0.0.1:0").await.expect("silent socket");
         let target = if answers {
@@ -360,8 +374,11 @@ impl Searching {
             language: Some(Language::English),
         };
         save_state(folder.path(), &state).expect("state");
+        if let Some(file) = file {
+            std::fs::write(folder.path().join(CONFIGURATION_FILE), file).expect("write");
+        }
         let services = simulator_services(target, ports);
-        let app = DenonApp::setup(folder.path().to_path_buf(), services);
+        let app = DenonApp::start_with(folder.path().to_path_buf(), services);
         let mut harness = harness(app);
         harness.run_steps(SETTLE_FRAMES);
         Self {
@@ -420,6 +437,30 @@ async fn missing_config_search_applies_and_starts_dashboard() {
     assert_eq!(written.devices.len(), 1);
     assert_eq!(written.devices[0].name, SIMULATED_RECEIVER_NAME);
     assert_eq!(written.devices[0].host, SIMULATED_RECEIVER_HOST);
+}
+
+#[tokio::test]
+async fn set_up_again_backs_up_the_old_file_and_opens_the_setup() {
+    const BROKEN: &str = "[[devices]\nbroken";
+    let mut searching = Searching::start_with_file(true, Some(BROKEN)).await;
+    assert_settings_message(&searching.harness);
+
+    searching.click(Text::SetUpAgain);
+
+    searching.harness.get_by_label(english(Text::SetupTitle));
+    assert!(!searching.configuration_path().exists());
+    let backups: Vec<String> = std::fs::read_dir(searching.folder.path())
+        .expect("folder")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "bak"))
+        .map(|path| std::fs::read_to_string(path).expect("backup"))
+        .collect();
+    assert_eq!(backups, [BROKEN]);
+    searching.search_until_listed().await;
+    searching.click(Text::DiscoveryApply);
+    searching.step_until(is_online).await;
+    let written = load_configuration(&searching.configuration_path()).expect("new file");
+    assert_eq!(written.devices[0].name, SIMULATED_RECEIVER_NAME);
 }
 
 #[tokio::test]
