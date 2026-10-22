@@ -85,10 +85,7 @@ impl Auxiliary {
     /// Exempt from the turn: synchronisation waits for it, and it is plain HTTP on 8080,
     /// not `/ajax`.
     pub(crate) async fn read_capabilities(&self) -> Result<Capabilities, Error> {
-        let body = self
-            .get_plain(self.ports.device_info, DEVICE_INFO_PATH)
-            .await?;
-        Ok(parse_device_info(&body)?)
+        fetch_capabilities(self.http()?).await
     }
 
     /// Exempt from the turn for the same reason as `read_capabilities`.
@@ -220,6 +217,14 @@ impl Auxiliary {
         let http = self.http()?;
         http.get(&http.url(port, path)).await
     }
+}
+
+/// Reads and parses `Deviceinfo.xml` through `http`; shared with discovery, which confirms
+/// candidates before any actor exists.
+pub(crate) async fn fetch_capabilities(http: &DeviceHttp) -> Result<Capabilities, Error> {
+    let url = http.url(http.ports().device_info, DEVICE_INFO_PATH);
+    let body = http.get(&url).await?;
+    Ok(parse_device_info(&body)?)
 }
 
 /// Only `NET`: the Telnet sheet folds every network source into it and the X3800H reports

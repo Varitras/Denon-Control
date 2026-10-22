@@ -82,7 +82,10 @@ pub async fn discover_via_heos_with_port(
     discover_at(known_host, heos_port).await
 }
 
-async fn discover_at(known_host: &str, heos_port: u16) -> Result<Vec<HeosPlayer>, Error> {
+pub(crate) async fn discover_at(
+    known_host: &str,
+    heos_port: u16,
+) -> Result<Vec<HeosPlayer>, Error> {
     let mut link = HeosLink::connect(known_host, heos_port).await?;
     let players = link.players().await?;
     Ok(players
