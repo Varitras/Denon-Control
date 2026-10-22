@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use denon_core::{
     Capabilities, Command, Confirmation, ConnectionState, Error, Event, KnownSoundMode,
-    MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, ReceiverState, Snapshot, Zone,
+    MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState, Snapshot, Zone,
 };
 
 use super::action::{Action, Outcome, Refusal, to_command};
@@ -21,6 +21,8 @@ const ZONES_WITH_ZONE2: u8 = 2;
 pub enum DeviceStatus {
     /// Online and controllable.
     Online,
+    /// Online, the whole receiver in standby: only the power switches act.
+    Standby,
     /// Connecting or synchronising: not yet controllable.
     Busy,
     /// Disconnected or waiting to retry.
@@ -36,6 +38,24 @@ pub enum Notice {
     Unconfirmed,
     /// The connection was down or shut down.
     Unreachable,
+}
+
+impl Notice {
+    /// The message shown to the user; the raw error text goes to the log only.
+    pub fn text(&self) -> Text {
+        match self {
+            Self::Refused(Refusal::Quiet(
+                QuietRefusal::AboveQuiet | QuietRefusal::StepWouldPassQuiet { .. },
+            )) => Text::NoticeAboveQuiet,
+            Self::Refused(Refusal::Quiet(QuietRefusal::UnknownVolume)) => Text::NoticeUnknownVolume,
+            Self::Refused(Refusal::OutOfRange) => Text::NoticeOutOfRange,
+            Self::Refused(Refusal::DeviceReported) => Text::NoticeDeviceReported,
+            Self::Refused(Refusal::Unsupported) => Text::NoticeUnsupported,
+            Self::Refused(Refusal::Other) => Text::NoticeFailed,
+            Self::Unconfirmed => Text::ReceiverDidNotConfirm,
+            Self::Unreachable => Text::NoticeUnreachable,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -102,7 +122,9 @@ impl DeviceModel {
     }
 
     pub fn status(&self) -> DeviceStatus {
+        let in_standby = self.state.system_power == Some(false);
         match self.connection {
+            ConnectionState::Online if in_standby => DeviceStatus::Standby,
             ConnectionState::Online => DeviceStatus::Online,
             ConnectionState::Connecting | ConnectionState::Synchronising => DeviceStatus::Busy,
             ConnectionState::Disconnected | ConnectionState::Waiting { .. } => {
@@ -1047,5 +1069,65 @@ mod tests {
             Outcome::Dropped
         ));
         assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
+    }
+
+    #[test]
+    fn whole_receiver_in_standby_shows_as_standby() {
+        let mut model = online_model();
+        model.state.system_power = Some(false);
+        assert_eq!(model.status(), DeviceStatus::Standby);
+        assert!(model.can_control());
+        model.state.system_power = Some(true);
+        assert_eq!(model.status(), DeviceStatus::Online);
+        model.state.system_power = None;
+        assert_eq!(model.status(), DeviceStatus::Online);
+    }
+
+    #[test]
+    fn standby_while_offline_shows_as_offline() {
+        let mut model =
+            DeviceModel::from_snapshot("Living room", snapshot(ConnectionState::Disconnected, 2));
+        model.state.system_power = Some(false);
+        assert_eq!(model.status(), DeviceStatus::Offline);
+    }
+
+    #[test]
+    fn every_notice_has_its_own_translated_message() {
+        use crate::text::{Language, tr};
+
+        let expected = [
+            (
+                Notice::Refused(Refusal::Quiet(QuietRefusal::AboveQuiet)),
+                Text::NoticeAboveQuiet,
+            ),
+            (
+                Notice::Refused(Refusal::Quiet(QuietRefusal::StepWouldPassQuiet {
+                    from_decibels: 0.0,
+                })),
+                Text::NoticeAboveQuiet,
+            ),
+            (
+                Notice::Refused(Refusal::Quiet(QuietRefusal::UnknownVolume)),
+                Text::NoticeUnknownVolume,
+            ),
+            (Notice::Refused(Refusal::OutOfRange), Text::NoticeOutOfRange),
+            (
+                Notice::Refused(Refusal::DeviceReported),
+                Text::NoticeDeviceReported,
+            ),
+            (
+                Notice::Refused(Refusal::Unsupported),
+                Text::NoticeUnsupported,
+            ),
+            (Notice::Refused(Refusal::Other), Text::NoticeFailed),
+            (Notice::Unconfirmed, Text::ReceiverDidNotConfirm),
+            (Notice::Unreachable, Text::NoticeUnreachable),
+        ];
+        for (notice, text) in expected {
+            assert_eq!(notice.text(), text, "{notice:?}");
+            for language in [Language::German, Language::English] {
+                assert!(!tr(language, notice.text()).is_empty(), "{notice:?}");
+            }
+        }
     }
 }

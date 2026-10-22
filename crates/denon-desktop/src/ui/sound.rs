@@ -1,0 +1,312 @@
+//! Column 3: sound mode, Dirac, tone and subwoofer controls, the read-only audio states and
+//! channel levels, and what HEOS plays.
+
+use denon_core::{ChannelLevel, KnownSoundMode, NowPlaying, SoundMode};
+use eframe::egui::Ui;
+
+use super::ViewState;
+use super::widgets::{
+    CARD_GAP, UNKNOWN_VALUE, card, combo_row, section_label, stepper_row, toggle_row, value_row,
+};
+use crate::model::action::{Action, ControlId};
+use crate::model::device::{DeviceModel, sound_mode_groups};
+use crate::text::{Language, Text, decibels, tr};
+
+/// The receiver's range for bass and treble.
+const TONE_MINIMUM_DECIBELS: i8 = -6;
+const TONE_MAXIMUM_DECIBELS: i8 = 6;
+const TONE_STEP_DECIBELS: i8 = 1;
+/// The receiver's range for a subwoofer level relative to its calibration.
+const SUBWOOFER_MINIMUM_DECIBELS: f32 = -12.0;
+const SUBWOOFER_MAXIMUM_DECIBELS: f32 = 12.0;
+const SUBWOOFER_STEP_DECIBELS: f32 = 0.5;
+
+pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
+    let language = view.language;
+    card(ui, tr(language, Text::Sound), |ui| {
+        sound_mode_row(ui, model, language, actions);
+        let has_dirac = model
+            .capabilities
+            .as_ref()
+            .is_some_and(|capabilities| capabilities.has_dirac);
+        if has_dirac {
+            dirac_row(ui, model, language, actions);
+        }
+        tone_rows(ui, model, language, actions);
+        subwoofer_rows(ui, model, language, actions);
+        ui.separator();
+        audio_states(ui, model, language);
+    });
+    if let Some(media) = &model.state.media {
+        now_playing(ui, media, language);
+    }
+}
+
+fn pending(model: &DeviceModel, control: ControlId) -> bool {
+    model.pending().is_pending(control)
+}
+
+fn on_off(language: Language, value: Option<bool>) -> &'static str {
+    match value {
+        None => UNKNOWN_VALUE,
+        Some(true) => tr(language, Text::On),
+        Some(false) => tr(language, Text::Off),
+    }
+}
+
+fn sound_mode_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+    let current = model.state.audio.sound_mode.as_ref();
+    let current_text = current.map_or_else(|| UNKNOWN_VALUE.to_owned(), ToString::to_string);
+    let chosen = combo_row(
+        ui,
+        tr(language, Text::SoundMode),
+        "sound-mode",
+        &current_text,
+        pending(model, ControlId::SoundMode),
+        |ui| {
+            let mut chosen = None;
+            for (group, modes) in sound_mode_groups() {
+                section_label(ui, tr(language, *group));
+                for mode in *modes {
+                    if sound_mode_choice(ui, current, *mode) {
+                        chosen = Some(*mode);
+                    }
+                }
+            }
+            chosen
+        },
+    );
+    if let Some(mode) = chosen {
+        actions.push(Action::SoundMode(mode));
+    }
+}
+
+fn sound_mode_choice(ui: &mut Ui, current: Option<&SoundMode>, mode: KnownSoundMode) -> bool {
+    let selected = current == Some(&SoundMode::Known(mode));
+    ui.selectable_label(selected, mode.token()).clicked()
+}
+
+fn dirac_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+    let slots = model.dirac_slots();
+    let current = model.state.audio.dirac_active_slot;
+    let slot_name = |index: u8| {
+        slots
+            .iter()
+            .find(|(known, _)| *known == index)
+            .map_or_else(|| index.to_string(), |(_, name)| name.clone())
+    };
+    let current_text = match current {
+        None => UNKNOWN_VALUE.to_owned(),
+        Some(None) => tr(language, Text::DiracOff).to_owned(),
+        Some(Some(index)) => slot_name(index),
+    };
+    let chosen = combo_row(
+        ui,
+        tr(language, Text::DiracSlot),
+        "dirac",
+        &current_text,
+        pending(model, ControlId::Dirac),
+        |ui| {
+            let off = ui.selectable_label(current == Some(None), tr(language, Text::DiracOff));
+            let mut chosen = off.clicked().then_some(None);
+            for (index, name) in &slots {
+                let selected = current == Some(Some(*index));
+                if ui.selectable_label(selected, name).clicked() {
+                    chosen = Some(Some(*index));
+                }
+            }
+            chosen
+        },
+    );
+    if let Some(slot) = chosen {
+        actions.push(Action::Dirac(slot));
+    }
+}
+
+/// The next value one step away, or `None` at the end of the range or while unknown.
+fn tone_step(current: Option<i8>, up: bool) -> Option<i8> {
+    let delta = if up {
+        TONE_STEP_DECIBELS
+    } else {
+        -TONE_STEP_DECIBELS
+    };
+    let next = current?.checked_add(delta)?;
+    (TONE_MINIMUM_DECIBELS..=TONE_MAXIMUM_DECIBELS)
+        .contains(&next)
+        .then_some(next)
+}
+
+fn tone_rows(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+    let audio = &model.state.audio;
+    let tone_pending = pending(model, ControlId::ToneControl);
+    let tone_on = audio.tone_control.unwrap_or(false);
+    if let Some(on) = toggle_row(ui, tr(language, Text::ToneControl), tone_on, tone_pending) {
+        actions.push(Action::ToneControl(on));
+    }
+    let bass = tone_row(ui, model, language, Text::Bass, audio.bass, ControlId::Bass);
+    if let Some(level) = bass {
+        actions.push(Action::Bass(level));
+    }
+    let treble = tone_row(
+        ui,
+        model,
+        language,
+        Text::Treble,
+        audio.treble,
+        ControlId::Treble,
+    );
+    if let Some(level) = treble {
+        actions.push(Action::Treble(level));
+    }
+}
+
+/// One bass or treble stepper; returns the level a click asks for.
+fn tone_row(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    label: Text,
+    current: Option<i8>,
+    control: ControlId,
+) -> Option<i8> {
+    let value_text = current.map_or_else(
+        || UNKNOWN_VALUE.to_owned(),
+        |level| decibels(language, f32::from(level)),
+    );
+    let step = stepper_row(
+        ui,
+        tr(language, label),
+        &value_text,
+        pending(model, control),
+    );
+    let requested = step.up || step.down;
+    requested.then(|| tone_step(current, step.up)).flatten()
+}
+
+fn subwoofer_step(level: ChannelLevel, up: bool) -> Option<f32> {
+    let delta = if up {
+        SUBWOOFER_STEP_DECIBELS
+    } else {
+        -SUBWOOFER_STEP_DECIBELS
+    };
+    let next = level.decibels() + delta;
+    (SUBWOOFER_MINIMUM_DECIBELS..=SUBWOOFER_MAXIMUM_DECIBELS)
+        .contains(&next)
+        .then_some(next)
+}
+
+fn subwoofer_rows(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+    let audio = &model.state.audio;
+    for (index, level) in &audio.subwoofer_levels {
+        let label = format!("{} {index}", tr(language, Text::Subwoofer));
+        let control = ControlId::SubwooferLevel(*index);
+        let value_text = decibels(language, level.decibels());
+        let step = ui
+            .push_id(("subwoofer", *index), |ui| {
+                stepper_row(ui, &label, &value_text, pending(model, control))
+            })
+            .inner;
+        let requested = step.up || step.down;
+        let next = requested.then(|| subwoofer_step(*level, step.up)).flatten();
+        if let Some(decibels) = next {
+            actions.push(Action::SubwooferLevel {
+                index: *index,
+                decibels,
+            });
+        }
+    }
+    let mode_pending = pending(model, ControlId::SubwooferMode);
+    let mode_on = audio.subwoofer_mode.unwrap_or(false);
+    if let Some(on) = toggle_row(ui, tr(language, Text::SubwooferMode), mode_on, mode_pending) {
+        actions.push(Action::SubwooferMode(on));
+    }
+}
+
+fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
+    let audio = &model.state.audio;
+    let token = |value: Option<String>| value.unwrap_or_else(|| UNKNOWN_VALUE.to_owned());
+    let reference_level = audio.reference_level.map_or_else(
+        || UNKNOWN_VALUE.to_owned(),
+        |level| decibels(language, f32::from(level)),
+    );
+    let rows = [
+        (
+            Text::DynamicEq,
+            on_off(language, audio.dynamic_eq).to_owned(),
+        ),
+        (
+            Text::DynamicVolume,
+            token(audio.dynamic_volume.as_ref().map(ToString::to_string)),
+        ),
+        (
+            Text::MultEq,
+            token(audio.mult_eq.as_ref().map(ToString::to_string)),
+        ),
+        (Text::ReferenceLevel, reference_level),
+        (Text::CinemaEq, on_off(language, audio.cinema_eq).to_owned()),
+    ];
+    for (label, value) in rows {
+        value_row(ui, tr(language, label), &value);
+    }
+    if audio.channel_volumes.is_empty() {
+        return;
+    }
+    section_label(ui, tr(language, Text::ChannelLevels));
+    for (channel, level) in &audio.channel_volumes {
+        value_row(
+            ui,
+            &channel.to_string(),
+            &decibels(language, level.decibels()),
+        );
+    }
+}
+
+fn now_playing(ui: &mut Ui, media: &NowPlaying, language: Language) {
+    let rows = [
+        (Text::Song, &media.song),
+        (Text::Artist, &media.artist),
+        (Text::Album, &media.album),
+        (Text::Station, &media.station),
+    ];
+    let present = rows.iter().any(|(_, value)| value.is_some());
+    if !present {
+        return;
+    }
+    ui.add_space(CARD_GAP);
+    card(ui, tr(language, Text::NowPlaying), |ui| {
+        for (label, value) in rows {
+            if let Some(value) = value {
+                value_row(ui, tr(language, label), value);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tone_steps_stay_within_the_receiver_range() {
+        assert_eq!(tone_step(Some(0), true), Some(1));
+        assert_eq!(tone_step(Some(0), false), Some(-1));
+        assert_eq!(tone_step(Some(TONE_MAXIMUM_DECIBELS), true), None);
+        assert_eq!(tone_step(Some(TONE_MINIMUM_DECIBELS), false), None);
+        assert_eq!(tone_step(None, true), None);
+    }
+
+    #[test]
+    fn subwoofer_steps_move_half_a_decibel_within_range() {
+        let level = |decibels| ChannelLevel::from_decibels(decibels).expect("level");
+        assert_eq!(subwoofer_step(level(-2.5), true), Some(-2.0));
+        assert_eq!(subwoofer_step(level(-2.5), false), Some(-3.0));
+        assert_eq!(
+            subwoofer_step(level(SUBWOOFER_MAXIMUM_DECIBELS), true),
+            None
+        );
+        assert_eq!(
+            subwoofer_step(level(SUBWOOFER_MINIMUM_DECIBELS), false),
+            None
+        );
+    }
+}

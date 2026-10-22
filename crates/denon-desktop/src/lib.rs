@@ -5,3 +5,110 @@ pub mod model;
 pub mod settings;
 pub mod text;
 pub mod ui;
+
+use std::path::PathBuf;
+
+use eframe::egui::{Context, Theme, Ui};
+
+use crate::model::action::Action;
+use crate::model::device::DeviceModel;
+use crate::settings::{DesktopState, save_state};
+use crate::text::Language;
+use crate::ui::header::{self, Answer, HeaderRequest};
+use crate::ui::{ViewState, layout, theme};
+
+/// What the window remembers while it is open: the device shown, the view settings and an
+/// open confirmation. The devices themselves are passed in each frame.
+pub struct Dashboard {
+    /// Position of the shown device in the list passed to [`Dashboard::show`].
+    pub selected: usize,
+    pub view: ViewState,
+    /// Where the language choice is stored.
+    state_folder: PathBuf,
+    /// The device the "switch whole receiver off" confirmation was opened for.
+    confirming_power_off: Option<String>,
+    theme_applied: bool,
+}
+
+impl Dashboard {
+    pub fn new(language: Language, state_folder: PathBuf) -> Self {
+        Self {
+            selected: 0,
+            view: ViewState {
+                language,
+                loud: false,
+                dark: true,
+            },
+            state_folder,
+            confirming_power_off: None,
+            theme_applied: false,
+        }
+    }
+
+    /// Draws one frame and returns what the user asked of which device, by device name.
+    /// The app's fonts must be installed before the first frame: the theme names them.
+    pub fn show(&mut self, ui: &mut Ui, devices: &[DeviceModel]) -> Vec<(String, Action)> {
+        self.follow_system_theme(ui.ctx());
+        self.selected = self.selected.min(devices.len().saturating_sub(1));
+        if let Some(request) = header::show(ui, devices, self.selected, &self.view) {
+            self.handle(request, devices);
+        }
+        ui.separator();
+        let Some(model) = devices.get(self.selected) else {
+            return Vec::new();
+        };
+        let mut actions = Vec::new();
+        layout::show(ui, model, &self.view, &mut actions);
+        let mut requests: Vec<(String, Action)> = actions
+            .into_iter()
+            .map(|action| (model.name.clone(), action))
+            .collect();
+        requests.extend(self.confirmation(ui.ctx()));
+        requests
+    }
+
+    /// egui keeps a style per OS theme; the app's tokens follow the OS light or dark mode.
+    fn follow_system_theme(&mut self, ctx: &Context) {
+        let dark = ctx
+            .system_theme()
+            .map_or(self.view.dark, |theme| theme == Theme::Dark);
+        let unchanged = self.theme_applied && dark == self.view.dark;
+        if unchanged {
+            return;
+        }
+        theme::apply(ctx, dark);
+        self.view.dark = dark;
+        self.theme_applied = true;
+    }
+
+    fn handle(&mut self, request: HeaderRequest, devices: &[DeviceModel]) {
+        match request {
+            HeaderRequest::Select(index) => self.selected = index,
+            HeaderRequest::Loud(loud) => self.view.loud = loud,
+            HeaderRequest::Language(language) => self.change_language(language),
+            HeaderRequest::AskSystemPowerOff => {
+                self.confirming_power_off =
+                    devices.get(self.selected).map(|model| model.name.clone());
+            }
+        }
+    }
+
+    fn change_language(&mut self, language: Language) {
+        self.view.language = language;
+        let state = DesktopState {
+            language: Some(language),
+        };
+        if let Err(error) = save_state(&self.state_folder, &state) {
+            tracing::warn!(%error, "cannot store the language choice");
+        }
+    }
+
+    fn confirmation(&mut self, ctx: &Context) -> Option<(String, Action)> {
+        let device = self.confirming_power_off.as_ref()?;
+        let answer = header::confirm_system_power_off(ctx, self.view.language)?;
+        let device = device.clone();
+        self.confirming_power_off = None;
+        let confirmed = answer == Answer::Confirmed;
+        confirmed.then_some((device, Action::SystemPower { on: false }))
+    }
+}

@@ -2,8 +2,8 @@
 //! widget keeps state, so every control shows what the caller passes in.
 
 use eframe::egui::{
-    self, Align, Button, Frame, InnerResponse, Layout, Margin, RichText, Role, Sense, Stroke,
-    StrokeKind, Ui, Vec2, WidgetInfo,
+    self, Align, Button, ComboBox, Frame, InnerResponse, Layout, Margin, RichText, Role, Sense,
+    Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
 };
 
 use super::theme::{FAMILY_MEDIUM, RADIUS_WINDOW, Tokens};
@@ -23,6 +23,19 @@ const NOTICE_MARKER: &str = "·";
 const PENDING_MARKER: &str = "…";
 const MINUS: &str = "−";
 const PLUS: &str = "+";
+const COMBO_WIDTH: f32 = 170.0;
+
+/// Shown where the receiver has not reported a value yet.
+pub const UNKNOWN_VALUE: &str = "–";
+/// Space between cards in a column.
+pub const CARD_GAP: f32 = 12.0;
+
+#[derive(Clone, Copy)]
+enum StepperPart {
+    Minus,
+    Value,
+    Plus,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StepperResponse {
@@ -63,6 +76,7 @@ pub fn status_dot(ui: &mut Ui, status: DeviceStatus, description: &str) {
     let tokens = Tokens::get(ui.ctx());
     let colour = match status {
         DeviceStatus::Online => tokens.success,
+        DeviceStatus::Standby => tokens.text_dim,
         DeviceStatus::Busy => tokens.warning,
         DeviceStatus::Offline => tokens.text_faint,
     };
@@ -74,26 +88,96 @@ pub fn status_dot(ui: &mut Ui, status: DeviceStatus, description: &str) {
 
 /// A dimmed label on the left, the value in the monospace font on the right.
 pub fn value_row(ui: &mut Ui, label: &str, value: &str) {
+    labelled_row(ui, label, |ui| {
+        ui.label(RichText::new(value).monospace());
+    });
+}
+
+/// A switch row for a receiver setting. `pending` disables the switch and shows the marker
+/// until the receiver confirms; a disabled `ui` disables it too.
+pub fn toggle_row(ui: &mut Ui, label: &str, on: bool, pending: bool) -> Option<bool> {
+    let enabled = ui.is_enabled() && !pending;
+    labelled_row(ui, label, |ui| {
+        let requested = toggle(ui, label, on, enabled);
+        if pending {
+            pending_marker(ui);
+        }
+        requested
+    })
+}
+
+/// A stepper row for a receiver setting, disabled like [`toggle_row`].
+pub fn stepper_row(ui: &mut Ui, label: &str, value_text: &str, pending: bool) -> StepperResponse {
+    let enabled = ui.is_enabled() && !pending;
+    labelled_row(ui, label, |ui| {
+        if pending {
+            pending_marker(ui);
+        }
+        stepper(ui, value_text, enabled)
+    })
+}
+
+/// A drop-down row named by its label, disabled like [`toggle_row`]. `add_choices` draws the
+/// entries and returns what was picked.
+pub fn combo_row<R>(
+    ui: &mut Ui,
+    label: &str,
+    id_salt: &str,
+    selected_text: &str,
+    pending: bool,
+    add_choices: impl FnOnce(&mut Ui) -> Option<R>,
+) -> Option<R> {
     let tokens = Tokens::get(ui.ctx());
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).color(tokens.text_dim));
+        let label_response = ui.label(RichText::new(label).color(tokens.text_dim));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(value).monospace());
-        });
-    });
+            if pending {
+                pending_marker(ui);
+            }
+            ui.add_enabled_ui(!pending, |ui| {
+                let combo = ComboBox::from_id_salt(id_salt)
+                    .width(COMBO_WIDTH)
+                    .selected_text(selected_text)
+                    .show_ui(ui, add_choices);
+                combo.response.labelled_by(label_response.id);
+                combo.inner.flatten()
+            })
+            .inner
+        })
+        .inner
+    })
+    .inner
 }
 
 /// Minus, value and plus. It only reports clicks; the caller sends and the value shown stays
 /// whatever the receiver last reported.
 pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
+    // `horizontal` inherits a right-to-left parent; adding in reverse there keeps the minus on
+    // the left.
+    let parts = if ui.layout().prefer_right_to_left() {
+        [StepperPart::Plus, StepperPart::Value, StepperPart::Minus]
+    } else {
+        [StepperPart::Minus, StepperPart::Value, StepperPart::Plus]
+    };
     ui.horizontal(|ui| {
-        let down = ui.add_enabled(enabled, Button::new(MINUS)).clicked();
-        ui.add_sized(
-            [STEPPER_VALUE_MINIMUM_WIDTH, ui.spacing().interact_size.y],
-            egui::Label::new(RichText::new(value_text).monospace()),
-        );
-        let up = ui.add_enabled(enabled, Button::new(PLUS)).clicked();
-        StepperResponse { down, up }
+        let mut response = StepperResponse::default();
+        for part in parts {
+            match part {
+                StepperPart::Minus => {
+                    response.down = ui.add_enabled(enabled, Button::new(MINUS)).clicked();
+                }
+                StepperPart::Value => {
+                    ui.add_sized(
+                        [STEPPER_VALUE_MINIMUM_WIDTH, ui.spacing().interact_size.y],
+                        egui::Label::new(RichText::new(value_text).monospace()),
+                    );
+                }
+                StepperPart::Plus => {
+                    response.up = ui.add_enabled(enabled, Button::new(PLUS)).clicked();
+                }
+            }
+        }
+        response
     })
     .inner
 }
@@ -151,6 +235,18 @@ pub fn toggle(ui: &mut Ui, label: &str, on: bool, enabled: bool) -> Option<bool>
         painter.rect_filled(rect, radius, tokens.card.gamma_multiply(DISABLED_OVERLAY));
     }
     response.clicked().then_some(!on)
+}
+
+/// A dimmed label on the left and the caller's control on the right; the control is added
+/// right to left, so the first widget added ends up at the far right.
+pub fn labelled_row<R>(ui: &mut Ui, label: &str, add_control: impl FnOnce(&mut Ui) -> R) -> R {
+    let tokens = Tokens::get(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).color(tokens.text_dim));
+        ui.with_layout(Layout::right_to_left(Align::Center), add_control)
+            .inner
+    })
+    .inner
 }
 
 /// Shown beside a control whose command is sent but not yet echoed by the receiver.
@@ -250,6 +346,7 @@ mod tests {
             let tokens = Tokens::for_mode(dark);
             let expected = [
                 (DeviceStatus::Online, tokens.success),
+                (DeviceStatus::Standby, tokens.text_dim),
                 (DeviceStatus::Busy, tokens.warning),
                 (DeviceStatus::Offline, tokens.text_faint),
             ];
@@ -376,5 +473,29 @@ mod tests {
             harness.run();
             assert_eq!(*harness.state(), expected, "clicked {label}");
         }
+    }
+
+    #[test]
+    fn stepper_keeps_minus_on_the_left_in_a_right_to_left_row() {
+        let mut harness = harness_with_state(
+            |ui, response: &mut StepperResponse| {
+                let clicked = labelled_row(ui, "Bass", |ui| stepper(ui, "0,0 dB", true));
+                response.down |= clicked.down;
+                response.up |= clicked.up;
+            },
+            StepperResponse::default(),
+        );
+        let minus = harness.get_by_label("−").rect();
+        let plus = harness.get_by_label("+").rect();
+        assert!(minus.right() < plus.left());
+        harness.get_by_label("−").click();
+        harness.run();
+        assert_eq!(
+            *harness.state(),
+            StepperResponse {
+                down: true,
+                up: false
+            }
+        );
     }
 }

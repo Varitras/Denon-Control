@@ -283,7 +283,7 @@ mod tests {
     use crate::text::{Language, Text, tr};
 
     /// Symbols the widgets draw themselves, outside the translated texts.
-    const WIDGET_SYMBOLS: &str = "−+…·°";
+    const WIDGET_SYMBOLS: &str = "−+…·°|–";
 
     #[test]
     fn theme_survives_os_light_dark_switch() {
