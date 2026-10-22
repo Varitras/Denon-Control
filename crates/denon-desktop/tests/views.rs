@@ -7,8 +7,8 @@ use std::path::Path;
 use denon_core::{
     Capabilities, ChannelCell, ChannelPresence, ConnectionState, DiracSlotState,
     DynamicVolumeLevel, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode,
-    MAXIMUM_SET_DECIBELS, MultEqMode, ReceiverState, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap,
-    Volume, Zone,
+    MAXIMUM_SET_DECIBELS, MultEqMode, ReceiverState, Snapshot, SoundMode, Source, SourceInfo,
+    SpeakerMap, Volume, Zone,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;

@@ -66,12 +66,9 @@ pub struct DeviceModel {
     /// Always the receiver's own report; a control shows this, never what was clicked.
     pub state: ReceiverState,
     pub capabilities: Option<Capabilities>,
-    /// The connection was lost after having been online: `state` is the last known, not live.
-    pub stale: bool,
     pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
     notice: Option<Notice>,
-    has_been_online: bool,
 }
 
 impl DeviceModel {
@@ -81,11 +78,9 @@ impl DeviceModel {
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,
-            stale: false,
             pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
             notice: None,
-            has_been_online: false,
         };
         model.resync(snapshot);
         model
@@ -110,16 +105,6 @@ impl DeviceModel {
 
     fn set_connection(&mut self, connection: ConnectionState) {
         self.connection = connection;
-        match connection {
-            ConnectionState::Online => {
-                self.has_been_online = true;
-                self.stale = false;
-            }
-            ConnectionState::Synchronising => {}
-            ConnectionState::Disconnected
-            | ConnectionState::Connecting
-            | ConnectionState::Waiting { .. } => self.stale = self.has_been_online,
-        }
     }
 
     pub fn status(&self) -> DeviceStatus {
@@ -548,28 +533,17 @@ mod tests {
     }
 
     #[test]
-    fn offline_marks_stale_and_online_clears() {
+    fn offline_blocks_control_until_online_again() {
         let mut model = online_model();
-        assert!(!model.stale);
         let waiting = ConnectionState::Waiting {
             retry_at: Instant::now(),
         };
         model.apply(&Event::Connection(waiting), no_snapshot);
-        assert!(model.stale);
         assert!(!model.can_control());
         model.apply(&Event::Connection(ConnectionState::Connecting), no_snapshot);
-        assert!(model.stale);
+        assert!(!model.can_control());
         model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
-        assert!(!model.stale);
         assert!(model.can_control());
-    }
-
-    #[test]
-    fn connecting_before_the_first_online_is_not_stale() {
-        let mut model =
-            DeviceModel::from_snapshot("Living room", snapshot(ConnectionState::Disconnected, 2));
-        model.apply(&Event::Connection(ConnectionState::Connecting), no_snapshot);
-        assert!(!model.stale);
     }
 
     #[test]

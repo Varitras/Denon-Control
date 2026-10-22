@@ -181,16 +181,16 @@ opens anyway and shows the expected path, the reason and an example file, in Ger
 
 A tab shows three columns (stacked in a narrow window):
 
-- **Controls:** power, volume (slider and steps), mute, source, sleep timer and quick select for
-  the main zone and zone 2.
+- **Controls:** power, volume (slider and steps), mute and sleep timer for the main zone and
+  zone 2; source and quick select for the main zone only.
 - **Signal:** input format, sample rate, channel layout, input and output resolution, and the
   active speakers.
 - **Sound:** sound mode, Dirac slot, tone control, subwoofer levels, channel levels and what is
   playing.
 
 The device menu switches the whole receiver off after a confirmation. While a receiver is not
-reachable its status reads "Unreachable", its last values stay visible but dimmed with the note
-"Reconnecting…", and nothing is sent until the connection returns.
+reachable its tab shows a grey status dot (hover it for the status), its last values stay
+visible but dimmed with the note "Reconnecting…", and nothing is sent until the connection returns.
 
 Volume above 0 dB is refused unless **Allow loud** is on. The switch applies to the open window
 only and is never stored. The language switch **DE | EN** in the header changes the language at

@@ -19,9 +19,9 @@ const DEVICE: &str = "Living room";
 /// Generous: the first synchronisation of a simulated receiver takes a few seconds.
 const WAIT_DEADLINE: Duration = Duration::from_secs(30);
 const SIMULATOR_POLL_INTERVAL: Duration = Duration::from_millis(10);
-/// Several times the core's event channel, so a subscriber that is not scheduled in between
-/// must lag. Relies on the simulator coalescing the lines and the actor reading several ready
-/// chunks without yielding; the margin keeps that robust.
+/// Several times the core's event channel, which makes a lag very likely; it still depends on
+/// the simulator coalescing the lines and the actor reading several ready chunks without
+/// yielding. The test waits for the `Resync` instead of counting events.
 const BURST_LINES: usize = EVENT_CHANNEL_CAPACITY * 8;
 
 struct Harness {
