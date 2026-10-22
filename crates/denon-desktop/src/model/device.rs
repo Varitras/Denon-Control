@@ -16,6 +16,17 @@ use crate::text::Text;
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
 
+/// How a device is shown at a glance, derived from the connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceStatus {
+    /// Online and controllable.
+    Online,
+    /// Connecting or synchronising: not yet controllable.
+    Busy,
+    /// Disconnected or waiting to retry.
+    Offline,
+}
+
 /// The last problem worth telling the user about.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
@@ -88,6 +99,10 @@ impl DeviceModel {
             | ConnectionState::Connecting
             | ConnectionState::Waiting { .. } => self.stale = self.has_been_online,
         }
+    }
+
+    pub fn status(&self) -> DeviceStatus {
+        DeviceStatus::Offline
     }
 
     pub fn can_control(&self) -> bool {
@@ -399,6 +414,24 @@ mod tests {
 
     fn online_model() -> DeviceModel {
         DeviceModel::from_snapshot("Living room", snapshot(ConnectionState::Online, 2))
+    }
+
+    #[test]
+    fn status_follows_the_connection_state() {
+        let waiting = ConnectionState::Waiting {
+            retry_at: Instant::now(),
+        };
+        let expected = [
+            (ConnectionState::Online, DeviceStatus::Online),
+            (ConnectionState::Connecting, DeviceStatus::Busy),
+            (ConnectionState::Synchronising, DeviceStatus::Busy),
+            (ConnectionState::Disconnected, DeviceStatus::Offline),
+            (waiting, DeviceStatus::Offline),
+        ];
+        for (connection, status) in expected {
+            let model = DeviceModel::from_snapshot("Test", snapshot(connection, 1));
+            assert_eq!(model.status(), status, "{connection:?}");
+        }
     }
 
     fn no_snapshot() -> Snapshot {
