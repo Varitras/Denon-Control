@@ -23,6 +23,9 @@ use crate::model::pending::RequestId;
 /// How long closing the window waits for the receivers' connections to wind down.
 pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(5);
 
+/// Below `SHUTDOWN_DEADLINE`: blocking-pool work (name resolution) must not hold the thread.
+const RUNTIME_SHUTDOWN_BUDGET: Duration = Duration::from_secs(2);
+
 const THREAD_NAME: &str = "denon-bridge";
 
 /// What the background thread reports to the UI thread.
@@ -236,6 +239,7 @@ fn run(
         }
         devices.shutdown().await;
     });
+    runtime.shutdown_timeout(RUNTIME_SHUTDOWN_BUDGET);
 }
 
 async fn forward_events(device: String, mut events: broadcast::Receiver<Event>, outbox: Outbox) {

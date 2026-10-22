@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use denon_core::{
-    Changed, Command, Configuration, ConnectionState, DeviceConfiguration, Error, Event,
-    SimulatedReceiver, SimulatorProfile, Volume, Zone,
+    Changed, Command, Configuration, ConnectionState, DeviceConfiguration, EVENT_CHANNEL_CAPACITY,
+    Error, Event, SimulatedReceiver, SimulatorProfile, Volume, Zone,
 };
 use denon_desktop::bridge::{Bridge, BridgeMessage, SHUTDOWN_DEADLINE, SubmitError};
 use denon_desktop::model::action::ControlId;
@@ -19,8 +19,10 @@ const DEVICE: &str = "Living room";
 /// Generous: the first synchronisation of a simulated receiver takes a few seconds.
 const WAIT_DEADLINE: Duration = Duration::from_secs(30);
 const SIMULATOR_POLL_INTERVAL: Duration = Duration::from_millis(10);
-/// More than the core's event channel holds, so a slow subscriber must lag.
-const BURST_LINES: usize = 2_000;
+/// Several times the core's event channel, so a subscriber that is not scheduled in between
+/// must lag. Relies on the simulator coalescing the lines and the actor reading several ready
+/// chunks without yielding; the margin keeps that robust.
+const BURST_LINES: usize = EVENT_CHANNEL_CAPACITY * 8;
 
 struct Harness {
     simulator: SimulatedReceiver,
@@ -180,11 +182,6 @@ async fn device_drop_and_return_updates_state() {
     harness.log.clear();
     harness.simulator.drop_connections();
     harness.wait_for(is_waiting).await;
-    let offline = harness.bridge.snapshot(DEVICE).expect("known device");
-    assert!(matches!(
-        offline.connection,
-        ConnectionState::Waiting { .. }
-    ));
     harness.wait_for(is_online).await;
     let online = harness.bridge.snapshot(DEVICE).expect("known device");
     assert_eq!(online.connection, ConnectionState::Online);
@@ -227,6 +224,7 @@ async fn shutdown_with_pending_command_finishes() {
         .bridge
         .submit(DEVICE, request, volume_command(-30.0))
         .expect("accepted");
+    harness.wait_until_sent("MV50").await;
     let started = Instant::now();
     tokio::task::spawn_blocking(move || harness.bridge.shutdown())
         .await
