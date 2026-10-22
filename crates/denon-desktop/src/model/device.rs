@@ -925,6 +925,42 @@ mod tests {
     }
 
     #[test]
+    fn late_result_of_expired_request_does_not_release_newer_one() {
+        let mut model = online_model();
+        let control = ControlId::Volume(Zone::Main);
+        model.submit(&set_main_volume(-40.0), 1.0, false);
+        model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
+        model.submit(&set_main_volume(-39.0), 4.5, false);
+        model.on_result(control, Ok(confirmation()));
+        assert!(model.pending(control).is_some());
+        assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
+    }
+
+    #[test]
+    fn expiry_keeps_a_more_specific_notice() {
+        let mut model = online_model();
+        model.submit(&mute(Zone::Main), 1.0, false);
+        model.on_result(ControlId::Source, Err(Error::Shutdown));
+        model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
+        assert_eq!(model.notice(), Some(&Notice::Unreachable));
+    }
+
+    #[test]
+    fn a_volume_dropped_offline_does_not_count_as_sent() {
+        let mut model = online_model();
+        model.submit(&set_main_volume(-40.0), 1.0, false);
+        model.submit(&set_main_volume(-39.0), 1.01, false);
+        model.apply(
+            &Event::Connection(ConnectionState::Synchronising),
+            no_snapshot,
+        );
+        model.tick(1.1, false);
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        let outcome = model.submit(&set_main_volume(-38.0), 1.15, false);
+        assert!(matches!(outcome, Outcome::Send(_)));
+    }
+
+    #[test]
     fn a_step_makes_a_waiting_volume_obsolete() {
         let mut model = online_model();
         model.state.main.volume = Some(volume(-30.0));
