@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use denon_core::files::CONFIGURATION_EXAMPLE;
 use denon_core::{Configuration, DeviceConfiguration, SimulatedReceiver, SimulatorProfile};
 use denon_desktop::DenonApp;
-use denon_desktop::bridge::Bridge;
+use denon_desktop::bridge::{Bridge, SHUTDOWN_DEADLINE};
 use denon_desktop::settings::{DesktopState, save_state};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
@@ -29,6 +29,12 @@ const WAIT_SLICE: Duration = Duration::from_millis(50);
 /// `MV45` is -35 dB.
 const INJECTED_VOLUME_LINE: &str = "MV45";
 const INJECTED_VOLUME_TEXT: &str = "-35.0 dB";
+/// `MV80` is 0 dB, the loudest the main zone may go without "Allow loud".
+const ZERO_DECIBEL_LINE: &str = "MV80";
+/// The lines a step up from 0 dB would put on the wire: +0.5 dB, with and without the
+/// half-step digit.
+const LOUD_STEP_PREFIXES: [&str; 2] = ["MV805", "MV81"];
+const STEP_UP_LABEL: &str = "+";
 
 fn english(text: Text) -> &'static str {
     tr(Language::English, text)
@@ -202,4 +208,68 @@ async fn no_repaint_requested_when_idle() {
 
     let requests = requests.lock().expect("lock");
     assert!(requests.is_empty(), "{requests:?}");
+}
+
+#[tokio::test]
+async fn a_volume_step_past_zero_needs_allow_loud() {
+    let mut running = Running::online().await;
+    running.simulator.inject_line(INJECTED_VOLUME_LINE);
+    running
+        .step_until(|harness| {
+            harness
+                .query_by_label_contains(INJECTED_VOLUME_TEXT)
+                .is_some()
+        })
+        .await;
+    running.simulator.inject_line(ZERO_DECIBEL_LINE);
+    running
+        .step_until(|harness| {
+            harness
+                .query_by_label_contains(INJECTED_VOLUME_TEXT)
+                .is_none()
+        })
+        .await;
+
+    let step_up = running
+        .harness
+        .get_all_by_label(STEP_UP_LABEL)
+        .next()
+        .expect("the main zone's volume step");
+    step_up.click();
+    running.harness.run_steps(SETTLE_FRAMES);
+
+    running
+        .harness
+        .get_by_label(english(Text::NoticeAboveQuiet));
+    let sent = running.simulator.sent_lines();
+    let loud_step = sent.iter().find(|(_, line)| {
+        LOUD_STEP_PREFIXES
+            .iter()
+            .any(|prefix| line.starts_with(prefix))
+    });
+    assert_eq!(loud_step, None);
+}
+
+#[tokio::test]
+async fn closing_the_app_disconnects_from_the_receiver() {
+    let mut running = Running::online().await;
+
+    running.harness.state_mut().close();
+
+    let disconnected = running.simulator.wait_for_telnet_clients_exactly(0);
+    let finished = tokio::time::timeout(SHUTDOWN_DEADLINE, disconnected).await;
+    assert!(finished.is_ok(), "the receiver still has a client");
+}
+
+#[test]
+fn a_bridge_without_all_devices_shows_message_window() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let bridge = Bridge::start(Configuration { devices: vec![] }, || {});
+    let app = DenonApp::with_bridge(folder.path().to_path_buf(), &[DEVICE.to_owned()], bridge);
+    let mut harness = harness(app);
+    harness.run_steps(SETTLE_FRAMES);
+
+    harness.get_by_label(german(Text::DevicesNotStarted));
+    harness.get_by_label(english(Text::DevicesNotStarted));
+    harness.get_by_label_contains(DEVICE);
 }

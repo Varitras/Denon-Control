@@ -300,6 +300,12 @@ impl SimulatedReceiver {
     pub async fn wait_for_telnet_clients(&self, count: usize) {
         self.telnet.clients.wait_for(count).await;
     }
+
+    /// Resolves once exactly `count` Telnet clients are connected, for example none after a
+    /// client has shut down.
+    pub async fn wait_for_telnet_clients_exactly(&self, count: usize) {
+        self.telnet.clients.wait_for_exactly(count).await;
+    }
 }
 
 impl Drop for SimulatedReceiver {

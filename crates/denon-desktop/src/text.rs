@@ -117,6 +117,7 @@ texts! {
     ConfigurationInvalid => ("Die Konfiguration ist ungültig:", "The configuration is invalid:"),
     ConfigurationExample => ("Beispiel für den Inhalt", "Example content"),
     ProgramFolderUnknown => ("Der Ordner des Programms ist nicht bekannt.", "The program's folder is not known."),
+    DevicesNotStarted => ("Die Verbindung zu diesen Receivern konnte nicht gestartet werden:", "The connection to these receivers could not be started:"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {
