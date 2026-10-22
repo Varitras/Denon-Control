@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value, value};
 
 use crate::configuration::same_host;
-use crate::{Configuration, DeviceConfiguration, Error, FoundReceiver};
+use crate::{Configuration, DeviceConfiguration, Error, FoundReceiver, MacAddress};
 
 /// One difference between the configuration and the receivers found on the network.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub enum DeviceChange {
         old_host: String,
         new_host: String,
         /// Set on the entry when it has none.
-        mac: Option<String>,
+        mac: Option<MacAddress>,
     },
 }
 
@@ -103,9 +103,8 @@ fn recognise<'a>(
     receiver: &FoundReceiver,
 ) -> Option<&'a DeviceConfiguration> {
     let devices = &configuration.devices;
-    let same_mac = |device: &&DeviceConfiguration| {
-        receiver.mac.is_some() && device.mac.as_deref() == receiver.mac.as_deref()
-    };
+    let same_mac =
+        |device: &&DeviceConfiguration| receiver.mac.is_some() && device.mac == receiver.mac;
     if let Some(device) = devices.iter().find(same_mac) {
         return Some(device);
     }
@@ -180,7 +179,7 @@ pub fn apply_changes(path: &Path, changes: &[DeviceChange]) -> Result<(), Config
                 new_host,
                 mac,
                 ..
-            } => update_host(devices, name, new_host, mac.as_deref())?,
+            } => update_host(devices, name, new_host, mac.as_ref())?,
         }
     }
     let edited = document.to_string();
@@ -197,7 +196,7 @@ fn device_table(receiver: &FoundReceiver) -> Table {
     table.insert(NAME_KEY, value(&receiver.name));
     table.insert(HOST_KEY, value(&receiver.host));
     if let Some(mac) = &receiver.mac {
-        table.insert(MAC_KEY, value(mac));
+        table.insert(MAC_KEY, value(mac.as_str()));
     }
     table.decor_mut().set_prefix("\n");
     table
@@ -207,7 +206,7 @@ fn update_host(
     devices: &mut ArrayOfTables,
     name: &str,
     new_host: &str,
-    mac: Option<&str>,
+    mac: Option<&MacAddress>,
 ) -> Result<(), ConfigurationEditError> {
     let table = devices
         .iter_mut()
@@ -224,7 +223,7 @@ fn update_host(
     *old = Value::from(new_host);
     *old.decor_mut() = decor;
     if let (Some(mac), false) = (mac, table.contains_key(MAC_KEY)) {
-        table.insert(MAC_KEY, value(mac));
+        table.insert(MAC_KEY, value(mac.as_str()));
     }
     Ok(())
 }
@@ -278,9 +277,13 @@ mod tests {
         }
     }
 
+    fn mac_address(text: &str) -> MacAddress {
+        MacAddress::parse(text).unwrap()
+    }
+
     fn found_with_mac(name: &str, model: &str, host: &str, mac: &str) -> FoundReceiver {
         FoundReceiver {
-            mac: Some(mac.to_owned()),
+            mac: Some(mac_address(mac)),
             ..found(name, model, host)
         }
     }
@@ -481,7 +484,7 @@ mod tests {
             name: name.to_owned(),
             old_host: old_host.to_owned(),
             new_host: new_host.to_owned(),
-            mac: mac.map(str::to_owned),
+            mac: mac.map(mac_address),
         }
     }
 
@@ -571,6 +574,59 @@ host = \"192.0.2.10\"
     }
 
     #[test]
+    fn hand_written_mac_spelling_still_matches() {
+        let current = configuration(
+            "[[devices]]
+name = \"Living room\"
+host = \"192.0.2.10\"
+mac = \"02-00-00-00-00-01\"
+",
+        );
+        let changes = plan_changes(
+            &current,
+            &[found_with_mac(
+                "PLAYER_NAME_1",
+                "AVC-X3800H",
+                "192.0.2.50",
+                MAC,
+            )],
+        );
+        let expected = update("Living room", "192.0.2.10", "192.0.2.50", Some(MAC));
+        assert_eq!(changes, [expected]);
+    }
+
+    #[test]
+    fn unreadable_mac_in_configuration_is_invalid() {
+        let text = "[[devices]]
+name = \"A\"
+host = \"192.0.2.10\"
+mac = \"nope\"
+";
+        assert!(Configuration::from_toml(text).is_err());
+    }
+
+    #[test]
+    fn debug_output_hides_the_mac() {
+        let receiver = found_with_mac("A", "M", "192.0.2.1", MAC);
+        let change = update("A", "192.0.2.1", "192.0.2.2", Some(MAC));
+        let current = configuration(&format!(
+            "[[devices]]
+name = \"A\"
+host = \"192.0.2.1\"
+mac = \"{MAC}\"
+"
+        ));
+        for output in [
+            format!("{receiver:?}"),
+            format!("{change:?}"),
+            format!("{current:?}"),
+        ] {
+            assert!(!output.contains(MAC), "{output}");
+            assert!(!output.contains("02:00"), "{output}");
+        }
+    }
+
+    #[test]
     fn same_name_with_other_mac_is_a_different_receiver() {
         let current = configuration(&format!(
             "[[devices]]
@@ -600,12 +656,18 @@ mac = \"{OTHER_MAC}\"
         let path = folder.path().join(CONFIGURATION_FILE);
         create_configuration(&path, &[found_with_mac("A", "M", "192.0.2.1", MAC)]).unwrap();
         let created = load_configuration(&path).unwrap();
-        assert_eq!(created.devices[0].mac.as_deref(), Some(MAC));
+        assert_eq!(
+            created.devices[0].mac.as_ref().map(MacAddress::as_str),
+            Some(MAC)
+        );
 
         let change = DeviceChange::Add(found_with_mac("B", "M", "192.0.2.2", OTHER_MAC));
         apply_changes(&path, &[change]).unwrap();
         let edited = load_configuration(&path).unwrap();
-        assert_eq!(edited.devices[1].mac.as_deref(), Some(OTHER_MAC));
+        assert_eq!(
+            edited.devices[1].mac.as_ref().map(MacAddress::as_str),
+            Some(OTHER_MAC)
+        );
     }
 
     #[test]
@@ -617,11 +679,14 @@ mac = \"{OTHER_MAC}\"
             name: "Apple".to_owned(),
             old_host: "192.0.2.11".to_owned(),
             new_host: "192.0.2.52".to_owned(),
-            mac: Some(MAC.to_owned()),
+            mac: Some(mac_address(MAC)),
         };
         apply_changes(&path, &[change]).unwrap();
         let edited = load_configuration(&path).unwrap();
-        assert_eq!(edited.devices[1].mac.as_deref(), Some(MAC));
+        assert_eq!(
+            edited.devices[1].mac.as_ref().map(MacAddress::as_str),
+            Some(MAC)
+        );
         assert_eq!(edited.devices[1].host, "192.0.2.52");
     }
 

@@ -3,6 +3,7 @@ use std::net::IpAddr;
 
 use serde::Deserialize;
 
+use crate::MacAddress;
 use crate::error::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -23,7 +24,7 @@ pub struct DeviceConfiguration {
     /// The receiver's MAC address, `AA:BB:CC:DD:EE:FF`. Optional; written by receiver discovery
     /// so a receiver that got a new address is recognised instead of being added twice.
     #[serde(default)]
-    pub mac: Option<String>,
+    pub mac: Option<MacAddress>,
 }
 
 /// URL host syntax; a bracketed `host` would never equal the server name TLS sees.

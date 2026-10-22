@@ -13,6 +13,7 @@ use tokio::net::UdpSocket;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout, timeout_at};
 
+use crate::MacAddress;
 use crate::actor::DevicePorts;
 use crate::auxiliary::fetch_capabilities;
 use crate::configuration::same_host;
@@ -28,7 +29,6 @@ const CONFIRM_DEADLINE: Duration = Duration::from_secs(5);
 /// `ssdp:all` because after a UPnP hang the receiver may announce only its Dirac Live service,
 /// so no single device type is reliable.
 const SEARCH_REQUEST: &str = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: ssdp:all\r\n\r\n";
-const MAC_DIGITS: usize = 12;
 const DATAGRAM_CAPACITY: usize = 1500;
 
 /// A confirmed Denon AV receiver.
@@ -39,7 +39,7 @@ pub struct FoundReceiver {
     pub model: String,
     pub host: String,
     /// `AA:BB:CC:DD:EE:FF` when the receiver reports a readable MAC address.
-    pub mac: Option<String>,
+    pub mac: Option<MacAddress>,
 }
 
 impl Ord for FoundReceiver {
@@ -91,7 +91,7 @@ pub async fn confirm_receiver_with(host: &str, ports: DevicePorts) -> Option<Fou
 /// What `Deviceinfo.xml` tells about a receiver.
 struct Confirmed {
     model: String,
-    mac: Option<String>,
+    mac: Option<MacAddress>,
 }
 
 async fn discover(target: SocketAddr, ports: DevicePorts, wait: Duration) -> Vec<FoundReceiver> {
@@ -135,25 +135,6 @@ fn receiver_named_by(players: &[HeosPlayer], host: String, confirmed: Confirmed)
         host,
         mac,
     }
-}
-
-/// `AA:BB:CC:DD:EE:FF` from a MAC address written with or without separators; `None` when the
-/// text is not twelve hexadecimal digits.
-fn normalise_mac(text: &str) -> Option<String> {
-    let digits: String = text
-        .chars()
-        .filter(|character| !matches!(character, ':' | '-'))
-        .map(|character| character.to_ascii_uppercase())
-        .collect();
-    let well_formed = digits.len() == MAC_DIGITS && digits.chars().all(|c| c.is_ascii_hexdigit());
-    if !well_formed {
-        return None;
-    }
-    let pairs: Vec<&str> = (0..MAC_DIGITS)
-        .step_by(2)
-        .map(|start| &digits[start..start + 2])
-        .collect();
-    Some(pairs.join(":"))
 }
 
 /// HEOS reports IP addresses; a player whose `ip` is anything else is not looked up, so no
@@ -227,7 +208,7 @@ async fn confirm_model(host: &str, ports: DevicePorts) -> Option<Confirmed> {
             mac: capabilities
                 .mac
                 .as_ref()
-                .and_then(|address| normalise_mac(address.as_str())),
+                .and_then(|address| MacAddress::parse(address.as_str())),
         }),
         Ok(Err(error)) => {
             tracing::debug!(host, %error, "not a Denon receiver");
@@ -266,17 +247,6 @@ mod tests {
             host: host.to_owned(),
             mac: None,
         }
-    }
-
-    #[test]
-    fn mac_is_normalised() {
-        let expected = Some("02:00:00:00:00:01".to_owned());
-        assert_eq!(normalise_mac("020000000001"), expected);
-        assert_eq!(normalise_mac("02-00-00-00-00-01"), expected);
-        assert_eq!(normalise_mac("02:00:00:00:00:01"), expected);
-        assert_eq!(normalise_mac("MAC_REDACTED"), None);
-        assert_eq!(normalise_mac("02000000000"), None);
-        assert_eq!(normalise_mac(""), None);
     }
 
     #[test]

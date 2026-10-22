@@ -8,6 +8,7 @@ mod error;
 pub mod files;
 mod heos_link;
 mod http;
+mod mac;
 mod queue;
 #[cfg(feature = "test-support")]
 mod simulator;
@@ -41,6 +42,7 @@ pub use discovery::{FoundReceiver, confirm_receiver, discover_receivers};
 #[cfg(feature = "test-support")]
 pub use discovery::{confirm_receiver_with, discover_receivers_with};
 pub use error::Error;
+pub use mac::MacAddress;
 #[cfg(feature = "test-support")]
 pub use simulator::{SimulatedReceiver, SimulatorProfile, SsdpAnswer};
 pub use volume_guard::{MAXIMUM_QUIET_DECIBELS, QuietRefusal, check_step, check_volume};
