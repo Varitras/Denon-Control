@@ -74,6 +74,7 @@ impl PendingRequests {
     /// Releases a request that was submitted but never reached the receiver.
     pub fn cancel(&mut self, id: RequestId) {
         self.in_flight.remove(&id);
+        self.expired.remove(&id);
     }
 
     /// Gives up on requests older than the timeout; true if any was given up.
