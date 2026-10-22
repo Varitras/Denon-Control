@@ -203,8 +203,10 @@ box, receivers that are configured already without one. `config.toml` is edited 
 press **Apply**, and only with the checked entries: comments and order of the existing entries
 stay, the previous file is kept as a `.bak` backup next to it, and nothing invalid is written.
 After a successful **Apply** the app reloads the file and reconnects to all receivers; the tab
-you were looking at stays selected. If the edit is refused (for example because the file changed
-meanwhile), a notice says why and both the file and the running dashboard stay as they were.
+you were looking at stays selected. **Apply** compares the file with what the search saw: if it
+changed meanwhile, a notice asks you to search again, and if the edit is refused for another
+reason, a notice says why; in both cases the file and the running dashboard stay as they were.
+If `config.toml` cannot be read when the search opens, the search shows why and does not run.
 The search only reads from the receivers; it never sends a Telnet command. While a receiver is not
 reachable its tab shows a grey status dot (hover it for the status), its last values stay
 visible but dimmed with the note "Reconnecting…", and nothing is sent until the connection returns.
@@ -215,7 +217,8 @@ once and remembers it; the first start follows the Windows display language. Dra
 slider sends at most one command per 100 ms and ends on the value where it was released.
 
 If the folder is not writable, no log file is written and the app runs without one. Closing the
-window can take up to 5 seconds while a receiver does not answer.
+window, or applying a change in the receiver search, can take up to 5 seconds while a receiver
+does not answer.
 
 ## Checks
 
