@@ -511,8 +511,9 @@ async fn read_snapshot_reports_the_device_identity() {
         identity["firmware"]["AVR"], "6000-1060-0071-9831",
         "{identity}"
     );
-    assert!(identity["serial"].is_string(), "{identity}");
-    assert!(identity.get("mac").is_some(), "{identity}");
+    // The receiver sends its serial number only in an unsolicited `VIALL` burst.
+    assert!(identity.get("serial").is_some(), "{identity}");
+    assert!(identity["mac"].is_string(), "{identity}");
 }
 
 #[tokio::test(start_paused = true)]

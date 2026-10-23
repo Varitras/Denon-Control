@@ -103,9 +103,9 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `read setup <area> <type>` | Read a setup page. |
 | `read dirac-slots` | Names and filter details of all Dirac slots. |
 | `read app-command <command>...` | Read-only AppCommand queries; only `Get…` names are accepted. |
-| `read now-playing` | What the receiver is playing. |
+| `read now-playing` | What the receiver is playing, with the HEOS music source by name. |
 | `read speaker-map` | The speaker configuration. |
-| `read snapshot` | Complete state and capabilities. |
+| `read snapshot` | Complete state and capabilities, including MAC address, firmware versions and the serial number (known only once the receiver has sent it on its own). |
 | `devices` | List the configured devices and the file they came from. |
 | `discover [host]` | Without a host, search the local network for receivers (sent from every active IPv4 network interface) and print a `config.toml` snippet (MAC address included when the receiver reports one). With a host, find further receivers through HEOS, starting from that known host. |
 
