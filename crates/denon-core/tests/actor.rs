@@ -11,7 +11,8 @@ use denon_protocol::{
     AutoStandby, Changed, Channel, ChannelLevel, Command, DimmerLevel, DynamicCompression,
     DynamicVolumeLevel, EcoMode, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSource, MultEqMode, SoundMode, Source, Volume, VolumeDisplay, Zone,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SoundMode, SoundModeCategory,
+    SoundModeMenu, Source, Volume, VolumeDisplay, Zone,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -254,6 +255,126 @@ async fn sound_mode_is_confirmed_after_its_slow_echo() {
     let confirmation = handle.send(Command::SelectSoundMode(mode.clone())).await;
     assert!(confirmation.is_ok(), "{confirmation:?}");
     assert_eq!(handle.snapshot().state.audio.sound_mode, Some(mode));
+}
+
+fn sound_mode_menu(handle: &ReceiverHandle) -> SoundModeMenu {
+    handle
+        .snapshot()
+        .state
+        .audio
+        .sound_mode_menu
+        .expect("sound mode menu")
+}
+
+/// Category token and name of the active menu entry.
+fn active_menu_entry(handle: &ReceiverHandle) -> (String, String) {
+    let menu = sound_mode_menu(handle);
+    let active = menu
+        .entries
+        .iter()
+        .find(|entry| entry.active)
+        .expect("active entry");
+    (active.category.to_string(), active.name.clone())
+}
+
+#[tokio::test(start_paused = true)]
+async fn synchronisation_reads_sound_mode_menu() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let menu = sound_mode_menu(&handle);
+    assert_eq!(menu.entries.len(), 28);
+    assert_eq!(
+        menu.category,
+        Some(SoundModeCategory::Known(KnownSoundModeCategory::Movie))
+    );
+    assert_eq!(
+        active_menu_entry(&handle),
+        ("MOV".to_owned(), "Multi Ch In".to_owned())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn selects_direct_menu_entry() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Mono Movie")
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        active_menu_entry(&handle),
+        ("MOV".to_owned(), "Mono Movie".to_owned())
+    );
+    assert_eq!(
+        handle.snapshot().state.audio.sound_mode,
+        Some(SoundMode::Known(KnownSoundMode::MonoMovie))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn selects_stepped_entry() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi In + Neural:X")
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        active_menu_entry(&handle),
+        ("MOV".to_owned(), "Multi In + Neural:X".to_owned())
+    );
+    let steps = receiver
+        .sent_lines()
+        .iter()
+        .filter(|(_, line)| line == "MSRIGHT")
+        .count();
+    assert_eq!(steps, 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn selects_same_name_in_other_category() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Music, "Stereo")
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        active_menu_entry(&handle),
+        ("MUS".to_owned(), "Stereo".to_owned())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn selecting_the_active_entry_sends_nothing() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let before = receiver.sent_lines().len();
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi Ch In")
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(receiver.sent_lines().len(), before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn selection_fails_on_unconfirmed_step() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_answering(false);
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi In + DSurr")
+        .await;
+    assert!(
+        matches!(result, Err(Error::Unconfirmed { .. })),
+        "{result:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn selecting_an_entry_outside_the_menu_fails() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Dolby Surround")
+        .await;
+    assert!(
+        matches!(result, Err(Error::SoundModeEntryNotReached(_))),
+        "{result:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
