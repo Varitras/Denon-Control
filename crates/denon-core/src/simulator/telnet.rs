@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use denon_protocol::{SoundMode, Source, StateChange, Volume, Zone, parse_line};
+use denon_protocol::{ChannelLevel, SoundMode, Source, StateChange, Volume, Zone, parse_line};
 use tokio::net::TcpStream;
 use tokio::time::Instant;
 
@@ -23,6 +24,18 @@ const VOLUME_DOWN: &str = "MVDOWN";
 /// bursts are not modelled yet: `SI?` (video and ALS lines), `MSSMART ?`/`HD?` (Dirac slot
 /// list), and the Telnet lines the device emits when another client reads over HTTP.
 const SOUND_MODE_BURST: &[&str] = &["PSDRC", "PSLFE", "PSBAS", "PSTRE", "PSTONE CTRL", "SYSDA"];
+/// Measured 2026-10-23 on the X3800H: `Z2ON`, `Z2<source>` and `Z2QUICK<n>` answer after
+/// 2.04-2.10 s, `Z2OFF` at once.
+const ZONE2_SLOW_ECHO: Duration = Duration::from_millis(2100);
+const LFE_PREFIX: &str = "PSLFE ";
+const DIMMER_PREFIX: &str = "DIM ";
+const AUTO_STANDBY_PREFIX: &str = "STBY";
+const ZONE2_QUICK_SELECT_PREFIX: &str = "Z2QUICK";
+const CHANNEL_LEVEL_PREFIX: &str = "CV";
+const CHANNEL_LIST_END: &str = "CVEND";
+const STEP_UP_SUFFIX: &str = " UP";
+const STEP_DOWN_SUFFIX: &str = " DOWN";
+const CHANNEL_STEP_DECIBELS: f32 = 0.5;
 
 /// Line prefixes of one zone; zone 2 uses `Z2` for power, volume and source alike.
 struct ZoneTokens {
@@ -74,7 +87,7 @@ impl TelnetSide {
 
     /// The device loses commands that follow the previous one too closely, whichever client
     /// sent them, and a lost command still counts as the previous one.
-    fn handle_line(&self, raw: &[u8]) {
+    fn handle_line(self: &Arc<Self>, raw: &[u8]) {
         let line = String::from_utf8_lossy(raw).into_owned();
         let now = Instant::now();
         let mut inner = lock(&self.inner);
@@ -87,9 +100,18 @@ impl TelnetSide {
             return;
         }
         let lines = inner.state.handle_command(&line);
-        if !lines.is_empty() {
-            self.clients.broadcast(&encode(&lines));
+        if lines.is_empty() {
+            return;
         }
+        if !is_slow_zone2_command(&line) {
+            self.clients.broadcast(&encode(&lines));
+            return;
+        }
+        let side = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(ZONE2_SLOW_ECHO).await;
+            side.clients.broadcast(&encode(&lines));
+        });
     }
 
     pub(super) fn set_standby(&self, standby: bool) {
@@ -114,7 +136,7 @@ pub(super) async fn serve(stream: TcpStream, side: Arc<TelnetSide>) {
         stream,
         &side.clients,
         Some(&side.split_reads),
-        |_, _, line| side.handle_line(&line),
+        |_, _, line| TelnetSide::handle_line(&side, &line),
     )
     .await;
 }
@@ -266,7 +288,13 @@ impl TelnetState {
         if line == VOLUME_UP || line == VOLUME_DOWN {
             return self.step_volume(line == VOLUME_UP);
         }
+        if let Some(lines) = self.step_channel_level(line) {
+            return lines;
+        }
         let change = parse_line(line.as_bytes());
+        if let Some(lines) = self.apply_setting(&change, line) {
+            return lines;
+        }
         if let StateChange::SystemPower { on } = change {
             return self.apply_system_power(on);
         }
@@ -294,6 +322,54 @@ impl TelnetState {
                 self.sound_mode_line().into_iter().collect()
             }
             _ => Vec::new(),
+        }
+    }
+
+    /// Settings the simulator answers by replacing its replayed line; `None` for other lines.
+    fn apply_setting(&mut self, change: &StateChange, line: &str) -> Option<Vec<String>> {
+        let prefix = match change {
+            StateChange::Lfe(_) => LFE_PREFIX,
+            StateChange::Dimmer(_) => DIMMER_PREFIX,
+            StateChange::AutoStandby(_) => AUTO_STANDBY_PREFIX,
+            StateChange::QuickSelect {
+                zone: Zone::Zone2, ..
+            } if self.zone(Zone::Zone2).is_on() => ZONE2_QUICK_SELECT_PREFIX,
+            StateChange::QuickSelect {
+                zone: Zone::Zone2, ..
+            } => return Some(Vec::new()),
+            _ => return None,
+        };
+        self.replace_static(prefix, line);
+        Some(vec![line.to_owned()])
+    }
+
+    /// Measured: a step answers with the whole channel level list.
+    fn step_channel_level(&mut self, line: &str) -> Option<Vec<String>> {
+        let body = line.strip_prefix(CHANNEL_LEVEL_PREFIX)?;
+        let (channel, step) = if let Some(channel) = body.strip_suffix(STEP_UP_SUFFIX) {
+            (channel, CHANNEL_STEP_DECIBELS)
+        } else {
+            (body.strip_suffix(STEP_DOWN_SUFFIX)?, -CHANNEL_STEP_DECIBELS)
+        };
+        let prefix = format!("{CHANNEL_LEVEL_PREFIX}{channel} ");
+        let current = self.static_answer(&prefix).into_iter().next()?;
+        let level = ChannelLevel::from_telnet(&current[prefix.len()..]).ok()?;
+        let stepped = ChannelLevel::from_decibels(level.decibels() + step).unwrap_or(level);
+        self.replace_static(&prefix, &format!("{prefix}{}", stepped.to_telnet()));
+        let mut list = self.static_answer(CHANNEL_LEVEL_PREFIX);
+        list.retain(|entry| entry != CHANNEL_LIST_END);
+        list.push(CHANNEL_LIST_END.to_owned());
+        Some(list)
+    }
+
+    fn replace_static(&mut self, prefix: &str, line: &str) {
+        match self
+            .static_lines
+            .iter_mut()
+            .find(|known| known.starts_with(prefix))
+        {
+            Some(known) => *known = line.to_owned(),
+            None => self.static_lines.push(line.to_owned()),
         }
     }
 
@@ -405,6 +481,22 @@ impl TelnetState {
 }
 
 /// First word of a line, the family a static query answers by prefix.
+fn is_slow_zone2_command(line: &str) -> bool {
+    matches!(
+        parse_line(line.as_bytes()),
+        StateChange::ZonePower {
+            zone: Zone::Zone2,
+            on: true
+        } | StateChange::ZoneSource {
+            zone: Zone::Zone2,
+            ..
+        } | StateChange::QuickSelect {
+            zone: Zone::Zone2,
+            ..
+        }
+    )
+}
+
 fn family_token(line: &str) -> &str {
     line.split(' ').next().unwrap_or(line)
 }

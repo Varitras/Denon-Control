@@ -8,8 +8,10 @@ use denon_core::{
     Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Startup,
 };
 use denon_protocol::{
-    Changed, Command, DynamicVolumeLevel, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode,
-    MultEqMode, SoundMode, Source, Volume, VolumeDisplay, Zone,
+    AutoStandby, Changed, Channel, ChannelLevel, Command, DimmerLevel, DynamicCompression,
+    DynamicVolumeLevel, EcoMode, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
+    KnownSoundMode, KnownSource, MultEqMode, SoundMode, Source, Volume, VolumeDisplay, Zone,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -195,6 +197,82 @@ async fn synchronisation_reads_audyssey_cinema_eq_and_loudness() {
     assert_eq!(audio.reference_level, Some(0));
     assert_eq!(audio.cinema_eq, Some(false));
     assert_eq!(audio.loudness_management, Some(true));
+}
+
+#[tokio::test(start_paused = true)]
+async fn synchronisation_reads_device_settings_lfe_and_zone2_quick_select() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let state = handle.snapshot().state;
+    assert_eq!(state.audio.lfe, Some(0));
+    assert_eq!(
+        state.audio.dynamic_compression,
+        Some(DynamicCompression::Known(KnownDynamicCompression::Off))
+    );
+    assert_eq!(state.device.eco, Some(EcoMode::Known(KnownEcoMode::Auto)));
+    assert_eq!(
+        state.device.dimmer,
+        Some(DimmerLevel::Known(KnownDimmerLevel::Dark))
+    );
+    assert_eq!(
+        state.device.auto_standby,
+        Some(AutoStandby::Known(KnownAutoStandby::Off))
+    );
+    assert_eq!(state.zone2.quick_select, Some(0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn zone2_commands_are_confirmed_after_their_slow_echo() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let power_on = handle
+        .send(Command::ZonePower {
+            zone: Zone::Zone2,
+            on: true,
+        })
+        .await;
+    assert!(power_on.is_ok(), "{power_on:?}");
+    let source = handle
+        .send(Command::SelectSource {
+            zone: Zone::Zone2,
+            source: Source::Known(KnownSource::Tuner),
+        })
+        .await;
+    assert!(source.is_ok(), "{source:?}");
+    let quick = handle
+        .send(Command::QuickSelectRecall {
+            zone: Zone::Zone2,
+            slot: 1,
+        })
+        .await;
+    assert!(quick.is_ok(), "{quick:?}");
+    assert_eq!(handle.snapshot().state.zone2.quick_select, Some(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn lfe_dimmer_auto_standby_and_channel_steps_are_confirmed() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    for command in [
+        Command::Lfe(-3),
+        Command::Dimmer(KnownDimmerLevel::Bright),
+        Command::AutoStandby(KnownAutoStandby::Minutes30),
+        Command::StepChannelLevel {
+            channel: KnownChannel::FrontLeft,
+            up: true,
+        },
+    ] {
+        let result = handle.send(command.clone()).await;
+        assert!(result.is_ok(), "{command:?}: {result:?}");
+    }
+    let state = handle.snapshot().state;
+    assert_eq!(state.audio.lfe, Some(-3));
+    assert_eq!(
+        state.device.dimmer,
+        Some(DimmerLevel::Known(KnownDimmerLevel::Bright))
+    );
+    let front_left = Channel::Known(KnownChannel::FrontLeft);
+    assert_eq!(
+        state.audio.channel_volumes.get(&front_left),
+        Some(&ChannelLevel::from_decibels(0.5).unwrap())
+    );
 }
 
 #[tokio::test(start_paused = true)]
