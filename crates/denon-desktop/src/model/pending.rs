@@ -5,9 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::action::ControlId;
 
-/// Above the core's one second confirmation deadline plus queue pacing. A UI safety net only:
+/// Room for the queue pacing in front of a command.
+const QUEUE_MARGIN_SECONDS: f64 = 1.0;
+/// Above the core's longest confirmation deadline plus queue pacing. A UI safety net only:
 /// normally the bridge reports the result first.
-pub const PENDING_TIMEOUT_SECONDS: f64 = 3.0;
+pub const PENDING_TIMEOUT_SECONDS: f64 =
+    denon_core::LONGEST_CONFIRM_DEADLINE.as_secs_f64() + QUEUE_MARGIN_SECONDS;
 
 /// Names one sent request; the bridge hands it back with the result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
