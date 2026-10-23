@@ -44,7 +44,8 @@ fn status_text(status: DeviceStatus) -> Text {
     match status {
         DeviceStatus::Online => Text::StatusOnline,
         DeviceStatus::Standby => Text::StatusStandby,
-        DeviceStatus::Busy => Text::StatusConnecting,
+        DeviceStatus::Connecting => Text::StatusConnecting,
+        DeviceStatus::Synchronising => Text::SynchronisationRunning,
         DeviceStatus::Offline => Text::StatusUnreachable,
     }
 }

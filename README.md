@@ -164,7 +164,8 @@ the highest of all devices.
 ## Desktop app
 
 `denon-desktop` is a window for the same receivers: one tab per device in `config.toml`, each tab
-with a status dot (online, standby, connecting, unreachable), live values and the controls.
+with a status dot (online, standby, connecting, synchronising, unreachable), live values and the
+controls.
 
 ```powershell
 cargo build --release -p denon-desktop

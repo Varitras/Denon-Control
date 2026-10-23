@@ -24,8 +24,10 @@ pub enum DeviceStatus {
     Online,
     /// Online, the whole receiver in standby: only the power switches act.
     Standby,
-    /// Connecting or synchronising: not yet controllable.
-    Busy,
+    /// Opening the connection: not yet controllable.
+    Connecting,
+    /// Connected, reading the receiver's state: not yet controllable.
+    Synchronising,
     /// Disconnected or waiting to retry.
     Offline,
 }
@@ -112,7 +114,8 @@ impl DeviceModel {
         match self.connection {
             ConnectionState::Online if in_standby => DeviceStatus::Standby,
             ConnectionState::Online => DeviceStatus::Online,
-            ConnectionState::Connecting | ConnectionState::Synchronising => DeviceStatus::Busy,
+            ConnectionState::Connecting => DeviceStatus::Connecting,
+            ConnectionState::Synchronising => DeviceStatus::Synchronising,
             ConnectionState::Disconnected | ConnectionState::Waiting { .. } => {
                 DeviceStatus::Offline
             }
@@ -462,8 +465,8 @@ mod tests {
         };
         let expected = [
             (ConnectionState::Online, DeviceStatus::Online),
-            (ConnectionState::Connecting, DeviceStatus::Busy),
-            (ConnectionState::Synchronising, DeviceStatus::Busy),
+            (ConnectionState::Connecting, DeviceStatus::Connecting),
+            (ConnectionState::Synchronising, DeviceStatus::Synchronising),
             (ConnectionState::Disconnected, DeviceStatus::Offline),
             (waiting, DeviceStatus::Offline),
         ];

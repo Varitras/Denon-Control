@@ -321,10 +321,36 @@ fn synchronising_device_says_so_and_waits() {
     let harness = harness(vec![model], WIDE);
     assert!(
         harness
-            .query_by_label(english(Text::SynchronisationRunning))
+            .query_by_role_and_label(Role::Label, english(Text::SynchronisationRunning))
             .is_some()
     );
     assert!(first_switch_disabled(&harness, english(Text::Power)));
+}
+
+#[test]
+fn tab_of_a_synchronising_device_says_synchronising_not_connecting() {
+    let tab_status = |connection: ConnectionState, text: Text| {
+        let model = DeviceModel::from_snapshot(
+            LIVING_ROOM,
+            Snapshot {
+                connection,
+                state: playing_state(),
+                capabilities: Some(capabilities(2, true)),
+            },
+        );
+        let harness = harness(vec![model], WIDE);
+        harness
+            .query_by_role_and_label(Role::Image, english(text))
+            .is_some()
+    };
+    assert!(tab_status(
+        ConnectionState::Synchronising,
+        Text::SynchronisationRunning
+    ));
+    assert!(tab_status(
+        ConnectionState::Connecting,
+        Text::StatusConnecting
+    ));
 }
 
 #[test]
