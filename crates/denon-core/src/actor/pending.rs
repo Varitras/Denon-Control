@@ -3,7 +3,7 @@
 use std::mem::discriminant;
 use std::time::Duration;
 
-use denon_protocol::{Command, ConfirmationRule, StateChange, Zone};
+use denon_protocol::{Command, ConfirmationRule, QueryTarget, StateChange, Zone};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
@@ -14,8 +14,8 @@ pub(crate) const COMMAND_CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
 /// Zone 2 answers `Z2ON`, `Z2<source>` and `Z2QUICK<n>` only after 2.04-2.10 s (measured on the
 /// X3800H, 2026-10-23); every other command within the second.
 pub(crate) const ZONE2_SLOW_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
-/// Sound mode sets, steps and category selectors answer after 1.04-1.21 s (measured on the
-/// X3800H, 2026-10-23/24).
+/// Sound mode sets, steps and category selectors answer after 1.04-1.21 s, the whole menu list
+/// after 1.55-1.7 s (measured on the X3800H, 2026-10-23/24).
 pub(crate) const SOUND_MODE_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// No command waits longer; front ends keep their own safety nets above it.
 pub const LONGEST_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
@@ -27,6 +27,7 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
         Command::SelectSoundMode(_)
             | Command::SelectSoundModeCategory(_)
             | Command::StepSoundMode { .. }
+            | Command::Query(QueryTarget::SoundModeMenu)
     );
     if is_sound_mode_command {
         return SOUND_MODE_CONFIRM_DEADLINE;
