@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod bridge;
+pub mod icon;
 pub mod logging;
 pub mod model;
 pub mod settings;
