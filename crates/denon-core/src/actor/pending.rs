@@ -184,6 +184,7 @@ mod tests {
     #[test]
     fn sound_mode_steps_and_category_selectors_wait_like_mode_sets() {
         for command in [
+            Command::Query(denon_protocol::QueryTarget::SoundModeMenu),
             Command::StepSoundMode { forward: true },
             Command::SelectSoundModeCategory(denon_protocol::KnownSoundModeCategory::Music),
         ] {

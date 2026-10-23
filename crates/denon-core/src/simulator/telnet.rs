@@ -30,6 +30,9 @@ const SOUND_MODE_BURST: &[&str] = &["PSDRC", "PSLFE", "PSBAS", "PSTRE", "PSTONE 
 const ZONE2_SLOW_ECHO: Duration = Duration::from_millis(2100);
 /// Measured 2026-10-23 on the X3800H: a sound mode set answers after 1.04-1.21 s.
 const SOUND_MODE_SLOW_ECHO: Duration = Duration::from_millis(1100);
+/// Measured 2026-10-23/24: the `OPSMLALL ?` list ends 1.55-1.7 s after the query.
+const SOUND_MODE_MENU_ANSWER: Duration = Duration::from_millis(1600);
+const SOUND_MODE_MENU_QUERY: &str = "OPSMLALL ?";
 const LFE_PREFIX: &str = "PSLFE ";
 const DIMMER_PREFIX: &str = "DIM ";
 const AUTO_STANDBY_PREFIX: &str = "STBY";
@@ -514,6 +517,9 @@ impl TelnetState {
 /// First word of a line, the family a static query answers by prefix.
 /// How late the device echoes a set; `None` for an answer at once.
 fn echo_delay(line: &str) -> Option<Duration> {
+    if line == SOUND_MODE_MENU_QUERY {
+        return Some(SOUND_MODE_MENU_ANSWER);
+    }
     // `Z2?` parses like a zone 2 source line but is a query, answered at once.
     if line.ends_with(QUERY_MARK) {
         return None;
