@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use denon_protocol::{
     DeviceIdentifier, HeosMessage, HeosResult, NowPlaying, ProtocolError, VolumeDisplay,
-    app_command_0300_request, app_command_request, heos_now_playing, heos_players,
+    app_command_0300_request, app_command_request, heos_music_sources, heos_now_playing, heos_players,
     parse_app_command_response, parse_device_info, parse_dirac_slots, parse_heos_line,
     parse_status_lite, parse_xml_tree,
 };
@@ -275,9 +275,25 @@ fn heos_now_playing_read_from_fixture() {
             artist: Some("ARTIST_NAME".to_owned()),
             album: Some("ALBUM_TITLE".to_owned()),
             station: Some("STATION_NAME".to_owned()),
-            source_id: Some(1),
+            source_id: Some(3),
+            source_name: None,
         }))
     );
+}
+
+#[test]
+fn heos_music_sources_name_their_ids() {
+    let message = parse_heos_line(&fixture("heos_get_music_sources.json")).expect("reply");
+    let sources = heos_music_sources(&message).expect("music sources");
+    assert_eq!(sources.len(), 11);
+    assert_eq!(sources.get(&3).map(String::as_str), Some("TuneIn"));
+    assert_eq!(sources.get(&1028).map(String::as_str), Some("Favorites"));
+}
+
+#[test]
+fn heos_music_sources_reject_other_replies() {
+    let message = parse_heos_line(&fixture("heos_get_players.json")).expect("reply");
+    assert!(heos_music_sources(&message).is_err());
 }
 
 #[test]
