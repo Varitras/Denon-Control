@@ -77,7 +77,7 @@ pub fn status_dot(ui: &mut Ui, status: DeviceStatus, description: &str) {
     let colour = match status {
         DeviceStatus::Online => tokens.success,
         DeviceStatus::Standby => tokens.text_dim,
-        DeviceStatus::Busy => tokens.warning,
+        DeviceStatus::Connecting | DeviceStatus::Synchronising => tokens.warning,
         DeviceStatus::Offline => tokens.text_faint,
     };
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(STATUS_DOT_DIAMETER), Sense::hover());
@@ -348,7 +348,8 @@ mod tests {
             let expected = [
                 (DeviceStatus::Online, tokens.success),
                 (DeviceStatus::Standby, tokens.text_dim),
-                (DeviceStatus::Busy, tokens.warning),
+                (DeviceStatus::Connecting, tokens.warning),
+                (DeviceStatus::Synchronising, tokens.warning),
                 (DeviceStatus::Offline, tokens.text_faint),
             ];
             for (status, colour) in expected {

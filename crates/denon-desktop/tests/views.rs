@@ -321,7 +321,7 @@ fn synchronising_device_says_so_and_waits() {
     let harness = harness(vec![model], WIDE);
     assert!(
         harness
-            .query_by_label(english(Text::SynchronisationRunning))
+            .query_by_role_and_label(Role::Label, english(Text::SynchronisationRunning))
             .is_some()
     );
     assert!(first_switch_disabled(&harness, english(Text::Power)));
