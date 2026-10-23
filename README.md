@@ -197,13 +197,18 @@ the reason is written to the log only. **Set up again** moves the old file aside
 A tab shows three columns (stacked in a narrow window):
 
 - **Controls:** power, volume (slider and steps), mute and sleep timer for the main zone and
-  zone 2; source and quick select for the main zone only.
+  zone 2; source and quick select for the main zone (zone 2 shows its source and quick select
+  without changing them).
 - **Signal:** input format, sample rate, channel layout, input and output resolution, and the
   active speakers.
-- **Sound:** sound mode, Dirac slot, tone control, subwoofer levels, channel levels and what is
-  playing.
+- **Sound:** sound mode, Dirac slot (with the active slot's filter), tone control, subwoofer
+  levels, Dynamic EQ, Dynamic Volume, MultEQ, reference level, Cinema EQ, LFE, dynamic
+  compression, loudness management, channel levels and what is playing, with the HEOS music
+  source.
 
-The device menu switches the whole receiver off after a confirmation. **Rename…** asks for a new
+The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
+volume limit and volume display) and switches the whole receiver off after a confirmation.
+**Rename…** asks for a new
 name for the shown device (not empty, not used by another device, not `all`; Enter confirms) and
 **Remove** removes it from the list after a confirmation; removing the last device opens the
 setup screen. Both edit `config.toml` the same careful way as the search below (comments and order

@@ -110,7 +110,7 @@ pub fn modal(
     let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
         ui.set_min_width(MODAL_MINIMUM_WIDTH);
         let mut actions = show(ui, language, view, address);
-        if ui.button(tr(language, Text::DiscoveryClose)).clicked() {
+        if ui.button(tr(language, Text::Close)).clicked() {
             actions.push(DiscoveryAction::Close);
         }
         actions

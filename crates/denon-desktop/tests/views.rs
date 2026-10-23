@@ -640,20 +640,27 @@ fn cells_outside_the_grid_are_counted_not_drawn() {
 #[test]
 fn zone2_shows_its_source_and_quick_select() {
     let mut state = playing_state();
-    state.zone2.source = Some(Source::from_token("BD"));
+    state.sources.insert(
+        "TUNER".to_owned(),
+        SourceInfo {
+            name: Some("Radio".to_owned()),
+            used: Some(true),
+        },
+    );
+    state.zone2.source = Some(Source::from_token("TUNER"));
     state.zone2.quick_select = Some(2);
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
 
-    let sources = harness.query_all_by_label(english(Text::Source)).count();
-    assert_eq!(sources, 2, "main zone and zone 2");
-    assert_eq!(harness.query_all_by_label("Blu-ray").count(), 2);
+    assert!(
+        harness.query_by_label("Radio").is_some(),
+        "zone 2 source by name"
+    );
     assert_eq!(
         harness
             .query_all_by_label(english(Text::QuickSelect))
             .count(),
         2
     );
-    assert!(harness.query_by_label("2").is_some());
 }
 
 #[test]
