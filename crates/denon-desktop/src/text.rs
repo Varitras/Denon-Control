@@ -185,6 +185,12 @@ texts! {
     DimmerDim => ("Gedimmt", "Dim"),
     DimmerDark => ("Dunkel", "Dark"),
     AutoStandby => ("Auto-Standby", "Auto standby"),
+    HiddenSources => ("Ausgeblendet", "Hidden"),
+    DiracDetails => ("Dirac-Details…", "Dirac details…"),
+    DiracDetailsReading => ("Die Dirac-Daten werden gelesen…", "Reading the Dirac data…"),
+    DiracDetailsUnavailable => ("Die Dirac-Daten konnten nicht gelesen werden.", "The Dirac data could not be read."),
+    DiracChannel => ("Kanal", "Channel"),
+    AudysseyNotCalibrated => ("Audyssey ist nicht eingemessen – diese Werte sind nur Anzeige.", "Audyssey is not calibrated – these values are shown only."),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {
@@ -205,6 +211,15 @@ pub fn decibels(language: Language, value: f32) -> String {
     match language {
         Language::German => format!("{} dB", number.replace('.', ",")),
         Language::English => format!("{number} dB"),
+    }
+}
+
+/// Two decimal places with the language's separator, like [`decibels`].
+pub fn milliseconds(language: Language, value: f64) -> String {
+    let formatted = format!("{value:.2}");
+    match language {
+        Language::German => format!("{} ms", formatted.replace('.', ",")),
+        Language::English => format!("{formatted} ms"),
     }
 }
 

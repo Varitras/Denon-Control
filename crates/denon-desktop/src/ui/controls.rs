@@ -5,7 +5,8 @@ use eframe::egui::{Align, Button, Layout, RichText, Slider, SliderClamping, Ui};
 
 use super::theme::Tokens;
 use super::widgets::{
-    CARD_GAP, UNKNOWN_VALUE, card, combo_row, labelled_row, pending_marker, stepper, toggle_row,
+    CARD_GAP, UNKNOWN_VALUE, card, combo_row, labelled_row, pending_marker, section_label, stepper,
+    toggle_row,
 };
 use super::{ViewState, device_settings};
 use crate::model::action::{Action, ControlId};
@@ -145,6 +146,7 @@ fn volume_rows(
 
 fn source_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
     let sources = model.sources_in_use();
+    let hidden = model.hidden_sources();
     let current = model.state.main.source.as_ref().map(ToString::to_string);
     let current_name = current.as_deref().map_or_else(
         || UNKNOWN_VALUE.to_owned(),
@@ -160,6 +162,15 @@ fn source_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mu
         |ui| {
             let mut chosen = None;
             for (token, name) in &sources {
+                let selected = current.as_deref() == Some(token.as_str());
+                if ui.selectable_label(selected, name).clicked() {
+                    chosen = Some(token.clone());
+                }
+            }
+            if !hidden.is_empty() {
+                section_label(ui, tr(language, Text::HiddenSources));
+            }
+            for (token, name) in &hidden {
                 let selected = current.as_deref() == Some(token.as_str());
                 if ui.selectable_label(selected, name).clicked() {
                     chosen = Some(token.clone());

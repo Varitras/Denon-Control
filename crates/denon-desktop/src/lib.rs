@@ -36,6 +36,10 @@ pub struct Dashboard {
     confirming_power_off: Option<String>,
     /// The device whose info dialog is open.
     showing_info: Option<String>,
+    /// The device whose Dirac details are open.
+    showing_dirac: Option<String>,
+    /// The device menu asked for a Dirac read; the app answers it.
+    dirac_read_requested: Option<String>,
     /// The device menu asked for the search for receivers; the app answers it.
     search_requested: bool,
     /// The device menu asked to rename or remove the shown device; the app answers it.
@@ -55,6 +59,8 @@ impl Dashboard {
             state_folder,
             confirming_power_off: None,
             showing_info: None,
+            showing_dirac: None,
+            dirac_read_requested: None,
             search_requested: false,
             dialog_requested: None,
             theme_applied: false,
@@ -81,6 +87,7 @@ impl Dashboard {
             .collect();
         requests.extend(self.confirmation(ui.ctx()));
         self.device_info(ui.ctx(), devices);
+        self.dirac_details(ui.ctx(), devices);
         requests
     }
 
@@ -117,6 +124,11 @@ impl Dashboard {
             HeaderRequest::ShowDeviceInfo => {
                 self.showing_info = devices.get(self.selected).map(|model| model.name.clone());
             }
+            HeaderRequest::ShowDiracDetails => {
+                let device = devices.get(self.selected).map(|model| model.name.clone());
+                self.showing_dirac.clone_from(&device);
+                self.dirac_read_requested = device;
+            }
             HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
             HeaderRequest::RemoveDevice => self.dialog_requested = Some(DialogKind::Remove),
             HeaderRequest::AskSystemPowerOff => {
@@ -134,6 +146,24 @@ impl Dashboard {
         };
         if let Err(error) = save_state(&self.state_folder, &state) {
             tracing::warn!(%error, "cannot store the language choice");
+        }
+    }
+
+    /// The device whose Dirac slots the device menu asked to read since the last call.
+    pub fn take_dirac_read_request(&mut self) -> Option<String> {
+        self.dirac_read_requested.take()
+    }
+
+    fn dirac_details(&mut self, ctx: &Context, devices: &[DeviceModel]) {
+        let Some(name) = &self.showing_dirac else {
+            return;
+        };
+        let Some(model) = devices.iter().find(|model| &model.name == name) else {
+            self.showing_dirac = None;
+            return;
+        };
+        if ui::dirac_details::show(ctx, self.view.language, model) {
+            self.showing_dirac = None;
         }
     }
 

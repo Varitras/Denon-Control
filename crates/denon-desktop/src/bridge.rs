@@ -12,7 +12,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use denon_core::{
-    Command, Configuration, Confirmation, Devices, Error, Event, ReceiverHandle, Snapshot,
+    Command, Configuration, Confirmation, Devices, DiracSlot, Error, Event, ReceiverHandle,
+    Snapshot,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -45,6 +46,11 @@ pub enum BridgeMessage {
         request: RequestId,
         result: Result<Confirmation, Error>,
     },
+    /// The answer to `read_dirac_slots`.
+    DiracSlots {
+        device: String,
+        result: Result<Vec<DiracSlot>, Error>,
+    },
 }
 
 /// A command that was not handed to the bridge: no result will arrive, so the caller releases
@@ -61,9 +67,16 @@ type Handles = BTreeMap<String, ReceiverHandle>;
 
 struct Job {
     device: String,
-    request: RequestId,
     handle: ReceiverHandle,
-    command: Command,
+    work: Work,
+}
+
+enum Work {
+    Send {
+        request: RequestId,
+        command: Command,
+    },
+    ReadDiracSlots,
 }
 
 /// Posts messages to the UI thread and wakes it.
@@ -162,12 +175,21 @@ impl Bridge {
         request: RequestId,
         command: Command,
     ) -> Result<(), SubmitError> {
+        self.queue(device, Work::Send { request, command })
+    }
+
+    /// Reads the Dirac slots with their channel gains and delays; the answer arrives as
+    /// `BridgeMessage::DiracSlots`.
+    pub fn read_dirac_slots(&self, device: &str) -> Result<(), SubmitError> {
+        self.queue(device, Work::ReadDiracSlots)
+    }
+
+    fn queue(&self, device: &str, work: Work) -> Result<(), SubmitError> {
         let handle = self.handles.get(device).ok_or(SubmitError::UnknownDevice)?;
         let job = Job {
             device: device.to_owned(),
-            request,
             handle: handle.clone(),
-            command,
+            work,
         };
         self.jobs.send(job).map_err(|_| SubmitError::Stopped)
     }
@@ -262,10 +284,16 @@ async fn forward_events(device: String, mut events: broadcast::Receiver<Event>, 
 }
 
 async fn run_job(job: Job, outbox: Outbox) {
-    let result = job.handle.send(job.command).await;
-    outbox.post(BridgeMessage::Result {
-        device: job.device,
-        request: job.request,
-        result,
-    });
+    let message = match job.work {
+        Work::Send { request, command } => BridgeMessage::Result {
+            device: job.device,
+            request,
+            result: job.handle.send(command).await,
+        },
+        Work::ReadDiracSlots => BridgeMessage::DiracSlots {
+            device: job.device,
+            result: job.handle.read_dirac_slots().await,
+        },
+    };
+    outbox.post(message);
 }

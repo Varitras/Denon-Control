@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use denon_core::{
-    Capabilities, Command, Confirmation, ConnectionState, Error, Event, KnownSoundMode,
+    Capabilities, Command, Confirmation, ConnectionState, DiracSlot, Error, Event, KnownSoundMode,
     KnownSource, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState,
     Snapshot, Source, Zone,
 };
@@ -62,9 +62,19 @@ impl Notice {
     }
 }
 
+/// The Dirac slot read the device menu asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DiracDetails {
+    Reading,
+    Read(Vec<DiracSlot>),
+    Failed,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeviceModel {
     pub name: String,
+    /// Read on demand only: per-channel data is not part of the receiver state.
+    pub dirac_details: Option<DiracDetails>,
     pub connection: ConnectionState,
     /// Always the receiver's own report; a control shows this, never what was clicked.
     pub state: ReceiverState,
@@ -78,6 +88,7 @@ impl DeviceModel {
     pub fn from_snapshot(name: impl Into<String>, snapshot: Snapshot) -> Self {
         let mut model = Self {
             name: name.into(),
+            dirac_details: None,
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,

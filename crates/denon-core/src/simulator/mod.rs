@@ -78,6 +78,11 @@ impl SimulatorProfile {
                         body: fixture!("http/ajax_globals_4_x3800h.xml"),
                     },
                     AjaxFixture {
+                        area: "audio",
+                        config_type: "9",
+                        body: fixture!("http/ajax_audio_9_x3800h.xml"),
+                    },
+                    AjaxFixture {
                         area: "globals",
                         config_type: "12",
                         body: fixture!("http/ajax_globals_12_x3800h.xml"),
@@ -100,6 +105,11 @@ impl SimulatorProfile {
                         area: "globals",
                         config_type: "4",
                         body: fixture!("http/ajax_globals_4_x3600h.xml"),
+                    },
+                    AjaxFixture {
+                        area: "audio",
+                        config_type: "9",
+                        body: fixture!("http/ajax_audio_9_x3600h.xml"),
                     },
                     AjaxFixture {
                         area: "globals",

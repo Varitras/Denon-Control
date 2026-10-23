@@ -7,7 +7,7 @@ use denon_core::Command;
 
 use crate::bridge::{Bridge, BridgeMessage};
 use crate::model::action::{Action, Outcome};
-use crate::model::device::DeviceModel;
+use crate::model::device::{DeviceModel, DiracDetails};
 use crate::model::pending::RequestId;
 
 pub struct Session {
@@ -75,6 +75,31 @@ impl Session {
                     model.on_result(request, result);
                 }
             }
+            BridgeMessage::DiracSlots { device, result } => {
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                let details = match result {
+                    Ok(slots) => DiracDetails::Read(slots),
+                    Err(error) => {
+                        tracing::warn!(%device, %error, "Dirac slots unavailable");
+                        DiracDetails::Failed
+                    }
+                };
+                model.dirac_details = Some(details);
+            }
+        }
+    }
+
+    /// Starts a read of the device's Dirac slots; the model shows it as reading meanwhile.
+    pub fn read_dirac_slots(&mut self, device: &str) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        model.dirac_details = Some(DiracDetails::Reading);
+        if let Err(error) = self.bridge.read_dirac_slots(device) {
+            tracing::warn!(%device, ?error, "Dirac read not handed to the bridge");
+            model.dirac_details = Some(DiracDetails::Failed);
         }
     }
 

@@ -62,6 +62,8 @@ pub struct DeviceSettings {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AudioState {
+    /// From the Web Control audio page; `None` until it was read or on models without it.
+    pub audyssey_calibrated: Option<bool>,
     pub sound_mode: Option<SoundMode>,
     pub dynamic_eq: Option<bool>,
     pub dynamic_volume: Option<DynamicVolumeLevel>,
@@ -295,6 +297,11 @@ impl ReceiverState {
     }
 
     /// The speaker map comes from Web Control, not from a Telnet line.
+    pub fn set_audyssey_calibrated(&mut self, calibrated: bool) -> Option<Changed> {
+        update(&mut self.audio.audyssey_calibrated, calibrated)
+            .then_some(Changed::AudysseyCalibrated(calibrated))
+    }
+
     pub fn set_speaker_map(&mut self, map: SpeakerMap) -> Option<Changed> {
         update(&mut self.speaker_map, map.clone()).then_some(Changed::SpeakerMap(map))
     }

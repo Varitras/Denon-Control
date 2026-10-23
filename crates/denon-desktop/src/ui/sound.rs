@@ -311,6 +311,12 @@ fn dynamic_compression_text(
 
 fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
     let audio = &model.state.audio;
+    // Without a calibration the receiver ignores these settings; they are greyed with the
+    // reason instead of looking like stuck values.
+    let not_calibrated = audio.audyssey_calibrated == Some(false);
+    if not_calibrated {
+        ui.label(tr(language, Text::AudysseyNotCalibrated));
+    }
     let reference_level = audio.reference_level.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
         |level| decibels(language, f32::from(level)),
@@ -336,9 +342,11 @@ fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
             on_off(language, audio.loudness_management).to_owned(),
         ),
     ];
-    for (label, value) in rows {
-        value_row(ui, tr(language, label), &value);
-    }
+    ui.add_enabled_ui(!not_calibrated, |ui| {
+        for (label, value) in rows {
+            value_row(ui, tr(language, label), &value);
+        }
+    });
 }
 
 /// `+` makes the LFE louder: the receiver stores it as attenuation (0 to -10 dB).

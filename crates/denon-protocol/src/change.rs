@@ -495,6 +495,8 @@ pub enum Changed {
     /// The info page's channel grids, read after synchronisation and whenever `OPINFINS` or
     /// `OPINFASP` change.
     SpeakerMap(SpeakerMap),
+    /// Whether Audyssey is calibrated, read from the audio page after synchronisation.
+    AudysseyCalibrated(bool),
 }
 
 #[cfg(test)]

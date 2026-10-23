@@ -1,4 +1,5 @@
 mod appcommand;
+mod audyssey;
 mod capabilities;
 mod change;
 mod command;
@@ -14,6 +15,7 @@ mod volume;
 mod xml_tree;
 
 pub use appcommand::{app_command_0300_request, app_command_request, parse_app_command_response};
+pub use audyssey::parse_audyssey_setup;
 pub use capabilities::{Capabilities, parse_device_info};
 pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
 pub use heos::{
