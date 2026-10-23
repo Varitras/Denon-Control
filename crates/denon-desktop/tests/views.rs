@@ -6,15 +6,15 @@ use std::path::Path;
 
 use denon_core::{
     AutoStandby, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
-    ConnectionState, DimmerLevel, DiracSlotState, DynamicCompression, DynamicVolumeLevel, EcoMode,
-    Identity, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, MAXIMUM_SET_DECIBELS,
-    MultEqMode, NowPlaying, ReceiverState, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap,
-    Volume, VolumeDisplay, Zone,
+    ConnectionState, DimmerLevel, DiracChannel, DiracSlot, DiracSlotState, DynamicCompression,
+    DynamicVolumeLevel, EcoMode, Identity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
+    KnownSoundMode, MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying, ReceiverState, Snapshot,
+    SoundMode, Source, SourceInfo, SpeakerMap, Volume, VolumeDisplay, Zone,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
-use denon_desktop::model::device::DeviceModel;
+use denon_desktop::model::device::{DeviceModel, DiracDetails};
 use denon_desktop::settings::load_state;
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
@@ -931,4 +931,89 @@ fn device_card_shows_eco_and_changes_dimmer_and_auto_standby() {
             ),
         ]
     );
+}
+
+#[test]
+fn hidden_sources_can_be_chosen_too() {
+    let mut state = playing_state();
+    state.sources.insert(
+        "CD".to_owned(),
+        SourceInfo {
+            name: Some("Old player".to_owned()),
+            used: Some(false),
+        },
+    );
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    choose_in_nth_row(&mut harness, english(Text::Source), 0, "Old player");
+    assert_eq!(
+        harness.state().actions,
+        vec![(LIVING_ROOM.to_owned(), Action::Source("CD".to_owned()))]
+    );
+}
+
+#[test]
+fn dirac_details_are_requested_and_shown() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::DiracDetails)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state_mut().dashboard.take_dirac_read_request(),
+        Some(LIVING_ROOM.to_owned())
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::DiracDetailsReading))
+            .is_some()
+    );
+
+    let slot = DiracSlot {
+        index: 1,
+        name: "Movie".to_owned(),
+        filter_type: "Bass Control".to_owned(),
+        gains_delays: vec![DiracChannel {
+            index: 2,
+            gain_db: -1.5,
+            delay_ms: 2.25,
+        }],
+    };
+    harness.state_mut().devices[0].dirac_details = Some(DiracDetails::Read(vec![slot]));
+    harness.run_steps(SETTLE_FRAMES);
+    for label in ["Movie", "Bass Control", "-1.5 dB", "2.25 ms"] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+    harness.state_mut().devices[0].dirac_details = Some(DiracDetails::Failed);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::DiracDetailsUnavailable))
+            .is_some()
+    );
+}
+
+#[test]
+fn audyssey_values_say_when_audyssey_is_not_calibrated() {
+    let mut state = playing_state();
+    state.audio.audyssey_calibrated = Some(false);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(
+        harness
+            .query_by_label(english(Text::AudysseyNotCalibrated))
+            .is_some()
+    );
+    let calibrated = {
+        let mut state = playing_state();
+        state.audio.audyssey_calibrated = Some(true);
+        harness_for(state)
+    };
+    assert!(
+        calibrated
+            .query_by_label(english(Text::AudysseyNotCalibrated))
+            .is_none()
+    );
+}
+
+fn harness_for(state: ReceiverState) -> Harness<'static, Fixture> {
+    harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE)
 }

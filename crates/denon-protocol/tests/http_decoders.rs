@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use denon_protocol::{
     DeviceIdentifier, HeosMessage, HeosResult, NowPlaying, ProtocolError, VolumeDisplay,
     app_command_0300_request, app_command_request, heos_music_sources, heos_now_playing,
-    heos_players, parse_app_command_response, parse_device_info, parse_dirac_slots,
-    parse_heos_line, parse_status_lite, parse_xml_tree,
+    heos_players, parse_app_command_response, parse_audyssey_setup, parse_device_info,
+    parse_dirac_slots, parse_heos_line, parse_status_lite, parse_xml_tree,
 };
 
 fn fixture(name: &str) -> String {
@@ -352,4 +352,18 @@ fn heos_now_playing_rejects_other_messages() {
         heos_now_playing(&message),
         Err(ProtocolError::DeviceReported { code: 2 })
     ));
+}
+
+#[test]
+fn audyssey_setup_tells_whether_audyssey_is_calibrated() {
+    assert_eq!(
+        parse_audyssey_setup(&fixture("ajax_audio_9_x3600h.xml")),
+        Ok(true)
+    );
+    assert_eq!(
+        parse_audyssey_setup(&fixture("ajax_audio_9_x3800h.xml")),
+        Ok(false)
+    );
+    assert!(parse_audyssey_setup("<Audyssey><Setup>7</Setup></Audyssey>").is_err());
+    assert!(parse_audyssey_setup("<Audyssey/>").is_err());
 }

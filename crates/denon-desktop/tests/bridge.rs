@@ -273,3 +273,24 @@ async fn a_burst_of_events_asks_for_a_resync() {
         .wait_for(|message| matches!(message, BridgeMessage::Resync { device } if device == DEVICE))
         .await;
 }
+
+#[tokio::test]
+async fn dirac_slots_are_read_on_request() {
+    let mut harness = Harness::started_online().await;
+    harness
+        .bridge
+        .read_dirac_slots(DEVICE)
+        .expect("device known");
+    harness
+        .wait_for(|message| {
+            matches!(
+                message,
+                BridgeMessage::DiracSlots { result: Ok(slots), .. } if !slots.is_empty()
+            )
+        })
+        .await;
+    assert_eq!(
+        harness.bridge.read_dirac_slots("Nowhere"),
+        Err(SubmitError::UnknownDevice)
+    );
+}

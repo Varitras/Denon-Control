@@ -934,3 +934,17 @@ async fn quick_start_enqueues_nothing_on_late_device_info() {
     // Zone 2 needs the capabilities, so its query is skipped and not caught up later.
     assert_eq!(sent, [POWER_QUERY, VOLUME_QUERY]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn synchronisation_reads_whether_audyssey_is_calibrated() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.audyssey_calibrated == Some(false)
+    })
+    .await;
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3600h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.audyssey_calibrated == Some(true)
+    })
+    .await;
+}
