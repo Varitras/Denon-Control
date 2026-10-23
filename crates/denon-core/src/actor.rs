@@ -2,6 +2,7 @@
 //! state machine and the state model; consumers talk to it through a `ReceiverHandle`.
 
 mod pending;
+mod sound_mode_selection;
 mod sync;
 
 use std::collections::{BTreeMap, HashMap};
