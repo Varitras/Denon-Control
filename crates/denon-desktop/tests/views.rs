@@ -5,11 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use denon_core::{
-    Capabilities, ChannelCell, ChannelPresence, ConnectionState, DiracSlotState,
-    DynamicCompression, DynamicVolumeLevel, Identity, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, MAXIMUM_SET_DECIBELS, MultEqMode,
-    NowPlaying, ReceiverState, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Volume,
-    VolumeDisplay, Zone,
+    AutoStandby, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
+    ConnectionState, DimmerLevel, DiracSlotState, DynamicCompression, DynamicVolumeLevel, EcoMode,
+    Identity, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, MAXIMUM_SET_DECIBELS,
+    MultEqMode, NowPlaying, ReceiverState, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap,
+    Volume, VolumeDisplay, Zone,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
@@ -757,4 +758,156 @@ fn device_info_lists_identity_and_volume_settings() {
     harness.get_by_label(english(Text::Close)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.query_by_label("1.2.3").is_none());
+}
+
+/// The button labelled `button` in the row labelled `row_label`.
+fn click_in_row(harness: &mut Harness<'_, Fixture>, row_label: &str, button: &str) {
+    let row = harness.get_by_label(row_label).rect();
+    harness
+        .get_all_by_label(button)
+        .find(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .unwrap_or_else(|| panic!("no {button:?} in the {row_label:?} row"))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Opens the drop-down in the row labelled `row_label` and picks `choice`.
+fn choose_in_row(harness: &mut Harness<'_, Fixture>, row_label: &str, choice: &str) {
+    let row = harness.get_by_label(row_label).rect();
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .unwrap_or_else(|| panic!("no drop-down in the {row_label:?} row"))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(choice).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn with_zone2_and_radio() -> DeviceModel {
+    let mut state = playing_state();
+    state.sources.insert(
+        "TUNER".to_owned(),
+        SourceInfo {
+            name: Some("Radio".to_owned()),
+            used: Some(true),
+        },
+    );
+    state.zone2.source = Some(Source::from_token("SOURCE"));
+    state.zone2.quick_select = Some(0);
+    device(LIVING_ROOM, 2, true, state)
+}
+
+#[test]
+fn zone2_source_and_quick_select_send_actions() {
+    let mut harness = harness(vec![with_zone2_and_radio()], WIDE);
+    let zone2_source = harness
+        .get_all_by_role(Role::ComboBox)
+        .nth(1)
+        .expect("zone 2 source drop-down");
+    zone2_source.click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label("Radio").click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_all_by_label("3")
+        .filter(|node| node.accesskit_node().role() == Role::Button)
+        .nth(1)
+        .expect("zone 2 quick select 3")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state().actions,
+        vec![
+            (
+                LIVING_ROOM.to_owned(),
+                Action::Zone2Source("TUNER".to_owned())
+            ),
+            (LIVING_ROOM.to_owned(), Action::Zone2QuickSelect(3)),
+        ]
+    );
+}
+
+#[test]
+fn zone2_offers_following_the_main_zone() {
+    let harness = harness(vec![with_zone2_and_radio()], WIDE);
+    let follow = english(Text::FollowMainZone);
+    assert!(harness.query_by_label(follow).is_none(), "drop-down closed");
+    let mut harness = harness;
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .nth(1)
+        .expect("zone 2 source drop-down")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(follow).is_some());
+}
+
+#[test]
+fn lfe_and_channel_levels_step() {
+    let mut state = playing_state();
+    state.audio.lfe = Some(-3);
+    state.audio.channel_volumes.insert(
+        Channel::Known(KnownChannel::FrontLeft),
+        ChannelLevel::from_decibels(0.0).unwrap(),
+    );
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    click_in_row(&mut harness, english(Text::Lfe), "+");
+    click_in_row(&mut harness, "FL", "+");
+    assert_eq!(
+        harness.state().actions,
+        vec![
+            (LIVING_ROOM.to_owned(), Action::Lfe(-2)),
+            (
+                LIVING_ROOM.to_owned(),
+                Action::StepChannelLevel {
+                    channel: KnownChannel::FrontLeft,
+                    up: true
+                }
+            ),
+        ]
+    );
+}
+
+#[test]
+fn lfe_cannot_step_above_zero() {
+    let mut state = playing_state();
+    state.audio.lfe = Some(0);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert_eq!(
+        buttons_in_row(&harness, english(Text::Lfe)),
+        vec![false, true],
+        "minus enabled, plus disabled"
+    );
+}
+
+#[test]
+fn device_card_shows_eco_and_changes_dimmer_and_auto_standby() {
+    let mut state = playing_state();
+    state.device.eco = Some(EcoMode::Known(KnownEcoMode::Auto));
+    state.device.dimmer = Some(DimmerLevel::Known(KnownDimmerLevel::Dark));
+    state.device.auto_standby = Some(AutoStandby::Known(KnownAutoStandby::Off));
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(harness.query_by_label(english(Text::Device)).is_some());
+    assert!(harness.query_by_label(english(Text::EcoMode)).is_some());
+    assert!(harness.query_by_label(english(Text::Automatic)).is_some());
+    choose_in_row(
+        &mut harness,
+        english(Text::Dimmer),
+        english(Text::DimmerBright),
+    );
+    choose_in_row(&mut harness, english(Text::AutoStandby), "30 min");
+    assert_eq!(
+        harness.state().actions,
+        vec![
+            (
+                LIVING_ROOM.to_owned(),
+                Action::Dimmer(KnownDimmerLevel::Bright)
+            ),
+            (
+                LIVING_ROOM.to_owned(),
+                Action::AutoStandby(KnownAutoStandby::Minutes30)
+            ),
+        ]
+    );
 }
