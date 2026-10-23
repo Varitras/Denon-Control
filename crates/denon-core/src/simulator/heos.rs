@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use denon_protocol::{
-    ENABLE_CHANGE_EVENTS, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND, HEOS_SCHEME,
-    REGISTER_FOR_CHANGE_EVENTS_COMMAND,
+    ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND,
+    HEOS_SCHEME, REGISTER_FOR_CHANGE_EVENTS_COMMAND,
 };
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::UnboundedSender;
@@ -12,6 +12,7 @@ use super::{ClientId, Clients, Outgoing, fixture, lock, serve_lines};
 const PLAYERS_RESPONSE: &str = fixture!("http/heos_get_players.json");
 /// Synthetic: no now-playing answer was captured, the shape follows the HEOS CLI specification.
 const NOW_PLAYING_RESPONSE: &str = fixture!("http/heos_now_playing.json");
+const MUSIC_SOURCES_RESPONSE: &str = fixture!("http/heos_get_music_sources.json");
 const FIXTURE_SONG: &str = "SONG_TITLE";
 const LINE_END: &str = "\r\n";
 const SUCCESS: &str = "success";
@@ -51,6 +52,7 @@ impl HeosSide {
         let reply = match command {
             GET_PLAYERS_COMMAND => self.players.clone(),
             GET_NOW_PLAYING_COMMAND => lock(&self.now_playing).clone(),
+            GET_MUSIC_SOURCES_COMMAND => MUSIC_SOURCES_RESPONSE.trim_end().to_owned(),
             REGISTER_FOR_CHANGE_EVENTS_COMMAND => {
                 if query == ENABLE_CHANGE_EVENTS {
                     self.subscribers.insert(id, sender.clone());

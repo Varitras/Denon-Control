@@ -5,9 +5,9 @@ use std::path::PathBuf;
 
 use denon_protocol::{
     DeviceIdentifier, HeosMessage, HeosResult, NowPlaying, ProtocolError, VolumeDisplay,
-    app_command_0300_request, app_command_request, heos_music_sources, heos_now_playing, heos_players,
-    parse_app_command_response, parse_device_info, parse_dirac_slots, parse_heos_line,
-    parse_status_lite, parse_xml_tree,
+    app_command_0300_request, app_command_request, heos_music_sources, heos_now_playing,
+    heos_players, parse_app_command_response, parse_device_info, parse_dirac_slots,
+    parse_heos_line, parse_status_lite, parse_xml_tree,
 };
 
 fn fixture(name: &str) -> String {
