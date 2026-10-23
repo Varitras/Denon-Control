@@ -39,5 +39,5 @@ pub use state::{
     AudioState, DeviceSettings, DiracSlotState, Identity, ReceiverState, SignalState, SourceInfo,
     UNRECOGNISED_LINE_CAPACITY, ZoneState,
 };
-pub use telnet::{encode, parse_line};
+pub use telnet::{LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, encode, parse_line};
 pub use volume::{MAXIMUM_SET_DECIBELS, MAXIMUM_SET_VOLUME, Volume, VolumeDisplay};

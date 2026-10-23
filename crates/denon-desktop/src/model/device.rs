@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use denon_core::{
     Capabilities, Command, Confirmation, ConnectionState, Error, Event, KnownSoundMode,
-    MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState, Snapshot, Zone,
+    KnownSource, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState,
+    Snapshot, Source, Zone,
 };
 
 use super::action::{Action, Outcome, Refusal, to_command};
@@ -182,6 +183,24 @@ impl DeviceModel {
             .filter(|name| !name.is_empty())
             .unwrap_or(token)
             .to_owned()
+    }
+
+    /// The sources zone 2 can play, as `sources_in_use` without TV: zone 2 does not offer the TV
+    /// input (no echo on the X3800H).
+    pub fn zone2_sources(&self) -> Vec<(String, String)> {
+        let mut sources = self.sources_in_use();
+        sources.retain(|(token, _)| *token != Source::Known(KnownSource::Tv).to_string());
+        sources
+    }
+
+    /// Sources the receiver marks as not used (hidden in its menus), as (token, display name).
+    pub fn hidden_sources(&self) -> Vec<(String, String)> {
+        self.state
+            .sources
+            .iter()
+            .filter(|(_, info)| info.used == Some(false))
+            .map(|(token, _)| (token.clone(), self.source_name(token)))
+            .collect()
     }
 
     pub fn dirac_slots(&self) -> Vec<(u8, String)> {

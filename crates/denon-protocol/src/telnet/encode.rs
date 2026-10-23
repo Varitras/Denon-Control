@@ -22,14 +22,15 @@ const ZONES_WITH_ZONE2: u8 = 2;
 
 /// The receiver operates bass and treble only within -6..+6 dB (`44`-`56`).
 const BASS_TREBLE_DECIBELS: RangeInclusive<i8> = -6..=6;
-/// `38`-`62`; `00` (subwoofer off) is not offered.
-const SUBWOOFER_LEVEL_LIMIT_DECIBELS: f32 = 12.0;
+/// Subwoofer and channel levels: `38`-`62`, i.e. -12 to +12 dB; `00` (subwoofer off) is not
+/// offered.
+pub const LEVEL_LIMIT_DECIBELS: f32 = 12.0;
 const SUBWOOFER_INDICES: RangeInclusive<u8> = 1..=4;
 const DIRAC_SLOTS: RangeInclusive<u8> = 1..=3;
 const QUICK_SELECT_SLOTS: RangeInclusive<u8> = 1..=5;
 const SLEEP_MINUTES: RangeInclusive<u16> = 1..=120;
 /// `PSLFE 00`-`10`: 0 to -10 dB.
-const LFE_DECIBELS: RangeInclusive<i8> = -10..=0;
+pub const LFE_DECIBELS: RangeInclusive<i8> = -10..=0;
 
 const SYSTEM_POWER: &str = "PW";
 const STEP_UP: &str = "UP";
@@ -373,7 +374,7 @@ fn bass_treble(prefix: &str, decibels: i8) -> Result<String, ProtocolError> {
 /// The first subwoofer has no index digit (`PSSWL 50`, `PSSWL2 50`).
 fn subwoofer_level(index: u8, level: ChannelLevel) -> Result<String, ProtocolError> {
     require_within(index, &SUBWOOFER_INDICES)?;
-    let limits = -SUBWOOFER_LEVEL_LIMIT_DECIBELS..=SUBWOOFER_LEVEL_LIMIT_DECIBELS;
+    let limits = -LEVEL_LIMIT_DECIBELS..=LEVEL_LIMIT_DECIBELS;
     require_within(level.decibels(), &limits)?;
     let level = level.to_telnet();
     if index == FIRST_SUBWOOFER {

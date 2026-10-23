@@ -1,8 +1,9 @@
 //! What the user can ask of a receiver, and how each request becomes a typed command.
 
 use denon_core::{
-    ChannelLevel, Command, Error, KnownSoundMode, ProtocolError, QuietRefusal, SoundMode, Source,
-    Volume, Zone, check_step, check_volume,
+    Channel, ChannelLevel, Command, Error, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownSoundMode, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, ProtocolError, QuietRefusal, SoundMode,
+    Source, Volume, Zone, check_step, check_volume,
 };
 
 use super::device::DeviceModel;
@@ -48,7 +49,21 @@ pub enum Action {
         zone: Zone,
         minutes: Option<u16>,
     },
+    /// Zone 2's source token; `SOURCE` follows the main zone.
+    Zone2Source(String),
+    Zone2QuickSelect(u8),
+    /// LFE level in decibels, 0 down to -10.
+    Lfe(i8),
+    Dimmer(KnownDimmerLevel),
+    AutoStandby(KnownAutoStandby),
+    StepChannelLevel {
+        channel: KnownChannel,
+        up: bool,
+    },
 }
+
+/// One `CV<ch> UP`/`DOWN` step.
+pub const CHANNEL_STEP_DECIBELS: f32 = 0.5;
 
 /// One id per control on the dashboard; the model keeps a pending request per id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -68,6 +83,12 @@ pub enum ControlId {
     Dirac,
     QuickSelect,
     Sleep(Zone),
+    Zone2Source,
+    Zone2QuickSelect,
+    Lfe,
+    Dimmer,
+    AutoStandby,
+    ChannelLevel(KnownChannel),
 }
 
 impl Action {
@@ -89,6 +110,12 @@ impl Action {
             Self::Dirac(_) => ControlId::Dirac,
             Self::QuickSelect(_) => ControlId::QuickSelect,
             Self::Sleep { zone, .. } => ControlId::Sleep(*zone),
+            Self::Zone2Source(_) => ControlId::Zone2Source,
+            Self::Zone2QuickSelect(_) => ControlId::Zone2QuickSelect,
+            Self::Lfe(_) => ControlId::Lfe,
+            Self::Dimmer(_) => ControlId::Dimmer,
+            Self::AutoStandby(_) => ControlId::AutoStandby,
+            Self::StepChannelLevel { channel, .. } => ControlId::ChannelLevel(*channel),
         }
     }
 
@@ -138,6 +165,25 @@ impl From<&Error> for Refusal {
             _ => Self::Other,
         }
     }
+}
+
+/// Refuses a step past the receiver's range while the channel's level is known; an unknown
+/// level is stepped, and the receiver answers with the real one.
+fn check_channel_step(model: &DeviceModel, channel: KnownChannel, up: bool) -> Result<(), Refusal> {
+    let levels = &model.state.audio.channel_volumes;
+    let Some(level) = levels.get(&Channel::Known(channel)) else {
+        return Ok(());
+    };
+    let step = if up {
+        CHANNEL_STEP_DECIBELS
+    } else {
+        -CHANNEL_STEP_DECIBELS
+    };
+    let target = level.decibels() + step;
+    if target.abs() > LEVEL_LIMIT_DECIBELS {
+        return Err(Refusal::OutOfRange);
+    }
+    Ok(())
 }
 
 fn out_of_range(error: ProtocolError) -> Refusal {
@@ -191,6 +237,29 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             zone: *zone,
             minutes: *minutes,
         },
+        Action::Zone2Source(token) => Command::SelectSource {
+            zone: Zone::Zone2,
+            source: Source::from_token(token),
+        },
+        Action::Zone2QuickSelect(slot) => Command::QuickSelectRecall {
+            zone: Zone::Zone2,
+            slot: *slot,
+        },
+        Action::Lfe(decibels) => {
+            if !LFE_DECIBELS.contains(decibels) {
+                return Err(Refusal::OutOfRange);
+            }
+            Command::Lfe(*decibels)
+        }
+        Action::Dimmer(level) => Command::Dimmer(*level),
+        Action::AutoStandby(setting) => Command::AutoStandby(*setting),
+        Action::StepChannelLevel { channel, up } => {
+            check_channel_step(model, *channel, *up)?;
+            Command::StepChannelLevel {
+                channel: *channel,
+                up: *up,
+            }
+        }
     };
     check_step(&command, loud, &model.state)?;
     Ok(command)
