@@ -56,6 +56,7 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
             muted: state.is_on(),
         },
         Action::Source { token } => Command::SelectSource {
+            zone: Zone::Main,
             source: source(token)?,
         },
         Action::SoundMode { token } => Command::SelectSoundMode(sound_mode(token)?),
@@ -71,7 +72,10 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
             SlotOrOff::Off => None,
             SlotOrOff::Slot(number) => Some(*number),
         }),
-        Action::Quick { slot } => Command::QuickSelectRecall(*slot),
+        Action::Quick { slot } => Command::QuickSelectRecall {
+            zone: Zone::Main,
+            slot: *slot,
+        },
         Action::Sleep {
             minutes,
             zone: selected,
@@ -354,6 +358,7 @@ mod tests {
         assert_eq!(
             translated(&["source", "sat/cbl"]).unwrap(),
             vec![Command::SelectSource {
+                zone: Zone::Main,
                 source: Source::Known(KnownSource::SatelliteCable)
             }]
         );
@@ -436,11 +441,17 @@ mod tests {
     fn quick_recalls_the_slot() {
         assert_eq!(
             translated(&["quick", "3"]).unwrap(),
-            vec![Command::QuickSelectRecall(3)]
+            vec![Command::QuickSelectRecall {
+                zone: Zone::Main,
+                slot: 3
+            }]
         );
         assert_eq!(
             translated(&["quick", "5"]).unwrap(),
-            vec![Command::QuickSelectRecall(5)]
+            vec![Command::QuickSelectRecall {
+                zone: Zone::Main,
+                slot: 5
+            }]
         );
     }
 }

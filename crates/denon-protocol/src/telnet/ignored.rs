@@ -10,8 +10,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "DC",
         "digital input mode (DCAUTO; the device sends no separator)",
     ),
-    ("DIM ", "front display dimmer"),
-    ("ECO", "ECO mode setting (ECOAUTO; no separator)"),
     ("MNMEN ", "on-screen menu open or closed"),
     (
         "MNZST ",
@@ -113,7 +111,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "SSVCTZ",
         "volume setup per zone (limits, power-on level), read on demand via /ajax",
     ),
-    ("STBY", "auto standby setting (STBYOFF; no separator)"),
     ("SV", "video select (SVOFF, SVSAT/CBL; no separator)"),
     ("SYMNLOCK ", "menu lock"),
     ("SYMODTUN ", "tuner region"),

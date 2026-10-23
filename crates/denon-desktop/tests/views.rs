@@ -5,15 +5,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use denon_core::{
-    Capabilities, ChannelCell, ChannelPresence, ConnectionState, DiracSlotState,
-    DynamicCompression, DynamicVolumeLevel, Identity, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, MAXIMUM_SET_DECIBELS, MultEqMode,
-    NowPlaying, ReceiverState, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Volume,
-    VolumeDisplay, Zone,
+    AutoStandby, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
+    ConnectionState, DimmerLevel, DiracChannel, DiracSlot, DiracSlotState, DynamicCompression,
+    DynamicVolumeLevel, EcoMode, Identity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
+    KnownSoundMode, MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying, ReceiverState, Snapshot,
+    SoundMode, Source, SourceInfo, SpeakerMap, Volume, VolumeDisplay, Zone,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
-use denon_desktop::model::device::DeviceModel;
+use denon_desktop::model::device::{DeviceModel, DiracDetails};
 use denon_desktop::settings::load_state;
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
@@ -651,10 +652,6 @@ fn zone2_shows_its_source_and_quick_select() {
     state.zone2.quick_select = Some(2);
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
 
-    assert!(
-        harness.query_by_label("Radio").is_some(),
-        "zone 2 source by name"
-    );
     assert_eq!(
         harness
             .query_all_by_label(english(Text::QuickSelect))
@@ -757,4 +754,266 @@ fn device_info_lists_identity_and_volume_settings() {
     harness.get_by_label(english(Text::Close)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.query_by_label("1.2.3").is_none());
+}
+
+/// The button labelled `button` in the row labelled `row_label`.
+fn click_in_row(harness: &mut Harness<'_, Fixture>, row_label: &str, button: &str) {
+    let row = harness.get_by_label(row_label).rect();
+    harness
+        .get_all_by_label(button)
+        .find(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .unwrap_or_else(|| panic!("no {button:?} in the {row_label:?} row"))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Whether the button labelled `button` in the row labelled `row_label` is enabled.
+fn enabled_in_row(harness: &Harness<'_, Fixture>, row_label: &str, button: &str) -> bool {
+    let row = harness.get_by_label(row_label).rect();
+    let node = harness
+        .get_all_by_label(button)
+        .find(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .unwrap_or_else(|| panic!("no {button:?} in the {row_label:?} row"));
+    !node.accesskit_node().is_disabled()
+}
+
+/// Opens the `nth` drop-down named `row_label` and picks `choice`.
+fn choose_in_nth_row(
+    harness: &mut Harness<'_, Fixture>,
+    row_label: &str,
+    nth: usize,
+    choice: &str,
+) {
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .filter(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label == row_label)
+        })
+        .nth(nth)
+        .unwrap_or_else(|| panic!("no drop-down {nth} named {row_label:?}"))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(choice).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Opens the drop-down in the row labelled `row_label` and picks `choice`.
+fn choose_in_row(harness: &mut Harness<'_, Fixture>, row_label: &str, choice: &str) {
+    let row = harness.get_by_label(row_label).rect();
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .unwrap_or_else(|| panic!("no drop-down in the {row_label:?} row"))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(choice).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn with_zone2_and_radio() -> DeviceModel {
+    let mut state = playing_state();
+    state.sources.insert(
+        "TUNER".to_owned(),
+        SourceInfo {
+            name: Some("Radio".to_owned()),
+            used: Some(true),
+        },
+    );
+    state.zone2.source = Some(Source::from_token("SOURCE"));
+    state.zone2.quick_select = Some(0);
+    device(LIVING_ROOM, 2, true, state)
+}
+
+#[test]
+fn zone2_source_and_quick_select_send_actions() {
+    let mut harness = harness(vec![with_zone2_and_radio()], WIDE);
+    choose_in_nth_row(&mut harness, english(Text::Source), 1, "Radio");
+    harness
+        .get_all_by_label("3")
+        .filter(|node| node.accesskit_node().role() == Role::Button)
+        .nth(1)
+        .expect("zone 2 quick select 3")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state().actions,
+        vec![
+            (
+                LIVING_ROOM.to_owned(),
+                Action::Zone2Source("TUNER".to_owned())
+            ),
+            (LIVING_ROOM.to_owned(), Action::Zone2QuickSelect(3)),
+        ]
+    );
+}
+
+#[test]
+fn zone2_offers_following_the_main_zone() {
+    let mut harness = harness(vec![with_zone2_and_radio()], WIDE);
+    choose_in_nth_row(
+        &mut harness,
+        english(Text::Source),
+        1,
+        english(Text::FollowMainZone),
+    );
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::Zone2Source("SOURCE".to_owned())
+        )]
+    );
+}
+
+#[test]
+fn lfe_and_channel_levels_step() {
+    let mut state = playing_state();
+    state.audio.lfe = Some(-3);
+    state.audio.channel_volumes.insert(
+        Channel::Known(KnownChannel::FrontLeft),
+        ChannelLevel::from_decibels(0.0).unwrap(),
+    );
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    click_in_row(&mut harness, english(Text::Lfe), "+");
+    click_in_row(&mut harness, "FL", "+");
+    assert_eq!(
+        harness.state().actions,
+        vec![
+            (LIVING_ROOM.to_owned(), Action::Lfe(-2)),
+            (
+                LIVING_ROOM.to_owned(),
+                Action::StepChannelLevel {
+                    channel: KnownChannel::FrontLeft,
+                    up: true
+                }
+            ),
+        ]
+    );
+}
+
+#[test]
+fn lfe_cannot_step_above_zero() {
+    let mut state = playing_state();
+    state.audio.lfe = Some(0);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(enabled_in_row(&harness, english(Text::Lfe), "−"));
+    assert!(!enabled_in_row(&harness, english(Text::Lfe), "+"));
+}
+
+#[test]
+fn device_card_shows_eco_and_changes_dimmer_and_auto_standby() {
+    let mut state = playing_state();
+    state.device.eco = Some(EcoMode::Known(KnownEcoMode::Auto));
+    state.device.dimmer = Some(DimmerLevel::Known(KnownDimmerLevel::Dark));
+    state.device.auto_standby = Some(AutoStandby::Known(KnownAutoStandby::Off));
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(harness.query_by_label(english(Text::Device)).is_some());
+    assert!(harness.query_by_label(english(Text::EcoMode)).is_some());
+    assert!(harness.query_by_label(english(Text::Automatic)).is_some());
+    choose_in_row(
+        &mut harness,
+        english(Text::Dimmer),
+        english(Text::DimmerBright),
+    );
+    choose_in_row(&mut harness, english(Text::AutoStandby), "30 min");
+    assert_eq!(
+        harness.state().actions,
+        vec![
+            (
+                LIVING_ROOM.to_owned(),
+                Action::Dimmer(KnownDimmerLevel::Bright)
+            ),
+            (
+                LIVING_ROOM.to_owned(),
+                Action::AutoStandby(KnownAutoStandby::Minutes30)
+            ),
+        ]
+    );
+}
+
+#[test]
+fn hidden_sources_can_be_chosen_too() {
+    let mut state = playing_state();
+    state.sources.insert(
+        "CD".to_owned(),
+        SourceInfo {
+            name: Some("Old player".to_owned()),
+            used: Some(false),
+        },
+    );
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    choose_in_nth_row(&mut harness, english(Text::Source), 0, "Old player");
+    assert_eq!(
+        harness.state().actions,
+        vec![(LIVING_ROOM.to_owned(), Action::Source("CD".to_owned()))]
+    );
+}
+
+#[test]
+fn dirac_details_are_requested_and_shown() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::DiracDetails)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state_mut().dashboard.take_dirac_read_request(),
+        Some(LIVING_ROOM.to_owned())
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::DiracDetailsReading))
+            .is_some()
+    );
+
+    let slot = DiracSlot {
+        index: 1,
+        name: "Movie".to_owned(),
+        filter_type: "Bass Control".to_owned(),
+        gains_delays: vec![DiracChannel {
+            index: 2,
+            gain_db: -1.5,
+            delay_ms: 2.25,
+        }],
+    };
+    harness.state_mut().devices[0].dirac_details = Some(DiracDetails::Read(vec![slot]));
+    harness.run_steps(SETTLE_FRAMES);
+    for label in ["Movie", "Bass Control", "-1.5 dB", "2.25 ms"] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+    harness.state_mut().devices[0].dirac_details = Some(DiracDetails::Failed);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::DiracDetailsUnavailable))
+            .is_some()
+    );
+}
+
+#[test]
+fn audyssey_values_say_when_audyssey_is_not_calibrated() {
+    let mut state = playing_state();
+    state.audio.audyssey_calibrated = Some(false);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(
+        harness
+            .query_by_label(english(Text::AudysseyNotCalibrated))
+            .is_some()
+    );
+    let calibrated = {
+        let mut state = playing_state();
+        state.audio.audyssey_calibrated = Some(true);
+        harness_for(state)
+    };
+    assert!(
+        calibrated
+            .query_by_label(english(Text::AudysseyNotCalibrated))
+            .is_none()
+    );
+}
+
+fn harness_for(state: ReceiverState) -> Harness<'static, Fixture> {
+    harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE)
 }

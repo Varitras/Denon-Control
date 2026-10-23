@@ -2,16 +2,18 @@
 //! channel levels, and what HEOS plays.
 
 use denon_core::{
-    ChannelLevel, DynamicCompression, DynamicVolumeLevel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, MultEqMode, NowPlaying, SoundMode,
+    Channel, ChannelLevel, DynamicCompression, DynamicVolumeLevel, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS,
+    MultEqMode, NowPlaying, SoundMode,
 };
 use eframe::egui::Ui;
 
 use super::ViewState;
 use super::widgets::{
-    CARD_GAP, UNKNOWN_VALUE, card, combo_row, section_label, stepper_row, toggle_row, value_row,
+    CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, combo_row, limited_stepper_row, section_label,
+    stepper_row, toggle_row, value_row,
 };
-use crate::model::action::{Action, ControlId};
+use crate::model::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
 use crate::model::device::{DeviceModel, sound_mode_groups};
 use crate::text::{Language, Text, decibels, tr};
 
@@ -38,8 +40,10 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
         }
         tone_rows(ui, model, language, actions);
         subwoofer_rows(ui, model, language, actions);
+        lfe_row(ui, model, language, actions);
         ui.separator();
         audio_states(ui, model, language);
+        channel_level_rows(ui, model, language, actions);
     });
     if let Some(media) = &model.state.media {
         now_playing(ui, media, language);
@@ -297,7 +301,7 @@ fn dynamic_compression_text(
         None => return UNKNOWN_VALUE.to_owned(),
         Some(DynamicCompression::Unknown(raw)) => return raw.clone(),
         Some(DynamicCompression::Known(KnownDynamicCompression::Off)) => Text::Off,
-        Some(DynamicCompression::Known(KnownDynamicCompression::Auto)) => Text::CompressionAuto,
+        Some(DynamicCompression::Known(KnownDynamicCompression::Auto)) => Text::Automatic,
         Some(DynamicCompression::Known(KnownDynamicCompression::Low)) => Text::CompressionLow,
         Some(DynamicCompression::Known(KnownDynamicCompression::Middle)) => Text::CompressionMiddle,
         Some(DynamicCompression::Known(KnownDynamicCompression::High)) => Text::CompressionHigh,
@@ -307,11 +311,13 @@ fn dynamic_compression_text(
 
 fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
     let audio = &model.state.audio;
+    // Without a calibration the receiver ignores these settings; they are greyed with the
+    // reason instead of looking like stuck values.
+    let not_calibrated = audio.audyssey_calibrated == Some(false);
+    if not_calibrated {
+        ui.label(tr(language, Text::AudysseyNotCalibrated));
+    }
     let reference_level = audio.reference_level.map_or_else(
-        || UNKNOWN_VALUE.to_owned(),
-        |level| decibels(language, f32::from(level)),
-    );
-    let lfe = audio.lfe.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
         |level| decibels(language, f32::from(level)),
     );
@@ -327,7 +333,6 @@ fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
         (Text::MultEq, mult_eq_text(language, audio.mult_eq.as_ref())),
         (Text::ReferenceLevel, reference_level),
         (Text::CinemaEq, on_off(language, audio.cinema_eq).to_owned()),
-        (Text::Lfe, lfe),
         (
             Text::DynamicCompression,
             dynamic_compression_text(language, audio.dynamic_compression.as_ref()),
@@ -337,19 +342,73 @@ fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
             on_off(language, audio.loudness_management).to_owned(),
         ),
     ];
-    for (label, value) in rows {
-        value_row(ui, tr(language, label), &value);
+    ui.add_enabled_ui(!not_calibrated, |ui| {
+        for (label, value) in rows {
+            value_row(ui, tr(language, label), &value);
+        }
+    });
+}
+
+/// `+` makes the LFE louder: the receiver stores it as attenuation (0 to -10 dB).
+fn lfe_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+    let current = model.state.audio.lfe;
+    let value_text = current.map_or_else(
+        || UNKNOWN_VALUE.to_owned(),
+        |level| decibels(language, f32::from(level)),
+    );
+    let can_step = StepperLimits {
+        down: current.is_some_and(|level| level > *LFE_DECIBELS.start()),
+        up: current.is_some_and(|level| level < *LFE_DECIBELS.end()),
+    };
+    let pending = pending(model, ControlId::Lfe);
+    let step = limited_stepper_row(ui, tr(language, Text::Lfe), &value_text, pending, can_step);
+    let Some(level) = current else {
+        return;
+    };
+    if step.up {
+        actions.push(Action::Lfe(level + 1));
     }
-    if audio.channel_volumes.is_empty() {
+    if step.down {
+        actions.push(Action::Lfe(level - 1));
+    }
+}
+
+/// The levels the receiver has reported; it lists them after every step, so a channel shows
+/// up here once it was reported at least once.
+fn channel_level_rows(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
+    let levels = &model.state.audio.channel_volumes;
+    if levels.is_empty() {
         return;
     }
     section_label(ui, tr(language, Text::ChannelLevels));
-    for (channel, level) in &audio.channel_volumes {
-        value_row(
-            ui,
-            &channel.to_string(),
-            &decibels(language, level.decibels()),
-        );
+    for (channel, level) in levels {
+        let value_text = decibels(language, level.decibels());
+        let Channel::Known(known) = channel else {
+            value_row(ui, &channel.to_string(), &value_text);
+            continue;
+        };
+        let can_step = StepperLimits {
+            down: level.decibels() - CHANNEL_STEP_DECIBELS >= -LEVEL_LIMIT_DECIBELS,
+            up: level.decibels() + CHANNEL_STEP_DECIBELS <= LEVEL_LIMIT_DECIBELS,
+        };
+        let pending = pending(model, ControlId::ChannelLevel(*known));
+        let step = ui
+            .push_id(("channel-level", known.token()), |ui| {
+                limited_stepper_row(ui, known.token(), &value_text, pending, can_step)
+            })
+            .inner;
+        let requested = step.up || step.down;
+        if requested {
+            actions.push(Action::StepChannelLevel {
+                channel: *known,
+                up: step.up,
+            });
+        }
     }
 }
 

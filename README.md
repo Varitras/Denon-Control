@@ -196,18 +196,21 @@ the reason is written to the log only. **Set up again** moves the old file aside
 
 A tab shows three columns (stacked in a narrow window):
 
-- **Controls:** power, volume (slider and steps), mute and sleep timer for the main zone and
-  zone 2; source and quick select for the main zone (zone 2 shows its source and quick select
-  without changing them).
+- **Controls:** power, volume (slider and steps), mute, source, quick select and sleep timer for
+  the main zone and zone 2 (the main zone's source list ends with the sources hidden on the
+  receiver; zone 2's source can be changed while zone 2 is on and can also follow the main zone), and a **Device** card with the front display brightness and auto standby
+  (changeable) and the ECO mode (shown only).
 - **Signal:** input format, sample rate, channel layout, input and output resolution, and the
   active speakers.
 - **Sound:** sound mode, Dirac slot (with the active slot's filter), tone control, subwoofer
-  levels, Dynamic EQ, Dynamic Volume, MultEQ, reference level, Cinema EQ, LFE, dynamic
-  compression, loudness management, channel levels and what is playing, with the HEOS music
-  source.
+  levels, LFE and the channel levels the receiver has reported (in steps within its range), and,
+  shown only because the receiver does not accept them over the network, Dynamic EQ, Dynamic
+  Volume, MultEQ, reference level, Cinema EQ, dynamic compression and loudness management (greyed
+  with a note when Audyssey is not calibrated); what is playing, with the HEOS music source.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
-volume limit and volume display) and switches the whole receiver off after a confirmation.
+volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter
+type and the gain and delay per channel, read when opened) and switches the whole receiver off after a confirmation.
 **Rename…** asks for a new
 name for the shown device (not empty, not used by another device, not `all`; Enter confirms) and
 **Remove** removes it from the list after a confirmation; removing the last device opens the

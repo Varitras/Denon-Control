@@ -27,13 +27,15 @@ pub use connection::ConnectionState;
 /// re-exported here. Protocol methods that exist for denon-core itself and name types outside
 /// this list (`Command::confirmation`, `ReceiverState::apply` …) are `#[doc(hidden)]`.
 pub use denon_protocol::{
-    AudioState, Capabilities, Changed, Channel, ChannelCell, ChannelLevel, ChannelPresence,
-    Command, DeviceIdentifier, DiracChannel, DiracSlot, DiracSlotState, DynamicCompression,
-    DynamicVolumeLevel, HeosPlayer, Identity, KnownChannel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSource, MAXIMUM_SET_DECIBELS,
-    MultEqMode, NowPlaying, ProtocolError, QueryTarget, ReceiverState, SignalState, SleepTimer,
-    SoundMode, Source, SourceInfo, SpeakerMap, UNRECOGNISED_LINE_CAPACITY, Volume, VolumeDisplay,
-    XmlElement, Zone, ZoneState,
+    AudioState, AutoStandby, Capabilities, Changed, Channel, ChannelCell, ChannelLevel,
+    ChannelPresence, Command, DeviceIdentifier, DeviceSettings, DimmerLevel, DiracChannel,
+    DiracSlot, DiracSlotState, DynamicCompression, DynamicVolumeLevel, EcoMode, HeosPlayer,
+    Identity, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSource,
+    LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying,
+    ProtocolError, QueryTarget, ReceiverState, SignalState, SleepTimer, SoundMode, Source,
+    SourceInfo, SpeakerMap, UNRECOGNISED_LINE_CAPACITY, Volume, VolumeDisplay, XmlElement, Zone,
+    ZoneState,
 };
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;

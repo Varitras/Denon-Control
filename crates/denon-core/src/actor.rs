@@ -18,7 +18,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tracing::Instrument;
 
-use self::pending::{Confirmations, Reply, Resolved, answer};
+use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
 use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
 use crate::auxiliary::{Auxiliary, HeosSession, is_heos_source};
 use crate::configuration::DeviceConfiguration;
@@ -185,6 +185,7 @@ impl Receiver {
             connecting: None,
             device_info_read: None,
             speaker_map_read: None,
+            audyssey_read: None,
             speaker_map_outdated: false,
             speaker_map_unsupported: false,
         };
@@ -207,8 +208,9 @@ pub struct ReceiverHandle {
 }
 
 impl ReceiverHandle {
-    /// Queues `command` and waits until the receiver confirmed it or
-    /// `COMMAND_CONFIRM_DEADLINE` passed. Fails at once while the receiver is not online.
+    /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
+    /// passed (1 s, 3 s for the slow zone 2 commands). Fails at once while the receiver is not
+    /// online.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
         let (reply, answer) = oneshot::channel();
@@ -287,6 +289,7 @@ enum Request {
 type Connecting = Pin<Box<dyn Future<Output = Result<(TelnetReader, TelnetWriter), Error>> + Send>>;
 type DeviceInfoRead = Pin<Box<dyn Future<Output = DeviceInfo> + Send>>;
 type SpeakerMapRead = Pin<Box<dyn Future<Output = Result<SpeakerMap, Error>> + Send>>;
+type AudysseyRead = Pin<Box<dyn Future<Output = Result<bool, Error>> + Send>>;
 
 struct DeviceInfo {
     capabilities: Result<Capabilities, Error>,
@@ -331,6 +334,8 @@ struct Actor {
     connecting: Option<Connecting>,
     device_info_read: Option<DeviceInfoRead>,
     speaker_map_read: Option<SpeakerMapRead>,
+    /// Read once per connection after synchronisation; Audyssey calibration rarely changes.
+    audyssey_read: Option<AudysseyRead>,
     /// The signal changed while `speaker_map_read` ran, so its page may predate the change.
     speaker_map_outdated: bool,
     /// The model does not offer the info page; reset with each connection.
@@ -365,6 +370,10 @@ impl Actor {
                 speaker_map = completion(&mut self.speaker_map_read) => {
                     self.speaker_map_read = None;
                     self.on_speaker_map(speaker_map);
+                }
+                audyssey = completion(&mut self.audyssey_read) => {
+                    self.audyssey_read = None;
+                    self.on_audyssey(audyssey);
                 }
                 media = next_media(&mut self.heos_session) => self.on_media(media),
                 line = next_line(&mut self.reader) => self.on_line(line),
@@ -639,6 +648,35 @@ impl Actor {
         }
     }
 
+    fn read_audyssey(&mut self) {
+        if self.startup == Startup::Commands {
+            return;
+        }
+        let auxiliary = Arc::clone(&self.auxiliary);
+        self.audyssey_read = Some(Box::pin(async move {
+            auxiliary.read_audyssey_calibrated().await
+        }));
+    }
+
+    /// A model without the page (or a failed read) leaves the flag unknown.
+    fn on_audyssey(&mut self, result: Result<bool, Error>) {
+        let calibrated = match result {
+            Ok(calibrated) => calibrated,
+            Err(error) => {
+                tracing::debug!(%error, "Audyssey calibration state unavailable");
+                return;
+            }
+        };
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_audyssey_calibrated(calibrated);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
+        }
+    }
+
     /// A read started on a previous connection could describe another signal or device.
     fn cancel_speaker_map_read(&mut self) {
         self.speaker_map_read = None;
@@ -816,8 +854,9 @@ impl Actor {
             answer(replies, &Ok(confirmation));
             return self.on_resolved(resolved(item.ticket, true), now);
         }
+        let deadline = confirm_deadline(&item.command);
         self.confirmations
-            .expect(item.ticket, line.clone(), rule, now, replies);
+            .expect(item.ticket, line.clone(), rule, now, deadline, replies);
         let Some(writer) = self.writer.as_mut() else {
             return;
         };
@@ -846,7 +885,7 @@ impl Actor {
     fn is_already_current(&self, command: &Command, rule: &ConfirmationRule) -> bool {
         if matches!(
             command,
-            Command::QuickSelectRecall(_) | Command::Sleep { .. }
+            Command::QuickSelectRecall { .. } | Command::Sleep { .. }
         ) {
             return false;
         }
@@ -882,6 +921,7 @@ impl Actor {
         }
         self.publish_connection();
         self.refresh_speaker_map();
+        self.read_audyssey();
         if self.capabilities.is_none() {
             self.schedule_device_info_retry(now);
         }
@@ -896,6 +936,7 @@ impl Actor {
         self.connecting = None;
         self.device_info_read = None;
         self.cancel_speaker_map_read();
+        self.audyssey_read = None;
         self.synchronisation = None;
         self.device_info_retry_at = None;
         self.device_info_failures = 0;

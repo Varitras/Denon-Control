@@ -150,9 +150,46 @@ pub fn combo_row<R>(
     .inner
 }
 
+/// A stepper row whose ends are disabled at the receiver's range, otherwise like
+/// [`stepper_row`].
+pub fn limited_stepper_row(
+    ui: &mut Ui,
+    label: &str,
+    value_text: &str,
+    pending: bool,
+    can_step: StepperLimits,
+) -> StepperResponse {
+    let enabled = ui.is_enabled() && !pending;
+    labelled_row(ui, label, |ui| {
+        if pending {
+            pending_marker(ui);
+        }
+        let limits = StepperLimits {
+            down: enabled && can_step.down,
+            up: enabled && can_step.up,
+        };
+        stepper_within(ui, value_text, limits)
+    })
+}
+
+/// Which directions a stepper may move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StepperLimits {
+    pub down: bool,
+    pub up: bool,
+}
+
 /// Minus, value and plus. It only reports clicks; the caller sends and the value shown stays
 /// whatever the receiver last reported.
 pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
+    let limits = StepperLimits {
+        down: enabled,
+        up: enabled,
+    };
+    stepper_within(ui, value_text, limits)
+}
+
+fn stepper_within(ui: &mut Ui, value_text: &str, limits: StepperLimits) -> StepperResponse {
     // `horizontal` inherits a right-to-left parent; adding in reverse there keeps the minus on
     // the left.
     let parts = if ui.layout().prefer_right_to_left() {
@@ -165,7 +202,7 @@ pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse 
         for part in parts {
             match part {
                 StepperPart::Minus => {
-                    response.down = ui.add_enabled(enabled, Button::new(MINUS)).clicked();
+                    response.down = ui.add_enabled(limits.down, Button::new(MINUS)).clicked();
                 }
                 StepperPart::Value => {
                     ui.add_sized(
@@ -174,7 +211,7 @@ pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse 
                     );
                 }
                 StepperPart::Plus => {
-                    response.up = ui.add_enabled(enabled, Button::new(PLUS)).clicked();
+                    response.up = ui.add_enabled(limits.up, Button::new(PLUS)).clicked();
                 }
             }
         }

@@ -2,8 +2,8 @@ use std::str::FromStr;
 
 use super::ignored::IGNORED_FAMILIES;
 use crate::change::{
-    Channel, DeviceIdentifier, DynamicCompression, DynamicVolumeLevel, MultEqMode, SleepTimer,
-    SoundMode, Source, StateChange, Zone,
+    AutoStandby, Channel, DeviceIdentifier, DimmerLevel, DynamicCompression, DynamicVolumeLevel,
+    EcoMode, MultEqMode, SleepTimer, SoundMode, Source, StateChange, Zone,
 };
 use crate::level::LEVEL_ZERO;
 use crate::{ChannelLevel, Volume};
@@ -100,6 +100,15 @@ const RULES: &[(&str, Rule)] = &[
         on_off(value).map(StateChange::LoudnessManagement)
     }),
     ("PSDIRAC ", dirac_active_slot),
+    ("ECO", |value| {
+        non_empty(value).map(|mode| StateChange::Eco(EcoMode::from_token(mode)))
+    }),
+    ("DIM ", |value| {
+        non_empty(value).map(|level| StateChange::Dimmer(DimmerLevel::from_token(level)))
+    }),
+    ("STBY", |value| {
+        non_empty(value).map(|setting| StateChange::AutoStandby(AutoStandby::from_token(setting)))
+    }),
     ("CV", channel_volume),
     ("OPDLSSL", dirac_slot),
     ("OPINFASP ", |value| {

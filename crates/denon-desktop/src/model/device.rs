@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 
 use denon_core::{
-    Capabilities, Command, Confirmation, ConnectionState, Error, Event, KnownSoundMode,
-    MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState, Snapshot, Zone,
+    Capabilities, Command, Confirmation, ConnectionState, DiracSlot, Error, Event, KnownSoundMode,
+    KnownSource, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState,
+    Snapshot, Source, Zone,
 };
 
 use super::action::{Action, Outcome, Refusal, to_command};
@@ -61,9 +62,19 @@ impl Notice {
     }
 }
 
+/// The Dirac slot read the device menu asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DiracDetails {
+    Reading,
+    Read(Vec<DiracSlot>),
+    Failed,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeviceModel {
     pub name: String,
+    /// Read on demand only: per-channel data is not part of the receiver state.
+    pub dirac_details: Option<DiracDetails>,
     pub connection: ConnectionState,
     /// Always the receiver's own report; a control shows this, never what was clicked.
     pub state: ReceiverState,
@@ -77,6 +88,7 @@ impl DeviceModel {
     pub fn from_snapshot(name: impl Into<String>, snapshot: Snapshot) -> Self {
         let mut model = Self {
             name: name.into(),
+            dirac_details: None,
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,
@@ -182,6 +194,24 @@ impl DeviceModel {
             .filter(|name| !name.is_empty())
             .unwrap_or(token)
             .to_owned()
+    }
+
+    /// The sources zone 2 can play, as `sources_in_use` without TV: zone 2 does not offer the TV
+    /// input (no echo on the X3800H).
+    pub fn zone2_sources(&self) -> Vec<(String, String)> {
+        let mut sources = self.sources_in_use();
+        sources.retain(|(token, _)| *token != Source::Known(KnownSource::Tv).to_string());
+        sources
+    }
+
+    /// Sources the receiver marks as not used (hidden in its menus), as (token, display name).
+    pub fn hidden_sources(&self) -> Vec<(String, String)> {
+        self.state
+            .sources
+            .iter()
+            .filter(|(_, info)| info.used == Some(false))
+            .map(|(token, _)| (token.clone(), self.source_name(token)))
+            .collect()
     }
 
     pub fn dirac_slots(&self) -> Vec<(u8, String)> {
@@ -634,6 +664,49 @@ mod tests {
             model.submit(&ceiling, 1.0, true),
             Outcome::Send(..)
         ));
+    }
+
+    #[test]
+    fn zone2_offers_the_sources_in_use_without_tv() {
+        let mut model = online_model();
+        let used = |name: &str| SourceInfo {
+            name: Some(name.to_owned()),
+            used: Some(true),
+        };
+        model.state.sources.insert("BD".to_owned(), used("Player"));
+        model
+            .state
+            .sources
+            .insert("TV".to_owned(), used("TV Audio"));
+        assert_eq!(
+            model.zone2_sources(),
+            vec![("BD".to_owned(), "Player".to_owned())]
+        );
+    }
+
+    #[test]
+    fn hidden_sources_are_the_unused_ones() {
+        let mut model = online_model();
+        let source = |name: &str, used| SourceInfo {
+            name: Some(name.to_owned()),
+            used,
+        };
+        model
+            .state
+            .sources
+            .insert("BD".to_owned(), source("Player", Some(true)));
+        model
+            .state
+            .sources
+            .insert("CD".to_owned(), source("Old", Some(false)));
+        model
+            .state
+            .sources
+            .insert("NET".to_owned(), source("Net", None));
+        assert_eq!(
+            model.hidden_sources(),
+            vec![("CD".to_owned(), "Old".to_owned())]
+        );
     }
 
     #[test]

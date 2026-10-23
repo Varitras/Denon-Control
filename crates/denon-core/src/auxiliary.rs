@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use denon_protocol::{
     Capabilities, DiracSlot, KnownSource, NowPlaying, Source, SpeakerMap, VolumeDisplay,
-    XmlElement, app_command_request, parse_app_command_response, parse_device_info,
-    parse_dirac_slots, parse_speaker_map, parse_status_lite, parse_xml_tree,
+    XmlElement, app_command_request, parse_app_command_response, parse_audyssey_setup,
+    parse_device_info, parse_dirac_slots, parse_speaker_map, parse_status_lite, parse_xml_tree,
 };
 use tokio::sync::{Mutex, MutexGuard, OnceCell, mpsc, watch};
 
@@ -38,6 +38,9 @@ const SETUP_AREAS: &[&str] = &[
 /// The info page with the input-signal and active-speaker grids.
 const SPEAKER_MAP_AREA: &str = "info";
 const SPEAKER_MAP_KIND: u16 = 2;
+/// The audio page with the Audyssey settings and whether Audyssey is calibrated.
+const AUDYSSEY_AREA: &str = "audio";
+const AUDYSSEY_KIND: u16 = 9;
 
 /// Shared by the actor and every handle of one receiver.
 pub(crate) struct Auxiliary {
@@ -108,6 +111,11 @@ impl Auxiliary {
             .read_setup_page(SPEAKER_MAP_AREA, SPEAKER_MAP_KIND)
             .await?;
         Ok(parse_speaker_map(&body)?)
+    }
+
+    pub(crate) async fn read_audyssey_calibrated(&self) -> Result<bool, Error> {
+        let body = self.read_setup_page(AUDYSSEY_AREA, AUDYSSEY_KIND).await?;
+        Ok(parse_audyssey_setup(&body)?)
     }
 
     async fn read_setup_page(&self, area: &str, kind: u16) -> Result<String, Error> {

@@ -1,14 +1,14 @@
 //! Column 1: one card per zone with power, volume, mute, source, quick select and sleep timer.
 
-use denon_core::{SleepTimer, Volume, Zone, ZoneState};
+use denon_core::{KnownSource, SleepTimer, Source, Volume, Zone, ZoneState};
 use eframe::egui::{Align, Button, Layout, RichText, Slider, SliderClamping, Ui};
 
-use super::ViewState;
 use super::theme::Tokens;
 use super::widgets::{
-    CARD_GAP, UNKNOWN_VALUE, card, combo_row, labelled_row, pending_marker, stepper, toggle_row,
-    value_row,
+    CARD_GAP, UNKNOWN_VALUE, card, combo_row, labelled_row, pending_marker, section_label, stepper,
+    toggle_row,
 };
+use super::{ViewState, device_settings};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::text::{Language, Text, decibels, tr};
@@ -25,6 +25,8 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
         ui.add_space(CARD_GAP);
         zone_card(ui, model, view, Zone::Zone2, actions);
     }
+    ui.add_space(CARD_GAP);
+    device_settings::show(ui, model, view, actions);
 }
 
 fn zone_title(zone: Zone) -> Text {
@@ -71,10 +73,10 @@ fn zone_card(
                 }
                 if zone == Zone::Main {
                     source_row(ui, model, language, actions);
-                    quick_select_row(ui, model, language, actions);
                 } else {
-                    zone2_selection_rows(ui, model, language);
+                    zone2_source_row(ui, model, language, actions);
                 }
+                quick_select_row(ui, model, language, zone, actions);
                 sleep_row(ui, model, language, zone, actions);
             });
         });
@@ -144,6 +146,7 @@ fn volume_rows(
 
 fn source_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
     let sources = model.sources_in_use();
+    let hidden = model.hidden_sources();
     let current = model.state.main.source.as_ref().map(ToString::to_string);
     let current_name = current.as_deref().map_or_else(
         || UNKNOWN_VALUE.to_owned(),
@@ -164,6 +167,15 @@ fn source_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mu
                     chosen = Some(token.clone());
                 }
             }
+            if !hidden.is_empty() {
+                section_label(ui, tr(language, Text::HiddenSources));
+            }
+            for (token, name) in &hidden {
+                let selected = current.as_deref() == Some(token.as_str());
+                if ui.selectable_label(selected, name).clicked() {
+                    chosen = Some(token.clone());
+                }
+            }
             chosen
         },
     );
@@ -172,29 +184,60 @@ fn source_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mu
     }
 }
 
-/// Zone 2's source and quick select are shown only: the core cannot select a zone 2 source,
-/// and quick select recalls act on the main zone.
-fn zone2_selection_rows(ui: &mut Ui, model: &DeviceModel, language: Language) {
-    let zone2 = &model.state.zone2;
-    let source = zone2.source.as_ref().map_or_else(
-        || UNKNOWN_VALUE.to_owned(),
-        |source| model.source_name(&source.to_string()),
+/// Only reachable while zone 2 is on (the card disables it otherwise): with zone 2 off, a
+/// source command switches zone 2 on.
+fn zone2_source_row(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
+    let follow_main = Source::Known(KnownSource::FollowMainZone).to_string();
+    let follow_main_name = tr(language, Text::FollowMainZone).to_owned();
+    let mut choices = vec![(follow_main.clone(), follow_main_name.clone())];
+    choices.extend(model.zone2_sources());
+    let current = model.state.zone2.source.as_ref().map(ToString::to_string);
+    let current_name = match current.as_deref() {
+        None => UNKNOWN_VALUE.to_owned(),
+        Some(token) if token == follow_main => follow_main_name,
+        Some(token) => model.source_name(token),
+    };
+    let pending = model.pending().is_pending(ControlId::Zone2Source);
+    let chosen = combo_row(
+        ui,
+        tr(language, Text::Source),
+        "zone2-source",
+        &current_name,
+        pending,
+        |ui| {
+            let mut chosen = None;
+            for (token, name) in &choices {
+                let selected = current.as_deref() == Some(token.as_str());
+                if ui.selectable_label(selected, name).clicked() {
+                    chosen = Some(token.clone());
+                }
+            }
+            chosen
+        },
     );
-    value_row(ui, tr(language, Text::Source), &source);
-    let quick_select = zone2
-        .quick_select
-        .map_or_else(|| UNKNOWN_VALUE.to_owned(), |slot| slot.to_string());
-    value_row(ui, tr(language, Text::QuickSelect), &quick_select);
+    if let Some(token) = chosen {
+        actions.push(Action::Zone2Source(token));
+    }
 }
 
 fn quick_select_row(
     ui: &mut Ui,
     model: &DeviceModel,
     language: Language,
+    zone: Zone,
     actions: &mut Vec<Action>,
 ) {
-    let pending = model.pending().is_pending(ControlId::QuickSelect);
-    let current = model.state.main.quick_select;
+    let control = match zone {
+        Zone::Main => ControlId::QuickSelect,
+        Zone::Zone2 => ControlId::Zone2QuickSelect,
+    };
+    let pending = model.pending().is_pending(control);
+    let current = zone_state(model, zone).quick_select;
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, tr(language, Text::QuickSelect), |ui| {
         if pending {
@@ -204,7 +247,11 @@ fn quick_select_row(
         for slot in (1..=QUICK_SELECT_SLOTS).rev() {
             let button = Button::selectable(current == Some(slot), slot.to_string());
             if ui.add_enabled(enabled, button).clicked() {
-                actions.push(Action::QuickSelect(slot));
+                let action = match zone {
+                    Zone::Main => Action::QuickSelect(slot),
+                    Zone::Zone2 => Action::Zone2QuickSelect(slot),
+                };
+                actions.push(action);
             }
         }
     });

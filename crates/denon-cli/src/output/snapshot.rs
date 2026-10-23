@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
-use denon_core::{AudioState, Identity, Snapshot, Volume, VolumeDisplay};
+use denon_core::{AudioState, DeviceSettings, Identity, Snapshot, Volume, VolumeDisplay};
 use serde::Serialize;
 
 use super::layout::{Rows, decibels, joined, on_off, or_unknown, row, write_json, write_rows};
@@ -40,6 +40,34 @@ impl IdentityReport {
     }
 }
 
+/// The receiver's own tokens (`AUTO`, `DAR`, `30M` …), like the sound mode.
+#[derive(Debug, Serialize)]
+struct DeviceSettingsReport {
+    eco: Option<String>,
+    dimmer: Option<String>,
+    auto_standby: Option<String>,
+}
+
+impl From<&DeviceSettings> for DeviceSettingsReport {
+    fn from(settings: &DeviceSettings) -> Self {
+        Self {
+            eco: settings.eco.as_ref().map(ToString::to_string),
+            dimmer: settings.dimmer.as_ref().map(ToString::to_string),
+            auto_standby: settings.auto_standby.as_ref().map(ToString::to_string),
+        }
+    }
+}
+
+impl DeviceSettingsReport {
+    fn rows(&self) -> Rows {
+        vec![
+            row("ECO mode", or_unknown(self.eco.clone())),
+            row("Dimmer", or_unknown(self.dimmer.clone())),
+            row("Auto standby", or_unknown(self.auto_standby.clone())),
+        ]
+    }
+}
+
 #[derive(Debug, Serialize)]
 struct QuickSelectReport {
     main: Option<u8>,
@@ -63,6 +91,7 @@ struct DiracSlotStateReport {
 
 #[derive(Debug, Serialize)]
 struct AudioReport {
+    audyssey_calibrated: Option<bool>,
     dynamic_eq: Option<bool>,
     dynamic_volume: Option<String>,
     mult_eq: Option<String>,
@@ -83,6 +112,7 @@ struct AudioReport {
 impl AudioReport {
     fn from_state(audio: &AudioState) -> Self {
         Self {
+            audyssey_calibrated: audio.audyssey_calibrated,
             dynamic_eq: audio.dynamic_eq,
             dynamic_volume: audio.dynamic_volume.as_ref().map(ToString::to_string),
             mult_eq: audio.mult_eq.as_ref().map(ToString::to_string),
@@ -148,6 +178,7 @@ pub struct SnapshotReport {
     quick_select: QuickSelectReport,
     signal_details: SignalDetailsReport,
     audio: AudioReport,
+    device_settings: DeviceSettingsReport,
     sources: BTreeMap<String, SourceReport>,
     media: Option<NowPlayingReport>,
     speaker_map: Option<SpeakerMapReport>,
@@ -177,6 +208,7 @@ impl SnapshotReport {
                 input_channels: state.signal.input_channels.clone(),
             },
             audio: AudioReport::from_state(&state.audio),
+            device_settings: DeviceSettingsReport::from(&state.device),
             sources: state
                 .sources
                 .iter()
@@ -211,7 +243,11 @@ impl AudioReport {
         let decibel_row =
             |label: &str, value: Option<f32>| row(label, or_unknown(value.map(decibels)));
         let flag_row = |label: &str, value: Option<bool>| row(label, or_unknown(value.map(on_off)));
+        let calibrated = self
+            .audyssey_calibrated
+            .map(|calibrated| if calibrated { "yes" } else { "no" }.to_owned());
         let mut rows = vec![
+            row("Audyssey calibrated", or_unknown(calibrated)),
             flag_row("Dynamic EQ", self.dynamic_eq),
             row("Dynamic volume", or_unknown(self.dynamic_volume.clone())),
             row("MultEQ", or_unknown(self.mult_eq.clone())),
@@ -288,6 +324,7 @@ impl SnapshotReport {
             or_unknown(details.input_channels.clone()),
         ));
         rows.extend(self.audio.rows());
+        rows.extend(self.device_settings.rows());
         for (token, source) in &self.sources {
             let used = source.used.map(|used| if used { "used" } else { "unused" });
             rows.push(row(

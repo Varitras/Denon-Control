@@ -305,6 +305,9 @@ impl DenonApp {
                     .inner;
                 let now = ui.input(|input| input.time);
                 session.dispatch(requests, now, dashboard.view.loud);
+                if let Some(device) = dashboard.take_dirac_read_request() {
+                    session.read_dirac_slots(&device);
+                }
                 request_repaint_at_deadline(ui.ctx(), session, now);
             }
             Content::Setup(search) => {

@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    Capabilities, ChannelLevel, CoalescingKey, Command, KnownSoundMode, KnownSource, ProtocolError,
-    QueryTarget, SoundMode, Source, StateChange, Volume, Zone, encode, parse_line,
+    Capabilities, ChannelLevel, CoalescingKey, Command, KnownAutoStandby, KnownChannel,
+    KnownDimmerLevel, KnownSoundMode, KnownSource, ProtocolError, QueryTarget, SoundMode, Source,
+    StateChange, Volume, Zone, encode, parse_line,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -178,6 +179,7 @@ fn volume_steps_and_mute() {
 #[test]
 fn source_selection_uses_sheet_tokens() {
     let select = |known| Command::SelectSource {
+        zone: Zone::Main,
         source: Source::Known(known),
     };
     assert_eq!(encoded(select(KnownSource::SatelliteCable)), "SISAT/CBL");
@@ -187,9 +189,65 @@ fn source_selection_uses_sheet_tokens() {
     let follow_main = select(KnownSource::FollowMainZone);
     assert!(is_unsupported(follow_main, Some(&dirac_model())));
     let unknown = Command::SelectSource {
+        zone: Zone::Main,
         source: Source::Unknown("DVD".to_owned()),
     };
     assert!(is_unsupported(unknown, Some(&dirac_model())));
+}
+
+#[test]
+fn zone2_source_selection() {
+    let select = |known| Command::SelectSource {
+        zone: Zone::Zone2,
+        source: Source::Known(known),
+    };
+    assert_eq!(encoded(select(KnownSource::Tuner)), "Z2TUNER");
+    assert_eq!(encoded(select(KnownSource::FollowMainZone)), "Z2SOURCE");
+    assert_eq!(encoded(select(KnownSource::SatelliteCable)), "Z2SAT/CBL");
+    // Zone 2 does not offer TV (no echo on the X3800H, 2026-10-20).
+    assert!(is_unsupported(
+        select(KnownSource::Tv),
+        Some(&dirac_model())
+    ));
+    assert!(is_unsupported(
+        select(KnownSource::Tuner),
+        Some(&capabilities(true, 1))
+    ));
+}
+
+#[test]
+fn lfe_dimmer_auto_standby_and_channel_steps() {
+    assert_eq!(encoded(Command::Lfe(0)), "PSLFE 00");
+    assert_eq!(encoded(Command::Lfe(-10)), "PSLFE 10");
+    assert!(is_out_of_range(Command::Lfe(1), &dirac_model()));
+    assert!(is_out_of_range(Command::Lfe(-11), &dirac_model()));
+    assert_eq!(encoded(Command::Dimmer(KnownDimmerLevel::Dark)), "DIM DAR");
+    assert_eq!(
+        encoded(Command::Dimmer(KnownDimmerLevel::Bright)),
+        "DIM BRI"
+    );
+    assert_eq!(
+        encoded(Command::AutoStandby(KnownAutoStandby::Minutes15)),
+        "STBY15M"
+    );
+    assert_eq!(
+        encoded(Command::AutoStandby(KnownAutoStandby::Off)),
+        "STBYOFF"
+    );
+    let step = |channel, up| Command::StepChannelLevel { channel, up };
+    assert_eq!(encoded(step(KnownChannel::FrontLeft, true)), "CVFL UP");
+    assert_eq!(encoded(step(KnownChannel::Subwoofer2, false)), "CVSW2 DOWN");
+}
+
+#[test]
+fn a_channel_step_is_confirmed_by_its_channel_in_the_answer_list() {
+    let step = Command::StepChannelLevel {
+        channel: KnownChannel::FrontLeft,
+        up: true,
+    };
+    assert!(confirms(&step, "CVFL 505"));
+    assert!(!confirms(&step, "CVFR 50"));
+    assert!(!confirms(&step, "CVEND"));
 }
 
 #[test]
@@ -347,15 +405,15 @@ fn gated_command_refused_without_capabilities() {
 
 #[test]
 fn quick_select_recall_and_sleep() {
-    assert_eq!(encoded(Command::QuickSelectRecall(1)), "MSQUICK1");
-    assert_eq!(encoded(Command::QuickSelectRecall(5)), "MSQUICK5");
-    assert!(is_out_of_range(
-        Command::QuickSelectRecall(0),
-        &dirac_model()
-    ));
-    assert!(is_out_of_range(
-        Command::QuickSelectRecall(6),
-        &dirac_model()
+    let recall = |zone, slot| Command::QuickSelectRecall { zone, slot };
+    assert_eq!(encoded(recall(Zone::Main, 1)), "MSQUICK1");
+    assert_eq!(encoded(recall(Zone::Main, 5)), "MSQUICK5");
+    assert_eq!(encoded(recall(Zone::Zone2, 1)), "Z2QUICK1");
+    assert!(is_out_of_range(recall(Zone::Main, 0), &dirac_model()));
+    assert!(is_out_of_range(recall(Zone::Zone2, 6), &dirac_model()));
+    assert!(is_unsupported(
+        recall(Zone::Zone2, 1),
+        Some(&capabilities(true, 1))
     ));
     let sleep = |zone, minutes| Command::Sleep { zone, minutes };
     assert_eq!(encoded(sleep(Zone::Main, Some(10))), "SLP010");
@@ -403,6 +461,12 @@ fn queries_use_measured_syntax() {
         (QueryTarget::ReferenceLevel, "PSREFLEV ?"),
         (QueryTarget::CinemaEq, "PSCINEMA EQ. ?"),
         (QueryTarget::LoudnessManagement, "PSLOM ?"),
+        (QueryTarget::Lfe, "PSLFE ?"),
+        (QueryTarget::DynamicCompression, "PSDRC ?"),
+        (QueryTarget::Eco, "ECO?"),
+        (QueryTarget::Dimmer, "DIM ?"),
+        (QueryTarget::AutoStandby, "STBY?"),
+        (QueryTarget::Zone2QuickSelect, "Z2QUICK ?"),
     ];
     assert_eq!(expectations.len(), all_query_targets().len());
     for (target, telnet) in expectations {
@@ -441,6 +505,12 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::ReferenceLevel,
     QueryTarget::CinemaEq,
     QueryTarget::LoudnessManagement,
+    QueryTarget::Lfe,
+    QueryTarget::DynamicCompression,
+    QueryTarget::Eco,
+    QueryTarget::Dimmer,
+    QueryTarget::AutoStandby,
+    QueryTarget::Zone2QuickSelect,
 ];
 
 /// Every value of the prototype's variant. The match has no wildcard, so a new target does not
@@ -483,7 +553,13 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         | QueryTarget::MultEq
         | QueryTarget::ReferenceLevel
         | QueryTarget::CinemaEq
-        | QueryTarget::LoudnessManagement => vec![prototype],
+        | QueryTarget::LoudnessManagement
+        | QueryTarget::Lfe
+        | QueryTarget::DynamicCompression
+        | QueryTarget::Eco
+        | QueryTarget::Dimmer
+        | QueryTarget::AutoStandby
+        | QueryTarget::Zone2QuickSelect => vec![prototype],
     }
 }
 
@@ -530,6 +606,7 @@ fn set_command_prototypes() -> Vec<Command> {
             muted: true,
         },
         Command::SelectSource {
+            zone: Zone::Main,
             source: Source::Known(KnownSource::Tv),
         },
         Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Stereo)),
@@ -542,10 +619,20 @@ fn set_command_prototypes() -> Vec<Command> {
         },
         Command::SubwooferMode(true),
         Command::DiracSlot(None),
-        Command::QuickSelectRecall(1),
+        Command::QuickSelectRecall {
+            zone: Zone::Main,
+            slot: 1,
+        },
         Command::Sleep {
             zone: Zone::Main,
             minutes: None,
+        },
+        Command::Lfe(0),
+        Command::Dimmer(KnownDimmerLevel::Dark),
+        Command::AutoStandby(KnownAutoStandby::Off),
+        Command::StepChannelLevel {
+            channel: KnownChannel::FrontLeft,
+            up: true,
         },
     ]
 }
@@ -588,12 +675,21 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
             .iter()
             .flat_map(|zone| SWITCH_STATES.map(|muted| Command::Mute { zone: *zone, muted }))
             .collect(),
-        Command::SelectSource { .. } => KNOWN_SOURCES
-            .iter()
-            .map(|known| Command::SelectSource {
+        Command::SelectSource { .. } => {
+            let main = KNOWN_SOURCES.iter().map(|known| Command::SelectSource {
+                zone: Zone::Main,
                 source: Source::Known(*known),
-            })
-            .collect(),
+            });
+            let zone2 = KNOWN_SOURCES
+                .iter()
+                .filter(|known| **known != KnownSource::Tv)
+                .chain([&KnownSource::FollowMainZone])
+                .map(|known| Command::SelectSource {
+                    zone: Zone::Zone2,
+                    source: Source::Known(*known),
+                });
+            main.chain(zone2).collect()
+        }
         Command::SelectSoundMode(_) => [
             KnownSoundMode::Stereo,
             KnownSoundMode::MultiChIn,
@@ -616,7 +712,28 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
             .collect(),
         Command::SubwooferMode(_) => SWITCH_STATES.map(Command::SubwooferMode).to_vec(),
         Command::DiracSlot(_) => [None, Some(1), Some(3)].map(Command::DiracSlot).to_vec(),
-        Command::QuickSelectRecall(_) => (1..=5).map(Command::QuickSelectRecall).collect(),
+        Command::QuickSelectRecall { .. } => ZONES
+            .iter()
+            .flat_map(|zone| (1..=5).map(|slot| Command::QuickSelectRecall { zone: *zone, slot }))
+            .collect(),
+        Command::Lfe(_) => [0, -5, -10].map(Command::Lfe).to_vec(),
+        Command::Dimmer(_) => KnownDimmerLevel::ALL
+            .iter()
+            .map(|level| Command::Dimmer(*level))
+            .collect(),
+        Command::AutoStandby(_) => KnownAutoStandby::ALL
+            .iter()
+            .map(|setting| Command::AutoStandby(*setting))
+            .collect(),
+        Command::StepChannelLevel { .. } => [KnownChannel::FrontLeft, KnownChannel::Subwoofer2]
+            .iter()
+            .flat_map(|channel| {
+                SWITCH_STATES.map(|up| Command::StepChannelLevel {
+                    channel: *channel,
+                    up,
+                })
+            })
+            .collect(),
         Command::Sleep { .. } => ZONES
             .iter()
             .flat_map(|zone| {
@@ -683,7 +800,11 @@ fn no_encoding_resets_stores_or_touches_the_tuner_page() {
 #[test]
 fn every_set_command_is_confirmed_by_its_own_echo() {
     for command in set_commands() {
-        if matches!(command, Command::StepVolume { .. }) {
+        let is_step = matches!(
+            command,
+            Command::StepVolume { .. } | Command::StepChannelLevel { .. }
+        );
+        if is_step {
             continue;
         }
         let echo = parse_line(encoded(command.clone()).as_bytes());
@@ -734,6 +855,7 @@ fn confirmation_rule_matches_echo() {
     assert!(confirms(&subwoofer, "PSSWL2 515"));
 
     let game = Command::SelectSource {
+        zone: Zone::Main,
         source: Source::Known(KnownSource::Game1),
     };
     assert!(confirms(&game, "SIGAME1"));
@@ -824,6 +946,12 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "PSREFLEV 0",
         "PSCINEMA EQ.OFF",
         "PSLOM ON",
+        "PSLFE 00",
+        "PSDRC OFF",
+        "ECOAUTO",
+        "DIM DAR",
+        "STBYOFF",
+        "Z2QUICK0",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);

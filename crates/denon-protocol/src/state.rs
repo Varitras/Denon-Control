@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use crate::change::{
-    Changed, Channel, DynamicCompression, DynamicVolumeLevel, MultEqMode, SleepTimer, SoundMode,
-    Source, StateChange, Zone, shortened,
+    AutoStandby, Changed, Channel, DimmerLevel, DynamicCompression, DynamicVolumeLevel, EcoMode,
+    MultEqMode, SleepTimer, SoundMode, Source, StateChange, Zone, shortened,
 };
 use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume, VolumeDisplay};
 
@@ -52,8 +52,18 @@ pub struct DiracSlotState {
     pub filter_type: Option<String>,
 }
 
+/// Receiver settings outside the audio path.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeviceSettings {
+    pub eco: Option<EcoMode>,
+    pub dimmer: Option<DimmerLevel>,
+    pub auto_standby: Option<AutoStandby>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AudioState {
+    /// From the Web Control audio page; `None` until it was read or on models without it.
+    pub audyssey_calibrated: Option<bool>,
     pub sound_mode: Option<SoundMode>,
     pub dynamic_eq: Option<bool>,
     pub dynamic_volume: Option<DynamicVolumeLevel>,
@@ -104,6 +114,7 @@ pub struct ReceiverState {
     pub main: ZoneState,
     pub zone2: ZoneState,
     pub audio: AudioState,
+    pub device: DeviceSettings,
     pub signal: SignalState,
     /// Keyed by the device source token (`Source`'s `Display`).
     pub sources: BTreeMap<String, SourceInfo>,
@@ -194,6 +205,16 @@ impl ReceiverState {
             }
             StateChange::LoudnessManagement(on) => update(&mut self.audio.loudness_management, on)
                 .then_some(Changed::LoudnessManagement(on)),
+            StateChange::Eco(mode) => {
+                update(&mut self.device.eco, mode.clone()).then_some(Changed::Eco(mode))
+            }
+            StateChange::Dimmer(level) => {
+                update(&mut self.device.dimmer, level.clone()).then_some(Changed::Dimmer(level))
+            }
+            StateChange::AutoStandby(setting) => {
+                update(&mut self.device.auto_standby, setting.clone())
+                    .then_some(Changed::AutoStandby(setting))
+            }
             StateChange::DiracActiveSlot(slot) => update(&mut self.audio.dirac_active_slot, slot)
                 .then_some(Changed::DiracActiveSlot(slot)),
             StateChange::DiracSlotName { index, name } => {
@@ -276,6 +297,11 @@ impl ReceiverState {
     }
 
     /// The speaker map comes from Web Control, not from a Telnet line.
+    pub fn set_audyssey_calibrated(&mut self, calibrated: bool) -> Option<Changed> {
+        update(&mut self.audio.audyssey_calibrated, calibrated)
+            .then_some(Changed::AudysseyCalibrated(calibrated))
+    }
+
     pub fn set_speaker_map(&mut self, map: SpeakerMap) -> Option<Changed> {
         update(&mut self.speaker_map, map.clone()).then_some(Changed::SpeakerMap(map))
     }

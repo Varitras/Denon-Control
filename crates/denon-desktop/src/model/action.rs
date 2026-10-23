@@ -1,8 +1,9 @@
 //! What the user can ask of a receiver, and how each request becomes a typed command.
 
 use denon_core::{
-    ChannelLevel, Command, Error, KnownSoundMode, ProtocolError, QuietRefusal, SoundMode, Source,
-    Volume, Zone, check_step, check_volume,
+    Channel, ChannelLevel, Command, Error, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownSoundMode, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, ProtocolError, QuietRefusal, SoundMode,
+    Source, Volume, Zone, check_step, check_volume,
 };
 
 use super::device::DeviceModel;
@@ -48,7 +49,21 @@ pub enum Action {
         zone: Zone,
         minutes: Option<u16>,
     },
+    /// Zone 2's source token; `SOURCE` follows the main zone.
+    Zone2Source(String),
+    Zone2QuickSelect(u8),
+    /// LFE level in decibels, 0 down to -10.
+    Lfe(i8),
+    Dimmer(KnownDimmerLevel),
+    AutoStandby(KnownAutoStandby),
+    StepChannelLevel {
+        channel: KnownChannel,
+        up: bool,
+    },
 }
+
+/// One `CV<ch> UP`/`DOWN` step.
+pub const CHANNEL_STEP_DECIBELS: f32 = 0.5;
 
 /// One id per control on the dashboard; the model keeps a pending request per id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -68,6 +83,12 @@ pub enum ControlId {
     Dirac,
     QuickSelect,
     Sleep(Zone),
+    Zone2Source,
+    Zone2QuickSelect,
+    Lfe,
+    Dimmer,
+    AutoStandby,
+    ChannelLevel(KnownChannel),
 }
 
 impl Action {
@@ -89,6 +110,12 @@ impl Action {
             Self::Dirac(_) => ControlId::Dirac,
             Self::QuickSelect(_) => ControlId::QuickSelect,
             Self::Sleep { zone, .. } => ControlId::Sleep(*zone),
+            Self::Zone2Source(_) => ControlId::Zone2Source,
+            Self::Zone2QuickSelect(_) => ControlId::Zone2QuickSelect,
+            Self::Lfe(_) => ControlId::Lfe,
+            Self::Dimmer(_) => ControlId::Dimmer,
+            Self::AutoStandby(_) => ControlId::AutoStandby,
+            Self::StepChannelLevel { channel, .. } => ControlId::ChannelLevel(*channel),
         }
     }
 
@@ -140,6 +167,25 @@ impl From<&Error> for Refusal {
     }
 }
 
+/// Refuses a step past the receiver's range while the channel's level is known; an unknown
+/// level is stepped, and the receiver answers with the real one.
+fn check_channel_step(model: &DeviceModel, channel: KnownChannel, up: bool) -> Result<(), Refusal> {
+    let levels = &model.state.audio.channel_volumes;
+    let Some(level) = levels.get(&Channel::Known(channel)) else {
+        return Ok(());
+    };
+    let step = if up {
+        CHANNEL_STEP_DECIBELS
+    } else {
+        -CHANNEL_STEP_DECIBELS
+    };
+    let target = level.decibels() + step;
+    if target.abs() > LEVEL_LIMIT_DECIBELS {
+        return Err(Refusal::OutOfRange);
+    }
+    Ok(())
+}
+
 fn out_of_range(error: ProtocolError) -> Refusal {
     tracing::debug!(%error, "value outside what the receiver accepts");
     Refusal::OutOfRange
@@ -170,6 +216,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             muted: *muted,
         },
         Action::Source(token) => Command::SelectSource {
+            zone: Zone::Main,
             source: Source::from_token(token),
         },
         Action::SoundMode(mode) => Command::SelectSoundMode(SoundMode::Known(*mode)),
@@ -182,11 +229,37 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         },
         Action::SubwooferMode(on) => Command::SubwooferMode(*on),
         Action::Dirac(slot) => Command::DiracSlot(*slot),
-        Action::QuickSelect(slot) => Command::QuickSelectRecall(*slot),
+        Action::QuickSelect(slot) => Command::QuickSelectRecall {
+            zone: Zone::Main,
+            slot: *slot,
+        },
         Action::Sleep { zone, minutes } => Command::Sleep {
             zone: *zone,
             minutes: *minutes,
         },
+        Action::Zone2Source(token) => Command::SelectSource {
+            zone: Zone::Zone2,
+            source: Source::from_token(token),
+        },
+        Action::Zone2QuickSelect(slot) => Command::QuickSelectRecall {
+            zone: Zone::Zone2,
+            slot: *slot,
+        },
+        Action::Lfe(decibels) => {
+            if !LFE_DECIBELS.contains(decibels) {
+                return Err(Refusal::OutOfRange);
+            }
+            Command::Lfe(*decibels)
+        }
+        Action::Dimmer(level) => Command::Dimmer(*level),
+        Action::AutoStandby(setting) => Command::AutoStandby(*setting),
+        Action::StepChannelLevel { channel, up } => {
+            check_channel_step(model, *channel, *up)?;
+            Command::StepChannelLevel {
+                channel: *channel,
+                up: *up,
+            }
+        }
     };
     check_step(&command, loud, &model.state)?;
     Ok(command)
@@ -195,8 +268,9 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
 #[cfg(test)]
 mod tests {
     use denon_core::{
-        ChannelLevel, Command, ConnectionState, KnownSoundMode, QuietRefusal, ReceiverState,
-        Snapshot, SoundMode, Source, Volume, Zone,
+        Channel, ChannelLevel, Command, ConnectionState, KnownAutoStandby, KnownChannel,
+        KnownDimmerLevel, KnownSoundMode, QuietRefusal, ReceiverState, Snapshot, SoundMode, Source,
+        Volume, Zone,
     };
 
     use super::*;
@@ -314,6 +388,7 @@ mod tests {
             (
                 Action::Source("BD".to_owned()),
                 Command::SelectSource {
+                    zone: Zone::Main,
                     source: Source::from_token("BD"),
                 },
             ),
@@ -327,7 +402,13 @@ mod tests {
             (Action::SubwooferMode(true), Command::SubwooferMode(true)),
             (Action::Dirac(Some(2)), Command::DiracSlot(Some(2))),
             (Action::Dirac(None), Command::DiracSlot(None)),
-            (Action::QuickSelect(3), Command::QuickSelectRecall(3)),
+            (
+                Action::QuickSelect(3),
+                Command::QuickSelectRecall {
+                    zone: Zone::Main,
+                    slot: 3,
+                },
+            ),
             (
                 Action::Sleep {
                     zone: Zone::Main,
@@ -365,6 +446,80 @@ mod tests {
     }
 
     #[test]
+    fn receiver_setting_actions_map_to_their_commands() {
+        let cases = [
+            (
+                Action::Zone2Source("TUNER".to_owned()),
+                Command::SelectSource {
+                    zone: Zone::Zone2,
+                    source: Source::from_token("TUNER"),
+                },
+            ),
+            (
+                Action::Zone2QuickSelect(2),
+                Command::QuickSelectRecall {
+                    zone: Zone::Zone2,
+                    slot: 2,
+                },
+            ),
+            (Action::Lfe(-4), Command::Lfe(-4)),
+            (
+                Action::Dimmer(KnownDimmerLevel::Dim),
+                Command::Dimmer(KnownDimmerLevel::Dim),
+            ),
+            (
+                Action::AutoStandby(KnownAutoStandby::Minutes60),
+                Command::AutoStandby(KnownAutoStandby::Minutes60),
+            ),
+            (
+                Action::StepChannelLevel {
+                    channel: KnownChannel::Center,
+                    up: false,
+                },
+                Command::StepChannelLevel {
+                    channel: KnownChannel::Center,
+                    up: false,
+                },
+            ),
+        ];
+        for (action, expected) in cases {
+            assert_eq!(command(&action, false), Ok(expected), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn channel_step_beyond_the_receiver_range_is_refused() {
+        let mut model = model_with_main_volume(Some(-30.0));
+        let center = Channel::Known(KnownChannel::Center);
+        model
+            .state
+            .audio
+            .channel_volumes
+            .insert(center, ChannelLevel::from_decibels(12.0).unwrap());
+        let up = Action::StepChannelLevel {
+            channel: KnownChannel::Center,
+            up: true,
+        };
+        assert_eq!(to_command(&up, &model, false), Err(Refusal::OutOfRange));
+        let down = Action::StepChannelLevel {
+            channel: KnownChannel::Center,
+            up: false,
+        };
+        assert!(to_command(&down, &model, false).is_ok());
+        let unknown_channel = Action::StepChannelLevel {
+            channel: KnownChannel::FrontLeft,
+            up: true,
+        };
+        assert!(to_command(&unknown_channel, &model, false).is_ok());
+    }
+
+    #[test]
+    fn lfe_outside_its_range_is_refused() {
+        assert_eq!(command(&Action::Lfe(1), false), Err(Refusal::OutOfRange));
+        assert_eq!(command(&Action::Lfe(-11), false), Err(Refusal::OutOfRange));
+    }
+
+    #[test]
     fn every_action_names_its_control() {
         let step = Action::StepVolume {
             zone: Zone::Zone2,
@@ -377,5 +532,17 @@ mod tests {
         };
         assert_eq!(level.control(), ControlId::SubwooferLevel(3));
         assert_eq!(Action::Dirac(None).control(), ControlId::Dirac);
+        assert_eq!(
+            Action::Zone2Source("CD".to_owned()).control(),
+            ControlId::Zone2Source
+        );
+        let center = Action::StepChannelLevel {
+            channel: KnownChannel::Center,
+            up: true,
+        };
+        assert_eq!(
+            center.control(),
+            ControlId::ChannelLevel(KnownChannel::Center)
+        );
     }
 }

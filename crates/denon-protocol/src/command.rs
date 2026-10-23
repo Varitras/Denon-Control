@@ -1,9 +1,13 @@
-use crate::change::{SleepTimer, SoundMode, Source, StateChange, Zone};
+use crate::change::{
+    AutoStandby, Channel, DimmerLevel, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    SleepTimer, SoundMode, Source, StateChange, Zone,
+};
 use crate::{ChannelLevel, Volume};
 
-/// A request to the receiver. Set commands are only those whose echo was verified on a device;
-/// families without an echo (Dynamic EQ/Volume, MultEQ, reference level, channel levels, zone 2
-/// source) are left out because the program could never confirm them.
+/// A request to the receiver. Set commands are only those whose echo was verified on a device.
+/// Left out because the X3800H answers nothing and keeps the value (probes 2026-10-20 and
+/// 2026-10-23, Dirac on and off, 5 s wait): Dynamic EQ, Dynamic Volume, MultEQ, reference
+/// level (Audyssey not calibrated), Cinema EQ, loudness management, dynamic compression, ECO.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Power of one zone; never switches the other zone.
@@ -28,8 +32,10 @@ pub enum Command {
         zone: Zone,
         muted: bool,
     },
-    /// Input source of the main zone.
+    /// Input source of a zone; zone 2 also takes `SOURCE` (follow the main zone) but not TV.
+    /// With zone 2 off the receiver switches zone 2 on.
     SelectSource {
+        zone: Zone,
         source: Source,
     },
     SelectSoundMode(SoundMode),
@@ -47,12 +53,24 @@ pub enum Command {
     SubwooferMode(bool),
     /// Active Dirac filter slot, `None` switches the filter off.
     DiracSlot(Option<u8>),
-    /// Recalls a quick select slot of the main zone; storing a slot is deliberately impossible.
-    QuickSelectRecall(u8),
+    /// Recalls a quick select slot of a zone; storing a slot is deliberately impossible.
+    QuickSelectRecall {
+        zone: Zone,
+        slot: u8,
+    },
     /// `None` switches the sleep timer off.
     Sleep {
         zone: Zone,
         minutes: Option<u16>,
+    },
+    /// LFE level in decibels, 0 down to -10.
+    Lfe(i8),
+    Dimmer(KnownDimmerLevel),
+    AutoStandby(KnownAutoStandby),
+    /// One 0.5 dB step of a channel level; the receiver answers with the whole level list.
+    StepChannelLevel {
+        channel: KnownChannel,
+        up: bool,
     },
     Query(QueryTarget),
 }
@@ -91,6 +109,12 @@ pub enum QueryTarget {
     ReferenceLevel,
     CinemaEq,
     LoudnessManagement,
+    Lfe,
+    DynamicCompression,
+    Eco,
+    Dimmer,
+    AutoStandby,
+    Zone2QuickSelect,
 }
 
 /// A group of state lines that answer a query or follow a relative command.
@@ -125,6 +149,13 @@ pub enum ChangeFamily {
     ReferenceLevel,
     CinemaEq,
     LoudnessManagement,
+    Lfe,
+    DynamicCompression,
+    Eco,
+    Dimmer,
+    AutoStandby,
+    /// The level of one channel, as listed after a channel step.
+    ChannelLevel(KnownChannel),
 }
 
 impl ChangeFamily {
@@ -170,7 +201,15 @@ impl ChangeFamily {
             | (Self::MultEq, StateChange::MultEq(_))
             | (Self::ReferenceLevel, StateChange::ReferenceLevel(_))
             | (Self::CinemaEq, StateChange::CinemaEq(_))
-            | (Self::LoudnessManagement, StateChange::LoudnessManagement(_)) => true,
+            | (Self::LoudnessManagement, StateChange::LoudnessManagement(_))
+            | (Self::Lfe, StateChange::Lfe(_))
+            | (Self::DynamicCompression, StateChange::DynamicCompression(_))
+            | (Self::Eco, StateChange::Eco(_))
+            | (Self::Dimmer, StateChange::Dimmer(_))
+            | (Self::AutoStandby, StateChange::AutoStandby(_)) => true,
+            (Self::ChannelLevel(wanted), StateChange::ChannelVolume { channel, .. }) => {
+                *channel == Channel::Known(wanted)
+            }
             _ => false,
         }
     }
@@ -232,6 +271,12 @@ impl QueryTarget {
             Self::ReferenceLevel => ChangeFamily::ReferenceLevel,
             Self::CinemaEq => ChangeFamily::CinemaEq,
             Self::LoudnessManagement => ChangeFamily::LoudnessManagement,
+            Self::Lfe => ChangeFamily::Lfe,
+            Self::DynamicCompression => ChangeFamily::DynamicCompression,
+            Self::Eco => ChangeFamily::Eco,
+            Self::Dimmer => ChangeFamily::Dimmer,
+            Self::AutoStandby => ChangeFamily::AutoStandby,
+            Self::Zone2QuickSelect => ChangeFamily::QuickSelect(Zone::Zone2),
         }
     }
 }
@@ -257,8 +302,8 @@ impl Command {
                 zone: *zone,
                 muted: *muted,
             },
-            Self::SelectSource { source } => StateChange::ZoneSource {
-                zone: Zone::Main,
+            Self::SelectSource { zone, source } => StateChange::ZoneSource {
+                zone: *zone,
                 source: source.clone(),
             },
             Self::SelectSoundMode(mode) => StateChange::SoundMode(mode.clone()),
@@ -271,14 +316,20 @@ impl Command {
             },
             Self::SubwooferMode(on) => StateChange::SubwooferMode(*on),
             Self::DiracSlot(slot) => StateChange::DiracActiveSlot(*slot),
-            Self::QuickSelectRecall(slot) => StateChange::QuickSelect {
-                zone: Zone::Main,
+            Self::QuickSelectRecall { zone, slot } => StateChange::QuickSelect {
+                zone: *zone,
                 slot: *slot,
             },
             Self::Sleep { zone, minutes } => StateChange::Sleep {
                 zone: *zone,
                 timer: minutes.map_or(SleepTimer::Off, SleepTimer::Minutes),
             },
+            Self::Lfe(decibels) => StateChange::Lfe(*decibels),
+            Self::Dimmer(level) => StateChange::Dimmer(DimmerLevel::Known(*level)),
+            Self::AutoStandby(setting) => StateChange::AutoStandby(AutoStandby::Known(*setting)),
+            Self::StepChannelLevel { channel, .. } => {
+                return ConfirmationRule::Family(ChangeFamily::ChannelLevel(*channel));
+            }
             Self::Query(target) => return ConfirmationRule::Family(target.family()),
         };
         ConfirmationRule::Exact(expected)

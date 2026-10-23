@@ -223,6 +223,38 @@ token_enumeration!(
     }
 );
 
+token_enumeration!(
+    /// `ECO` mode setting; the device sends no separator (`ECOAUTO`).
+    EcoMode,
+    KnownEcoMode {
+        On => "ON",
+        Auto => "AUTO",
+        Off => "OFF",
+    }
+);
+
+token_enumeration!(
+    /// `DIM` front display brightness.
+    DimmerLevel,
+    KnownDimmerLevel {
+        Bright => "BRI",
+        Dim => "DIM",
+        Dark => "DAR",
+        Off => "OFF",
+    }
+);
+
+token_enumeration!(
+    /// `STBY` main zone auto standby; the device sends no separator (`STBY30M`).
+    AutoStandby,
+    KnownAutoStandby {
+        Minutes15 => "15M",
+        Minutes30 => "30M",
+        Minutes60 => "60M",
+        Off => "OFF",
+    }
+);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SleepTimer {
     Off,
@@ -317,6 +349,9 @@ pub enum StateChange {
     DynamicCompression(DynamicCompression),
     CinemaEq(bool),
     LoudnessManagement(bool),
+    Eco(EcoMode),
+    Dimmer(DimmerLevel),
+    AutoStandby(AutoStandby),
     /// `None` when the Dirac filter is off (`PSDIRAC OFF`).
     DiracActiveSlot(Option<u8>),
     DiracSlotName {
@@ -418,6 +453,9 @@ pub enum Changed {
     DynamicCompression(DynamicCompression),
     CinemaEq(bool),
     LoudnessManagement(bool),
+    Eco(EcoMode),
+    Dimmer(DimmerLevel),
+    AutoStandby(AutoStandby),
     DiracActiveSlot(Option<u8>),
     DiracSlotName {
         index: u8,
@@ -457,6 +495,8 @@ pub enum Changed {
     /// The info page's channel grids, read after synchronisation and whenever `OPINFINS` or
     /// `OPINFASP` change.
     SpeakerMap(SpeakerMap),
+    /// Whether Audyssey is calibrated, read from the audio page after synchronisation.
+    AudysseyCalibrated(bool),
 }
 
 #[cfg(test)]
