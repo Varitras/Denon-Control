@@ -2,8 +2,8 @@
 
 use denon_core::{
     Channel, ChannelLevel, Command, Error, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownSoundMode, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, ProtocolError, QuietRefusal, SoundMode,
-    Source, Volume, Zone, check_step, check_volume,
+    KnownSoundMode, KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, ProtocolError,
+    QuietRefusal, SoundMode, Source, Volume, Zone, check_step, check_volume,
 };
 
 use super::device::DeviceModel;
@@ -33,6 +33,11 @@ pub enum Action {
     /// The receiver's source token, for example `BD`.
     Source(String),
     SoundMode(KnownSoundMode),
+    /// An entry of the receiver's sound mode menu, selected by the core in one or more commands.
+    SoundModeEntry {
+        category: KnownSoundModeCategory,
+        name: String,
+    },
     ToneControl(bool),
     Bass(i8),
     Treble(i8),
@@ -101,7 +106,7 @@ impl Action {
             }
             Self::Mute { zone, .. } => ControlId::Mute(*zone),
             Self::Source(_) => ControlId::Source,
-            Self::SoundMode(_) => ControlId::SoundMode,
+            Self::SoundMode(_) | Self::SoundModeEntry { .. } => ControlId::SoundMode,
             Self::ToneControl(_) => ControlId::ToneControl,
             Self::Bass(_) => ControlId::Bass,
             Self::Treble(_) => ControlId::Treble,
@@ -131,6 +136,13 @@ impl Action {
 pub enum Outcome {
     /// The request id comes back with the result.
     Send(Command, RequestId),
+    /// A sound mode menu entry for the core's multi-command selection; the id comes back with
+    /// its result.
+    SelectSoundModeEntry {
+        category: KnownSoundModeCategory,
+        name: String,
+        request: RequestId,
+    },
     /// A volume that came too soon after the previous one; `DeviceModel::tick` hands it out later.
     Deferred,
     /// The device cannot be controlled right now, or the control still awaits its confirmation.
@@ -220,6 +232,8 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             source: Source::from_token(token),
         },
         Action::SoundMode(mode) => Command::SelectSoundMode(SoundMode::Known(*mode)),
+        // `DeviceModel::submit` hands a menu entry to the core's selection, never as one command.
+        Action::SoundModeEntry { .. } => return Err(Refusal::Unsupported),
         Action::ToneControl(on) => Command::ToneControl(*on),
         Action::Bass(decibels) => Command::Bass(*decibels),
         Action::Treble(decibels) => Command::Treble(*decibels),

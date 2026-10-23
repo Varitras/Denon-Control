@@ -21,6 +21,13 @@ struct Request {
     control: ControlId,
     /// Seconds on the caller's clock.
     sent_at: f64,
+    timeout: f64,
+}
+
+impl Request {
+    fn expires_at(&self) -> f64 {
+        self.sent_at + self.timeout
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -34,6 +41,16 @@ pub struct PendingRequests {
 
 impl PendingRequests {
     pub fn register(&mut self, control: ControlId, now: f64) -> RequestId {
+        self.register_with_timeout(control, now, PENDING_TIMEOUT_SECONDS)
+    }
+
+    /// For a request that runs several commands, such as a sound mode menu selection.
+    pub fn register_with_timeout(
+        &mut self,
+        control: ControlId,
+        now: f64,
+        timeout: f64,
+    ) -> RequestId {
         let id = RequestId(self.next_id);
         self.next_id += 1;
         self.in_flight.insert(
@@ -41,6 +58,7 @@ impl PendingRequests {
             Request {
                 control,
                 sent_at: now,
+                timeout,
             },
         );
         id
@@ -85,7 +103,7 @@ impl PendingRequests {
         let stale: Vec<RequestId> = self
             .in_flight
             .iter()
-            .filter(|(_, request)| now >= request.sent_at + PENDING_TIMEOUT_SECONDS)
+            .filter(|(_, request)| now >= request.expires_at())
             .map(|(id, _)| *id)
             .collect();
         for id in &stale {
@@ -98,7 +116,7 @@ impl PendingRequests {
     pub fn next_deadline(&self) -> Option<f64> {
         self.in_flight
             .values()
-            .map(|request| request.sent_at + PENDING_TIMEOUT_SECONDS)
+            .map(Request::expires_at)
             .reduce(f64::min)
     }
 

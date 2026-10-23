@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use denon_core::Command;
+use denon_core::{Command, KnownSoundModeCategory};
 
 use crate::bridge::{Bridge, BridgeMessage};
 use crate::model::action::{Action, Outcome};
@@ -119,8 +119,14 @@ impl Session {
             let Some(model) = model_named(&mut self.models, &device) else {
                 continue;
             };
-            if let Outcome::Send(command, request) = model.submit(&action, now, loud) {
-                send(&self.bridge, model, request, command);
+            match model.submit(&action, now, loud) {
+                Outcome::Send(command, request) => send(&self.bridge, model, request, command),
+                Outcome::SelectSoundModeEntry {
+                    category,
+                    name,
+                    request,
+                } => select_entry(&self.bridge, model, request, category, name),
+                Outcome::Deferred | Outcome::Dropped | Outcome::Refused => {}
             }
         }
     }
@@ -149,6 +155,19 @@ fn model_named<'a>(models: &'a mut [DeviceModel], name: &str) -> Option<&'a mut 
 fn send(bridge: &Bridge, model: &mut DeviceModel, request: RequestId, command: Command) {
     if let Err(error) = bridge.submit(&model.name, request, command) {
         tracing::warn!(device = %model.name, ?error, "command not handed to the bridge");
+        model.not_sent(request);
+    }
+}
+
+fn select_entry(
+    bridge: &Bridge,
+    model: &mut DeviceModel,
+    request: RequestId,
+    category: KnownSoundModeCategory,
+    name: String,
+) {
+    if let Err(error) = bridge.select_sound_mode_entry(&model.name, request, category, name) {
+        tracing::warn!(device = %model.name, ?error, "menu selection not handed to the bridge");
         model.not_sent(request);
     }
 }

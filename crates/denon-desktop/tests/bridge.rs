@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use denon_core::{
     Changed, Command, Configuration, ConnectionState, DeviceConfiguration, EVENT_CHANNEL_CAPACITY,
-    Error, Event, SimulatedReceiver, SimulatorProfile, Volume, Zone,
+    Error, Event, KnownSoundModeCategory, SimulatedReceiver, SimulatorProfile, Volume, Zone,
 };
 use denon_desktop::bridge::{Bridge, BridgeMessage, SHUTDOWN_DEADLINE, SubmitError};
 use denon_desktop::model::action::ControlId;
@@ -174,7 +174,46 @@ async fn submitted_command_reports_confirmation() {
         .expect("a result");
     assert_eq!(result.0, DEVICE);
     assert_eq!(result.1, request);
-    assert!(result.2.as_ref().expect("confirmed").sent);
+    assert!(result.2.is_ok(), "{:?}", result.2);
+}
+
+#[tokio::test]
+async fn a_sound_mode_menu_entry_is_selected_through_the_core() {
+    let mut harness = Harness::started_online().await;
+    let request = harness.request();
+    harness
+        .bridge
+        .select_sound_mode_entry(
+            DEVICE,
+            request,
+            KnownSoundModeCategory::Movie,
+            "Multi In + DSurr".to_owned(),
+        )
+        .expect("accepted");
+    harness
+        .wait_for(|message| matches!(message, BridgeMessage::Result { .. }))
+        .await;
+    let result = harness
+        .log
+        .iter()
+        .find_map(|message| match message {
+            BridgeMessage::Result {
+                request: answered,
+                result,
+                ..
+            } => Some((*answered, result)),
+            _ => None,
+        })
+        .expect("a result");
+    assert_eq!(result.0, request);
+    assert!(result.1.is_ok(), "{:?}", result.1);
+    assert!(
+        harness
+            .simulator
+            .sent_lines()
+            .iter()
+            .any(|(_, line)| line == "MSRIGHT")
+    );
 }
 
 #[tokio::test]

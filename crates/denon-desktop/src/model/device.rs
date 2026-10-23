@@ -4,13 +4,14 @@
 use std::collections::BTreeMap;
 
 use denon_core::{
-    Capabilities, Command, Confirmation, ConnectionState, DiracSlot, Error, Event, KnownSoundMode,
-    KnownSource, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState,
-    Snapshot, Source, Zone,
+    Capabilities, Command, ConnectionState, DiracSlot, Error, Event, KnownSoundMode,
+    KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS,
+    QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source,
+    Zone, menu_sound_mode, selection_deadline,
 };
 
-use super::action::{Action, Outcome, Refusal, to_command};
-use super::pending::{PendingRequests, RequestId};
+use super::action::{Action, ControlId, Outcome, Refusal, to_command};
+use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::throttle::VolumeThrottle;
 use crate::text::Text;
 
@@ -268,8 +269,11 @@ impl DeviceModel {
     pub fn submit(&mut self, action: &Action, now: f64, loud: bool) -> Outcome {
         let control = action.control();
         let waiting = self.pending.is_pending(control) && !action.ignores_pending();
-        if !self.can_control() || waiting {
+        if !self.can_control() || waiting || self.is_already_set(action) {
             return Outcome::Dropped;
+        }
+        if let Action::SoundModeEntry { category, name } = action {
+            return self.submit_menu_entry(*category, name, now);
         }
         let command = match to_command(action, self, loud) {
             Ok(command) => command,
@@ -283,6 +287,44 @@ impl DeviceModel {
         }
         let request_id = self.pending.register(control, now);
         Outcome::Send(command, request_id)
+    }
+
+    /// The receiver answers nothing when asked for the sound mode it already has, so such a
+    /// request would only end as "not confirmed".
+    fn is_already_set(&self, action: &Action) -> bool {
+        let audio = &self.state.audio;
+        match action {
+            Action::SoundMode(mode) => audio.sound_mode == Some(SoundMode::Known(*mode)),
+            Action::SoundModeEntry { category, name } => {
+                audio.sound_mode_menu.as_ref().is_some_and(|menu| {
+                    menu.entries.iter().any(|entry| {
+                        entry.active
+                            && entry.name == *name
+                            && entry.category == SoundModeCategory::Known(*category)
+                    })
+                })
+            }
+            _ => false,
+        }
+    }
+
+    /// Kept pending as long as the core's selection may take, plus the usual safety net.
+    fn submit_menu_entry(
+        &mut self,
+        category: KnownSoundModeCategory,
+        name: &str,
+        now: f64,
+    ) -> Outcome {
+        let menu = self.state.audio.sound_mode_menu.clone().unwrap_or_default();
+        let timeout = selection_deadline(&menu).as_secs_f64() + PENDING_TIMEOUT_SECONDS;
+        let request = self
+            .pending
+            .register_with_timeout(ControlId::SoundMode, now, timeout);
+        Outcome::SelectSoundModeEntry {
+            category,
+            name: name.to_owned(),
+            request,
+        }
     }
 
     /// Whether the throttle holds the action back. A step sent now makes an older waiting
@@ -345,7 +387,7 @@ impl DeviceModel {
 
     /// Answers one request. The control shows `state` again either way: the receiver's value is
     /// the only truth. A result for a request that already timed out changes nothing.
-    pub fn on_result(&mut self, request_id: RequestId, result: Result<Confirmation, Error>) {
+    pub fn on_result(&mut self, request_id: RequestId, result: Result<(), Error>) {
         if !self.pending.answer(request_id) {
             return;
         }
@@ -367,6 +409,7 @@ const STEREO_MODES: &[KnownSoundMode] = &[
     KnownSoundMode::Direct,
     KnownSoundMode::PureDirect,
     KnownSoundMode::Stereo,
+    KnownSoundMode::MultiChannelStereo,
     KnownSoundMode::DsdDirect,
     KnownSoundMode::DsdPureDirect,
 ];
@@ -403,6 +446,8 @@ const DTS_MODES: &[KnownSoundMode] = &[
     KnownSoundMode::ImaxDtsWithVirtualX,
     KnownSoundMode::ImaxDtsX,
     KnownSoundMode::ImaxDtsXWithVirtualX,
+    KnownSoundMode::NeuralX,
+    KnownSoundMode::VirtualX,
 ];
 
 const MULTI_CHANNEL_INPUT_MODES: &[KnownSoundMode] = &[
@@ -414,7 +459,6 @@ const MULTI_CHANNEL_INPUT_MODES: &[KnownSoundMode] = &[
 ];
 
 const OTHER_MODES: &[KnownSoundMode] = &[
-    KnownSoundMode::MultiChannelStereo,
     KnownSoundMode::RockArena,
     KnownSoundMode::JazzClub,
     KnownSoundMode::MonoMovie,
@@ -423,8 +467,6 @@ const OTHER_MODES: &[KnownSoundMode] = &[
     KnownSoundMode::Auro3d,
     KnownSoundMode::Auro2dSurround,
     KnownSoundMode::MpegH,
-    KnownSoundMode::NeuralX,
-    KnownSoundMode::VirtualX,
 ];
 
 const SOUND_MODE_GROUPS: &[SoundModeGroup] = &[
@@ -435,6 +477,44 @@ const SOUND_MODE_GROUPS: &[SoundModeGroup] = &[
     (Text::SoundGroupOther, OTHER_MODES),
 ];
 
+/// One entry of the receiver's sound mode menu as the picker lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuChoice {
+    pub name: String,
+    pub active: bool,
+}
+
+/// The entries of `category` in the receiver's order, under the picker's groups; a name the
+/// table does not map goes under "Other", and empty groups are left out.
+pub fn sound_mode_menu_view(
+    menu: &SoundModeMenu,
+    category: KnownSoundModeCategory,
+) -> Vec<(Text, Vec<MenuChoice>)> {
+    let wanted = SoundModeCategory::Known(category);
+    let group_of = |name: &str| {
+        let mode = menu_sound_mode(name)?.mode;
+        SOUND_MODE_GROUPS
+            .iter()
+            .find(|(_, modes)| modes.contains(&mode))
+            .map(|(group, _)| *group)
+    };
+    let mut groups: Vec<(Text, Vec<MenuChoice>)> = SOUND_MODE_GROUPS
+        .iter()
+        .map(|(group, _)| (*group, Vec::new()))
+        .collect();
+    for entry in menu.entries.iter().filter(|entry| entry.category == wanted) {
+        let group = group_of(&entry.name).unwrap_or(Text::SoundGroupOther);
+        if let Some((_, choices)) = groups.iter_mut().find(|(text, _)| *text == group) {
+            choices.push(MenuChoice {
+                name: entry.name.clone(),
+                active: entry.active,
+            });
+        }
+    }
+    groups.retain(|(_, choices)| !choices.is_empty());
+    groups
+}
+
 /// The sound modes the dashboard offers, grouped for the picker. Every known mode is in exactly
 /// one group.
 pub fn sound_mode_groups() -> &'static [(Text, &'static [KnownSoundMode])] {
@@ -444,7 +524,6 @@ pub fn sound_mode_groups() -> &'static [(Text, &'static [KnownSoundMode])] {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::time::Duration;
 
     use denon_core::{
         Capabilities, Changed, ConnectionState, Error, Event, KnownSoundMode,
@@ -671,14 +750,6 @@ mod tests {
 
     fn volume(decibels: f32) -> Volume {
         Volume::from_decibels(decibels).unwrap()
-    }
-
-    fn confirmation() -> denon_core::Confirmation {
-        denon_core::Confirmation {
-            line: "MV50".to_owned(),
-            latency: Duration::ZERO,
-            sent: true,
-        }
     }
 
     #[test]
@@ -994,7 +1065,7 @@ mod tests {
         let failed = send(&mut model, &mute(Zone::Main), 1.0);
         model.on_result(failed, Err(Error::Shutdown));
         let request_id = send(&mut model, &mute(Zone::Main), 1.1);
-        model.on_result(request_id, Ok(confirmation()));
+        model.on_result(request_id, Ok(()));
         assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
         assert_eq!(model.notice(), None);
     }
@@ -1028,7 +1099,7 @@ mod tests {
         };
         let request_id = send(&mut model, &step, 1.0);
         assert!(matches!(model.submit(&step, 1.1, false), Outcome::Dropped));
-        model.on_result(request_id, Ok(confirmation()));
+        model.on_result(request_id, Ok(()));
         assert!(matches!(model.submit(&step, 1.2, false), Outcome::Send(..)));
     }
 
@@ -1051,9 +1122,9 @@ mod tests {
         };
         let first = send(&mut model, &set_main_volume(-40.0), 1.0);
         let second = send(&mut model, &set_main_volume(-39.0), 1.1);
-        model.on_result(first, Ok(confirmation()));
+        model.on_result(first, Ok(()));
         assert!(matches!(model.submit(&step, 1.2, false), Outcome::Dropped));
-        model.on_result(second, Ok(confirmation()));
+        model.on_result(second, Ok(()));
         assert!(matches!(model.submit(&step, 1.3, false), Outcome::Send(..)));
     }
 
@@ -1063,9 +1134,9 @@ mod tests {
         let control = ControlId::Volume(Zone::Main);
         let first = send(&mut model, &set_main_volume(-40.0), 1.0);
         let second = send(&mut model, &set_main_volume(-39.0), 1.1);
-        model.on_result(second, Ok(confirmation()));
+        model.on_result(second, Ok(()));
         assert_eq!(model.pending().since(control), Some(1.0));
-        model.on_result(first, Ok(confirmation()));
+        model.on_result(first, Ok(()));
         assert!(!is_pending(&model, control));
     }
 
@@ -1086,7 +1157,7 @@ mod tests {
     fn a_result_for_an_unknown_request_is_harmless() {
         let mut model = online_model();
         let request_id = send(&mut model, &mute(Zone::Main), 1.0);
-        model.on_result(request_id, Ok(confirmation()));
+        model.on_result(request_id, Ok(()));
         model.on_result(request_id, Err(Error::Shutdown));
         model.cancel_pending(request_id);
         assert_eq!(model.notice(), None);
@@ -1109,7 +1180,7 @@ mod tests {
         let control = ControlId::Volume(Zone::Main);
         let first = send(&mut model, &set_main_volume(-40.0), 1.0);
         send(&mut model, &set_main_volume(-39.0), 3.5);
-        model.on_result(first, Ok(confirmation()));
+        model.on_result(first, Ok(()));
         assert_eq!(model.pending().since(control), Some(3.5));
         model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
         assert!(is_pending(&model, control));
@@ -1151,7 +1222,7 @@ mod tests {
         let expired = send(&mut model, &set_main_volume(-40.0), 1.0);
         model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
         send(&mut model, &set_main_volume(-39.0), 4.5);
-        model.on_result(expired, Ok(confirmation()));
+        model.on_result(expired, Ok(()));
         assert!(is_pending(&model, control));
         assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
     }
@@ -1172,7 +1243,7 @@ mod tests {
         assert_eq!(model.next_deadline(), None);
         let request_id = send(&mut model, &mute(Zone::Main), 1.0);
         assert_eq!(model.next_deadline(), Some(1.0 + PENDING_TIMEOUT_SECONDS));
-        model.on_result(request_id, Ok(confirmation()));
+        model.on_result(request_id, Ok(()));
         assert_eq!(model.next_deadline(), None);
     }
 
@@ -1263,7 +1334,7 @@ mod tests {
         model.state.main.volume = Some(volume(-30.0));
         let first = send(&mut model, &set_main_volume(-40.0), 1.0);
         model.submit(&set_main_volume(-39.0), 1.01, false);
-        model.on_result(first, Ok(confirmation()));
+        model.on_result(first, Ok(()));
         let step = Action::StepVolume {
             zone: Zone::Main,
             up: true,
