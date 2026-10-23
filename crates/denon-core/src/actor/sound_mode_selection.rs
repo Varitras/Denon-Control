@@ -239,6 +239,16 @@ mod tests {
     }
 
     #[test]
+    fn selection_deadline_covers_every_command_and_its_list() {
+        let menu = menu_with_active("MOV", "Multi Ch In");
+        // 16 commands, each with its confirmation and the following list query, 3 s apiece.
+        assert_eq!(
+            selection_deadline(&menu),
+            std::time::Duration::from_secs(16 * 2 * 3)
+        );
+    }
+
+    #[test]
     fn selection_never_exceeds_distinct_names() {
         let menu = menu_with_active("MOV", "Multi Ch In");
         // 14 distinct names in the PCM 5.1 menu, plus the margin of two.
