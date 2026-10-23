@@ -62,11 +62,7 @@ impl PartialOrd for FoundReceiver {
 /// Searches the local network; no network or no answers give an empty list.
 pub async fn discover_receivers() -> Vec<FoundReceiver> {
     let multicast = SocketAddr::from((SSDP_MULTICAST_ADDRESS, SSDP_PORT));
-    let mut sources = local_search_addresses();
-    if sources.is_empty() {
-        tracing::debug!("no usable network interface found, searching from the default one");
-        sources.push(Ipv4Addr::UNSPECIFIED);
-    }
+    let sources = local_search_addresses();
     discover(multicast, &sources, DevicePorts::default(), SSDP_WAIT).await
 }
 
@@ -107,10 +103,7 @@ async fn discover(
 ) -> Vec<FoundReceiver> {
     let responders = search(target, sources, wait).await;
     let mut models = confirm_models(responders.iter().map(IpAddr::to_string), ports).await;
-    let players = match models.first_key_value() {
-        Some((seed, _)) => players_of(seed, ports).await,
-        None => Vec::new(),
-    };
+    let players = players_of_all(models.keys().cloned(), ports).await;
     let unconfirmed: Vec<&str> = players
         .iter()
         .map(|player| player.ip.as_str())
@@ -197,7 +190,8 @@ fn local_search_addresses() -> Vec<Ipv4Addr> {
 }
 
 /// Sends the search from each of `sources` and returns the distinct addresses that answered
-/// any of them within `wait`.
+/// any of them within `wait`. When none of them can send (no usable interface, or every bind
+/// or send fails), the search goes out once from the unspecified address instead.
 async fn search(target: SocketAddr, sources: &[Ipv4Addr], wait: Duration) -> BTreeSet<IpAddr> {
     tracing::debug!(?sources, "SSDP search from these addresses");
     let mut searches = JoinSet::new();
@@ -205,34 +199,47 @@ async fn search(target: SocketAddr, sources: &[Ipv4Addr], wait: Duration) -> BTr
         searches.spawn(search_from(*source, target, wait));
     }
     let mut responders = BTreeSet::new();
+    let mut sent = false;
     while let Some(joined) = searches.join_next().await {
-        if let Ok(answered) = joined {
+        if let Ok(Some(answered)) = joined {
+            sent = true;
             responders.extend(answered);
         }
+    }
+    let fallback_tried = sources.contains(&Ipv4Addr::UNSPECIFIED);
+    if !sent && !fallback_tried {
+        tracing::debug!("no source could send, searching from the default interface");
+        responders = search_from(Ipv4Addr::UNSPECIFIED, target, wait)
+            .await
+            .unwrap_or_default();
     }
     tracing::debug!(count = responders.len(), "SSDP responders");
     responders
 }
 
-/// Sends one search from the socket bound to `source`.
-async fn search_from(source: Ipv4Addr, target: SocketAddr, wait: Duration) -> BTreeSet<IpAddr> {
+/// Sends one search from the socket bound to `source`; `None` when it could not be sent.
+async fn search_from(
+    source: Ipv4Addr,
+    target: SocketAddr,
+    wait: Duration,
+) -> Option<BTreeSet<IpAddr>> {
     let mut responders = BTreeSet::new();
     let socket = match UdpSocket::bind((source, 0)).await {
         Ok(socket) => socket,
         Err(error) => {
             tracing::warn!(%source, %error, "SSDP socket unavailable");
-            return responders;
+            return None;
         }
     };
     if let Err(error) = socket.send_to(SEARCH_REQUEST.as_bytes(), target).await {
         tracing::warn!(%source, %error, "SSDP search not sent");
-        return responders;
+        return None;
     }
     let deadline = Instant::now() + wait;
     let mut buffer = [0_u8; DATAGRAM_CAPACITY];
     loop {
         match timeout_at(deadline, socket.recv_from(&mut buffer)).await {
-            Err(_) => return responders,
+            Err(_) => return Some(responders),
             Ok(Ok((_, source))) => {
                 responders.insert(source.ip());
             }
@@ -240,7 +247,7 @@ async fn search_from(source: Ipv4Addr, target: SocketAddr, wait: Duration) -> BT
             Ok(Err(error)) if error.kind() == ErrorKind::ConnectionReset => {}
             Ok(Err(error)) => {
                 tracing::warn!(%error, "SSDP receive failed");
-                return responders;
+                return Some(responders);
             }
         }
     }
@@ -290,6 +297,29 @@ async fn confirm_model(host: &str, ports: DevicePorts) -> Option<Confirmed> {
             None
         }
     }
+}
+
+/// The players every one of `hosts` knows over HEOS, asked concurrently: one receiver's HEOS
+/// may hang or refuse while another's answers. Ordered by the asked host, so a name reported
+/// by several receivers is taken from the same one each time.
+async fn players_of_all(
+    hosts: impl IntoIterator<Item = String>,
+    ports: DevicePorts,
+) -> Vec<HeosPlayer> {
+    let mut requests = JoinSet::new();
+    for host in hosts {
+        requests.spawn(async move {
+            let players = players_of(&host, ports).await;
+            (host, players)
+        });
+    }
+    let mut answers = BTreeMap::new();
+    while let Some(joined) = requests.join_next().await {
+        if let Ok((host, players)) = joined {
+            answers.insert(host, players);
+        }
+    }
+    answers.into_values().flatten().collect()
 }
 
 /// The receivers `host` knows over HEOS; empty when it cannot be asked.
