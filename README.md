@@ -10,19 +10,24 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   and `Event::StateReset` at the start of every synchronisation tells subscribers to drop the
   state they mirrored. Synchronisation reads:
   - power of the receiver and of both zones; volume, mute and sleep timer of both zones; the
-    main zone's source, volume limit, volume display and quick select slot; the zone 2 source;
+    main zone's source, volume limit, volume display and quick select slot; the zone 2 source and
+    quick select slot;
   - sound mode, tone control, bass, treble, subwoofer levels and mode, dynamic compression, LFE
     level, Dynamic EQ, Dynamic Volume, MultEQ, reference level, Cinema EQ, loudness management,
     and on Dirac models the active Dirac slot and the slot list;
+  - ECO mode, display dimmer and auto standby;
   - input format, sample rate, channel layout, input and output resolution, and afterwards the
     speaker map;
-  - source names and usage, model, MAC address and firmware versions.
+  - source names and usage, model, MAC address and firmware versions; afterwards, from Web
+    Control, whether Audyssey is calibrated.
 
   Channel volumes arrive only when the receiver reports them; HEOS now playing is kept while
   the main zone plays a HEOS source. The snapshot also carries the receiver's capabilities
   (zone count, Dirac Live, Audyssey) so applications can hide controls the model lacks.
 - Sends typed commands and waits for the receiver's confirming line; a command the receiver
-  ignores (for example volume while the zone is in standby) fails with an error after one second.
+  ignores (for example volume while the zone is in standby) fails with an error after one second,
+  or after three seconds for zone 2 power-on, source and quick select, which the receiver
+  confirms only after about two seconds.
 - Reads auxiliary data over HTTP (device information, Web Control setup pages, the Dirac slot
   list, the input signal and speaker map) and over the HEOS CLI on TCP port 1255 (now playing
   and player discovery).
