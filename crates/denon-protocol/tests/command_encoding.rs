@@ -486,6 +486,8 @@ fn queries_use_measured_syntax() {
         (QueryTarget::QuickSelect, "MSQUICK ?"),
         (QueryTarget::Firmware, "SSINFFRM ?"),
         (QueryTarget::DiracSlots, "OPDLS ?"),
+        (QueryTarget::SoundModeMenu, "OPSMLALL ?"),
+        (QueryTarget::SoundModeCategory, "SSSMG ?"),
         (QueryTarget::DynamicEq, "PSDYNEQ ?"),
         (QueryTarget::DynamicVolume, "PSDYNVOL ?"),
         (QueryTarget::MultEq, "PSMULTEQ: ?"),
@@ -592,7 +594,9 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         | QueryTarget::Eco
         | QueryTarget::Dimmer
         | QueryTarget::AutoStandby
-        | QueryTarget::Zone2QuickSelect => vec![prototype],
+        | QueryTarget::Zone2QuickSelect
+        | QueryTarget::SoundModeMenu
+        | QueryTarget::SoundModeCategory => vec![prototype],
     }
 }
 

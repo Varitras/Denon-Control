@@ -2,7 +2,7 @@ use std::fmt::Display;
 use std::ops::RangeInclusive;
 
 use super::parse::{FIRST_SUBWOOFER, OFF, ON, STANDBY};
-use crate::change::{KnownSource, SoundMode, Source, Zone};
+use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, Zone};
 use crate::command::{Command, QueryTarget};
 use crate::level::LEVEL_ZERO;
 use crate::volume::MAXIMUM_SET_VOLUME;
@@ -36,6 +36,8 @@ const SYSTEM_POWER: &str = "PW";
 const STEP_UP: &str = "UP";
 const STEP_DOWN: &str = "DOWN";
 const SOUND_MODE: &str = "MS";
+const MODE_STEP_FORWARD: &str = "RIGHT";
+const MODE_STEP_BACK: &str = "LEFT";
 const TONE_CONTROL: &str = "PSTONE CTRL ";
 const BASS: &str = "PSBAS ";
 const TREBLE: &str = "PSTRE ";
@@ -121,6 +123,8 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::Dimmer(_)
         | Command::AutoStandby(_)
         | Command::StepChannelLevel { .. }
+        | Command::SelectSoundModeCategory(_)
+        | Command::StepSoundMode { .. }
         | Command::Query(
             QueryTarget::SystemPower
             | QueryTarget::MainZonePower
@@ -149,8 +153,20 @@ fn requirement(command: &Command) -> Option<Requirement> {
             | QueryTarget::DynamicCompression
             | QueryTarget::Eco
             | QueryTarget::Dimmer
-            | QueryTarget::AutoStandby,
+            | QueryTarget::AutoStandby
+            | QueryTarget::SoundModeMenu
+            | QueryTarget::SoundModeCategory,
         ) => None,
+    }
+}
+
+/// The sheet's selectors for the remote's mode buttons; the pure category's button is `DIRECT`.
+fn category_selector(category: KnownSoundModeCategory) -> &'static str {
+    match category {
+        KnownSoundModeCategory::Movie => "MOVIE",
+        KnownSoundModeCategory::Music => "MUSIC",
+        KnownSoundModeCategory::Game => "GAME",
+        KnownSoundModeCategory::Pure => "DIRECT",
     }
 }
 
@@ -242,6 +258,8 @@ impl QueryTarget {
             Self::Dimmer => "DIM ?",
             Self::AutoStandby => "STBY?",
             Self::Zone2QuickSelect => "Z2QUICK ?",
+            Self::SoundModeMenu => "OPSMLALL ?",
+            Self::SoundModeCategory => "SSSMG ?",
         }
     }
 }
@@ -308,6 +326,17 @@ fn encode_line(
         Command::StepChannelLevel { channel, up } => {
             let direction = if *up { STEP_UP } else { STEP_DOWN };
             Ok(format!("{CHANNEL_LEVEL}{} {direction}", channel.token()))
+        }
+        Command::SelectSoundModeCategory(category) => {
+            Ok(format!("{SOUND_MODE}{}", category_selector(*category)))
+        }
+        Command::StepSoundMode { forward } => {
+            let direction = if *forward {
+                MODE_STEP_FORWARD
+            } else {
+                MODE_STEP_BACK
+            };
+            Ok(format!("{SOUND_MODE}{direction}"))
         }
         Command::Sleep { zone, minutes } => sleep(*zone, *minutes),
         Command::Query(target) => Ok(target.telnet().to_owned()),

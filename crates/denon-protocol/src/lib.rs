@@ -7,6 +7,7 @@ mod dirac;
 mod error;
 mod heos;
 mod level;
+mod sound_mode_menu;
 mod speaker_map;
 mod state;
 mod status_lite;
@@ -24,6 +25,7 @@ pub use heos::{
     PLAYER_ID_KEY, REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_music_sources, heos_now_playing,
     heos_players, parse_heos_line,
 };
+pub use sound_mode_menu::{MENU_NAMES, MenuMode, menu_sound_mode};
 pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};
 pub use status_lite::{StatusLite, parse_status_lite};
 pub use xml_tree::{XmlElement, parse_xml_tree};

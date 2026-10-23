@@ -1,6 +1,6 @@
 use crate::change::{
     AutoStandby, Channel, DimmerLevel, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    SleepTimer, SoundMode, Source, StateChange, Zone,
+    KnownSoundModeCategory, SleepTimer, SoundMode, Source, StateChange, Zone,
 };
 use crate::{ChannelLevel, Volume};
 
@@ -39,6 +39,15 @@ pub enum Command {
         source: Source,
     },
     SelectSoundMode(SoundMode),
+    /// Recalls the last mode of a sound mode menu category (`MSMOVIE` …). Sent while that
+    /// category is active, the receiver answers nothing and changes nothing.
+    SelectSoundModeCategory(KnownSoundModeCategory),
+    /// The next or previous mode of the receiver's own cycle (`MSRIGHT`/`MSLEFT`); the only way to
+    /// reach the upmixer and decoder modes, whose `MS` tokens the receiver ignores. The cycle
+    /// crosses categories and does not follow the menu list.
+    StepSoundMode {
+        forward: bool,
+    },
     ToneControl(bool),
     /// Decibels relative to flat, whole steps.
     Bass(i8),
@@ -115,6 +124,9 @@ pub enum QueryTarget {
     Dimmer,
     AutoStandby,
     Zone2QuickSelect,
+    /// The whole sound mode menu, all categories.
+    SoundModeMenu,
+    SoundModeCategory,
 }
 
 /// A group of state lines that answer a query or follow a relative command.
@@ -156,6 +168,9 @@ pub enum ChangeFamily {
     AutoStandby,
     /// The level of one channel, as listed after a channel step.
     ChannelLevel(KnownChannel),
+    /// Completed by `OPSMLALL END`, so the whole list has arrived.
+    SoundModeMenu,
+    SoundModeCategory,
 }
 
 impl ChangeFamily {
@@ -207,6 +222,8 @@ impl ChangeFamily {
             | (Self::Eco, StateChange::Eco(_))
             | (Self::Dimmer, StateChange::Dimmer(_))
             | (Self::AutoStandby, StateChange::AutoStandby(_)) => true,
+            (Self::SoundModeMenu, StateChange::SoundModeMenuEnd)
+            | (Self::SoundModeCategory, StateChange::SoundModeCategory(_)) => true,
             (Self::ChannelLevel(wanted), StateChange::ChannelVolume { channel, .. }) => {
                 *channel == Channel::Known(wanted)
             }
@@ -277,6 +294,8 @@ impl QueryTarget {
             Self::Dimmer => ChangeFamily::Dimmer,
             Self::AutoStandby => ChangeFamily::AutoStandby,
             Self::Zone2QuickSelect => ChangeFamily::QuickSelect(Zone::Zone2),
+            Self::SoundModeMenu => ChangeFamily::SoundModeMenu,
+            Self::SoundModeCategory => ChangeFamily::SoundModeCategory,
         }
     }
 }
@@ -327,6 +346,9 @@ impl Command {
             Self::Lfe(decibels) => StateChange::Lfe(*decibels),
             Self::Dimmer(level) => StateChange::Dimmer(DimmerLevel::Known(*level)),
             Self::AutoStandby(setting) => StateChange::AutoStandby(AutoStandby::Known(*setting)),
+            Self::SelectSoundModeCategory(_) | Self::StepSoundMode { .. } => {
+                return ConfirmationRule::Family(ChangeFamily::SoundMode);
+            }
             Self::StepChannelLevel { channel, .. } => {
                 return ConfirmationRule::Family(ChangeFamily::ChannelLevel(*channel));
             }
