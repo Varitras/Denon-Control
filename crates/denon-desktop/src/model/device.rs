@@ -637,6 +637,49 @@ mod tests {
     }
 
     #[test]
+    fn zone2_offers_the_sources_in_use_without_tv() {
+        let mut model = online_model();
+        let used = |name: &str| SourceInfo {
+            name: Some(name.to_owned()),
+            used: Some(true),
+        };
+        model.state.sources.insert("BD".to_owned(), used("Player"));
+        model
+            .state
+            .sources
+            .insert("TV".to_owned(), used("TV Audio"));
+        assert_eq!(
+            model.zone2_sources(),
+            vec![("BD".to_owned(), "Player".to_owned())]
+        );
+    }
+
+    #[test]
+    fn hidden_sources_are_the_unused_ones() {
+        let mut model = online_model();
+        let source = |name: &str, used| SourceInfo {
+            name: Some(name.to_owned()),
+            used,
+        };
+        model
+            .state
+            .sources
+            .insert("BD".to_owned(), source("Player", Some(true)));
+        model
+            .state
+            .sources
+            .insert("CD".to_owned(), source("Old", Some(false)));
+        model
+            .state
+            .sources
+            .insert("NET".to_owned(), source("Net", None));
+        assert_eq!(
+            model.hidden_sources(),
+            vec![("CD".to_owned(), "Old".to_owned())]
+        );
+    }
+
+    #[test]
     fn sources_show_renamed_names_in_use_only() {
         let mut model = online_model();
         let source = |name: Option<&str>, used| SourceInfo {

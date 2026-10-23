@@ -199,8 +199,9 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
 #[cfg(test)]
 mod tests {
     use denon_core::{
-        ChannelLevel, Command, ConnectionState, KnownSoundMode, QuietRefusal, ReceiverState,
-        Snapshot, SoundMode, Source, Volume, Zone,
+        Channel, ChannelLevel, Command, ConnectionState, KnownAutoStandby, KnownChannel,
+        KnownDimmerLevel, KnownSoundMode, QuietRefusal, ReceiverState, Snapshot, SoundMode, Source,
+        Volume, Zone,
     };
 
     use super::*;
@@ -376,6 +377,80 @@ mod tests {
     }
 
     #[test]
+    fn receiver_setting_actions_map_to_their_commands() {
+        let cases = [
+            (
+                Action::Zone2Source("TUNER".to_owned()),
+                Command::SelectSource {
+                    zone: Zone::Zone2,
+                    source: Source::from_token("TUNER"),
+                },
+            ),
+            (
+                Action::Zone2QuickSelect(2),
+                Command::QuickSelectRecall {
+                    zone: Zone::Zone2,
+                    slot: 2,
+                },
+            ),
+            (Action::Lfe(-4), Command::Lfe(-4)),
+            (
+                Action::Dimmer(KnownDimmerLevel::Dim),
+                Command::Dimmer(KnownDimmerLevel::Dim),
+            ),
+            (
+                Action::AutoStandby(KnownAutoStandby::Minutes60),
+                Command::AutoStandby(KnownAutoStandby::Minutes60),
+            ),
+            (
+                Action::StepChannelLevel {
+                    channel: KnownChannel::Center,
+                    up: false,
+                },
+                Command::StepChannelLevel {
+                    channel: KnownChannel::Center,
+                    up: false,
+                },
+            ),
+        ];
+        for (action, expected) in cases {
+            assert_eq!(command(&action, false), Ok(expected), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn channel_step_beyond_the_receiver_range_is_refused() {
+        let mut model = model_with_main_volume(Some(-30.0));
+        let center = Channel::Known(KnownChannel::Center);
+        model
+            .state
+            .audio
+            .channel_volumes
+            .insert(center, ChannelLevel::from_decibels(12.0).unwrap());
+        let up = Action::StepChannelLevel {
+            channel: KnownChannel::Center,
+            up: true,
+        };
+        assert_eq!(to_command(&up, &model, false), Err(Refusal::OutOfRange));
+        let down = Action::StepChannelLevel {
+            channel: KnownChannel::Center,
+            up: false,
+        };
+        assert!(to_command(&down, &model, false).is_ok());
+        let unknown_channel = Action::StepChannelLevel {
+            channel: KnownChannel::FrontLeft,
+            up: true,
+        };
+        assert!(to_command(&unknown_channel, &model, false).is_ok());
+    }
+
+    #[test]
+    fn lfe_outside_its_range_is_refused() {
+        assert_eq!(command(&Action::Lfe(1), false), Err(Refusal::OutOfRange));
+        assert_eq!(command(&Action::Lfe(-11), false), Err(Refusal::OutOfRange));
+    }
+
+    #[test]
     fn every_action_names_its_control() {
         let step = Action::StepVolume {
             zone: Zone::Zone2,
@@ -388,5 +463,17 @@ mod tests {
         };
         assert_eq!(level.control(), ControlId::SubwooferLevel(3));
         assert_eq!(Action::Dirac(None).control(), ControlId::Dirac);
+        assert_eq!(
+            Action::Zone2Source("CD".to_owned()).control(),
+            ControlId::Zone2Source
+        );
+        let center = Action::StepChannelLevel {
+            channel: KnownChannel::Center,
+            up: true,
+        };
+        assert_eq!(
+            center.control(),
+            ControlId::ChannelLevel(KnownChannel::Center)
+        );
     }
 }
