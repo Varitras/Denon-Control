@@ -23,7 +23,10 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("OPALS", "ALS video setting"),
     ("OPCLA ", "undocumented bitmap"),
     ("OPDLS END", "end marker of the Dirac slot list"),
-    ("OPSML", "sound mode menu list, not the current sound mode"),
+    (
+        "OPSML",
+        "sound mode menu of the current category; the whole menu comes as OPSMLALL",
+    ),
     ("OPSTS ", "status bitmap without documented layout"),
     ("OPTXM ", "undocumented list"),
     ("OPVSE", "video select setup per source"),
@@ -97,10 +100,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ),
     ("SSSDPSTS ", "status bitmap without documented layout"),
     ("SSSIM ", "undocumented value"),
-    (
-        "SSSMG ",
-        "sound mode group shown in the menu, not the sound mode",
-    ),
     ("SSSOD END", "end marker of the source usage list"),
     (
         "SSSPC",

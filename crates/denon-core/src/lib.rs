@@ -32,11 +32,11 @@ pub use denon_protocol::{
     ChannelPresence, Command, DeviceIdentifier, DeviceSettings, DimmerLevel, DiracChannel,
     DiracSlot, DiracSlotState, DynamicCompression, DynamicVolumeLevel, EcoMode, HeosPlayer,
     Identity, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSource,
-    LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying,
-    ProtocolError, QueryTarget, ReceiverState, SignalState, SleepTimer, SoundMode, Source,
-    SourceInfo, SpeakerMap, UNRECOGNISED_LINE_CAPACITY, Volume, VolumeDisplay, XmlElement, Zone,
-    ZoneState,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying,
+    ProtocolError, QueryTarget, ReceiverState, SignalState, SleepTimer, SoundMode,
+    SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerMap,
+    UNRECOGNISED_LINE_CAPACITY, Volume, VolumeDisplay, XmlElement, Zone, ZoneState,
 };
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;

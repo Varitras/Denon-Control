@@ -3,7 +3,8 @@ use std::str::FromStr;
 use super::ignored::IGNORED_FAMILIES;
 use crate::change::{
     AutoStandby, Channel, DeviceIdentifier, DimmerLevel, DynamicCompression, DynamicVolumeLevel,
-    EcoMode, MultEqMode, SleepTimer, SoundMode, Source, StateChange, Zone,
+    EcoMode, MultEqMode, SleepTimer, SoundMode, SoundModeCategory, SoundModeMenuEntry, Source,
+    StateChange, Zone,
 };
 use crate::level::LEVEL_ZERO;
 use crate::{ChannelLevel, Volume};
@@ -16,6 +17,13 @@ const SOURCE_DELETED: &str = "DEL";
 const DIRAC_FILTER_LOADED: &str = "IMP ";
 const DIRAC_FILTER_TYPE: &str = "TYP ";
 const DIRAC_SLOT_NAME: &str = "NAME";
+const LIST_END: &str = "END";
+/// `OPSMLALL MUS091Stereo`: category, two-digit number, active flag, display name.
+const MENU_CATEGORY_LENGTH: usize = 3;
+const MENU_NUMBER_END: usize = 5;
+const MENU_ACTIVE_END: usize = 6;
+const MENU_ACTIVE: &str = "1";
+const MENU_INACTIVE: &str = "0";
 const INPUT_RESOLUTION_MARK: char = 'I';
 const OUTPUT_RESOLUTION_MARK: char = 'O';
 const DEVICE_INFO_FAMILY: &str = "VIALL";
@@ -59,6 +67,11 @@ const RULES: &[(&str, Rule)] = &[
     ("MSQUICK", |value| quick_select(Zone::Main, value)),
     ("MS", |value| {
         non_empty(value).map(|mode| StateChange::SoundMode(SoundMode::from_token(mode)))
+    }),
+    ("OPSMLALL ", sound_mode_menu),
+    ("SSSMG ", |value| {
+        non_empty(value)
+            .map(|category| StateChange::SoundModeCategory(SoundModeCategory::from_token(category)))
     }),
     ("Z2", zone2),
     ("Z2MU", |value| zone_mute(Zone::Zone2, value)),
@@ -258,6 +271,29 @@ fn sleep(zone: Zone, value: &str) -> Option<StateChange> {
         zone,
         timer: SleepTimer::Minutes(minutes),
     })
+}
+
+fn sound_mode_menu(value: &str) -> Option<StateChange> {
+    if value == LIST_END {
+        return Some(StateChange::SoundModeMenuEnd);
+    }
+    let category = value.get(..MENU_CATEGORY_LENGTH)?;
+    let number = value.get(MENU_CATEGORY_LENGTH..MENU_NUMBER_END)?;
+    if !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let active = match value.get(MENU_NUMBER_END..MENU_ACTIVE_END)? {
+        MENU_ACTIVE => true,
+        MENU_INACTIVE => false,
+        _ => return None,
+    };
+    let name = non_empty(value.get(MENU_ACTIVE_END..)?)?;
+    Some(StateChange::SoundModeMenuEntry(SoundModeMenuEntry {
+        category: SoundModeCategory::from_token(category),
+        number: number.parse().ok()?,
+        active,
+        name: name.to_owned(),
+    }))
 }
 
 fn quick_select(zone: Zone, value: &str) -> Option<StateChange> {

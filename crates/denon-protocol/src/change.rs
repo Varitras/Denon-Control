@@ -148,6 +148,37 @@ token_enumeration!(
 );
 
 token_enumeration!(
+    /// Category of the receiver's sound mode menu (`OPSMLALL`, `SSSMG`), the four mode buttons
+    /// of the remote.
+    SoundModeCategory,
+    KnownSoundModeCategory {
+        Movie => "MOV",
+        Music => "MUS",
+        Game => "GAM",
+        Pure => "PUR",
+    }
+);
+
+/// One entry of the receiver's sound mode menu as `OPSMLALL` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundModeMenuEntry {
+    pub category: SoundModeCategory,
+    /// Running number over all categories, the receiver's order.
+    pub number: u8,
+    pub active: bool,
+    /// Display text, not an `MS` token.
+    pub name: String,
+}
+
+/// The sound modes the receiver offers for the current input signal.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SoundModeMenu {
+    pub entries: Vec<SoundModeMenuEntry>,
+    /// The category `SSSMG` reports.
+    pub category: Option<SoundModeCategory>,
+}
+
+token_enumeration!(
     /// Speaker channel of `CV` channel volume lines (names as listed in `Deviceinfo.xml`).
     Channel,
     KnownChannel {
@@ -325,6 +356,10 @@ pub enum StateChange {
         slot: u8,
     },
     SoundMode(SoundMode),
+    /// One `OPSMLALL` line; the menu is published only with the closing `OPSMLALL END`.
+    SoundModeMenuEntry(SoundModeMenuEntry),
+    SoundModeMenuEnd,
+    SoundModeCategory(SoundModeCategory),
     DynamicEq(bool),
     DynamicVolume(DynamicVolumeLevel),
     MultEq(MultEqMode),
@@ -433,6 +468,8 @@ pub enum Changed {
         slot: u8,
     },
     SoundMode(SoundMode),
+    SoundModeMenu(SoundModeMenu),
+    SoundModeCategory(SoundModeCategory),
     DynamicEq(bool),
     DynamicVolume(DynamicVolumeLevel),
     MultEq(MultEqMode),

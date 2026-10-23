@@ -32,7 +32,8 @@ pub use change::{
     AutoStandby, Changed, Channel, DeviceIdentifier, DimmerLevel, DynamicCompression,
     DynamicVolumeLevel, EcoMode, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSource, MultEqMode, SleepTimer, SoundMode, Source, StateChange, Zone,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SleepTimer, SoundMode,
+    SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, StateChange, Zone,
 };
 pub use command::{ChangeFamily, CoalescingKey, Command, ConfirmationRule, QueryTarget};
 pub use error::ProtocolError;

@@ -3,7 +3,8 @@ use std::fmt;
 
 use crate::change::{
     AutoStandby, Changed, Channel, DimmerLevel, DynamicCompression, DynamicVolumeLevel, EcoMode,
-    MultEqMode, SleepTimer, SoundMode, Source, StateChange, Zone, shortened,
+    MultEqMode, SleepTimer, SoundMode, SoundModeMenu, SoundModeMenuEntry, Source, StateChange,
+    Zone, shortened,
 };
 use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume, VolumeDisplay};
 
@@ -65,6 +66,8 @@ pub struct AudioState {
     /// From the Web Control audio page; `None` until it was read or on models without it.
     pub audyssey_calibrated: Option<bool>,
     pub sound_mode: Option<SoundMode>,
+    /// `None` until the receiver sent a menu or its category; older models send neither.
+    pub sound_mode_menu: Option<SoundModeMenu>,
     pub dynamic_eq: Option<bool>,
     pub dynamic_volume: Option<DynamicVolumeLevel>,
     pub mult_eq: Option<MultEqMode>,
@@ -126,6 +129,8 @@ pub struct ReceiverState {
     /// The most recent lines no parser rule recognised, oldest first. Diagnostics, not a
     /// value change, so `apply` returns `None` for them.
     pub unrecognised: VecDeque<String>,
+    /// Entries of an `OPSMLALL` list still arriving; empty whenever no list is in flight.
+    pub sound_mode_menu_incoming: Vec<SoundModeMenuEntry>,
 }
 
 impl ReceiverState {
@@ -279,6 +284,19 @@ impl ReceiverState {
                 let stored = &mut self.identity.as_mut()?.serial;
                 update(stored, serial.as_str().to_owned()).then_some(Changed::SerialNumber(serial))
             }
+            StateChange::SoundModeMenuEntry(entry) => {
+                self.stage_menu_entry(entry);
+                None
+            }
+            StateChange::SoundModeMenuEnd => self.publish_menu(),
+            StateChange::SoundModeCategory(category) => {
+                let menu = self
+                    .audio
+                    .sound_mode_menu
+                    .get_or_insert_with(SoundModeMenu::default);
+                update(&mut menu.category, category.clone())
+                    .then_some(Changed::SoundModeCategory(category))
+            }
             StateChange::Ignored { .. } => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);
@@ -304,6 +322,31 @@ impl ReceiverState {
 
     pub fn set_speaker_map(&mut self, map: SpeakerMap) -> Option<Changed> {
         update(&mut self.speaker_map, map.clone()).then_some(Changed::SpeakerMap(map))
+    }
+
+    /// A number not above the last staged one starts a new list: the previous one never ended.
+    fn stage_menu_entry(&mut self, entry: SoundModeMenuEntry) {
+        let starts_new_list = self
+            .sound_mode_menu_incoming
+            .last()
+            .is_some_and(|last| entry.number <= last.number);
+        if starts_new_list {
+            self.sound_mode_menu_incoming.clear();
+        }
+        self.sound_mode_menu_incoming.push(entry);
+    }
+
+    fn publish_menu(&mut self) -> Option<Changed> {
+        let entries = std::mem::take(&mut self.sound_mode_menu_incoming);
+        let menu = self
+            .audio
+            .sound_mode_menu
+            .get_or_insert_with(SoundModeMenu::default);
+        if menu.entries == entries {
+            return None;
+        }
+        menu.entries = entries;
+        Some(Changed::SoundModeMenu(menu.clone()))
     }
 
     fn zone_mut(&mut self, zone: Zone) -> &mut ZoneState {
