@@ -18,6 +18,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tracing::Instrument;
 
+pub use self::pending::LONGEST_CONFIRM_DEADLINE;
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
 use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
 use crate::auxiliary::{Auxiliary, HeosSession, is_heos_source};

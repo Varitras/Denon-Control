@@ -18,7 +18,8 @@ mod volume_guard;
 #[cfg(feature = "test-support")]
 pub use actor::DevicePorts;
 pub use actor::{
-    Confirmation, EVENT_CHANNEL_CAPACITY, Event, Receiver, ReceiverHandle, Snapshot, Startup,
+    Confirmation, EVENT_CHANNEL_CAPACITY, Event, LONGEST_CONFIRM_DEADLINE, Receiver,
+    ReceiverHandle, Snapshot, Startup,
 };
 pub use configuration::{Configuration, DeviceConfiguration};
 pub use connection::ConnectionState;

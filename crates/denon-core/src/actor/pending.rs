@@ -16,6 +16,8 @@ pub(crate) const COMMAND_CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
 pub(crate) const ZONE2_SLOW_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// Sound mode sets answer after 1.04-1.21 s (measured on the X3800H, 2026-10-23).
 pub(crate) const SOUND_MODE_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// No command waits longer; front ends keep their own safety nets above it.
+pub const LONGEST_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 
 /// How long the receiver may take to confirm `command`.
 pub(crate) fn confirm_deadline(command: &Command) -> Duration {
@@ -160,6 +162,17 @@ mod tests {
     use denon_protocol::{ChangeFamily, Volume, Zone};
 
     use super::*;
+
+    #[test]
+    fn no_command_waits_longer_than_the_longest_deadline() {
+        for deadline in [
+            COMMAND_CONFIRM_DEADLINE,
+            ZONE2_SLOW_CONFIRM_DEADLINE,
+            SOUND_MODE_CONFIRM_DEADLINE,
+        ] {
+            assert!(deadline <= LONGEST_CONFIRM_DEADLINE);
+        }
+    }
 
     fn volume_change(digits: &str) -> StateChange {
         StateChange::ZoneVolume {

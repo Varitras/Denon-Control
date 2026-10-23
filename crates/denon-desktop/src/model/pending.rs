@@ -116,6 +116,12 @@ mod tests {
     const CONTROL: ControlId = ControlId::Volume(Zone::Main);
 
     #[test]
+    fn safety_net_outlasts_the_core_confirmation_deadline() {
+        let deadline = denon_core::LONGEST_CONFIRM_DEADLINE.as_secs_f64();
+        assert!(PENDING_TIMEOUT_SECONDS > deadline);
+    }
+
+    #[test]
     fn results_out_of_order_release_the_right_requests() {
         let mut pending = PendingRequests::default();
         let first = pending.register(CONTROL, 1.0);
