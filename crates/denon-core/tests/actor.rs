@@ -248,6 +248,15 @@ async fn zone2_commands_are_confirmed_after_their_slow_echo() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn sound_mode_is_confirmed_after_its_slow_echo() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let mode = SoundMode::Known(KnownSoundMode::MultiChannelStereo);
+    let confirmation = handle.send(Command::SelectSoundMode(mode.clone())).await;
+    assert!(confirmation.is_ok(), "{confirmation:?}");
+    assert_eq!(handle.snapshot().state.audio.sound_mode, Some(mode));
+}
+
+#[tokio::test(start_paused = true)]
 async fn lfe_dimmer_auto_standby_and_channel_steps_are_confirmed() {
     let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
     for command in [

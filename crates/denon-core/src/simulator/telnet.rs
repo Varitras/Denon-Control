@@ -27,6 +27,8 @@ const SOUND_MODE_BURST: &[&str] = &["PSDRC", "PSLFE", "PSBAS", "PSTRE", "PSTONE 
 /// Measured 2026-10-23 on the X3800H: `Z2ON`, `Z2<source>` and `Z2QUICK<n>` answer after
 /// 2.04-2.10 s, `Z2OFF` at once.
 const ZONE2_SLOW_ECHO: Duration = Duration::from_millis(2100);
+/// Measured 2026-10-23 on the X3800H: a sound mode set answers after 1.04-1.21 s.
+const SOUND_MODE_SLOW_ECHO: Duration = Duration::from_millis(1100);
 const LFE_PREFIX: &str = "PSLFE ";
 const DIMMER_PREFIX: &str = "DIM ";
 const AUTO_STANDBY_PREFIX: &str = "STBY";
@@ -103,13 +105,13 @@ impl TelnetSide {
         if lines.is_empty() {
             return;
         }
-        if !is_slow_zone2_command(&line) {
+        let Some(delay) = echo_delay(&line) else {
             self.clients.broadcast(&encode(&lines));
             return;
-        }
+        };
         let side = Arc::clone(self);
         tokio::spawn(async move {
-            tokio::time::sleep(ZONE2_SLOW_ECHO).await;
+            tokio::time::sleep(delay).await;
             side.clients.broadcast(&encode(&lines));
         });
     }
@@ -481,24 +483,26 @@ impl TelnetState {
 }
 
 /// First word of a line, the family a static query answers by prefix.
-fn is_slow_zone2_command(line: &str) -> bool {
+/// How late the device echoes a set; `None` for an answer at once.
+fn echo_delay(line: &str) -> Option<Duration> {
     // `Z2?` parses like a zone 2 source line but is a query, answered at once.
     if line.ends_with(QUERY_MARK) {
-        return false;
+        return None;
     }
-    matches!(
-        parse_line(line.as_bytes()),
+    match parse_line(line.as_bytes()) {
         StateChange::ZonePower {
             zone: Zone::Zone2,
-            on: true
-        } | StateChange::ZoneSource {
-            zone: Zone::Zone2,
-            ..
-        } | StateChange::QuickSelect {
-            zone: Zone::Zone2,
-            ..
+            on: true,
         }
-    )
+        | StateChange::ZoneSource {
+            zone: Zone::Zone2, ..
+        }
+        | StateChange::QuickSelect {
+            zone: Zone::Zone2, ..
+        } => Some(ZONE2_SLOW_ECHO),
+        StateChange::SoundMode(_) => Some(SOUND_MODE_SLOW_ECHO),
+        _ => None,
+    }
 }
 
 fn family_token(line: &str) -> &str {
