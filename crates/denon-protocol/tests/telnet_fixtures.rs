@@ -2,10 +2,11 @@ use std::fs;
 use std::path::PathBuf;
 
 use denon_protocol::{
-    Channel, ChannelLevel, DeviceIdentifier, DynamicCompression, DynamicVolumeLevel, KnownChannel,
-    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSource,
-    MultEqMode, ReceiverState, SleepTimer, SoundMode, Source, StateChange, Volume, Zone,
-    parse_line,
+    AutoStandby, Changed, Channel, ChannelLevel, DeviceIdentifier, DimmerLevel, DynamicCompression,
+    DynamicVolumeLevel, EcoMode, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
+    KnownSoundMode, KnownSource, MultEqMode, ReceiverState, SleepTimer, SoundMode, Source,
+    StateChange, Volume, Zone, parse_line,
 };
 
 const FIXTURE_FILES: &[&str] = &["x3800h.txt", "x3600h.txt"];
@@ -421,6 +422,63 @@ fn zone2_channel_mode_and_hdmi_audio_are_no_sources() {
             parsed(line)
         );
     }
+}
+
+#[test]
+fn device_setting_lines_are_parsed() {
+    let expectations = [
+        ("ECOAUTO", StateChange::Eco(EcoMode::Known(KnownEcoMode::Auto))),
+        ("ECOON", StateChange::Eco(EcoMode::Known(KnownEcoMode::On))),
+        (
+            "DIM DAR",
+            StateChange::Dimmer(DimmerLevel::Known(KnownDimmerLevel::Dark)),
+        ),
+        (
+            "DIM BRI",
+            StateChange::Dimmer(DimmerLevel::Known(KnownDimmerLevel::Bright)),
+        ),
+        (
+            "STBY30M",
+            StateChange::AutoStandby(AutoStandby::Known(KnownAutoStandby::Minutes30)),
+        ),
+        (
+            "STBYOFF",
+            StateChange::AutoStandby(AutoStandby::Known(KnownAutoStandby::Off)),
+        ),
+        (
+            "STBY4H",
+            StateChange::AutoStandby(AutoStandby::Unknown("4H".to_owned())),
+        ),
+    ];
+    for (line, expected) in expectations {
+        assert_eq!(parsed(line), expected, "{line:?}");
+    }
+    assert_eq!(
+        parsed("Z2STBY2H"),
+        StateChange::Ignored { family: "Z2STBY" }
+    );
+    assert_eq!(
+        parsed("SSECOSTS ON"),
+        StateChange::Ignored { family: "SSECOSTS " }
+    );
+}
+
+#[test]
+fn device_settings_are_applied_once() {
+    let mut state = ReceiverState::default();
+    let dark = DimmerLevel::Known(KnownDimmerLevel::Dark);
+    assert_eq!(
+        state.apply(StateChange::Dimmer(dark.clone())),
+        Some(Changed::Dimmer(dark.clone()))
+    );
+    assert_eq!(state.apply(StateChange::Dimmer(dark.clone())), None);
+    assert_eq!(state.device.dimmer, Some(dark));
+    let auto = EcoMode::Known(KnownEcoMode::Auto);
+    state.apply(StateChange::Eco(auto.clone()));
+    assert_eq!(state.device.eco, Some(auto));
+    let off = AutoStandby::Known(KnownAutoStandby::Off);
+    state.apply(StateChange::AutoStandby(off.clone()));
+    assert_eq!(state.device.auto_standby, Some(off));
 }
 
 #[test]

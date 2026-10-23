@@ -403,6 +403,12 @@ fn queries_use_measured_syntax() {
         (QueryTarget::ReferenceLevel, "PSREFLEV ?"),
         (QueryTarget::CinemaEq, "PSCINEMA EQ. ?"),
         (QueryTarget::LoudnessManagement, "PSLOM ?"),
+        (QueryTarget::Lfe, "PSLFE ?"),
+        (QueryTarget::DynamicCompression, "PSDRC ?"),
+        (QueryTarget::Eco, "ECO?"),
+        (QueryTarget::Dimmer, "DIM ?"),
+        (QueryTarget::AutoStandby, "STBY?"),
+        (QueryTarget::Zone2QuickSelect, "Z2QUICK ?"),
     ];
     assert_eq!(expectations.len(), all_query_targets().len());
     for (target, telnet) in expectations {
@@ -441,6 +447,12 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::ReferenceLevel,
     QueryTarget::CinemaEq,
     QueryTarget::LoudnessManagement,
+    QueryTarget::Lfe,
+    QueryTarget::DynamicCompression,
+    QueryTarget::Eco,
+    QueryTarget::Dimmer,
+    QueryTarget::AutoStandby,
+    QueryTarget::Zone2QuickSelect,
 ];
 
 /// Every value of the prototype's variant. The match has no wildcard, so a new target does not
@@ -483,7 +495,13 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         | QueryTarget::MultEq
         | QueryTarget::ReferenceLevel
         | QueryTarget::CinemaEq
-        | QueryTarget::LoudnessManagement => vec![prototype],
+        | QueryTarget::LoudnessManagement
+        | QueryTarget::Lfe
+        | QueryTarget::DynamicCompression
+        | QueryTarget::Eco
+        | QueryTarget::Dimmer
+        | QueryTarget::AutoStandby
+        | QueryTarget::Zone2QuickSelect => vec![prototype],
     }
 }
 
