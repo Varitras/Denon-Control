@@ -5,14 +5,19 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::time::Duration;
 
 use denon_protocol::{
     Command, KnownSoundModeCategory, SoundMode, SoundModeCategory, SoundModeMenu,
     SoundModeMenuEntry, menu_sound_mode,
 };
 
+use super::pending::SOUND_MODE_CONFIRM_DEADLINE;
+
 /// Room above one step per distinct name: a category selector and one wandering step.
 const STEP_MARGIN: usize = 2;
+/// Each command is confirmed, then the fresh list is queried.
+const WAITS_PER_COMMAND: u32 = 2;
 
 /// The entry to make active.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +58,13 @@ pub(super) fn step_limit(menu: &SoundModeMenu) -> usize {
         .map(|entry| entry.name.as_str())
         .collect();
     names.len() + STEP_MARGIN
+}
+
+/// How long a selection from `menu` may take at most: every allowed command and its list query
+/// at their full confirmation deadline. Front ends keep a selection pending that long.
+pub fn selection_deadline(menu: &SoundModeMenu) -> Duration {
+    let commands = u32::try_from(step_limit(menu)).unwrap_or(u32::MAX);
+    SOUND_MODE_CONFIRM_DEADLINE * commands.saturating_mul(WAITS_PER_COMMAND)
 }
 
 pub(super) fn next_command(

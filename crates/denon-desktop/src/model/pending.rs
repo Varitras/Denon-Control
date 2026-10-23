@@ -172,6 +172,16 @@ mod tests {
     }
 
     #[test]
+    fn a_long_request_keeps_its_own_timeout() {
+        let mut pending = PendingRequests::default();
+        let long_timeout = 30.0;
+        pending.register_with_timeout(CONTROL, 1.0, long_timeout);
+        assert!(!pending.expire(1.0 + PENDING_TIMEOUT_SECONDS));
+        assert_eq!(pending.next_deadline(), Some(1.0 + long_timeout));
+        assert!(pending.expire(1.0 + long_timeout));
+    }
+
+    #[test]
     fn cancelling_an_expired_request_forgets_it() {
         let mut pending = PendingRequests::default();
         let request = pending.register(CONTROL, 1.0);

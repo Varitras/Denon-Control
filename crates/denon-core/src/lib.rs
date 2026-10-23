@@ -19,7 +19,7 @@ mod volume_guard;
 pub use actor::DevicePorts;
 pub use actor::{
     Confirmation, EVENT_CHANNEL_CAPACITY, Event, LONGEST_CONFIRM_DEADLINE, Receiver,
-    ReceiverHandle, Snapshot, Startup,
+    ReceiverHandle, Snapshot, Startup, selection_deadline,
 };
 pub use configuration::{Configuration, DeviceConfiguration};
 pub use connection::ConnectionState;

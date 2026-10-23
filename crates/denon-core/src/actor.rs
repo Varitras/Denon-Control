@@ -22,6 +22,7 @@ use tracing::Instrument;
 
 pub use self::pending::LONGEST_CONFIRM_DEADLINE;
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
+pub use self::sound_mode_selection::selection_deadline;
 use self::sound_mode_selection::{Next, Target, next_command, step_limit};
 use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
 use crate::auxiliary::{Auxiliary, HeosSession, is_heos_source};
