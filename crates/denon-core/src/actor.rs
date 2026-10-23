@@ -18,7 +18,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tracing::Instrument;
 
-use self::pending::{Confirmations, Reply, Resolved, answer};
+use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
 use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
 use crate::auxiliary::{Auxiliary, HeosSession, is_heos_source};
 use crate::configuration::DeviceConfiguration;
@@ -207,8 +207,9 @@ pub struct ReceiverHandle {
 }
 
 impl ReceiverHandle {
-    /// Queues `command` and waits until the receiver confirmed it or
-    /// `COMMAND_CONFIRM_DEADLINE` passed. Fails at once while the receiver is not online.
+    /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
+    /// passed (1 s, 3 s for the slow zone 2 commands). Fails at once while the receiver is not
+    /// online.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
         let (reply, answer) = oneshot::channel();
@@ -816,8 +817,9 @@ impl Actor {
             answer(replies, &Ok(confirmation));
             return self.on_resolved(resolved(item.ticket, true), now);
         }
+        let deadline = confirm_deadline(&item.command);
         self.confirmations
-            .expect(item.ticket, line.clone(), rule, now, replies);
+            .expect(item.ticket, line.clone(), rule, now, deadline, replies);
         let Some(writer) = self.writer.as_mut() else {
             return;
         };

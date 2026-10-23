@@ -482,6 +482,10 @@ impl TelnetState {
 
 /// First word of a line, the family a static query answers by prefix.
 fn is_slow_zone2_command(line: &str) -> bool {
+    // `Z2?` parses like a zone 2 source line but is a query, answered at once.
+    if line.ends_with(QUERY_MARK) {
+        return false;
+    }
     matches!(
         parse_line(line.as_bytes()),
         StateChange::ZonePower {

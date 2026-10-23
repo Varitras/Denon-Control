@@ -3,7 +3,7 @@
 use std::mem::discriminant;
 use std::time::Duration;
 
-use denon_protocol::{ConfirmationRule, StateChange};
+use denon_protocol::{Command, ConfirmationRule, StateChange, Zone};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
@@ -11,6 +11,30 @@ use super::Confirmation;
 use crate::error::Error;
 
 pub(crate) const COMMAND_CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
+/// Zone 2 answers `Z2ON`, `Z2<source>` and `Z2QUICK<n>` only after 2.04-2.10 s (measured on the
+/// X3800H, 2026-10-23); every other command within the second.
+pub(crate) const ZONE2_SLOW_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+
+/// How long the receiver may take to confirm `command`.
+pub(crate) fn confirm_deadline(command: &Command) -> Duration {
+    let is_slow_zone2_command = matches!(
+        command,
+        Command::ZonePower {
+            zone: Zone::Zone2,
+            on: true
+        } | Command::SelectSource {
+            zone: Zone::Zone2,
+            ..
+        } | Command::QuickSelectRecall {
+            zone: Zone::Zone2,
+            ..
+        }
+    );
+    if is_slow_zone2_command {
+        return ZONE2_SLOW_CONFIRM_DEADLINE;
+    }
+    COMMAND_CONFIRM_DEADLINE
+}
 
 pub(super) type Reply = oneshot::Sender<Result<Confirmation, Error>>;
 
@@ -26,6 +50,7 @@ struct Awaited {
     line: String,
     rule: ConfirmationRule,
     sent_at: Instant,
+    expires_at: Instant,
     replies: Vec<Reply>,
 }
 
@@ -41,6 +66,7 @@ impl Confirmations {
         line: String,
         rule: ConfirmationRule,
         sent_at: Instant,
+        deadline: Duration,
         replies: Vec<Reply>,
     ) {
         self.awaited.push(Awaited {
@@ -48,6 +74,7 @@ impl Confirmations {
             line,
             rule,
             sent_at,
+            expires_at: sent_at + deadline,
             replies,
         });
     }
@@ -79,7 +106,7 @@ impl Confirmations {
     pub fn expire(&mut self, now: Instant) -> Vec<Resolved> {
         let (expired, waiting) = std::mem::take(&mut self.awaited)
             .into_iter()
-            .partition(|awaited: &Awaited| now >= awaited.sent_at + COMMAND_CONFIRM_DEADLINE);
+            .partition(|awaited: &Awaited| now >= awaited.expires_at);
         self.awaited = waiting;
         expired
             .into_iter()
@@ -97,10 +124,7 @@ impl Confirmations {
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.awaited
-            .iter()
-            .map(|awaited| awaited.sent_at + COMMAND_CONFIRM_DEADLINE)
-            .min()
+        self.awaited.iter().map(|awaited| awaited.expires_at).min()
     }
 
     /// True while a sent command could still move the value `change` describes, so the
@@ -149,6 +173,7 @@ mod tests {
             "MV50".to_owned(),
             ConfirmationRule::Exact(volume_change("50")),
             start,
+            COMMAND_CONFIRM_DEADLINE,
             vec![reply],
         );
         assert!(
@@ -181,6 +206,7 @@ mod tests {
             "MV50".to_owned(),
             ConfirmationRule::Exact(volume_change("50")),
             start,
+            COMMAND_CONFIRM_DEADLINE,
             vec![reply],
         );
         assert_eq!(
@@ -215,6 +241,7 @@ mod tests {
             "MVUP".to_owned(),
             ConfirmationRule::Family(ChangeFamily::ZoneVolume(Zone::Main)),
             start,
+            COMMAND_CONFIRM_DEADLINE,
             Vec::new(),
         );
         assert!(confirmations.may_change(&volume_change("50")));
@@ -238,6 +265,7 @@ mod tests {
                 muted: true,
             }),
             start,
+            COMMAND_CONFIRM_DEADLINE,
             vec![first, second],
         );
         confirmations.fail_all(&Error::Shutdown);
