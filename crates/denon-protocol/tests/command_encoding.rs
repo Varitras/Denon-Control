@@ -205,7 +205,10 @@ fn zone2_source_selection() {
     assert_eq!(encoded(select(KnownSource::FollowMainZone)), "Z2SOURCE");
     assert_eq!(encoded(select(KnownSource::SatelliteCable)), "Z2SAT/CBL");
     // Zone 2 does not offer TV (no echo on the X3800H, 2026-10-20).
-    assert!(is_unsupported(select(KnownSource::Tv), Some(&dirac_model())));
+    assert!(is_unsupported(
+        select(KnownSource::Tv),
+        Some(&dirac_model())
+    ));
     assert!(is_unsupported(
         select(KnownSource::Tuner),
         Some(&capabilities(true, 1))
@@ -219,12 +222,18 @@ fn lfe_dimmer_auto_standby_and_channel_steps() {
     assert!(is_out_of_range(Command::Lfe(1), &dirac_model()));
     assert!(is_out_of_range(Command::Lfe(-11), &dirac_model()));
     assert_eq!(encoded(Command::Dimmer(KnownDimmerLevel::Dark)), "DIM DAR");
-    assert_eq!(encoded(Command::Dimmer(KnownDimmerLevel::Bright)), "DIM BRI");
+    assert_eq!(
+        encoded(Command::Dimmer(KnownDimmerLevel::Bright)),
+        "DIM BRI"
+    );
     assert_eq!(
         encoded(Command::AutoStandby(KnownAutoStandby::Minutes15)),
         "STBY15M"
     );
-    assert_eq!(encoded(Command::AutoStandby(KnownAutoStandby::Off)), "STBYOFF");
+    assert_eq!(
+        encoded(Command::AutoStandby(KnownAutoStandby::Off)),
+        "STBYOFF"
+    );
     let step = |channel, up| Command::StepChannelLevel { channel, up };
     assert_eq!(encoded(step(KnownChannel::FrontLeft, true)), "CVFL UP");
     assert_eq!(encoded(step(KnownChannel::Subwoofer2, false)), "CVSW2 DOWN");

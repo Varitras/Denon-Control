@@ -846,7 +846,7 @@ impl Actor {
     fn is_already_current(&self, command: &Command, rule: &ConfirmationRule) -> bool {
         if matches!(
             command,
-            Command::QuickSelectRecall(_) | Command::Sleep { .. }
+            Command::QuickSelectRecall { .. } | Command::Sleep { .. }
         ) {
             return false;
         }

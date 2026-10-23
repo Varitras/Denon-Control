@@ -103,7 +103,9 @@ pub fn describe(command: &Command) -> (String, String) {
             if *up { "step up" } else { "step down" }.to_owned(),
         ),
         Command::Mute { zone, muted } => (format!("{} mute", zone_name(*zone)), on_off(*muted)),
-        Command::SelectSource { source } => ("Main zone source".to_owned(), source.to_string()),
+        Command::SelectSource { zone, source } => {
+            (format!("{} source", zone_name(*zone)), source.to_string())
+        }
         Command::SelectSoundMode(mode) => ("Sound mode".to_owned(), mode.to_string()),
         Command::ToneControl(on) => ("Tone control".to_owned(), on_off(*on)),
         Command::Bass(level) => ("Bass".to_owned(), decibels(f32::from(*level))),
@@ -117,7 +119,17 @@ pub fn describe(command: &Command) -> (String, String) {
             "Dirac filter".to_owned(),
             slot.map_or_else(|| "off".to_owned(), |number| format!("slot {number}")),
         ),
-        Command::QuickSelectRecall(slot) => ("Quick select".to_owned(), format!("slot {slot}")),
+        Command::QuickSelectRecall { zone, slot } => (
+            format!("{} quick select", zone_name(*zone)),
+            format!("slot {slot}"),
+        ),
+        Command::Lfe(level) => ("LFE".to_owned(), decibels(f32::from(*level))),
+        Command::Dimmer(level) => ("Dimmer".to_owned(), level.token().to_owned()),
+        Command::AutoStandby(setting) => ("Auto standby".to_owned(), setting.token().to_owned()),
+        Command::StepChannelLevel { channel, up } => (
+            format!("Channel {} level", channel.token()),
+            if *up { "step up" } else { "step down" }.to_owned(),
+        ),
         Command::Sleep { zone, minutes } => (
             format!("{} sleep timer", zone_name(*zone)),
             minutes.map_or_else(|| "off".to_owned(), |count| format!("{count} min")),

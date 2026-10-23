@@ -628,10 +628,12 @@ async fn quick_select_recall_is_sent_even_when_current() {
     })
     .await;
     let before = receiver.sent_lines().len();
-    let result = handle.send(Command::QuickSelectRecall {
-        zone: Zone::Main,
-        slot: 1,
-    }).await;
+    let result = handle
+        .send(Command::QuickSelectRecall {
+            zone: Zone::Main,
+            slot: 1,
+        })
+        .await;
     let sent: Vec<String> = receiver
         .sent_lines()
         .split_off(before)

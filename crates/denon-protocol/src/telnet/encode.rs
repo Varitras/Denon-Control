@@ -13,6 +13,7 @@ const NO_DIRAC: &str = "Dirac Live is not available on this model";
 const NO_ZONE2: &str = "zone 2 is not available on this model";
 const FOLLOW_MAIN_ZONE: &str = "following the main zone is a zone 2 source";
 const SOURCE_NOT_IN_SHEET: &str = "source token is not in the protocol sheet";
+const NO_TV_IN_ZONE2: &str = "zone 2 does not offer the TV input";
 const SOUND_MODE_NOT_IN_SHEET: &str = "sound mode token is not in the protocol sheet";
 const ZONE2_WHOLE_DECIBELS: &str = "zone 2 accepts whole dB only";
 const FORBIDDEN_LINE: &str = "line contains a forbidden fragment";
@@ -27,11 +28,12 @@ const SUBWOOFER_INDICES: RangeInclusive<u8> = 1..=4;
 const DIRAC_SLOTS: RangeInclusive<u8> = 1..=3;
 const QUICK_SELECT_SLOTS: RangeInclusive<u8> = 1..=5;
 const SLEEP_MINUTES: RangeInclusive<u16> = 1..=120;
+/// `PSLFE 00`-`10`: 0 to -10 dB.
+const LFE_DECIBELS: RangeInclusive<i8> = -10..=0;
 
 const SYSTEM_POWER: &str = "PW";
 const STEP_UP: &str = "UP";
 const STEP_DOWN: &str = "DOWN";
-const MAIN_SOURCE: &str = "SI";
 const SOUND_MODE: &str = "MS";
 const TONE_CONTROL: &str = "PSTONE CTRL ";
 const BASS: &str = "PSBAS ";
@@ -39,7 +41,10 @@ const TREBLE: &str = "PSTRE ";
 const SUBWOOFER_LEVEL: &str = "PSSWL";
 const SUBWOOFER_MODE: &str = "PSSWR ";
 const DIRAC_SLOT: &str = "PSDIRAC ";
-const QUICK_SELECT: &str = "MSQUICK";
+const LFE: &str = "PSLFE ";
+const DIMMER: &str = "DIM ";
+const AUTO_STANDBY: &str = "STBY";
+const CHANNEL_LEVEL: &str = "CV";
 
 enum Requirement {
     Dirac,
@@ -92,6 +97,8 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::StepVolume { zone, .. }
         | Command::Mute { zone, .. }
         | Command::Sleep { zone, .. }
+        | Command::SelectSource { zone, .. }
+        | Command::QuickSelectRecall { zone, .. }
         | Command::Query(QueryTarget::Mute(zone) | QueryTarget::Sleep(zone)) => {
             zone_requirement(*zone)
         }
@@ -103,14 +110,16 @@ fn requirement(command: &Command) -> Option<Requirement> {
             Some(Requirement::Dirac)
         }
         Command::SystemPower { .. }
-        | Command::SelectSource { .. }
         | Command::SelectSoundMode(_)
         | Command::ToneControl(_)
         | Command::Bass(_)
         | Command::Treble(_)
         | Command::SubwooferLevel { .. }
         | Command::SubwooferMode(_)
-        | Command::QuickSelectRecall(_)
+        | Command::Lfe(_)
+        | Command::Dimmer(_)
+        | Command::AutoStandby(_)
+        | Command::StepChannelLevel { .. }
         | Command::Query(
             QueryTarget::SystemPower
             | QueryTarget::MainZonePower
@@ -162,6 +171,20 @@ fn mute_prefix(zone: Zone) -> &'static str {
     match zone {
         Zone::Main => "MU",
         Zone::Zone2 => "Z2MU",
+    }
+}
+
+fn source_prefix(zone: Zone) -> &'static str {
+    match zone {
+        Zone::Main => "SI",
+        Zone::Zone2 => "Z2",
+    }
+}
+
+fn quick_select_prefix(zone: Zone) -> &'static str {
+    match zone {
+        Zone::Main => "MSQUICK",
+        Zone::Zone2 => "Z2QUICK",
     }
 }
 
@@ -263,7 +286,7 @@ fn encode_line(
             Ok(format!("{}{direction}", volume_prefix(*zone)))
         }
         Command::Mute { zone, muted } => Ok(format!("{}{}", mute_prefix(*zone), on_off(*muted))),
-        Command::SelectSource { source } => select_source(source),
+        Command::SelectSource { zone, source } => select_source(*zone, source),
         Command::SelectSoundMode(mode) => select_sound_mode(mode),
         Command::ToneControl(on) => Ok(format!("{TONE_CONTROL}{}", on_off(*on))),
         Command::Bass(decibels) => bass_treble(BASS, *decibels),
@@ -271,9 +294,19 @@ fn encode_line(
         Command::SubwooferLevel { index, level } => subwoofer_level(*index, *level),
         Command::SubwooferMode(on) => Ok(format!("{SUBWOOFER_MODE}{}", on_off(*on))),
         Command::DiracSlot(slot) => dirac_slot(*slot),
-        Command::QuickSelectRecall(slot) => {
+        Command::QuickSelectRecall { zone, slot } => {
             require_within(*slot, &QUICK_SELECT_SLOTS)?;
-            Ok(format!("{QUICK_SELECT}{slot}"))
+            Ok(format!("{}{slot}", quick_select_prefix(*zone)))
+        }
+        Command::Lfe(decibels) => {
+            require_within(*decibels, &LFE_DECIBELS)?;
+            Ok(format!("{LFE}{:02}", -decibels))
+        }
+        Command::Dimmer(level) => Ok(format!("{DIMMER}{}", level.token())),
+        Command::AutoStandby(setting) => Ok(format!("{AUTO_STANDBY}{}", setting.token())),
+        Command::StepChannelLevel { channel, up } => {
+            let direction = if *up { STEP_UP } else { STEP_DOWN };
+            Ok(format!("{CHANNEL_LEVEL}{} {direction}", channel.token()))
         }
         Command::Sleep { zone, minutes } => sleep(*zone, *minutes),
         Command::Query(target) => Ok(target.telnet().to_owned()),
@@ -313,11 +346,15 @@ fn set_volume(
     Ok(format!("{}{}", volume_prefix(zone), volume.to_telnet()))
 }
 
-fn select_source(source: &Source) -> Result<String, ProtocolError> {
-    match source {
-        Source::Known(KnownSource::FollowMainZone) => Err(unsupported(FOLLOW_MAIN_ZONE)),
-        Source::Known(known) => Ok(format!("{MAIN_SOURCE}{}", known.token())),
-        Source::Unknown(_) => Err(unsupported(SOURCE_NOT_IN_SHEET)),
+fn select_source(zone: Zone, source: &Source) -> Result<String, ProtocolError> {
+    let known = match source {
+        Source::Known(known) => *known,
+        Source::Unknown(_) => return Err(unsupported(SOURCE_NOT_IN_SHEET)),
+    };
+    match (zone, known) {
+        (Zone::Main, KnownSource::FollowMainZone) => Err(unsupported(FOLLOW_MAIN_ZONE)),
+        (Zone::Zone2, KnownSource::Tv) => Err(unsupported(NO_TV_IN_ZONE2)),
+        _ => Ok(format!("{}{}", source_prefix(zone), known.token())),
     }
 }
 

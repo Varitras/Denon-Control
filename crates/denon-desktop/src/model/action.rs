@@ -170,6 +170,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             muted: *muted,
         },
         Action::Source(token) => Command::SelectSource {
+            zone: Zone::Main,
             source: Source::from_token(token),
         },
         Action::SoundMode(mode) => Command::SelectSoundMode(SoundMode::Known(*mode)),
@@ -182,7 +183,10 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         },
         Action::SubwooferMode(on) => Command::SubwooferMode(*on),
         Action::Dirac(slot) => Command::DiracSlot(*slot),
-        Action::QuickSelect(slot) => Command::QuickSelectRecall(*slot),
+        Action::QuickSelect(slot) => Command::QuickSelectRecall {
+            zone: Zone::Main,
+            slot: *slot,
+        },
         Action::Sleep { zone, minutes } => Command::Sleep {
             zone: *zone,
             minutes: *minutes,
@@ -314,6 +318,7 @@ mod tests {
             (
                 Action::Source("BD".to_owned()),
                 Command::SelectSource {
+                    zone: Zone::Main,
                     source: Source::from_token("BD"),
                 },
             ),
@@ -327,7 +332,13 @@ mod tests {
             (Action::SubwooferMode(true), Command::SubwooferMode(true)),
             (Action::Dirac(Some(2)), Command::DiracSlot(Some(2))),
             (Action::Dirac(None), Command::DiracSlot(None)),
-            (Action::QuickSelect(3), Command::QuickSelectRecall(3)),
+            (
+                Action::QuickSelect(3),
+                Command::QuickSelectRecall {
+                    zone: Zone::Main,
+                    slot: 3,
+                },
+            ),
             (
                 Action::Sleep {
                     zone: Zone::Main,
