@@ -12,7 +12,8 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   - power of the receiver and of both zones; volume, mute and sleep timer of both zones; the
     main zone's source, volume limit, volume display and quick select slot; the zone 2 source and
     quick select slot;
-  - sound mode, tone control, bass, treble, subwoofer levels and mode, dynamic compression, LFE
+  - sound mode and the receiver's sound mode menu (its category and entries for the current
+    input signal), tone control, bass, treble, subwoofer levels and mode, dynamic compression, LFE
     level, Dynamic EQ, Dynamic Volume, MultEQ, reference level, Cinema EQ, loudness management,
     and on Dirac models the active Dirac slot and the slot list;
   - ECO mode, display dimmer and auto standby;
@@ -207,7 +208,11 @@ A tab shows three columns (stacked in a narrow window):
   (changeable) and the ECO mode (shown only).
 - **Signal:** input format, sample rate, channel layout, input and output resolution, and the
   active speakers.
-- **Sound:** sound mode, Dirac slot (with the active slot's filter), tone control, subwoofer
+- **Sound:** sound mode — on receivers that report their sound mode menu, the picker shows that
+  menu in the receiver's categories Movie, Music, Game and Pure (grouped into stereo, Dolby, DTS,
+  multi-channel input and other modes) and can select every entry: the basic modes directly, the
+  others by stepping through the receiver's modes, which takes a few seconds; otherwise a fixed
+  list of the protocol's modes —, Dirac slot (with the active slot's filter), tone control, subwoofer
   levels, LFE and the channel levels the receiver has reported (in steps within its range), and,
   shown only because the receiver does not accept them over the network, Dynamic EQ, Dynamic
   Volume, MultEQ, reference level, Cinema EQ, dynamic compression and loudness management (greyed
