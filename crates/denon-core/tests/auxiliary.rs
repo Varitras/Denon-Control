@@ -190,6 +190,20 @@ async fn now_playing_read_reuses_the_live_heos_session() {
 }
 
 #[tokio::test]
+async fn now_playing_names_its_music_source() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h, None).await;
+    receiver.inject_line("SINET");
+    wait_for(&mut events, |event| is_media_song(event, FIXTURE_SONG)).await;
+    let playing = handle
+        .read_now_playing()
+        .await
+        .expect("now playing")
+        .expect("something plays");
+    assert_eq!(playing.source_id, Some(3));
+    assert_eq!(playing.source_name.as_deref(), Some("TuneIn"));
+}
+
+#[tokio::test]
 async fn detects_web_control_on_11080() {
     let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;
     let setup = handle.read_setup("globals", 12).await.expect("ajax read");

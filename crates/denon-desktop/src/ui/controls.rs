@@ -7,6 +7,7 @@ use super::ViewState;
 use super::theme::Tokens;
 use super::widgets::{
     CARD_GAP, UNKNOWN_VALUE, card, combo_row, labelled_row, pending_marker, stepper, toggle_row,
+    value_row,
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
@@ -71,6 +72,8 @@ fn zone_card(
                 if zone == Zone::Main {
                     source_row(ui, model, language, actions);
                     quick_select_row(ui, model, language, actions);
+                } else {
+                    zone2_selection_rows(ui, model, language);
                 }
                 sleep_row(ui, model, language, zone, actions);
             });
@@ -142,18 +145,16 @@ fn volume_rows(
 fn source_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
     let sources = model.sources_in_use();
     let current = model.state.main.source.as_ref().map(ToString::to_string);
-    let current_name = current.as_deref().map_or(UNKNOWN_VALUE, |token| {
-        sources
-            .iter()
-            .find(|(known, _)| known == token)
-            .map_or(token, |(_, name)| name.as_str())
-    });
+    let current_name = current.as_deref().map_or_else(
+        || UNKNOWN_VALUE.to_owned(),
+        |token| model.source_name(token),
+    );
     let pending = model.pending().is_pending(ControlId::Source);
     let chosen = combo_row(
         ui,
         tr(language, Text::Source),
         "source",
-        current_name,
+        &current_name,
         pending,
         |ui| {
             let mut chosen = None;
@@ -169,6 +170,21 @@ fn source_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mu
     if let Some(token) = chosen {
         actions.push(Action::Source(token));
     }
+}
+
+/// Zone 2's source and quick select are shown only: the core cannot select a zone 2 source,
+/// and quick select recalls act on the main zone.
+fn zone2_selection_rows(ui: &mut Ui, model: &DeviceModel, language: Language) {
+    let zone2 = &model.state.zone2;
+    let source = zone2.source.as_ref().map_or_else(
+        || UNKNOWN_VALUE.to_owned(),
+        |source| model.source_name(&source.to_string()),
+    );
+    value_row(ui, tr(language, Text::Source), &source);
+    let quick_select = zone2
+        .quick_select
+        .map_or_else(|| UNKNOWN_VALUE.to_owned(), |slot| slot.to_string());
+    value_row(ui, tr(language, Text::QuickSelect), &quick_select);
 }
 
 fn quick_select_row(

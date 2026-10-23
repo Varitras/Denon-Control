@@ -1,14 +1,15 @@
 //! A HEOS CLI connection (port 1255), used for now playing only: HEOS volume and mute describe
 //! the streaming module, not the receiver.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::net::IpAddr;
 use std::time::Duration;
 
 use denon_protocol::{
-    ENABLE_CHANGE_EVENTS, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND, HEOS_SCHEME, HeosMessage,
-    HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying, PLAYER_ID_KEY,
-    REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_now_playing, heos_players, parse_heos_line,
+    ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND,
+    HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying,
+    PLAYER_ID_KEY, REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_music_sources, heos_now_playing,
+    heos_players, parse_heos_line,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
@@ -35,6 +36,9 @@ pub(crate) struct HeosLink {
     /// A now-playing change event for `player_id` arrived while waiting for a reply.
     change_pending: bool,
     player_id: Option<i64>,
+    /// Read once per connection when something first plays; empty when the read failed, so a
+    /// receiver without the command is not asked again.
+    music_sources: Option<BTreeMap<i64, String>>,
 }
 
 impl HeosLink {
@@ -49,6 +53,7 @@ impl HeosLink {
             writer,
             change_pending: false,
             player_id: None,
+            music_sources: None,
         })
     }
 
@@ -99,7 +104,28 @@ impl HeosLink {
                 "{GET_NOW_PLAYING_COMMAND}?{PLAYER_ID_KEY}={player_id}"
             ))
             .await?;
-        Ok(heos_now_playing(&reply)?)
+        let Some(mut playing) = heos_now_playing(&reply)? else {
+            return Ok(None);
+        };
+        if let Some(source_id) = playing.source_id {
+            playing.source_name = self.music_sources().await.get(&source_id).cloned();
+        }
+        Ok(Some(playing))
+    }
+
+    async fn music_sources(&mut self) -> &BTreeMap<i64, String> {
+        if self.music_sources.is_none() {
+            let read = match self.request(GET_MUSIC_SOURCES_COMMAND).await {
+                Ok(reply) => heos_music_sources(&reply).map_err(Error::from),
+                Err(error) => Err(error),
+            };
+            let sources = read.unwrap_or_else(|error| {
+                tracing::debug!(%error, "HEOS music sources unavailable");
+                BTreeMap::new()
+            });
+            self.music_sources = Some(sources);
+        }
+        self.music_sources.get_or_insert_default()
     }
 
     /// Returns at once when a change arrived while a reply was awaited; otherwise waits

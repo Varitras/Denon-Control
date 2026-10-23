@@ -2,8 +2,8 @@
 //! channel levels, and what HEOS plays.
 
 use denon_core::{
-    ChannelLevel, DynamicVolumeLevel, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode,
-    MultEqMode, NowPlaying, SoundMode,
+    ChannelLevel, DynamicCompression, DynamicVolumeLevel, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, MultEqMode, NowPlaying, SoundMode,
 };
 use eframe::egui::Ui;
 
@@ -34,6 +34,7 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
             .is_some_and(|capabilities| capabilities.has_dirac);
         if has_dirac {
             dirac_row(ui, model, language, actions);
+            dirac_filter_row(ui, model, language);
         }
         tone_rows(ui, model, language, actions);
         subwoofer_rows(ui, model, language, actions);
@@ -124,6 +125,34 @@ fn dirac_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut
     if let Some(slot) = chosen {
         actions.push(Action::Dirac(slot));
     }
+}
+
+/// What the receiver reports about the active slot's filter; nothing while Dirac is off or the
+/// slot has not been read.
+fn dirac_filter_row(ui: &mut Ui, model: &DeviceModel, language: Language) {
+    let audio = &model.state.audio;
+    let Some(Some(active)) = audio.dirac_active_slot else {
+        return;
+    };
+    let Some(slot) = audio.dirac_slots.get(&active) else {
+        return;
+    };
+    let loaded = slot.filter_loaded.map(|loaded| {
+        let text = if loaded {
+            Text::FilterLoaded
+        } else {
+            Text::FilterEmpty
+        };
+        tr(language, text)
+    });
+    let parts: Vec<&str> = [slot.filter_type.as_deref(), loaded]
+        .into_iter()
+        .flatten()
+        .collect();
+    if parts.is_empty() {
+        return;
+    }
+    value_row(ui, tr(language, Text::DiracFilter), &parts.join(", "));
 }
 
 /// The next value one step away, or `None` at the end of the range or while unknown.
@@ -260,9 +289,29 @@ fn mult_eq_text(language: Language, mode: Option<&MultEqMode>) -> String {
     tr(language, text).to_owned()
 }
 
+fn dynamic_compression_text(
+    language: Language,
+    compression: Option<&DynamicCompression>,
+) -> String {
+    let text = match compression {
+        None => return UNKNOWN_VALUE.to_owned(),
+        Some(DynamicCompression::Unknown(raw)) => return raw.clone(),
+        Some(DynamicCompression::Known(KnownDynamicCompression::Off)) => Text::Off,
+        Some(DynamicCompression::Known(KnownDynamicCompression::Auto)) => Text::CompressionAuto,
+        Some(DynamicCompression::Known(KnownDynamicCompression::Low)) => Text::CompressionLow,
+        Some(DynamicCompression::Known(KnownDynamicCompression::Middle)) => Text::CompressionMiddle,
+        Some(DynamicCompression::Known(KnownDynamicCompression::High)) => Text::CompressionHigh,
+    };
+    tr(language, text).to_owned()
+}
+
 fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
     let audio = &model.state.audio;
     let reference_level = audio.reference_level.map_or_else(
+        || UNKNOWN_VALUE.to_owned(),
+        |level| decibels(language, f32::from(level)),
+    );
+    let lfe = audio.lfe.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
         |level| decibels(language, f32::from(level)),
     );
@@ -278,6 +327,15 @@ fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
         (Text::MultEq, mult_eq_text(language, audio.mult_eq.as_ref())),
         (Text::ReferenceLevel, reference_level),
         (Text::CinemaEq, on_off(language, audio.cinema_eq).to_owned()),
+        (Text::Lfe, lfe),
+        (
+            Text::DynamicCompression,
+            dynamic_compression_text(language, audio.dynamic_compression.as_ref()),
+        ),
+        (
+            Text::LoudnessManagement,
+            on_off(language, audio.loudness_management).to_owned(),
+        ),
     ];
     for (label, value) in rows {
         value_row(ui, tr(language, label), &value);
@@ -312,6 +370,13 @@ fn now_playing(ui: &mut Ui, media: &NowPlaying, language: Language) {
             if let Some(value) = value {
                 value_row(ui, tr(language, label), value);
             }
+        }
+        let source = media
+            .source_name
+            .clone()
+            .or_else(|| media.source_id.map(|identifier| identifier.to_string()));
+        if let Some(source) = source {
+            value_row(ui, tr(language, Text::MusicSource), &source);
         }
     });
 }

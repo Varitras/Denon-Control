@@ -34,6 +34,8 @@ pub struct Dashboard {
     state_folder: PathBuf,
     /// The device the "switch whole receiver off" confirmation was opened for.
     confirming_power_off: Option<String>,
+    /// The device whose info dialog is open.
+    showing_info: Option<String>,
     /// The device menu asked for the search for receivers; the app answers it.
     search_requested: bool,
     /// The device menu asked to rename or remove the shown device; the app answers it.
@@ -52,6 +54,7 @@ impl Dashboard {
             },
             state_folder,
             confirming_power_off: None,
+            showing_info: None,
             search_requested: false,
             dialog_requested: None,
             theme_applied: false,
@@ -77,6 +80,7 @@ impl Dashboard {
             .map(|action| (model.name.clone(), action))
             .collect();
         requests.extend(self.confirmation(ui.ctx()));
+        self.device_info(ui.ctx(), devices);
         requests
     }
 
@@ -110,6 +114,9 @@ impl Dashboard {
             HeaderRequest::Loud(loud) => self.view.loud = loud,
             HeaderRequest::Language(language) => self.change_language(language),
             HeaderRequest::SearchForReceivers => self.search_requested = true,
+            HeaderRequest::ShowDeviceInfo => {
+                self.showing_info = devices.get(self.selected).map(|model| model.name.clone());
+            }
             HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
             HeaderRequest::RemoveDevice => self.dialog_requested = Some(DialogKind::Remove),
             HeaderRequest::AskSystemPowerOff => {
@@ -127,6 +134,20 @@ impl Dashboard {
         };
         if let Err(error) = save_state(&self.state_folder, &state) {
             tracing::warn!(%error, "cannot store the language choice");
+        }
+    }
+
+    /// The dialog closes by itself when its device is gone, e.g. after a removal.
+    fn device_info(&mut self, ctx: &Context, devices: &[DeviceModel]) {
+        let Some(name) = &self.showing_info else {
+            return;
+        };
+        let Some(model) = devices.iter().find(|model| &model.name == name) else {
+            self.showing_info = None;
+            return;
+        };
+        if ui::device_info::show(ctx, self.view.language, model) {
+            self.showing_info = None;
         }
     }
 

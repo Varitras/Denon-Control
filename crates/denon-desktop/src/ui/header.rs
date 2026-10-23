@@ -27,6 +27,8 @@ pub enum HeaderRequest {
     AskSystemPowerOff,
     /// Open the search for receivers over the dashboard.
     SearchForReceivers,
+    /// Show what identifies the selected device.
+    ShowDeviceInfo,
     /// Ask for a new name for the selected device.
     RenameDevice,
     /// Ask before removing the selected device from the configuration.
@@ -141,17 +143,20 @@ fn device_menu(
     ui.menu_button(tr(language, Text::DeviceMenu), |ui| {
         let search = ui.button(tr(language, Text::SearchFromMenu)).clicked();
         let has_device = model.is_some();
+        let info = Button::new(tr(language, Text::DeviceInfo));
+        let info = ui.add_enabled(has_device, info).clicked();
         let rename = Button::new(tr(language, Text::DeviceRename));
         let rename = ui.add_enabled(has_device, rename).clicked();
         let remove = Button::new(tr(language, Text::DeviceRemove));
         let remove = ui.add_enabled(has_device, remove).clicked();
         let button = Button::new(tr(language, Text::SwitchReceiverOff));
         let switch_off = ui.add_enabled(can_switch_off, button).clicked();
-        if search || rename || remove || switch_off {
+        if search || info || rename || remove || switch_off {
             ui.close();
         }
         let requests = [
             (search, HeaderRequest::SearchForReceivers),
+            (info, HeaderRequest::ShowDeviceInfo),
             (rename, HeaderRequest::RenameDevice),
             (remove, HeaderRequest::RemoveDevice),
             (switch_off, HeaderRequest::AskSystemPowerOff),

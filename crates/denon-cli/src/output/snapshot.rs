@@ -1,13 +1,44 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
-use denon_core::{AudioState, Snapshot, Volume, VolumeDisplay};
+use denon_core::{AudioState, Identity, Snapshot, Volume, VolumeDisplay};
 use serde::Serialize;
 
 use super::layout::{Rows, decibels, joined, on_off, or_unknown, row, write_json, write_rows};
 use super::media::NowPlayingReport;
 use super::speaker::SpeakerMapReport;
 use super::status::StatusReport;
+
+/// The model is reported with the status; this adds what identifies the unit.
+#[derive(Debug, Serialize)]
+struct IdentityReport {
+    mac: Option<String>,
+    serial: Option<String>,
+    firmware: BTreeMap<String, String>,
+}
+
+impl From<&Identity> for IdentityReport {
+    fn from(identity: &Identity) -> Self {
+        Self {
+            mac: identity.mac.clone(),
+            serial: identity.serial.clone(),
+            firmware: identity.firmware.clone(),
+        }
+    }
+}
+
+impl IdentityReport {
+    fn rows(&self) -> Rows {
+        let mut rows = vec![
+            row("MAC address", or_unknown(self.mac.clone())),
+            row("Serial number", or_unknown(self.serial.clone())),
+        ];
+        for (part, version) in &self.firmware {
+            rows.push(row(format!("Firmware {part}"), version.clone()));
+        }
+        rows
+    }
+}
 
 #[derive(Debug, Serialize)]
 struct QuickSelectReport {
@@ -111,6 +142,7 @@ struct CapabilitiesReport {
 pub struct SnapshotReport {
     #[serde(flatten)]
     status: StatusReport,
+    identity: Option<IdentityReport>,
     maximum_volume_db: Option<f32>,
     volume_display: Option<String>,
     quick_select: QuickSelectReport,
@@ -128,6 +160,7 @@ impl SnapshotReport {
         let state = &snapshot.state;
         Self {
             status: StatusReport::from_snapshot(device, snapshot),
+            identity: state.identity.as_ref().map(IdentityReport::from),
             maximum_volume_db: state.maximum_volume.map(Volume::decibels),
             volume_display: state.main.volume_display.map(|display| match display {
                 VolumeDisplay::Absolute => "absolute".to_owned(),
@@ -219,6 +252,9 @@ impl SnapshotReport {
     fn rows(&self) -> Rows {
         let details = &self.signal_details;
         let mut rows = self.status.rows();
+        if let Some(identity) = &self.identity {
+            rows.extend(identity.rows());
+        }
         rows.push(row(
             "Maximum volume",
             or_unknown(self.maximum_volume_db.map(decibels)),

@@ -6,9 +6,10 @@ use std::path::Path;
 
 use denon_core::{
     Capabilities, ChannelCell, ChannelPresence, ConnectionState, DiracSlotState,
-    DynamicVolumeLevel, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode,
-    MAXIMUM_SET_DECIBELS, MultEqMode, ReceiverState, Snapshot, SoundMode, Source, SourceInfo,
-    SpeakerMap, Volume, Zone,
+    DynamicCompression, DynamicVolumeLevel, Identity, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, MAXIMUM_SET_DECIBELS, MultEqMode,
+    NowPlaying, ReceiverState, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Volume,
+    VolumeDisplay, Zone,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
@@ -634,4 +635,126 @@ fn cells_outside_the_grid_are_counted_not_drawn() {
     assert!(harness.query_by_role_and_label(Role::Cell, "X").is_none());
     let skipped = english(Text::SkippedEntries);
     assert!(harness.query_by_label(&format!("{skipped}: 1")).is_some());
+}
+
+#[test]
+fn zone2_shows_its_source_and_quick_select() {
+    let mut state = playing_state();
+    state.sources.insert(
+        "TUNER".to_owned(),
+        SourceInfo {
+            name: Some("Radio".to_owned()),
+            used: Some(true),
+        },
+    );
+    state.zone2.source = Some(Source::from_token("TUNER"));
+    state.zone2.quick_select = Some(2);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+
+    assert!(
+        harness.query_by_label("Radio").is_some(),
+        "zone 2 source by name"
+    );
+    assert_eq!(
+        harness
+            .query_all_by_label(english(Text::QuickSelect))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn sound_shows_lfe_compression_and_loudness_management() {
+    let mut state = playing_state();
+    state.audio.lfe = Some(-3);
+    state.audio.dynamic_compression = Some(DynamicCompression::Known(KnownDynamicCompression::Low));
+    state.audio.loudness_management = Some(true);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+
+    assert!(harness.query_by_label(english(Text::Lfe)).is_some());
+    assert!(harness.query_by_label("-3.0 dB").is_some());
+    assert!(
+        harness
+            .query_by_label(english(Text::DynamicCompression))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::CompressionLow))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::LoudnessManagement))
+            .is_some()
+    );
+}
+
+#[test]
+fn dirac_shows_the_filter_of_the_active_slot() {
+    let mut state = playing_state();
+    state.audio.dirac_slots.insert(
+        1,
+        DiracSlotState {
+            name: Some("Movie".to_owned()),
+            filter_loaded: Some(true),
+            filter_type: Some("Bass Control".to_owned()),
+        },
+    );
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+
+    assert!(harness.query_by_label(english(Text::DiracFilter)).is_some());
+    let expected = format!("Bass Control, {}", english(Text::FilterLoaded));
+    assert!(harness.query_by_label(&expected).is_some());
+}
+
+#[test]
+fn now_playing_names_its_music_source() {
+    let mut state = playing_state();
+    state.media = Some(NowPlaying {
+        station: Some("STATION_NAME".to_owned()),
+        source_id: Some(3),
+        source_name: Some("TuneIn".to_owned()),
+        ..NowPlaying::default()
+    });
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+
+    assert!(harness.query_by_label(english(Text::MusicSource)).is_some());
+    assert!(harness.query_by_label("TuneIn").is_some());
+}
+
+#[test]
+fn device_info_lists_identity_and_volume_settings() {
+    let mut state = playing_state();
+    state.identity = Some(Identity {
+        model: "AVC-X3800H".to_owned(),
+        mac: Some("00:05:CD:00:00:01".to_owned()),
+        serial: None,
+        firmware: BTreeMap::from([("AVR".to_owned(), "1.2.3".to_owned())]),
+    });
+    state.maximum_volume = Some(volume(10.0));
+    state.main.volume_display = Some(VolumeDisplay::Relative);
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::DeviceInfo)).click();
+    harness.run_steps(SETTLE_FRAMES);
+
+    for label in [
+        "AVC-X3800H",
+        "00:05:CD:00:00:01",
+        "1.2.3",
+        "10.0 dB",
+        english(Text::VolumeDisplayRelative),
+        english(Text::SerialNumber),
+    ] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+    let firmware = format!("{} AVR", english(Text::Firmware));
+    assert!(harness.query_by_label(&firmware).is_some());
+
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("1.2.3").is_none());
 }

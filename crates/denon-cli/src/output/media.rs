@@ -12,6 +12,7 @@ pub struct NowPlayingReport {
     album: Option<String>,
     station: Option<String>,
     source_id: Option<i64>,
+    source: Option<String>,
 }
 
 impl From<&NowPlaying> for NowPlayingReport {
@@ -22,6 +23,7 @@ impl From<&NowPlaying> for NowPlayingReport {
             album: playing.album.clone(),
             station: playing.station.clone(),
             source_id: playing.source_id,
+            source: playing.source_name.clone(),
         }
     }
 }
@@ -33,6 +35,7 @@ impl NowPlayingReport {
             row("Artist", or_unknown(self.artist.clone())),
             row("Album", or_unknown(self.album.clone())),
             row("Station", or_unknown(self.station.clone())),
+            row("Source", or_unknown(self.source.clone())),
             row(
                 "Source id",
                 or_unknown(self.source_id.map(|identifier| identifier.to_string())),

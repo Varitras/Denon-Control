@@ -173,6 +173,17 @@ impl DeviceModel {
             .collect()
     }
 
+    /// The user's name for a source token where the receiver reports one, else the token.
+    pub fn source_name(&self, token: &str) -> String {
+        self.state
+            .sources
+            .get(token)
+            .and_then(|info| info.name.as_deref())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(token)
+            .to_owned()
+    }
+
     pub fn dirac_slots(&self) -> Vec<(u8, String)> {
         self.state
             .audio

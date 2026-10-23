@@ -11,6 +11,7 @@ const EVENT_PREFIX: &str = "event/";
 pub const HEOS_SCHEME: &str = "heos://";
 pub const GET_PLAYERS_COMMAND: &str = "player/get_players";
 pub const GET_NOW_PLAYING_COMMAND: &str = "player/get_now_playing_media";
+pub const GET_MUSIC_SOURCES_COMMAND: &str = "browse/get_music_sources";
 pub const REGISTER_FOR_CHANGE_EVENTS_COMMAND: &str = "system/register_for_change_events";
 /// The query of `REGISTER_FOR_CHANGE_EVENTS_COMMAND` that switches the events on.
 pub const ENABLE_CHANGE_EVENTS: &str = "enable=on";
@@ -59,6 +60,9 @@ pub struct NowPlaying {
     pub station: Option<String>,
     /// HEOS music source id (`sid`), e.g. a streaming service or a station list.
     pub source_id: Option<i64>,
+    /// The name the receiver lists for `source_id` (`browse/get_music_sources`); the now
+    /// playing reply itself carries only the id.
+    pub source_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -165,6 +169,30 @@ pub fn heos_players(message: &HeosMessage) -> Result<Vec<HeosPlayer>, ProtocolEr
         .collect())
 }
 
+/// The receiver's music sources by id. Entries without id or name are left out.
+pub fn heos_music_sources(message: &HeosMessage) -> Result<BTreeMap<i64, String>, ProtocolError> {
+    let HeosMessage::Reply {
+        command, payload, ..
+    } = message
+    else {
+        return Err(malformed("not a music source reply"));
+    };
+    if command != GET_MUSIC_SOURCES_COMMAND {
+        return Err(malformed("not a music source reply"));
+    }
+    let entries = payload
+        .as_array()
+        .ok_or_else(|| malformed("music source payload is not an array"))?;
+    Ok(entries
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("sid")?.as_i64()?;
+            let name = entry.get("name")?.as_str()?;
+            Some((id, name.to_owned()))
+        })
+        .collect())
+}
+
 /// `None` when nothing plays: HEOS then answers with an empty payload or empty fields.
 pub fn heos_now_playing(message: &HeosMessage) -> Result<Option<NowPlaying>, ProtocolError> {
     let HeosMessage::Reply {
@@ -198,6 +226,7 @@ pub fn heos_now_playing(message: &HeosMessage) -> Result<Option<NowPlaying>, Pro
         album: text("album"),
         station: text("station"),
         source_id: fields.get("sid").and_then(Value::as_i64),
+        source_name: None,
     };
     let is_empty = playing.song.is_none()
         && playing.artist.is_none()

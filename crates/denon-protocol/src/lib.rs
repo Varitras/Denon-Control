@@ -17,9 +17,10 @@ pub use appcommand::{app_command_0300_request, app_command_request, parse_app_co
 pub use capabilities::{Capabilities, parse_device_info};
 pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
 pub use heos::{
-    ENABLE_CHANGE_EVENTS, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND, HEOS_SCHEME, HeosMessage,
-    HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying, PLAYER_ID_KEY,
-    REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_now_playing, heos_players, parse_heos_line,
+    ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND,
+    HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying,
+    PLAYER_ID_KEY, REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_music_sources, heos_now_playing,
+    heos_players, parse_heos_line,
 };
 pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};
 pub use status_lite::{StatusLite, parse_status_lite};
