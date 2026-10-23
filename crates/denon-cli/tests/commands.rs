@@ -517,6 +517,20 @@ async fn read_snapshot_reports_the_device_identity() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn read_snapshot_reports_device_settings() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let snapshot: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    let device = &snapshot["device_settings"];
+    assert_eq!(device["eco"], "AUTO", "{device}");
+    assert_eq!(device["dimmer"], "DAR", "{device}");
+    assert_eq!(device["auto_standby"], "OFF", "{device}");
+    assert!(snapshot["audio"].get("audyssey_calibrated").is_some());
+}
+
+#[tokio::test(start_paused = true)]
 async fn read_snapshot_text_lists_the_device_identity() {
     let (_receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
