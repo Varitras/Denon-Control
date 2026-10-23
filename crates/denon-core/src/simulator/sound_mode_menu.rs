@@ -1,0 +1,213 @@
+//! The sound mode menu as the X3800H handled it (probes 2026-10-23/24): `OPSMLALL ?` and
+//! `SSSMG ?` answers, direct sets only for the basic modes, upmixer tokens ignored, `MSRIGHT` /
+//! `MSLEFT` through a cycle across categories, category selectors recalling a category's last
+//! mode, and no answer at all when nothing changes. Every change re-sends the whole list,
+//! `SYSMI` and, when the category changed, `SSSMG`. The cycle is modelled as the distinct names in
+//! menu order; the device once skipped Mono Movie, which this model does not reproduce.
+
+use std::collections::HashMap;
+
+use denon_protocol::{KnownSoundModeCategory, MENU_NAMES, menu_sound_mode};
+
+const MENU_PREFIX: &str = "OPSMLALL ";
+const MENU_END: &str = "OPSMLALL END";
+const MENU_QUERY_STEM: &str = "OPSMLALL";
+const CATEGORY_PREFIX: &str = "SSSMG ";
+const CATEGORY_QUERY_STEM: &str = "SSSMG";
+const DISPLAY_NAME_PREFIX: &str = "SYSMI ";
+const SOUND_MODE_PREFIX: &str = "MS";
+const QUICK_SELECT_PREFIX: &str = "MSQUICK";
+const STEP_FORWARD: &str = "RIGHT";
+const STEP_BACK: &str = "LEFT";
+/// `OPSMLALL MUS091Stereo`: category, two-digit number, active flag, display name.
+const CATEGORY_LENGTH: usize = 3;
+const NUMBER_END: usize = 5;
+const ACTIVE_END: usize = 6;
+const ACTIVE_FLAG: &str = "1";
+
+#[derive(Debug, Clone)]
+struct Entry {
+    category: String,
+    name: String,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct MenuModel {
+    entries: Vec<Entry>,
+    active: usize,
+    last_in_category: HashMap<String, usize>,
+}
+
+impl MenuModel {
+    /// `None` when the fixture holds no list with an active entry.
+    pub(super) fn from_fixture(fixture: &str) -> Option<Self> {
+        let mut entries = Vec::new();
+        let mut active = None;
+        for value in fixture
+            .lines()
+            .filter_map(|line| line.strip_prefix(MENU_PREFIX))
+        {
+            let (Some(category), Some(flag), Some(name)) = (
+                value.get(..CATEGORY_LENGTH),
+                value.get(NUMBER_END..ACTIVE_END),
+                value.get(ACTIVE_END..),
+            ) else {
+                continue;
+            };
+            if flag == ACTIVE_FLAG {
+                active = Some(entries.len());
+            }
+            entries.push(Entry {
+                category: category.to_owned(),
+                name: name.to_owned(),
+            });
+        }
+        let active = active?;
+        let mut last_in_category = HashMap::new();
+        last_in_category.insert(entries[active].category.clone(), active);
+        Some(Self {
+            entries,
+            active,
+            last_in_category,
+        })
+    }
+
+    /// The `MS` token of the active entry. The device reports a token for every mode; for a
+    /// name the table does not know the model stands in with the upper-cased name.
+    pub(super) fn active_token(&self) -> String {
+        let name = &self.entries[self.active].name;
+        menu_sound_mode(name)
+            .map_or_else(|| name.to_uppercase(), |mode| mode.mode.token().to_owned())
+    }
+
+    pub(super) fn answer(&self, stem: &str) -> Option<Vec<String>> {
+        match stem {
+            MENU_QUERY_STEM => Some(self.list()),
+            CATEGORY_QUERY_STEM => Some(vec![self.category_line()]),
+            _ => None,
+        }
+    }
+
+    /// `Some` for every `MS` line the menu decides (an empty answer included); `None` leaves
+    /// the line to the generic sound mode handling, for tokens the name table does not know.
+    pub(super) fn apply(&mut self, line: &str) -> Option<Vec<String>> {
+        if line.starts_with(QUICK_SELECT_PREFIX) {
+            return None;
+        }
+        let value = line.strip_prefix(SOUND_MODE_PREFIX)?;
+        let next = match value {
+            STEP_FORWARD => Some(self.step(true)),
+            STEP_BACK => Some(self.step(false)),
+            _ => match selector_category(value) {
+                Some(category) => self.recall(category),
+                None => self.set_token(value)?,
+            },
+        };
+        Some(next.map_or_else(Vec::new, |index| self.activate(index)))
+    }
+
+    fn step(&self, forward: bool) -> usize {
+        let mut cycle: Vec<&str> = Vec::new();
+        for entry in &self.entries {
+            if !cycle.contains(&entry.name.as_str()) {
+                cycle.push(&entry.name);
+            }
+        }
+        let active_name = self.entries[self.active].name.as_str();
+        let position = cycle
+            .iter()
+            .position(|name| *name == active_name)
+            .unwrap_or_default();
+        let next = if forward {
+            (position + 1) % cycle.len()
+        } else {
+            (position + cycle.len() - 1) % cycle.len()
+        };
+        self.entry_for(cycle[next])
+    }
+
+    /// A category selector for the active category answers nothing.
+    fn recall(&self, category: KnownSoundModeCategory) -> Option<usize> {
+        let token = category.token();
+        if self.entries[self.active].category == token {
+            return None;
+        }
+        let first = self
+            .entries
+            .iter()
+            .position(|entry| entry.category == token)?;
+        Some(self.last_in_category.get(token).copied().unwrap_or(first))
+    }
+
+    /// `None`: a token the table does not know. `Some(None)`: ignored or already active.
+    fn set_token(&self, token: &str) -> Option<Option<usize>> {
+        let (name, mode) = MENU_NAMES
+            .iter()
+            .find(|(_, mode)| mode.mode.token() == token)?;
+        if !mode.direct || !self.entries.iter().any(|entry| entry.name == *name) {
+            return Some(None);
+        }
+        let index = self.entry_for(name);
+        Some((index != self.active).then_some(index))
+    }
+
+    /// The entry with `name` in the active category, else its first one.
+    fn entry_for(&self, name: &str) -> usize {
+        let category = &self.entries[self.active].category;
+        let in_active_category = self
+            .entries
+            .iter()
+            .position(|entry| entry.name == name && entry.category == *category);
+        in_active_category
+            .or_else(|| self.entries.iter().position(|entry| entry.name == name))
+            .unwrap_or(self.active)
+    }
+
+    fn activate(&mut self, index: usize) -> Vec<String> {
+        let category_changed = self.entries[index].category != self.entries[self.active].category;
+        self.active = index;
+        self.last_in_category
+            .insert(self.entries[index].category.clone(), index);
+        let mut lines = vec![format!("{SOUND_MODE_PREFIX}{}", self.active_token())];
+        if category_changed {
+            lines.push(self.category_line());
+        }
+        lines.extend(self.list());
+        lines.push(format!("{DISPLAY_NAME_PREFIX}{}", self.entries[index].name));
+        lines
+    }
+
+    fn list(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let flag = u8::from(index == self.active);
+                format!(
+                    "{MENU_PREFIX}{}{:02}{flag}{}",
+                    entry.category,
+                    index + 1,
+                    entry.name
+                )
+            })
+            .collect();
+        lines.push(MENU_END.to_owned());
+        lines
+    }
+
+    fn category_line(&self) -> String {
+        format!("{CATEGORY_PREFIX}{}", self.entries[self.active].category)
+    }
+}
+
+/// `DIRECT` is both the pure category's button and the Direct mode; the model treats it as the
+/// mode, which is what the device echoed.
+fn selector_category(value: &str) -> Option<KnownSoundModeCategory> {
+    match value {
+        "MOVIE" => Some(KnownSoundModeCategory::Movie),
+        "MUSIC" => Some(KnownSoundModeCategory::Music),
+        "GAME" => Some(KnownSoundModeCategory::Game),
+        _ => None,
+    }
+}

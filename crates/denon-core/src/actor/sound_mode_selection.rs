@@ -1,3 +1,104 @@
+//! Selecting one entry of the receiver's sound mode menu. Only the 11 basic modes take a direct
+//! `MS` set; every other entry is reached by stepping (`MSRIGHT`/`MSLEFT`), and the steps follow
+//! the receiver's own cycle across categories (probe 2026-10-24). So each decision is made again
+//! from the fresh menu after the previous command was confirmed.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use denon_protocol::{
+    Command, KnownSoundModeCategory, SoundMode, SoundModeCategory, SoundModeMenu,
+    SoundModeMenuEntry, menu_sound_mode,
+};
+
+/// Room above one step per distinct name: a category selector and one wandering step.
+const STEP_MARGIN: usize = 2;
+
+/// The entry to make active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Target {
+    pub category: KnownSoundModeCategory,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Next {
+    Done,
+    Send(Command),
+    Fail(SelectionFailure),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SelectionFailure {
+    NotInList,
+    NoActiveEntry,
+    TooManySteps,
+}
+
+impl fmt::Display for SelectionFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::NotInList => "the entry is not in the receiver's sound mode menu",
+            Self::NoActiveEntry => "the sound mode menu names no active entry",
+            Self::TooManySteps => "the entry was not reached within the step limit",
+        })
+    }
+}
+
+/// The most commands one selection may send, fixed from the menu at its start.
+pub(super) fn step_limit(menu: &SoundModeMenu) -> usize {
+    let names: BTreeSet<&str> = menu
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    names.len() + STEP_MARGIN
+}
+
+pub(super) fn next_command(
+    menu: &SoundModeMenu,
+    target: &Target,
+    commands_sent: usize,
+    limit: usize,
+) -> Next {
+    let wanted_category = SoundModeCategory::Known(target.category);
+    let in_category = |entry: &&SoundModeMenuEntry| entry.category == wanted_category;
+    let category_entries: Vec<&SoundModeMenuEntry> =
+        menu.entries.iter().filter(in_category).collect();
+    let Some(wanted) = category_entries
+        .iter()
+        .find(|entry| entry.name == target.name)
+    else {
+        return Next::Fail(SelectionFailure::NotInList);
+    };
+    let Some(active) = menu.entries.iter().find(|entry| entry.active) else {
+        return Next::Fail(SelectionFailure::NoActiveEntry);
+    };
+    if active.category == wanted_category && active.name == target.name {
+        return Next::Done;
+    }
+    if commands_sent >= limit {
+        return Next::Fail(SelectionFailure::TooManySteps);
+    }
+    let is_in_active_category = active.category == wanted_category;
+    let direct_mode = menu_sound_mode(&target.name).filter(|mode| mode.direct);
+    let categories_with_name = menu
+        .entries
+        .iter()
+        .filter(|entry| entry.name == target.name)
+        .count();
+    let needs_category_first =
+        !is_in_active_category && (direct_mode.is_none() || categories_with_name > 1);
+    if needs_category_first {
+        return Next::Send(Command::SelectSoundModeCategory(target.category));
+    }
+    if let Some(mode) = direct_mode {
+        return Next::Send(Command::SelectSoundMode(SoundMode::Known(mode.mode)));
+    }
+    let forward = active.number < wanted.number;
+    Next::Send(Command::StepSoundMode { forward })
+}
+
 #[cfg(test)]
 mod tests {
     use denon_protocol::{

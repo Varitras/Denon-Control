@@ -12,8 +12,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use denon_protocol::{
-    Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity, NowPlaying, QueryTarget,
-    ReceiverState, SpeakerMap, StateChange, VolumeDisplay, XmlElement, Zone, encode, parse_line,
+    Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity, KnownSoundModeCategory,
+    NowPlaying, QueryTarget, ReceiverState, SpeakerMap, StateChange, VolumeDisplay, XmlElement,
+    Zone, encode, parse_line,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -21,6 +22,7 @@ use tracing::Instrument;
 
 pub use self::pending::LONGEST_CONFIRM_DEADLINE;
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
+use self::sound_mode_selection::{Next, Target, next_command, step_limit};
 use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
 use crate::auxiliary::{Auxiliary, HeosSession, is_heos_source};
 use crate::configuration::DeviceConfiguration;
@@ -211,8 +213,8 @@ pub struct ReceiverHandle {
 
 impl ReceiverHandle {
     /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
-    /// passed (1 s, 3 s for the slow zone 2 commands). Fails at once while the receiver is not
-    /// online.
+    /// passed (1 s; 3 s for the slow zone 2 and sound mode commands). Fails at once while the
+    /// receiver is not online.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
         let (reply, answer) = oneshot::channel();
@@ -221,6 +223,44 @@ impl ReceiverHandle {
             .await
             .map_err(|_| Error::Shutdown)?;
         answer.await.map_err(|_| Error::Shutdown)?
+    }
+
+    /// Makes the entry `name` of `category` in the receiver's sound mode menu active: a direct
+    /// set for the basic modes, otherwise the category selector and single steps, each confirmed
+    /// and followed by a fresh menu before the next decision. Sends nothing when the entry is
+    /// already active.
+    pub async fn select_sound_mode_entry(
+        &self,
+        category: KnownSoundModeCategory,
+        name: &str,
+    ) -> Result<(), Error> {
+        let target = Target {
+            category,
+            name: name.to_owned(),
+        };
+        let menu_now = || {
+            self.snapshot()
+                .state
+                .audio
+                .sound_mode_menu
+                .unwrap_or_default()
+        };
+        let limit = step_limit(&menu_now());
+        let mut commands_sent = 0;
+        loop {
+            match next_command(&menu_now(), &target, commands_sent, limit) {
+                Next::Done => return Ok(()),
+                Next::Fail(failure) => {
+                    return Err(Error::SoundModeEntryNotReached(failure.to_string()));
+                }
+                Next::Send(command) => {
+                    self.send(command).await?;
+                    self.send(Command::Query(QueryTarget::SoundModeMenu))
+                        .await?;
+                    commands_sent += 1;
+                }
+            }
+        }
     }
 
     /// Changes from now on; see `Event::StateReset` for mirroring the state from events.

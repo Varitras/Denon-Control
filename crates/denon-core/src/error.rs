@@ -21,6 +21,8 @@ pub enum Error {
     Configuration(String),
     #[error("receiver connection has shut down")]
     Shutdown,
+    #[error("sound mode entry not reached: {0}")]
+    SoundModeEntryNotReached(String),
 }
 
 impl From<ProtocolError> for Error {

@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
-use denon_core::{AudioState, DeviceSettings, Identity, Snapshot, Volume, VolumeDisplay};
+use denon_core::{
+    AudioState, DeviceSettings, Identity, Snapshot, SoundModeMenu, Volume, VolumeDisplay,
+    menu_sound_mode,
+};
 use serde::Serialize;
 
 use super::layout::{Rows, decibels, joined, on_off, or_unknown, row, write_json, write_rows};
@@ -90,8 +93,59 @@ struct DiracSlotStateReport {
 }
 
 #[derive(Debug, Serialize)]
+struct MenuEntryReport {
+    category: String,
+    name: String,
+    active: bool,
+    /// The `MS` token the name table maps the name to; `None` when the name is not in it.
+    mode: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct SoundModeMenuReport {
+    category: Option<String>,
+    entries: Vec<MenuEntryReport>,
+}
+
+impl SoundModeMenuReport {
+    fn from_menu(menu: &SoundModeMenu) -> Self {
+        let entries = menu
+            .entries
+            .iter()
+            .map(|entry| MenuEntryReport {
+                category: entry.category.to_string(),
+                name: entry.name.clone(),
+                active: entry.active,
+                mode: menu_sound_mode(&entry.name).map(|mode| mode.mode.token().to_owned()),
+            })
+            .collect();
+        Self {
+            category: menu.category.as_ref().map(ToString::to_string),
+            entries,
+        }
+    }
+
+    fn rows(&self) -> Rows {
+        let mut rows = vec![row(
+            "Sound mode category",
+            or_unknown(self.category.clone()),
+        )];
+        for entry in &self.entries {
+            let mode = entry.mode.as_deref().unwrap_or("unknown");
+            let active = if entry.active { ", active" } else { "" };
+            rows.push(row(
+                format!("Sound mode menu {}", entry.category),
+                format!("{} ({mode}{active})", entry.name),
+            ));
+        }
+        rows
+    }
+}
+
+#[derive(Debug, Serialize)]
 struct AudioReport {
     audyssey_calibrated: Option<bool>,
+    sound_mode_menu: Option<SoundModeMenuReport>,
     dynamic_eq: Option<bool>,
     dynamic_volume: Option<String>,
     mult_eq: Option<String>,
@@ -113,6 +167,10 @@ impl AudioReport {
     fn from_state(audio: &AudioState) -> Self {
         Self {
             audyssey_calibrated: audio.audyssey_calibrated,
+            sound_mode_menu: audio
+                .sound_mode_menu
+                .as_ref()
+                .map(SoundModeMenuReport::from_menu),
             dynamic_eq: audio.dynamic_eq,
             dynamic_volume: audio.dynamic_volume.as_ref().map(ToString::to_string),
             mult_eq: audio.mult_eq.as_ref().map(ToString::to_string),
@@ -272,6 +330,9 @@ impl AudioReport {
         }
         for (channel, level) in &self.channel_volumes_db {
             rows.push(row(format!("Channel {channel} level"), decibels(*level)));
+        }
+        if let Some(menu) = &self.sound_mode_menu {
+            rows.extend(menu.rows());
         }
         for (index, slot) in &self.dirac_slots {
             let loaded = slot

@@ -486,6 +486,50 @@ async fn discover_finds_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn read_snapshot_reports_the_sound_mode_menu() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let snapshot: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    let menu = &snapshot["audio"]["sound_mode_menu"];
+    assert_eq!(menu["category"], "MOV");
+    let entries = menu["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 28);
+    let active: Vec<&serde_json::Value> = entries
+        .iter()
+        .filter(|entry| entry["active"] == true)
+        .collect();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0]["name"], "Multi Ch In");
+    assert_eq!(active[0]["mode"], "MULTI CH IN");
+    let unknown = entries
+        .iter()
+        .find(|entry| entry["name"] == "Multi In + Neural:X")
+        .expect("listed");
+    assert!(unknown["mode"].is_null());
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_text_lists_the_sound_mode_menu() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    for expected in [
+        "Sound mode category",
+        "Multi Ch In (MULTI CH IN, active)",
+        "Multi In + Neural:X (unknown)",
+    ] {
+        assert!(
+            result.stdout.contains(expected),
+            "{expected}: {}",
+            result.stdout
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn read_snapshot_text_lists_state_rows() {
     let (_receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
