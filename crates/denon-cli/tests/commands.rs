@@ -500,6 +500,42 @@ async fn read_snapshot_text_lists_state_rows() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn read_snapshot_reports_the_device_identity() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let snapshot: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    let identity = &snapshot["identity"];
+    assert_eq!(
+        identity["firmware"]["AVR"], "6000-1060-0071-9831",
+        "{identity}"
+    );
+    assert!(identity["serial"].is_string(), "{identity}");
+    assert!(identity.get("mac").is_some(), "{identity}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_text_lists_the_device_identity() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(result.stdout.contains("Firmware AVR"), "{}", result.stdout);
+    assert!(result.stdout.contains("Serial number"), "{}", result.stdout);
+}
+
+#[tokio::test(start_paused = true)]
+async fn now_playing_names_its_music_source() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
+    let result = run_in(environment, &["read", "now-playing"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(result.stdout.contains("TuneIn"), "{}", result.stdout);
+}
+
+#[tokio::test(start_paused = true)]
 async fn read_now_playing_without_heos_source_says_so() {
     let (_receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
