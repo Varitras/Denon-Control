@@ -1021,6 +1021,19 @@ async fn enter_does_not_apply_a_name_that_cannot_be_used() {
     assert_eq!(editing.backups(), 0);
 }
 
+#[tokio::test]
+async fn enter_on_a_name_that_cannot_be_used_keeps_the_field_focused() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name("bedroom");
+
+    editing.harness.key_press(Key::Enter);
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    assert!(editing.harness.get_by_role(Role::TextInput).is_focused());
+}
+
 #[test]
 fn the_message_window_switches_the_language() {
     let folder = tempfile::tempdir().expect("temporary folder");
