@@ -349,9 +349,86 @@ fn update_entry<K: Ord, V: PartialEq>(map: &mut BTreeMap<K, V>, key: K, value: V
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::change::{KnownSoundModeCategory, SoundModeCategory, SoundModeMenuEntry};
 
     fn volume(digits: &str) -> Volume {
         Volume::from_telnet(digits).unwrap()
+    }
+
+    fn entry(number: u8, active: bool, name: &str) -> SoundModeMenuEntry {
+        SoundModeMenuEntry {
+            category: SoundModeCategory::Known(KnownSoundModeCategory::Movie),
+            number,
+            active,
+            name: name.to_owned(),
+        }
+    }
+
+    fn receive_menu(state: &mut ReceiverState, entries: &[SoundModeMenuEntry]) -> Option<Changed> {
+        for entry in entries {
+            assert_eq!(
+                state.apply(StateChange::SoundModeMenuEntry(entry.clone())),
+                None
+            );
+        }
+        state.apply(StateChange::SoundModeMenuEnd)
+    }
+
+    #[test]
+    fn menu_is_published_on_end() {
+        let mut state = ReceiverState::default();
+        let entries = [entry(1, false, "Stereo"), entry(2, true, "Mono Movie")];
+        let changed = receive_menu(&mut state, &entries);
+        let menu = state.audio.sound_mode_menu.clone().expect("menu");
+        assert_eq!(menu.entries, entries);
+        assert_eq!(changed, Some(Changed::SoundModeMenu(menu)));
+        assert!(state.sound_mode_menu_incoming.is_empty());
+    }
+
+    #[test]
+    fn menu_without_end_is_not_published() {
+        let mut state = ReceiverState::default();
+        state.apply(StateChange::SoundModeMenuEntry(entry(1, true, "Stereo")));
+        assert_eq!(state.audio.sound_mode_menu, None);
+    }
+
+    #[test]
+    fn shorter_menu_replaces_longer_one() {
+        let mut state = ReceiverState::default();
+        receive_menu(
+            &mut state,
+            &[
+                entry(1, true, "Stereo"),
+                entry(2, false, "Dolby Surround"),
+                entry(3, false, "Matrix"),
+            ],
+        );
+        // An interrupted list followed by a new one starting at a lower number.
+        state.apply(StateChange::SoundModeMenuEntry(entry(1, false, "Stereo")));
+        let shorter = [entry(1, true, "Stereo"), entry(2, false, "Matrix")];
+        receive_menu(&mut state, &shorter);
+        assert_eq!(state.audio.sound_mode_menu.expect("menu").entries, shorter);
+    }
+
+    #[test]
+    fn same_menu_again_reports_no_change() {
+        let mut state = ReceiverState::default();
+        let entries = [entry(1, true, "Stereo")];
+        receive_menu(&mut state, &entries);
+        assert_eq!(receive_menu(&mut state, &entries), None);
+    }
+
+    #[test]
+    fn category_without_menu_creates_menu() {
+        let mut state = ReceiverState::default();
+        let music = SoundModeCategory::Known(KnownSoundModeCategory::Music);
+        assert_eq!(
+            state.apply(StateChange::SoundModeCategory(music.clone())),
+            Some(Changed::SoundModeCategory(music.clone()))
+        );
+        let menu = state.audio.sound_mode_menu.expect("menu");
+        assert!(menu.entries.is_empty());
+        assert_eq!(menu.category, Some(music));
     }
 
     #[test]
