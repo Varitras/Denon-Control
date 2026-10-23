@@ -168,7 +168,7 @@ texts! {
     VolumeDisplayRelative => ("Relativ (dB)", "Relative (dB)"),
     Lfe => ("LFE", "LFE"),
     DynamicCompression => ("Dynamikkompression", "Dynamic compression"),
-    CompressionAuto => ("Auto", "Auto"),
+    Automatic => ("Auto", "Auto"),
     CompressionLow => ("Niedrig", "Low"),
     CompressionMiddle => ("Mittel", "Medium"),
     CompressionHigh => ("Hoch", "High"),
@@ -177,6 +177,14 @@ texts! {
     FilterLoaded => ("geladen", "loaded"),
     FilterEmpty => ("leer", "empty"),
     MusicSource => ("Musikquelle", "Music source"),
+    FollowMainZone => ("Wie Hauptzone", "Follow main zone"),
+    Device => ("Gerät", "Device"),
+    EcoMode => ("ECO-Modus", "ECO mode"),
+    Dimmer => ("Display-Helligkeit", "Display brightness"),
+    DimmerBright => ("Hell", "Bright"),
+    DimmerDim => ("Gedimmt", "Dim"),
+    DimmerDark => ("Dunkel", "Dark"),
+    AutoStandby => ("Auto-Standby", "Auto standby"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {

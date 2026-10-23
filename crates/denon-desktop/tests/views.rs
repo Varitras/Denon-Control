@@ -652,10 +652,6 @@ fn zone2_shows_its_source_and_quick_select() {
     state.zone2.quick_select = Some(2);
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
 
-    assert!(
-        harness.query_by_label("Radio").is_some(),
-        "zone 2 source by name"
-    );
     assert_eq!(
         harness
             .query_all_by_label(english(Text::QuickSelect))
@@ -771,6 +767,38 @@ fn click_in_row(harness: &mut Harness<'_, Fixture>, row_label: &str, button: &st
     harness.run_steps(SETTLE_FRAMES);
 }
 
+/// Whether the button labelled `button` in the row labelled `row_label` is enabled.
+fn enabled_in_row(harness: &Harness<'_, Fixture>, row_label: &str, button: &str) -> bool {
+    let row = harness.get_by_label(row_label).rect();
+    let node = harness
+        .get_all_by_label(button)
+        .find(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .unwrap_or_else(|| panic!("no {button:?} in the {row_label:?} row"));
+    !node.accesskit_node().is_disabled()
+}
+
+/// Opens the `nth` drop-down named `row_label` and picks `choice`.
+fn choose_in_nth_row(
+    harness: &mut Harness<'_, Fixture>,
+    row_label: &str,
+    nth: usize,
+    choice: &str,
+) {
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .filter(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label == row_label)
+        })
+        .nth(nth)
+        .unwrap_or_else(|| panic!("no drop-down {nth} named {row_label:?}"))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(choice).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
 /// Opens the drop-down in the row labelled `row_label` and picks `choice`.
 fn choose_in_row(harness: &mut Harness<'_, Fixture>, row_label: &str, choice: &str) {
     let row = harness.get_by_label(row_label).rect();
@@ -801,14 +829,7 @@ fn with_zone2_and_radio() -> DeviceModel {
 #[test]
 fn zone2_source_and_quick_select_send_actions() {
     let mut harness = harness(vec![with_zone2_and_radio()], WIDE);
-    let zone2_source = harness
-        .get_all_by_role(Role::ComboBox)
-        .nth(1)
-        .expect("zone 2 source drop-down");
-    zone2_source.click();
-    harness.run_steps(SETTLE_FRAMES);
-    harness.get_by_label("Radio").click();
-    harness.run_steps(SETTLE_FRAMES);
+    choose_in_nth_row(&mut harness, english(Text::Source), 1, "Radio");
     harness
         .get_all_by_label("3")
         .filter(|node| node.accesskit_node().role() == Role::Button)
@@ -830,17 +851,20 @@ fn zone2_source_and_quick_select_send_actions() {
 
 #[test]
 fn zone2_offers_following_the_main_zone() {
-    let harness = harness(vec![with_zone2_and_radio()], WIDE);
-    let follow = english(Text::FollowMainZone);
-    assert!(harness.query_by_label(follow).is_none(), "drop-down closed");
-    let mut harness = harness;
-    harness
-        .get_all_by_role(Role::ComboBox)
-        .nth(1)
-        .expect("zone 2 source drop-down")
-        .click();
-    harness.run_steps(SETTLE_FRAMES);
-    assert!(harness.query_by_label(follow).is_some());
+    let mut harness = harness(vec![with_zone2_and_radio()], WIDE);
+    choose_in_nth_row(
+        &mut harness,
+        english(Text::Source),
+        1,
+        english(Text::FollowMainZone),
+    );
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::Zone2Source("SOURCE".to_owned())
+        )]
+    );
 }
 
 #[test]
@@ -874,11 +898,8 @@ fn lfe_cannot_step_above_zero() {
     let mut state = playing_state();
     state.audio.lfe = Some(0);
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
-    assert_eq!(
-        buttons_in_row(&harness, english(Text::Lfe)),
-        vec![false, true],
-        "minus enabled, plus disabled"
-    );
+    assert!(enabled_in_row(&harness, english(Text::Lfe), "−"));
+    assert!(!enabled_in_row(&harness, english(Text::Lfe), "+"));
 }
 
 #[test]

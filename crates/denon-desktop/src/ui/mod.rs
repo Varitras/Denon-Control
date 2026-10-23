@@ -4,6 +4,7 @@
 pub mod controls;
 pub mod device_dialog;
 pub mod device_info;
+pub mod device_settings;
 pub mod discovery;
 pub mod header;
 pub mod layout;
