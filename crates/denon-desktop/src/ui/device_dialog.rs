@@ -77,10 +77,14 @@ fn rename_body(ui: &mut Ui, language: Language, view: &DialogView, name: &mut St
     let submitted = ui
         .push_id(FIELD_SCOPE, |ui| {
             let field = ui.add(TextEdit::singleline(name).desired_width(f32::INFINITY));
-            if view.request_focus {
+            let submitted = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            // A single-line field drops the focus on Enter; with an unusable name the user
+            // keeps typing, so the field takes it back.
+            let refused = submitted && view.problem.is_some();
+            if view.request_focus || refused {
                 field.request_focus();
             }
-            field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
+            submitted
         })
         .inner;
     if let Some(problem) = view.problem {
