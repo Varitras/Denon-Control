@@ -404,6 +404,17 @@ mod tests {
         assert_eq!(responders, BTreeSet::from([target.ip()]));
     }
 
+    #[tokio::test]
+    async fn search_falls_back_to_the_default_interface_when_no_source_can_send() {
+        // A documentation address no interface of this host has: binding it fails.
+        let foreign: Ipv4Addr = "192.0.2.1".parse().unwrap();
+        let (target, _sources) = answer_one_source(Ipv4Addr::LOCALHOST).await;
+
+        let responders = search(target, &[foreign], Duration::from_millis(400)).await;
+
+        assert_eq!(responders, BTreeSet::from([target.ip()]));
+    }
+
     #[test]
     fn search_request_names_the_multicast_group() {
         let host = format!("HOST: {SSDP_MULTICAST_ADDRESS}:{SSDP_PORT}\r\n");
