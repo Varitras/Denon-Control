@@ -36,7 +36,10 @@ async fn closed_port() -> u16 {
 
 /// Serves `body` to every HTTP request on `address`, like a second receiver's port 8080.
 async fn serve_device_info(address: SocketAddr, body: &'static str) {
-    let listener = TcpListener::bind(address).await.unwrap();
+    serve_device_info_on(TcpListener::bind(address).await.unwrap(), body);
+}
+
+fn serve_device_info_on(listener: TcpListener, body: &'static str) {
     tokio::spawn(async move {
         loop {
             let Ok((mut stream, _)) = listener.accept().await else {
@@ -57,7 +60,11 @@ async fn serve_device_info(address: SocketAddr, body: &'static str) {
 
 /// Answers the first line with `reply`: the HEOS of a receiver that knows a peer.
 async fn serve_heos(reply: &'static str) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    serve_heos_at("127.0.0.1", reply).await
+}
+
+async fn serve_heos_at(host: &str, reply: &'static str) -> u16 {
+    let listener = TcpListener::bind((host, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         let Ok((stream, _)) = listener.accept().await else {
@@ -129,6 +136,63 @@ async fn heos_adds_receivers_silent_on_ssdp() {
     assert_eq!(result[0].name, "Living room");
     assert_eq!(result[1].name, "Bedroom");
     assert_eq!(result[1].model, "AVR-X3600H");
+}
+
+/// Answers a search from every address in `hosts`, like several receivers on the network.
+async fn answer_from(hosts: &'static [&'static str]) -> SocketAddr {
+    let responder = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let target = responder.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut buffer = [0_u8; 512];
+        let (_, source) = responder.recv_from(&mut buffer).await.unwrap();
+        for host in hosts {
+            let answering = UdpSocket::bind((*host, 0)).await.unwrap();
+            answering
+                .send_to(
+                    b"HTTP/1.1 200 OK
+ST: ssdp:all
+
+",
+                    source,
+                )
+                .await
+                .unwrap();
+        }
+    });
+    target
+}
+
+#[tokio::test]
+async fn heos_of_a_later_receiver_is_asked_when_the_first_cannot_answer() {
+    const THIRD_RECEIVER_HOST: &str = "127.0.0.3";
+    const PLAYERS: &str = r#"{"heos":{"command":"player/get_players","result":"success","message":""},"payload":[{"name":"Kitchen","pid":3,"model":"Denon AVR-X3600H","version":"1","ip":"127.0.0.3"}]}"#;
+    let first = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let device_info = first.local_addr().unwrap().port();
+    serve_device_info_on(first, X3600H_DEVICE_INFO);
+    for host in [SECOND_RECEIVER_HOST, THIRD_RECEIVER_HOST] {
+        serve_device_info(
+            SocketAddr::new(host.parse().unwrap(), device_info),
+            X3600H_DEVICE_INFO,
+        )
+        .await;
+    }
+    // Only the second receiver's HEOS answers; the first one's port is closed.
+    let heos = serve_heos_at(SECOND_RECEIVER_HOST, PLAYERS).await;
+    let ports = DevicePorts {
+        device_info,
+        heos,
+        ..DevicePorts::default()
+    };
+    let target = answer_from(&["127.0.0.1", SECOND_RECEIVER_HOST]).await;
+
+    let result = discover_receivers_with(target, ports, WAIT).await;
+
+    assert_eq!(
+        hosts(&result),
+        ["127.0.0.1", SECOND_RECEIVER_HOST, THIRD_RECEIVER_HOST],
+        "{result:?}"
+    );
+    assert_eq!(result[2].name, "Kitchen");
 }
 
 #[tokio::test]
