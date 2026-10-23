@@ -427,7 +427,10 @@ fn zone2_channel_mode_and_hdmi_audio_are_no_sources() {
 #[test]
 fn device_setting_lines_are_parsed() {
     let expectations = [
-        ("ECOAUTO", StateChange::Eco(EcoMode::Known(KnownEcoMode::Auto))),
+        (
+            "ECOAUTO",
+            StateChange::Eco(EcoMode::Known(KnownEcoMode::Auto)),
+        ),
         ("ECOON", StateChange::Eco(EcoMode::Known(KnownEcoMode::On))),
         (
             "DIM DAR",
@@ -459,7 +462,9 @@ fn device_setting_lines_are_parsed() {
     );
     assert_eq!(
         parsed("SSECOSTS ON"),
-        StateChange::Ignored { family: "SSECOSTS " }
+        StateChange::Ignored {
+            family: "SSECOSTS "
+        }
     );
 }
 

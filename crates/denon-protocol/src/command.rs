@@ -91,6 +91,12 @@ pub enum QueryTarget {
     ReferenceLevel,
     CinemaEq,
     LoudnessManagement,
+    Lfe,
+    DynamicCompression,
+    Eco,
+    Dimmer,
+    AutoStandby,
+    Zone2QuickSelect,
 }
 
 /// A group of state lines that answer a query or follow a relative command.
@@ -125,6 +131,11 @@ pub enum ChangeFamily {
     ReferenceLevel,
     CinemaEq,
     LoudnessManagement,
+    Lfe,
+    DynamicCompression,
+    Eco,
+    Dimmer,
+    AutoStandby,
 }
 
 impl ChangeFamily {
@@ -170,7 +181,12 @@ impl ChangeFamily {
             | (Self::MultEq, StateChange::MultEq(_))
             | (Self::ReferenceLevel, StateChange::ReferenceLevel(_))
             | (Self::CinemaEq, StateChange::CinemaEq(_))
-            | (Self::LoudnessManagement, StateChange::LoudnessManagement(_)) => true,
+            | (Self::LoudnessManagement, StateChange::LoudnessManagement(_))
+            | (Self::Lfe, StateChange::Lfe(_))
+            | (Self::DynamicCompression, StateChange::DynamicCompression(_))
+            | (Self::Eco, StateChange::Eco(_))
+            | (Self::Dimmer, StateChange::Dimmer(_))
+            | (Self::AutoStandby, StateChange::AutoStandby(_)) => true,
             _ => false,
         }
     }
@@ -232,6 +248,12 @@ impl QueryTarget {
             Self::ReferenceLevel => ChangeFamily::ReferenceLevel,
             Self::CinemaEq => ChangeFamily::CinemaEq,
             Self::LoudnessManagement => ChangeFamily::LoudnessManagement,
+            Self::Lfe => ChangeFamily::Lfe,
+            Self::DynamicCompression => ChangeFamily::DynamicCompression,
+            Self::Eco => ChangeFamily::Eco,
+            Self::Dimmer => ChangeFamily::Dimmer,
+            Self::AutoStandby => ChangeFamily::AutoStandby,
+            Self::Zone2QuickSelect => ChangeFamily::QuickSelect(Zone::Zone2),
         }
     }
 }

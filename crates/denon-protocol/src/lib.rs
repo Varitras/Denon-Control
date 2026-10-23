@@ -27,15 +27,16 @@ pub use status_lite::{StatusLite, parse_status_lite};
 pub use xml_tree::{XmlElement, parse_xml_tree};
 
 pub use change::{
-    Changed, Channel, DeviceIdentifier, DynamicCompression, DynamicVolumeLevel, KnownChannel,
-    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSource,
-    MultEqMode, SleepTimer, SoundMode, Source, StateChange, Zone,
+    AutoStandby, Changed, Channel, DeviceIdentifier, DimmerLevel, DynamicCompression,
+    DynamicVolumeLevel, EcoMode, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
+    KnownSoundMode, KnownSource, MultEqMode, SleepTimer, SoundMode, Source, StateChange, Zone,
 };
 pub use command::{ChangeFamily, CoalescingKey, Command, ConfirmationRule, QueryTarget};
 pub use error::ProtocolError;
 pub use level::ChannelLevel;
 pub use state::{
-    AudioState, DiracSlotState, Identity, ReceiverState, SignalState, SourceInfo,
+    AudioState, DeviceSettings, DiracSlotState, Identity, ReceiverState, SignalState, SourceInfo,
     UNRECOGNISED_LINE_CAPACITY, ZoneState,
 };
 pub use telnet::{encode, parse_line};

@@ -185,6 +185,9 @@ pub fn describe_change(change: &Changed) -> WatchLine {
         }
         Changed::CinemaEq(on) => WatchLine::new("cinema_eq", None, on_off(*on)),
         Changed::LoudnessManagement(on) => WatchLine::new("loudness_management", None, on_off(*on)),
+        Changed::Eco(mode) => WatchLine::new("eco", None, mode.to_string()),
+        Changed::Dimmer(level) => WatchLine::new("dimmer", None, level.to_string()),
+        Changed::AutoStandby(setting) => WatchLine::new("auto_standby", None, setting.to_string()),
         Changed::DiracActiveSlot(slot) => WatchLine::new(
             "dirac_active_slot",
             None,

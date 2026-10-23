@@ -842,6 +842,12 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "PSREFLEV 0",
         "PSCINEMA EQ.OFF",
         "PSLOM ON",
+        "PSLFE 00",
+        "PSDRC OFF",
+        "ECOAUTO",
+        "DIM DAR",
+        "STBYOFF",
+        "Z2QUICK0",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);

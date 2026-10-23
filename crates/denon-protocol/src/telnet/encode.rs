@@ -95,7 +95,9 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::Query(QueryTarget::Mute(zone) | QueryTarget::Sleep(zone)) => {
             zone_requirement(*zone)
         }
-        Command::Query(QueryTarget::Zone2) => Some(Requirement::Zone2),
+        Command::Query(QueryTarget::Zone2 | QueryTarget::Zone2QuickSelect) => {
+            Some(Requirement::Zone2)
+        }
         Command::DiracSlot(_)
         | Command::Query(QueryTarget::DiracSlot | QueryTarget::DiracSlots) => {
             Some(Requirement::Dirac)
@@ -132,7 +134,12 @@ fn requirement(command: &Command) -> Option<Requirement> {
             | QueryTarget::MultEq
             | QueryTarget::ReferenceLevel
             | QueryTarget::CinemaEq
-            | QueryTarget::LoudnessManagement,
+            | QueryTarget::LoudnessManagement
+            | QueryTarget::Lfe
+            | QueryTarget::DynamicCompression
+            | QueryTarget::Eco
+            | QueryTarget::Dimmer
+            | QueryTarget::AutoStandby,
         ) => None,
     }
 }
@@ -205,6 +212,12 @@ impl QueryTarget {
             Self::ReferenceLevel => "PSREFLEV ?",
             Self::CinemaEq => "PSCINEMA EQ. ?",
             Self::LoudnessManagement => "PSLOM ?",
+            Self::Lfe => "PSLFE ?",
+            Self::DynamicCompression => "PSDRC ?",
+            Self::Eco => "ECO?",
+            Self::Dimmer => "DIM ?",
+            Self::AutoStandby => "STBY?",
+            Self::Zone2QuickSelect => "Z2QUICK ?",
         }
     }
 }
