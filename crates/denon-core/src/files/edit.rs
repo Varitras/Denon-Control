@@ -191,6 +191,28 @@ pub fn apply_changes(
     path: &Path,
     changes: &[DeviceChange],
 ) -> Result<Configuration, ConfigurationEditError> {
+    edit_devices(path, |devices| {
+        for change in changes {
+            match change {
+                DeviceChange::Add(receiver) => devices.push(device_table(receiver)),
+                DeviceChange::UpdateHost {
+                    name,
+                    old_host,
+                    new_host,
+                    mac,
+                } => update_host(devices, name, old_host, new_host, mac.as_ref())?,
+            }
+        }
+        Ok(())
+    })
+}
+
+/// The one way a file is edited: parse with comments, let `edit` change the device list, check
+/// the result, keep a backup, write.
+fn edit_devices(
+    path: &Path,
+    edit: impl FnOnce(&mut ArrayOfTables) -> Result<(), ConfigurationEditError>,
+) -> Result<Configuration, ConfigurationEditError> {
     let text = fs::read_to_string(path).map_err(ConfigurationEditError::Read)?;
     let mut document: DocumentMut = text
         .parse()
@@ -199,17 +221,7 @@ pub fn apply_changes(
         .get_mut(DEVICES_KEY)
         .and_then(Item::as_array_of_tables_mut)
         .ok_or_else(|| invalid("no [[devices]] list"))?;
-    for change in changes {
-        match change {
-            DeviceChange::Add(receiver) => devices.push(device_table(receiver)),
-            DeviceChange::UpdateHost {
-                name,
-                old_host,
-                new_host,
-                mac,
-            } => update_host(devices, name, old_host, new_host, mac.as_ref())?,
-        }
-    }
+    edit(devices)?;
     let edited = document.to_string();
     let configuration =
         Configuration::from_toml(&edited).map_err(ConfigurationEditError::Invalid)?;
@@ -217,6 +229,105 @@ pub fn apply_changes(
     Ok(configuration)
 }
 
+/// Why a device name cannot be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameProblem {
+    Empty,
+    /// The CLI addresses every device with `all`.
+    Reserved,
+    Taken,
+}
+
+impl fmt::Display for NameProblem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let reason = match self {
+            Self::Empty => "is empty",
+            Self::Reserved => "is reserved",
+            Self::Taken => "is used already",
+        };
+        formatter.write_str(reason)
+    }
+}
+
+/// Checks a new name for the device `current` against the names in use. Names compare without
+/// regard to ASCII case; the device may keep its own name in another spelling.
+pub fn check_device_name(
+    names: &[String],
+    current: &str,
+    new_name: &str,
+) -> Result<(), NameProblem> {
+    let new_name = new_name.trim();
+    if new_name.is_empty() {
+        return Err(NameProblem::Empty);
+    }
+    if new_name.eq_ignore_ascii_case(RESERVED_NAME) {
+        return Err(NameProblem::Reserved);
+    }
+    let taken = names
+        .iter()
+        .filter(|name| !name.eq_ignore_ascii_case(current))
+        .any(|name| name.eq_ignore_ascii_case(new_name));
+    if taken {
+        return Err(NameProblem::Taken);
+    }
+    Ok(())
+}
+
+/// Renames a device in the file; the file is kept safe as in [`apply_changes`]. The device is
+/// found by its current name, so a file that no longer has it is refused.
+pub fn rename_device(
+    path: &Path,
+    name: &str,
+    new_name: &str,
+) -> Result<Configuration, ConfigurationEditError> {
+    let new_name = new_name.trim();
+    edit_devices(path, |devices| {
+        let names: Vec<String> = devices.iter().filter_map(table_name).collect();
+        check_device_name(&names, name, new_name)
+            .map_err(|problem| invalid(&format!("the new name {new_name:?} {problem}")))?;
+        let position = device_position(devices, name)?;
+        let current = devices
+            .get_mut(position)
+            .and_then(|table| table.get_mut(NAME_KEY))
+            .and_then(Item::as_value_mut)
+            .ok_or_else(|| invalid(&format!("device {name:?} has no name")))?;
+        let decor = current.decor().clone();
+        *current = Value::from(new_name);
+        *current.decor_mut() = decor;
+        Ok(())
+    })
+}
+
+/// Removes a device from the file; the file is kept safe as in [`apply_changes`]. The last
+/// device cannot go: a configuration needs one.
+pub fn remove_device(path: &Path, name: &str) -> Result<Configuration, ConfigurationEditError> {
+    edit_devices(path, |devices| {
+        let position = device_position(devices, name)?;
+        devices.remove(position);
+        Ok(())
+    })
+}
+
+/// Moves the file aside as a backup that is never overwritten, and returns where it went.
+pub fn backup_configuration(path: &Path) -> io::Result<PathBuf> {
+    let backup = free_backup_path(path)?;
+    fs::rename(path, &backup)?;
+    Ok(backup)
+}
+
+fn table_name(table: &Table) -> Option<String> {
+    table
+        .get(NAME_KEY)
+        .and_then(Item::as_str)
+        .map(str::to_owned)
+}
+
+fn device_position(devices: &ArrayOfTables, name: &str) -> Result<usize, ConfigurationEditError> {
+    devices
+        .iter()
+        .position(|table| table_name(table).is_some_and(|found| found.eq_ignore_ascii_case(name)))
+        .ok_or_else(|| invalid(&format!("no device named {name:?}")))
+}
 fn invalid(reason: &str) -> ConfigurationEditError {
     ConfigurationEditError::Invalid(Error::Configuration(reason.to_owned()))
 }
@@ -784,5 +895,108 @@ mac = \"{OTHER_MAC}\"
         apply_changes(&path, &[DeviceChange::Add(found("L", "M", "192.0.2.54"))]).unwrap();
 
         assert_eq!(backups(folder.path()), [COMMENTED, after_first.as_str()]);
+    }
+
+    #[test]
+    fn rename_keeps_comments_and_writes_backup() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(&path, COMMENTED).unwrap();
+
+        let written = rename_device(&path, "zebra", "  Den ").unwrap();
+
+        assert_eq!(written.devices[0].name, "Den");
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text, COMMENTED.replace("\"Zebra\"", "\"Den\""));
+        assert_eq!(backups(folder.path()), [COMMENTED]);
+    }
+
+    #[test]
+    fn rename_to_a_taken_reserved_or_empty_name_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(&path, COMMENTED).unwrap();
+
+        for name in ["apple", "ALL", "  "] {
+            let error = rename_device(&path, "Zebra", name).unwrap_err();
+            assert!(
+                matches!(error, ConfigurationEditError::Invalid(_)),
+                "{name}: {error:?}"
+            );
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), COMMENTED);
+        assert!(backups(folder.path()).is_empty());
+    }
+
+    #[test]
+    fn rename_of_an_unknown_device_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(&path, COMMENTED).unwrap();
+
+        let error = rename_device(&path, "Nobody", "Den").unwrap_err();
+
+        assert!(matches!(error, ConfigurationEditError::Invalid(_)));
+        assert_eq!(fs::read_to_string(&path).unwrap(), COMMENTED);
+    }
+
+    #[test]
+    fn a_device_may_change_the_case_of_its_own_name() {
+        let names = ["Zebra".to_owned(), "Apple".to_owned()];
+        assert_eq!(check_device_name(&names, "Zebra", "zebra"), Ok(()));
+        assert_eq!(
+            check_device_name(&names, "Zebra", "APPLE"),
+            Err(NameProblem::Taken)
+        );
+        assert_eq!(
+            check_device_name(&names, "Zebra", "All"),
+            Err(NameProblem::Reserved)
+        );
+        assert_eq!(
+            check_device_name(&names, "Zebra", " "),
+            Err(NameProblem::Empty)
+        );
+    }
+
+    #[test]
+    fn remove_keeps_the_other_entries_and_writes_backup() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(&path, COMMENTED).unwrap();
+
+        let written = remove_device(&path, "APPLE").unwrap();
+
+        assert_eq!(written.devices.len(), 1);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# my receivers\n\n[[devices]]\nname = \"Zebra\"  # first"));
+        assert!(!text.contains("Apple"));
+        assert_eq!(backups(folder.path()), [COMMENTED]);
+    }
+
+    #[test]
+    fn the_last_device_cannot_be_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        let single = "[[devices]]\nname = \"Only\"\nhost = \"192.0.2.10\"\n";
+        fs::write(&path, single).unwrap();
+
+        let error = remove_device(&path, "Only").unwrap_err();
+
+        assert!(matches!(error, ConfigurationEditError::Invalid(_)));
+        assert_eq!(fs::read_to_string(&path).unwrap(), single);
+        assert!(backups(folder.path()).is_empty());
+    }
+
+    #[test]
+    fn backup_moves_the_file_aside_without_overwriting_older_backups() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(&path, "first").unwrap();
+        backup_configuration(&path).unwrap();
+        fs::write(&path, "second").unwrap();
+        backup_configuration(&path).unwrap();
+
+        assert!(!path.exists());
+        assert_eq!(backups(folder.path()), ["first", "second"]);
     }
 }

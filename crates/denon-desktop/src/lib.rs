@@ -19,6 +19,7 @@ use crate::model::action::Action;
 use crate::model::device::DeviceModel;
 use crate::settings::{DesktopState, save_state};
 use crate::text::Language;
+use crate::ui::device_dialog::DialogKind;
 use crate::ui::header::{self, Answer, HeaderRequest};
 use crate::ui::{ViewState, layout, theme};
 
@@ -34,6 +35,8 @@ pub struct Dashboard {
     confirming_power_off: Option<String>,
     /// The device menu asked for the search for receivers; the app answers it.
     search_requested: bool,
+    /// The device menu asked to rename or remove the shown device; the app answers it.
+    dialog_requested: Option<DialogKind>,
     theme_applied: bool,
 }
 
@@ -49,6 +52,7 @@ impl Dashboard {
             state_folder,
             confirming_power_off: None,
             search_requested: false,
+            dialog_requested: None,
             theme_applied: false,
         }
     }
@@ -80,6 +84,11 @@ impl Dashboard {
         std::mem::take(&mut self.search_requested)
     }
 
+    /// The dialog the device menu asked for since the last call.
+    pub fn take_dialog_request(&mut self) -> Option<DialogKind> {
+        self.dialog_requested.take()
+    }
+
     /// egui keeps a style per OS theme; the app's tokens follow the OS light or dark mode.
     pub fn follow_system_theme(&mut self, ctx: &Context) {
         let dark = ctx
@@ -100,6 +109,8 @@ impl Dashboard {
             HeaderRequest::Loud(loud) => self.view.loud = loud,
             HeaderRequest::Language(language) => self.change_language(language),
             HeaderRequest::SearchForReceivers => self.search_requested = true,
+            HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
+            HeaderRequest::RemoveDevice => self.dialog_requested = Some(DialogKind::Remove),
             HeaderRequest::AskSystemPowerOff => {
                 self.confirming_power_off =
                     devices.get(self.selected).map(|model| model.name.clone());
@@ -107,7 +118,8 @@ impl Dashboard {
         }
     }
 
-    fn change_language(&mut self, language: Language) {
+    /// Applies and stores the language chosen on any screen.
+    pub fn change_language(&mut self, language: Language) {
         self.view.language = language;
         let state = DesktopState {
             language: Some(language),

@@ -27,6 +27,10 @@ pub enum HeaderRequest {
     AskSystemPowerOff,
     /// Open the search for receivers over the dashboard.
     SearchForReceivers,
+    /// Ask for a new name for the selected device.
+    RenameDevice,
+    /// Ask before removing the selected device from the configuration.
+    RemoveDevice,
 }
 
 /// How the confirmation was closed.
@@ -55,7 +59,7 @@ pub fn show(
         let tab = tabs(ui, devices, selected, view.language);
         let settings = ui
             .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let language = language_switch(ui, view.language);
+                let language = language_switch(ui, view.language).map(HeaderRequest::Language);
                 let loud = loud_switch(ui, view);
                 let menu = device_menu(ui, devices.get(selected), view.language);
                 language.or(loud).or(menu)
@@ -86,8 +90,19 @@ fn tabs(
     request
 }
 
+/// The switch alone in a row at the right edge, for the screens that have no header.
+pub fn language_bar(ui: &mut Ui, current: Language) -> Option<Language> {
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            language_switch(ui, current)
+        })
+        .inner
+    })
+    .inner
+}
+
 /// Drawn right to left: "DE | EN" reads left to right.
-fn language_switch(ui: &mut Ui, current: Language) -> Option<HeaderRequest> {
+fn language_switch(ui: &mut Ui, current: Language) -> Option<Language> {
     let mut request = None;
     let choices = [
         (Language::English, Text::LanguageEnglish),
@@ -100,7 +115,7 @@ fn language_switch(ui: &mut Ui, current: Language) -> Option<HeaderRequest> {
         let selected = language == current;
         let clicked = ui.selectable_label(selected, tr(current, text)).clicked();
         if clicked && !selected {
-            request = Some(HeaderRequest::Language(language));
+            request = Some(language);
         }
     }
     request
@@ -124,15 +139,25 @@ fn device_menu(
     });
     ui.menu_button(tr(language, Text::DeviceMenu), |ui| {
         let search = ui.button(tr(language, Text::SearchFromMenu)).clicked();
+        let has_device = model.is_some();
+        let rename = Button::new(tr(language, Text::DeviceRename));
+        let rename = ui.add_enabled(has_device, rename).clicked();
+        let remove = Button::new(tr(language, Text::DeviceRemove));
+        let remove = ui.add_enabled(has_device, remove).clicked();
         let button = Button::new(tr(language, Text::SwitchReceiverOff));
         let switch_off = ui.add_enabled(can_switch_off, button).clicked();
-        if search || switch_off {
+        if search || rename || remove || switch_off {
             ui.close();
         }
-        if search {
-            return Some(HeaderRequest::SearchForReceivers);
-        }
-        switch_off.then_some(HeaderRequest::AskSystemPowerOff)
+        let requests = [
+            (search, HeaderRequest::SearchForReceivers),
+            (rename, HeaderRequest::RenameDevice),
+            (remove, HeaderRequest::RemoveDevice),
+            (switch_off, HeaderRequest::AskSystemPowerOff),
+        ];
+        requests
+            .into_iter()
+            .find_map(|(clicked, request)| clicked.then_some(request))
     })
     .inner
     .flatten()

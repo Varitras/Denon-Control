@@ -2,10 +2,12 @@
 //! state and reports actions, never sends.
 
 pub mod controls;
+pub mod device_dialog;
 pub mod discovery;
 pub mod header;
 pub mod layout;
 pub mod problem;
+pub mod setup;
 pub mod signal;
 pub mod sound;
 pub mod speaker_grid;

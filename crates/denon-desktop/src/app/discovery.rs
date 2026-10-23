@@ -37,11 +37,11 @@ pub enum Notice {
     NotAReceiver(String),
     /// `config.toml` exists although the search started without one; it was left alone.
     ConfigurationAppeared,
-    WriteFailed(String),
+    WriteFailed,
     /// The edit of an existing `config.toml` was refused; nothing was written.
-    EditFailed(String),
+    EditFailed,
     /// `config.toml` could not be read, so there is nothing to compare the receivers with.
-    ConfigurationUnreadable(String),
+    ConfigurationUnreadable,
     /// `config.toml` differs from what the found receivers were compared with.
     ConfigurationChanged,
 }
@@ -53,11 +53,9 @@ impl Notice {
             Self::InvalidAddress => (Text::NoticeInvalidAddress, None),
             Self::NotAReceiver(host) => (Text::NoticeNotAReceiver, Some(host.clone())),
             Self::ConfigurationAppeared => (Text::NoticeConfigurationAppeared, None),
-            Self::WriteFailed(reason) => (Text::NoticeWriteFailed, Some(reason.clone())),
-            Self::EditFailed(reason) => (Text::NoticeEditFailed, Some(reason.clone())),
-            Self::ConfigurationUnreadable(reason) => {
-                (Text::NoticeConfigurationUnreadable, Some(reason.clone()))
-            }
+            Self::WriteFailed => (Text::NoticeWriteFailed, None),
+            Self::EditFailed => (Text::NoticeEditFailed, None),
+            Self::ConfigurationUnreadable => (Text::NoticeConfigurationUnreadable, None),
             Self::ConfigurationChanged => (Text::NoticeConfigurationChanged, None),
         }
     }
@@ -89,9 +87,9 @@ impl DiscoveryState {
 
     /// For the device menu when `config.toml` cannot be read: it shows why and searches nothing,
     /// because every receiver would look new.
-    pub fn unreadable(reason: String) -> Self {
+    pub fn unreadable() -> Self {
         let mut state = Self::with_configuration(None);
-        state.notice = Some(Notice::ConfigurationUnreadable(reason));
+        state.notice = Some(Notice::ConfigurationUnreadable);
         state.blocked = true;
         state
     }
@@ -325,14 +323,11 @@ mod tests {
 
     #[test]
     fn an_unreadable_configuration_blocks_the_search_and_says_why() {
-        let mut state = DiscoveryState::unreadable("broken".to_owned());
+        let mut state = DiscoveryState::unreadable();
         assert!(!state.can_search());
         assert!(!state.begin_search());
         assert_eq!(*state.phase(), Phase::Idle);
-        assert_eq!(
-            state.notice(),
-            Some(&Notice::ConfigurationUnreadable("broken".to_owned()))
-        );
+        assert_eq!(state.notice(), Some(&Notice::ConfigurationUnreadable));
     }
 
     #[test]
@@ -603,12 +598,12 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_edit_keeps_the_list_and_shows_the_reason() {
+    fn a_failed_edit_keeps_the_list_and_shows_a_notice() {
         let mut state = edited();
 
-        state.apply_failed(Notice::EditFailed("no [[devices]] list".to_owned()));
+        state.apply_failed(Notice::EditFailed);
 
-        assert!(matches!(state.notice(), Some(Notice::EditFailed(_))));
+        assert_eq!(state.notice(), Some(&Notice::EditFailed));
         assert_eq!(state.checked_changes().len(), 2);
     }
 

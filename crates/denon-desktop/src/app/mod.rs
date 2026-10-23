@@ -1,5 +1,6 @@
 //! The window: either the running dashboard or, when the app cannot start, a message window.
 
+mod device_dialog;
 mod discovery;
 mod problem;
 pub mod search;
@@ -11,12 +12,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use denon_core::files::{
-    CONFIGURATION_FILE, ConfigurationLoadError, DeviceChange, apply_changes, create_configuration,
-    load_configuration,
+    CONFIGURATION_FILE, ConfigurationLoadError, DeviceChange, apply_changes, backup_configuration,
+    create_configuration, load_configuration,
 };
 use denon_core::{Configuration, FoundReceiver};
 use eframe::egui::{CentralPanel, Context, Ui};
 
+use self::device_dialog::DeviceDialog;
 use self::discovery::{DiscoveryState, Notice, Phase};
 use self::problem::StartupProblem;
 use self::search::{Discoverer, Lookup, LookupResult, SearchJob, Services};
@@ -24,11 +26,13 @@ use self::session::Session;
 use crate::Dashboard;
 use crate::bridge::Bridge;
 use crate::settings::load_state;
-use crate::text::{Language, system_language};
+use crate::text::{Language, Text, system_language};
 use crate::ui::discovery::{
     self as discovery_view, DiscoveryAction, DiscoveryView, NoticeView, RowKind,
 };
+use crate::ui::header;
 use crate::ui::problem as problem_view;
+use crate::ui::setup as setup_view;
 
 pub struct DenonApp {
     /// The executable's folder, where `config.toml` lives.
@@ -38,27 +42,31 @@ pub struct DenonApp {
     services: Services,
     /// The search opened from the device menu over the running dashboard.
     menu_search: Option<Search>,
+    /// The question the device menu opened: a new name, or the confirmation of a removal.
+    device_dialog: Option<DeviceDialog>,
 }
 
 enum Content {
     Running(Session),
+    /// There is no `config.toml`: the search for receivers creates it.
+    Setup(Box<Search>),
     /// The app could not start; no bridge exists.
     Failed(Failure),
     /// The window is closing and the receivers are disconnected.
     Closed,
 }
 
-/// Why the app is not running, and, when `config.toml` is missing, the search that can fix it.
 struct Failure {
     problem: StartupProblem,
-    search: Option<Box<Search>>,
+    /// Moving the unusable file aside failed when the user asked to set up again.
+    backup_failed: bool,
 }
 
 impl Failure {
-    fn without_search(problem: StartupProblem) -> Self {
+    fn new(problem: StartupProblem) -> Self {
         Self {
             problem,
-            search: None,
+            backup_failed: false,
         }
     }
 }
@@ -185,43 +193,51 @@ fn receiver_label(receiver: &FoundReceiver) -> String {
 impl DenonApp {
     /// Reads `config.toml` and the saved language from `folder` (the executable's folder) and
     /// connects to the configured receivers; the bridge calls `waker` when the window has
-    /// something to collect. Any problem becomes the message window.
+    /// something to collect. A missing `config.toml` opens the setup screen, any other problem
+    /// the message window.
     pub fn start(folder: io::Result<PathBuf>, waker: impl Fn() + Send + Sync + 'static) -> Self {
         let services = Services::network(waker);
-        let folder = match folder {
-            Ok(folder) => folder,
+        match folder {
+            Ok(folder) => Self::start_with(folder, services),
             Err(error) => {
-                let failure = Failure::without_search(StartupProblem::FolderUnknown(error));
-                return Self::failed(PathBuf::new(), system_language(), failure, services);
+                tracing::error!(%error, "the program's folder is not known");
+                let problem = StartupProblem::FolderUnknown;
+                Self::failed(PathBuf::new(), system_language(), problem, services)
             }
-        };
+        }
+    }
+
+    /// `start` with the given lookups and connections instead of the network's.
+    pub fn start_with(folder: PathBuf, services: Services) -> Self {
         match load_configuration(&folder.join(CONFIGURATION_FILE)) {
             Ok(configuration) => {
                 let names = device_names(&configuration);
                 let bridge = (services.launcher)(configuration);
                 Self::with_bridge(folder, &names, bridge, services)
             }
-            Err(ConfigurationLoadError::Missing { .. }) => {
-                Self::missing_configuration(folder, services)
-            }
+            Err(ConfigurationLoadError::Missing { .. }) => Self::setup(folder, services),
             Err(error) => {
+                tracing::error!(%error, "the configuration cannot be used");
                 let language = saved_language(&folder);
-                let problem = StartupProblem::Configuration(error);
-                Self::failed(folder, language, Failure::without_search(problem), services)
+                let problem = StartupProblem::SettingsUnusable;
+                Self::failed(folder, language, problem, services)
             }
         }
     }
 
-    /// The message window for a missing `config.toml`, with the search for receivers that can
-    /// create it; `start` is this with the real network.
-    pub fn missing_configuration(folder: PathBuf, services: Services) -> Self {
+    /// The setup screen: it searches for receivers by itself and creates `config.toml` from the
+    /// ones the user keeps.
+    fn setup(folder: PathBuf, services: Services) -> Self {
         let language = saved_language(&folder);
-        let path = folder.join(CONFIGURATION_FILE);
-        let failure = Failure {
-            problem: StartupProblem::Configuration(ConfigurationLoadError::Missing { path }),
-            search: Some(Box::new(Search::new(DiscoveryState::new()))),
-        };
-        Self::failed(folder, language, failure, services)
+        let search = Box::new(Search::new(DiscoveryState::new()));
+        Self {
+            dashboard: Dashboard::new(language, folder.clone()),
+            folder,
+            content: Content::Setup(search),
+            services,
+            menu_search: None,
+            device_dialog: None,
+        }
     }
 
     /// Runs with an already started bridge; `start` is this with the configured receivers.
@@ -239,16 +255,23 @@ impl DenonApp {
             folder,
             services,
             menu_search: None,
+            device_dialog: None,
         }
     }
 
-    fn failed(folder: PathBuf, language: Language, failure: Failure, services: Services) -> Self {
+    fn failed(
+        folder: PathBuf,
+        language: Language,
+        problem: StartupProblem,
+        services: Services,
+    ) -> Self {
         Self {
             dashboard: Dashboard::new(language, folder.clone()),
             folder,
-            content: Content::Failed(failure),
+            content: Content::Failed(Failure::new(problem)),
             services,
             menu_search: None,
+            device_dialog: None,
         }
     }
 
@@ -260,13 +283,11 @@ impl DenonApp {
         }
         let session = match &mut self.content {
             Content::Running(session) => session,
-            Content::Failed(failure) => {
-                if let Some(search) = &mut failure.search {
-                    search.collect();
-                }
+            Content::Setup(search) => {
+                search.collect();
                 return;
             }
-            Content::Closed => return,
+            Content::Failed(_) | Content::Closed => return,
         };
         let now = ctx.input(|input| input.time);
         let loud = self.dashboard.view.loud;
@@ -286,30 +307,75 @@ impl DenonApp {
                 session.dispatch(requests, now, dashboard.view.loud);
                 request_repaint_at_deadline(ui.ctx(), session, now);
             }
-            Content::Failed(failure) => {
+            Content::Setup(search) => {
                 self.dashboard.follow_system_theme(ui.ctx());
-                let message = failure.problem.message();
                 let language = self.dashboard.view.language;
-                let search = &mut failure.search;
-                let actions = CentralPanel::default()
+                if search.state.phase() == &Phase::Idle {
+                    let discoverer = &self.services.discoverer;
+                    search.perform(DiscoveryAction::Search, discoverer, ui.ctx());
+                }
+                let view = search.view();
+                let (chosen, actions) = CentralPanel::default()
                     .show(ui, |ui| {
-                        problem_view::show(ui, &message, |ui| search_section(ui, language, search))
+                        let chosen = header::language_bar(ui, language);
+                        (
+                            chosen,
+                            setup_view::show(ui, language, &view, &mut search.address),
+                        )
                     })
                     .inner;
-                self.handle_search(actions, ui.ctx());
+                self.choose_language(chosen);
+                self.handle_setup(actions, ui.ctx());
+            }
+            Content::Failed(failure) => {
+                self.dashboard.follow_system_theme(ui.ctx());
+                let language = self.dashboard.view.language;
+                let notice = failure.backup_failed.then_some(Text::SetupBackupFailed);
+                let view = failure.problem.view(notice);
+                let (chosen, set_up) = CentralPanel::default()
+                    .show(ui, |ui| {
+                        let chosen = header::language_bar(ui, language);
+                        (chosen, problem_view::show(ui, language, &view))
+                    })
+                    .inner;
+                self.choose_language(chosen);
+                if set_up {
+                    self.set_up_again();
+                }
             }
             Content::Closed => {}
         }
         self.show_menu_search(ui.ctx());
+        self.show_device_dialog(ui.ctx());
     }
 
-    fn handle_search(&mut self, actions: Vec<DiscoveryAction>, ctx: &Context) {
+    fn choose_language(&mut self, chosen: Option<Language>) {
+        if let Some(language) = chosen {
+            self.dashboard.change_language(language);
+        }
+    }
+
+    /// Moves the unusable `config.toml` aside as a backup and opens the setup screen. A file
+    /// that vanished meanwhile needs no backup; any other failure keeps the message window.
+    fn set_up_again(&mut self) {
+        let path = self.folder.join(CONFIGURATION_FILE);
+        let outcome = backup_configuration(&path);
+        let vanished = outcome
+            .as_ref()
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound);
+        if let (Err(error), false) = (&outcome, vanished) {
+            tracing::error!(%error, "cannot move the unusable configuration aside");
+            if let Content::Failed(failure) = &mut self.content {
+                failure.backup_failed = true;
+            }
+            return;
+        }
+        self.open_setup();
+    }
+
+    fn handle_setup(&mut self, actions: Vec<DiscoveryAction>, ctx: &Context) {
         for action in actions {
-            let Content::Failed(Failure {
-                search: Some(search),
-                ..
-            }) = &mut self.content
-            else {
+            let Content::Setup(search) = &mut self.content else {
                 return;
             };
             let discoverer = &self.services.discoverer;
@@ -347,7 +413,10 @@ impl DenonApp {
                 search.perform(DiscoveryAction::Search, &self.services.discoverer, ctx);
                 search
             }
-            Err(error) => Search::new(DiscoveryState::unreadable(error.to_string())),
+            Err(error) => {
+                tracing::error!(%error, "the configuration cannot be read for the search");
+                Search::new(DiscoveryState::unreadable())
+            }
         };
         self.menu_search = Some(search);
     }
@@ -381,8 +450,8 @@ impl DenonApp {
         let current = match load_configuration(&path) {
             Ok(current) => current,
             Err(error) => {
-                let notice = Notice::ConfigurationUnreadable(error.to_string());
-                search.state.apply_failed(notice);
+                tracing::error!(%error, "the configuration cannot be read");
+                search.state.apply_failed(Notice::ConfigurationUnreadable);
                 return;
             }
         };
@@ -392,10 +461,14 @@ impl DenonApp {
             return;
         }
         match apply_changes(&path, &changes) {
-            Ok(written) => self.restart(written),
-            Err(error) => search
-                .state
-                .apply_failed(Notice::EditFailed(error.to_string())),
+            Ok(written) => {
+                let shown = self.shown_device();
+                self.restart(written, shown);
+            }
+            Err(error) => {
+                tracing::error!(%error, "the configuration cannot be edited");
+                search.state.apply_failed(Notice::EditFailed);
+            }
         }
     }
 
@@ -403,9 +476,8 @@ impl DenonApp {
     /// a receiver may allow a single Telnet client; if an old connection outlives the deadline
     /// the new ones retry until it has ended. Open notices and pending requests of the old
     /// models are dropped with them.
-    fn restart(&mut self, configuration: Configuration) {
+    fn restart(&mut self, configuration: Configuration, shown: Option<String>) {
         let names = device_names(&configuration);
-        let shown = self.shown_device();
         if let Content::Running(session) = mem::replace(&mut self.content, Content::Closed) {
             session.shutdown();
         }
@@ -415,6 +487,17 @@ impl DenonApp {
             .and_then(|name| names.iter().position(|candidate| *candidate == name))
             .unwrap_or(0);
         self.menu_search = None;
+        self.device_dialog = None;
+    }
+
+    /// Shuts the connections down and opens the setup screen with a fresh search.
+    fn open_setup(&mut self) {
+        if let Content::Running(session) = mem::replace(&mut self.content, Content::Closed) {
+            session.shutdown();
+        }
+        self.menu_search = None;
+        self.device_dialog = None;
+        self.content = Content::Setup(Box::new(Search::new(DiscoveryState::new())));
     }
 
     fn shown_device(&self) -> Option<String> {
@@ -428,11 +511,7 @@ impl DenonApp {
     /// Writes `config.toml` from the checked receivers and starts the dashboard like a normal
     /// start. A file that appeared since the window opened is never overwritten.
     fn apply_search(&mut self) {
-        let Content::Failed(Failure {
-            problem,
-            search: Some(search),
-        }) = &mut self.content
-        else {
+        let Content::Setup(search) = &mut self.content else {
             return;
         };
         let receivers = search.state.checked_receivers();
@@ -441,9 +520,10 @@ impl DenonApp {
         }
         let path = self.folder.join(CONFIGURATION_FILE);
         if let Err(error) = create_configuration(&path, &receivers) {
+            tracing::error!(%error, "the configuration cannot be written");
             let notice = match error.kind() {
                 ErrorKind::AlreadyExists => Notice::ConfigurationAppeared,
-                _ => Notice::WriteFailed(error.to_string()),
+                _ => Notice::WriteFailed,
             };
             search.state.apply_failed(notice);
             return;
@@ -454,7 +534,11 @@ impl DenonApp {
                 let bridge = (self.services.launcher)(configuration);
                 self.content = running_or_failed(&names, bridge);
             }
-            Err(error) => *problem = StartupProblem::Configuration(error),
+            Err(error) => {
+                tracing::error!(%error, "the configuration just written cannot be used");
+                let problem = StartupProblem::SettingsUnusable;
+                self.content = Content::Failed(Failure::new(problem));
+            }
         }
     }
 
@@ -462,7 +546,7 @@ impl DenonApp {
     pub fn close(&mut self) {
         match mem::replace(&mut self.content, Content::Closed) {
             Content::Running(session) => session.shutdown(),
-            Content::Failed(_) | Content::Closed => {}
+            Content::Setup(_) | Content::Failed(_) | Content::Closed => {}
         }
     }
 }
@@ -489,19 +573,6 @@ fn request_repaint_at_deadline(ctx: &Context, session: &Session, now: f64) {
     }
 }
 
-/// Draws the search section when the window can search.
-fn search_section(
-    ui: &mut Ui,
-    language: Language,
-    search: &mut Option<Box<Search>>,
-) -> Vec<DiscoveryAction> {
-    let Some(search) = search else {
-        return Vec::new();
-    };
-    let view = search.view();
-    discovery_view::show(ui, language, &view, &mut search.address)
-}
-
 fn repaint_waker(ctx: &Context) -> impl FnOnce() + Send + 'static {
     let ctx = ctx.clone();
     move || ctx.request_repaint()
@@ -520,8 +591,7 @@ fn running_or_failed(device_names: &[String], bridge: Bridge) -> Content {
         "no connection could be started for these devices"
     );
     session.shutdown();
-    let problem = StartupProblem::DevicesNotStarted(unstarted);
-    Content::Failed(Failure::without_search(problem))
+    Content::Failed(Failure::new(StartupProblem::SettingsUnusable))
 }
 
 fn saved_language(folder: &std::path::Path) -> Language {

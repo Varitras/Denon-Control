@@ -95,13 +95,7 @@ pub fn show(
         Stage::NothingFound => nothing_found(ui, language, view, address, &mut actions),
         Stage::Listed(rows) => listed(ui, language, view, rows, &mut actions),
     }
-    if let Some(notice) = &view.notice {
-        ui.add_space(SECTION_GAP);
-        ui.label(tr(language, notice.text));
-        if let Some(detail) = &notice.detail {
-            ui.label(detail);
-        }
-    }
+    notice(ui, language, view.notice.as_ref());
     ui.add_space(SECTION_GAP);
     actions
 }
@@ -138,6 +132,17 @@ fn nothing_found(
 ) {
     ui.add_space(SECTION_GAP);
     ui.label(tr(language, Text::DiscoveryNothingFound));
+    address_row(ui, language, view, address, actions);
+}
+
+/// The field for a hand-entered address and the button that checks it.
+pub(super) fn address_row(
+    ui: &mut Ui,
+    language: Language,
+    view: &DiscoveryView,
+    address: &mut String,
+    actions: &mut Vec<DiscoveryAction>,
+) {
     ui.push_id(ADDRESS_SCOPE, |ui| {
         ui.horizontal(|ui| {
             let field = TextEdit::singleline(address)
@@ -156,7 +161,19 @@ fn nothing_found(
     });
 }
 
-fn listed(
+/// What went wrong with the last action, under the stage.
+pub(super) fn notice(ui: &mut Ui, language: Language, notice: Option<&NoticeView>) {
+    let Some(notice) = notice else {
+        return;
+    };
+    ui.add_space(SECTION_GAP);
+    ui.label(tr(language, notice.text));
+    if let Some(detail) = &notice.detail {
+        ui.label(detail);
+    }
+}
+
+pub(super) fn listed(
     ui: &mut Ui,
     language: Language,
     view: &DiscoveryView,

@@ -16,11 +16,11 @@ use denon_core::{
 use denon_desktop::DenonApp;
 use denon_desktop::app::search::{BoxFuture, Discoverer, Services};
 use denon_desktop::bridge::{Bridge, SHUTDOWN_DEADLINE};
-use denon_desktop::settings::{DesktopState, save_state};
+use denon_desktop::settings::{DesktopState, load_state, save_state};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
 use eframe::egui::accesskit::Toggled;
-use eframe::egui::{Role, Vec2};
+use eframe::egui::{Key, Modifiers, Role, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use tokio::net::UdpSocket;
@@ -65,47 +65,50 @@ fn harness(app: DenonApp) -> Harness<'static, DenonApp> {
 }
 
 fn problem_harness(folder: &Path) -> Harness<'static, DenonApp> {
+    let state = DesktopState {
+        language: Some(Language::English),
+    };
+    save_state(folder, &state).expect("state");
     let mut harness = harness(DenonApp::start(Ok(folder.to_path_buf()), || {}));
     harness.run_steps(SETTLE_FRAMES);
     harness
 }
 
-fn assert_message_window(harness: &Harness<'_, DenonApp>, headline: Text, path: &Path) {
-    harness.get_by_label(german(headline));
-    harness.get_by_label(english(headline));
-    harness.get_by_label_contains(&path.display().to_string());
-    harness.get_by_label_contains("[[devices]]");
+/// Nothing on screen may point at the file or show its format.
+fn assert_no_file_texts(harness: &Harness<'_, DenonApp>) {
+    for forbidden in ["config.toml", "[[devices]]"] {
+        let found = harness.query_all_by_label_contains(forbidden).count();
+        assert_eq!(found, 0, "{forbidden} is on screen");
+    }
+}
+
+/// The plain message: no path, no reason, one way out.
+fn assert_settings_message(harness: &Harness<'_, DenonApp>) {
+    harness.get_by_label(english(Text::SettingsUnreadable));
+    harness.get_by_role_and_label(Role::Button, english(Text::SetUpAgain));
+    assert_no_file_texts(harness);
+    assert_eq!(harness.query_all_by_label_contains("twice").count(), 0);
 }
 
 #[test]
-fn missing_configuration_shows_message_window() {
-    let folder = tempfile::tempdir().expect("temporary folder");
-    let harness = problem_harness(folder.path());
-
-    let path = folder.path().join("config.toml");
-    assert_message_window(&harness, Text::ConfigurationMissing, &path);
-}
-
-#[test]
-fn unreadable_configuration_shows_message_window() {
-    let folder = tempfile::tempdir().expect("temporary folder");
-    let path = folder.path().join("config.toml");
-    std::fs::create_dir(&path).expect("a folder where the file should be");
-    let harness = problem_harness(folder.path());
-
-    assert_message_window(&harness, Text::ConfigurationUnreadable, &path);
-}
-
-#[test]
-fn invalid_configuration_shows_message_window_with_the_reason() {
+fn an_invalid_configuration_shows_a_plain_message() {
     let folder = tempfile::tempdir().expect("temporary folder");
     let path = folder.path().join("config.toml");
     let duplicates = CONFIGURATION_EXAMPLE.replace("Bedroom", "Living room");
     std::fs::write(&path, duplicates).expect("write");
     let harness = problem_harness(folder.path());
 
-    assert_message_window(&harness, Text::ConfigurationInvalid, &path);
-    harness.get_by_label_contains("is used twice");
+    assert_settings_message(&harness);
+}
+
+#[test]
+fn an_unreadable_configuration_shows_a_plain_message() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let path = folder.path().join("config.toml");
+    std::fs::create_dir(&path).expect("a folder where the file should be");
+    let harness = problem_harness(folder.path());
+
+    assert_settings_message(&harness);
 }
 
 #[test]
@@ -114,8 +117,12 @@ fn unknown_program_folder_shows_message_window() {
     let mut harness = harness(DenonApp::start(Err(error), || {}));
     harness.run_steps(SETTLE_FRAMES);
 
-    harness.get_by_label(german(Text::ProgramFolderUnknown));
-    harness.get_by_label(english(Text::ProgramFolderUnknown));
+    let message = harness
+        .query_by_label(german(Text::ProgramFolderUnknown))
+        .or_else(|| harness.query_by_label(english(Text::ProgramFolderUnknown)));
+    assert!(message.is_some());
+    assert!(harness.query_by_label(english(Text::SetUpAgain)).is_none());
+    assert!(harness.query_by_label(german(Text::SetUpAgain)).is_none());
 }
 
 struct Running {
@@ -283,8 +290,12 @@ async fn closing_the_app_disconnects_from_the_receiver() {
 }
 
 #[test]
-fn a_bridge_without_all_devices_shows_message_window() {
+fn a_bridge_without_all_devices_shows_a_plain_message() {
     let folder = tempfile::tempdir().expect("temporary folder");
+    let state = DesktopState {
+        language: Some(Language::English),
+    };
+    save_state(folder.path(), &state).expect("state");
     let bridge = Bridge::start(Configuration { devices: vec![] }, || {});
     let services = Services::network(|| {});
     let names = [DEVICE.to_owned()];
@@ -292,9 +303,8 @@ fn a_bridge_without_all_devices_shows_message_window() {
     let mut harness = harness(app);
     harness.run_steps(SETTLE_FRAMES);
 
-    harness.get_by_label(german(Text::DevicesNotStarted));
-    harness.get_by_label(english(Text::DevicesNotStarted));
-    harness.get_by_label_contains(DEVICE);
+    assert_settings_message(&harness);
+    assert_eq!(harness.query_all_by_label_contains(DEVICE).count(), 0);
 }
 
 /// Short: the simulator answers at once, a silent target must not slow the tests down.
@@ -348,6 +358,11 @@ struct Searching {
 impl Searching {
     /// `answers`: whether the search reaches the simulator or a socket that never answers.
     async fn start(answers: bool) -> Self {
+        Self::start_with_file(answers, None).await
+    }
+
+    /// `file`: the content of a `config.toml` that exists before the app starts.
+    async fn start_with_file(answers: bool, file: Option<&str>) -> Self {
         let simulator = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let silent = UdpSocket::bind("127.0.0.1:0").await.expect("silent socket");
         let target = if answers {
@@ -361,8 +376,11 @@ impl Searching {
             language: Some(Language::English),
         };
         save_state(folder.path(), &state).expect("state");
+        if let Some(file) = file {
+            std::fs::write(folder.path().join(CONFIGURATION_FILE), file).expect("write");
+        }
         let services = simulator_services(target, ports);
-        let app = DenonApp::missing_configuration(folder.path().to_path_buf(), services);
+        let app = DenonApp::start_with(folder.path().to_path_buf(), services);
         let mut harness = harness(app);
         harness.run_steps(SETTLE_FRAMES);
         Self {
@@ -395,8 +413,8 @@ impl Searching {
         }
     }
 
+    /// The setup screen searches by itself; this waits for its list.
     async fn search_until_listed(&mut self) {
-        self.click(Text::SearchForReceivers);
         self.step_until(|harness| harness.query_by_role(Role::CheckBox).is_some())
             .await;
     }
@@ -405,11 +423,10 @@ impl Searching {
 #[tokio::test]
 async fn missing_config_search_applies_and_starts_dashboard() {
     let mut searching = Searching::start(true).await;
-    searching
-        .harness
-        .get_by_label(english(Text::ConfigurationMissing));
+    searching.harness.get_by_label(english(Text::SetupTitle));
 
     searching.search_until_listed().await;
+    assert_no_file_texts(&searching.harness);
     let row = searching.harness.get_by_role(Role::CheckBox);
     assert_eq!(row.accesskit_node().toggled(), Some(Toggled::True));
     searching
@@ -425,18 +442,53 @@ async fn missing_config_search_applies_and_starts_dashboard() {
 }
 
 #[tokio::test]
+async fn set_up_again_backs_up_the_old_file_and_opens_the_setup() {
+    const BROKEN: &str = "[[devices]\nbroken";
+    let mut searching = Searching::start_with_file(true, Some(BROKEN)).await;
+    assert_settings_message(&searching.harness);
+
+    searching.click(Text::SetUpAgain);
+
+    searching.harness.get_by_label(english(Text::SetupTitle));
+    assert!(!searching.configuration_path().exists());
+    let backups: Vec<String> = std::fs::read_dir(searching.folder.path())
+        .expect("folder")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "bak"))
+        .map(|path| std::fs::read_to_string(path).expect("backup"))
+        .collect();
+    assert_eq!(backups, [BROKEN]);
+    searching.search_until_listed().await;
+    searching.click(Text::DiscoveryApply);
+    searching.step_until(is_online).await;
+    let written = load_configuration(&searching.configuration_path()).expect("new file");
+    assert_eq!(written.devices[0].name, SIMULATED_RECEIVER_NAME);
+}
+
+#[tokio::test]
 async fn nothing_found_allows_manual_address() {
     let mut searching = Searching::start(false).await;
 
-    searching.click(Text::SearchForReceivers);
+    searching
+        .harness
+        .get_by_label(english(Text::SetupSearching));
     searching
         .step_until(|harness| {
             harness
-                .query_by_label(english(Text::DiscoveryNothingFound))
+                .query_by_label(english(Text::SetupNothingFound))
                 .is_some()
         })
         .await;
     assert!(searching.harness.query_by_role(Role::CheckBox).is_none());
+    searching
+        .harness
+        .get_by_label(english(Text::SetupSearchAgain));
+    searching
+        .harness
+        .get_by_label(english(Text::SetupFirewallHint));
+    assert_no_file_texts(&searching.harness);
+    assert!(searching.harness.query_by_role(Role::TextInput).is_none());
+    searching.click(Text::SetupEnterAddress);
     searching.harness.get_by_role(Role::TextInput).click();
     searching
         .harness
@@ -479,6 +531,8 @@ async fn existing_file_is_not_overwritten() {
 /// does not list it by that address, so the search sees it as new or moved.
 const ALIAS_HOST: &str = "localhost";
 const SECOND_DEVICE: &str = "Bedroom";
+const COMMENT: &str = "# my receivers\n";
+const NEW_NAME: &str = "Den";
 const REPLACEMENT_MARKER: &str = "# edited while the search ran\n";
 
 /// A running dashboard whose `config.toml` the device menu search edits.
@@ -566,6 +620,32 @@ impl Editing {
     fn click(&mut self, text: Text) {
         self.harness.get_by_label(english(text)).click();
         self.harness.run_steps(SETTLE_FRAMES);
+    }
+
+    /// Opens an entry of the device menu.
+    fn menu_item(&mut self, text: Text) {
+        self.harness.get_by_label(english(Text::DeviceMenu)).click();
+        self.harness.run_steps(SETTLE_FRAMES);
+        self.harness
+            .get_by_role_and_label(Role::Button, english(text))
+            .click();
+        self.harness.run_steps(SETTLE_FRAMES);
+    }
+
+    /// Replaces the text of the open dialog's field.
+    fn type_name(&mut self, name: &str) {
+        self.harness.get_by_role(Role::TextInput).click();
+        self.harness.run_steps(SETTLE_FRAMES);
+        self.harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        self.harness.get_by_role(Role::TextInput).type_text(name);
+        self.harness.run_steps(SETTLE_FRAMES);
+    }
+
+    /// Puts a comment above the entries, as a user's hand-edited file would have.
+    fn add_comment(&self) {
+        let text = std::fs::read_to_string(self.configuration_path()).expect("read");
+        let commented = format!("{COMMENT}{text}");
+        std::fs::write(self.configuration_path(), commented).expect("write");
     }
 
     fn written(&self) -> Configuration {
@@ -704,4 +784,269 @@ broken",
     editing
         .harness
         .get_by_label_contains(english(Text::NoticeConfigurationUnreadable));
+}
+
+fn tab_names(harness: &Harness<'_, DenonApp>, names: &[&str]) -> usize {
+    names
+        .iter()
+        .filter(|name| harness.query_by_label(name).is_some())
+        .count()
+}
+
+#[tokio::test]
+async fn renaming_a_device_edits_the_file_and_keeps_the_tab() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.add_comment();
+    editing.harness.get_by_label(SECOND_DEVICE).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+    editing.click(Text::RenameApply);
+    editing
+        .step_until(|harness| harness.query_by_label(NEW_NAME).is_some())
+        .await;
+    editing
+        .step_until(|harness| online_devices(harness) == devices.len())
+        .await;
+
+    let text = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert!(text.starts_with(COMMENT), "{text}");
+    let names: Vec<String> = editing
+        .written()
+        .devices
+        .into_iter()
+        .map(|device| device.name)
+        .collect();
+    assert_eq!(names, [DEVICE, NEW_NAME]);
+    assert_eq!(editing.backups(), 1);
+    assert_eq!(tab_names(&editing.harness, &[SECOND_DEVICE]), 0);
+    let selected = editing.harness.get_by_label(NEW_NAME);
+    assert_eq!(selected.accesskit_node().toggled(), Some(Toggled::True));
+}
+
+#[tokio::test]
+async fn a_name_that_cannot_be_used_is_explained_and_not_applied() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let cases = [
+        ("bedroom", Text::NameTaken),
+        ("all", Text::NameReserved),
+        (" ", Text::NameEmpty),
+    ];
+    let mut editing = Editing::online(&devices).await;
+    editing.menu_item(Text::DeviceRename);
+
+    for (name, explanation) in cases {
+        editing.type_name(name);
+
+        editing.harness.get_by_label(english(explanation));
+        let apply = editing
+            .harness
+            .get_by_role_and_label(Role::Button, english(Text::RenameApply));
+        assert!(apply.accesskit_node().is_disabled(), "{name}");
+    }
+    assert_eq!(editing.backups(), 0);
+}
+
+#[tokio::test]
+async fn removing_a_device_edits_the_file_after_a_confirmation() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.add_comment();
+    editing.harness.get_by_label(SECOND_DEVICE).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    editing.menu_item(Text::DeviceRemove);
+    editing.harness.get_by_label(english(Text::RemoveQuestion));
+    assert_eq!(editing.backups(), 0);
+    editing.click(Text::DeviceRemove);
+    editing
+        .step_until(|harness| harness.query_by_label(SECOND_DEVICE).is_none())
+        .await;
+    editing
+        .step_until(|harness| online_devices(harness) == 1)
+        .await;
+
+    let text = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert!(text.starts_with(COMMENT), "{text}");
+    let names: Vec<String> = editing
+        .written()
+        .devices
+        .into_iter()
+        .map(|device| device.name)
+        .collect();
+    assert_eq!(names, [DEVICE]);
+    assert_eq!(editing.backups(), 1);
+}
+
+#[tokio::test]
+async fn removing_the_last_device_opens_the_setup() {
+    let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
+
+    editing.menu_item(Text::DeviceRemove);
+    editing.harness.get_by_label(english(Text::RemoveLastHint));
+    editing.click(Text::DeviceRemove);
+
+    editing.harness.get_by_label(english(Text::SetupTitle));
+    assert!(!editing.configuration_path().exists());
+    assert_eq!(editing.backups(), 1);
+    let disconnected = editing.simulator.wait_for_telnet_clients_exactly(0);
+    assert!(
+        tokio::time::timeout(SHUTDOWN_DEADLINE, disconnected)
+            .await
+            .is_ok(),
+        "the receiver still has a client"
+    );
+}
+
+#[tokio::test]
+async fn a_file_changed_meanwhile_refuses_rename_and_remove() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+    let changed = format!(
+        "{}\n[[devices]]\nname = \"Handmade\"\nhost = \"{ALIAS_HOST}\"\n",
+        std::fs::read_to_string(editing.configuration_path()).expect("read")
+    );
+    std::fs::write(editing.configuration_path(), &changed).expect("write");
+
+    editing.click(Text::RenameApply);
+
+    editing
+        .harness
+        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+    let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(content, changed);
+    assert_eq!(editing.backups(), 0);
+
+    editing.click(Text::Cancel);
+    editing.menu_item(Text::DeviceRemove);
+    editing.click(Text::DeviceRemove);
+
+    editing
+        .harness
+        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+    let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(content, changed);
+    assert_eq!(editing.backups(), 0);
+    assert_eq!(online_devices(&editing.harness), devices.len());
+}
+
+/// What a failed action may show: the plain sentence, never the file, a path or the reason.
+fn assert_no_technical_texts(harness: &Harness<'_, DenonApp>, folder: &Path) {
+    let path = folder.display().to_string();
+    for forbidden in ["config.toml", "TOML", "os error", "\\", path.as_str()] {
+        let found = harness.query_all_by_label_contains(forbidden).count();
+        assert_eq!(found, 0, "{forbidden:?} is on screen");
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_file_under_an_open_dialog_shows_only_a_plain_sentence() {
+    let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+    std::fs::write(editing.configuration_path(), "[[devices]\nbroken").expect("write");
+
+    editing.click(Text::RenameApply);
+
+    editing
+        .harness
+        .get_by_label(english(Text::NoticeConfigurationUnreadable));
+    assert_no_technical_texts(&editing.harness, editing.folder.path());
+}
+
+#[tokio::test]
+async fn a_failed_write_in_the_setup_shows_only_a_plain_sentence() {
+    let mut searching = Searching::start(true).await;
+    searching.search_until_listed().await;
+    std::fs::remove_dir_all(searching.folder.path()).expect("remove the folder");
+
+    searching.click(Text::DiscoveryApply);
+
+    searching
+        .harness
+        .get_by_label(english(Text::NoticeWriteFailed));
+    assert_no_technical_texts(&searching.harness, searching.folder.path());
+}
+
+#[tokio::test]
+async fn a_host_edited_meanwhile_refuses_rename() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+    let text = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    let edited = text.replacen(ALIAS_HOST, SIMULATED_RECEIVER_HOST, 1);
+    std::fs::write(editing.configuration_path(), &edited).expect("write");
+
+    editing.click(Text::RenameApply);
+
+    editing
+        .harness
+        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+    let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(content, edited);
+    assert_eq!(editing.backups(), 0);
+}
+
+#[tokio::test]
+async fn enter_applies_a_valid_name() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+
+    editing.harness.key_press(Key::Enter);
+    editing
+        .step_until(|harness| harness.query_by_label(NEW_NAME).is_some())
+        .await;
+
+    assert_eq!(editing.written().devices[0].name, NEW_NAME);
+}
+
+#[tokio::test]
+async fn enter_does_not_apply_a_name_that_cannot_be_used() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name("bedroom");
+
+    editing.harness.key_press(Key::Enter);
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    editing.harness.get_by_label(english(Text::NameTaken));
+    assert_eq!(editing.backups(), 0);
+}
+
+#[test]
+fn the_message_window_switches_the_language() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(folder.path().join("config.toml"), "[[devices]\nbroken").expect("write");
+    let mut harness = problem_harness(folder.path());
+    harness.get_by_label(english(Text::SettingsUnreadable));
+
+    harness.get_by_label(german(Text::LanguageGerman)).click();
+    harness.run_steps(SETTLE_FRAMES);
+
+    harness.get_by_label(german(Text::SettingsUnreadable));
+    assert_eq!(load_state(folder.path()).language, Some(Language::German));
+}
+
+#[tokio::test]
+async fn the_setup_screen_switches_the_language() {
+    let mut searching = Searching::start(true).await;
+    searching.harness.get_by_label(english(Text::SetupTitle));
+
+    searching
+        .harness
+        .get_by_label(german(Text::LanguageGerman))
+        .click();
+    searching.harness.run_steps(SETTLE_FRAMES);
+
+    searching.harness.get_by_label(german(Text::SetupTitle));
+    let saved = load_state(searching.folder.path());
+    assert_eq!(saved.language, Some(Language::German));
 }

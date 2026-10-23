@@ -175,17 +175,23 @@ and keeps its files next to the executable:
 
 | File | Purpose |
 | --- | --- |
-| `config.toml` | The receivers, in the format shown above. Read at start; written only when you press **Apply** in a receiver search (see below). |
-| `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every **Apply** that edits it. Never overwritten or deleted by the app. |
+| `config.toml` | The receivers, in the format shown above. Read at start; written by the setup screen and by the device menu (see below). |
+| `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every change the app makes to it and by **Set up again**. Never overwritten or deleted by the app. |
 | `denon-desktop.log` | Log, rolled once to `denon-desktop.log.1` above 1 MB. |
 | `denon-desktop.state.toml` | The chosen language. |
 
-If `config.toml` is unreadable or invalid (including duplicate device names), the window opens
-anyway and shows the expected path, the reason and an example file, in German and English. If it
-is missing, the window also offers **Search for receivers**, which lists the receivers found on
-the local network with check boxes (all checked); **Apply** creates `config.toml` from the checked
-ones and starts the dashboard. When nothing is found you can type an address by hand; it is
-checked like a found receiver.
+The app needs no file editing, and the setup and message screens have the **DE | EN** switch
+too. Without a `config.toml` it opens the setup screen, which searches the local network by
+itself and lists the receivers found with check boxes (all checked); **Apply** creates
+`config.toml` from the checked ones and starts the dashboard. When nothing is found, the screen
+offers **Search again**, reminds you to allow the firewall request Windows may have shown, and
+has a collapsed section **Enter address yourself**; an address typed there is checked like a
+found receiver.
+
+If `config.toml` is unreadable or invalid (including duplicate device names), or a configured
+device cannot be connected at start, the window says that the saved settings could not be read;
+the reason is written to the log only. **Set up again** moves the old file aside as a
+`config.toml.<seconds>.bak` backup and opens the setup screen.
 
 A tab shows three columns (stacked in a narrow window):
 
@@ -196,9 +202,14 @@ A tab shows three columns (stacked in a narrow window):
 - **Sound:** sound mode, Dirac slot, tone control, subwoofer levels, channel levels and what is
   playing.
 
-The device menu switches the whole receiver off after a confirmation. Its entry **Search for
-receivers…** looks for receivers on the local network while the dashboard keeps running and lists
-them: new receivers and receivers that now have another address ("now 192.0.2.52") with a check
+The device menu switches the whole receiver off after a confirmation. **Rename…** asks for a new
+name for the shown device (not empty, not used by another device, not `all`; Enter confirms) and
+**Remove** removes it from the list after a confirmation; removing the last device opens the
+setup screen. Both edit `config.toml` the same careful way as the search below (comments and order
+of the other entries stay, the previous file is kept as a `.bak` backup, nothing invalid is
+written, a file that changed since the dialog opened is refused) and then reconnect.
+**Search for receivers…** looks for receivers on the local network while the dashboard keeps
+running and lists them: new receivers and receivers that now have another address ("now 192.0.2.52") with a check
 box, receivers that are configured already without one. `config.toml` is edited only when you
 press **Apply**, and only with the checked entries: comments and order of the existing entries
 stay, the previous file is kept as a `.bak` backup next to it, and nothing invalid is written.
