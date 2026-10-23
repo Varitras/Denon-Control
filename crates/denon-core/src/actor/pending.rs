@@ -14,9 +14,14 @@ pub(crate) const COMMAND_CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
 /// Zone 2 answers `Z2ON`, `Z2<source>` and `Z2QUICK<n>` only after 2.04-2.10 s (measured on the
 /// X3800H, 2026-10-23); every other command within the second.
 pub(crate) const ZONE2_SLOW_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// Sound mode sets answer after 1.04-1.21 s (measured on the X3800H, 2026-10-23).
+pub(crate) const SOUND_MODE_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 
 /// How long the receiver may take to confirm `command`.
 pub(crate) fn confirm_deadline(command: &Command) -> Duration {
+    if matches!(command, Command::SelectSoundMode(_)) {
+        return SOUND_MODE_CONFIRM_DEADLINE;
+    }
     let is_slow_zone2_command = matches!(
         command,
         Command::ZonePower {
