@@ -302,8 +302,9 @@ mod tests {
 
     use chrono::TimeZone;
     use denon_core::{
-        Availability, ChannelLevel, ConnectionState, KnownSoundModeCategory, SoundDetail,
-        SoundDetailKind, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, Volume,
+        Availability, ChannelLevel, ConnectionState, DeviceDetail, DeviceServices,
+        KnownSoundModeCategory, SoundDetail, SoundDetailKind, SoundModeCategory, SoundModeMenu,
+        SoundModeMenuEntry, Source, Volume,
     };
 
     #[test]
@@ -347,6 +348,29 @@ mod tests {
         let line = describe_change(&Changed::SoundDetail(SoundDetail::BassSync(3)));
         assert_eq!(line.event, "sound_detail");
         assert_eq!(line.value, "bass_sync 3");
+    }
+
+    #[test]
+    fn describe_change_device_detail() {
+        let line = describe_change(&Changed::DeviceDetail(DeviceDetail::SpeakerPreset(2)));
+        assert_eq!(line.event, "device_detail");
+        assert_eq!(line.value, "speaker_preset 2");
+    }
+
+    #[test]
+    fn describe_change_device_services() {
+        let services = DeviceServices {
+            airplay: Some(false),
+            spotify: Some(true),
+            setup_lock: None,
+            menu_lock: Some(false),
+        };
+        let line = describe_change(&Changed::DeviceServices(services));
+        assert_eq!(line.event, "device_services");
+        assert_eq!(
+            line.value,
+            "airplay off, spotify on, setup_lock unknown, menu_lock off"
+        );
     }
 
     /// The event carried no value, so `watch` could not tell what changed.
