@@ -2,7 +2,7 @@
 
 use denon_core::{
     BluetoothOutput, DeviceDetail, DeviceServices, FrontSpeakers, HdmiAudioOutput, HdmiMonitor,
-    InputMode, SpeakerSelection, VideoProcessing,
+    InputMode, SpeakerPreset, SpeakerSelection, VideoProcessing,
 };
 
 /// Choices in lower snake case.
@@ -23,7 +23,10 @@ pub fn device_detail_text(detail: &DeviceDetail) -> String {
             VideoProcessing::Movie => "movie",
             VideoProcessing::Bypass => "bypass",
         },
-        DeviceDetail::Upscaler(on) | DeviceDetail::BluetoothTransmitter(on) => on_off(*on),
+        // The sheet and the receiver call the switched-on upscaler Auto.
+        DeviceDetail::Upscaler(true) => "auto",
+        DeviceDetail::Upscaler(false) => "off",
+        DeviceDetail::BluetoothTransmitter(on) => on_off(*on),
         DeviceDetail::InputMode(mode) => match mode {
             InputMode::Auto => "auto",
             InputMode::Hdmi => "hdmi",
@@ -37,7 +40,10 @@ pub fn device_detail_text(detail: &DeviceDetail) -> String {
             BluetoothOutput::WithSpeakers => "with_speakers",
             BluetoothOutput::BluetoothOnly => "bluetooth_only",
         },
-        DeviceDetail::SpeakerPreset(preset) => return preset.to_string(),
+        DeviceDetail::SpeakerPreset(preset) => match preset {
+            SpeakerPreset::One => "1",
+            SpeakerPreset::Two => "2",
+        },
         DeviceDetail::SpeakerSelection(selection) => match selection {
             SpeakerSelection::Floor => "floor",
             SpeakerSelection::HeightAndFloor => "height_and_floor",

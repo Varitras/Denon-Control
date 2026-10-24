@@ -27,7 +27,7 @@ pub use audyssey::parse_audyssey_setup;
 pub use capabilities::{Capabilities, parse_device_info};
 pub use device_detail::{
     BluetoothOutput, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput, HdmiMonitor,
-    InputMode, SpeakerSelection, VideoProcessing,
+    InputMode, SpeakerPreset, SpeakerSelection, VideoProcessing,
 };
 pub use device_services::{DeviceServices, device_services_request, parse_device_services};
 pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};

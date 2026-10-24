@@ -40,8 +40,8 @@ pub use denon_protocol::{
     MAXIMUM_SET_DECIBELS, MenuMode, MultEqMode, NowPlaying, ProtocolError, QueryTarget,
     ReceiverState, SignalState, SleepTimer, SoundDetail, SoundDetailKind, SoundMode,
     SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerMap,
-    SpeakerSelection, UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume, VolumeDisplay,
-    XmlElement, Zone, ZoneState, menu_sound_mode,
+    SpeakerPreset, SpeakerSelection, UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume,
+    VolumeDisplay, XmlElement, Zone, ZoneState, menu_sound_mode,
 };
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;

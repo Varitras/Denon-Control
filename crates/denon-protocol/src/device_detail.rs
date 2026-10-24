@@ -81,7 +81,7 @@ pub enum DeviceDetail {
     InputMode(InputMode),
     BluetoothTransmitter(bool),
     BluetoothOutput(BluetoothOutput),
-    SpeakerPreset(u8),
+    SpeakerPreset(SpeakerPreset),
     SpeakerSelection(SpeakerSelection),
     FrontSpeakers(FrontSpeakers),
 }
@@ -171,8 +171,8 @@ impl DeviceDetail {
 
     pub(crate) fn speaker_preset(value: &str) -> Option<Self> {
         match value {
-            "1" => Some(Self::SpeakerPreset(1)),
-            "2" => Some(Self::SpeakerPreset(2)),
+            "1" => Some(Self::SpeakerPreset(SpeakerPreset::One)),
+            "2" => Some(Self::SpeakerPreset(SpeakerPreset::Two)),
             _ => None,
         }
     }
@@ -235,6 +235,12 @@ pub enum InputMode {
 pub enum BluetoothOutput {
     WithSpeakers,
     BluetoothOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeakerPreset {
+    One,
+    Two,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -3,7 +3,7 @@
 
 use denon_core::{
     BluetoothOutput, DeviceDetail, DeviceDetailKind, DeviceSettings, FrontSpeakers,
-    HdmiAudioOutput, HdmiMonitor, InputMode, SpeakerSelection, VideoProcessing,
+    HdmiAudioOutput, HdmiMonitor, InputMode, SpeakerPreset, SpeakerSelection, VideoProcessing,
 };
 
 use crate::text::Text;
@@ -107,7 +107,10 @@ fn value(detail: &DeviceDetail) -> Text {
             VideoProcessing::Movie => Text::SoundCategoryMovie,
             VideoProcessing::Bypass => Text::Bypass,
         },
-        DeviceDetail::Upscaler(on) | DeviceDetail::BluetoothTransmitter(on) => switch(*on),
+        // The sheet and the receiver call the switched-on upscaler Auto.
+        DeviceDetail::Upscaler(true) => Text::Automatic,
+        DeviceDetail::Upscaler(false) => Text::Off,
+        DeviceDetail::BluetoothTransmitter(on) => switch(*on),
         DeviceDetail::InputMode(mode) => match mode {
             InputMode::Auto => Text::Automatic,
             InputMode::Hdmi => Text::Hdmi,
@@ -121,13 +124,10 @@ fn value(detail: &DeviceDetail) -> Text {
             BluetoothOutput::WithSpeakers => Text::WithSpeakers,
             BluetoothOutput::BluetoothOnly => Text::BluetoothOnly,
         },
-        DeviceDetail::SpeakerPreset(preset) => {
-            if *preset == 1 {
-                Text::OutputFirst
-            } else {
-                Text::OutputSecond
-            }
-        }
+        DeviceDetail::SpeakerPreset(preset) => match preset {
+            SpeakerPreset::One => Text::OutputFirst,
+            SpeakerPreset::Two => Text::OutputSecond,
+        },
         DeviceDetail::SpeakerSelection(selection) => match selection {
             SpeakerSelection::Floor => Text::Floor,
             SpeakerSelection::HeightAndFloor => Text::HeightAndFloor,

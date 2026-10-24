@@ -1,7 +1,7 @@
 use denon_protocol::{
     BluetoothOutput, Changed, Command, DeviceDetail, DeviceDetailKind, DeviceServices,
     FrontSpeakers, HdmiAudioOutput, HdmiMonitor, InputMode, MAXIMUM_APP_COMMANDS_PER_REQUEST,
-    QueryTarget, ReceiverState, SpeakerSelection, StateChange, VideoProcessing,
+    QueryTarget, ReceiverState, SpeakerPreset, SpeakerSelection, StateChange, VideoProcessing,
     device_services_request, parse_app_command_response, parse_device_services, parse_line,
 };
 
@@ -47,8 +47,8 @@ fn parses_every_probe_line() {
             "BTTX BT",
             DeviceDetail::BluetoothOutput(BluetoothOutput::BluetoothOnly),
         ),
-        ("SPPR 1", DeviceDetail::SpeakerPreset(1)),
-        ("SPPR 2", DeviceDetail::SpeakerPreset(2)),
+        ("SPPR 1", DeviceDetail::SpeakerPreset(SpeakerPreset::One)),
+        ("SPPR 2", DeviceDetail::SpeakerPreset(SpeakerPreset::Two)),
         (
             "PSSP:HF",
             DeviceDetail::SpeakerSelection(SpeakerSelection::HeightAndFloor),
@@ -164,8 +164,8 @@ fn services_of(xml: &str) -> DeviceServices {
 #[test]
 fn state_keeps_the_latest_device_detail() {
     let mut state = ReceiverState::default();
-    let first = DeviceDetail::SpeakerPreset(1);
-    let second = DeviceDetail::SpeakerPreset(2);
+    let first = DeviceDetail::SpeakerPreset(SpeakerPreset::One);
+    let second = DeviceDetail::SpeakerPreset(SpeakerPreset::Two);
     assert_eq!(
         state.apply(StateChange::DeviceDetail(first)),
         Some(Changed::DeviceDetail(first))

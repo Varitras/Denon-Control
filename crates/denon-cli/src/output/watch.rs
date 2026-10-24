@@ -314,7 +314,7 @@ mod tests {
     use denon_core::{
         Availability, ChannelLevel, ConnectionState, DeviceDetail, DeviceServices,
         KnownSoundModeCategory, SoundDetail, SoundDetailKind, SoundModeCategory, SoundModeMenu,
-        SoundModeMenuEntry, Source, Volume,
+        SoundModeMenuEntry, Source, SpeakerPreset, Volume,
     };
 
     #[test]
@@ -362,7 +362,9 @@ mod tests {
 
     #[test]
     fn describe_change_device_detail() {
-        let line = describe_change(&Changed::DeviceDetail(DeviceDetail::SpeakerPreset(2)));
+        let line = describe_change(&Changed::DeviceDetail(DeviceDetail::SpeakerPreset(
+            SpeakerPreset::Two,
+        )));
         assert_eq!(line.event, "device_detail");
         assert_eq!(line.value, "speaker_preset 2");
     }
