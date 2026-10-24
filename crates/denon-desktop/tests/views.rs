@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use denon_core::{
-    AutoStandby, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
+    AutoStandby, Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
     ConnectionState, DimmerLevel, DiracChannel, DiracSlot, DiracSlotState, DynamicCompression,
-    DynamicVolumeLevel, EcoMode, Identity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying,
-    ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
-    Source, SourceInfo, SpeakerMap, Volume, VolumeDisplay, Zone,
+    DynamicVolumeLevel, EcoMode, Identity, Intensity, KnownAutoStandby, KnownChannel,
+    KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
+    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MultEqMode,
+    NowPlaying, ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode,
+    SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerMap, Volume,
+    VolumeDisplay, Zone,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
@@ -685,6 +686,49 @@ fn sound_shows_lfe_compression_and_loudness_management() {
         harness
             .query_by_label(english(Text::LoudnessManagement))
             .is_some()
+    );
+}
+
+#[test]
+fn sound_details_grey_out_what_the_mode_does_not_offer() {
+    let mut state = playing_state();
+    state.audio.sound_details.insert(
+        SoundDetailKind::DialogueEnhancer,
+        SoundDetail::DialogueEnhancer(Intensity::Off),
+    );
+    state
+        .audio
+        .sound_details
+        .insert(SoundDetailKind::AudioDelay, SoundDetail::AudioDelay(40));
+    state.audio.sound_detail_availability.insert(
+        SoundDetailKind::DialogueEnhancer,
+        Availability::NotAvailable,
+    );
+    state
+        .audio
+        .sound_detail_availability
+        .insert(SoundDetailKind::AudioDelay, Availability::Available);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+
+    assert!(
+        harness
+            .query_by_label(english(Text::SoundDetails))
+            .is_some()
+    );
+    assert!(harness.query_by_label("40 ms").is_some());
+    let enhancer = harness.get_by_label(english(Text::DialogueEnhancer));
+    assert!(enhancer.accesskit_node().is_disabled());
+    let delay = harness.get_by_label(english(Text::AudioDelay));
+    assert!(!delay.accesskit_node().is_disabled());
+}
+
+#[test]
+fn sound_details_group_is_absent_without_details() {
+    let harness = harness(vec![living_room()], WIDE);
+    assert!(
+        harness
+            .query_by_label(english(Text::SoundDetails))
+            .is_none()
     );
 }
 
