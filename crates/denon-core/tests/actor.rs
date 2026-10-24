@@ -8,8 +8,9 @@ use denon_core::{
     Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Startup,
 };
 use denon_protocol::{
-    AutoStandby, Availability, Changed, Channel, ChannelLevel, Command, DimmerLevel,
-    DynamicCompression, DynamicVolumeLevel, EcoMode, Intensity, KnownAutoStandby, KnownChannel,
+    AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, Command,
+    DeviceDetail, DeviceDetailKind, DeviceServices, DimmerLevel, DynamicCompression,
+    DynamicVolumeLevel, EcoMode, HdmiAudioOutput, Intensity, KnownAutoStandby, KnownChannel,
     KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
     KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SoundDetail,
     SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, Volume, VolumeDisplay,
@@ -21,7 +22,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 /// The last query sent after going online.
-const LAST_ONLINE_READ: &str = "PSAUROMODE ?";
+const LAST_ONLINE_READ: &str = "PSFRONT?";
 /// Simulated time; generous because synchronisation alone takes a few seconds of it.
 const EVENT_DEADLINE: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -116,7 +117,7 @@ async fn start_online(
 }
 
 /// Online and past the Telnet reads that follow going online (the sound mode menu query, then
-/// the sound detail queries, the last of which is the Auro-Matic mode), so a test can count the
+/// the sound and device detail queries, the last of which is the front speakers), so a test can count the
 /// lines its own command sends.
 async fn start_online_settled(
     profile: SimulatorProfile,
@@ -1392,4 +1393,93 @@ async fn a_stepped_menu_selection_reads_availability_once() {
     }
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), before + 1);
+}
+
+fn is_device_query(line: &str) -> bool {
+    DeviceDetailKind::ALL
+        .iter()
+        .any(|kind| kind.query() == Some(line))
+}
+
+#[tokio::test(start_paused = true)]
+async fn device_details_are_read_after_going_online() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.device.details.len() == DeviceDetailKind::ALL.len()
+    })
+    .await;
+    let details = handle.snapshot().state.device.details;
+    assert_eq!(
+        details.get(&DeviceDetailKind::HdmiAudioOutput),
+        Some(&DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier))
+    );
+    assert_eq!(
+        details.get(&DeviceDetailKind::BluetoothOutput),
+        Some(&DeviceDetail::BluetoothOutput(
+            BluetoothOutput::WithSpeakers
+        ))
+    );
+}
+
+/// `BTTX ?` answers transmitter and output; the round must not ask twice.
+#[tokio::test(start_paused = true)]
+async fn bluetooth_query_is_sent_once() {
+    let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let count = sent(&receiver)
+        .iter()
+        .filter(|line| line.as_str() == "BTTX ?")
+        .count();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn device_details_are_queried_after_the_synchronisation_round() {
+    let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let lines = sent(&receiver);
+    let last_round_query = lines
+        .iter()
+        .rposition(|line| line == "SSSOD ?")
+        .expect("round sent");
+    let first_device_query = lines
+        .iter()
+        .position(|line| is_device_query(line))
+        .expect("device details sent");
+    assert!(first_device_query > last_round_query, "{lines:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn device_services_are_read_once_after_going_online() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.device.services.airplay.is_some()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let services = handle.snapshot().state.device.services;
+    assert_eq!(services.airplay, Some(false));
+    assert_eq!(services.menu_lock, Some(false));
+    assert_eq!(receiver.app_command_reads("GetAirPlay"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_device_services_read_leaves_them_unknown() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(
+        handle.snapshot().state.device.services,
+        DeviceServices::default()
+    );
+    assert_eq!(handle.snapshot().connection, ConnectionState::Online);
+}
+
+#[tokio::test(start_paused = true)]
+async fn receiver_without_device_details_still_goes_online() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3600h).await;
+    wait_for_sent(&receiver, "PSFRONT?").await;
+    tokio::time::sleep(EVENT_DEADLINE / 10).await;
+    assert!(handle.snapshot().state.device.details.is_empty());
+    assert_eq!(handle.snapshot().connection, ConnectionState::Online);
 }
