@@ -296,6 +296,12 @@ impl SimulatedReceiver {
         self.telnet.sent_lines()
     }
 
+    /// How many Telnet commands were dropped for following the previous one, of any client,
+    /// too closely.
+    pub fn lost_commands(&self) -> usize {
+        self.telnet.lost_commands()
+    }
+
     /// While `false`, Telnet commands are recorded but never answered, like a receiver whose
     /// network stack hung with the connection still open.
     pub fn set_answering(&self, answering: bool) {

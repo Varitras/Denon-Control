@@ -75,6 +75,7 @@ struct TelnetInner {
     state: TelnetState,
     sent_lines: Vec<(Instant, String)>,
     last_arrival: Option<Instant>,
+    lost_commands: usize,
 }
 
 impl TelnetSide {
@@ -86,6 +87,7 @@ impl TelnetSide {
                 state,
                 sent_lines: Vec::new(),
                 last_arrival: None,
+                lost_commands: 0,
             }),
             clients: Clients::default(),
             split_reads: AtomicBool::new(false),
@@ -104,7 +106,11 @@ impl TelnetSide {
             .last_arrival
             .is_some_and(|previous| now.duration_since(previous) < TELNET_COMMAND_INTERVAL);
         inner.last_arrival = Some(now);
-        if too_soon || !self.answering.load(Ordering::SeqCst) {
+        if too_soon {
+            inner.lost_commands += 1;
+            return;
+        }
+        if !self.answering.load(Ordering::SeqCst) {
             return;
         }
         let lines = inner.state.handle_command(&line);
@@ -136,6 +142,10 @@ impl TelnetSide {
 
     pub(super) fn sent_lines(&self) -> Vec<(Instant, String)> {
         lock(&self.inner).sent_lines.clone()
+    }
+
+    pub(super) fn lost_commands(&self) -> usize {
+        lock(&self.inner).lost_commands
     }
 }
 
@@ -817,7 +827,9 @@ mod tests {
             .map(|(_, line)| line)
             .collect();
         assert_eq!(sent, ["MV50", "MV51"]);
-        assert_eq!(echoes, accepted_commands(&receiver));
+        let accepted = accepted_commands(&receiver);
+        assert_eq!(receiver.lost_commands(), sent.len() - accepted.len());
+        assert_eq!(echoes, accepted);
     }
 
     #[tokio::test]
@@ -831,7 +843,9 @@ mod tests {
         }
         let echoes = lines_until_silent(&mut reader).await;
         assert_eq!(receiver.sent_lines().len(), 4);
-        assert_eq!(echoes, accepted_commands(&receiver));
+        let accepted = accepted_commands(&receiver);
+        assert_eq!(receiver.lost_commands(), 4 - accepted.len());
+        assert_eq!(echoes, accepted);
     }
 
     #[tokio::test]
