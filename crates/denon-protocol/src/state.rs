@@ -341,8 +341,8 @@ impl ReceiverState {
         if self.audio.sound_detail_availability == availability {
             return None;
         }
-        self.audio.sound_detail_availability = availability;
-        Some(Changed::SoundDetailAvailability)
+        self.audio.sound_detail_availability = availability.clone();
+        Some(Changed::SoundDetailAvailability(availability))
     }
 
     pub fn set_speaker_map(&mut self, map: SpeakerMap) -> Option<Changed> {

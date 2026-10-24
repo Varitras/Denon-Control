@@ -218,7 +218,7 @@ fn availability_state_reports_a_change_only_when_it_differs() {
     let availability = availability_of(AVAILABILITY_FIXTURE);
     assert_eq!(
         state.set_sound_detail_availability(availability.clone()),
-        Some(Changed::SoundDetailAvailability)
+        Some(Changed::SoundDetailAvailability(availability.clone()))
     );
     assert_eq!(state.set_sound_detail_availability(availability), None);
 }

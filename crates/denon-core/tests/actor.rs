@@ -1309,7 +1309,7 @@ fn availability(handle: &ReceiverHandle, kind: SoundDetailKind) -> Option<Availa
 async fn sound_detail_availability_is_read_after_going_online() {
     let (_receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
     wait_for(&mut events, |event| {
-        *event == Event::Changed(Changed::SoundDetailAvailability)
+        matches!(event, Event::Changed(Changed::SoundDetailAvailability(_)))
     })
     .await;
     assert_eq!(

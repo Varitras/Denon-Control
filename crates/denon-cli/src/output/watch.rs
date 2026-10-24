@@ -1,14 +1,14 @@
 use std::io::{self, Write};
 
 use chrono::{DateTime, Local, SecondsFormat};
-use denon_core::{Changed, Event, SleepTimer, SoundModeMenu, Zone};
+use denon_core::{Changed, Event, SleepTimer, SoundDetailKind, SoundModeMenu, Zone};
 use serde::Serialize;
 
 use super::layout::{
     UNKNOWN, decibels, dirac_slot, joined, on_off, on_standby, or_unknown, sleep_minutes,
     write_json,
 };
-use super::sound_detail::sound_detail_text;
+use super::sound_detail::{availability_name, sound_detail_text};
 use super::status::{StatusReport, connection_name};
 
 const CLOCK_FORMAT: &str = "%H:%M:%S%.3f";
@@ -208,8 +208,15 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             None,
             format!("{} {}", detail.kind().slug(), sound_detail_text(detail)),
         ),
-        Changed::SoundDetailAvailability => {
-            WatchLine::new("sound_detail_availability", None, String::new())
+        Changed::SoundDetailAvailability(availability) => {
+            let listed: Vec<String> = SoundDetailKind::ALL
+                .iter()
+                .filter_map(|kind| {
+                    let state = availability.get(kind)?;
+                    Some(format!("{} {}", kind.slug(), availability_name(*state)))
+                })
+                .collect();
+            WatchLine::new("sound_detail_availability", None, listed.join(", "))
         }
         Changed::AudysseyCalibrated(calibrated) => WatchLine::new(
             "audyssey_calibrated",

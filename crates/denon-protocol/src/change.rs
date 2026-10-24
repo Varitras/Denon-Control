@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::sound_detail::SoundDetail;
+use crate::sound_detail::{SoundDetail, SoundDetailKind};
+use crate::sound_detail_availability::Availability;
 use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -493,8 +495,8 @@ pub enum Changed {
     CinemaEq(bool),
     LoudnessManagement(bool),
     SoundDetail(SoundDetail),
-    /// Read the new map from `AudioState::sound_detail_availability`.
-    SoundDetailAvailability,
+    /// The whole new map; a kind missing from it is unknown.
+    SoundDetailAvailability(BTreeMap<SoundDetailKind, Availability>),
     Eco(EcoMode),
     Dimmer(DimmerLevel),
     AutoStandby(AutoStandby),
