@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -8,7 +8,7 @@ use tokio::net::TcpStream;
 use tokio::time::Instant;
 
 use super::sound_mode_menu::MenuModel;
-use super::{Clients, lock, serve_lines};
+use super::{ClientId, Clients, lock, serve_lines};
 use crate::telnet_io::TELNET_COMMAND_INTERVAL;
 
 const LINE_TERMINATOR: u8 = b'\r';
@@ -74,7 +74,7 @@ pub(super) struct TelnetSide {
 struct TelnetInner {
     state: TelnetState,
     sent_lines: Vec<(Instant, String)>,
-    last_arrival: Option<Instant>,
+    last_arrival: HashMap<ClientId, Instant>,
     lost_commands: usize,
 }
 
@@ -86,7 +86,7 @@ impl TelnetSide {
             inner: Mutex::new(TelnetInner {
                 state,
                 sent_lines: Vec::new(),
-                last_arrival: None,
+                last_arrival: HashMap::new(),
                 lost_commands: 0,
             }),
             clients: Clients::default(),
@@ -95,17 +95,18 @@ impl TelnetSide {
         }
     }
 
-    /// The device loses commands that follow the previous one too closely, whichever client
-    /// sent them, and a lost command still counts as the previous one.
-    fn handle_line(self: &Arc<Self>, raw: &[u8]) {
+    /// The device loses a command that follows the previous one of the same connection too
+    /// closely (another client's command does not count, probe 2026-10-24), and a lost command
+    /// still counts as the previous one.
+    fn handle_line(self: &Arc<Self>, client: ClientId, raw: &[u8]) {
         let line = String::from_utf8_lossy(raw).into_owned();
         let now = Instant::now();
         let mut inner = lock(&self.inner);
         inner.sent_lines.push((now, line.clone()));
         let too_soon = inner
             .last_arrival
+            .insert(client, now)
             .is_some_and(|previous| now.duration_since(previous) < TELNET_COMMAND_INTERVAL);
-        inner.last_arrival = Some(now);
         if too_soon {
             inner.lost_commands += 1;
             return;
@@ -154,7 +155,7 @@ pub(super) async fn serve(stream: TcpStream, side: Arc<TelnetSide>) {
         stream,
         &side.clients,
         Some(&side.split_reads),
-        |_, _, line| TelnetSide::handle_line(&side, &line),
+        |client, _, line| TelnetSide::handle_line(&side, client, &line),
     )
     .await;
 }
@@ -830,6 +831,21 @@ mod tests {
         let accepted = accepted_commands(&receiver);
         assert_eq!(receiver.lost_commands(), sent.len() - accepted.len());
         assert_eq!(echoes, accepted);
+    }
+
+    /// Probe 2026-10-24 (X3800H): a query 30 ms after another client's query was answered every
+    /// time; the 100 ms rule holds per connection only.
+    #[tokio::test]
+    async fn another_clients_command_does_not_drop_the_next_one() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let (mut reader, mut first) = connect(receiver.telnet_address()).await;
+        let (_second_reader, mut second) = connect(receiver.telnet_address()).await;
+        first.send("MV50").await.expect("send");
+        tokio::time::sleep(FAST_GAP).await;
+        second.send("MV51").await.expect("send");
+        let echoes = lines_until_silent(&mut reader).await;
+        assert_eq!(receiver.lost_commands(), 0);
+        assert_eq!(echoes, ["MV50", "MV51"]);
     }
 
     #[tokio::test]
