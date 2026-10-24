@@ -277,9 +277,43 @@ fn active_menu_entry(handle: &ReceiverHandle) -> (String, String) {
     (active.category.to_string(), active.name.clone())
 }
 
+/// Online once the menu arrived, which the receiver lists only after ~1.6 s.
+async fn start_with_menu(
+    profile: SimulatorProfile,
+) -> (
+    SimulatedReceiver,
+    ReceiverHandle,
+    broadcast::Receiver<Event>,
+) {
+    let (receiver, handle, events) = start_online(profile).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot
+            .state
+            .audio
+            .sound_mode_menu
+            .as_ref()
+            .is_some_and(|menu| !menu.entries.is_empty())
+    })
+    .await;
+    (receiver, handle, events)
+}
+
+/// The menu answer takes ~1.6 s and older models never answer: going online must not wait.
 #[tokio::test(start_paused = true)]
-async fn synchronisation_reads_sound_mode_menu() {
+async fn going_online_does_not_wait_for_the_sound_mode_menu() {
     let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let entries_at_online = handle
+        .snapshot()
+        .state
+        .audio
+        .sound_mode_menu
+        .map_or(0, |menu| menu.entries.len());
+    assert_eq!(entries_at_online, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sound_mode_menu_is_read_after_going_online() {
+    let (_receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
     let menu = sound_mode_menu(&handle);
     assert_eq!(menu.entries.len(), 28);
     assert_eq!(
@@ -294,7 +328,7 @@ async fn synchronisation_reads_sound_mode_menu() {
 
 #[tokio::test(start_paused = true)]
 async fn selects_direct_menu_entry() {
-    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let (_receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
     let result = handle
         .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Mono Movie")
         .await;
@@ -311,7 +345,7 @@ async fn selects_direct_menu_entry() {
 
 #[tokio::test(start_paused = true)]
 async fn selects_stepped_entry() {
-    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
     let result = handle
         .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi In + Neural:X")
         .await;
@@ -330,7 +364,7 @@ async fn selects_stepped_entry() {
 
 #[tokio::test(start_paused = true)]
 async fn selects_same_name_in_other_category() {
-    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let (_receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
     let result = handle
         .select_sound_mode_entry(KnownSoundModeCategory::Music, "Stereo")
         .await;
@@ -345,7 +379,7 @@ async fn selects_same_name_in_other_category() {
 /// category selector brings Video Game back: the selection must not bounce between the two.
 #[tokio::test(start_paused = true)]
 async fn stepped_entry_is_reached_from_a_category_that_recalls_its_last_mode() {
-    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let (_receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
     for (category, name) in [
         (KnownSoundModeCategory::Game, "Video Game"),
         (KnownSoundModeCategory::Movie, "Multi Ch In"),
@@ -367,7 +401,7 @@ async fn stepped_entry_is_reached_from_a_category_that_recalls_its_last_mode() {
 /// that list and could let the selection decide on the menu from before the latest command.
 #[tokio::test(start_paused = true)]
 async fn selection_waits_for_the_receivers_own_list_instead_of_querying() {
-    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
     let menu_queries = |receiver: &SimulatedReceiver| {
         receiver
             .sent_lines()
@@ -385,7 +419,7 @@ async fn selection_waits_for_the_receivers_own_list_instead_of_querying() {
 
 #[tokio::test(start_paused = true)]
 async fn selecting_the_active_entry_sends_nothing() {
-    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
     let before = receiver.sent_lines().len();
     let result = handle
         .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi Ch In")
@@ -396,7 +430,7 @@ async fn selecting_the_active_entry_sends_nothing() {
 
 #[tokio::test(start_paused = true)]
 async fn selection_fails_on_unconfirmed_step() {
-    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
     receiver.set_answering(false);
     let result = handle
         .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi In + DSurr")
@@ -409,7 +443,7 @@ async fn selection_fails_on_unconfirmed_step() {
 
 #[tokio::test(start_paused = true)]
 async fn selecting_an_entry_outside_the_menu_fails() {
-    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let (_receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
     let result = handle
         .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Dolby Surround")
         .await;
