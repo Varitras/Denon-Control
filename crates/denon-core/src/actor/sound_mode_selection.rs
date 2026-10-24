@@ -10,10 +10,13 @@ use std::fmt;
 use std::time::Duration;
 
 use denon_protocol::{
-    Command, KnownSoundMode, KnownSoundModeCategory, SoundMode, SoundModeCategory, SoundModeMenu,
-    SoundModeMenuEntry, menu_sound_mode,
+    Changed, Command, KnownSoundMode, KnownSoundModeCategory, SoundMode, SoundModeCategory,
+    SoundModeMenu, SoundModeMenuEntry, menu_sound_mode,
 };
 
+use tokio::sync::broadcast;
+
+use super::Event;
 use super::pending::SOUND_MODE_CONFIRM_DEADLINE;
 
 /// Room above one step per distinct name: a category selector and one wandering step.
@@ -22,7 +25,7 @@ const STEP_MARGIN: usize = 2;
 /// if it does not come.
 const WAITS_PER_COMMAND: u32 = 3;
 /// The re-sent list ended up to ~1.4 s after the confirming echo (probes 2026-10-23/24).
-pub(super) const MENU_AFTER_CHANGE_DEADLINE: Duration = SOUND_MODE_CONFIRM_DEADLINE;
+const MENU_AFTER_CHANGE_DEADLINE: Duration = SOUND_MODE_CONFIRM_DEADLINE;
 
 /// Category and name of a menu entry, the state a selection passes through.
 pub(super) type EntryKey = (SoundModeCategory, String);
@@ -58,6 +61,26 @@ impl fmt::Display for SelectionFailure {
             Self::NoProgress => "the receiver came back to a sound mode it had before",
         })
     }
+}
+
+/// Waits for the menu the receiver re-sends after a change; false when none came in time or
+/// events were lost, so the caller asks for it once.
+pub(super) async fn wait_for_menu(
+    events: &mut broadcast::Receiver<Event>,
+    _before: Option<&EntryKey>,
+) -> bool {
+    let next_menu = async {
+        loop {
+            match events.recv().await {
+                Ok(Event::Changed(Changed::SoundModeMenu(_))) => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+    };
+    tokio::time::timeout(MENU_AFTER_CHANGE_DEADLINE, next_menu)
+        .await
+        .unwrap_or(false)
 }
 
 /// The most commands one selection may send, fixed from the menu at its start.
@@ -257,6 +280,41 @@ mod tests {
         assert_eq!(
             next(&menu, &wanted),
             sends(Command::StepSoundMode { forward: false })
+        );
+    }
+
+    async fn wait_after(menus: Vec<SoundModeMenu>, before: &EntryKey) -> bool {
+        let (sender, mut events) = tokio::sync::broadcast::channel(8);
+        for menu in menus {
+            sender
+                .send(crate::Event::Changed(
+                    denon_protocol::Changed::SoundModeMenu(menu),
+                ))
+                .unwrap();
+        }
+        wait_for_menu(&mut events, Some(before)).await
+    }
+
+    /// A list from another change (source switch, remote) that still shows the entry from before
+    /// the command is not the command's answer.
+    #[tokio::test(start_paused = true)]
+    async fn a_menu_with_the_old_active_entry_is_not_taken_as_the_answer() {
+        let before = key("MOV", "Multi Ch In");
+        let stale = menu_with_active("MOV", "Multi Ch In");
+        assert!(!wait_after(vec![stale.clone()], &before).await);
+        let fresh = menu_with_active("MOV", "Multi In + DSurr");
+        assert!(wait_after(vec![stale, fresh], &before).await);
+    }
+
+    #[test]
+    fn the_same_name_seen_in_another_category_does_not_end_the_selection() {
+        let menu = menu_with_active("MOV", "Stereo");
+        let wanted = target(KnownSoundModeCategory::Music, "Stereo");
+        let visited = [key("MUS", "Rock Arena"), key("GAM", "Stereo")];
+        let selector = Command::SelectSoundModeCategory(KnownSoundModeCategory::Music);
+        assert_eq!(
+            next_command(&menu, &wanted, &visited, step_limit(&menu)),
+            sends(selector)
         );
     }
 

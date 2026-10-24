@@ -23,9 +23,7 @@ use tracing::Instrument;
 pub use self::pending::LONGEST_CONFIRM_DEADLINE;
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
 pub use self::sound_mode_selection::selection_deadline;
-use self::sound_mode_selection::{
-    MENU_AFTER_CHANGE_DEADLINE, Next, Target, next_command, step_limit,
-};
+use self::sound_mode_selection::{Next, Target, next_command, step_limit, wait_for_menu};
 use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
 use crate::auxiliary::{Auxiliary, HeosSession, is_heos_source};
 use crate::configuration::DeviceConfiguration;
@@ -214,23 +212,6 @@ pub struct ReceiverHandle {
     auxiliary: Arc<Auxiliary>,
 }
 
-/// Waits for the menu the receiver re-sends after a change; false when none came in time or
-/// events were lost, so the caller asks for it once.
-async fn wait_for_menu(events: &mut broadcast::Receiver<Event>) -> bool {
-    let next_menu = async {
-        loop {
-            match events.recv().await {
-                Ok(Event::Changed(Changed::SoundModeMenu(_))) => return true,
-                Ok(_) => {}
-                Err(_) => return false,
-            }
-        }
-    };
-    tokio::time::timeout(MENU_AFTER_CHANGE_DEADLINE, next_menu)
-        .await
-        .unwrap_or(false)
-}
-
 impl ReceiverHandle {
     /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
     /// passed (1 s; 3 s for the slow zone 2 and sound mode commands). Fails at once while the
@@ -282,7 +263,7 @@ impl ReceiverHandle {
                     }
                     let mut events = self.subscribe();
                     self.send(command).await?;
-                    if !wait_for_menu(&mut events).await {
+                    if !wait_for_menu(&mut events, visited.last()).await {
                         self.send(Command::Query(QueryTarget::SoundModeMenu))
                             .await?;
                     }
