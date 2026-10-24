@@ -318,7 +318,6 @@ impl SimulatedReceiver {
         self.telnet.split_reads.store(split, Ordering::SeqCst);
     }
 
-    /// While `false`, every HTTP request is answered with 503.
     /// Serves `body` for the AppCommand `name` from now on, instead of the fixture.
     pub fn replace_app_command(&self, name: &str, body: String) {
         self.http.replace_app_command(name, body);
@@ -329,6 +328,7 @@ impl SimulatedReceiver {
         self.http.app_command_reads(name)
     }
 
+    /// While `false`, every HTTP request is answered with 503.
     pub fn set_http_available(&self, available: bool) {
         self.http.set_available(available);
     }

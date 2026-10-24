@@ -327,8 +327,9 @@ impl ReceiverHandle {
         self.auxiliary.read_setup(area, kind).await
     }
 
-    /// Whether each sound detail applies in the current mode, read now (after going online it
-    /// is read in the background, a second later). A kind missing from the map is unknown.
+    /// Whether each sound detail applies in the current mode, read now. After going online it
+    /// is read in the background once the detail queries have left the queue, about 2.6 s
+    /// later. A kind missing from the map is unknown.
     pub async fn read_sound_detail_availability(
         &self,
     ) -> Result<BTreeMap<SoundDetailKind, Availability>, Error> {
@@ -806,7 +807,6 @@ impl Actor {
         }));
     }
 
-    /// A model without the page (or a failed read) leaves the flag unknown.
     fn schedule_availability_read(&mut self, now: Instant) {
         if self.startup == Startup::Commands {
             return;
@@ -848,6 +848,7 @@ impl Actor {
         }
     }
 
+    /// A model without the page (or a failed read) leaves the flag unknown.
     fn on_audyssey(&mut self, result: Result<bool, Error>) {
         let calibrated = match result {
             Ok(calibrated) => calibrated,
