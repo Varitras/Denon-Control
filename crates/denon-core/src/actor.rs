@@ -286,13 +286,22 @@ impl ReceiverHandle {
         }
     }
 
-    /// Queries every sound detail; a detail the model does not answer is no error.
+    /// Queries every sound detail; a detail the model does not answer is no error. All queries
+    /// are queued at once: awaited one by one, a model without answers cost 22 confirmation
+    /// deadlines (about 24 s).
     pub async fn read_sound_details(&self) -> Result<(), Error> {
+        let mut queries = tokio::task::JoinSet::new();
         for kind in SoundDetailKind::ALL {
-            match self
-                .send(Command::Query(QueryTarget::SoundDetail(kind)))
-                .await
-            {
+            let handle = self.clone();
+            queries.spawn(async move {
+                handle
+                    .send(Command::Query(QueryTarget::SoundDetail(kind)))
+                    .await
+            });
+        }
+        while let Some(joined) = queries.join_next().await {
+            let result = joined.map_err(|error| Error::Connection(error.to_string()))?;
+            match result {
                 Ok(_) | Err(Error::Unconfirmed { .. }) => {}
                 Err(other) => return Err(other),
             }
