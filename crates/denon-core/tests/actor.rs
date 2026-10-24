@@ -117,8 +117,8 @@ async fn start_online(
 }
 
 /// Online and past the Telnet reads that follow going online (the sound mode menu query, then
-/// the sound and device detail queries, the last of which is the front speakers), so a test can count the
-/// lines its own command sends.
+/// the sound and device detail queries, the last of which is the front speakers), so a test
+/// can count the lines its own command sends.
 async fn start_online_settled(
     profile: SimulatorProfile,
 ) -> (

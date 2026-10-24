@@ -750,7 +750,7 @@ fn signal_tab_shows_hdmi_audio_output() {
 }
 
 #[test]
-fn device_tab_shows_airplay_off() {
+fn device_tab_lists_the_services() {
     let mut state = playing_state();
     state.device.services.airplay = Some(false);
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);

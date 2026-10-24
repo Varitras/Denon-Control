@@ -362,8 +362,8 @@ impl ReceiverHandle {
     }
 
     /// Whether each sound detail applies in the current mode, read now. After going online it
-    /// is read in the background once the detail queries have left the queue, about 2.6 s
-    /// later. A kind missing from the map is unknown.
+    /// is read in the background once the sound and device detail queries have left the queue
+    /// (31 queries, about 3.7 s). A kind missing from the map is unknown.
     pub async fn read_sound_detail_availability(
         &self,
     ) -> Result<BTreeMap<SoundDetailKind, Availability>, Error> {
@@ -824,9 +824,10 @@ impl Actor {
         }
     }
 
-    /// After going online rather than in the round: 22 more queries would delay every
-    /// connection by about 2.6 s, and pushed lines keep the values current anyway.
-    fn read_sound_details(&mut self) {
+    /// The sound and device detail queries, after going online rather than in the round: 31
+    /// more queries would delay every connection by about 3.7 s, and pushed lines keep the
+    /// values current anyway.
+    fn read_details_after_online(&mut self) {
         if self.startup == Startup::Commands {
             return;
         }
@@ -1196,7 +1197,7 @@ impl Actor {
         self.refresh_speaker_map();
         self.read_audyssey();
         self.read_sound_mode_menu();
-        self.read_sound_details();
+        self.read_details_after_online();
         self.schedule_availability_read(now);
         self.read_device_services();
         if self.capabilities.is_none() {
