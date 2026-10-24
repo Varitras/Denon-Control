@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use denon_protocol::{
     Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity, KnownSoundModeCategory,
-    NowPlaying, QueryTarget, ReceiverState, SoundModeMenu, SpeakerMap, StateChange, VolumeDisplay,
-    XmlElement, Zone, encode, parse_line,
+    NowPlaying, QueryTarget, ReceiverState, SpeakerMap, StateChange, VolumeDisplay, XmlElement,
+    Zone, encode, parse_line,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -272,12 +272,12 @@ impl ReceiverHandle {
         }
     }
 
-    /// Reads the sound mode menu now and waits for it; after going online it is read in the
-    /// background. `None` when the receiver answers nothing, as models without the menu do.
-    pub async fn read_sound_mode_menu(&self) -> Result<Option<SoundModeMenu>, Error> {
+    /// Reads the sound mode menu into the snapshot now and waits for it; after going online it
+    /// is read in the background. A receiver that answers nothing, as models without the menu
+    /// do, is no error: the snapshot then has no menu entries.
+    pub async fn read_sound_mode_menu(&self) -> Result<(), Error> {
         match self.send(Command::Query(QueryTarget::SoundModeMenu)).await {
-            Ok(_) => Ok(self.snapshot().state.audio.sound_mode_menu),
-            Err(Error::Unconfirmed { .. }) => Ok(None),
+            Ok(_) | Err(Error::Unconfirmed { .. }) => Ok(()),
             Err(other) => Err(other),
         }
     }
