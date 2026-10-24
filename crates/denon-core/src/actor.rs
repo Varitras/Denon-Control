@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use denon_protocol::{
     Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity, KnownSoundModeCategory,
-    NowPlaying, QueryTarget, ReceiverState, SpeakerMap, StateChange, VolumeDisplay, XmlElement,
-    Zone, encode, parse_line,
+    NowPlaying, QueryTarget, ReceiverState, SoundDetailKind, SpeakerMap, StateChange,
+    VolumeDisplay, XmlElement, Zone, encode, parse_line,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -280,6 +280,20 @@ impl ReceiverHandle {
             Ok(_) | Err(Error::Unconfirmed { .. }) => Ok(()),
             Err(other) => Err(other),
         }
+    }
+
+    /// Queries every sound detail; a detail the model does not answer is no error.
+    pub async fn read_sound_details(&self) -> Result<(), Error> {
+        for kind in SoundDetailKind::ALL {
+            match self
+                .send(Command::Query(QueryTarget::SoundDetail(kind)))
+                .await
+            {
+                Ok(_) | Err(Error::Unconfirmed { .. }) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(())
     }
 
     /// Changes from now on; see `Event::StateReset` for mirroring the state from events.
@@ -721,6 +735,20 @@ impl Actor {
         }
     }
 
+    /// After going online rather than in the round: 22 more queries would delay every
+    /// connection by about 2.6 s, and pushed lines keep the values current anyway.
+    fn read_sound_details(&mut self) {
+        if self.startup == Startup::Commands {
+            return;
+        }
+        for kind in SoundDetailKind::ALL {
+            let command = Command::Query(QueryTarget::SoundDetail(kind));
+            if self.encode_for_device(&command).is_ok() {
+                self.enqueue(command, Priority::Internal, Vec::new());
+            }
+        }
+    }
+
     fn read_audyssey(&mut self) {
         if self.startup == Startup::Commands {
             return;
@@ -996,6 +1024,7 @@ impl Actor {
         self.refresh_speaker_map();
         self.read_audyssey();
         self.read_sound_mode_menu();
+        self.read_sound_details();
         if self.capabilities.is_none() {
             self.schedule_device_info_retry(now);
         }

@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use denon_protocol::{ChannelLevel, SoundMode, Source, StateChange, Volume, Zone, parse_line};
+use denon_protocol::{
+    ChannelLevel, SoundDetailKind, SoundMode, Source, StateChange, Volume, Zone, parse_line,
+};
 use tokio::net::TcpStream;
 use tokio::time::Instant;
 
@@ -79,8 +81,15 @@ struct TelnetInner {
 }
 
 impl TelnetSide {
-    pub(super) fn new(fixture: &str, sound_mode_menu: Option<&str>) -> Self {
+    pub(super) fn new(
+        fixture: &str,
+        sound_mode_menu: Option<&str>,
+        sound_details: Option<&str>,
+    ) -> Self {
         let mut state = TelnetState::from_fixture(fixture);
+        state.sound_details = sound_details
+            .map(|lines| lines.lines().map(str::to_owned).collect())
+            .unwrap_or_default();
         state.sound_mode_menu = sound_mode_menu.and_then(MenuModel::from_fixture);
         Self {
             inner: Mutex::new(TelnetInner {
@@ -189,6 +198,7 @@ pub(super) struct TelnetState {
     maximum_volume: Option<Volume>,
     sound_mode: Option<SoundMode>,
     sound_mode_menu: Option<MenuModel>,
+    sound_details: Vec<String>,
     /// Lines the simulator only replays as query answers, in fixture order.
     static_lines: Vec<String>,
 }
@@ -206,6 +216,7 @@ impl TelnetState {
             maximum_volume: None,
             sound_mode: None,
             sound_mode_menu: None,
+            sound_details: Vec::new(),
             static_lines: Vec::new(),
         };
         let lines: Vec<&str> = fixture.lines().filter(|line| !line.is_empty()).collect();
@@ -270,6 +281,12 @@ impl TelnetState {
         if let Some(lines) = menu_answer {
             return lines;
         }
+        if let Some(kind) = SoundDetailKind::ALL
+            .into_iter()
+            .find(|kind| kind.query().strip_suffix(QUERY_MARK).map(str::trim_end) == Some(stem))
+        {
+            return self.sound_detail_answer(kind);
+        }
         let lines = if stem.is_empty() {
             Vec::new()
         } else if stem == SYSTEM_POWER {
@@ -302,6 +319,15 @@ impl TelnetState {
             self.static_answer(stem).into_iter().map(Some).collect()
         };
         lines.into_iter().flatten().collect()
+    }
+
+    /// Exact prefixes: the stem `PSDEL` must not answer with `PSDELAY 000` as well.
+    fn sound_detail_answer(&self, kind: SoundDetailKind) -> Vec<String> {
+        self.sound_details
+            .iter()
+            .filter(|line| line.starts_with(kind.prefix()))
+            .cloned()
+            .collect()
     }
 
     fn static_answer(&self, prefix: &str) -> Vec<String> {

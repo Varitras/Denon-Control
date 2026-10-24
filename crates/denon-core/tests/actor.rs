@@ -19,6 +19,8 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+/// The last query sent after going online.
+const LAST_ONLINE_READ: &str = "PSAUROMODE ?";
 /// Simulated time; generous because synchronisation alone takes a few seconds of it.
 const EVENT_DEADLINE: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -112,8 +114,9 @@ async fn start_online(
     (receiver, handle, events)
 }
 
-/// Online and past the one Telnet read that follows going online (the sound mode menu query), so
-/// a test can count the lines its own command sends.
+/// Online and past the Telnet reads that follow going online (the sound mode menu query, then
+/// the sound detail queries, the last of which is the Auro-Matic mode), so a test can count the
+/// lines its own command sends.
 async fn start_online_settled(
     profile: SimulatorProfile,
 ) -> (
@@ -125,7 +128,7 @@ async fn start_online_settled(
     while !receiver
         .sent_lines()
         .iter()
-        .any(|(_, line)| line == "OPSMLALL ?")
+        .any(|(_, line)| line == LAST_ONLINE_READ)
     {
         tokio::time::sleep(SIMULATOR_INTERVAL).await;
     }
