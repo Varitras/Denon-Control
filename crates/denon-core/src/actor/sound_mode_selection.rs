@@ -151,7 +151,11 @@ mod tests {
     }
 
     fn next(menu: &SoundModeMenu, target: &Target) -> Next {
-        next_command(menu, target, 0, step_limit(menu))
+        next_command(menu, target, &[], step_limit(menu))
+    }
+
+    fn key(category: &str, name: &str) -> EntryKey {
+        (SoundModeCategory::from_token(category), name.to_owned())
     }
 
     fn sends(command: Command) -> Next {
@@ -200,12 +204,36 @@ mod tests {
     }
 
     #[test]
-    fn stepped_target_backward() {
-        let menu = menu_with_active("MOV", "Auro-2D Surround");
+    fn stepped_target_before_the_active_entry_sets_the_nearest_direct_entry_first() {
+        let menu = menu_with_active("GAM", "Video Game");
+        let wanted = target(KnownSoundModeCategory::Game, "Multi In + Neural:X");
+        let anchor = SoundMode::Known(KnownSoundMode::MultiChIn);
+        assert_eq!(
+            next(&menu, &wanted),
+            sends(Command::SelectSoundMode(anchor))
+        );
+    }
+
+    #[test]
+    fn stepped_target_without_a_direct_entry_before_it_steps_back() {
+        let mut menu = menu_with_active("MOV", "Auro-2D Surround");
+        menu.entries
+            .retain(|entry| !matches!(entry.name.as_str(), "Stereo" | "Multi Ch In"));
         let wanted = target(KnownSoundModeCategory::Movie, "Multi In + DSurr");
         assert_eq!(
             next(&menu, &wanted),
             sends(Command::StepSoundMode { forward: false })
+        );
+    }
+
+    #[test]
+    fn a_state_seen_before_ends_the_selection() {
+        let menu = menu_with_active("GAM", "Video Game");
+        let wanted = target(KnownSoundModeCategory::Game, "Multi In + Neural:X");
+        let visited = [key("GAM", "Video Game"), key("MUS", "Matrix")];
+        assert_eq!(
+            next_command(&menu, &wanted, &visited, step_limit(&menu)),
+            Next::Fail(SelectionFailure::NoProgress)
         );
     }
 
@@ -266,8 +294,11 @@ mod tests {
         // 14 distinct names in the PCM 5.1 menu, plus the margin of two.
         assert_eq!(step_limit(&menu), 16);
         let wanted = target(KnownSoundModeCategory::Movie, "Multi In + DSurr");
+        let visited: Vec<EntryKey> = (0..16)
+            .map(|index| key("MUS", &index.to_string()))
+            .collect();
         assert_eq!(
-            next_command(&menu, &wanted, 16, step_limit(&menu)),
+            next_command(&menu, &wanted, &visited, step_limit(&menu)),
             Next::Fail(SelectionFailure::TooManySteps)
         );
     }

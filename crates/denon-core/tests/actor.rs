@@ -341,6 +341,28 @@ async fn selects_same_name_in_other_category() {
     );
 }
 
+/// Game's last mode is Video Game; one step back from it leaves Game for Music (Matrix), and the
+/// category selector brings Video Game back: the selection must not bounce between the two.
+#[tokio::test(start_paused = true)]
+async fn stepped_entry_is_reached_from_a_category_that_recalls_its_last_mode() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    for (category, name) in [
+        (KnownSoundModeCategory::Game, "Video Game"),
+        (KnownSoundModeCategory::Movie, "Multi Ch In"),
+    ] {
+        let setup = handle.select_sound_mode_entry(category, name).await;
+        assert!(setup.is_ok(), "{name}: {setup:?}");
+    }
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Game, "Multi In + Neural:X")
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        active_menu_entry(&handle),
+        ("GAM".to_owned(), "Multi In + Neural:X".to_owned())
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn selecting_the_active_entry_sends_nothing() {
     let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
