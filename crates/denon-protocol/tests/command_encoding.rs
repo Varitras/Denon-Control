@@ -307,6 +307,9 @@ fn sound_mode_steps_are_confirmed_by_the_resulting_mode() {
     assert!(!confirms(&step, "SSSMG MUS"));
     let movie = Command::SelectSoundModeCategory(KnownSoundModeCategory::Movie);
     assert!(confirms(&movie, "MSDOLBY AUDIO-DD"));
+    // A recall to a mode with the same token may change only the category (not verified).
+    assert!(confirms(&movie, "SSSMG MOV"));
+    assert!(!confirms(&step, "SSSMG MOV"));
     let menu = Command::Query(QueryTarget::SoundModeMenu);
     assert!(!confirms(&menu, "OPSMLALL MUS091Stereo"));
     assert!(confirms(&menu, "OPSMLALL END"));
