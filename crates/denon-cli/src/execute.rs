@@ -159,7 +159,11 @@ async fn read_from(
             // Read after going online in the background; the snapshot must not miss them.
             handle.read_sound_mode_menu().await?;
             handle.read_sound_details().await?;
+            handle.read_device_details().await?;
             let mut snapshot = handle.snapshot();
+            if let Ok(services) = handle.read_device_services().await {
+                snapshot.state.device.services = services;
+            }
             // Optional like the other HTTP reads: without it the availability stays unknown.
             if let Ok(availability) = handle.read_sound_detail_availability().await {
                 snapshot.state.audio.sound_detail_availability = availability;

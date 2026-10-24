@@ -7,6 +7,7 @@ use super::speaker_grid;
 use super::widgets::{UNKNOWN_VALUE, card, section_label, value_row};
 use crate::model::action::Action;
 use crate::model::device::DeviceModel;
+use crate::model::device_details::signal_detail_rows;
 use crate::text::{Text, tr};
 
 /// Read-only: the actions are part of the common view signature only.
@@ -27,6 +28,10 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, _actions: &mut V
                 tr(language, label),
                 value.as_deref().unwrap_or(UNKNOWN_VALUE),
             );
+        }
+        for row in signal_detail_rows(&model.state.device) {
+            let value = row.value.map_or(UNKNOWN_VALUE, |value| tr(language, value));
+            value_row(ui, tr(language, row.label), value);
         }
         let Some(map) = &model.state.speaker_map else {
             return;

@@ -946,3 +946,43 @@ async fn read_snapshot_does_not_wait_per_unanswered_sound_detail() {
     assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
     assert!(elapsed < SNAPSHOT_WITHOUT_DETAILS, "{elapsed:?}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_reports_device_details() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let snapshot: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    let settings = &snapshot["device_settings"];
+    let details = settings["details"].as_array().expect("device details");
+    assert_eq!(details.len(), 10);
+    let detail = |name: &str| {
+        details
+            .iter()
+            .find(|detail| detail["name"] == name)
+            .unwrap_or_else(|| panic!("{name} listed"))["value"]
+            .clone()
+    };
+    assert_eq!(detail("hdmi_audio_output"), "amplifier");
+    assert_eq!(detail("input_mode"), "earc");
+    assert_eq!(detail("bluetooth_output"), "with_speakers");
+    assert_eq!(detail("upscaler"), "off");
+    assert_eq!(settings["services"]["airplay"], false);
+    assert_eq!(settings["services"]["menu_lock"], false);
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_text_lists_device_details() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    for expected in ["Device detail hdmi_audio_output", "amplifier", "AirPlay"] {
+        assert!(
+            result.stdout.contains(expected),
+            "{expected}: {}",
+            result.stdout
+        );
+    }
+}

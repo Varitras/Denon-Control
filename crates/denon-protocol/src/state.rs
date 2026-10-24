@@ -6,6 +6,8 @@ use crate::change::{
     MultEqMode, SleepTimer, SoundMode, SoundModeMenu, SoundModeMenuEntry, Source, StateChange,
     Zone, shortened,
 };
+use crate::device_detail::{DeviceDetail, DeviceDetailKind};
+use crate::device_services::DeviceServices;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
 use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume, VolumeDisplay};
@@ -61,6 +63,9 @@ pub struct DeviceSettings {
     pub eco: Option<EcoMode>,
     pub dimmer: Option<DimmerLevel>,
     pub auto_standby: Option<AutoStandby>,
+    pub details: BTreeMap<DeviceDetailKind, DeviceDetail>,
+    /// From AppCommand0300, read once per connection.
+    pub services: DeviceServices,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -311,6 +316,14 @@ impl ReceiverState {
                 self.audio.sound_details.insert(detail.kind(), detail);
                 Some(Changed::SoundDetail(detail))
             }
+            StateChange::DeviceDetail(detail) => {
+                let unchanged = self.device.details.get(&detail.kind()) == Some(&detail);
+                if unchanged {
+                    return None;
+                }
+                self.device.details.insert(detail.kind(), detail);
+                Some(Changed::DeviceDetail(detail))
+            }
             StateChange::Ignored { .. } => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);
@@ -343,6 +356,14 @@ impl ReceiverState {
         }
         self.audio.sound_detail_availability = availability.clone();
         Some(Changed::SoundDetailAvailability(availability))
+    }
+
+    pub fn set_device_services(&mut self, services: DeviceServices) -> Option<Changed> {
+        if self.device.services == services {
+            return None;
+        }
+        self.device.services = services;
+        Some(Changed::DeviceServices(services))
     }
 
     pub fn set_speaker_map(&mut self, map: SpeakerMap) -> Option<Changed> {

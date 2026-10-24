@@ -156,7 +156,8 @@ fn requirement(command: &Command) -> Option<Requirement> {
             | QueryTarget::AutoStandby
             | QueryTarget::SoundModeMenu
             | QueryTarget::SoundModeCategory
-            | QueryTarget::SoundDetail(_),
+            | QueryTarget::SoundDetail(_)
+            | QueryTarget::DeviceDetail(_),
         ) => None,
     }
 }
@@ -259,6 +260,7 @@ impl QueryTarget {
             Self::Dimmer => "DIM ?",
             Self::AutoStandby => "STBY?",
             Self::SoundDetail(kind) => kind.query(),
+            Self::DeviceDetail(kind) => kind.answering_query(),
             Self::Zone2QuickSelect => "Z2QUICK ?",
             Self::SoundModeMenu => "OPSMLALL ?",
             Self::SoundModeCategory => "SSSMG ?",

@@ -3,6 +3,7 @@
 
 pub mod action;
 pub mod device;
+pub mod device_details;
 pub mod pending;
 pub mod sound_details;
 pub mod throttle;

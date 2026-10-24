@@ -35,7 +35,18 @@ const APP_COMMAND_FIXTURES: &[(&str, &str)] = &[
         "GetSourceRename",
         fixture!("http/appcommand_GetSourceRename.xml"),
     ),
-    // Answers of the X3800H in Multi Ch In with Dirac on (read probe 2026-10-24).
+    // Answers of the X3800H (signal and device read probe 2026-10-24).
+    ("GetAirPlay", fixture!("http/appcommand0300_GetAirPlay.xml")),
+    ("GetSpotify", fixture!("http/appcommand0300_GetSpotify.xml")),
+    (
+        "GetSetupLock",
+        fixture!("http/appcommand0300_GetSetupLock.xml"),
+    ),
+    (
+        "GetMenuLock",
+        fixture!("http/appcommand0300_GetMenuLock.xml"),
+    ),
+    // Answers of the X3800H in Multi Ch In with Dirac on (sound detail read probe 2026-10-24).
     (
         "GetDialogEnhancer",
         fixture!("http/appcommand0300_GetDialogEnhancer.xml"),

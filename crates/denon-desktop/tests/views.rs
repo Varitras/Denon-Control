@@ -6,13 +6,13 @@ use std::path::Path;
 
 use denon_core::{
     AutoStandby, Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
-    ConnectionState, DimmerLevel, DiracChannel, DiracSlot, DiracSlotState, DynamicCompression,
-    DynamicVolumeLevel, EcoMode, Identity, Intensity, KnownAutoStandby, KnownChannel,
-    KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
-    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MultEqMode,
-    NowPlaying, ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode,
-    SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerMap, Volume,
-    VolumeDisplay, Zone,
+    ConnectionState, DeviceDetail, DeviceDetailKind, DimmerLevel, DiracChannel, DiracSlot,
+    DiracSlotState, DynamicCompression, DynamicVolumeLevel, EcoMode, HdmiAudioOutput, Identity,
+    Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
+    MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying, ReceiverState, Snapshot, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
+    SourceInfo, SpeakerMap, Volume, VolumeDisplay, Zone,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
@@ -729,6 +729,37 @@ fn sound_details_group_is_absent_without_details() {
         harness
             .query_by_label(english(Text::SoundDetails))
             .is_none()
+    );
+}
+
+#[test]
+fn signal_tab_shows_hdmi_audio_output() {
+    let mut state = playing_state();
+    state.device.details.insert(
+        DeviceDetailKind::HdmiAudioOutput,
+        DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier),
+    );
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+
+    assert!(
+        harness
+            .query_by_label(english(Text::HdmiAudioOutput))
+            .is_some()
+    );
+    assert!(harness.query_by_label(english(Text::Amplifier)).is_some());
+}
+
+#[test]
+fn device_tab_lists_the_services() {
+    let mut state = playing_state();
+    state.device.services.airplay = Some(false);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+
+    assert!(harness.query_by_label(english(Text::AirPlay)).is_some());
+    assert!(
+        harness
+            .query_by_label(english(Text::SpotifyConnect))
+            .is_some()
     );
 }
 

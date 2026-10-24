@@ -1,0 +1,232 @@
+//! Rows for the Signal and Device cards from the device details and services; the UI only
+//! translates and draws them.
+
+use denon_core::{
+    BluetoothOutput, DeviceDetail, DeviceDetailKind, DeviceSettings, FrontSpeakers,
+    HdmiAudioOutput, HdmiMonitor, InputMode, SpeakerPreset, SpeakerSelection, VideoProcessing,
+};
+
+use crate::text::Text;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DetailRow {
+    pub label: Text,
+    /// `None` while unknown.
+    pub value: Option<Text>,
+}
+
+const SIGNAL_KINDS: [DeviceDetailKind; 5] = [
+    DeviceDetailKind::HdmiMonitor,
+    DeviceDetailKind::HdmiAudioOutput,
+    DeviceDetailKind::VideoProcessing,
+    DeviceDetailKind::Upscaler,
+    DeviceDetailKind::InputMode,
+];
+const DEVICE_KINDS: [DeviceDetailKind; 5] = [
+    DeviceDetailKind::BluetoothTransmitter,
+    DeviceDetailKind::BluetoothOutput,
+    DeviceDetailKind::SpeakerPreset,
+    DeviceDetailKind::SpeakerSelection,
+    DeviceDetailKind::FrontSpeakers,
+];
+
+/// The details the receiver reported, in kind order.
+pub fn signal_detail_rows(device: &DeviceSettings) -> Vec<DetailRow> {
+    reported_rows(device, &SIGNAL_KINDS)
+}
+
+/// The reported details, then every service, unknown ones included.
+pub fn device_detail_rows(device: &DeviceSettings) -> Vec<DetailRow> {
+    let mut rows = reported_rows(device, &DEVICE_KINDS);
+    let services = &device.services;
+    let switch = |on: Option<bool>| on.map(|on| if on { Text::On } else { Text::Off });
+    rows.extend([
+        DetailRow {
+            label: Text::AirPlay,
+            value: switch(services.airplay),
+        },
+        DetailRow {
+            label: Text::SpotifyConnect,
+            value: switch(services.spotify),
+        },
+        DetailRow {
+            label: Text::SetupLock,
+            value: switch(services.setup_lock),
+        },
+        DetailRow {
+            label: Text::MenuLock,
+            value: switch(services.menu_lock),
+        },
+    ]);
+    rows
+}
+
+fn reported_rows(device: &DeviceSettings, kinds: &[DeviceDetailKind]) -> Vec<DetailRow> {
+    kinds
+        .iter()
+        .filter_map(|kind| {
+            let detail = device.details.get(kind)?;
+            Some(DetailRow {
+                label: label(*kind),
+                value: Some(value(detail)),
+            })
+        })
+        .collect()
+}
+
+fn label(kind: DeviceDetailKind) -> Text {
+    match kind {
+        DeviceDetailKind::HdmiMonitor => Text::HdmiMonitor,
+        DeviceDetailKind::HdmiAudioOutput => Text::HdmiAudioOutput,
+        DeviceDetailKind::VideoProcessing => Text::VideoProcessing,
+        DeviceDetailKind::Upscaler => Text::Upscaler,
+        DeviceDetailKind::InputMode => Text::InputMode,
+        DeviceDetailKind::BluetoothTransmitter => Text::BluetoothTransmitter,
+        DeviceDetailKind::BluetoothOutput => Text::BluetoothOutput,
+        DeviceDetailKind::SpeakerPreset => Text::SpeakerPreset,
+        DeviceDetailKind::SpeakerSelection => Text::SpeakerSelection,
+        DeviceDetailKind::FrontSpeakers => Text::FrontSpeakers,
+    }
+}
+
+fn value(detail: &DeviceDetail) -> Text {
+    let switch = |on: bool| if on { Text::On } else { Text::Off };
+    match detail {
+        DeviceDetail::HdmiMonitor(monitor) => match monitor {
+            HdmiMonitor::Auto => Text::Automatic,
+            HdmiMonitor::First => Text::OutputFirst,
+            HdmiMonitor::Second => Text::OutputSecond,
+        },
+        DeviceDetail::HdmiAudioOutput(output) => match output {
+            HdmiAudioOutput::Amplifier => Text::Amplifier,
+            HdmiAudioOutput::Television => Text::Television,
+        },
+        DeviceDetail::VideoProcessing(mode) => match mode {
+            VideoProcessing::Auto => Text::Automatic,
+            VideoProcessing::Game => Text::Game,
+            VideoProcessing::Movie => Text::SoundCategoryMovie,
+            VideoProcessing::Bypass => Text::Bypass,
+        },
+        // The sheet and the receiver call the switched-on upscaler Auto.
+        DeviceDetail::Upscaler(true) => Text::Automatic,
+        DeviceDetail::Upscaler(false) => Text::Off,
+        DeviceDetail::BluetoothTransmitter(on) => switch(*on),
+        DeviceDetail::InputMode(mode) => match mode {
+            InputMode::Auto => Text::Automatic,
+            InputMode::Hdmi => Text::Hdmi,
+            InputMode::Digital => Text::Digital,
+            InputMode::Analog => Text::Analog,
+            InputMode::Arc => Text::Arc,
+            InputMode::EnhancedArc => Text::Earc,
+            InputMode::None => Text::NoInput,
+        },
+        DeviceDetail::BluetoothOutput(output) => match output {
+            BluetoothOutput::WithSpeakers => Text::WithSpeakers,
+            BluetoothOutput::BluetoothOnly => Text::BluetoothOnly,
+        },
+        DeviceDetail::SpeakerPreset(preset) => match preset {
+            SpeakerPreset::One => Text::OutputFirst,
+            SpeakerPreset::Two => Text::OutputSecond,
+        },
+        DeviceDetail::SpeakerSelection(selection) => match selection {
+            SpeakerSelection::Floor => Text::Floor,
+            SpeakerSelection::HeightAndFloor => Text::HeightAndFloor,
+        },
+        DeviceDetail::FrontSpeakers(front) => match front {
+            FrontSpeakers::A => Text::SpeakerA,
+            FrontSpeakers::B => Text::SpeakerB,
+            FrontSpeakers::AAndB => Text::SpeakerAAndB,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use denon_core::{
+        BluetoothOutput, DeviceDetail, DeviceServices, HdmiAudioOutput, InputMode, VideoProcessing,
+    };
+
+    use super::*;
+
+    fn settings_with(details: &[DeviceDetail]) -> DeviceSettings {
+        let mut settings = DeviceSettings::default();
+        for detail in details {
+            settings.details.insert(detail.kind(), *detail);
+        }
+        settings
+    }
+
+    #[test]
+    fn signal_rows_follow_the_kind_order() {
+        let settings = settings_with(&[
+            DeviceDetail::InputMode(InputMode::EnhancedArc),
+            DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier),
+            DeviceDetail::VideoProcessing(VideoProcessing::Auto),
+        ]);
+        assert_eq!(
+            signal_detail_rows(&settings),
+            [
+                DetailRow {
+                    label: Text::HdmiAudioOutput,
+                    value: Some(Text::Amplifier)
+                },
+                DetailRow {
+                    label: Text::VideoProcessing,
+                    value: Some(Text::Automatic)
+                },
+                DetailRow {
+                    label: Text::InputMode,
+                    value: Some(Text::Earc)
+                },
+            ]
+        );
+    }
+
+    /// The receiver and the sheet call the setting Auto; "On" was a wrong word.
+    #[test]
+    fn upscaler_auto_reads_auto() {
+        let settings = settings_with(&[DeviceDetail::Upscaler(true)]);
+        assert_eq!(
+            signal_detail_rows(&settings)[0].value,
+            Some(Text::Automatic)
+        );
+    }
+
+    /// Services are always listed: an unknown one shows as unknown, not as off.
+    #[test]
+    fn device_rows_include_services_and_skip_missing_details() {
+        let mut settings =
+            settings_with(&[DeviceDetail::BluetoothOutput(BluetoothOutput::WithSpeakers)]);
+        settings.services = DeviceServices {
+            airplay: Some(false),
+            spotify: None,
+            setup_lock: Some(true),
+            menu_lock: Some(false),
+        };
+        assert_eq!(
+            device_detail_rows(&settings),
+            [
+                DetailRow {
+                    label: Text::BluetoothOutput,
+                    value: Some(Text::WithSpeakers)
+                },
+                DetailRow {
+                    label: Text::AirPlay,
+                    value: Some(Text::Off)
+                },
+                DetailRow {
+                    label: Text::SpotifyConnect,
+                    value: None
+                },
+                DetailRow {
+                    label: Text::SetupLock,
+                    value: Some(Text::On)
+                },
+                DetailRow {
+                    label: Text::MenuLock,
+                    value: Some(Text::Off)
+                },
+            ]
+        );
+    }
+}

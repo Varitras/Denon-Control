@@ -4,6 +4,7 @@ use chrono::{DateTime, Local, SecondsFormat};
 use denon_core::{Changed, Event, SleepTimer, SoundDetailKind, SoundModeMenu, Zone};
 use serde::Serialize;
 
+use super::device_detail::{device_detail_text, device_services_list};
 use super::layout::{
     UNKNOWN, decibels, dirac_slot, joined, on_off, on_standby, or_unknown, sleep_minutes,
     write_json,
@@ -208,6 +209,18 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             None,
             format!("{} {}", detail.kind().slug(), sound_detail_text(detail)),
         ),
+        Changed::DeviceDetail(detail) => WatchLine::new(
+            "device_detail",
+            None,
+            format!("{} {}", detail.kind().slug(), device_detail_text(detail)),
+        ),
+        Changed::DeviceServices(services) => {
+            let listed: Vec<String> = device_services_list(services)
+                .iter()
+                .map(|(name, state)| format!("{name} {state}"))
+                .collect();
+            WatchLine::new("device_services", None, listed.join(", "))
+        }
         Changed::SoundDetailAvailability(availability) => {
             let listed: Vec<String> = SoundDetailKind::ALL
                 .iter()
@@ -299,8 +312,9 @@ mod tests {
 
     use chrono::TimeZone;
     use denon_core::{
-        Availability, ChannelLevel, ConnectionState, KnownSoundModeCategory, SoundDetail,
-        SoundDetailKind, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, Volume,
+        Availability, ChannelLevel, ConnectionState, DeviceDetail, DeviceServices,
+        KnownSoundModeCategory, SoundDetail, SoundDetailKind, SoundModeCategory, SoundModeMenu,
+        SoundModeMenuEntry, Source, SpeakerPreset, Volume,
     };
 
     #[test]
@@ -344,6 +358,38 @@ mod tests {
         let line = describe_change(&Changed::SoundDetail(SoundDetail::BassSync(3)));
         assert_eq!(line.event, "sound_detail");
         assert_eq!(line.value, "bass_sync 3");
+    }
+
+    #[test]
+    fn describe_change_device_detail() {
+        let line = describe_change(&Changed::DeviceDetail(DeviceDetail::SpeakerPreset(
+            SpeakerPreset::Two,
+        )));
+        assert_eq!(line.event, "device_detail");
+        assert_eq!(line.value, "speaker_preset 2");
+    }
+
+    /// The receiver and the sheet call the setting Auto.
+    #[test]
+    fn describe_change_upscaler_auto() {
+        let line = describe_change(&Changed::DeviceDetail(DeviceDetail::Upscaler(true)));
+        assert_eq!(line.value, "upscaler auto");
+    }
+
+    #[test]
+    fn describe_change_device_services() {
+        let services = DeviceServices {
+            airplay: Some(false),
+            spotify: Some(true),
+            setup_lock: None,
+            menu_lock: Some(false),
+        };
+        let line = describe_change(&Changed::DeviceServices(services));
+        assert_eq!(line.event, "device_services");
+        assert_eq!(
+            line.value,
+            "airplay off, spotify on, setup_lock unknown, menu_lock off"
+        );
     }
 
     /// The event carried no value, so `watch` could not tell what changed.

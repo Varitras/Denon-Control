@@ -6,6 +6,7 @@ use crate::change::{
     EcoMode, MultEqMode, SleepTimer, SoundMode, SoundModeCategory, SoundModeMenuEntry, Source,
     StateChange, Zone,
 };
+use crate::device_detail::DeviceDetail;
 use crate::level::LEVEL_ZERO;
 use crate::sound_detail::SoundDetailKind;
 use crate::{ChannelLevel, Volume};
@@ -145,6 +146,33 @@ const RULES: &[(&str, Rule)] = &[
     ("SSFUN", source_name),
     ("SSSOD", source_usage),
     (DEVICE_INFO_FAMILY, device_info),
+    ("VSMONI", |value| {
+        DeviceDetail::hdmi_monitor(value).map(StateChange::DeviceDetail)
+    }),
+    ("VSAUDIO ", |value| {
+        DeviceDetail::hdmi_audio_output(value).map(StateChange::DeviceDetail)
+    }),
+    ("VSVPM", |value| {
+        DeviceDetail::video_processing(value).map(StateChange::DeviceDetail)
+    }),
+    ("VSSCH", |value| {
+        DeviceDetail::upscaler(value).map(StateChange::DeviceDetail)
+    }),
+    ("SD", |value| {
+        DeviceDetail::input_mode(value).map(StateChange::DeviceDetail)
+    }),
+    ("BTTX ", |value| {
+        DeviceDetail::bluetooth(value).map(StateChange::DeviceDetail)
+    }),
+    ("SPPR ", |value| {
+        DeviceDetail::speaker_preset(value).map(StateChange::DeviceDetail)
+    }),
+    ("PSSP:", |value| {
+        DeviceDetail::speaker_selection(value).map(StateChange::DeviceDetail)
+    }),
+    ("PSFRONT ", |value| {
+        DeviceDetail::front_speakers(value).map(StateChange::DeviceDetail)
+    }),
     ("PSDEH ", |value| {
         sound_detail(SoundDetailKind::DialogueEnhancer, value)
     }),
