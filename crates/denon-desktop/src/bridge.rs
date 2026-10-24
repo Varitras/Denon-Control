@@ -12,8 +12,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use denon_core::{
-    Command, Configuration, Confirmation, Devices, DiracSlot, Error, Event, ReceiverHandle,
-    Snapshot,
+    Command, Configuration, Devices, DiracSlot, Error, Event, KnownSoundModeCategory,
+    ReceiverHandle, Snapshot,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -40,11 +40,11 @@ pub enum BridgeMessage {
     Resync {
         device: String,
     },
-    /// The outcome of a submitted command, keyed by the id `submit` was given.
+    /// The outcome of a submitted command or menu selection, keyed by the id it was given.
     Result {
         device: String,
         request: RequestId,
-        result: Result<Confirmation, Error>,
+        result: Result<(), Error>,
     },
     /// The answer to `read_dirac_slots`.
     DiracSlots {
@@ -77,6 +77,11 @@ enum Work {
         command: Command,
     },
     ReadDiracSlots,
+    SelectSoundModeEntry {
+        request: RequestId,
+        category: KnownSoundModeCategory,
+        name: String,
+    },
 }
 
 /// Posts messages to the UI thread and wakes it.
@@ -176,6 +181,25 @@ impl Bridge {
         command: Command,
     ) -> Result<(), SubmitError> {
         self.queue(device, Work::Send { request, command })
+    }
+
+    /// Makes a sound mode menu entry active, in as many commands as the core needs; the
+    /// outcome arrives as `BridgeMessage::Result` carrying `request`.
+    pub fn select_sound_mode_entry(
+        &self,
+        device: &str,
+        request: RequestId,
+        category: KnownSoundModeCategory,
+        name: String,
+    ) -> Result<(), SubmitError> {
+        self.queue(
+            device,
+            Work::SelectSoundModeEntry {
+                request,
+                category,
+                name,
+            },
+        )
     }
 
     /// Reads the Dirac slots with their channel gains and delays; the answer arrives as
@@ -288,7 +312,16 @@ async fn run_job(job: Job, outbox: Outbox) {
         Work::Send { request, command } => BridgeMessage::Result {
             device: job.device,
             request,
-            result: job.handle.send(command).await,
+            result: job.handle.send(command).await.map(|_| ()),
+        },
+        Work::SelectSoundModeEntry {
+            request,
+            category,
+            name,
+        } => BridgeMessage::Result {
+            device: job.device,
+            request,
+            result: job.handle.select_sound_mode_entry(category, &name).await,
         },
         Work::ReadDiracSlots => BridgeMessage::DiracSlots {
             device: job.device,

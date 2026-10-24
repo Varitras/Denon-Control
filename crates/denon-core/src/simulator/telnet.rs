@@ -7,6 +7,7 @@ use denon_protocol::{ChannelLevel, SoundMode, Source, StateChange, Volume, Zone,
 use tokio::net::TcpStream;
 use tokio::time::Instant;
 
+use super::sound_mode_menu::MenuModel;
 use super::{Clients, lock, serve_lines};
 use crate::telnet_io::TELNET_COMMAND_INTERVAL;
 
@@ -27,6 +28,11 @@ const SOUND_MODE_BURST: &[&str] = &["PSDRC", "PSLFE", "PSBAS", "PSTRE", "PSTONE 
 /// Measured 2026-10-23 on the X3800H: `Z2ON`, `Z2<source>` and `Z2QUICK<n>` answer after
 /// 2.04-2.10 s, `Z2OFF` at once.
 const ZONE2_SLOW_ECHO: Duration = Duration::from_millis(2100);
+/// Measured 2026-10-23 on the X3800H: a sound mode set answers after 1.04-1.21 s.
+const SOUND_MODE_SLOW_ECHO: Duration = Duration::from_millis(1100);
+/// Measured 2026-10-23/24: the `OPSMLALL ?` list ends 1.55-1.7 s after the query.
+const SOUND_MODE_MENU_ANSWER: Duration = Duration::from_millis(1600);
+const SOUND_MODE_MENU_QUERY: &str = "OPSMLALL ?";
 const LFE_PREFIX: &str = "PSLFE ";
 const DIMMER_PREFIX: &str = "DIM ";
 const AUTO_STANDBY_PREFIX: &str = "STBY";
@@ -72,10 +78,12 @@ struct TelnetInner {
 }
 
 impl TelnetSide {
-    pub(super) fn new(fixture: &str) -> Self {
+    pub(super) fn new(fixture: &str, sound_mode_menu: Option<&str>) -> Self {
+        let mut state = TelnetState::from_fixture(fixture);
+        state.sound_mode_menu = sound_mode_menu.and_then(MenuModel::from_fixture);
         Self {
             inner: Mutex::new(TelnetInner {
-                state: TelnetState::from_fixture(fixture),
+                state,
                 sent_lines: Vec::new(),
                 last_arrival: None,
             }),
@@ -103,13 +111,13 @@ impl TelnetSide {
         if lines.is_empty() {
             return;
         }
-        if !is_slow_zone2_command(&line) {
+        let Some(delay) = echo_delay(&line) else {
             self.clients.broadcast(&encode(&lines));
             return;
-        }
+        };
         let side = Arc::clone(self);
         tokio::spawn(async move {
-            tokio::time::sleep(ZONE2_SLOW_ECHO).await;
+            tokio::time::sleep(delay).await;
             side.clients.broadcast(&encode(&lines));
         });
     }
@@ -169,6 +177,7 @@ pub(super) struct TelnetState {
     zone_2: ZoneValues,
     maximum_volume: Option<Volume>,
     sound_mode: Option<SoundMode>,
+    sound_mode_menu: Option<MenuModel>,
     /// Lines the simulator only replays as query answers, in fixture order.
     static_lines: Vec<String>,
 }
@@ -185,6 +194,7 @@ impl TelnetState {
             zone_2: ZoneValues::default(),
             maximum_volume: None,
             sound_mode: None,
+            sound_mode_menu: None,
             static_lines: Vec::new(),
         };
         let lines: Vec<&str> = fixture.lines().filter(|line| !line.is_empty()).collect();
@@ -242,6 +252,13 @@ impl TelnetState {
     }
 
     fn answer_query(&self, stem: &str) -> Vec<String> {
+        let menu_answer = self
+            .sound_mode_menu
+            .as_ref()
+            .and_then(|menu| menu.answer(stem));
+        if let Some(lines) = menu_answer {
+            return lines;
+        }
         let lines = if stem.is_empty() {
             Vec::new()
         } else if stem == SYSTEM_POWER {
@@ -291,6 +308,9 @@ impl TelnetState {
         if let Some(lines) = self.step_channel_level(line) {
             return lines;
         }
+        if let Some(lines) = self.apply_menu_command(line) {
+            return lines;
+        }
         let change = parse_line(line.as_bytes());
         if let Some(lines) = self.apply_setting(&change, line) {
             return lines;
@@ -323,6 +343,20 @@ impl TelnetState {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Sound mode lines the menu model decides; the main zone must be on, like for any mode.
+    fn apply_menu_command(&mut self, line: &str) -> Option<Vec<String>> {
+        let main_is_on = self.zone(Zone::Main).is_on();
+        let menu = self.sound_mode_menu.as_mut()?;
+        let mut trial = menu.clone();
+        let lines = trial.apply(line)?;
+        if !main_is_on {
+            return Some(Vec::new());
+        }
+        *menu = trial;
+        self.sound_mode = Some(SoundMode::from_token(&menu.active_token()));
+        Some(lines)
     }
 
     /// Settings the simulator answers by replacing its replayed line; `None` for other lines.
@@ -481,24 +515,29 @@ impl TelnetState {
 }
 
 /// First word of a line, the family a static query answers by prefix.
-fn is_slow_zone2_command(line: &str) -> bool {
+/// How late the device echoes a set; `None` for an answer at once.
+fn echo_delay(line: &str) -> Option<Duration> {
+    if line == SOUND_MODE_MENU_QUERY {
+        return Some(SOUND_MODE_MENU_ANSWER);
+    }
     // `Z2?` parses like a zone 2 source line but is a query, answered at once.
     if line.ends_with(QUERY_MARK) {
-        return false;
+        return None;
     }
-    matches!(
-        parse_line(line.as_bytes()),
+    match parse_line(line.as_bytes()) {
         StateChange::ZonePower {
             zone: Zone::Zone2,
-            on: true
-        } | StateChange::ZoneSource {
-            zone: Zone::Zone2,
-            ..
-        } | StateChange::QuickSelect {
-            zone: Zone::Zone2,
-            ..
+            on: true,
         }
-    )
+        | StateChange::ZoneSource {
+            zone: Zone::Zone2, ..
+        }
+        | StateChange::QuickSelect {
+            zone: Zone::Zone2, ..
+        } => Some(ZONE2_SLOW_ECHO),
+        StateChange::SoundMode(_) => Some(SOUND_MODE_SLOW_ECHO),
+        _ => None,
+    }
 }
 
 fn family_token(line: &str) -> &str {

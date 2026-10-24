@@ -5,8 +5,9 @@ use denon_protocol::{
     AutoStandby, Changed, Channel, ChannelLevel, DeviceIdentifier, DimmerLevel, DynamicCompression,
     DynamicVolumeLevel, EcoMode, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSource, MultEqMode, ReceiverState, SleepTimer, SoundMode, Source,
-    StateChange, Volume, Zone, parse_line,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, ReceiverState, SleepTimer,
+    SoundMode, SoundModeCategory, SoundModeMenuEntry, Source, StateChange, Volume, Zone,
+    parse_line,
 };
 
 const FIXTURE_FILES: &[&str] = &["x3800h.txt", "x3600h.txt"];
@@ -393,6 +394,57 @@ fn half_step_levels_and_dirac_off() {
     assert_eq!((index, minus.decibels()), (1, -0.5));
     assert_eq!(level("51").decibels(), 1.0);
     assert_eq!(parsed("PSDIRAC OFF"), StateChange::DiracActiveSlot(None));
+}
+
+fn menu_entry(category: SoundModeCategory, number: u8, active: bool, name: &str) -> StateChange {
+    StateChange::SoundModeMenuEntry(SoundModeMenuEntry {
+        category,
+        number,
+        active,
+        name: name.to_owned(),
+    })
+}
+
+#[test]
+fn sound_mode_menu_lines() {
+    let music = SoundModeCategory::Known(KnownSoundModeCategory::Music);
+    let movie = SoundModeCategory::Known(KnownSoundModeCategory::Movie);
+    assert_eq!(
+        parsed("OPSMLALL MUS091Stereo"),
+        menu_entry(music.clone(), 9, true, "Stereo")
+    );
+    assert_eq!(
+        parsed("OPSMLALL MOV031Dolby Audio - DD + DSurr"),
+        menu_entry(movie, 3, true, "Dolby Audio - DD + DSurr")
+    );
+    assert_eq!(
+        parsed("OPSMLALL MOV010Stereo"),
+        menu_entry(
+            SoundModeCategory::Known(KnownSoundModeCategory::Movie),
+            1,
+            false,
+            "Stereo"
+        )
+    );
+    assert_eq!(parsed("OPSMLALL END"), StateChange::SoundModeMenuEnd);
+    assert_eq!(parsed("SSSMG MUS"), StateChange::SoundModeCategory(music));
+    assert_eq!(
+        parsed("OPSMLALL XYZ010Foo"),
+        menu_entry(
+            SoundModeCategory::Unknown("XYZ".to_owned()),
+            1,
+            false,
+            "Foo"
+        )
+    );
+    for malformed in [
+        "OPSMLALL MUS0",
+        "OPSMLALL MUS091",
+        "OPSMLALL MUSAB1Stereo",
+        "OPSMLALL MUS097Stereo",
+    ] {
+        assert!(is_unrecognised(malformed), "{malformed}");
+    }
 }
 
 #[test]

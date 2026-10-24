@@ -2,8 +2,8 @@
 //! widget keeps state, so every control shows what the caller passes in.
 
 use eframe::egui::{
-    self, Align, Button, ComboBox, Frame, InnerResponse, Layout, Margin, RichText, Role, Sense,
-    Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    self, Align, Button, ComboBox, Frame, InnerResponse, Layout, Margin, PopupCloseBehavior,
+    RichText, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
 };
 
 use super::theme::{FAMILY_MEDIUM, RADIUS_WINDOW, Tokens};
@@ -128,6 +128,29 @@ pub fn combo_row<R>(
     pending: bool,
     add_choices: impl FnOnce(&mut Ui) -> Option<R>,
 ) -> Option<R> {
+    let close = PopupCloseBehavior::CloseOnClick;
+    combo_row_with(
+        ui,
+        label,
+        id_salt,
+        selected_text,
+        pending,
+        close,
+        add_choices,
+    )
+}
+
+/// Like [`combo_row`], with a choice of when the drop-down closes: one with buttons that only
+/// change what it shows stays open on clicks inside and closes itself with `Ui::close`.
+pub fn combo_row_with<R>(
+    ui: &mut Ui,
+    label: &str,
+    id_salt: &str,
+    selected_text: &str,
+    pending: bool,
+    close: PopupCloseBehavior,
+    add_choices: impl FnOnce(&mut Ui) -> Option<R>,
+) -> Option<R> {
     let tokens = Tokens::get(ui.ctx());
     ui.horizontal(|ui| {
         let label_response = ui.label(RichText::new(label).color(tokens.text_dim));
@@ -137,6 +160,7 @@ pub fn combo_row<R>(
             }
             ui.add_enabled_ui(!pending, |ui| {
                 let combo = ComboBox::from_id_salt(id_salt)
+                    .close_behavior(close)
                     .width(COMBO_WIDTH)
                     .selected_text(selected_text)
                     .show_ui(ui, add_choices);

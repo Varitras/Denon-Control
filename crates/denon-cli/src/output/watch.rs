@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 
 use chrono::{DateTime, Local, SecondsFormat};
-use denon_core::{Changed, Event, SleepTimer, Zone};
+use denon_core::{Changed, Event, SleepTimer, SoundModeMenu, Zone};
 use serde::Serialize;
 
 use super::layout::{
@@ -127,6 +127,16 @@ fn timer_text(timer: SleepTimer) -> String {
     }
 }
 
+/// The active entry and the list length; the whole list is in `read snapshot`.
+fn menu_text(menu: &SoundModeMenu) -> String {
+    let active = menu
+        .entries
+        .iter()
+        .find(|entry| entry.active)
+        .map_or(UNKNOWN, |entry| entry.name.as_str());
+    format!("{active} ({} entries)", menu.entries.len())
+}
+
 fn used_text(used: bool) -> &'static str {
     if used { "used" } else { "unused" }
 }
@@ -159,6 +169,10 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             WatchLine::new("quick_select", Some(*zone), slot.to_string())
         }
         Changed::SoundMode(mode) => WatchLine::new("sound_mode", None, mode.to_string()),
+        Changed::SoundModeMenu(menu) => WatchLine::new("sound_mode_menu", None, menu_text(menu)),
+        Changed::SoundModeCategory(category) => {
+            WatchLine::new("sound_mode_category", None, category.to_string())
+        }
         Changed::DynamicEq(on) => WatchLine::new("dynamic_eq", None, on_off(*on)),
         Changed::DynamicVolume(level) => WatchLine::new("dynamic_volume", None, level.to_string()),
         Changed::MultEq(mode) => WatchLine::new("mult_eq", None, mode.to_string()),
@@ -266,7 +280,10 @@ mod tests {
     use super::*;
 
     use chrono::TimeZone;
-    use denon_core::{ChannelLevel, ConnectionState, Source, Volume};
+    use denon_core::{
+        ChannelLevel, ConnectionState, KnownSoundModeCategory, SoundModeCategory, SoundModeMenu,
+        SoundModeMenuEntry, Source, Volume,
+    };
 
     #[test]
     fn describe_change_volume() {
@@ -278,6 +295,30 @@ mod tests {
         assert_eq!(line.event, "zone_volume");
         assert_eq!(line.zone, Some("main"));
         assert_eq!(line.value, "-30.0 dB");
+    }
+
+    #[test]
+    fn describe_change_sound_mode_menu() {
+        let movie = SoundModeCategory::Known(KnownSoundModeCategory::Movie);
+        let entry = |number, active, name: &str| SoundModeMenuEntry {
+            category: movie.clone(),
+            number,
+            active,
+            name: name.to_owned(),
+        };
+        let menu = SoundModeMenu {
+            entries: vec![
+                entry(1, false, "Stereo"),
+                entry(3, true, "Dolby Audio - DD + DSurr"),
+            ],
+            category: Some(movie.clone()),
+        };
+        let line = describe_change(&Changed::SoundModeMenu(menu));
+        assert_eq!(line.event, "sound_mode_menu");
+        assert_eq!(line.value, "Dolby Audio - DD + DSurr (2 entries)");
+        let line = describe_change(&Changed::SoundModeCategory(movie));
+        assert_eq!(line.event, "sound_mode_category");
+        assert_eq!(line.value, "MOV");
     }
 
     #[test]

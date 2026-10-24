@@ -3,6 +3,7 @@
 
 mod heos;
 mod http;
+mod sound_mode_menu;
 mod ssdp;
 mod telnet;
 
@@ -56,6 +57,8 @@ struct AjaxFixture {
 
 struct Fixtures {
     telnet: &'static str,
+    /// The sound mode menu the simulator starts from; `None` replays the capture's lines only.
+    sound_mode_menu: Option<&'static str>,
     device_info: &'static str,
     status_lite: &'static str,
     ajax: &'static [AjaxFixture],
@@ -69,6 +72,7 @@ impl SimulatorProfile {
         match self {
             Self::X3800h => Fixtures {
                 telnet: fixture!("telnet/x3800h.txt"),
+                sound_mode_menu: Some(fixture!("telnet/x3800h_sound_mode_menu.txt")),
                 device_info: fixture!("http/deviceinfo_x3800h.xml"),
                 status_lite: fixture!("http/statuslite_x3800h.xml"),
                 ajax: &[
@@ -98,6 +102,7 @@ impl SimulatorProfile {
             },
             Self::X3600h => Fixtures {
                 telnet: fixture!("telnet/x3600h.txt"),
+                sound_mode_menu: None,
                 device_info: fixture!("http/deviceinfo_x3600h.xml"),
                 status_lite: fixture!("http/statuslite_x3600h.xml"),
                 ajax: &[
@@ -144,7 +149,10 @@ impl SimulatedReceiver {
     /// runtime.
     pub async fn start(profile: SimulatorProfile) -> Self {
         let fixtures = profile.fixtures();
-        let telnet = Arc::new(telnet::TelnetSide::new(fixtures.telnet));
+        let telnet = Arc::new(telnet::TelnetSide::new(
+            fixtures.telnet,
+            fixtures.sound_mode_menu,
+        ));
         let heos = Arc::new(heos::HeosSide::new(
             fixtures.heos_player_address,
             SIMULATOR_HOST,

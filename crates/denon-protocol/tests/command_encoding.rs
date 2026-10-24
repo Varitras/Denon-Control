@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use denon_protocol::{
     Capabilities, ChannelLevel, CoalescingKey, Command, KnownAutoStandby, KnownChannel,
-    KnownDimmerLevel, KnownSoundMode, KnownSource, ProtocolError, QueryTarget, SoundMode, Source,
-    StateChange, Volume, Zone, encode, parse_line,
+    KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, ProtocolError,
+    QueryTarget, SoundMode, Source, StateChange, Volume, Zone, encode, parse_line,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -282,6 +282,40 @@ fn sound_mode_meta_tokens_are_not_encodable() {
 }
 
 #[test]
+fn sound_mode_categories_and_steps() {
+    let category = |known| encoded(Command::SelectSoundModeCategory(known));
+    assert_eq!(category(KnownSoundModeCategory::Movie), "MSMOVIE");
+    assert_eq!(category(KnownSoundModeCategory::Music), "MSMUSIC");
+    assert_eq!(category(KnownSoundModeCategory::Game), "MSGAME");
+    assert_eq!(category(KnownSoundModeCategory::Pure), "MSDIRECT");
+    assert_eq!(encoded(Command::StepSoundMode { forward: true }), "MSRIGHT");
+    assert_eq!(encoded(Command::StepSoundMode { forward: false }), "MSLEFT");
+    assert_eq!(
+        encoded(Command::Query(QueryTarget::SoundModeMenu)),
+        "OPSMLALL ?"
+    );
+    assert_eq!(
+        encoded(Command::Query(QueryTarget::SoundModeCategory)),
+        "SSSMG ?"
+    );
+}
+
+#[test]
+fn sound_mode_steps_are_confirmed_by_the_resulting_mode() {
+    let step = Command::StepSoundMode { forward: true };
+    assert!(confirms(&step, "MSDOLBY AUDIO-DD+DSUR"));
+    assert!(!confirms(&step, "SSSMG MUS"));
+    let movie = Command::SelectSoundModeCategory(KnownSoundModeCategory::Movie);
+    assert!(confirms(&movie, "MSDOLBY AUDIO-DD"));
+    // A recall to a mode with the same token may change only the category (not verified).
+    assert!(confirms(&movie, "SSSMG MOV"));
+    assert!(!confirms(&step, "SSSMG MOV"));
+    let menu = Command::Query(QueryTarget::SoundModeMenu);
+    assert!(!confirms(&menu, "OPSMLALL MUS091Stereo"));
+    assert!(confirms(&menu, "OPSMLALL END"));
+}
+
+#[test]
 fn tone_bass_and_treble() {
     assert_eq!(encoded(Command::ToneControl(true)), "PSTONE CTRL ON");
     assert_eq!(encoded(Command::ToneControl(false)), "PSTONE CTRL OFF");
@@ -455,6 +489,8 @@ fn queries_use_measured_syntax() {
         (QueryTarget::QuickSelect, "MSQUICK ?"),
         (QueryTarget::Firmware, "SSINFFRM ?"),
         (QueryTarget::DiracSlots, "OPDLS ?"),
+        (QueryTarget::SoundModeMenu, "OPSMLALL ?"),
+        (QueryTarget::SoundModeCategory, "SSSMG ?"),
         (QueryTarget::DynamicEq, "PSDYNEQ ?"),
         (QueryTarget::DynamicVolume, "PSDYNVOL ?"),
         (QueryTarget::MultEq, "PSMULTEQ: ?"),
@@ -511,6 +547,8 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::Dimmer,
     QueryTarget::AutoStandby,
     QueryTarget::Zone2QuickSelect,
+    QueryTarget::SoundModeMenu,
+    QueryTarget::SoundModeCategory,
 ];
 
 /// Every value of the prototype's variant. The match has no wildcard, so a new target does not
@@ -559,7 +597,9 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         | QueryTarget::Eco
         | QueryTarget::Dimmer
         | QueryTarget::AutoStandby
-        | QueryTarget::Zone2QuickSelect => vec![prototype],
+        | QueryTarget::Zone2QuickSelect
+        | QueryTarget::SoundModeMenu
+        | QueryTarget::SoundModeCategory => vec![prototype],
     }
 }
 
@@ -630,6 +670,8 @@ fn set_command_prototypes() -> Vec<Command> {
         Command::Lfe(0),
         Command::Dimmer(KnownDimmerLevel::Dark),
         Command::AutoStandby(KnownAutoStandby::Off),
+        Command::SelectSoundModeCategory(KnownSoundModeCategory::Movie),
+        Command::StepSoundMode { forward: true },
         Command::StepChannelLevel {
             channel: KnownChannel::FrontLeft,
             up: true,
@@ -743,6 +785,13 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
                 })
             })
             .collect(),
+        Command::SelectSoundModeCategory(_) => KnownSoundModeCategory::ALL
+            .iter()
+            .map(|category| Command::SelectSoundModeCategory(*category))
+            .collect(),
+        Command::StepSoundMode { .. } => SWITCH_STATES
+            .map(|forward| Command::StepSoundMode { forward })
+            .to_vec(),
         Command::Query(_) => all_query_targets()
             .into_iter()
             .map(Command::Query)
@@ -800,9 +849,13 @@ fn no_encoding_resets_stores_or_touches_the_tuner_page() {
 #[test]
 fn every_set_command_is_confirmed_by_its_own_echo() {
     for command in set_commands() {
+        // Steps and category selectors echo the resulting mode, which the command cannot name.
         let is_step = matches!(
             command,
-            Command::StepVolume { .. } | Command::StepChannelLevel { .. }
+            Command::StepVolume { .. }
+                | Command::StepChannelLevel { .. }
+                | Command::StepSoundMode { .. }
+                | Command::SelectSoundModeCategory(_)
         );
         if is_step {
             continue;
@@ -952,6 +1005,8 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "DIM DAR",
         "STBYOFF",
         "Z2QUICK0",
+        "OPSMLALL END",
+        "SSSMG MUS",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);

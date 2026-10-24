@@ -9,8 +9,9 @@ use denon_core::{
     ConnectionState, DimmerLevel, DiracChannel, DiracSlot, DiracSlotState, DynamicCompression,
     DynamicVolumeLevel, EcoMode, Identity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying, ReceiverState, Snapshot,
-    SoundMode, Source, SourceInfo, SpeakerMap, Volume, VolumeDisplay, Zone,
+    KnownSoundMode, KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying,
+    ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
+    Source, SourceInfo, SpeakerMap, Volume, VolumeDisplay, Zone,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
@@ -1016,4 +1017,129 @@ fn audyssey_values_say_when_audyssey_is_not_calibrated() {
 
 fn harness_for(state: ReceiverState) -> Harness<'static, Fixture> {
     harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE)
+}
+
+/// The menu of a PCM 5.1 signal (measured 2026-10-23), Multi Ch In active in Movie.
+const PCM_MENU: &str =
+    include_str!("../../denon-protocol/tests/fixtures/telnet/x3800h_sound_mode_menu.txt");
+
+fn with_sound_mode_menu() -> DeviceModel {
+    let entries = PCM_MENU
+        .lines()
+        .filter_map(|line| line.strip_prefix("OPSMLALL "))
+        .filter(|entry| *entry != "END")
+        .map(|entry| SoundModeMenuEntry {
+            category: SoundModeCategory::from_token(&entry[..3]),
+            number: entry[3..5].parse().unwrap(),
+            active: &entry[5..6] == "1",
+            name: entry[6..].to_owned(),
+        })
+        .collect();
+    let mut state = playing_state();
+    state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::MultiChIn));
+    state.audio.sound_mode_menu = Some(SoundModeMenu {
+        entries,
+        category: Some(SoundModeCategory::Known(KnownSoundModeCategory::Movie)),
+    });
+    device(LIVING_ROOM, 2, true, state)
+}
+
+fn open_sound_mode_picker(harness: &mut Harness<'_, Fixture>) {
+    let label = english(Text::SoundMode);
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|text| text == label)
+        })
+        .expect("sound mode drop-down")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn sound_mode_shows_the_active_menu_name() {
+    let harness = harness(vec![with_sound_mode_menu()], WIDE);
+    let label = english(Text::SoundMode);
+    let combo = harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|text| text == label)
+        })
+        .expect("sound mode drop-down");
+    assert_eq!(
+        combo.accesskit_node().value().as_deref(),
+        Some("Multi Ch In")
+    );
+}
+
+#[test]
+fn category_button_changes_list_without_command() {
+    let mut harness = harness(vec![with_sound_mode_menu()], WIDE);
+    open_sound_mode_picker(&mut harness);
+    assert!(harness.query_by_label("Rock Arena").is_none());
+    harness
+        .get_by_label(english(Text::SoundCategoryMusic))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("Rock Arena").is_some());
+    assert!(harness.state().actions.is_empty());
+}
+
+#[test]
+fn choosing_a_menu_entry_sends_it() {
+    let mut harness = harness(vec![with_sound_mode_menu()], WIDE);
+    open_sound_mode_picker(&mut harness);
+    harness.get_by_label("Multi In + DSurr").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::SoundModeEntry {
+                category: KnownSoundModeCategory::Movie,
+                name: "Multi In + DSurr".to_owned(),
+            }
+        )]
+    );
+}
+
+#[test]
+fn choosing_active_entry_is_silent() {
+    let mut harness = harness(vec![with_sound_mode_menu()], WIDE);
+    open_sound_mode_picker(&mut harness);
+    let active = harness
+        .get_all_by_label("Multi Ch In")
+        .last()
+        .expect("listed");
+    active.click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().actions.is_empty());
+}
+
+#[test]
+fn menu_entries_sit_under_their_group() {
+    let mut harness = harness(vec![with_sound_mode_menu()], WIDE);
+    open_sound_mode_picker(&mut harness);
+    let top = |label: &str| harness.get_by_label(label).rect().top();
+    let multi_channel = top(english(Text::SoundGroupMultiChannelInput));
+    let other = top(english(Text::SoundGroupOther));
+    assert!(multi_channel < top("Multi In + DSurr"));
+    assert!(top("Multi In + DSurr") < other);
+    assert!(other < top("Multi In + Neural:X"));
+}
+
+#[test]
+fn fallback_list_without_menu() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_sound_mode_picker(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::SoundCategoryMovie))
+            .is_none()
+    );
+    assert!(harness.query_by_label("ROCK ARENA").is_some());
 }

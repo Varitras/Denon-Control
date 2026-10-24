@@ -2,6 +2,7 @@
 //! state machine and the state model; consumers talk to it through a `ReceiverHandle`.
 
 mod pending;
+mod sound_mode_selection;
 mod sync;
 
 use std::collections::{BTreeMap, HashMap};
@@ -11,14 +12,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use denon_protocol::{
-    Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity, NowPlaying, QueryTarget,
-    ReceiverState, SpeakerMap, StateChange, VolumeDisplay, XmlElement, Zone, encode, parse_line,
+    Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity, KnownSoundModeCategory,
+    NowPlaying, QueryTarget, ReceiverState, SpeakerMap, StateChange, VolumeDisplay, XmlElement,
+    Zone, encode, parse_line,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tracing::Instrument;
 
+pub use self::pending::LONGEST_CONFIRM_DEADLINE;
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
+pub use self::sound_mode_selection::selection_deadline;
+use self::sound_mode_selection::{Next, Target, next_command, step_limit, wait_for_menu};
 use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
 use crate::auxiliary::{Auxiliary, HeosSession, is_heos_source};
 use crate::configuration::DeviceConfiguration;
@@ -209,8 +214,8 @@ pub struct ReceiverHandle {
 
 impl ReceiverHandle {
     /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
-    /// passed (1 s, 3 s for the slow zone 2 commands). Fails at once while the receiver is not
-    /// online.
+    /// passed (1 s; 3 s for the slow zone 2 and sound mode commands). Fails at once while the
+    /// receiver is not online.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
         let (reply, answer) = oneshot::channel();
@@ -219,6 +224,62 @@ impl ReceiverHandle {
             .await
             .map_err(|_| Error::Shutdown)?;
         answer.await.map_err(|_| Error::Shutdown)?
+    }
+
+    /// Makes the entry `name` of `category` in the receiver's sound mode menu active: a direct
+    /// set for the basic modes, otherwise the category selector and single steps, each confirmed
+    /// and followed by a fresh menu before the next decision. Sends nothing when the entry is
+    /// already active. Fails early when the receiver comes back to a mode it had before (its own
+    /// step order did not lead to the entry). One selection at a time per receiver: two at once
+    /// would take each other's answers as confirmation.
+    pub async fn select_sound_mode_entry(
+        &self,
+        category: KnownSoundModeCategory,
+        name: &str,
+    ) -> Result<(), Error> {
+        let target = Target {
+            category,
+            name: name.to_owned(),
+        };
+        let menu_now = || {
+            self.snapshot()
+                .state
+                .audio
+                .sound_mode_menu
+                .unwrap_or_default()
+        };
+        let limit = step_limit(&menu_now());
+        let mut visited = Vec::new();
+        loop {
+            let menu = menu_now();
+            match next_command(&menu, &target, &visited, limit) {
+                Next::Done => return Ok(()),
+                Next::Fail(failure) => {
+                    return Err(Error::SoundModeEntryNotReached(failure.to_string()));
+                }
+                Next::Send(command) => {
+                    if let Some(active) = menu.entries.iter().find(|entry| entry.active) {
+                        visited.push((active.category.clone(), active.name.clone()));
+                    }
+                    let mut events = self.subscribe();
+                    self.send(command).await?;
+                    if !wait_for_menu(&mut events, visited.last()).await {
+                        self.send(Command::Query(QueryTarget::SoundModeMenu))
+                            .await?;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reads the sound mode menu into the snapshot now and waits for it; after going online it
+    /// is read in the background. A receiver that answers nothing, as models without the menu
+    /// do, is no error: the snapshot then has no menu entries.
+    pub async fn read_sound_mode_menu(&self) -> Result<(), Error> {
+        match self.send(Command::Query(QueryTarget::SoundModeMenu)).await {
+            Ok(_) | Err(Error::Unconfirmed { .. }) => Ok(()),
+            Err(other) => Err(other),
+        }
     }
 
     /// Changes from now on; see `Event::StateReset` for mirroring the state from events.
@@ -648,6 +709,18 @@ impl Actor {
         }
     }
 
+    /// After going online: the list takes ~1.6 s and models without it never answer, so the
+    /// round must not wait for it. Later lists arrive unsolicited with every change.
+    fn read_sound_mode_menu(&mut self) {
+        if self.startup == Startup::Commands {
+            return;
+        }
+        let command = Command::Query(QueryTarget::SoundModeMenu);
+        if self.encode_for_device(&command).is_ok() {
+            self.enqueue(command, Priority::Internal, Vec::new());
+        }
+    }
+
     fn read_audyssey(&mut self) {
         if self.startup == Startup::Commands {
             return;
@@ -922,6 +995,7 @@ impl Actor {
         self.publish_connection();
         self.refresh_speaker_map();
         self.read_audyssey();
+        self.read_sound_mode_menu();
         if self.capabilities.is_none() {
             self.schedule_device_info_retry(now);
         }

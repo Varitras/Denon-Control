@@ -5,9 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::action::ControlId;
 
-/// Above the core's one second confirmation deadline plus queue pacing. A UI safety net only:
+/// Room for the queue pacing in front of a command.
+const QUEUE_MARGIN_SECONDS: f64 = 1.0;
+/// Above the core's longest confirmation deadline plus queue pacing. A UI safety net only:
 /// normally the bridge reports the result first.
-pub const PENDING_TIMEOUT_SECONDS: f64 = 3.0;
+pub const PENDING_TIMEOUT_SECONDS: f64 =
+    denon_core::LONGEST_CONFIRM_DEADLINE.as_secs_f64() + QUEUE_MARGIN_SECONDS;
 
 /// Names one sent request; the bridge hands it back with the result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -18,6 +21,13 @@ struct Request {
     control: ControlId,
     /// Seconds on the caller's clock.
     sent_at: f64,
+    timeout: f64,
+}
+
+impl Request {
+    fn expires_at(&self) -> f64 {
+        self.sent_at + self.timeout
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -31,6 +41,16 @@ pub struct PendingRequests {
 
 impl PendingRequests {
     pub fn register(&mut self, control: ControlId, now: f64) -> RequestId {
+        self.register_with_timeout(control, now, PENDING_TIMEOUT_SECONDS)
+    }
+
+    /// For a request that runs several commands, such as a sound mode menu selection.
+    pub fn register_with_timeout(
+        &mut self,
+        control: ControlId,
+        now: f64,
+        timeout: f64,
+    ) -> RequestId {
         let id = RequestId(self.next_id);
         self.next_id += 1;
         self.in_flight.insert(
@@ -38,6 +58,7 @@ impl PendingRequests {
             Request {
                 control,
                 sent_at: now,
+                timeout,
             },
         );
         id
@@ -82,7 +103,7 @@ impl PendingRequests {
         let stale: Vec<RequestId> = self
             .in_flight
             .iter()
-            .filter(|(_, request)| now >= request.sent_at + PENDING_TIMEOUT_SECONDS)
+            .filter(|(_, request)| now >= request.expires_at())
             .map(|(id, _)| *id)
             .collect();
         for id in &stale {
@@ -95,7 +116,7 @@ impl PendingRequests {
     pub fn next_deadline(&self) -> Option<f64> {
         self.in_flight
             .values()
-            .map(|request| request.sent_at + PENDING_TIMEOUT_SECONDS)
+            .map(Request::expires_at)
             .reduce(f64::min)
     }
 
@@ -114,6 +135,12 @@ mod tests {
     use super::*;
 
     const CONTROL: ControlId = ControlId::Volume(Zone::Main);
+
+    #[test]
+    fn safety_net_outlasts_the_core_confirmation_deadline() {
+        let deadline = denon_core::LONGEST_CONFIRM_DEADLINE.as_secs_f64();
+        assert!(PENDING_TIMEOUT_SECONDS > deadline);
+    }
 
     #[test]
     fn results_out_of_order_release_the_right_requests() {
@@ -160,6 +187,16 @@ mod tests {
         assert_eq!(pending.since(CONTROL), Some(3.5));
         assert_eq!(pending.next_deadline(), Some(3.5 + PENDING_TIMEOUT_SECONDS));
         assert!(!pending.expire(3.5 + PENDING_TIMEOUT_SECONDS - 0.1));
+    }
+
+    #[test]
+    fn a_long_request_keeps_its_own_timeout() {
+        let mut pending = PendingRequests::default();
+        let long_timeout = 30.0;
+        pending.register_with_timeout(CONTROL, 1.0, long_timeout);
+        assert!(!pending.expire(1.0 + PENDING_TIMEOUT_SECONDS));
+        assert_eq!(pending.next_deadline(), Some(1.0 + long_timeout));
+        assert!(pending.expire(1.0 + long_timeout));
     }
 
     #[test]

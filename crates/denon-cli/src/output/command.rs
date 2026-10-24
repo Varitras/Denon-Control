@@ -107,6 +107,19 @@ pub fn describe(command: &Command) -> (String, String) {
             (format!("{} source", zone_name(*zone)), source.to_string())
         }
         Command::SelectSoundMode(mode) => ("Sound mode".to_owned(), mode.to_string()),
+        Command::SelectSoundModeCategory(category) => (
+            "Sound mode category".to_owned(),
+            category.token().to_owned(),
+        ),
+        Command::StepSoundMode { forward } => (
+            "Sound mode".to_owned(),
+            if *forward {
+                "step forward"
+            } else {
+                "step back"
+            }
+            .to_owned(),
+        ),
         Command::ToneControl(on) => ("Tone control".to_owned(), on_off(*on)),
         Command::Bass(level) => ("Bass".to_owned(), decibels(f32::from(*level))),
         Command::Treble(level) => ("Treble".to_owned(), decibels(f32::from(*level))),
@@ -141,7 +154,21 @@ pub fn describe(command: &Command) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use denon_core::Volume;
+    use denon_core::{KnownSoundModeCategory, Volume};
+
+    #[test]
+    fn describes_sound_mode_categories_and_steps() {
+        let category = Command::SelectSoundModeCategory(KnownSoundModeCategory::Music);
+        assert_eq!(
+            describe(&category),
+            ("Sound mode category".to_owned(), "MUS".to_owned())
+        );
+        let step = Command::StepSoundMode { forward: false };
+        assert_eq!(
+            describe(&step),
+            ("Sound mode".to_owned(), "step back".to_owned())
+        );
+    }
 
     #[test]
     fn describes_volume_in_decibels() {

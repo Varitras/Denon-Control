@@ -18,7 +18,8 @@ mod volume_guard;
 #[cfg(feature = "test-support")]
 pub use actor::DevicePorts;
 pub use actor::{
-    Confirmation, EVENT_CHANNEL_CAPACITY, Event, Receiver, ReceiverHandle, Snapshot, Startup,
+    Confirmation, EVENT_CHANNEL_CAPACITY, Event, LONGEST_CONFIRM_DEADLINE, Receiver,
+    ReceiverHandle, Snapshot, Startup, selection_deadline,
 };
 pub use configuration::{Configuration, DeviceConfiguration};
 pub use connection::ConnectionState;
@@ -31,11 +32,12 @@ pub use denon_protocol::{
     ChannelPresence, Command, DeviceIdentifier, DeviceSettings, DimmerLevel, DiracChannel,
     DiracSlot, DiracSlotState, DynamicCompression, DynamicVolumeLevel, EcoMode, HeosPlayer,
     Identity, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSource,
-    LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying,
-    ProtocolError, QueryTarget, ReceiverState, SignalState, SleepTimer, SoundMode, Source,
-    SourceInfo, SpeakerMap, UNRECOGNISED_LINE_CAPACITY, Volume, VolumeDisplay, XmlElement, Zone,
-    ZoneState,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MAXIMUM_SET_DECIBELS, MenuMode, MultEqMode,
+    NowPlaying, ProtocolError, QueryTarget, ReceiverState, SignalState, SleepTimer, SoundMode,
+    SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerMap,
+    UNRECOGNISED_LINE_CAPACITY, Volume, VolumeDisplay, XmlElement, Zone, ZoneState,
+    menu_sound_mode,
 };
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;

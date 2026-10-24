@@ -3,18 +3,19 @@
 
 use denon_core::{
     Channel, ChannelLevel, DynamicCompression, DynamicVolumeLevel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS,
-    MultEqMode, NowPlaying, SoundMode,
+    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
+    LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MultEqMode, NowPlaying, SoundMode, SoundModeCategory,
+    SoundModeMenu,
 };
-use eframe::egui::Ui;
+use eframe::egui::{Id, PopupCloseBehavior, Ui};
 
 use super::ViewState;
 use super::widgets::{
-    CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, combo_row, limited_stepper_row, section_label,
-    stepper_row, toggle_row, value_row,
+    CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, combo_row, combo_row_with, limited_stepper_row,
+    section_label, stepper_row, toggle_row, value_row,
 };
 use crate::model::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
-use crate::model::device::{DeviceModel, sound_mode_groups};
+use crate::model::device::{DeviceModel, sound_mode_groups, sound_mode_menu_view};
 use crate::text::{Language, Text, decibels, tr};
 
 /// The receiver's range for bass and treble.
@@ -62,7 +63,144 @@ fn on_off(language: Language, value: Option<bool>) -> &'static str {
     }
 }
 
+/// The receiver's menu when it sent one; older models get the fixed list of the sheet's modes.
 fn sound_mode_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+    let menu = model
+        .state
+        .audio
+        .sound_mode_menu
+        .as_ref()
+        .filter(|menu| !menu.entries.is_empty());
+    match menu {
+        Some(menu) => sound_mode_menu_row(ui, model, menu, language, actions),
+        None => fixed_sound_mode_row(ui, model, language, actions),
+    }
+}
+
+/// The category the picker shows: the receiver's own until the user picks another one, and the
+/// receiver's again once it reports a different category.
+#[derive(Debug, Clone, Copy)]
+struct ShownCategory {
+    receiver: Option<KnownSoundModeCategory>,
+    shown: KnownSoundModeCategory,
+}
+
+const CATEGORIES: [(KnownSoundModeCategory, Text); 4] = [
+    (KnownSoundModeCategory::Movie, Text::SoundCategoryMovie),
+    (KnownSoundModeCategory::Music, Text::SoundCategoryMusic),
+    (KnownSoundModeCategory::Game, Text::SoundCategoryGame),
+    (KnownSoundModeCategory::Pure, Text::SoundCategoryPure),
+];
+
+fn sound_mode_menu_row(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    menu: &SoundModeMenu,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
+    let active_name = menu
+        .entries
+        .iter()
+        .find(|entry| entry.active)
+        .map(|entry| entry.name.clone());
+    let current_text = active_name
+        .or_else(|| {
+            model
+                .state
+                .audio
+                .sound_mode
+                .as_ref()
+                .map(ToString::to_string)
+        })
+        .unwrap_or_else(|| UNKNOWN_VALUE.to_owned());
+    let receiver = match &menu.category {
+        Some(SoundModeCategory::Known(known)) => Some(*known),
+        _ => None,
+    };
+    let memory = ui.make_persistent_id(("sound-mode-category", &model.name));
+    let chosen = combo_row_with(
+        ui,
+        tr(language, Text::SoundMode),
+        "sound-mode",
+        &current_text,
+        pending(model, ControlId::SoundMode),
+        PopupCloseBehavior::CloseOnClickOutside,
+        |ui| {
+            let shown = shown_category(ui, memory, receiver);
+            let shown = category_buttons(ui, shown, language);
+            ui.data_mut(|data| data.insert_temp(memory, ShownCategory { receiver, shown }));
+            menu_choices(ui, menu, shown, language)
+        },
+    );
+    if let Some(name) = chosen {
+        actions.push(Action::SoundModeEntry {
+            category: shown_category(ui, memory, receiver),
+            name,
+        });
+    }
+}
+
+fn shown_category(
+    ui: &Ui,
+    memory: Id,
+    receiver: Option<KnownSoundModeCategory>,
+) -> KnownSoundModeCategory {
+    let stored: Option<ShownCategory> = ui.data(|data| data.get_temp(memory));
+    let fallback = receiver.unwrap_or(KnownSoundModeCategory::Movie);
+    stored
+        .filter(|stored| stored.receiver == receiver)
+        .map_or(fallback, |stored| stored.shown)
+}
+
+/// The four mode buttons of the remote; clicking one only changes the list shown.
+fn category_buttons(
+    ui: &mut Ui,
+    shown: KnownSoundModeCategory,
+    language: Language,
+) -> KnownSoundModeCategory {
+    let mut picked = shown;
+    ui.horizontal(|ui| {
+        for (category, text) in CATEGORIES {
+            if ui
+                .selectable_label(category == shown, tr(language, text))
+                .clicked()
+            {
+                picked = category;
+            }
+        }
+    });
+    picked
+}
+
+/// The chosen entry's name; the active one is never returned, the receiver would not answer.
+fn menu_choices(
+    ui: &mut Ui,
+    menu: &SoundModeMenu,
+    shown: KnownSoundModeCategory,
+    language: Language,
+) -> Option<String> {
+    let mut chosen = None;
+    for (group, choices) in sound_mode_menu_view(menu, shown) {
+        section_label(ui, tr(language, group));
+        for choice in choices {
+            if ui.selectable_label(choice.active, &choice.name).clicked() {
+                ui.close();
+                if !choice.active {
+                    chosen = Some(choice.name);
+                }
+            }
+        }
+    }
+    chosen
+}
+
+fn fixed_sound_mode_row(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
     let current = model.state.audio.sound_mode.as_ref();
     let current_text = current.map_or_else(|| UNKNOWN_VALUE.to_owned(), ToString::to_string);
     let chosen = combo_row(
