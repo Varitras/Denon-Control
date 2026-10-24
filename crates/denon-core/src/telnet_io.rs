@@ -161,11 +161,27 @@ mod tests {
 
     const TEST_DEADLINE: Duration = Duration::from_secs(2);
     const REFUSED_DEADLINE: Duration = Duration::from_millis(200);
+    const QUICK_CONNECT: Duration = Duration::from_secs(1);
 
     async fn connect(address: std::net::SocketAddr) -> (TelnetReader, TelnetWriter) {
         TelnetLink::connect(&address.ip().to_string(), address.port(), TEST_DEADLINE)
             .await
             .expect("connect to local listener")
+    }
+
+    /// `localhost` resolves to `::1` first; Windows needs about 2 s to give up on a refused
+    /// connection, so trying one address after the other made every such connect that slow.
+    #[tokio::test]
+    async fn host_name_with_an_unanswered_address_connects_quickly() {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let started = std::time::Instant::now();
+        TelnetLink::connect("localhost", port, TEST_DEADLINE * 2)
+            .await
+            .expect("connect");
+        assert!(started.elapsed() < QUICK_CONNECT, "{:?}", started.elapsed());
     }
 
     async fn line(reader: &mut TelnetReader) -> String {
