@@ -311,7 +311,7 @@ impl ReceiverState {
                 self.audio.sound_details.insert(detail.kind(), detail);
                 Some(Changed::SoundDetail(detail))
             }
-            StateChange::Ignored { .. } => None,
+            StateChange::Ignored { .. } | StateChange::DeviceDetail(_) => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);
                 None

@@ -1,6 +1,6 @@
 use denon_protocol::{
-    AudioReturn, BluetoothOutput, Command, DeviceDetail, DeviceDetailKind, FrontSpeakers,
-    HdmiAudioOutput, HdmiMonitor, QueryTarget, SpeakerSelection, StateChange, VideoProcessing,
+    BluetoothOutput, Command, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput,
+    HdmiMonitor, InputMode, QueryTarget, SpeakerSelection, StateChange, VideoProcessing,
     parse_line,
 };
 
@@ -35,11 +35,8 @@ fn parses_every_probe_line() {
         ),
         ("VSSCHOFF", DeviceDetail::Upscaler(false)),
         ("VSSCHAUTO", DeviceDetail::Upscaler(true)),
-        (
-            "SDEARC",
-            DeviceDetail::AudioReturn(AudioReturn::EnhancedArc),
-        ),
-        ("SDNO", DeviceDetail::AudioReturn(AudioReturn::None)),
+        ("SDEARC", DeviceDetail::InputMode(InputMode::EnhancedArc)),
+        ("SDNO", DeviceDetail::InputMode(InputMode::None)),
         ("BTTX OFF", DeviceDetail::BluetoothTransmitter(false)),
         (
             "BTTX SP",
@@ -69,14 +66,21 @@ fn parses_every_probe_line() {
     }
 }
 
-/// Input mode echoes share the `SD` prefix with the audio return channel events.
+/// The X3800H sent `SDAUTO` after a switch to NET and `SDEARC` after a switch to TV: one input
+/// mode, of which ARC and eARC are values, so a source change never leaves a stale eARC.
 #[test]
-fn input_mode_lines_stay_ignored() {
-    for line in ["SDAUTO", "SDHDMI", "SDDIGITAL"] {
-        let parsed = parse_line(line.as_bytes());
-        assert!(
-            matches!(parsed, StateChange::Ignored { .. }),
-            "{line}: {parsed:?}"
+fn every_input_mode_line_is_the_same_detail() {
+    for (line, expected) in [
+        ("SDAUTO", InputMode::Auto),
+        ("SDHDMI", InputMode::Hdmi),
+        ("SDDIGITAL", InputMode::Digital),
+        ("SDANALOG", InputMode::Analog),
+        ("SDARC", InputMode::Arc),
+    ] {
+        assert_eq!(
+            detail(line),
+            Some(DeviceDetail::InputMode(expected)),
+            "{line}"
         );
     }
 }
@@ -98,6 +102,7 @@ fn rejects_values_outside_the_sheet() {
         "PSSP:XX",
         "PSFRONT SPC",
         "BTTX MAYBE",
+        "SD7.1IN",
     ] {
         let parsed = parse_line(line.as_bytes());
         assert!(
@@ -118,7 +123,7 @@ fn every_kind_with_a_query_is_answered_by_its_kind() {
         ),
         (DeviceDetailKind::VideoProcessing, "VSVPM ?", "VSVPMAUTO"),
         (DeviceDetailKind::Upscaler, "VSSCH ?", "VSSCHOFF"),
-        (DeviceDetailKind::AudioReturn, "SD?", "SDEARC"),
+        (DeviceDetailKind::InputMode, "SD?", "SDEARC"),
         (DeviceDetailKind::BluetoothTransmitter, "BTTX ?", "BTTX OFF"),
         (DeviceDetailKind::SpeakerPreset, "SPPR ?", "SPPR 1"),
         (DeviceDetailKind::SpeakerSelection, "PSSP: ?", "PSSP:HF"),

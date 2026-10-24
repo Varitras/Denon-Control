@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    Capabilities, ChannelLevel, CoalescingKey, Command, KnownAutoStandby, KnownChannel,
-    KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, ProtocolError,
-    QueryTarget, SoundDetailKind, SoundMode, Source, StateChange, Volume, Zone, encode, parse_line,
+    Capabilities, ChannelLevel, CoalescingKey, Command, DeviceDetailKind, KnownAutoStandby,
+    KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource,
+    ProtocolError, QueryTarget, SoundDetailKind, SoundMode, Source, StateChange, Volume, Zone,
+    encode, parse_line,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -588,6 +589,46 @@ fn queries_use_measured_syntax() {
             QueryTarget::SoundDetail(SoundDetailKind::AuroMaticMode),
             "PSAUROMODE ?",
         ),
+        (
+            QueryTarget::DeviceDetail(DeviceDetailKind::HdmiMonitor),
+            "VSMONI ?",
+        ),
+        (
+            QueryTarget::DeviceDetail(DeviceDetailKind::HdmiAudioOutput),
+            "VSAUDIO ?",
+        ),
+        (
+            QueryTarget::DeviceDetail(DeviceDetailKind::VideoProcessing),
+            "VSVPM ?",
+        ),
+        (
+            QueryTarget::DeviceDetail(DeviceDetailKind::Upscaler),
+            "VSSCH ?",
+        ),
+        (
+            QueryTarget::DeviceDetail(DeviceDetailKind::InputMode),
+            "SD?",
+        ),
+        (
+            QueryTarget::DeviceDetail(DeviceDetailKind::BluetoothTransmitter),
+            "BTTX ?",
+        ),
+        (
+            QueryTarget::DeviceDetail(DeviceDetailKind::BluetoothOutput),
+            "BTTX ?",
+        ),
+        (
+            QueryTarget::DeviceDetail(DeviceDetailKind::SpeakerPreset),
+            "SPPR ?",
+        ),
+        (
+            QueryTarget::DeviceDetail(DeviceDetailKind::SpeakerSelection),
+            "PSSP: ?",
+        ),
+        (
+            QueryTarget::DeviceDetail(DeviceDetailKind::FrontSpeakers),
+            "PSFRONT?",
+        ),
     ];
     assert_eq!(expectations.len(), all_query_targets().len());
     for (target, telnet) in expectations {
@@ -635,6 +676,7 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::SoundModeMenu,
     QueryTarget::SoundModeCategory,
     QueryTarget::SoundDetail(SoundDetailKind::DialogueEnhancer),
+    QueryTarget::DeviceDetail(DeviceDetailKind::HdmiMonitor),
 ];
 
 /// Every value of the prototype's variant. The match has no wildcard, so a new target does not
@@ -646,6 +688,10 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
             QueryTarget::Mute(Zone::Main),
             QueryTarget::Mute(Zone::Zone2),
         ],
+        QueryTarget::DeviceDetail(_) => DeviceDetailKind::ALL
+            .into_iter()
+            .map(QueryTarget::DeviceDetail)
+            .collect(),
         QueryTarget::SoundDetail(_) => SoundDetailKind::ALL
             .into_iter()
             .map(QueryTarget::SoundDetail)
@@ -1119,6 +1165,16 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "PSAUROPR MED",
         "PSAUROST 12",
         "PSAUROMODE EXP",
+        "VSMONIAUTO",
+        "VSAUDIO AMP",
+        "VSVPMAUTO",
+        "VSSCHOFF",
+        "SDEARC",
+        "BTTX OFF",
+        "BTTX SP",
+        "SPPR 1",
+        "PSSP:HF",
+        "PSFRONT SPA",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);

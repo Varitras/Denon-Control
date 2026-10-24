@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::device_detail::DeviceDetail;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
 use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume};
@@ -388,6 +389,7 @@ pub enum StateChange {
     CinemaEq(bool),
     LoudnessManagement(bool),
     SoundDetail(SoundDetail),
+    DeviceDetail(DeviceDetail),
     Eco(EcoMode),
     Dimmer(DimmerLevel),
     AutoStandby(AutoStandby),

@@ -3,6 +3,7 @@ mod audyssey;
 mod capabilities;
 mod change;
 mod command;
+mod device_detail;
 mod dirac;
 mod error;
 mod heos;
@@ -23,6 +24,10 @@ pub use appcommand::{
 };
 pub use audyssey::parse_audyssey_setup;
 pub use capabilities::{Capabilities, parse_device_info};
+pub use device_detail::{
+    BluetoothOutput, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput, HdmiMonitor,
+    InputMode, SpeakerSelection, VideoProcessing,
+};
 pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
 pub use heos::{
     ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND,

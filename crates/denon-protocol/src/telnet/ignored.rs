@@ -4,7 +4,6 @@
 /// addresses or user-given names (`NSET`, `NSFRN`, `R1`, `R2`, `SSQS`). A parse rule with a
 /// longer matching prefix wins over an entry here.
 pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
-    ("BTTX ", "Bluetooth transmitter setting"),
     ("CVEND", "end marker of the CV channel volume list"),
     (
         "DC",
@@ -31,7 +30,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("OPTXM ", "undocumented list"),
     ("OPVSE", "video select setup per source"),
     ("PSINF1 ", "undocumented bitmap"),
-    ("PSSP:", "speaker output parameter, outside the state model"),
     (
         "PSSURLEV ",
         "surround level parameter, outside the state model",
@@ -41,8 +39,10 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "main zone name, user-given (no separator); never stored",
     ),
     ("R2", "zone 2 name, user-given (no separator); never stored"),
-    ("SD", "input mode setup (SDEARC; no separator)"),
-    ("SPPR ", "speaker preset"),
+    (
+        "SSFRSDST ",
+        "front speaker status sent with PSFRONT; PSFRONT carries the value",
+    ),
     ("SSAEQLRS", "EQ curve dump"),
     ("SSANA", "analog input assignment setup"),
     ("SSAST ", "undocumented value"),
@@ -99,13 +99,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "display text of the sound mode; the sound mode comes from MS",
     ),
     ("TR1 ", "trigger output 1"),
-    ("VSAUDIO ", "HDMI audio output setup"),
-    (
-        "VSMONI",
-        "HDMI monitor output setup (VSMONIAUTO; no separator)",
-    ),
-    ("VSSCH", "video resolution setting (VSSCHOFF; no separator)"),
-    ("VSVPM", "video processing mode (VSVPMAUTO; no separator)"),
     (
         "Z2CV",
         "zone 2 channel trim, not part of the zone state model",
@@ -125,7 +118,7 @@ mod tests {
     use crate::telnet::parse::{apply_rules, rule_prefixes};
     use crate::telnet::parse_line;
 
-    const FIXTURE_FILES: &[&str] = &["x3800h.txt", "x3600h.txt"];
+    const FIXTURE_FILES: &[&str] = &["x3800h.txt", "x3600h.txt", "x3800h_device_details.txt"];
 
     fn fixture_lines() -> Vec<String> {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/telnet");

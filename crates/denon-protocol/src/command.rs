@@ -2,6 +2,7 @@ use crate::change::{
     AutoStandby, Channel, DimmerLevel, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownSoundModeCategory, SleepTimer, SoundMode, Source, StateChange, Zone,
 };
+use crate::device_detail::DeviceDetailKind;
 use crate::sound_detail::SoundDetailKind;
 use crate::{ChannelLevel, Volume};
 
@@ -124,6 +125,7 @@ pub enum QueryTarget {
     Lfe,
     DynamicCompression,
     SoundDetail(SoundDetailKind),
+    DeviceDetail(DeviceDetailKind),
     Eco,
     Dimmer,
     AutoStandby,
@@ -171,6 +173,7 @@ pub enum ChangeFamily {
     Dimmer,
     AutoStandby,
     SoundDetail(SoundDetailKind),
+    DeviceDetail(DeviceDetailKind),
     /// The level of one channel, as listed after a channel step.
     ChannelLevel(KnownChannel),
     /// Completed by `OPSMLALL END`, so the whole list has arrived.
@@ -231,6 +234,9 @@ impl ChangeFamily {
             | (Self::Dimmer, StateChange::Dimmer(_))
             | (Self::AutoStandby, StateChange::AutoStandby(_)) => true,
             (Self::SoundDetail(kind), StateChange::SoundDetail(detail)) => detail.kind() == kind,
+            (Self::DeviceDetail(kind), StateChange::DeviceDetail(detail)) => {
+                detail.kind().answering_query() == kind.answering_query()
+            }
             (Self::SoundModeMenu, StateChange::SoundModeMenuEnd)
             | (Self::SoundModeCategory, StateChange::SoundModeCategory(_))
             | (
@@ -307,6 +313,7 @@ impl QueryTarget {
             Self::Dimmer => ChangeFamily::Dimmer,
             Self::AutoStandby => ChangeFamily::AutoStandby,
             Self::SoundDetail(kind) => ChangeFamily::SoundDetail(kind),
+            Self::DeviceDetail(kind) => ChangeFamily::DeviceDetail(kind),
             Self::Zone2QuickSelect => ChangeFamily::QuickSelect(Zone::Zone2),
             Self::SoundModeMenu => ChangeFamily::SoundModeMenu,
             Self::SoundModeCategory => ChangeFamily::SoundModeCategory,
