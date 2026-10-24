@@ -1,7 +1,8 @@
 //! The sound mode menu as the X3800H handled it (probes 2026-10-23/24): `OPSMLALL ?` and
 //! `SSSMG ?` answers, direct sets only for the basic modes, upmixer tokens ignored, `MSRIGHT` /
 //! `MSLEFT` through a cycle across categories, category selectors recalling a category's last
-//! mode, and no answer at all when nothing changes. Every change re-sends the whole list,
+//! mode, and no answer at all when nothing changes. `MSMULTI CH IN` recalls the multi-channel
+//! input variant used last (Multi Ch In or Multi In + …; app check 2026-10-24). Every change re-sends the whole list,
 //! `SYSMI` and, when the category changed, `SSSMG`. The cycle is modelled as the distinct names in
 //! menu order; the device once skipped Mono Movie, which this model does not reproduce.
 
@@ -19,6 +20,9 @@ const SOUND_MODE_PREFIX: &str = "MS";
 const QUICK_SELECT_PREFIX: &str = "MSQUICK";
 const STEP_FORWARD: &str = "RIGHT";
 const STEP_BACK: &str = "LEFT";
+const MULTI_CHANNEL_INPUT_TOKEN: &str = "MULTI CH IN";
+const MULTI_CHANNEL_INPUT: &str = "Multi Ch In";
+const MULTI_INPUT_VARIANT_PREFIX: &str = "Multi In + ";
 /// `OPSMLALL MUS091Stereo`: category, two-digit number, active flag, display name.
 const CATEGORY_LENGTH: usize = 3;
 const NUMBER_END: usize = 5;
@@ -36,6 +40,7 @@ pub(super) struct MenuModel {
     entries: Vec<Entry>,
     active: usize,
     last_in_category: HashMap<String, usize>,
+    multi_input_variant: String,
 }
 
 impl MenuModel {
@@ -69,6 +74,7 @@ impl MenuModel {
             entries,
             active,
             last_in_category,
+            multi_input_variant: MULTI_CHANNEL_INPUT.to_owned(),
         })
     }
 
@@ -141,6 +147,10 @@ impl MenuModel {
 
     /// `None`: a token the table does not know. `Some(None)`: ignored or already active.
     fn set_token(&self, token: &str) -> Option<Option<usize>> {
+        if token == MULTI_CHANNEL_INPUT_TOKEN {
+            let variant = self.entry_for(&self.multi_input_variant);
+            return Some((variant != self.active).then_some(variant));
+        }
         let (name, mode) = MENU_NAMES
             .iter()
             .find(|(_, mode)| mode.mode.token() == token)?;
@@ -168,6 +178,10 @@ impl MenuModel {
         self.active = index;
         self.last_in_category
             .insert(self.entries[index].category.clone(), index);
+        let name = &self.entries[index].name;
+        if name == MULTI_CHANNEL_INPUT || name.starts_with(MULTI_INPUT_VARIANT_PREFIX) {
+            self.multi_input_variant = name.clone();
+        }
         let mut lines = vec![format!("{SOUND_MODE_PREFIX}{}", self.active_token())];
         if category_changed {
             lines.push(self.category_line());

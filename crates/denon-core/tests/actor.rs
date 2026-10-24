@@ -417,6 +417,28 @@ async fn stepped_entry_is_reached_from_a_category_that_recalls_its_last_mode() {
     );
 }
 
+/// `MSMULTI CH IN` recalls the multi-channel variant used last (app check 2026-10-24: in Game it
+/// landed on Multi In + Virtual:X), so it cannot serve as the anchor before Multi In + DSurr.
+#[tokio::test(start_paused = true)]
+async fn stepped_entry_after_another_multi_input_variant_is_reached() {
+    let (_receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
+    for (category, name) in [
+        (KnownSoundModeCategory::Music, "Multi In + Virtual:X"),
+        (KnownSoundModeCategory::Game, "Video Game"),
+    ] {
+        let setup = handle.select_sound_mode_entry(category, name).await;
+        assert!(setup.is_ok(), "{name}: {setup:?}");
+    }
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Game, "Multi In + DSurr")
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        active_menu_entry(&handle),
+        ("GAM".to_owned(), "Multi In + DSurr".to_owned())
+    );
+}
+
 /// The receiver re-sends the whole menu after every change; a query of its own would race with
 /// that list and could let the selection decide on the menu from before the latest command.
 #[tokio::test(start_paused = true)]
