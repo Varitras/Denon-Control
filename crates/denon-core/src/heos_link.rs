@@ -12,11 +12,11 @@ use denon_protocol::{
     heos_players, parse_heos_line,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 use crate::connection::CONNECT_DEADLINE;
 use crate::error::Error;
+use crate::tcp_connect::connect_first;
 
 pub(crate) const HEOS_PORT: u16 = 1255;
 /// Measured answers take about 1 ms; a silent peer or resolver must not hold the auxiliary
@@ -43,7 +43,7 @@ pub(crate) struct HeosLink {
 
 impl HeosLink {
     pub(crate) async fn connect(host: &str, port: u16) -> Result<Self, Error> {
-        let stream = tokio::time::timeout(CONNECT_DEADLINE, TcpStream::connect((host, port)))
+        let stream = tokio::time::timeout(CONNECT_DEADLINE, connect_first(host, port))
             .await
             .map_err(|_| Error::Connection(format!("HEOS connect took over {CONNECT_DEADLINE:?}")))?
             .map_err(|error| Error::Connection(format!("HEOS connect: {error}")))?;

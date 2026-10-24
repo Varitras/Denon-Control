@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 use crate::error::Error;
+use crate::tcp_connect::connect_first;
 
 pub(crate) const TELNET_PORT: u16 = 23;
 /// Measured on the receiver: commands sent closer together than this lose their answers.
@@ -37,7 +37,7 @@ impl TelnetLink {
         port: u16,
         deadline: Duration,
     ) -> Result<(TelnetReader, TelnetWriter), Error> {
-        let stream = tokio::time::timeout(deadline, TcpStream::connect((host, port)))
+        let stream = tokio::time::timeout(deadline, connect_first(host, port))
             .await
             .map_err(|_| {
                 Error::Connection(format!(

@@ -12,6 +12,7 @@ mod mac;
 mod queue;
 #[cfg(feature = "test-support")]
 mod simulator;
+mod tcp_connect;
 mod telnet_io;
 mod volume_guard;
 
