@@ -156,6 +156,8 @@ async fn read_from(
             output::write_speaker_map(stdout, &map, json)?;
         }
         ReadAction::Snapshot => {
+            // Read after going online in the background; the snapshot must not miss it.
+            handle.read_sound_mode_menu().await?;
             let report = SnapshotReport::from_snapshot(&device.name, &handle.snapshot());
             report.write(stdout, json)?;
         }

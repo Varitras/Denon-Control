@@ -112,6 +112,26 @@ async fn start_online(
     (receiver, handle, events)
 }
 
+/// Online and past the one Telnet read that follows going online (the sound mode menu query), so
+/// a test can count the lines its own command sends.
+async fn start_online_settled(
+    profile: SimulatorProfile,
+) -> (
+    SimulatedReceiver,
+    ReceiverHandle,
+    broadcast::Receiver<Event>,
+) {
+    let (receiver, handle, events) = start_online(profile).await;
+    while !receiver
+        .sent_lines()
+        .iter()
+        .any(|(_, line)| line == "OPSMLALL ?")
+    {
+        tokio::time::sleep(SIMULATOR_INTERVAL).await;
+    }
+    (receiver, handle, events)
+}
+
 fn spawn_send(
     handle: &ReceiverHandle,
     command: Command,
@@ -699,7 +719,7 @@ async fn standby_stays_online() {
 
 #[tokio::test(start_paused = true)]
 async fn unsupported_command_never_sent() {
-    let (receiver, handle, _events) = start_online(SimulatorProfile::X3600h).await;
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
     let before = receiver.sent_lines().len();
     let result = handle.send(Command::DiracSlot(Some(1))).await;
     assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
@@ -905,7 +925,7 @@ async fn reconnect_without_device_info_refuses_gated_commands() {
 
 #[tokio::test(start_paused = true)]
 async fn quick_select_recall_is_sent_even_when_current() {
-    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     receiver.inject_line("MSQUICK1");
     wait_for_snapshot(&handle, |snapshot| {
         snapshot.state.main.quick_select == Some(1)

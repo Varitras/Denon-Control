@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use denon_protocol::{
     Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity, KnownSoundModeCategory,
-    NowPlaying, QueryTarget, ReceiverState, SpeakerMap, StateChange, VolumeDisplay, XmlElement,
-    Zone, encode, parse_line,
+    NowPlaying, QueryTarget, ReceiverState, SoundModeMenu, SpeakerMap, StateChange, VolumeDisplay,
+    XmlElement, Zone, encode, parse_line,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -288,6 +288,16 @@ impl ReceiverHandle {
                     }
                 }
             }
+        }
+    }
+
+    /// Reads the sound mode menu now and waits for it; after going online it is read in the
+    /// background. `None` when the receiver answers nothing, as models without the menu do.
+    pub async fn read_sound_mode_menu(&self) -> Result<Option<SoundModeMenu>, Error> {
+        match self.send(Command::Query(QueryTarget::SoundModeMenu)).await {
+            Ok(_) => Ok(self.snapshot().state.audio.sound_mode_menu),
+            Err(Error::Unconfirmed { .. }) => Ok(None),
+            Err(other) => Err(other),
         }
     }
 
@@ -718,6 +728,18 @@ impl Actor {
         }
     }
 
+    /// After going online: the list takes ~1.6 s and models without it never answer, so the
+    /// round must not wait for it. Later lists arrive unsolicited with every change.
+    fn read_sound_mode_menu(&mut self) {
+        if self.startup == Startup::Commands {
+            return;
+        }
+        let command = Command::Query(QueryTarget::SoundModeMenu);
+        if self.encode_for_device(&command).is_ok() {
+            self.enqueue(command, Priority::Internal, Vec::new());
+        }
+    }
+
     fn read_audyssey(&mut self) {
         if self.startup == Startup::Commands {
             return;
@@ -992,6 +1014,7 @@ impl Actor {
         self.publish_connection();
         self.refresh_speaker_map();
         self.read_audyssey();
+        self.read_sound_mode_menu();
         if self.capabilities.is_none() {
             self.schedule_device_info_retry(now);
         }

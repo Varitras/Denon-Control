@@ -180,6 +180,18 @@ async fn submitted_command_reports_confirmation() {
 #[tokio::test]
 async fn a_sound_mode_menu_entry_is_selected_through_the_core() {
     let mut harness = Harness::started_online().await;
+    // The menu is read after going online and arrives ~1.6 s later.
+    harness
+        .wait_for(|message| {
+            matches!(
+                message,
+                BridgeMessage::Event {
+                    event: Event::Changed(Changed::SoundModeMenu(_)),
+                    ..
+                }
+            )
+        })
+        .await;
     let request = harness.request();
     harness
         .bridge
