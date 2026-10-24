@@ -248,7 +248,9 @@ impl ReceiverHandle {
     /// Makes the entry `name` of `category` in the receiver's sound mode menu active: a direct
     /// set for the basic modes, otherwise the category selector and single steps, each confirmed
     /// and followed by a fresh menu before the next decision. Sends nothing when the entry is
-    /// already active.
+    /// already active. Fails early when the receiver comes back to a mode it had before (its own
+    /// step order did not lead to the entry). One selection at a time per receiver: two at once
+    /// would take each other's answers as confirmation.
     pub async fn select_sound_mode_entry(
         &self,
         category: KnownSoundModeCategory,

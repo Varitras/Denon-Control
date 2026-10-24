@@ -210,9 +210,10 @@ A tab shows three columns (stacked in a narrow window):
   active speakers.
 - **Sound:** sound mode — on receivers that report their sound mode menu, the picker shows that
   menu in the receiver's categories Movie, Music, Game and Pure (grouped into stereo, Dolby, DTS,
-  multi-channel input and other modes) and can select every entry: the basic modes directly, the
-  others by stepping through the receiver's modes, which takes a few seconds; otherwise a fixed
-  list of the protocol's modes —, Dirac slot (with the active slot's filter), tone control, subwoofer
+  multi-channel input and other modes) and selects an entry directly (the basic modes) or by
+  stepping through the receiver's modes from the nearest basic mode before it, which takes a few
+  seconds; when the receiver's own step order does not lead to the entry, the app says so —
+  otherwise a fixed list of the protocol's modes —, Dirac slot (with the active slot's filter), tone control, subwoofer
   levels, LFE and the channel levels the receiver has reported (in steps within its range), and,
   shown only because the receiver does not accept them over the network, Dynamic EQ, Dynamic
   Volume, MultEQ, reference level, Cinema EQ, dynamic compression and loudness management (greyed

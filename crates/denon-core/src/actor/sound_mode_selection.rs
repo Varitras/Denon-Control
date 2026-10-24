@@ -139,9 +139,9 @@ fn nearest_direct_before(
 ) -> Option<KnownSoundMode> {
     category_entries
         .iter()
+        .rev()
         .filter(|entry| entry.number < number)
-        .filter_map(|entry| menu_sound_mode(&entry.name).filter(|mode| mode.direct))
-        .last()
+        .find_map(|entry| menu_sound_mode(&entry.name).filter(|mode| mode.direct))
         .map(|mode| mode.mode)
 }
 

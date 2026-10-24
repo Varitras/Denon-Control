@@ -40,7 +40,8 @@ pub enum Command {
     },
     SelectSoundMode(SoundMode),
     /// Recalls the last mode of a sound mode menu category (`MSMOVIE` …). Sent while that
-    /// category is active, the receiver answers nothing and changes nothing.
+    /// category is active, the receiver answers nothing and changes nothing. The pure category's
+    /// selector is `MSDIRECT`, the same line as the Direct mode set.
     SelectSoundModeCategory(KnownSoundModeCategory),
     /// The next or previous mode of the receiver's own cycle (`MSRIGHT`/`MSLEFT`); the only way to
     /// reach the upmixer and decoder modes, whose `MS` tokens the receiver ignores. The cycle
@@ -171,6 +172,10 @@ pub enum ChangeFamily {
     /// Completed by `OPSMLALL END`, so the whole list has arrived.
     SoundModeMenu,
     SoundModeCategory,
+    /// A category selector's answer: the recalled mode, or only the new category when the
+    /// recalled mode has the same token as the current one (the receiver answers nothing for an
+    /// unchanged mode; whether it still sends the mode then is not verified).
+    SoundModeOrCategory,
 }
 
 impl ChangeFamily {
@@ -223,7 +228,11 @@ impl ChangeFamily {
             | (Self::Dimmer, StateChange::Dimmer(_))
             | (Self::AutoStandby, StateChange::AutoStandby(_)) => true,
             (Self::SoundModeMenu, StateChange::SoundModeMenuEnd)
-            | (Self::SoundModeCategory, StateChange::SoundModeCategory(_)) => true,
+            | (Self::SoundModeCategory, StateChange::SoundModeCategory(_))
+            | (
+                Self::SoundModeOrCategory,
+                StateChange::SoundMode(_) | StateChange::SoundModeCategory(_),
+            ) => true,
             (Self::ChannelLevel(wanted), StateChange::ChannelVolume { channel, .. }) => {
                 *channel == Channel::Known(wanted)
             }
@@ -346,7 +355,10 @@ impl Command {
             Self::Lfe(decibels) => StateChange::Lfe(*decibels),
             Self::Dimmer(level) => StateChange::Dimmer(DimmerLevel::Known(*level)),
             Self::AutoStandby(setting) => StateChange::AutoStandby(AutoStandby::Known(*setting)),
-            Self::SelectSoundModeCategory(_) | Self::StepSoundMode { .. } => {
+            Self::SelectSoundModeCategory(_) => {
+                return ConfirmationRule::Family(ChangeFamily::SoundModeOrCategory);
+            }
+            Self::StepSoundMode { .. } => {
                 return ConfirmationRule::Family(ChangeFamily::SoundMode);
             }
             Self::StepChannelLevel { channel, .. } => {
