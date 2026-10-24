@@ -1,14 +1,16 @@
 //! Selecting one entry of the receiver's sound mode menu. Only the 11 basic modes take a direct
 //! `MS` set; every other entry is reached by stepping (`MSRIGHT`/`MSLEFT`), and the steps follow
 //! the receiver's own cycle across categories (probe 2026-10-24). So each decision is made again
-//! from the fresh menu after the previous command was confirmed.
+//! from the fresh menu after the previous command was confirmed, steps go forward from a direct
+//! entry inside the category, and a state seen before ends the selection: a step back can leave
+//! the category, and its selector then recalls the same mode again.
 
 use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Duration;
 
 use denon_protocol::{
-    Command, KnownSoundModeCategory, SoundMode, SoundModeCategory, SoundModeMenu,
+    Command, KnownSoundMode, KnownSoundModeCategory, SoundMode, SoundModeCategory, SoundModeMenu,
     SoundModeMenuEntry, menu_sound_mode,
 };
 
@@ -18,6 +20,9 @@ use super::pending::SOUND_MODE_CONFIRM_DEADLINE;
 const STEP_MARGIN: usize = 2;
 /// Each command is confirmed, then the fresh list is queried.
 const WAITS_PER_COMMAND: u32 = 2;
+
+/// Category and name of a menu entry, the state a selection passes through.
+pub(super) type EntryKey = (SoundModeCategory, String);
 
 /// The entry to make active.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +43,7 @@ pub(super) enum SelectionFailure {
     NotInList,
     NoActiveEntry,
     TooManySteps,
+    NoProgress,
 }
 
 impl fmt::Display for SelectionFailure {
@@ -46,6 +52,7 @@ impl fmt::Display for SelectionFailure {
             Self::NotInList => "the entry is not in the receiver's sound mode menu",
             Self::NoActiveEntry => "the sound mode menu names no active entry",
             Self::TooManySteps => "the entry was not reached within the step limit",
+            Self::NoProgress => "the receiver came back to a sound mode it had before",
         })
     }
 }
@@ -67,10 +74,11 @@ pub fn selection_deadline(menu: &SoundModeMenu) -> Duration {
     SOUND_MODE_CONFIRM_DEADLINE * commands.saturating_mul(WAITS_PER_COMMAND)
 }
 
+/// `visited`: the active entry before each command sent so far.
 pub(super) fn next_command(
     menu: &SoundModeMenu,
     target: &Target,
-    commands_sent: usize,
+    visited: &[EntryKey],
     limit: usize,
 ) -> Next {
     let wanted_category = SoundModeCategory::Known(target.category);
@@ -89,7 +97,11 @@ pub(super) fn next_command(
     if active.category == wanted_category && active.name == target.name {
         return Next::Done;
     }
-    if commands_sent >= limit {
+    let active_key = (active.category.clone(), active.name.clone());
+    if visited.contains(&active_key) {
+        return Next::Fail(SelectionFailure::NoProgress);
+    }
+    if visited.len() >= limit {
         return Next::Fail(SelectionFailure::TooManySteps);
     }
     let is_in_active_category = active.category == wanted_category;
@@ -107,8 +119,26 @@ pub(super) fn next_command(
     if let Some(mode) = direct_mode {
         return Next::Send(Command::SelectSoundMode(SoundMode::Known(mode.mode)));
     }
-    let forward = active.number < wanted.number;
-    Next::Send(Command::StepSoundMode { forward })
+    if active.number < wanted.number {
+        return Next::Send(Command::StepSoundMode { forward: true });
+    }
+    match nearest_direct_before(&category_entries, wanted.number) {
+        Some(anchor) => Next::Send(Command::SelectSoundMode(SoundMode::Known(anchor))),
+        None => Next::Send(Command::StepSoundMode { forward: false }),
+    }
+}
+
+/// The direct mode closest before `number` in the category: from there forward steps stay in it.
+fn nearest_direct_before(
+    category_entries: &[&SoundModeMenuEntry],
+    number: u8,
+) -> Option<KnownSoundMode> {
+    category_entries
+        .iter()
+        .filter(|entry| entry.number < number)
+        .filter_map(|entry| menu_sound_mode(&entry.name).filter(|mode| mode.direct))
+        .last()
+        .map(|mode| mode.mode)
 }
 
 #[cfg(test)]

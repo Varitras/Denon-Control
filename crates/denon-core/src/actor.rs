@@ -247,18 +247,21 @@ impl ReceiverHandle {
                 .unwrap_or_default()
         };
         let limit = step_limit(&menu_now());
-        let mut commands_sent = 0;
+        let mut visited = Vec::new();
         loop {
-            match next_command(&menu_now(), &target, commands_sent, limit) {
+            let menu = menu_now();
+            match next_command(&menu, &target, &visited, limit) {
                 Next::Done => return Ok(()),
                 Next::Fail(failure) => {
                     return Err(Error::SoundModeEntryNotReached(failure.to_string()));
                 }
                 Next::Send(command) => {
+                    if let Some(active) = menu.entries.iter().find(|entry| entry.active) {
+                        visited.push((active.category.clone(), active.name.clone()));
+                    }
                     self.send(command).await?;
                     self.send(Command::Query(QueryTarget::SoundModeMenu))
                         .await?;
-                    commands_sent += 1;
                 }
             }
         }
