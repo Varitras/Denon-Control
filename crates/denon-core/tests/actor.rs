@@ -9,10 +9,10 @@ use denon_core::{
 };
 use denon_protocol::{
     AutoStandby, Changed, Channel, ChannelLevel, Command, DimmerLevel, DynamicCompression,
-    DynamicVolumeLevel, EcoMode, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    DynamicVolumeLevel, EcoMode, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SoundMode, SoundModeCategory,
-    SoundModeMenu, Source, Volume, VolumeDisplay, Zone,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SoundDetail, SoundDetailKind,
+    SoundMode, SoundModeCategory, SoundModeMenu, Source, Volume, VolumeDisplay, Zone,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -1195,4 +1195,95 @@ async fn synchronisation_reads_whether_audyssey_is_calibrated() {
         snapshot.state.audio.audyssey_calibrated == Some(true)
     })
     .await;
+}
+
+fn sent(receiver: &SimulatedReceiver) -> Vec<String> {
+    receiver
+        .sent_lines()
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect()
+}
+
+fn is_detail_query(line: &str) -> bool {
+    SoundDetailKind::ALL.iter().any(|kind| kind.query() == line)
+}
+
+#[tokio::test(start_paused = true)]
+async fn sound_details_are_read_after_going_online() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_details.len() == SoundDetailKind::ALL.len()
+    })
+    .await;
+    let details = handle.snapshot().state.audio.sound_details;
+    assert_eq!(
+        details.get(&SoundDetailKind::AudioDelay),
+        Some(&SoundDetail::AudioDelay(0))
+    );
+    assert_eq!(
+        details.get(&SoundDetailKind::AuroMaticStrength),
+        Some(&SoundDetail::AuroMaticStrength(12))
+    );
+}
+
+/// 22 more queries in the round would delay every connection by about 2.6 s.
+#[tokio::test(start_paused = true)]
+async fn sound_details_are_queried_after_the_synchronisation_round() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_details.len() == SoundDetailKind::ALL.len()
+    })
+    .await;
+    let lines = sent(&receiver);
+    let last_round_query = lines
+        .iter()
+        .rposition(|line| line == "SSSOD ?")
+        .expect("round sent");
+    let first_detail = lines
+        .iter()
+        .position(|line| is_detail_query(line))
+        .expect("details sent");
+    assert!(first_detail > last_round_query, "{lines:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn receiver_without_sound_details_still_goes_online() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3600h).await;
+    wait_for_sent(&receiver, "PSAUROMODE ?").await;
+    tokio::time::sleep(EVENT_DEADLINE / 10).await;
+    assert!(handle.snapshot().state.audio.sound_details.is_empty());
+    assert_eq!(handle.snapshot().connection, ConnectionState::Online);
+    while let Ok(event) = events.try_recv() {
+        let lost = matches!(event, Event::Connection(ConnectionState::Waiting { .. }));
+        assert!(!lost, "{event:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn pushed_sound_detail_after_the_round_wins() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_details.len() == SoundDetailKind::ALL.len()
+    })
+    .await;
+    receiver.inject_line("PSDEH HIGH");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot
+            .state
+            .audio
+            .sound_details
+            .get(&SoundDetailKind::DialogueEnhancer)
+            == Some(&SoundDetail::DialogueEnhancer(Intensity::High))
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_reads_no_sound_details() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (_handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    tokio::time::sleep(EVENT_DEADLINE / 10).await;
+    assert!(!sent(&receiver).iter().any(|line| is_detail_query(line)));
 }
