@@ -64,15 +64,26 @@ impl fmt::Display for SelectionFailure {
 }
 
 /// Waits for the menu the receiver re-sends after a change; false when none came in time or
-/// events were lost, so the caller asks for it once.
+/// events were lost, so the caller asks for it once. A menu whose active entry is still the one
+/// from before the command belongs to another change (source switch, remote) and is skipped.
 pub(super) async fn wait_for_menu(
     events: &mut broadcast::Receiver<Event>,
-    _before: Option<&EntryKey>,
+    before: Option<&EntryKey>,
 ) -> bool {
+    let is_answer = |menu: &SoundModeMenu| {
+        let active = menu
+            .entries
+            .iter()
+            .find(|entry| entry.active)
+            .map(|entry| (entry.category.clone(), entry.name.clone()));
+        active.as_ref() != before
+    };
     let next_menu = async {
         loop {
             match events.recv().await {
-                Ok(Event::Changed(Changed::SoundModeMenu(_))) => return true,
+                Ok(Event::Changed(Changed::SoundModeMenu(menu))) if is_answer(&menu) => {
+                    return true;
+                }
                 Ok(_) => {}
                 Err(_) => return false,
             }
