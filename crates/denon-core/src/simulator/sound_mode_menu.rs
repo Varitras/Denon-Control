@@ -225,3 +225,46 @@ fn selector_category(value: &str) -> Option<KnownSoundModeCategory> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::fixture;
+    use super::*;
+
+    fn model() -> MenuModel {
+        MenuModel::from_fixture(fixture!("telnet/x3800h_sound_mode_menu.txt")).unwrap()
+    }
+
+    fn active(model: &MenuModel) -> (&str, &str) {
+        let entry = &model.entries[model.active];
+        (&entry.category, &entry.name)
+    }
+
+    #[test]
+    fn selector_lands_on_the_category_default_not_the_mode_used_last() {
+        let mut model = model();
+        model.apply("MSJAZZ CLUB");
+        model.apply("MSMOVIE");
+        model.apply("MSMUSIC");
+        assert_eq!(active(&model), ("MUS", "Stereo"));
+    }
+
+    #[test]
+    fn selector_for_the_active_category_switches_to_its_default() {
+        let mut model = model();
+        model.apply("MSMCH STEREO");
+        let answer = model.apply("MSMOVIE").unwrap();
+        assert_eq!(active(&model), ("MOV", "Multi Ch In"));
+        assert!(answer.contains(&"MSMULTI CH IN".to_owned()), "{answer:?}");
+    }
+
+    #[test]
+    fn selector_to_a_default_with_the_same_token_answers_without_a_mode_line() {
+        let mut model = model();
+        model.apply("MSSTEREO");
+        let answer = model.apply("MSMUSIC").unwrap();
+        assert_eq!(active(&model), ("MUS", "Stereo"));
+        assert_eq!(answer.first().map(String::as_str), Some("SSSMG MUS"));
+        assert!(!answer.iter().any(|line| line == "MSSTEREO"), "{answer:?}");
+    }
+}
