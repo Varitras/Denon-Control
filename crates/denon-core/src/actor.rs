@@ -317,6 +317,14 @@ impl ReceiverHandle {
         self.auxiliary.read_setup(area, kind).await
     }
 
+    /// Whether each sound detail applies in the current mode, read now (after going online it
+    /// is read in the background, a second later). A kind missing from the map is unknown.
+    pub async fn read_sound_detail_availability(
+        &self,
+    ) -> Result<BTreeMap<SoundDetailKind, Availability>, Error> {
+        self.auxiliary.read_sound_detail_availability().await
+    }
+
     /// `Error::Unsupported` on models without Dirac Live and while the capabilities are not
     /// yet known.
     pub async fn read_dirac_slots(&self) -> Result<Vec<DiracSlot>, Error> {
