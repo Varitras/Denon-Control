@@ -23,6 +23,9 @@ struct Run {
     stderr: String,
 }
 
+/// A full synchronisation, the menu query and the detail queries pipelined, with headroom.
+const SNAPSHOT_WITHOUT_DETAILS: std::time::Duration = std::time::Duration::from_secs(15);
+
 async fn run_in(environment: Environment, arguments_after_name: &[&str]) -> Run {
     let mut all: Vec<OsString> = vec!["denon".into()];
     all.extend(arguments_after_name.iter().map(OsString::from));
@@ -929,4 +932,17 @@ async fn read_snapshot_text_lists_sound_details() {
             result.stdout
         );
     }
+}
+
+/// The detail queries were awaited one by one: 22 unanswered queries cost about 24 s before the
+/// snapshot on a receiver without them.
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_does_not_wait_per_unanswered_sound_detail() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3600h", SimulatorProfile::X3600h)]).await;
+    let started = tokio::time::Instant::now();
+    let result = run_in(environment, &["--json", "read", "snapshot"]).await;
+    let elapsed = started.elapsed();
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(elapsed < SNAPSHOT_WITHOUT_DETAILS, "{elapsed:?}");
 }
