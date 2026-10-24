@@ -407,7 +407,7 @@ enum Outgoing {
     Close,
 }
 
-type ClientId = u64;
+pub(super) type ClientId = u64;
 
 /// Connected clients of one port, so the simulator can broadcast and disconnect them.
 #[derive(Default)]

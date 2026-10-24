@@ -553,8 +553,8 @@ struct Editing {
     folder: tempfile::TempDir,
     /// The receiver the search finds; devices not in `receivers` connect to it.
     simulator: SimulatedReceiver,
-    /// One receiver per configured device: a receiver drops a command that follows another
-    /// client's too closely, so devices sharing one would lose each other's queries.
+    /// One receiver per configured device, as in a real setup: each device's answers and
+    /// counted commands stay its own.
     receivers: BTreeMap<String, SimulatedReceiver>,
 }
 
@@ -697,9 +697,9 @@ impl Editing {
     }
 }
 
-/// A lost power query fails the synchronisation, and the reconnect costs about ten seconds:
-/// devices sharing one simulated receiver lose each other's commands, which made the tests
-/// with two devices slow at random and let some of them run into `WAIT_DEADLINE`.
+/// A lost power query fails the synchronisation, and the reconnect costs about ten seconds;
+/// two devices coming online at once must lose no command (the simulator once dropped commands
+/// across clients, which made these tests slow at random and let some run into `WAIT_DEADLINE`).
 #[tokio::test]
 async fn two_devices_lose_no_command_while_coming_online() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
