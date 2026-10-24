@@ -40,8 +40,9 @@ use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
 pub const EVENT_CHANNEL_CAPACITY: usize = 256;
 /// Callers wait for room instead of piling up requests without bound.
 const REQUEST_CHANNEL_CAPACITY: usize = 64;
-/// A sound mode step re-sends the menu and the mode within ~1.7 s; one read after the last.
-const AVAILABILITY_DEBOUNCE: Duration = Duration::from_secs(1);
+/// Longer than the gap between the changes of a stepped menu selection (the next step's echo
+/// comes 1.04-1.21 s after its send), so the read follows the last step only.
+const AVAILABILITY_DEBOUNCE: Duration = Duration::from_secs(2);
 
 /// What subscribers receive. A subscriber that mirrors the state from events must drop its
 /// mirror on `StateReset`: values the new connection does not report again (push-only channel
