@@ -363,6 +363,26 @@ async fn stepped_entry_is_reached_from_a_category_that_recalls_its_last_mode() {
     );
 }
 
+/// The receiver re-sends the whole menu after every change; a query of its own would race with
+/// that list and could let the selection decide on the menu from before the latest command.
+#[tokio::test(start_paused = true)]
+async fn selection_waits_for_the_receivers_own_list_instead_of_querying() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let menu_queries = |receiver: &SimulatedReceiver| {
+        receiver
+            .sent_lines()
+            .iter()
+            .filter(|(_, line)| line == "OPSMLALL ?")
+            .count()
+    };
+    let before = menu_queries(&receiver);
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi In + Neural:X")
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(menu_queries(&receiver), before);
+}
+
 #[tokio::test(start_paused = true)]
 async fn selecting_the_active_entry_sends_nothing() {
     let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
