@@ -284,8 +284,8 @@ mod tests {
 
     use chrono::TimeZone;
     use denon_core::{
-        ChannelLevel, ConnectionState, KnownSoundModeCategory, SoundModeCategory, SoundModeMenu,
-        SoundModeMenuEntry, Source, Volume,
+        ChannelLevel, ConnectionState, KnownSoundModeCategory, SoundDetail, SoundModeCategory,
+        SoundModeMenu, SoundModeMenuEntry, Source, Volume,
     };
 
     #[test]
@@ -322,6 +322,15 @@ mod tests {
         let line = describe_change(&Changed::SoundModeCategory(movie));
         assert_eq!(line.event, "sound_mode_category");
         assert_eq!(line.value, "MOV");
+    }
+
+    #[test]
+    fn describe_change_sound_detail() {
+        let line = describe_change(&Changed::SoundDetail(SoundDetail::BassSync(3)));
+        assert_eq!(line.event, "sound_detail");
+        assert_eq!(line.value, "bass_sync 3");
+        let line = describe_change(&Changed::SoundDetailAvailability);
+        assert_eq!(line.event, "sound_detail_availability");
     }
 
     #[test]

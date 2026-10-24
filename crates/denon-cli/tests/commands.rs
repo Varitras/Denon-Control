@@ -884,3 +884,49 @@ async fn watch_shows_current_state_after_events_were_skipped() {
         result.stdout
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_reports_sound_details_with_availability() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let snapshot: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    let details = snapshot["audio"]["sound_details"]
+        .as_array()
+        .expect("sound details");
+    assert_eq!(details.len(), 22);
+    let detail = |name: &str| {
+        details
+            .iter()
+            .find(|detail| detail["name"] == name)
+            .unwrap_or_else(|| panic!("{name} listed"))
+    };
+    assert_eq!(detail("audio_delay")["value"], "0 ms");
+    assert_eq!(detail("audio_delay")["availability"], "available");
+    assert_eq!(detail("dialogue_enhancer")["value"], "off");
+    assert_eq!(detail("dialogue_enhancer")["availability"], "not_available");
+    assert_eq!(detail("restorer")["availability"], "not_adjustable");
+    assert_eq!(detail("imax_high_pass")["value"], "80 Hz");
+    assert_eq!(detail("imax_subwoofer_output")["value"], "lfe");
+    assert!(detail("headphone_eq")["availability"].is_null());
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_text_lists_sound_details() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    for expected in [
+        "Sound detail audio_delay",
+        "0 ms (available)",
+        "Sound detail auro_matic_strength",
+    ] {
+        assert!(
+            result.stdout.contains(expected),
+            "{expected}: {}",
+            result.stdout
+        );
+    }
+}
