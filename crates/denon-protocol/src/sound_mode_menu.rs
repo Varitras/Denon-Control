@@ -1,5 +1,5 @@
 //! Display names of the receiver's sound mode menu (`OPSMLALL`) mapped to `MS` tokens. Only
-//! observed pairs, from the X3800H captures //! : a name is listed when the receiver reported its token
+//! observed pairs, from the X3800H captures //! and the TrueHD and DD+ reads of 2026-10-24: a name is listed when the receiver reported its token
 //! while the name was the active entry, and `direct` only when an `MS<token>` set was echoed.
 //! The upmixer and decoder tokens are reported but ignored as sets; they are reached by
 //! stepping (`Command::StepSoundMode`).
@@ -61,6 +61,25 @@ pub const MENU_NAMES: &[(&str, MenuMode)] = &[
         "Dolby Audio - DD + Neural:X",
         reported(KnownSoundMode::DolbyAudioDolbyDigitalWithNeuralX),
     ),
+    (
+        "Dolby Audio - Dolby TrueHD",
+        reported(KnownSoundMode::DolbyAudioTrueHd),
+    ),
+    (
+        "Dolby Audio - TrueHD + Neural:X",
+        reported(KnownSoundMode::DolbyAudioTrueHdWithNeuralX),
+    ),
+    (
+        "Dolby Audio - Dolby Digital Plus",
+        reported(KnownSoundMode::DolbyAudioDolbyDigitalPlus),
+    ),
+    (
+        "Dolby Audio - DD +   + Neural:X",
+        reported(KnownSoundMode::DolbyAudioDolbyDigitalPlusWithNeuralX),
+    ),
+    // The same name for TrueHD and DD+: the receiver reports DOLBY AUDIO-TRUEHD+DSUR or
+    // DOLBY AUDIO-DD+ +DSUR, and DOLBY ATMOS once the stream carries Atmos.
+    ("Dolby Atmos/DSurr", reported(KnownSoundMode::DolbyAtmos)),
 ];
 
 /// Exact match only: a name in another firmware language stays unmapped and is reached by

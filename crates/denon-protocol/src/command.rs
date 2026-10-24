@@ -39,9 +39,10 @@ pub enum Command {
         source: Source,
     },
     SelectSoundMode(SoundMode),
-    /// Recalls the last mode of a sound mode menu category (`MSMOVIE` …). Sent while that
-    /// category is active, the receiver answers nothing and changes nothing. The pure category's
-    /// selector is `MSDIRECT`, the same line as the Direct mode set.
+    /// Switches to the default mode of a sound mode menu category (`MSMOVIE` …). The default
+    /// depends on the category and the input signal, not on the modes used before (probe
+    /// 2026-10-24); the receiver answers nothing only when that default is already active. The
+    /// pure category's selector is `MSDIRECT`, the same line as the Direct mode set.
     SelectSoundModeCategory(KnownSoundModeCategory),
     /// The next or previous mode of the receiver's own cycle (`MSRIGHT`/`MSLEFT`); the only way to
     /// reach the upmixer and decoder modes, whose `MS` tokens the receiver ignores. The cycle
@@ -172,9 +173,8 @@ pub enum ChangeFamily {
     /// Completed by `OPSMLALL END`, so the whole list has arrived.
     SoundModeMenu,
     SoundModeCategory,
-    /// A category selector's answer: the recalled mode, or only the new category when the
-    /// recalled mode has the same token as the current one (the receiver answers nothing for an
-    /// unchanged mode; whether it still sends the mode then is not verified).
+    /// A category selector's answer: the default mode, or only the new category when the
+    /// default has the same token as the current mode (no `MS` line then, probe 2026-10-24).
     SoundModeOrCategory,
 }
 

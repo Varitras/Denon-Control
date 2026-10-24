@@ -1,12 +1,11 @@
 //! The sound mode menu as the X3800H handled it (probes 2026-10-23/24): `OPSMLALL ?` and
 //! `SSSMG ?` answers, direct sets only for the basic modes, upmixer tokens ignored, `MSRIGHT` /
-//! `MSLEFT` through a cycle across categories, category selectors recalling a category's last
-//! mode, and no answer at all when nothing changes. `MSMULTI CH IN` recalls the multi-channel
-//! input variant used last (Multi Ch In or Multi In + …; app check 2026-10-24). Every change re-sends the whole list,
-//! `SYSMI` and, when the category changed, `SSSMG`. The cycle is modelled as the distinct names in
-//! menu order; the device once skipped Mono Movie, which this model does not reproduce.
-
-use std::collections::HashMap;
+//! `MSLEFT` through a cycle across categories, category selectors landing on a fixed default of
+//! the category, and no answer at all when nothing changes. `MSMULTI CH IN` recalls the
+//! multi-channel input variant used last (Multi Ch In or Multi In + …; app check 2026-10-24).
+//! Every change re-sends the whole list, `SYSMI` and, when the category changed, `SSSMG`; a
+//! change that keeps the `MS` token sends no `MS` line. The cycle is modelled as the distinct
+//! names in menu order; the device once skipped Mono Movie, which this model does not reproduce.
 
 use denon_protocol::{KnownSoundModeCategory, MENU_NAMES, menu_sound_mode};
 
@@ -28,6 +27,14 @@ const CATEGORY_LENGTH: usize = 3;
 const NUMBER_END: usize = 5;
 const ACTIVE_END: usize = 6;
 const ACTIVE_FLAG: &str = "1";
+/// Where each selector landed with the fixture's multi-channel PCM signal (probe 2026-10-23):
+/// the default depends on the category and the input signal, never on the modes used before
+/// (selector probe 2026-10-24, DD+). A category missing here lands on its first entry.
+const SELECTOR_DEFAULTS: &[(&str, &str)] = &[
+    ("MOV", "Multi Ch In"),
+    ("MUS", "Stereo"),
+    ("GAM", "Multi In + DSurr"),
+];
 
 #[derive(Debug, Clone)]
 struct Entry {
@@ -39,7 +46,6 @@ struct Entry {
 pub(super) struct MenuModel {
     entries: Vec<Entry>,
     active: usize,
-    last_in_category: HashMap<String, usize>,
     multi_input_variant: String,
 }
 
@@ -68,12 +74,9 @@ impl MenuModel {
             });
         }
         let active = active?;
-        let mut last_in_category = HashMap::new();
-        last_in_category.insert(entries[active].category.clone(), active);
         Some(Self {
             entries,
             active,
-            last_in_category,
             multi_input_variant: MULTI_CHANNEL_INPUT.to_owned(),
         })
     }
@@ -132,17 +135,20 @@ impl MenuModel {
         self.entry_for(cycle[next])
     }
 
-    /// A category selector for the active category answers nothing.
+    /// `None` when the category's default is already active: the device answers nothing then.
     fn recall(&self, category: KnownSoundModeCategory) -> Option<usize> {
         let token = category.token();
-        if self.entries[self.active].category == token {
-            return None;
-        }
-        let first = self
+        let default_name = SELECTOR_DEFAULTS
+            .iter()
+            .find(|(listed, _)| *listed == token)
+            .map(|(_, name)| *name);
+        let in_category = |entry: &Entry| entry.category == token;
+        let default = self
             .entries
             .iter()
-            .position(|entry| entry.category == token)?;
-        Some(self.last_in_category.get(token).copied().unwrap_or(first))
+            .position(|entry| in_category(entry) && Some(entry.name.as_str()) == default_name)
+            .or_else(|| self.entries.iter().position(in_category))?;
+        (default != self.active).then_some(default)
     }
 
     /// `None`: a token the table does not know. `Some(None)`: ignored or already active.
@@ -175,14 +181,17 @@ impl MenuModel {
 
     fn activate(&mut self, index: usize) -> Vec<String> {
         let category_changed = self.entries[index].category != self.entries[self.active].category;
+        let previous_token = self.active_token();
         self.active = index;
-        self.last_in_category
-            .insert(self.entries[index].category.clone(), index);
         let name = &self.entries[index].name;
         if name == MULTI_CHANNEL_INPUT || name.starts_with(MULTI_INPUT_VARIANT_PREFIX) {
             self.multi_input_variant = name.clone();
         }
-        let mut lines = vec![format!("{SOUND_MODE_PREFIX}{}", self.active_token())];
+        let token = self.active_token();
+        let mut lines = Vec::new();
+        if token != previous_token {
+            lines.push(format!("{SOUND_MODE_PREFIX}{token}"));
+        }
         if category_changed {
             lines.push(self.category_line());
         }
@@ -223,5 +232,48 @@ fn selector_category(value: &str) -> Option<KnownSoundModeCategory> {
         "MUSIC" => Some(KnownSoundModeCategory::Music),
         "GAME" => Some(KnownSoundModeCategory::Game),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fixture;
+    use super::*;
+
+    fn model() -> MenuModel {
+        MenuModel::from_fixture(fixture!("telnet/x3800h_sound_mode_menu.txt")).unwrap()
+    }
+
+    fn active(model: &MenuModel) -> (&str, &str) {
+        let entry = &model.entries[model.active];
+        (&entry.category, &entry.name)
+    }
+
+    #[test]
+    fn selector_lands_on_the_category_default_not_the_mode_used_last() {
+        let mut model = model();
+        model.apply("MSJAZZ CLUB");
+        model.apply("MSMOVIE");
+        model.apply("MSMUSIC");
+        assert_eq!(active(&model), ("MUS", "Stereo"));
+    }
+
+    #[test]
+    fn selector_for_the_active_category_switches_to_its_default() {
+        let mut model = model();
+        model.apply("MSMCH STEREO");
+        let answer = model.apply("MSMOVIE").unwrap();
+        assert_eq!(active(&model), ("MOV", "Multi Ch In"));
+        assert!(answer.contains(&"MSMULTI CH IN".to_owned()), "{answer:?}");
+    }
+
+    #[test]
+    fn selector_to_a_default_with_the_same_token_answers_without_a_mode_line() {
+        let mut model = model();
+        model.apply("MSSTEREO");
+        let answer = model.apply("MSMUSIC").unwrap();
+        assert_eq!(active(&model), ("MUS", "Stereo"));
+        assert_eq!(answer.first().map(String::as_str), Some("SSSMG MUS"));
+        assert!(!answer.iter().any(|line| line == "MSSTEREO"), "{answer:?}");
     }
 }

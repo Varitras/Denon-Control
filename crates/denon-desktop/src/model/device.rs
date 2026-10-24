@@ -690,6 +690,45 @@ mod tests {
     }
 
     #[test]
+    fn truehd_and_dolby_digital_plus_entries_are_not_grouped_as_other() {
+        let movie_menu = |names: &[&str]| SoundModeMenu {
+            entries: names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| SoundModeMenuEntry {
+                    category: SoundModeCategory::from_token("MOV"),
+                    number: index as u8 + 1,
+                    active: index == 1,
+                    name: (*name).to_owned(),
+                })
+                .collect(),
+            category: Some(SoundModeCategory::from_token("MOV")),
+        };
+        // Names as the X3800H lists them with a TrueHD and a DD+ signal, spaces verbatim.
+        for dolby_names in [
+            [
+                "Dolby Audio - Dolby TrueHD",
+                "Dolby Atmos/DSurr",
+                "Dolby Audio - TrueHD + Neural:X",
+            ],
+            [
+                "Dolby Audio - Dolby Digital Plus",
+                "Dolby Atmos/DSurr",
+                "Dolby Audio - DD +   + Neural:X",
+            ],
+        ] {
+            let mut listed = vec!["Stereo"];
+            listed.extend(dolby_names);
+            let view = sound_mode_menu_view(&movie_menu(&listed), KnownSoundModeCategory::Movie);
+            let dolby = view
+                .iter()
+                .find(|(group, _)| *group == Text::SoundGroupDolby)
+                .map(|(_, choices)| names(choices));
+            assert_eq!(dolby, Some(dolby_names.to_vec()));
+        }
+    }
+
+    #[test]
     fn upmixers_and_multi_channel_stereo_sit_with_their_family() {
         let group_of = |mode: KnownSoundMode| {
             sound_mode_groups()
