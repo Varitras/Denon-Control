@@ -10,7 +10,6 @@ fn mode(name: &str) -> Option<MenuMode> {
 fn directly_settable_names() {
     for (name, known) in [
         ("Stereo", KnownSoundMode::Stereo),
-        ("Multi Ch In", KnownSoundMode::MultiChIn),
         ("Auro-2D Surround", KnownSoundMode::Auro2dSurround),
         ("Multi Ch Stereo", KnownSoundMode::MultiChannelStereo),
         ("Mono Movie", KnownSoundMode::MonoMovie),
@@ -35,6 +34,7 @@ fn directly_settable_names() {
 #[test]
 fn reported_only_names() {
     for (name, known) in [
+        ("Multi Ch In", KnownSoundMode::MultiChIn),
         ("Dolby Surround", KnownSoundMode::DolbyAudioDolbySurround),
         (
             "Multi In + DSurr",

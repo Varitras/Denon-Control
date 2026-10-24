@@ -275,7 +275,7 @@ mod tests {
     fn stepped_target_before_the_active_entry_sets_the_nearest_direct_entry_first() {
         let menu = menu_with_active("GAM", "Video Game");
         let wanted = target(KnownSoundModeCategory::Game, "Multi In + Neural:X");
-        let anchor = SoundMode::Known(KnownSoundMode::MultiChIn);
+        let anchor = SoundMode::Known(KnownSoundMode::Stereo);
         assert_eq!(
             next(&menu, &wanted),
             sends(Command::SelectSoundMode(anchor))
@@ -285,8 +285,7 @@ mod tests {
     #[test]
     fn stepped_target_without_a_direct_entry_before_it_steps_back() {
         let mut menu = menu_with_active("MOV", "Auro-2D Surround");
-        menu.entries
-            .retain(|entry| !matches!(entry.name.as_str(), "Stereo" | "Multi Ch In"));
+        menu.entries.retain(|entry| entry.name != "Stereo");
         let wanted = target(KnownSoundModeCategory::Movie, "Multi In + DSurr");
         assert_eq!(
             next(&menu, &wanted),

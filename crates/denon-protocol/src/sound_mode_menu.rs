@@ -26,7 +26,9 @@ const fn reported(mode: KnownSoundMode) -> MenuMode {
 
 pub const MENU_NAMES: &[(&str, MenuMode)] = &[
     ("Stereo", direct(KnownSoundMode::Stereo)),
-    ("Multi Ch In", direct(KnownSoundMode::MultiChIn)),
+    // `MSMULTI CH IN` was echoed once, but it recalls the multi-channel variant used last (app
+    // check 2026-10-24: in Game it landed on Multi In + Virtual:X), so it is no direct set.
+    ("Multi Ch In", reported(KnownSoundMode::MultiChIn)),
     ("Auro-2D Surround", direct(KnownSoundMode::Auro2dSurround)),
     (
         "Multi Ch Stereo",
