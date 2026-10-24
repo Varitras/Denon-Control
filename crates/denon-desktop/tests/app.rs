@@ -334,13 +334,25 @@ impl Discoverer for SimulatorDiscoverer {
 
 /// Searches and connects to the simulator, whatever the configuration says about hosts.
 fn simulator_services(target: SocketAddr, ports: DevicePorts) -> Services {
+    simulator_services_by_name(target, ports, BTreeMap::new())
+}
+
+/// Like `simulator_services`; a device named in `receivers` connects to the ports given there.
+fn simulator_services_by_name(
+    target: SocketAddr,
+    ports: DevicePorts,
+    receivers: BTreeMap<String, DevicePorts>,
+) -> Services {
     Services {
         discoverer: Arc::new(SimulatorDiscoverer { target, ports }),
         launcher: Box::new(move |configuration| {
             let by_name = configuration
                 .devices
                 .iter()
-                .map(|device| (device.name.clone(), ports))
+                .map(|device| {
+                    let device_ports = receivers.get(&device.name).copied().unwrap_or(ports);
+                    (device.name.clone(), device_ports)
+                })
                 .collect();
             Bridge::start_with_ports(configuration, by_name, || {})
         }),
@@ -539,13 +551,22 @@ const REPLACEMENT_MARKER: &str = "# edited while the search ran\n";
 struct Editing {
     harness: Harness<'static, DenonApp>,
     folder: tempfile::TempDir,
+    /// The receiver the search finds; devices not in `receivers` connect to it.
     simulator: SimulatedReceiver,
+    /// One receiver per configured device: a receiver drops a command that follows another
+    /// client's too closely, so devices sharing one would lose each other's queries.
+    receivers: BTreeMap<String, SimulatedReceiver>,
 }
 
 impl Editing {
     /// `devices`: (name, host) of the configured devices; all connect to the simulator.
     async fn online(devices: &[(&str, &str)]) -> Self {
         let simulator = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let mut receivers = BTreeMap::new();
+        for (name, _) in devices {
+            let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+            receivers.insert((*name).to_owned(), receiver);
+        }
         let folder = tempfile::tempdir().expect("temporary folder");
         let state = DesktopState {
             language: Some(Language::English),
@@ -557,7 +578,15 @@ impl Editing {
             .collect();
         let path = folder.path().join(CONFIGURATION_FILE);
         std::fs::write(&path, text).expect("write");
-        let services = simulator_services(simulator.ssdp_address(), simulator.device_ports());
+        let ports_by_name = receivers
+            .iter()
+            .map(|(name, receiver)| (name.clone(), receiver.device_ports()))
+            .collect();
+        let services = simulator_services_by_name(
+            simulator.ssdp_address(),
+            simulator.device_ports(),
+            ports_by_name,
+        );
         let configuration = load_configuration(&path).expect("configuration");
         let names: Vec<String> = devices.iter().map(|(name, _)| (*name).to_owned()).collect();
         let bridge = (services.launcher)(configuration);
@@ -566,6 +595,7 @@ impl Editing {
             harness: harness(app),
             folder,
             simulator,
+            receivers,
         };
         let configured = devices.len();
         editing
@@ -652,8 +682,18 @@ impl Editing {
         load_configuration(&self.configuration_path()).expect("configuration")
     }
 
+    /// The receiver `device` was configured with.
+    fn receiver(&self, device: &str) -> &SimulatedReceiver {
+        &self.receivers[device]
+    }
+
     fn lost_commands(&self) -> usize {
-        self.simulator.lost_commands()
+        let configured: usize = self
+            .receivers
+            .values()
+            .map(SimulatedReceiver::lost_commands)
+            .sum();
+        configured + self.simulator.lost_commands()
     }
 }
 
@@ -673,7 +713,12 @@ async fn menu_search_adds_new_receiver_and_restarts() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
     let names_after = [DEVICE, SECOND_DEVICE, SIMULATED_RECEIVER_NAME];
     let mut editing = Editing::online(&devices).await;
-    editing.simulator.wait_for_telnet_clients_exactly(2).await;
+    for device in [DEVICE, SECOND_DEVICE] {
+        editing
+            .receiver(device)
+            .wait_for_telnet_clients_exactly(1)
+            .await;
+    }
     editing.harness.get_by_label(SECOND_DEVICE).click();
     editing.harness.run_steps(SETTLE_FRAMES);
 
@@ -695,7 +740,15 @@ async fn menu_search_adds_new_receiver_and_restarts() {
     let names: Vec<&str> = written.iter().map(|device| device.name.as_str()).collect();
     assert_eq!(names, names_after);
     assert_eq!(editing.backups(), 1);
-    let replaced = editing.simulator.wait_for_telnet_clients_exactly(3);
+    let replaced = async {
+        for device in [DEVICE, SECOND_DEVICE] {
+            editing
+                .receiver(device)
+                .wait_for_telnet_clients_exactly(1)
+                .await;
+        }
+        editing.simulator.wait_for_telnet_clients_exactly(1).await;
+    };
     assert!(
         tokio::time::timeout(SHUTDOWN_DEADLINE, replaced)
             .await
@@ -749,7 +802,7 @@ async fn a_refused_edit_keeps_old_configuration() {
     assert_eq!(editing.backups(), 0);
     assert!(editing.harness.query_by_role(Role::CheckBox).is_none());
     assert!(is_online(&editing.harness));
-    let one_client = editing.simulator.wait_for_telnet_clients_exactly(1);
+    let one_client = editing.receiver(DEVICE).wait_for_telnet_clients_exactly(1);
     assert!(tokio::time::timeout(WAIT_SLICE, one_client).await.is_ok());
 }
 
@@ -906,7 +959,7 @@ async fn removing_the_last_device_opens_the_setup() {
     editing.harness.get_by_label(english(Text::SetupTitle));
     assert!(!editing.configuration_path().exists());
     assert_eq!(editing.backups(), 1);
-    let disconnected = editing.simulator.wait_for_telnet_clients_exactly(0);
+    let disconnected = editing.receiver(DEVICE).wait_for_telnet_clients_exactly(0);
     assert!(
         tokio::time::timeout(SHUTDOWN_DEADLINE, disconnected)
             .await
