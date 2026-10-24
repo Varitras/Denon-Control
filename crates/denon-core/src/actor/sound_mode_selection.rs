@@ -18,8 +18,11 @@ use super::pending::SOUND_MODE_CONFIRM_DEADLINE;
 
 /// Room above one step per distinct name: a category selector and one wandering step.
 const STEP_MARGIN: usize = 2;
-/// Each command is confirmed, then the fresh list is queried.
-const WAITS_PER_COMMAND: u32 = 2;
+/// Each command is confirmed, then the list the receiver re-sends is awaited, and asked for once
+/// if it does not come.
+const WAITS_PER_COMMAND: u32 = 3;
+/// The re-sent list ended up to ~1.4 s after the confirming echo (probes 2026-10-23/24).
+pub(super) const MENU_AFTER_CHANGE_DEADLINE: Duration = SOUND_MODE_CONFIRM_DEADLINE;
 
 /// Category and name of a menu entry, the state a selection passes through.
 pub(super) type EntryKey = (SoundModeCategory, String);
@@ -67,8 +70,9 @@ pub(super) fn step_limit(menu: &SoundModeMenu) -> usize {
     names.len() + STEP_MARGIN
 }
 
-/// How long a selection from `menu` may take at most: every allowed command and its list query
-/// at their full confirmation deadline. Front ends keep a selection pending that long.
+/// How long a selection from `menu` may take at most: every allowed command, the wait for the
+/// re-sent list and the one query, each at its full deadline. Front ends keep a selection
+/// pending that long.
 pub fn selection_deadline(menu: &SoundModeMenu) -> Duration {
     let commands = u32::try_from(step_limit(menu)).unwrap_or(u32::MAX);
     SOUND_MODE_CONFIRM_DEADLINE * commands.saturating_mul(WAITS_PER_COMMAND)
@@ -311,10 +315,10 @@ mod tests {
     #[test]
     fn selection_deadline_covers_every_command_and_its_list() {
         let menu = menu_with_active("MOV", "Multi Ch In");
-        // 16 commands, each with its confirmation and the following list query, 3 s apiece.
+        // 16 commands, each with its confirmation, the re-sent list and one query, 3 s apiece.
         assert_eq!(
             selection_deadline(&menu),
-            std::time::Duration::from_secs(16 * 2 * 3)
+            std::time::Duration::from_secs(16 * 3 * 3)
         );
     }
 
