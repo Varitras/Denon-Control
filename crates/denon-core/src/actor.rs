@@ -12,9 +12,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use denon_protocol::{
-    Availability, Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity,
-    KnownSoundModeCategory, NowPlaying, QueryTarget, ReceiverState, SoundDetailKind, SpeakerMap,
-    StateChange, VolumeDisplay, XmlElement, Zone, encode, parse_line,
+    Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetailKind,
+    DeviceServices, DiracSlot, Identity, KnownSoundModeCategory, NowPlaying, QueryTarget,
+    ReceiverState, SoundDetailKind, SpeakerMap, StateChange, VolumeDisplay, XmlElement, Zone,
+    encode, parse_line,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -195,6 +196,7 @@ impl Receiver {
             speaker_map_read: None,
             audyssey_read: None,
             availability_read: None,
+            services_read: None,
             availability_due: None,
             speaker_map_outdated: false,
             speaker_map_unsupported: false,
@@ -327,6 +329,38 @@ impl ReceiverHandle {
         self.auxiliary.read_setup(area, kind).await
     }
 
+    /// Queries every device detail; a detail the model does not answer is no error. Queued at
+    /// once, like `read_sound_details`.
+    pub async fn read_device_details(&self) -> Result<(), Error> {
+        let mut queries = tokio::task::JoinSet::new();
+        for query in DeviceDetailKind::ALL
+            .iter()
+            .filter(|kind| kind.query().is_some())
+        {
+            let handle = self.clone();
+            let kind = *query;
+            queries.spawn(async move {
+                handle
+                    .send(Command::Query(QueryTarget::DeviceDetail(kind)))
+                    .await
+            });
+        }
+        while let Some(joined) = queries.join_next().await {
+            let result = joined.map_err(|error| Error::Connection(error.to_string()))?;
+            match result {
+                Ok(_) | Err(Error::Unconfirmed { .. }) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(())
+    }
+
+    /// AirPlay, Spotify Connect and the locks, read now (after going online they are read in
+    /// the background once per connection).
+    pub async fn read_device_services(&self) -> Result<DeviceServices, Error> {
+        self.auxiliary.read_device_services().await
+    }
+
     /// Whether each sound detail applies in the current mode, read now. After going online it
     /// is read in the background once the detail queries have left the queue, about 2.6 s
     /// later. A kind missing from the map is unknown.
@@ -388,6 +422,7 @@ type Connecting = Pin<Box<dyn Future<Output = Result<(TelnetReader, TelnetWriter
 type DeviceInfoRead = Pin<Box<dyn Future<Output = DeviceInfo> + Send>>;
 type SpeakerMapRead = Pin<Box<dyn Future<Output = Result<SpeakerMap, Error>> + Send>>;
 type AudysseyRead = Pin<Box<dyn Future<Output = Result<bool, Error>> + Send>>;
+type ServicesRead = Pin<Box<dyn Future<Output = Result<DeviceServices, Error>> + Send>>;
 type AvailabilityRead =
     Pin<Box<dyn Future<Output = Result<BTreeMap<SoundDetailKind, Availability>, Error>> + Send>>;
 
@@ -437,6 +472,8 @@ struct Actor {
     /// Read once per connection after synchronisation; Audyssey calibration rarely changes.
     audyssey_read: Option<AudysseyRead>,
     availability_read: Option<AvailabilityRead>,
+    /// Read once per connection after going online; these settings rarely change.
+    services_read: Option<ServicesRead>,
     /// When the next sound detail availability read starts; pushed back by every trigger, so
     /// stepping through modes reads once after the last step.
     availability_due: Option<Instant>,
@@ -478,6 +515,10 @@ impl Actor {
                 audyssey = completion(&mut self.audyssey_read) => {
                     self.audyssey_read = None;
                     self.on_audyssey(audyssey);
+                }
+                services = completion(&mut self.services_read) => {
+                    self.services_read = None;
+                    self.on_device_services(services);
                 }
                 availability = completion(&mut self.availability_read) => {
                     self.availability_read = None;
@@ -795,6 +836,16 @@ impl Actor {
                 self.enqueue(command, Priority::Internal, Vec::new());
             }
         }
+        // The Bluetooth output has no query of its own: `BTTX ?` answers it too.
+        for kind in DeviceDetailKind::ALL
+            .iter()
+            .filter(|kind| kind.query().is_some())
+        {
+            let command = Command::Query(QueryTarget::DeviceDetail(*kind));
+            if self.encode_for_device(&command).is_ok() {
+                self.enqueue(command, Priority::Internal, Vec::new());
+            }
+        }
     }
 
     fn read_audyssey(&mut self) {
@@ -805,6 +856,35 @@ impl Actor {
         self.audyssey_read = Some(Box::pin(async move {
             auxiliary.read_audyssey_calibrated().await
         }));
+    }
+
+    fn read_device_services(&mut self) {
+        if self.startup == Startup::Commands {
+            return;
+        }
+        let auxiliary = Arc::clone(&self.auxiliary);
+        self.services_read = Some(Box::pin(
+            async move { auxiliary.read_device_services().await },
+        ));
+    }
+
+    /// A failed read leaves the services unknown.
+    fn on_device_services(&mut self, result: Result<DeviceServices, Error>) {
+        let services = match result {
+            Ok(services) => services,
+            Err(error) => {
+                tracing::debug!(%error, "device services unavailable");
+                return;
+            }
+        };
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_device_services(services);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
+        }
     }
 
     fn schedule_availability_read(&mut self, now: Instant) {
@@ -1118,6 +1198,7 @@ impl Actor {
         self.read_sound_mode_menu();
         self.read_sound_details();
         self.schedule_availability_read(now);
+        self.read_device_services();
         if self.capabilities.is_none() {
             self.schedule_device_info_retry(now);
         }
@@ -1135,6 +1216,7 @@ impl Actor {
         self.audyssey_read = None;
         self.availability_read = None;
         self.availability_due = None;
+        self.services_read = None;
         self.synchronisation = None;
         self.device_info_retry_at = None;
         self.device_info_failures = 0;

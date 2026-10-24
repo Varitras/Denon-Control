@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_protocol::{
-    ChannelLevel, SoundDetailKind, SoundMode, Source, StateChange, Volume, Zone, parse_line,
+    ChannelLevel, DeviceDetailKind, SoundDetailKind, SoundMode, Source, StateChange, Volume, Zone,
+    parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -85,11 +86,16 @@ impl TelnetSide {
         fixture: &str,
         sound_mode_menu: Option<&str>,
         sound_details: Option<&str>,
+        device_details: Option<&str>,
     ) -> Self {
+        let lines_of = |fixture: Option<&str>| -> Vec<String> {
+            fixture
+                .map(|lines| lines.lines().map(str::to_owned).collect())
+                .unwrap_or_default()
+        };
         let mut state = TelnetState::from_fixture(fixture);
-        state.sound_details = sound_details
-            .map(|lines| lines.lines().map(str::to_owned).collect())
-            .unwrap_or_default();
+        state.sound_details = lines_of(sound_details);
+        state.device_details = lines_of(device_details);
         state.sound_mode_menu = sound_mode_menu.and_then(MenuModel::from_fixture);
         Self {
             inner: Mutex::new(TelnetInner {
@@ -199,6 +205,7 @@ pub(super) struct TelnetState {
     sound_mode: Option<SoundMode>,
     sound_mode_menu: Option<MenuModel>,
     sound_details: Vec<String>,
+    device_details: Vec<String>,
     /// Lines the simulator only replays as query answers, in fixture order.
     static_lines: Vec<String>,
 }
@@ -217,6 +224,7 @@ impl TelnetState {
             sound_mode: None,
             sound_mode_menu: None,
             sound_details: Vec::new(),
+            device_details: Vec::new(),
             static_lines: Vec::new(),
         };
         let lines: Vec<&str> = fixture.lines().filter(|line| !line.is_empty()).collect();
@@ -286,6 +294,20 @@ impl TelnetState {
             .find(|kind| kind.query().strip_suffix(QUERY_MARK).map(str::trim_end) == Some(stem))
         {
             return self.sound_detail_answer(kind);
+        }
+        let device_query = DeviceDetailKind::ALL.into_iter().any(|kind| {
+            kind.answering_query()
+                .strip_suffix(QUERY_MARK)
+                .map(str::trim_end)
+                == Some(stem)
+        });
+        if device_query {
+            return self
+                .device_details
+                .iter()
+                .filter(|line| line.starts_with(stem))
+                .cloned()
+                .collect();
         }
         let lines = if stem.is_empty() {
             Vec::new()
