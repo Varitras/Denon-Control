@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use denon_core::{
-    AudioState, DeviceSettings, Identity, Snapshot, SoundDetailKind, SoundModeMenu, Volume,
-    VolumeDisplay, menu_sound_mode,
+    AudioState, DeviceDetailKind, DeviceSettings, Identity, Snapshot, SoundDetailKind,
+    SoundModeMenu, Volume, VolumeDisplay, menu_sound_mode,
 };
 use serde::Serialize;
 
+use super::device_detail::device_detail_text;
 use super::layout::{Rows, decibels, joined, on_off, or_unknown, row, write_json, write_rows};
 use super::media::NowPlayingReport;
 use super::sound_detail::{availability_name, sound_detail_text};
@@ -50,6 +51,23 @@ struct DeviceSettingsReport {
     eco: Option<String>,
     dimmer: Option<String>,
     auto_standby: Option<String>,
+    details: Vec<DeviceDetailReport>,
+    services: DeviceServicesReport,
+}
+
+#[derive(Debug, Serialize)]
+struct DeviceDetailReport {
+    name: &'static str,
+    value: String,
+}
+
+/// `None` while unknown.
+#[derive(Debug, Serialize)]
+struct DeviceServicesReport {
+    airplay: Option<bool>,
+    spotify: Option<bool>,
+    setup_lock: Option<bool>,
+    menu_lock: Option<bool>,
 }
 
 impl From<&DeviceSettings> for DeviceSettingsReport {
@@ -58,17 +76,50 @@ impl From<&DeviceSettings> for DeviceSettingsReport {
             eco: settings.eco.as_ref().map(ToString::to_string),
             dimmer: settings.dimmer.as_ref().map(ToString::to_string),
             auto_standby: settings.auto_standby.as_ref().map(ToString::to_string),
+            details: DeviceDetailKind::ALL
+                .iter()
+                .filter_map(|kind| {
+                    let detail = settings.details.get(kind)?;
+                    Some(DeviceDetailReport {
+                        name: kind.slug(),
+                        value: device_detail_text(detail),
+                    })
+                })
+                .collect(),
+            services: DeviceServicesReport {
+                airplay: settings.services.airplay,
+                spotify: settings.services.spotify,
+                setup_lock: settings.services.setup_lock,
+                menu_lock: settings.services.menu_lock,
+            },
         }
     }
 }
 
 impl DeviceSettingsReport {
     fn rows(&self) -> Rows {
-        vec![
+        let mut rows = vec![
             row("ECO mode", or_unknown(self.eco.clone())),
             row("Dimmer", or_unknown(self.dimmer.clone())),
             row("Auto standby", or_unknown(self.auto_standby.clone())),
-        ]
+        ];
+        rows.extend(
+            self.details
+                .iter()
+                .map(|detail| row(format!("Device detail {}", detail.name), &detail.value)),
+        );
+        let services = [
+            ("AirPlay", self.services.airplay),
+            ("Spotify Connect", self.services.spotify),
+            ("Setup lock", self.services.setup_lock),
+            ("Menu lock", self.services.menu_lock),
+        ];
+        rows.extend(
+            services
+                .into_iter()
+                .map(|(label, state)| row(label, or_unknown(state.map(on_off)))),
+        );
+        rows
     }
 }
 

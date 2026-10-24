@@ -4,6 +4,7 @@ use chrono::{DateTime, Local, SecondsFormat};
 use denon_core::{Changed, Event, SleepTimer, SoundDetailKind, SoundModeMenu, Zone};
 use serde::Serialize;
 
+use super::device_detail::{device_detail_text, device_services_list};
 use super::layout::{
     UNKNOWN, decibels, dirac_slot, joined, on_off, on_standby, or_unknown, sleep_minutes,
     write_json,
@@ -208,8 +209,17 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             None,
             format!("{} {}", detail.kind().slug(), sound_detail_text(detail)),
         ),
-        Changed::DeviceDetail(_) | Changed::DeviceServices(_) => {
-            WatchLine::new("device_detail", None, String::new())
+        Changed::DeviceDetail(detail) => WatchLine::new(
+            "device_detail",
+            None,
+            format!("{} {}", detail.kind().slug(), device_detail_text(detail)),
+        ),
+        Changed::DeviceServices(services) => {
+            let listed: Vec<String> = device_services_list(services)
+                .iter()
+                .map(|(name, state)| format!("{name} {state}"))
+                .collect();
+            WatchLine::new("device_services", None, listed.join(", "))
         }
         Changed::SoundDetailAvailability(availability) => {
             let listed: Vec<String> = SoundDetailKind::ALL

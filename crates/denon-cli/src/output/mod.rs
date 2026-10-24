@@ -2,6 +2,7 @@
 //! serialisable report and rendering it as text or JSON.
 
 mod command;
+mod device_detail;
 mod devices;
 mod dirac;
 mod discovery;
