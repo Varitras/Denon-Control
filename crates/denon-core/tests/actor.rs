@@ -1375,3 +1375,21 @@ async fn failed_availability_read_leaves_it_unknown() {
     );
     assert_eq!(handle.snapshot().connection, ConnectionState::Online);
 }
+
+/// A menu selection sends its next step only after the previous echo and list, so its changes
+/// come up to ~1.2 s apart (echo 1.04-1.21 s after a send); one read must follow the last step.
+#[tokio::test(start_paused = true)]
+async fn a_stepped_menu_selection_reads_availability_once() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        !snapshot.state.audio.sound_detail_availability.is_empty()
+    })
+    .await;
+    let before = receiver.app_command_reads(AVAILABILITY_COMMAND);
+    for mode in ["MSSTEREO", "MSDIRECT", "MSMCH STEREO"] {
+        receiver.inject_line(mode);
+        tokio::time::sleep(Duration::from_millis(1210)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), before + 1);
+}
