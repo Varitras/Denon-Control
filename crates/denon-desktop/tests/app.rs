@@ -651,6 +651,21 @@ impl Editing {
     fn written(&self) -> Configuration {
         load_configuration(&self.configuration_path()).expect("configuration")
     }
+
+    fn lost_commands(&self) -> usize {
+        self.simulator.lost_commands()
+    }
+}
+
+/// A lost power query fails the synchronisation, and the reconnect costs about ten seconds:
+/// devices sharing one simulated receiver lose each other's commands, which made the tests
+/// with two devices slow at random and let some of them run into `WAIT_DEADLINE`.
+#[tokio::test]
+async fn two_devices_lose_no_command_while_coming_online() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let editing = Editing::online(&devices).await;
+
+    assert_eq!(editing.lost_commands(), 0);
 }
 
 #[tokio::test]
