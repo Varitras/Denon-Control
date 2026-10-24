@@ -18,8 +18,8 @@ mod volume;
 mod xml_tree;
 
 pub use appcommand::{
-    app_command_0300_commands_request, app_command_0300_request, app_command_request,
-    parse_app_command_response,
+    MAXIMUM_APP_COMMANDS_PER_REQUEST, app_command_0300_commands_request, app_command_0300_request,
+    app_command_request, parse_app_command_response,
 };
 pub use audyssey::parse_audyssey_setup;
 pub use capabilities::{Capabilities, parse_device_info};
@@ -36,7 +36,7 @@ pub use sound_detail::{
 };
 pub use sound_detail_availability::{
     Availability, SOUND_DETAIL_AVAILABILITY, parse_sound_detail_availability,
-    sound_detail_availability_request,
+    sound_detail_availability_requests,
 };
 pub use sound_mode_menu::{MENU_NAMES, MenuMode, menu_sound_mode};
 pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};

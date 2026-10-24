@@ -1,8 +1,9 @@
 use denon_protocol::{
     AuroMaticMode, AuroMaticPreset, Availability, Changed, ImaxAudio, ImaxMode,
-    ImaxSubwooferOutput, Intensity, QueryTarget, ReceiverState, SOUND_DETAIL_AVAILABILITY,
-    SoundDetail, SoundDetailKind, StateChange, parse_app_command_response, parse_line,
-    parse_sound_detail_availability, sound_detail_availability_request,
+    ImaxSubwooferOutput, Intensity, MAXIMUM_APP_COMMANDS_PER_REQUEST, QueryTarget, ReceiverState,
+    SOUND_DETAIL_AVAILABILITY, SoundDetail, SoundDetailKind, StateChange,
+    parse_app_command_response, parse_line, parse_sound_detail_availability,
+    sound_detail_availability_requests,
 };
 
 fn detail(line: &str) -> Option<SoundDetail> {
@@ -224,8 +225,12 @@ fn availability_state_reports_a_change_only_when_it_differs() {
 }
 
 #[test]
-fn request_lists_every_command_once_on_its_own_lines() {
-    let body = sound_detail_availability_request();
+fn requests_list_every_command_once_on_its_own_lines() {
+    let bodies = sound_detail_availability_requests();
+    for body in &bodies {
+        assert!(body.matches("<cmd ").count() <= MAXIMUM_APP_COMMANDS_PER_REQUEST);
+    }
+    let body = bodies.concat();
     for command in [
         "GetDialogEnhancer",
         "GetAudioDelay",

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::appcommand::app_command_0300_commands_request;
+use crate::appcommand::{MAXIMUM_APP_COMMANDS_PER_REQUEST, app_command_0300_commands_request};
 use crate::sound_detail::SoundDetailKind;
 use crate::xml_tree::XmlElement;
 
@@ -108,8 +108,9 @@ pub const SOUND_DETAIL_AVAILABILITY: &[(&str, &str, SoundDetailKind)] = &[
     ),
 ];
 
-/// One body with every command of the table once, its parameters in table order.
-pub fn sound_detail_availability_request() -> String {
+/// Every command of the table once, its parameters in table order, split into bodies of at most
+/// `MAXIMUM_APP_COMMANDS_PER_REQUEST` commands.
+pub fn sound_detail_availability_requests() -> Vec<String> {
     let mut commands: Vec<(&str, Vec<&str>)> = Vec::new();
     for (command, parameter, _) in SOUND_DETAIL_AVAILABILITY {
         match commands.iter_mut().find(|(name, _)| name == command) {
@@ -121,7 +122,10 @@ pub fn sound_detail_availability_request() -> String {
         .iter()
         .map(|(name, parameters)| (*name, parameters.as_slice()))
         .collect();
-    app_command_0300_commands_request(&borrowed)
+    borrowed
+        .chunks(MAXIMUM_APP_COMMANDS_PER_REQUEST)
+        .map(app_command_0300_commands_request)
+        .collect()
 }
 
 /// The children of `<rx>` (see `parse_app_command_response`). Unknown commands, parameters and

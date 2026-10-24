@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use denon_protocol::{
-    Availability, Capabilities, DiracSlot, KnownSource, NowPlaying, SOUND_DETAIL_AVAILABILITY,
-    SoundDetailKind, Source, SpeakerMap, VolumeDisplay, XmlElement, app_command_request,
-    parse_app_command_response, parse_audyssey_setup, parse_device_info, parse_dirac_slots,
-    parse_sound_detail_availability, parse_speaker_map, parse_status_lite, parse_xml_tree,
-    sound_detail_availability_request,
+    Availability, Capabilities, DiracSlot, KnownSource, MAXIMUM_APP_COMMANDS_PER_REQUEST,
+    NowPlaying, SOUND_DETAIL_AVAILABILITY, SoundDetailKind, Source, SpeakerMap, VolumeDisplay,
+    XmlElement, app_command_request, parse_app_command_response, parse_audyssey_setup,
+    parse_device_info, parse_dirac_slots, parse_sound_detail_availability, parse_speaker_map,
+    parse_status_lite, parse_xml_tree, sound_detail_availability_requests,
 };
 use tokio::sync::{Mutex, MutexGuard, OnceCell, mpsc, watch};
 
@@ -168,8 +168,12 @@ impl Auxiliary {
         let _turn = self.take_turn().await?;
         let http = self.http()?;
         let url = http.url(self.ports.device_info, APP_COMMAND_PATH);
-        let body = http.post_xml(&url, app_command_request(commands)).await?;
-        Ok(parse_app_command_response(&body)?)
+        let mut elements = Vec::new();
+        for chunk in commands.chunks(MAXIMUM_APP_COMMANDS_PER_REQUEST) {
+            let body = http.post_xml(&url, app_command_request(chunk)).await?;
+            elements.extend(parse_app_command_response(&body)?);
+        }
+        Ok(elements)
     }
 
     /// Whether each sound detail applies in the current mode. Only `Get…` commands, like
@@ -188,10 +192,11 @@ impl Auxiliary {
         let _turn = self.take_turn().await?;
         let http = self.http()?;
         let url = http.url(self.ports.device_info, APP_COMMAND_0300_PATH);
-        let body = http
-            .post_xml(&url, sound_detail_availability_request())
-            .await?;
-        let commands = parse_app_command_response(&body)?;
+        let mut commands = Vec::new();
+        for request in sound_detail_availability_requests() {
+            let body = http.post_xml(&url, request).await?;
+            commands.extend(parse_app_command_response(&body)?);
+        }
         Ok(parse_sound_detail_availability(&commands))
     }
 
