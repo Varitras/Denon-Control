@@ -20,6 +20,10 @@ const EMPTY_APP_COMMAND_RESPONSE: &str =
     "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<rx>\n</rx>\n";
 /// The measured answer to an unknown AppCommand.
 const APP_COMMAND_ERROR: &str = fixture!("http/appcommand_error.xml");
+/// The X3800H answered six commands in one body with `<error>1</error>`, on AppCommand and
+/// AppCommand0300 alike; five always worked (probe 2026-10-24).
+const APP_COMMAND_TOO_MANY: &str = fixture!("http/appcommand_error_too_many.xml");
+const MAXIMUM_APP_COMMANDS: usize = 5;
 const APP_COMMAND_FIXTURES: &[(&str, &str)] = &[
     (
         "GetAllZonePowerStatus",
@@ -384,6 +388,9 @@ fn app_command_response(side: &HttpSide, body: &str) -> String {
     if names.is_empty() || !is_multi_line(body) {
         return EMPTY_APP_COMMAND_RESPONSE.to_owned();
     }
+    if names.len() > MAXIMUM_APP_COMMANDS {
+        return APP_COMMAND_TOO_MANY.to_owned();
+    }
     let replaced = lock(&side.replaced_app_commands).clone();
     let mut response = String::new();
     for name in names {
@@ -551,6 +558,18 @@ mod tests {
         assert_eq!(
             result,
             Err(denon_protocol::ProtocolError::DeviceReported { code: 2 })
+        );
+    }
+
+    #[test]
+    fn six_app_commands_in_one_body_report_error_one() {
+        let names = ["GetAllZoneVolume"; MAXIMUM_APP_COMMANDS + 1];
+        let body = denon_protocol::app_command_request(&names);
+        let response = route_post(SimulatorProfile::X3800h, "/goform/AppCommand.xml", &body);
+        let result = denon_protocol::parse_app_command_response(&response.body);
+        assert_eq!(
+            result,
+            Err(denon_protocol::ProtocolError::DeviceReported { code: 1 })
         );
     }
 
