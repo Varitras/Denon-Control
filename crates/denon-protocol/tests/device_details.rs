@@ -1,7 +1,8 @@
 use denon_protocol::{
-    BluetoothOutput, Command, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput,
-    HdmiMonitor, InputMode, QueryTarget, SpeakerSelection, StateChange, VideoProcessing,
-    parse_line,
+    BluetoothOutput, Changed, Command, DeviceDetail, DeviceDetailKind, DeviceServices,
+    FrontSpeakers, HdmiAudioOutput, HdmiMonitor, InputMode, MAXIMUM_APP_COMMANDS_PER_REQUEST,
+    QueryTarget, ReceiverState, SpeakerSelection, StateChange, VideoProcessing,
+    device_services_request, parse_app_command_response, parse_device_services, parse_line,
 };
 
 fn detail(line: &str) -> Option<DeviceDetail> {
@@ -151,5 +152,75 @@ fn bluetooth_query_is_confirmed_by_either_line() {
     for line in ["BTTX OFF", "BTTX SP"] {
         let change = parse_line(line.as_bytes());
         assert!(query.confirmation().is_confirmed_by(&change), "{line}");
+    }
+}
+
+const SERVICES_FIXTURE: &str = include_str!("fixtures/http/appcommand0300_device_services.xml");
+
+fn services_of(xml: &str) -> DeviceServices {
+    parse_device_services(&parse_app_command_response(xml).expect("response"))
+}
+
+#[test]
+fn state_keeps_the_latest_device_detail() {
+    let mut state = ReceiverState::default();
+    let first = DeviceDetail::SpeakerPreset(1);
+    let second = DeviceDetail::SpeakerPreset(2);
+    assert_eq!(
+        state.apply(StateChange::DeviceDetail(first)),
+        Some(Changed::DeviceDetail(first))
+    );
+    assert_eq!(
+        state.apply(StateChange::DeviceDetail(second)),
+        Some(Changed::DeviceDetail(second))
+    );
+    assert_eq!(state.apply(StateChange::DeviceDetail(second)), None);
+    assert_eq!(
+        state.device.details.get(&DeviceDetailKind::SpeakerPreset),
+        Some(&second)
+    );
+}
+
+/// AirPlay and Spotify are off while both read 0 (2026-10-24).
+#[test]
+fn services_from_the_probe_response() {
+    let services = services_of(SERVICES_FIXTURE);
+    assert_eq!(
+        services,
+        DeviceServices {
+            airplay: Some(false),
+            spotify: Some(false),
+            setup_lock: Some(false),
+            menu_lock: Some(false),
+        }
+    );
+    let mut state = ReceiverState::default();
+    assert_eq!(
+        state.set_device_services(services),
+        Some(Changed::DeviceServices(services))
+    );
+    assert_eq!(state.set_device_services(services), None);
+}
+
+#[test]
+fn service_value_other_than_zero_or_one_is_unknown() {
+    for value in ["2", ""] {
+        let xml = format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<rx>\n<cmd>\n<name>GetAirPlay</name>\n<list>\n<param name=\"airplay\" control=\"2\">{value}</param>\n</list>\n</cmd>\n</rx>\n"
+        );
+        assert_eq!(services_of(&xml).airplay, None, "{value:?}");
+    }
+    let on = "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<rx>\n<cmd>\n<name>GetSpotify</name>\n<list>\n<param name=\"spotify\" control=\"2\">1</param>\n</list>\n</cmd>\n</rx>\n";
+    assert_eq!(services_of(on).spotify, Some(true));
+}
+
+#[test]
+fn services_request_stays_within_the_command_limit() {
+    let body = device_services_request();
+    let commands = body.matches("<cmd ").count();
+    assert_eq!(commands, 4);
+    assert!(commands <= MAXIMUM_APP_COMMANDS_PER_REQUEST);
+    for name in ["GetAirPlay", "GetSpotify", "GetSetupLock", "GetMenuLock"] {
+        assert!(body.contains(&format!("<name>{name}</name>")), "{name}");
     }
 }

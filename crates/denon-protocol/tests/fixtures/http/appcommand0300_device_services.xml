@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<rx>
+<cmd>
+<name>GetAirPlay</name>
+<list>
+<param name="airplay" control="2">0</param>
+</list>
+</cmd>
+<cmd>
+<name>GetSpotify</name>
+<list>
+<param name="spotify" control="2">0</param>
+</list>
+</cmd>
+<cmd>
+<name>GetSetupLock</name>
+<list>
+<param name="lock" control="2">0</param>
+</list>
+</cmd>
+<cmd>
+<name>GetMenuLock</name>
+<list>
+<param name="lock" control="2">0</param>
+</list>
+</cmd>
+</rx>
