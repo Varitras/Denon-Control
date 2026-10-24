@@ -182,6 +182,16 @@ mod tests {
         );
     }
 
+    /// The receiver and the sheet call the setting Auto; "On" was a wrong word.
+    #[test]
+    fn upscaler_auto_reads_auto() {
+        let settings = settings_with(&[DeviceDetail::Upscaler(true)]);
+        assert_eq!(
+            signal_detail_rows(&settings)[0].value,
+            Some(Text::Automatic)
+        );
+    }
+
     /// Services are always listed: an unknown one shows as unknown, not as off.
     #[test]
     fn device_rows_include_services_and_skip_missing_details() {

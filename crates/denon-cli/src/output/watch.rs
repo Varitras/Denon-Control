@@ -367,6 +367,13 @@ mod tests {
         assert_eq!(line.value, "speaker_preset 2");
     }
 
+    /// The receiver and the sheet call the setting Auto.
+    #[test]
+    fn describe_change_upscaler_auto() {
+        let line = describe_change(&Changed::DeviceDetail(DeviceDetail::Upscaler(true)));
+        assert_eq!(line.value, "upscaler auto");
+    }
+
     #[test]
     fn describe_change_device_services() {
         let services = DeviceServices {
