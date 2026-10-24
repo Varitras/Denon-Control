@@ -10,6 +10,7 @@ use super::ViewState;
 use super::widgets::{UNKNOWN_VALUE, card, combo_row, value_row};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
+use crate::model::device_details::device_detail_rows;
 use crate::text::{Language, Text, tr};
 
 const STANDBY_MINUTES_15: u16 = 15;
@@ -62,6 +63,10 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
         );
         if let Some(setting) = standby {
             actions.push(Action::AutoStandby(setting));
+        }
+        for row in device_detail_rows(settings) {
+            let value = row.value.map_or(UNKNOWN_VALUE, |value| tr(language, value));
+            value_row(ui, tr(language, row.label), value);
         }
     });
 }

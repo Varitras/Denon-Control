@@ -1,7 +1,10 @@
 //! Rows for the Signal and Device cards from the device details and services; the UI only
 //! translates and draws them.
 
-use denon_core::DeviceSettings;
+use denon_core::{
+    BluetoothOutput, DeviceDetail, DeviceDetailKind, DeviceSettings, FrontSpeakers,
+    HdmiAudioOutput, HdmiMonitor, InputMode, SpeakerSelection, VideoProcessing,
+};
 
 use crate::text::Text;
 
@@ -12,12 +15,129 @@ pub struct DetailRow {
     pub value: Option<Text>,
 }
 
-pub fn signal_detail_rows(_device: &DeviceSettings) -> Vec<DetailRow> {
-    Vec::new()
+const SIGNAL_KINDS: [DeviceDetailKind; 5] = [
+    DeviceDetailKind::HdmiMonitor,
+    DeviceDetailKind::HdmiAudioOutput,
+    DeviceDetailKind::VideoProcessing,
+    DeviceDetailKind::Upscaler,
+    DeviceDetailKind::InputMode,
+];
+const DEVICE_KINDS: [DeviceDetailKind; 5] = [
+    DeviceDetailKind::BluetoothTransmitter,
+    DeviceDetailKind::BluetoothOutput,
+    DeviceDetailKind::SpeakerPreset,
+    DeviceDetailKind::SpeakerSelection,
+    DeviceDetailKind::FrontSpeakers,
+];
+
+/// The details the receiver reported, in kind order.
+pub fn signal_detail_rows(device: &DeviceSettings) -> Vec<DetailRow> {
+    reported_rows(device, &SIGNAL_KINDS)
 }
 
-pub fn device_detail_rows(_device: &DeviceSettings) -> Vec<DetailRow> {
-    Vec::new()
+/// The reported details, then every service, unknown ones included.
+pub fn device_detail_rows(device: &DeviceSettings) -> Vec<DetailRow> {
+    let mut rows = reported_rows(device, &DEVICE_KINDS);
+    let services = &device.services;
+    let switch = |on: Option<bool>| on.map(|on| if on { Text::On } else { Text::Off });
+    rows.extend([
+        DetailRow {
+            label: Text::AirPlay,
+            value: switch(services.airplay),
+        },
+        DetailRow {
+            label: Text::SpotifyConnect,
+            value: switch(services.spotify),
+        },
+        DetailRow {
+            label: Text::SetupLock,
+            value: switch(services.setup_lock),
+        },
+        DetailRow {
+            label: Text::MenuLock,
+            value: switch(services.menu_lock),
+        },
+    ]);
+    rows
+}
+
+fn reported_rows(device: &DeviceSettings, kinds: &[DeviceDetailKind]) -> Vec<DetailRow> {
+    kinds
+        .iter()
+        .filter_map(|kind| {
+            let detail = device.details.get(kind)?;
+            Some(DetailRow {
+                label: label(*kind),
+                value: Some(value(detail)),
+            })
+        })
+        .collect()
+}
+
+fn label(kind: DeviceDetailKind) -> Text {
+    match kind {
+        DeviceDetailKind::HdmiMonitor => Text::HdmiMonitor,
+        DeviceDetailKind::HdmiAudioOutput => Text::HdmiAudioOutput,
+        DeviceDetailKind::VideoProcessing => Text::VideoProcessing,
+        DeviceDetailKind::Upscaler => Text::Upscaler,
+        DeviceDetailKind::InputMode => Text::InputMode,
+        DeviceDetailKind::BluetoothTransmitter => Text::BluetoothTransmitter,
+        DeviceDetailKind::BluetoothOutput => Text::BluetoothOutput,
+        DeviceDetailKind::SpeakerPreset => Text::SpeakerPreset,
+        DeviceDetailKind::SpeakerSelection => Text::SpeakerSelection,
+        DeviceDetailKind::FrontSpeakers => Text::FrontSpeakers,
+    }
+}
+
+fn value(detail: &DeviceDetail) -> Text {
+    let switch = |on: bool| if on { Text::On } else { Text::Off };
+    match detail {
+        DeviceDetail::HdmiMonitor(monitor) => match monitor {
+            HdmiMonitor::Auto => Text::Automatic,
+            HdmiMonitor::First => Text::OutputFirst,
+            HdmiMonitor::Second => Text::OutputSecond,
+        },
+        DeviceDetail::HdmiAudioOutput(output) => match output {
+            HdmiAudioOutput::Amplifier => Text::Amplifier,
+            HdmiAudioOutput::Television => Text::Television,
+        },
+        DeviceDetail::VideoProcessing(mode) => match mode {
+            VideoProcessing::Auto => Text::Automatic,
+            VideoProcessing::Game => Text::Game,
+            VideoProcessing::Movie => Text::SoundCategoryMovie,
+            VideoProcessing::Bypass => Text::Bypass,
+        },
+        DeviceDetail::Upscaler(on) | DeviceDetail::BluetoothTransmitter(on) => switch(*on),
+        DeviceDetail::InputMode(mode) => match mode {
+            InputMode::Auto => Text::Automatic,
+            InputMode::Hdmi => Text::Hdmi,
+            InputMode::Digital => Text::Digital,
+            InputMode::Analog => Text::Analog,
+            InputMode::Arc => Text::Arc,
+            InputMode::EnhancedArc => Text::Earc,
+            InputMode::None => Text::NoInput,
+        },
+        DeviceDetail::BluetoothOutput(output) => match output {
+            BluetoothOutput::WithSpeakers => Text::WithSpeakers,
+            BluetoothOutput::BluetoothOnly => Text::BluetoothOnly,
+        },
+        DeviceDetail::SpeakerPreset(preset) => {
+            if *preset == 1 {
+                Text::OutputFirst
+            } else {
+                Text::OutputSecond
+            }
+        }
+        DeviceDetail::SpeakerSelection(selection) => match selection {
+            SpeakerSelection::Floor => Text::Floor,
+            SpeakerSelection::HeightAndFloor => Text::HeightAndFloor,
+        },
+        DeviceDetail::FrontSpeakers(front) => match front {
+            FrontSpeakers::A => Text::SpeakerA,
+            FrontSpeakers::B => Text::SpeakerB,
+            FrontSpeakers::AAndB => Text::SpeakerAAndB,
+        },
+    }
 }
 
 #[cfg(test)]
