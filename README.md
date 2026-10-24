@@ -26,7 +26,11 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   Sync, Graphic EQ, Headphone EQ, Restorer, Audyssey LFC and Containment Amount, Center Spread,
   Speaker Virtualizer, Neural:X, Dialog Control, the IMAX settings, Effect Level, Delay Time and
   the Auro-Matic settings) and, over AppCommand0300, whether each applies in the current mode;
-  that is read again after a sound mode, Dirac slot or MultEQ change.
+  that is read again after a sound mode, Dirac slot or MultEQ change. It also reads the HDMI
+  output, HDMI audio output, video processing, upscaler, the current source's input mode
+  (including ARC/eARC), the Bluetooth transmitter and its output, speaker preset, speaker
+  selection and front speakers, and once per connection over AppCommand0300 whether AirPlay,
+  Spotify Connect, the setup lock and the menu lock are on.
 
   Channel volumes arrive only when the receiver reports them; HEOS now playing is kept while
   the main zone plays a HEOS source. The snapshot also carries the receiver's capabilities
@@ -117,7 +121,7 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `read app-command <command>...` | Read-only AppCommand queries; only `Get…` names are accepted. |
 | `read now-playing` | What the receiver is playing, with the HEOS music source by name. |
 | `read speaker-map` | The speaker configuration. |
-| `read snapshot` | Complete state and capabilities, including MAC address, firmware versions, the sound details with their availability and the serial number (known only once the receiver has sent it on its own). |
+| `read snapshot` | Complete state and capabilities, including MAC address, firmware versions, the sound details with their availability, the device details and services, and the serial number (known only once the receiver has sent it on its own). |
 | `devices` | List the configured devices and the file they came from. |
 | `discover [host]` | Without a host, search the local network for receivers (sent from every active IPv4 network interface) and print a `config.toml` snippet (MAC address included when the receiver reports one). With a host, find further receivers through HEOS, starting from that known host. |
 
@@ -211,9 +215,11 @@ A tab shows three columns (stacked in a narrow window):
 - **Controls:** power, volume (slider and steps), mute, source, quick select and sleep timer for
   the main zone and zone 2 (the main zone's source list ends with the sources hidden on the
   receiver; zone 2's source can be changed while zone 2 is on and can also follow the main zone), and a **Device** card with the front display brightness and auto standby
-  (changeable) and the ECO mode (shown only).
-- **Signal:** input format, sample rate, channel layout, input and output resolution, and the
-  active speakers.
+  (changeable), the ECO mode, Bluetooth transmitter and output, speaker preset, speaker
+  selection, front speakers, AirPlay, Spotify Connect, setup lock and menu lock (shown only).
+- **Signal:** input format, sample rate, channel layout, input and output resolution, HDMI
+  output, HDMI audio output, video processing, upscaler and input mode, and the active
+  speakers.
 - **Sound:** sound mode — on receivers that report their sound mode menu, the picker shows that
   menu in the receiver's categories Movie, Music, Game and Pure (grouped into stereo, Dolby, DTS,
   multi-channel input and other modes) and selects an entry directly (the basic modes) or by
