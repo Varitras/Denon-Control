@@ -12,9 +12,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use denon_protocol::{
-    Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity, KnownSoundModeCategory,
-    NowPlaying, QueryTarget, ReceiverState, SpeakerMap, StateChange, VolumeDisplay, XmlElement,
-    Zone, encode, parse_line,
+    Availability, Capabilities, Changed, Command, ConfirmationRule, DiracSlot, Identity,
+    KnownSoundModeCategory, NowPlaying, QueryTarget, ReceiverState, SoundDetailKind, SpeakerMap,
+    StateChange, VolumeDisplay, XmlElement, Zone, encode, parse_line,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -40,6 +40,9 @@ use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
 pub const EVENT_CHANNEL_CAPACITY: usize = 256;
 /// Callers wait for room instead of piling up requests without bound.
 const REQUEST_CHANNEL_CAPACITY: usize = 64;
+/// Longer than the gap between the changes of a stepped menu selection (the next step's echo
+/// comes 1.04-1.21 s after its send), so the read follows the last step only.
+const AVAILABILITY_DEBOUNCE: Duration = Duration::from_secs(2);
 
 /// What subscribers receive. A subscriber that mirrors the state from events must drop its
 /// mirror on `StateReset`: values the new connection does not report again (push-only channel
@@ -191,6 +194,8 @@ impl Receiver {
             device_info_read: None,
             speaker_map_read: None,
             audyssey_read: None,
+            availability_read: None,
+            availability_due: None,
             speaker_map_outdated: false,
             speaker_map_unsupported: false,
         };
@@ -282,6 +287,29 @@ impl ReceiverHandle {
         }
     }
 
+    /// Queries every sound detail; a detail the model does not answer is no error. All queries
+    /// are queued at once: awaited one by one, a model without answers cost 22 confirmation
+    /// deadlines (about 24 s).
+    pub async fn read_sound_details(&self) -> Result<(), Error> {
+        let mut queries = tokio::task::JoinSet::new();
+        for kind in SoundDetailKind::ALL {
+            let handle = self.clone();
+            queries.spawn(async move {
+                handle
+                    .send(Command::Query(QueryTarget::SoundDetail(kind)))
+                    .await
+            });
+        }
+        while let Some(joined) = queries.join_next().await {
+            let result = joined.map_err(|error| Error::Connection(error.to_string()))?;
+            match result {
+                Ok(_) | Err(Error::Unconfirmed { .. }) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(())
+    }
+
     /// Changes from now on; see `Event::StateReset` for mirroring the state from events.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
@@ -297,6 +325,15 @@ impl ReceiverHandle {
     /// is `Error::Unsupported`.
     pub async fn read_setup(&self, area: &str, kind: u16) -> Result<XmlElement, Error> {
         self.auxiliary.read_setup(area, kind).await
+    }
+
+    /// Whether each sound detail applies in the current mode, read now. After going online it
+    /// is read in the background once the detail queries have left the queue, about 2.6 s
+    /// later. A kind missing from the map is unknown.
+    pub async fn read_sound_detail_availability(
+        &self,
+    ) -> Result<BTreeMap<SoundDetailKind, Availability>, Error> {
+        self.auxiliary.read_sound_detail_availability().await
     }
 
     /// `Error::Unsupported` on models without Dirac Live and while the capabilities are not
@@ -351,6 +388,8 @@ type Connecting = Pin<Box<dyn Future<Output = Result<(TelnetReader, TelnetWriter
 type DeviceInfoRead = Pin<Box<dyn Future<Output = DeviceInfo> + Send>>;
 type SpeakerMapRead = Pin<Box<dyn Future<Output = Result<SpeakerMap, Error>> + Send>>;
 type AudysseyRead = Pin<Box<dyn Future<Output = Result<bool, Error>> + Send>>;
+type AvailabilityRead =
+    Pin<Box<dyn Future<Output = Result<BTreeMap<SoundDetailKind, Availability>, Error>> + Send>>;
 
 struct DeviceInfo {
     capabilities: Result<Capabilities, Error>,
@@ -397,6 +436,10 @@ struct Actor {
     speaker_map_read: Option<SpeakerMapRead>,
     /// Read once per connection after synchronisation; Audyssey calibration rarely changes.
     audyssey_read: Option<AudysseyRead>,
+    availability_read: Option<AvailabilityRead>,
+    /// When the next sound detail availability read starts; pushed back by every trigger, so
+    /// stepping through modes reads once after the last step.
+    availability_due: Option<Instant>,
     /// The signal changed while `speaker_map_read` ran, so its page may predate the change.
     speaker_map_outdated: bool,
     /// The model does not offer the info page; reset with each connection.
@@ -436,6 +479,10 @@ impl Actor {
                     self.audyssey_read = None;
                     self.on_audyssey(audyssey);
                 }
+                availability = completion(&mut self.availability_read) => {
+                    self.availability_read = None;
+                    self.on_sound_detail_availability(availability);
+                }
                 media = next_media(&mut self.heos_session) => self.on_media(media),
                 line = next_line(&mut self.reader) => self.on_line(line),
                 () = sleep_until(wake_at) => self.on_timer().await,
@@ -456,6 +503,9 @@ impl Actor {
             self.machine.next_check_at(),
             self.device_info_retry_at,
             self.heos_retry_at,
+            // A due read waits for the running one; its completion wakes the loop anyway.
+            self.availability_due
+                .filter(|_| self.availability_read.is_none()),
         ]
         .into_iter()
         .flatten()
@@ -657,13 +707,25 @@ impl Actor {
             changed,
             Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
         );
+        // What a sound detail applies to depends on the mode and the room correction.
+        let availability_may_change = matches!(
+            changed,
+            Changed::SoundMode(_)
+                | Changed::SoundModeMenu(_)
+                | Changed::DiracActiveSlot(_)
+                | Changed::MultEq(_)
+        );
         self.publish(Event::Changed(changed));
         if main_source_changed {
             self.follow_heos_source();
         }
+        let online = self.machine.state() == ConnectionState::Online;
         // During synchronisation the read that follows it covers the change.
-        if signal_channels_changed && self.machine.state() == ConnectionState::Online {
+        if signal_channels_changed && online {
             self.refresh_speaker_map();
+        }
+        if availability_may_change && online {
+            self.schedule_availability_read(Instant::now());
         }
     }
 
@@ -721,6 +783,20 @@ impl Actor {
         }
     }
 
+    /// After going online rather than in the round: 22 more queries would delay every
+    /// connection by about 2.6 s, and pushed lines keep the values current anyway.
+    fn read_sound_details(&mut self) {
+        if self.startup == Startup::Commands {
+            return;
+        }
+        for kind in SoundDetailKind::ALL {
+            let command = Command::Query(QueryTarget::SoundDetail(kind));
+            if self.encode_for_device(&command).is_ok() {
+                self.enqueue(command, Priority::Internal, Vec::new());
+            }
+        }
+    }
+
     fn read_audyssey(&mut self) {
         if self.startup == Startup::Commands {
             return;
@@ -729,6 +805,47 @@ impl Actor {
         self.audyssey_read = Some(Box::pin(async move {
             auxiliary.read_audyssey_calibrated().await
         }));
+    }
+
+    fn schedule_availability_read(&mut self, now: Instant) {
+        if self.startup == Startup::Commands {
+            return;
+        }
+        self.availability_due = Some(now + AVAILABILITY_DEBOUNCE);
+    }
+
+    /// A read still running keeps the due time, so a trigger during it gets its own read.
+    fn start_availability_read(&mut self) {
+        if self.availability_read.is_some() {
+            return;
+        }
+        self.availability_due = None;
+        let auxiliary = Arc::clone(&self.auxiliary);
+        self.availability_read = Some(Box::pin(async move {
+            auxiliary.read_sound_detail_availability().await
+        }));
+    }
+
+    /// A failed read keeps what is known; on a new connection that is nothing.
+    fn on_sound_detail_availability(
+        &mut self,
+        result: Result<BTreeMap<SoundDetailKind, Availability>, Error>,
+    ) {
+        let availability = match result {
+            Ok(availability) => availability,
+            Err(error) => {
+                tracing::debug!(%error, "sound detail availability unavailable");
+                return;
+            }
+        };
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_sound_detail_availability(availability);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
+        }
     }
 
     /// A model without the page (or a failed read) leaves the flag unknown.
@@ -894,6 +1011,9 @@ impl Actor {
             self.device_info_retry_at = None;
             self.start_device_info_read();
         }
+        if self.availability_due.is_some_and(|due| now >= due) {
+            self.start_availability_read();
+        }
         if self.heos_retry_at.is_some_and(|retry_at| now >= retry_at) {
             self.heos_retry_at = None;
             self.follow_heos_source();
@@ -996,6 +1116,8 @@ impl Actor {
         self.refresh_speaker_map();
         self.read_audyssey();
         self.read_sound_mode_menu();
+        self.read_sound_details();
+        self.schedule_availability_read(now);
         if self.capabilities.is_none() {
             self.schedule_device_info_retry(now);
         }
@@ -1011,6 +1133,8 @@ impl Actor {
         self.device_info_read = None;
         self.cancel_speaker_map_read();
         self.audyssey_read = None;
+        self.availability_read = None;
+        self.availability_due = None;
         self.synchronisation = None;
         self.device_info_retry_at = None;
         self.device_info_failures = 0;

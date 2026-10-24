@@ -8,17 +8,20 @@ use denon_core::{
     Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Startup,
 };
 use denon_protocol::{
-    AutoStandby, Changed, Channel, ChannelLevel, Command, DimmerLevel, DynamicCompression,
-    DynamicVolumeLevel, EcoMode, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SoundMode, SoundModeCategory,
-    SoundModeMenu, Source, Volume, VolumeDisplay, Zone,
+    AutoStandby, Availability, Changed, Channel, ChannelLevel, Command, DimmerLevel,
+    DynamicCompression, DynamicVolumeLevel, EcoMode, Intensity, KnownAutoStandby, KnownChannel,
+    KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
+    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, Volume, VolumeDisplay,
+    Zone,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+/// The last query sent after going online.
+const LAST_ONLINE_READ: &str = "PSAUROMODE ?";
 /// Simulated time; generous because synchronisation alone takes a few seconds of it.
 const EVENT_DEADLINE: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -112,8 +115,9 @@ async fn start_online(
     (receiver, handle, events)
 }
 
-/// Online and past the one Telnet read that follows going online (the sound mode menu query), so
-/// a test can count the lines its own command sends.
+/// Online and past the Telnet reads that follow going online (the sound mode menu query, then
+/// the sound detail queries, the last of which is the Auro-Matic mode), so a test can count the
+/// lines its own command sends.
 async fn start_online_settled(
     profile: SimulatorProfile,
 ) -> (
@@ -125,7 +129,7 @@ async fn start_online_settled(
     while !receiver
         .sent_lines()
         .iter()
-        .any(|(_, line)| line == "OPSMLALL ?")
+        .any(|(_, line)| line == LAST_ONLINE_READ)
     {
         tokio::time::sleep(SIMULATOR_INTERVAL).await;
     }
@@ -1195,4 +1199,197 @@ async fn synchronisation_reads_whether_audyssey_is_calibrated() {
         snapshot.state.audio.audyssey_calibrated == Some(true)
     })
     .await;
+}
+
+fn sent(receiver: &SimulatedReceiver) -> Vec<String> {
+    receiver
+        .sent_lines()
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect()
+}
+
+fn is_detail_query(line: &str) -> bool {
+    SoundDetailKind::ALL.iter().any(|kind| kind.query() == line)
+}
+
+#[tokio::test(start_paused = true)]
+async fn sound_details_are_read_after_going_online() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_details.len() == SoundDetailKind::ALL.len()
+    })
+    .await;
+    let details = handle.snapshot().state.audio.sound_details;
+    assert_eq!(
+        details.get(&SoundDetailKind::AudioDelay),
+        Some(&SoundDetail::AudioDelay(0))
+    );
+    assert_eq!(
+        details.get(&SoundDetailKind::AuroMaticStrength),
+        Some(&SoundDetail::AuroMaticStrength(12))
+    );
+}
+
+/// 22 more queries in the round would delay every connection by about 2.6 s.
+#[tokio::test(start_paused = true)]
+async fn sound_details_are_queried_after_the_synchronisation_round() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_details.len() == SoundDetailKind::ALL.len()
+    })
+    .await;
+    let lines = sent(&receiver);
+    let last_round_query = lines
+        .iter()
+        .rposition(|line| line == "SSSOD ?")
+        .expect("round sent");
+    let first_detail = lines
+        .iter()
+        .position(|line| is_detail_query(line))
+        .expect("details sent");
+    assert!(first_detail > last_round_query, "{lines:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn receiver_without_sound_details_still_goes_online() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3600h).await;
+    wait_for_sent(&receiver, "PSAUROMODE ?").await;
+    tokio::time::sleep(EVENT_DEADLINE / 10).await;
+    assert!(handle.snapshot().state.audio.sound_details.is_empty());
+    assert_eq!(handle.snapshot().connection, ConnectionState::Online);
+    while let Ok(event) = events.try_recv() {
+        let lost = matches!(event, Event::Connection(ConnectionState::Waiting { .. }));
+        assert!(!lost, "{event:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn pushed_sound_detail_after_the_round_wins() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_details.len() == SoundDetailKind::ALL.len()
+    })
+    .await;
+    receiver.inject_line("PSDEH HIGH");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot
+            .state
+            .audio
+            .sound_details
+            .get(&SoundDetailKind::DialogueEnhancer)
+            == Some(&SoundDetail::DialogueEnhancer(Intensity::High))
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_reads_no_sound_details() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (_handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    tokio::time::sleep(EVENT_DEADLINE / 10).await;
+    assert!(!sent(&receiver).iter().any(|line| is_detail_query(line)));
+}
+
+const AVAILABILITY_COMMAND: &str = "GetDialogEnhancer";
+const DIALOGUE_ENHANCER_AVAILABLE: &str = "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<rx>\n<cmd>\n<name>GetDialogEnhancer</name>\n<list>\n<param name=\"mode\" control=\"2\">0</param>\n</list>\n</cmd>\n</rx>\n";
+
+fn availability(handle: &ReceiverHandle, kind: SoundDetailKind) -> Option<Availability> {
+    handle
+        .snapshot()
+        .state
+        .audio
+        .sound_detail_availability
+        .get(&kind)
+        .copied()
+}
+
+#[tokio::test(start_paused = true)]
+async fn sound_detail_availability_is_read_after_going_online() {
+    let (_receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Changed(Changed::SoundDetailAvailability(_)))
+    })
+    .await;
+    assert_eq!(
+        availability(&handle, SoundDetailKind::DialogueEnhancer),
+        Some(Availability::NotAvailable)
+    );
+    assert_eq!(
+        availability(&handle, SoundDetailKind::AudioDelay),
+        Some(Availability::Available)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn sound_detail_availability_is_read_again_after_a_sound_mode_change() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        !snapshot.state.audio.sound_detail_availability.is_empty()
+    })
+    .await;
+    receiver.replace_app_command(AVAILABILITY_COMMAND, DIALOGUE_ENHANCER_AVAILABLE.to_owned());
+    receiver.inject_line("MSSTEREO");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot
+            .state
+            .audio
+            .sound_detail_availability
+            .get(&SoundDetailKind::DialogueEnhancer)
+            == Some(&Availability::Available)
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stepping_through_sound_modes_reads_availability_once() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        !snapshot.state.audio.sound_detail_availability.is_empty()
+    })
+    .await;
+    let before = receiver.app_command_reads(AVAILABILITY_COMMAND);
+    for mode in ["MSSTEREO", "MSDIRECT", "MSMCH STEREO"] {
+        receiver.inject_line(mode);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), before + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_availability_read_leaves_it_unknown() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(
+        handle
+            .snapshot()
+            .state
+            .audio
+            .sound_detail_availability
+            .is_empty()
+    );
+    assert_eq!(handle.snapshot().connection, ConnectionState::Online);
+}
+
+/// A menu selection sends its next step only after the previous echo and list, so its changes
+/// come up to ~1.2 s apart (echo 1.04-1.21 s after a send); one read must follow the last step.
+#[tokio::test(start_paused = true)]
+async fn a_stepped_menu_selection_reads_availability_once() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        !snapshot.state.audio.sound_detail_availability.is_empty()
+    })
+    .await;
+    let before = receiver.app_command_reads(AVAILABILITY_COMMAND);
+    for mode in ["MSSTEREO", "MSDIRECT", "MSMCH STEREO"] {
+        receiver.inject_line(mode);
+        tokio::time::sleep(Duration::from_millis(1210)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), before + 1);
 }

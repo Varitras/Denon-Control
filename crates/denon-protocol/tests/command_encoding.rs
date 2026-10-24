@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use denon_protocol::{
     Capabilities, ChannelLevel, CoalescingKey, Command, KnownAutoStandby, KnownChannel,
     KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, ProtocolError,
-    QueryTarget, SoundMode, Source, StateChange, Volume, Zone, encode, parse_line,
+    QueryTarget, SoundDetailKind, SoundMode, Source, StateChange, Volume, Zone, encode, parse_line,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -503,6 +503,91 @@ fn queries_use_measured_syntax() {
         (QueryTarget::Dimmer, "DIM ?"),
         (QueryTarget::AutoStandby, "STBY?"),
         (QueryTarget::Zone2QuickSelect, "Z2QUICK ?"),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::DialogueEnhancer),
+            "PSDEH ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::AudioDelay),
+            "PSDELAY ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::BassSync),
+            "PSBSC ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::GraphicEq),
+            "PSGEQ ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::HeadphoneEq),
+            "PSHEQ ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::Restorer),
+            "PSRSTR ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::AudysseyLfc),
+            "PSLFC ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::ContainmentAmount),
+            "PSCNTAMT ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::CenterSpread),
+            "PSCES ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::SpeakerVirtualizer),
+            "PSSPV ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::NeuralX),
+            "PSNEURAL ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::DialogControl),
+            "PSDIC ?",
+        ),
+        (QueryTarget::SoundDetail(SoundDetailKind::Imax), "PSIMAX ?"),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::ImaxAudio),
+            "PSIMAXAUD ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::ImaxHighPass),
+            "PSIMAXHPF ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::ImaxLowPass),
+            "PSIMAXLPF ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::ImaxSubwooferOutput),
+            "PSIMAXSWO ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::EffectLevel),
+            "PSEFF ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::DelayTime),
+            "PSDEL ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::AuroMaticPreset),
+            "PSAUROPR ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::AuroMaticStrength),
+            "PSAUROST ?",
+        ),
+        (
+            QueryTarget::SoundDetail(SoundDetailKind::AuroMaticMode),
+            "PSAUROMODE ?",
+        ),
     ];
     assert_eq!(expectations.len(), all_query_targets().len());
     for (target, telnet) in expectations {
@@ -549,6 +634,7 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::Zone2QuickSelect,
     QueryTarget::SoundModeMenu,
     QueryTarget::SoundModeCategory,
+    QueryTarget::SoundDetail(SoundDetailKind::DialogueEnhancer),
 ];
 
 /// Every value of the prototype's variant. The match has no wildcard, so a new target does not
@@ -560,6 +646,10 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
             QueryTarget::Mute(Zone::Main),
             QueryTarget::Mute(Zone::Zone2),
         ],
+        QueryTarget::SoundDetail(_) => SoundDetailKind::ALL
+            .into_iter()
+            .map(QueryTarget::SoundDetail)
+            .collect(),
         QueryTarget::Sleep(_) => {
             vec![
                 QueryTarget::Sleep(Zone::Main),
@@ -1007,6 +1097,28 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "Z2QUICK0",
         "OPSMLALL END",
         "SSSMG MUS",
+        "PSDEH OFF",
+        "PSDELAY 000",
+        "PSBSC 00",
+        "PSGEQ OFF",
+        "PSHEQ OFF",
+        "PSRSTR OFF",
+        "PSLFC OFF",
+        "PSCNTAMT 04",
+        "PSCES OFF",
+        "PSSPV ON",
+        "PSNEURAL ON",
+        "PSDIC 00",
+        "PSIMAX AUTO",
+        "PSIMAXAUD AUTO",
+        "PSIMAXHPF 080",
+        "PSIMAXLPF 120",
+        "PSIMAXSWO LFE",
+        "PSEFF 00",
+        "PSDEL 000",
+        "PSAUROPR MED",
+        "PSAUROST 12",
+        "PSAUROMODE EXP",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);

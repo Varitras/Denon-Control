@@ -1,5 +1,8 @@
+use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::sound_detail::{SoundDetail, SoundDetailKind};
+use crate::sound_detail_availability::Availability;
 use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -384,6 +387,7 @@ pub enum StateChange {
     DynamicCompression(DynamicCompression),
     CinemaEq(bool),
     LoudnessManagement(bool),
+    SoundDetail(SoundDetail),
     Eco(EcoMode),
     Dimmer(DimmerLevel),
     AutoStandby(AutoStandby),
@@ -490,6 +494,9 @@ pub enum Changed {
     DynamicCompression(DynamicCompression),
     CinemaEq(bool),
     LoudnessManagement(bool),
+    SoundDetail(SoundDetail),
+    /// The whole new map; a kind missing from it is unknown.
+    SoundDetailAvailability(BTreeMap<SoundDetailKind, Availability>),
     Eco(EcoMode),
     Dimmer(DimmerLevel),
     AutoStandby(AutoStandby),

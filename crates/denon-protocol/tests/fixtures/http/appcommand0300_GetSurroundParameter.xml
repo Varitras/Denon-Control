@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<rx>
+<cmd>
+<name>GetSurroundParameter</name>
+<list>
+<param name="cinemaeq" control="2">0</param>
+<param name="loudness" control="0"></param>
+<param name="dyncomp" control="0"></param>
+<param name="imax" control="0"></param>
+<param name="imaxaud" control="0"></param>
+<param name="imaxhpf" control="0"></param>
+<param name="imaxlpf" control="0"></param>
+<param name="imaxswo" control="0"></param>
+<param name="dialogcontrol" control="0"></param>
+<param name="lfe" control="2">0</param>
+<param name="cspread" control="0"></param>
+<param name="dtsneux" control="0"></param>
+<param name="auro3dpre" control="0"></param>
+<param name="auro3dstr" control="0"></param>
+<param name="delaytime" control="0"></param>
+<param name="effectlev" control="0"></param>
+</list>
+</cmd>
+</rx>

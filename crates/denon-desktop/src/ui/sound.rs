@@ -16,6 +16,7 @@ use super::widgets::{
 };
 use crate::model::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
 use crate::model::device::{DeviceModel, sound_mode_groups, sound_mode_menu_view};
+use crate::model::sound_details::{SoundDetailText, Unit, sound_detail_rows as detail_rows};
 use crate::text::{Language, Text, decibels, tr};
 
 /// The receiver's range for bass and treble.
@@ -44,6 +45,7 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
         lfe_row(ui, model, language, actions);
         ui.separator();
         audio_states(ui, model, language);
+        sound_detail_rows(ui, model, language);
         channel_level_rows(ui, model, language, actions);
     });
     if let Some(media) = &model.state.media {
@@ -485,6 +487,36 @@ fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
             value_row(ui, tr(language, label), &value);
         }
     });
+}
+
+/// Greyed when the receiver says the detail does not apply in the current mode.
+fn sound_detail_rows(ui: &mut Ui, model: &DeviceModel, language: Language) {
+    let rows = detail_rows(&model.state.audio);
+    if rows.is_empty() {
+        return;
+    }
+    section_label(ui, tr(language, Text::SoundDetails));
+    for row in rows {
+        let value = sound_detail_text(language, row.value);
+        ui.add_enabled_ui(row.enabled, |ui| {
+            value_row(ui, tr(language, row.label), &value);
+        });
+    }
+}
+
+fn sound_detail_text(language: Language, text: SoundDetailText) -> String {
+    match text {
+        SoundDetailText::Fixed(text) => tr(language, text).to_owned(),
+        SoundDetailText::Number(number) => number.to_string(),
+        SoundDetailText::Amount { amount, unit } => {
+            let unit = match unit {
+                Unit::Milliseconds => "ms",
+                Unit::Decibels => "dB",
+                Unit::Hertz => "Hz",
+            };
+            format!("{amount} {unit}")
+        }
+    }
 }
 
 /// `+` makes the LFE louder: the receiver stores it as attenuation (0 to -10 dB).

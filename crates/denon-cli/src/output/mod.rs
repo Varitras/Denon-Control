@@ -9,6 +9,7 @@ mod layout;
 mod media;
 mod players;
 mod snapshot;
+mod sound_detail;
 mod speaker;
 mod status;
 mod watch;

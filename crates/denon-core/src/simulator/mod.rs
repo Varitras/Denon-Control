@@ -59,6 +59,8 @@ struct Fixtures {
     telnet: &'static str,
     /// The sound mode menu the simulator starts from; `None` replays the capture's lines only.
     sound_mode_menu: Option<&'static str>,
+    /// Answers to the sound detail queries; a model without it answers none of them.
+    sound_details: Option<&'static str>,
     device_info: &'static str,
     status_lite: &'static str,
     ajax: &'static [AjaxFixture],
@@ -73,6 +75,7 @@ impl SimulatorProfile {
             Self::X3800h => Fixtures {
                 telnet: fixture!("telnet/x3800h.txt"),
                 sound_mode_menu: Some(fixture!("telnet/x3800h_sound_mode_menu.txt")),
+                sound_details: Some(fixture!("telnet/x3800h_sound_details.txt")),
                 device_info: fixture!("http/deviceinfo_x3800h.xml"),
                 status_lite: fixture!("http/statuslite_x3800h.xml"),
                 ajax: &[
@@ -103,6 +106,7 @@ impl SimulatorProfile {
             Self::X3600h => Fixtures {
                 telnet: fixture!("telnet/x3600h.txt"),
                 sound_mode_menu: None,
+                sound_details: None,
                 device_info: fixture!("http/deviceinfo_x3600h.xml"),
                 status_lite: fixture!("http/statuslite_x3600h.xml"),
                 ajax: &[
@@ -152,6 +156,7 @@ impl SimulatedReceiver {
         let telnet = Arc::new(telnet::TelnetSide::new(
             fixtures.telnet,
             fixtures.sound_mode_menu,
+            fixtures.sound_details,
         ));
         let heos = Arc::new(heos::HeosSide::new(
             fixtures.heos_player_address,
@@ -311,6 +316,16 @@ impl SimulatedReceiver {
     /// Delivers outgoing Telnet bytes in small fragments, so lines straddle reads.
     pub fn set_split_reads(&self, split: bool) {
         self.telnet.split_reads.store(split, Ordering::SeqCst);
+    }
+
+    /// Serves `body` for the AppCommand `name` from now on, instead of the fixture.
+    pub fn replace_app_command(&self, name: &str, body: String) {
+        self.http.replace_app_command(name, body);
+    }
+
+    /// How often the AppCommand `name` was requested.
+    pub fn app_command_reads(&self, name: &str) -> usize {
+        self.http.app_command_reads(name)
     }
 
     /// While `false`, every HTTP request is answered with 503.

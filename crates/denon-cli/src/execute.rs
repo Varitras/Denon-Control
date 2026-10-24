@@ -156,9 +156,15 @@ async fn read_from(
             output::write_speaker_map(stdout, &map, json)?;
         }
         ReadAction::Snapshot => {
-            // Read after going online in the background; the snapshot must not miss it.
+            // Read after going online in the background; the snapshot must not miss them.
             handle.read_sound_mode_menu().await?;
-            let report = SnapshotReport::from_snapshot(&device.name, &handle.snapshot());
+            handle.read_sound_details().await?;
+            let mut snapshot = handle.snapshot();
+            // Optional like the other HTTP reads: without it the availability stays unknown.
+            if let Ok(availability) = handle.read_sound_detail_availability().await {
+                snapshot.state.audio.sound_detail_availability = availability;
+            }
+            let report = SnapshotReport::from_snapshot(&device.name, &snapshot);
             report.write(stdout, json)?;
         }
     }

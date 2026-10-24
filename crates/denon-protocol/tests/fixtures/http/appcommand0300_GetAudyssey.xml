@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<rx>
+<cmd>
+<name>GetAudyssey</name>
+<list>
+<param name="containamount" control="0"></param>
+<param name="dynamiceq" control="0"></param>
+<param name="reflevoffset" control="0"></param>
+<param name="dynamicvol" control="0"></param>
+<param name="surroundlevelcompensation" control="0"></param>
+<param name="multeq" control="0"></param>
+<param name="audysseylfc" control="0"></param>
+</list>
+</cmd>
+</rx>

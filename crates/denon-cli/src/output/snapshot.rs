@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use denon_core::{
-    AudioState, DeviceSettings, Identity, Snapshot, SoundModeMenu, Volume, VolumeDisplay,
-    menu_sound_mode,
+    AudioState, DeviceSettings, Identity, Snapshot, SoundDetailKind, SoundModeMenu, Volume,
+    VolumeDisplay, menu_sound_mode,
 };
 use serde::Serialize;
 
 use super::layout::{Rows, decibels, joined, on_off, or_unknown, row, write_json, write_rows};
 use super::media::NowPlayingReport;
+use super::sound_detail::{availability_name, sound_detail_text};
 use super::speaker::SpeakerMapReport;
 use super::status::StatusReport;
 
@@ -143,9 +144,46 @@ impl SoundModeMenuReport {
 }
 
 #[derive(Debug, Serialize)]
+struct SoundDetailReport {
+    name: &'static str,
+    value: String,
+    /// `None` when unknown, as for the details without an AppCommand0300 parameter.
+    availability: Option<&'static str>,
+}
+
+impl SoundDetailReport {
+    /// In `SoundDetailKind::ALL` order, only the details the receiver reported.
+    fn from_state(audio: &AudioState) -> Vec<Self> {
+        SoundDetailKind::ALL
+            .iter()
+            .filter_map(|kind| {
+                let detail = audio.sound_details.get(kind)?;
+                Some(Self {
+                    name: kind.slug(),
+                    value: sound_detail_text(detail),
+                    availability: audio
+                        .sound_detail_availability
+                        .get(kind)
+                        .map(|availability| availability_name(*availability)),
+                })
+            })
+            .collect()
+    }
+
+    fn row(&self) -> (String, String) {
+        let availability = self.availability.unwrap_or("availability unknown");
+        row(
+            format!("Sound detail {}", self.name),
+            format!("{} ({availability})", self.value),
+        )
+    }
+}
+
+#[derive(Debug, Serialize)]
 struct AudioReport {
     audyssey_calibrated: Option<bool>,
     sound_mode_menu: Option<SoundModeMenuReport>,
+    sound_details: Vec<SoundDetailReport>,
     dynamic_eq: Option<bool>,
     dynamic_volume: Option<String>,
     mult_eq: Option<String>,
@@ -171,6 +209,7 @@ impl AudioReport {
                 .sound_mode_menu
                 .as_ref()
                 .map(SoundModeMenuReport::from_menu),
+            sound_details: SoundDetailReport::from_state(audio),
             dynamic_eq: audio.dynamic_eq,
             dynamic_volume: audio.dynamic_volume.as_ref().map(ToString::to_string),
             mult_eq: audio.mult_eq.as_ref().map(ToString::to_string),
@@ -334,6 +373,7 @@ impl AudioReport {
         if let Some(menu) = &self.sound_mode_menu {
             rows.extend(menu.rows());
         }
+        rows.extend(self.sound_details.iter().map(SoundDetailReport::row));
         for (index, slot) in &self.dirac_slots {
             let loaded = slot
                 .filter_loaded

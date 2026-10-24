@@ -264,6 +264,26 @@ async fn app_command_uses_multiline_body() {
     assert_eq!(elements.len(), 2, "{elements:?}");
 }
 
+/// The receiver refuses more than five commands in one body (device check 2026-10-24); a read
+/// of more names is split, and the answers keep the order of the names.
+#[tokio::test]
+async fn app_command_read_of_six_names_is_split() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;
+    let names = [
+        "GetAllZonePowerStatus",
+        "GetAllZoneVolume",
+        "GetSourceRename",
+        "GetAllZonePowerStatus",
+        "GetAllZoneVolume",
+        "GetSourceRename",
+    ];
+    let elements = handle
+        .read_app_command(&names)
+        .await
+        .expect("AppCommand read");
+    assert_eq!(elements.len(), names.len(), "{elements:?}");
+}
+
 /// Alternating values, so each command is sent and the queue stays busy for a while.
 fn queue_mute_toggles(handle: &ReceiverHandle) -> Vec<JoinHandle<Result<Confirmation, Error>>> {
     (0..QUEUED_COMMANDS)

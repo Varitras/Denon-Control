@@ -1,0 +1,400 @@
+//! The receiver's further sound parameters (Dialogue Enhancer, Audio Delay, IMAX, Auro-Matic …):
+//! read only. Values and ranges from the FY23 protocol sheet, X3800H column, pages 6-7; every
+//! query was answered by the X3800H in the read probe of 2026-10-24.
+
+use std::ops::RangeInclusive;
+
+/// `PSDELAY`: the sheet states 0-500 ms (FY16 note) as the only range.
+const AUDIO_DELAY_MILLISECONDS: RangeInclusive<u16> = 0..=500;
+const BASS_SYNC: RangeInclusive<u8> = 0..=16;
+const CONTAINMENT_AMOUNT: RangeInclusive<u8> = 1..=7;
+const DIALOG_CONTROL: RangeInclusive<u8> = 0..=6;
+/// The sheet says 1-15 dB, but the X3800H answered `PSEFF 00` in Multi Ch In (probe 2026-10-24).
+const EFFECT_LEVEL_DECIBELS: RangeInclusive<u8> = 0..=15;
+const DELAY_TIME_MILLISECONDS: RangeInclusive<u16> = 0..=300;
+const AURO_MATIC_STRENGTH: RangeInclusive<u8> = 1..=16;
+const IMAX_HIGH_PASS_HERTZ: [u16; 11] = [40, 60, 80, 90, 100, 110, 120, 150, 180, 200, 250];
+const IMAX_LOW_PASS_HERTZ: [u16; 9] = [80, 90, 100, 110, 120, 150, 180, 200, 250];
+/// Numbers come as fixed-width ASCII digits.
+const TWO_DIGITS: usize = 2;
+const THREE_DIGITS: usize = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SoundDetailKind {
+    DialogueEnhancer,
+    AudioDelay,
+    BassSync,
+    GraphicEq,
+    HeadphoneEq,
+    Restorer,
+    AudysseyLfc,
+    ContainmentAmount,
+    CenterSpread,
+    SpeakerVirtualizer,
+    NeuralX,
+    DialogControl,
+    Imax,
+    ImaxAudio,
+    ImaxHighPass,
+    ImaxLowPass,
+    ImaxSubwooferOutput,
+    EffectLevel,
+    DelayTime,
+    AuroMaticPreset,
+    AuroMaticStrength,
+    AuroMaticMode,
+}
+
+impl SoundDetailKind {
+    pub const ALL: [Self; 22] = [
+        Self::DialogueEnhancer,
+        Self::AudioDelay,
+        Self::BassSync,
+        Self::GraphicEq,
+        Self::HeadphoneEq,
+        Self::Restorer,
+        Self::AudysseyLfc,
+        Self::ContainmentAmount,
+        Self::CenterSpread,
+        Self::SpeakerVirtualizer,
+        Self::NeuralX,
+        Self::DialogControl,
+        Self::Imax,
+        Self::ImaxAudio,
+        Self::ImaxHighPass,
+        Self::ImaxLowPass,
+        Self::ImaxSubwooferOutput,
+        Self::EffectLevel,
+        Self::DelayTime,
+        Self::AuroMaticPreset,
+        Self::AuroMaticStrength,
+        Self::AuroMaticMode,
+    ];
+
+    /// The Telnet line prefix including its separating space.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::DialogueEnhancer => "PSDEH ",
+            Self::AudioDelay => "PSDELAY ",
+            Self::BassSync => "PSBSC ",
+            Self::GraphicEq => "PSGEQ ",
+            Self::HeadphoneEq => "PSHEQ ",
+            Self::Restorer => "PSRSTR ",
+            Self::AudysseyLfc => "PSLFC ",
+            Self::ContainmentAmount => "PSCNTAMT ",
+            Self::CenterSpread => "PSCES ",
+            Self::SpeakerVirtualizer => "PSSPV ",
+            Self::NeuralX => "PSNEURAL ",
+            Self::DialogControl => "PSDIC ",
+            Self::Imax => "PSIMAX ",
+            Self::ImaxAudio => "PSIMAXAUD ",
+            Self::ImaxHighPass => "PSIMAXHPF ",
+            Self::ImaxLowPass => "PSIMAXLPF ",
+            Self::ImaxSubwooferOutput => "PSIMAXSWO ",
+            Self::EffectLevel => "PSEFF ",
+            Self::DelayTime => "PSDEL ",
+            Self::AuroMaticPreset => "PSAUROPR ",
+            Self::AuroMaticStrength => "PSAUROST ",
+            Self::AuroMaticMode => "PSAUROMODE ",
+        }
+    }
+
+    pub fn query(self) -> &'static str {
+        match self {
+            Self::DialogueEnhancer => "PSDEH ?",
+            Self::AudioDelay => "PSDELAY ?",
+            Self::BassSync => "PSBSC ?",
+            Self::GraphicEq => "PSGEQ ?",
+            Self::HeadphoneEq => "PSHEQ ?",
+            Self::Restorer => "PSRSTR ?",
+            Self::AudysseyLfc => "PSLFC ?",
+            Self::ContainmentAmount => "PSCNTAMT ?",
+            Self::CenterSpread => "PSCES ?",
+            Self::SpeakerVirtualizer => "PSSPV ?",
+            Self::NeuralX => "PSNEURAL ?",
+            Self::DialogControl => "PSDIC ?",
+            Self::Imax => "PSIMAX ?",
+            Self::ImaxAudio => "PSIMAXAUD ?",
+            Self::ImaxHighPass => "PSIMAXHPF ?",
+            Self::ImaxLowPass => "PSIMAXLPF ?",
+            Self::ImaxSubwooferOutput => "PSIMAXSWO ?",
+            Self::EffectLevel => "PSEFF ?",
+            Self::DelayTime => "PSDEL ?",
+            Self::AuroMaticPreset => "PSAUROPR ?",
+            Self::AuroMaticStrength => "PSAUROST ?",
+            Self::AuroMaticMode => "PSAUROMODE ?",
+        }
+    }
+
+    /// Stable machine name for the CLI.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::DialogueEnhancer => "dialogue_enhancer",
+            Self::AudioDelay => "audio_delay",
+            Self::BassSync => "bass_sync",
+            Self::GraphicEq => "graphic_eq",
+            Self::HeadphoneEq => "headphone_eq",
+            Self::Restorer => "restorer",
+            Self::AudysseyLfc => "audyssey_lfc",
+            Self::ContainmentAmount => "containment_amount",
+            Self::CenterSpread => "center_spread",
+            Self::SpeakerVirtualizer => "speaker_virtualizer",
+            Self::NeuralX => "neural_x",
+            Self::DialogControl => "dialog_control",
+            Self::Imax => "imax",
+            Self::ImaxAudio => "imax_audio",
+            Self::ImaxHighPass => "imax_high_pass",
+            Self::ImaxLowPass => "imax_low_pass",
+            Self::ImaxSubwooferOutput => "imax_subwoofer_output",
+            Self::EffectLevel => "effect_level",
+            Self::DelayTime => "delay_time",
+            Self::AuroMaticPreset => "auro_matic_preset",
+            Self::AuroMaticStrength => "auro_matic_strength",
+            Self::AuroMaticMode => "auro_matic_mode",
+        }
+    }
+
+    /// `None` for a value outside the sheet's vocabulary or range: never clamped.
+    pub(crate) fn parse(self, value: &str) -> Option<SoundDetail> {
+        let detail = match self {
+            Self::DialogueEnhancer => {
+                SoundDetail::DialogueEnhancer(Intensity::from_enhancer(value)?)
+            }
+            Self::AudioDelay => {
+                SoundDetail::AudioDelay(number(value, THREE_DIGITS, &AUDIO_DELAY_MILLISECONDS)?)
+            }
+            Self::BassSync => SoundDetail::BassSync(number(value, TWO_DIGITS, &BASS_SYNC)?),
+            Self::GraphicEq => SoundDetail::GraphicEq(switch(value)?),
+            Self::HeadphoneEq => SoundDetail::HeadphoneEq(switch(value)?),
+            Self::Restorer => SoundDetail::Restorer(Intensity::from_restorer(value)?),
+            Self::AudysseyLfc => SoundDetail::AudysseyLfc(switch(value)?),
+            Self::ContainmentAmount => {
+                SoundDetail::ContainmentAmount(number(value, TWO_DIGITS, &CONTAINMENT_AMOUNT)?)
+            }
+            Self::CenterSpread => SoundDetail::CenterSpread(switch(value)?),
+            Self::SpeakerVirtualizer => SoundDetail::SpeakerVirtualizer(switch(value)?),
+            Self::NeuralX => SoundDetail::NeuralX(switch(value)?),
+            Self::DialogControl => {
+                SoundDetail::DialogControl(number(value, TWO_DIGITS, &DIALOG_CONTROL)?)
+            }
+            Self::Imax => SoundDetail::Imax(ImaxMode::from_token(value)?),
+            Self::ImaxAudio => SoundDetail::ImaxAudio(ImaxAudio::from_token(value)?),
+            Self::ImaxHighPass => SoundDetail::ImaxHighPass(listed(value, &IMAX_HIGH_PASS_HERTZ)?),
+            Self::ImaxLowPass => SoundDetail::ImaxLowPass(listed(value, &IMAX_LOW_PASS_HERTZ)?),
+            Self::ImaxSubwooferOutput => {
+                SoundDetail::ImaxSubwooferOutput(ImaxSubwooferOutput::from_token(value)?)
+            }
+            Self::EffectLevel => {
+                SoundDetail::EffectLevel(number(value, TWO_DIGITS, &EFFECT_LEVEL_DECIBELS)?)
+            }
+            Self::DelayTime => {
+                SoundDetail::DelayTime(number(value, THREE_DIGITS, &DELAY_TIME_MILLISECONDS)?)
+            }
+            Self::AuroMaticPreset => {
+                SoundDetail::AuroMaticPreset(AuroMaticPreset::from_token(value)?)
+            }
+            Self::AuroMaticStrength => {
+                SoundDetail::AuroMaticStrength(number(value, TWO_DIGITS, &AURO_MATIC_STRENGTH)?)
+            }
+            Self::AuroMaticMode => SoundDetail::AuroMaticMode(AuroMaticMode::from_token(value)?),
+        };
+        Some(detail)
+    }
+}
+
+/// One value per kind; numbers in the unit the receiver uses (milliseconds, decibels, hertz).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoundDetail {
+    DialogueEnhancer(Intensity),
+    AudioDelay(u16),
+    BassSync(u8),
+    GraphicEq(bool),
+    HeadphoneEq(bool),
+    Restorer(Intensity),
+    AudysseyLfc(bool),
+    ContainmentAmount(u8),
+    CenterSpread(bool),
+    SpeakerVirtualizer(bool),
+    NeuralX(bool),
+    DialogControl(u8),
+    Imax(ImaxMode),
+    ImaxAudio(ImaxAudio),
+    ImaxHighPass(u16),
+    ImaxLowPass(u16),
+    ImaxSubwooferOutput(ImaxSubwooferOutput),
+    EffectLevel(u8),
+    DelayTime(u16),
+    AuroMaticPreset(AuroMaticPreset),
+    AuroMaticStrength(u8),
+    AuroMaticMode(AuroMaticMode),
+}
+
+impl SoundDetail {
+    pub fn kind(&self) -> SoundDetailKind {
+        match self {
+            Self::DialogueEnhancer(_) => SoundDetailKind::DialogueEnhancer,
+            Self::AudioDelay(_) => SoundDetailKind::AudioDelay,
+            Self::BassSync(_) => SoundDetailKind::BassSync,
+            Self::GraphicEq(_) => SoundDetailKind::GraphicEq,
+            Self::HeadphoneEq(_) => SoundDetailKind::HeadphoneEq,
+            Self::Restorer(_) => SoundDetailKind::Restorer,
+            Self::AudysseyLfc(_) => SoundDetailKind::AudysseyLfc,
+            Self::ContainmentAmount(_) => SoundDetailKind::ContainmentAmount,
+            Self::CenterSpread(_) => SoundDetailKind::CenterSpread,
+            Self::SpeakerVirtualizer(_) => SoundDetailKind::SpeakerVirtualizer,
+            Self::NeuralX(_) => SoundDetailKind::NeuralX,
+            Self::DialogControl(_) => SoundDetailKind::DialogControl,
+            Self::Imax(_) => SoundDetailKind::Imax,
+            Self::ImaxAudio(_) => SoundDetailKind::ImaxAudio,
+            Self::ImaxHighPass(_) => SoundDetailKind::ImaxHighPass,
+            Self::ImaxLowPass(_) => SoundDetailKind::ImaxLowPass,
+            Self::ImaxSubwooferOutput(_) => SoundDetailKind::ImaxSubwooferOutput,
+            Self::EffectLevel(_) => SoundDetailKind::EffectLevel,
+            Self::DelayTime(_) => SoundDetailKind::DelayTime,
+            Self::AuroMaticPreset(_) => SoundDetailKind::AuroMaticPreset,
+            Self::AuroMaticStrength(_) => SoundDetailKind::AuroMaticStrength,
+            Self::AuroMaticMode(_) => SoundDetailKind::AuroMaticMode,
+        }
+    }
+}
+
+/// Dialogue Enhancer and Restorer levels. The Restorer's `LOW`/`MED`/`HI` are the sheet's
+/// MODE3/MODE2/MODE1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intensity {
+    Off,
+    Low,
+    Medium,
+    High,
+}
+
+impl Intensity {
+    fn from_enhancer(token: &str) -> Option<Self> {
+        match token {
+            "OFF" => Some(Self::Off),
+            "LOW" => Some(Self::Low),
+            "MED" => Some(Self::Medium),
+            "HIGH" => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    fn from_restorer(token: &str) -> Option<Self> {
+        match token {
+            "OFF" => Some(Self::Off),
+            "LOW" => Some(Self::Low),
+            "MED" => Some(Self::Medium),
+            "HI" => Some(Self::High),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImaxMode {
+    Auto,
+    Off,
+}
+
+impl ImaxMode {
+    fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "AUTO" => Some(Self::Auto),
+            "OFF" => Some(Self::Off),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImaxAudio {
+    Auto,
+    Manual,
+}
+
+impl ImaxAudio {
+    fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "AUTO" => Some(Self::Auto),
+            "MANUAL" => Some(Self::Manual),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImaxSubwooferOutput {
+    LfeAndMain,
+    Lfe,
+}
+
+impl ImaxSubwooferOutput {
+    fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "L+M" => Some(Self::LfeAndMain),
+            "LFE" => Some(Self::Lfe),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuroMaticPreset {
+    Small,
+    Medium,
+    Large,
+    Speech,
+    Movie,
+}
+
+impl AuroMaticPreset {
+    fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "SMA" => Some(Self::Small),
+            "MED" => Some(Self::Medium),
+            "LAR" => Some(Self::Large),
+            "SPE" => Some(Self::Speech),
+            "MOV" => Some(Self::Movie),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuroMaticMode {
+    Direct,
+    Expansion,
+}
+
+impl AuroMaticMode {
+    fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "DRCT" => Some(Self::Direct),
+            "EXP" => Some(Self::Expansion),
+            _ => None,
+        }
+    }
+}
+
+fn switch(value: &str) -> Option<bool> {
+    match value {
+        "ON" => Some(true),
+        "OFF" => Some(false),
+        _ => None,
+    }
+}
+
+fn number<T>(value: &str, digits: usize, range: &RangeInclusive<T>) -> Option<T>
+where
+    T: std::str::FromStr + PartialOrd,
+{
+    let fixed_width = value.len() == digits && value.bytes().all(|byte| byte.is_ascii_digit());
+    if !fixed_width {
+        return None;
+    }
+    value.parse().ok().filter(|parsed| range.contains(parsed))
+}
+
+fn listed(value: &str, allowed: &[u16]) -> Option<u16> {
+    number(value, THREE_DIGITS, &(0..=u16::MAX)).filter(|hertz| allowed.contains(hertz))
+}

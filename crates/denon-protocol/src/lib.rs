@@ -7,6 +7,8 @@ mod dirac;
 mod error;
 mod heos;
 mod level;
+mod sound_detail;
+mod sound_detail_availability;
 mod sound_mode_menu;
 mod speaker_map;
 mod state;
@@ -15,7 +17,10 @@ mod telnet;
 mod volume;
 mod xml_tree;
 
-pub use appcommand::{app_command_0300_request, app_command_request, parse_app_command_response};
+pub use appcommand::{
+    MAXIMUM_APP_COMMANDS_PER_REQUEST, app_command_0300_commands_request, app_command_0300_request,
+    app_command_request, parse_app_command_response,
+};
 pub use audyssey::parse_audyssey_setup;
 pub use capabilities::{Capabilities, parse_device_info};
 pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
@@ -24,6 +29,14 @@ pub use heos::{
     HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying,
     PLAYER_ID_KEY, REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_music_sources, heos_now_playing,
     heos_players, parse_heos_line,
+};
+pub use sound_detail::{
+    AuroMaticMode, AuroMaticPreset, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
+    SoundDetail, SoundDetailKind,
+};
+pub use sound_detail_availability::{
+    Availability, SOUND_DETAIL_AVAILABILITY, parse_sound_detail_availability,
+    sound_detail_availability_requests,
 };
 pub use sound_mode_menu::{MENU_NAMES, MenuMode, menu_sound_mode};
 pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};

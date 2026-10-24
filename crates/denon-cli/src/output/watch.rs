@@ -1,13 +1,14 @@
 use std::io::{self, Write};
 
 use chrono::{DateTime, Local, SecondsFormat};
-use denon_core::{Changed, Event, SleepTimer, SoundModeMenu, Zone};
+use denon_core::{Changed, Event, SleepTimer, SoundDetailKind, SoundModeMenu, Zone};
 use serde::Serialize;
 
 use super::layout::{
     UNKNOWN, decibels, dirac_slot, joined, on_off, on_standby, or_unknown, sleep_minutes,
     write_json,
 };
+use super::sound_detail::{availability_name, sound_detail_text};
 use super::status::{StatusReport, connection_name};
 
 const CLOCK_FORMAT: &str = "%H:%M:%S%.3f";
@@ -202,6 +203,21 @@ pub fn describe_change(change: &Changed) -> WatchLine {
         Changed::Eco(mode) => WatchLine::new("eco", None, mode.to_string()),
         Changed::Dimmer(level) => WatchLine::new("dimmer", None, level.to_string()),
         Changed::AutoStandby(setting) => WatchLine::new("auto_standby", None, setting.to_string()),
+        Changed::SoundDetail(detail) => WatchLine::new(
+            "sound_detail",
+            None,
+            format!("{} {}", detail.kind().slug(), sound_detail_text(detail)),
+        ),
+        Changed::SoundDetailAvailability(availability) => {
+            let listed: Vec<String> = SoundDetailKind::ALL
+                .iter()
+                .filter_map(|kind| {
+                    let state = availability.get(kind)?;
+                    Some(format!("{} {}", kind.slug(), availability_name(*state)))
+                })
+                .collect();
+            WatchLine::new("sound_detail_availability", None, listed.join(", "))
+        }
         Changed::AudysseyCalibrated(calibrated) => WatchLine::new(
             "audyssey_calibrated",
             None,
@@ -279,10 +295,12 @@ pub fn describe_change(change: &Changed) -> WatchLine {
 mod tests {
     use super::*;
 
+    use std::collections::BTreeMap;
+
     use chrono::TimeZone;
     use denon_core::{
-        ChannelLevel, ConnectionState, KnownSoundModeCategory, SoundModeCategory, SoundModeMenu,
-        SoundModeMenuEntry, Source, Volume,
+        Availability, ChannelLevel, ConnectionState, KnownSoundModeCategory, SoundDetail,
+        SoundDetailKind, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, Volume,
     };
 
     #[test]
@@ -319,6 +337,31 @@ mod tests {
         let line = describe_change(&Changed::SoundModeCategory(movie));
         assert_eq!(line.event, "sound_mode_category");
         assert_eq!(line.value, "MOV");
+    }
+
+    #[test]
+    fn describe_change_sound_detail() {
+        let line = describe_change(&Changed::SoundDetail(SoundDetail::BassSync(3)));
+        assert_eq!(line.event, "sound_detail");
+        assert_eq!(line.value, "bass_sync 3");
+    }
+
+    /// The event carried no value, so `watch` could not tell what changed.
+    #[test]
+    fn describe_change_sound_detail_availability_lists_each_detail() {
+        let availability = BTreeMap::from([
+            (
+                SoundDetailKind::DialogueEnhancer,
+                Availability::NotAvailable,
+            ),
+            (SoundDetailKind::AudioDelay, Availability::Available),
+        ]);
+        let line = describe_change(&Changed::SoundDetailAvailability(availability));
+        assert_eq!(line.event, "sound_detail_availability");
+        assert_eq!(
+            line.value,
+            "dialogue_enhancer not_available, audio_delay available"
+        );
     }
 
     #[test]

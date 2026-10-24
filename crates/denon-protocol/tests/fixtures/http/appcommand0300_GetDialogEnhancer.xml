@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<rx>
+<cmd>
+<name>GetDialogEnhancer</name>
+<list>
+<param name="mode" control="0">0</param>
+</list>
+</cmd>
+</rx>

@@ -22,6 +22,12 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   - source names and usage, model, MAC address and firmware versions; afterwards, from Web
     Control, whether Audyssey is calibrated.
 
+  After going online the core also reads the sound details (Dialogue Enhancer, Audio Delay, Bass
+  Sync, Graphic EQ, Headphone EQ, Restorer, Audyssey LFC and Containment Amount, Center Spread,
+  Speaker Virtualizer, Neural:X, Dialog Control, the IMAX settings, Effect Level, Delay Time and
+  the Auro-Matic settings) and, over AppCommand0300, whether each applies in the current mode;
+  that is read again after a sound mode, Dirac slot or MultEQ change.
+
   Channel volumes arrive only when the receiver reports them; HEOS now playing is kept while
   the main zone plays a HEOS source. The snapshot also carries the receiver's capabilities
   (zone count, Dirac Live, Audyssey) so applications can hide controls the model lacks.
@@ -111,7 +117,7 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `read app-command <command>...` | Read-only AppCommand queries; only `Get…` names are accepted. |
 | `read now-playing` | What the receiver is playing, with the HEOS music source by name. |
 | `read speaker-map` | The speaker configuration. |
-| `read snapshot` | Complete state and capabilities, including MAC address, firmware versions and the serial number (known only once the receiver has sent it on its own). |
+| `read snapshot` | Complete state and capabilities, including MAC address, firmware versions, the sound details with their availability and the serial number (known only once the receiver has sent it on its own). |
 | `devices` | List the configured devices and the file they came from. |
 | `discover [host]` | Without a host, search the local network for receivers (sent from every active IPv4 network interface) and print a `config.toml` snippet (MAC address included when the receiver reports one). With a host, find further receivers through HEOS, starting from that known host. |
 
@@ -217,7 +223,9 @@ A tab shows three columns (stacked in a narrow window):
   levels, LFE and the channel levels the receiver has reported (in steps within its range), and,
   shown only because the receiver does not accept them over the network, Dynamic EQ, Dynamic
   Volume, MultEQ, reference level, Cinema EQ, dynamic compression and loudness management (greyed
-  with a note when Audyssey is not calibrated); what is playing, with the HEOS music source.
+  with a note when Audyssey is not calibrated); the sound details, read only and greyed when the
+  receiver says they do not apply in the current mode; what is playing, with the HEOS music
+  source.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter

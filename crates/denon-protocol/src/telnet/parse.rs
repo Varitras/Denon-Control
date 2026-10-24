@@ -7,6 +7,7 @@ use crate::change::{
     StateChange, Zone,
 };
 use crate::level::LEVEL_ZERO;
+use crate::sound_detail::SoundDetailKind;
 use crate::{ChannelLevel, Volume};
 
 pub(super) const ON: &str = "ON";
@@ -144,7 +145,77 @@ const RULES: &[(&str, Rule)] = &[
     ("SSFUN", source_name),
     ("SSSOD", source_usage),
     (DEVICE_INFO_FAMILY, device_info),
+    ("PSDEH ", |value| {
+        sound_detail(SoundDetailKind::DialogueEnhancer, value)
+    }),
+    ("PSDELAY ", |value| {
+        sound_detail(SoundDetailKind::AudioDelay, value)
+    }),
+    ("PSBSC ", |value| {
+        sound_detail(SoundDetailKind::BassSync, value)
+    }),
+    ("PSGEQ ", |value| {
+        sound_detail(SoundDetailKind::GraphicEq, value)
+    }),
+    ("PSHEQ ", |value| {
+        sound_detail(SoundDetailKind::HeadphoneEq, value)
+    }),
+    ("PSRSTR ", |value| {
+        sound_detail(SoundDetailKind::Restorer, value)
+    }),
+    ("PSLFC ", |value| {
+        sound_detail(SoundDetailKind::AudysseyLfc, value)
+    }),
+    ("PSCNTAMT ", |value| {
+        sound_detail(SoundDetailKind::ContainmentAmount, value)
+    }),
+    ("PSCES ", |value| {
+        sound_detail(SoundDetailKind::CenterSpread, value)
+    }),
+    ("PSSPV ", |value| {
+        sound_detail(SoundDetailKind::SpeakerVirtualizer, value)
+    }),
+    ("PSNEURAL ", |value| {
+        sound_detail(SoundDetailKind::NeuralX, value)
+    }),
+    ("PSDIC ", |value| {
+        sound_detail(SoundDetailKind::DialogControl, value)
+    }),
+    ("PSIMAX ", |value| {
+        sound_detail(SoundDetailKind::Imax, value)
+    }),
+    ("PSIMAXAUD ", |value| {
+        sound_detail(SoundDetailKind::ImaxAudio, value)
+    }),
+    ("PSIMAXHPF ", |value| {
+        sound_detail(SoundDetailKind::ImaxHighPass, value)
+    }),
+    ("PSIMAXLPF ", |value| {
+        sound_detail(SoundDetailKind::ImaxLowPass, value)
+    }),
+    ("PSIMAXSWO ", |value| {
+        sound_detail(SoundDetailKind::ImaxSubwooferOutput, value)
+    }),
+    ("PSEFF ", |value| {
+        sound_detail(SoundDetailKind::EffectLevel, value)
+    }),
+    ("PSDEL ", |value| {
+        sound_detail(SoundDetailKind::DelayTime, value)
+    }),
+    ("PSAUROPR ", |value| {
+        sound_detail(SoundDetailKind::AuroMaticPreset, value)
+    }),
+    ("PSAUROST ", |value| {
+        sound_detail(SoundDetailKind::AuroMaticStrength, value)
+    }),
+    ("PSAUROMODE ", |value| {
+        sound_detail(SoundDetailKind::AuroMaticMode, value)
+    }),
 ];
+
+fn sound_detail(kind: SoundDetailKind, value: &str) -> Option<StateChange> {
+    kind.parse(value).map(StateChange::SoundDetail)
+}
 
 /// Decodes one Telnet line (without its `\r`); never panics, invalid UTF-8 is decoded lossily.
 pub fn parse_line(line: &[u8]) -> StateChange {

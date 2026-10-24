@@ -1,13 +1,16 @@
 //! Reads that complement the Telnet state: device info on 8080, Web Control `/ajax`,
 //! AppCommand, Dirac Live and HEOS now playing.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use denon_protocol::{
-    Capabilities, DiracSlot, KnownSource, NowPlaying, Source, SpeakerMap, VolumeDisplay,
+    Availability, Capabilities, DiracSlot, KnownSource, MAXIMUM_APP_COMMANDS_PER_REQUEST,
+    NowPlaying, SOUND_DETAIL_AVAILABILITY, SoundDetailKind, Source, SpeakerMap, VolumeDisplay,
     XmlElement, app_command_request, parse_app_command_response, parse_audyssey_setup,
-    parse_device_info, parse_dirac_slots, parse_speaker_map, parse_status_lite, parse_xml_tree,
+    parse_device_info, parse_dirac_slots, parse_sound_detail_availability, parse_speaker_map,
+    parse_status_lite, parse_xml_tree, sound_detail_availability_requests,
 };
 use tokio::sync::{Mutex, MutexGuard, OnceCell, mpsc, watch};
 
@@ -20,6 +23,7 @@ use crate::http::{DeviceHttp, detect_web_control};
 pub(crate) const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
 pub(crate) const STATUS_LITE_PATH: &str = "/goform/formMainZone_MainZoneXmlStatusLite.xml";
 pub(crate) const APP_COMMAND_PATH: &str = "/goform/AppCommand.xml";
+const APP_COMMAND_0300_PATH: &str = "/goform/AppCommand0300.xml";
 /// Prefix of the AppCommand names that only read.
 const APP_COMMAND_QUERY_PREFIX: &str = "Get";
 pub(crate) const DIRAC_SLOTS_PATH: &str = "/api/list-slots";
@@ -164,8 +168,36 @@ impl Auxiliary {
         let _turn = self.take_turn().await?;
         let http = self.http()?;
         let url = http.url(self.ports.device_info, APP_COMMAND_PATH);
-        let body = http.post_xml(&url, app_command_request(commands)).await?;
-        Ok(parse_app_command_response(&body)?)
+        let mut elements = Vec::new();
+        for chunk in commands.chunks(MAXIMUM_APP_COMMANDS_PER_REQUEST) {
+            let body = http.post_xml(&url, app_command_request(chunk)).await?;
+            elements.extend(parse_app_command_response(&body)?);
+        }
+        Ok(elements)
+    }
+
+    /// Whether each sound detail applies in the current mode. Only `Get…` commands, like
+    /// `read_app_command`.
+    pub(crate) async fn read_sound_detail_availability(
+        &self,
+    ) -> Result<BTreeMap<SoundDetailKind, Availability>, Error> {
+        if let Some((invalid, _, _)) = SOUND_DETAIL_AVAILABILITY
+            .iter()
+            .find(|(command, _, _)| !is_query_name(command))
+        {
+            return Err(Error::Unsupported(format!(
+                "not an AppCommand0300 query: {invalid:?}"
+            )));
+        }
+        let _turn = self.take_turn().await?;
+        let http = self.http()?;
+        let url = http.url(self.ports.device_info, APP_COMMAND_0300_PATH);
+        let mut commands = Vec::new();
+        for request in sound_detail_availability_requests() {
+            let body = http.post_xml(&url, request).await?;
+            commands.extend(parse_app_command_response(&body)?);
+        }
+        Ok(parse_sound_detail_availability(&commands))
     }
 
     pub(crate) async fn read_now_playing(&self) -> Result<Option<NowPlaying>, Error> {
