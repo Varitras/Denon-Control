@@ -559,7 +559,7 @@ struct Editing {
 }
 
 impl Editing {
-    /// `devices`: (name, host) of the configured devices; all connect to the simulator.
+    /// `devices`: (name, host) of the configured devices; each connects to its own receiver.
     async fn online(devices: &[(&str, &str)]) -> Self {
         let simulator = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let mut receivers = BTreeMap::new();
