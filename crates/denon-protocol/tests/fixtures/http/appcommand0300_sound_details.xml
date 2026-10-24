@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<rx>
+<cmd>
+<name>GetDialogEnhancer</name>
+<list>
+<param name="mode" control="0">0</param>
+</list>
+</cmd>
+<cmd>
+<name>GetAudioDelay</name>
+<list>
+<param name="audiodelay" control="2">0</param>
+</list>
+</cmd>
+<cmd>
+<name>GetRestorerMode</name>
+<list>
+<param name="mode" control="1">0</param>
+</list>
+</cmd>
+<cmd>
+<name>GetBassSync</name>
+<list>
+<param name="basssync" control="2">0</param>
+</list>
+</cmd>
+<cmd>
+<name>GetEQSetting</name>
+<list>
+<param name="eqenable" control="0"></param>
+</list>
+</cmd>
+<cmd>
+<name>GetSurroundParameter</name>
+<list>
+<param name="cinemaeq" control="2">0</param>
+<param name="loudness" control="0"></param>
+<param name="dyncomp" control="0"></param>
+<param name="imax" control="0"></param>
+<param name="imaxaud" control="0"></param>
+<param name="imaxhpf" control="0"></param>
+<param name="imaxlpf" control="0"></param>
+<param name="imaxswo" control="0"></param>
+<param name="dialogcontrol" control="0"></param>
+<param name="lfe" control="2">0</param>
+<param name="cspread" control="0"></param>
+<param name="dtsneux" control="0"></param>
+<param name="auro3dpre" control="0"></param>
+<param name="auro3dstr" control="0"></param>
+<param name="delaytime" control="0"></param>
+<param name="effectlev" control="0"></param>
+</list>
+</cmd>
+<cmd>
+<name>GetAudyssey</name>
+<list>
+<param name="containamount" control="0"></param>
+<param name="dynamiceq" control="0"></param>
+<param name="reflevoffset" control="0"></param>
+<param name="dynamicvol" control="0"></param>
+<param name="surroundlevelcompensation" control="0"></param>
+<param name="multeq" control="0"></param>
+<param name="audysseylfc" control="0"></param>
+</list>
+</cmd>
+</rx>

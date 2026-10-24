@@ -1,6 +1,8 @@
 use denon_protocol::{
-    AuroMaticMode, AuroMaticPreset, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
-    QueryTarget, SoundDetail, SoundDetailKind, StateChange, parse_line,
+    AuroMaticMode, AuroMaticPreset, Availability, Changed, ImaxAudio, ImaxMode,
+    ImaxSubwooferOutput, Intensity, QueryTarget, ReceiverState, SOUND_DETAIL_AVAILABILITY,
+    SoundDetail, SoundDetailKind, StateChange, parse_app_command_response, parse_line,
+    parse_sound_detail_availability, sound_detail_availability_request,
 };
 
 fn detail(line: &str) -> Option<SoundDetail> {
@@ -143,4 +145,117 @@ fn longer_prefixes_win() {
         detail("PSIMAXAUD MANUAL"),
         Some(SoundDetail::ImaxAudio(ImaxAudio::Manual))
     );
+}
+
+const AVAILABILITY_FIXTURE: &str = include_str!("fixtures/http/appcommand0300_sound_details.xml");
+
+fn availability_of(xml: &str) -> std::collections::BTreeMap<SoundDetailKind, Availability> {
+    let elements = parse_app_command_response(xml).expect("response");
+    parse_sound_detail_availability(&elements)
+}
+
+#[test]
+fn state_keeps_the_latest_value_per_kind() {
+    let mut state = ReceiverState::default();
+    let low = SoundDetail::DialogueEnhancer(Intensity::Low);
+    let high = SoundDetail::DialogueEnhancer(Intensity::High);
+    assert_eq!(
+        state.apply(StateChange::SoundDetail(low)),
+        Some(Changed::SoundDetail(low))
+    );
+    assert_eq!(
+        state.apply(StateChange::SoundDetail(high)),
+        Some(Changed::SoundDetail(high))
+    );
+    assert_eq!(state.apply(StateChange::SoundDetail(high)), None);
+    assert_eq!(state.audio.sound_details.len(), 1);
+    assert_eq!(
+        state
+            .audio
+            .sound_details
+            .get(&SoundDetailKind::DialogueEnhancer),
+        Some(&high)
+    );
+}
+
+/// Multi Ch In with Dirac on (read probe 2026-10-24).
+#[test]
+fn availability_from_the_probe_response() {
+    let availability = availability_of(AVAILABILITY_FIXTURE);
+    for (kind, expected) in [
+        (SoundDetailKind::AudioDelay, Availability::Available),
+        (SoundDetailKind::BassSync, Availability::Available),
+        (
+            SoundDetailKind::DialogueEnhancer,
+            Availability::NotAvailable,
+        ),
+        (SoundDetailKind::Restorer, Availability::NotAdjustable),
+        (SoundDetailKind::CenterSpread, Availability::NotAvailable),
+        (SoundDetailKind::GraphicEq, Availability::NotAvailable),
+        (
+            SoundDetailKind::ContainmentAmount,
+            Availability::NotAvailable,
+        ),
+    ] {
+        assert_eq!(availability.get(&kind), Some(&expected), "{kind:?}");
+    }
+    for kind in [
+        SoundDetailKind::HeadphoneEq,
+        SoundDetailKind::SpeakerVirtualizer,
+        SoundDetailKind::AuroMaticMode,
+    ] {
+        assert_eq!(
+            availability.get(&kind),
+            None,
+            "{kind:?} has no 0300 parameter"
+        );
+    }
+}
+
+#[test]
+fn availability_state_reports_a_change_only_when_it_differs() {
+    let mut state = ReceiverState::default();
+    let availability = availability_of(AVAILABILITY_FIXTURE);
+    assert_eq!(
+        state.set_sound_detail_availability(availability.clone()),
+        Some(Changed::SoundDetailAvailability)
+    );
+    assert_eq!(state.set_sound_detail_availability(availability), None);
+}
+
+#[test]
+fn request_lists_every_command_once_on_its_own_lines() {
+    let body = sound_detail_availability_request();
+    for command in [
+        "GetDialogEnhancer",
+        "GetAudioDelay",
+        "GetRestorerMode",
+        "GetBassSync",
+        "GetEQSetting",
+        "GetSurroundParameter",
+        "GetAudyssey",
+    ] {
+        assert_eq!(
+            body.matches(&format!("<name>{command}</name>")).count(),
+            1,
+            "{command}"
+        );
+    }
+    for (_, parameter, _) in SOUND_DETAIL_AVAILABILITY {
+        assert!(
+            body.contains(&format!("<param name=\"{parameter}\"/>")),
+            "{parameter}"
+        );
+    }
+    assert!(
+        body.lines()
+            .filter(|line| line.contains("<cmd"))
+            .all(|line| line.trim_start().starts_with("<cmd"))
+    );
+}
+
+#[test]
+fn unknown_control_value_is_left_out() {
+    let xml = "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<rx>\n<cmd>\n<name>GetAudioDelay</name>\n<list>\n<param name=\"audiodelay\" control=\"7\">0</param>\n</list>\n</cmd>\n</rx>\n";
+    assert_eq!(availability_of(xml).get(&SoundDetailKind::AudioDelay), None);
 }
