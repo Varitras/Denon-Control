@@ -8,11 +8,12 @@ use denon_core::{
     Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Startup,
 };
 use denon_protocol::{
-    AutoStandby, Changed, Channel, ChannelLevel, Command, DimmerLevel, DynamicCompression,
-    DynamicVolumeLevel, EcoMode, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SoundDetail, SoundDetailKind,
-    SoundMode, SoundModeCategory, SoundModeMenu, Source, Volume, VolumeDisplay, Zone,
+    AutoStandby, Availability, Changed, Channel, ChannelLevel, Command, DimmerLevel,
+    DynamicCompression, DynamicVolumeLevel, EcoMode, Intensity, KnownAutoStandby, KnownChannel,
+    KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
+    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, Volume, VolumeDisplay,
+    Zone,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -1289,4 +1290,88 @@ async fn quick_start_reads_no_sound_details() {
     wait_for_connection(&mut events, ConnectionState::Online).await;
     tokio::time::sleep(EVENT_DEADLINE / 10).await;
     assert!(!sent(&receiver).iter().any(|line| is_detail_query(line)));
+}
+
+const AVAILABILITY_COMMAND: &str = "GetDialogEnhancer";
+const DIALOGUE_ENHANCER_AVAILABLE: &str = "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<rx>\n<cmd>\n<name>GetDialogEnhancer</name>\n<list>\n<param name=\"mode\" control=\"2\">0</param>\n</list>\n</cmd>\n</rx>\n";
+
+fn availability(handle: &ReceiverHandle, kind: SoundDetailKind) -> Option<Availability> {
+    handle
+        .snapshot()
+        .state
+        .audio
+        .sound_detail_availability
+        .get(&kind)
+        .copied()
+}
+
+#[tokio::test(start_paused = true)]
+async fn sound_detail_availability_is_read_after_going_online() {
+    let (_receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for(&mut events, |event| {
+        *event == Event::Changed(Changed::SoundDetailAvailability)
+    })
+    .await;
+    assert_eq!(
+        availability(&handle, SoundDetailKind::DialogueEnhancer),
+        Some(Availability::NotAvailable)
+    );
+    assert_eq!(
+        availability(&handle, SoundDetailKind::AudioDelay),
+        Some(Availability::Available)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn sound_detail_availability_is_read_again_after_a_sound_mode_change() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        !snapshot.state.audio.sound_detail_availability.is_empty()
+    })
+    .await;
+    receiver.replace_app_command(AVAILABILITY_COMMAND, DIALOGUE_ENHANCER_AVAILABLE.to_owned());
+    receiver.inject_line("MSSTEREO");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot
+            .state
+            .audio
+            .sound_detail_availability
+            .get(&SoundDetailKind::DialogueEnhancer)
+            == Some(&Availability::Available)
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stepping_through_sound_modes_reads_availability_once() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        !snapshot.state.audio.sound_detail_availability.is_empty()
+    })
+    .await;
+    let before = receiver.app_command_reads(AVAILABILITY_COMMAND);
+    for mode in ["MSSTEREO", "MSDIRECT", "MSMCH STEREO"] {
+        receiver.inject_line(mode);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), before + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_availability_read_leaves_it_unknown() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(
+        handle
+            .snapshot()
+            .state
+            .audio
+            .sound_detail_availability
+            .is_empty()
+    );
+    assert_eq!(handle.snapshot().connection, ConnectionState::Online);
 }

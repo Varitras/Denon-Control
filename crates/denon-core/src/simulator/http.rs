@@ -33,6 +33,35 @@ const APP_COMMAND_FIXTURES: &[(&str, &str)] = &[
         "GetSourceRename",
         fixture!("http/appcommand_GetSourceRename.xml"),
     ),
+    // Answers of the X3800H in Multi Ch In with Dirac on (read probe 2026-10-24).
+    (
+        "GetDialogEnhancer",
+        fixture!("http/appcommand0300_GetDialogEnhancer.xml"),
+    ),
+    (
+        "GetAudioDelay",
+        fixture!("http/appcommand0300_GetAudioDelay.xml"),
+    ),
+    (
+        "GetRestorerMode",
+        fixture!("http/appcommand0300_GetRestorerMode.xml"),
+    ),
+    (
+        "GetBassSync",
+        fixture!("http/appcommand0300_GetBassSync.xml"),
+    ),
+    (
+        "GetEQSetting",
+        fixture!("http/appcommand0300_GetEQSetting.xml"),
+    ),
+    (
+        "GetSurroundParameter",
+        fixture!("http/appcommand0300_GetSurroundParameter.xml"),
+    ),
+    (
+        "GetAudyssey",
+        fixture!("http/appcommand0300_GetAudyssey.xml"),
+    ),
 ];
 const RESPONSE_OPEN: &str = "<rx>\n";
 const RESPONSE_CLOSE: &str = "</rx>";
@@ -70,6 +99,9 @@ pub(super) struct HttpSide {
     /// Pages a test replaced, served instead of the fixture.
     replaced_ajax: Mutex<HashMap<AjaxPage, String>>,
     ajax_reads: Mutex<HashMap<AjaxPage, usize>>,
+    /// AppCommand answers a test replaced, by command name.
+    replaced_app_commands: Mutex<HashMap<String, String>>,
+    app_command_reads: Mutex<HashMap<String, usize>>,
 }
 
 impl HttpSide {
@@ -79,6 +111,8 @@ impl HttpSide {
             available: AtomicBool::new(true),
             replaced_ajax: Mutex::new(HashMap::new()),
             ajax_reads: Mutex::new(HashMap::new()),
+            replaced_app_commands: Mutex::new(HashMap::new()),
+            app_command_reads: Mutex::new(HashMap::new()),
         }
     }
 
@@ -89,6 +123,17 @@ impl HttpSide {
     pub(super) fn ajax_reads(&self, area: &str, config_type: &str) -> usize {
         let page = (area.to_owned(), config_type.to_owned());
         lock(&self.ajax_reads).get(&page).copied().unwrap_or(0)
+    }
+
+    pub(super) fn replace_app_command(&self, name: &str, body: String) {
+        lock(&self.replaced_app_commands).insert(name.to_owned(), body);
+    }
+
+    pub(super) fn app_command_reads(&self, name: &str) -> usize {
+        lock(&self.app_command_reads)
+            .get(name)
+            .copied()
+            .unwrap_or(0)
     }
 
     pub(super) fn set_available(&self, available: bool) {
@@ -304,7 +349,7 @@ fn route(side: &HttpSide, request: &Request) -> Response {
         (GET, DEVICE_INFO_PATH) => Response::ok(XML_CONTENT_TYPE, fixtures.device_info),
         (GET, STATUS_LITE_PATH) => Response::ok(XML_CONTENT_TYPE, fixtures.status_lite),
         (POST, APP_COMMAND_PATH | APP_COMMAND_0300_PATH) => {
-            Response::ok(XML_CONTENT_TYPE, &app_command_response(&request.body))
+            Response::ok(XML_CONTENT_TYPE, &app_command_response(side, &request.body))
         }
         (GET, DIRAC_SLOTS_PATH) => fixtures
             .dirac_slots
@@ -334,17 +379,24 @@ fn ajax_response(side: &HttpSide, path: &str, query: &str) -> Option<Response> {
 
 /// Answers every requested command from its fixture; one unknown command makes the whole
 /// answer the measured `<error>2</error>`.
-fn app_command_response(body: &str) -> String {
+fn app_command_response(side: &HttpSide, body: &str) -> String {
     let names = command_names(body);
     if names.is_empty() || !is_multi_line(body) {
         return EMPTY_APP_COMMAND_RESPONSE.to_owned();
     }
+    let replaced = lock(&side.replaced_app_commands).clone();
     let mut response = String::new();
     for name in names {
-        let Some((_, fixture)) = APP_COMMAND_FIXTURES
-            .iter()
-            .find(|(known, _)| *known == name)
-        else {
+        *lock(&side.app_command_reads)
+            .entry(name.to_owned())
+            .or_default() += 1;
+        let fixture = replaced.get(name).map(String::as_str).or_else(|| {
+            APP_COMMAND_FIXTURES
+                .iter()
+                .find(|(known, _)| *known == name)
+                .map(|(_, fixture)| *fixture)
+        });
+        let Some(fixture) = fixture else {
             return APP_COMMAND_ERROR.to_owned();
         };
         let Some((declaration, content)) = fixture.split_once(RESPONSE_OPEN) else {
