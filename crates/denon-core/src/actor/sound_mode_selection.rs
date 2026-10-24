@@ -3,7 +3,7 @@
 //! the receiver's own cycle across categories (probe 2026-10-24). So each decision is made again
 //! from the fresh menu after the previous command was confirmed, steps go forward from a direct
 //! entry inside the category, and a state seen before ends the selection: a step back can leave
-//! the category, and its selector then recalls the same mode again.
+//! the category, and its selector then lands on the category's default again.
 
 use std::collections::BTreeSet;
 use std::fmt;
