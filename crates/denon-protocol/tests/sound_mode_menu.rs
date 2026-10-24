@@ -52,6 +52,23 @@ fn reported_only_names() {
             "Dolby Audio - DD + Neural:X",
             KnownSoundMode::DolbyAudioDolbyDigitalWithNeuralX,
         ),
+        (
+            "Dolby Audio - Dolby TrueHD",
+            KnownSoundMode::DolbyAudioTrueHd,
+        ),
+        (
+            "Dolby Audio - TrueHD + Neural:X",
+            KnownSoundMode::DolbyAudioTrueHdWithNeuralX,
+        ),
+        (
+            "Dolby Audio - Dolby Digital Plus",
+            KnownSoundMode::DolbyAudioDolbyDigitalPlus,
+        ),
+        (
+            "Dolby Audio - DD +   + Neural:X",
+            KnownSoundMode::DolbyAudioDolbyDigitalPlusWithNeuralX,
+        ),
+        ("Dolby Atmos/DSurr", KnownSoundMode::DolbyAtmos),
     ] {
         assert_eq!(
             mode(name),
