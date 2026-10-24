@@ -6,6 +6,8 @@ use crate::change::{
     MultEqMode, SleepTimer, SoundMode, SoundModeMenu, SoundModeMenuEntry, Source, StateChange,
     Zone, shortened,
 };
+use crate::sound_detail::{SoundDetail, SoundDetailKind};
+use crate::sound_detail_availability::Availability;
 use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume, VolumeDisplay};
 
 pub const UNRECOGNISED_LINE_CAPACITY: usize = 200;
@@ -85,6 +87,10 @@ pub struct AudioState {
     pub dynamic_compression: Option<DynamicCompression>,
     pub cinema_eq: Option<bool>,
     pub loudness_management: Option<bool>,
+    pub sound_details: BTreeMap<SoundDetailKind, SoundDetail>,
+    /// From AppCommand0300; a kind missing here is unknown, a kind without a 0300 parameter
+    /// stays unknown.
+    pub sound_detail_availability: BTreeMap<SoundDetailKind, Availability>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -297,7 +303,15 @@ impl ReceiverState {
                 update(&mut menu.category, category.clone())
                     .then_some(Changed::SoundModeCategory(category))
             }
-            StateChange::Ignored { .. } | StateChange::SoundDetail(_) => None,
+            StateChange::SoundDetail(detail) => {
+                let unchanged = self.audio.sound_details.get(&detail.kind()) == Some(&detail);
+                if unchanged {
+                    return None;
+                }
+                self.audio.sound_details.insert(detail.kind(), detail);
+                Some(Changed::SoundDetail(detail))
+            }
+            StateChange::Ignored { .. } => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);
                 None
@@ -318,6 +332,17 @@ impl ReceiverState {
     pub fn set_audyssey_calibrated(&mut self, calibrated: bool) -> Option<Changed> {
         update(&mut self.audio.audyssey_calibrated, calibrated)
             .then_some(Changed::AudysseyCalibrated(calibrated))
+    }
+
+    pub fn set_sound_detail_availability(
+        &mut self,
+        availability: BTreeMap<SoundDetailKind, Availability>,
+    ) -> Option<Changed> {
+        if self.audio.sound_detail_availability == availability {
+            return None;
+        }
+        self.audio.sound_detail_availability = availability;
+        Some(Changed::SoundDetailAvailability)
     }
 
     pub fn set_speaker_map(&mut self, map: SpeakerMap) -> Option<Changed> {

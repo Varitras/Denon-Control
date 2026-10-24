@@ -492,6 +492,9 @@ pub enum Changed {
     DynamicCompression(DynamicCompression),
     CinemaEq(bool),
     LoudnessManagement(bool),
+    SoundDetail(SoundDetail),
+    /// Read the new map from `AudioState::sound_detail_availability`.
+    SoundDetailAvailability,
     Eco(EcoMode),
     Dimmer(DimmerLevel),
     AutoStandby(AutoStandby),

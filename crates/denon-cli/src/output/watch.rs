@@ -202,6 +202,9 @@ pub fn describe_change(change: &Changed) -> WatchLine {
         Changed::Eco(mode) => WatchLine::new("eco", None, mode.to_string()),
         Changed::Dimmer(level) => WatchLine::new("dimmer", None, level.to_string()),
         Changed::AutoStandby(setting) => WatchLine::new("auto_standby", None, setting.to_string()),
+        Changed::SoundDetail(_) | Changed::SoundDetailAvailability => {
+            WatchLine::new("sound_detail", None, String::new())
+        }
         Changed::AudysseyCalibrated(calibrated) => WatchLine::new(
             "audyssey_calibrated",
             None,
