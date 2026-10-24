@@ -4,6 +4,7 @@ mod capabilities;
 mod change;
 mod command;
 mod device_detail;
+mod device_services;
 mod dirac;
 mod error;
 mod heos;
@@ -28,6 +29,7 @@ pub use device_detail::{
     BluetoothOutput, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput, HdmiMonitor,
     InputMode, SpeakerSelection, VideoProcessing,
 };
+pub use device_services::{DeviceServices, device_services_request, parse_device_services};
 pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
 pub use heos::{
     ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND,

@@ -208,6 +208,9 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             None,
             format!("{} {}", detail.kind().slug(), sound_detail_text(detail)),
         ),
+        Changed::DeviceDetail(_) | Changed::DeviceServices(_) => {
+            WatchLine::new("device_detail", None, String::new())
+        }
         Changed::SoundDetailAvailability(availability) => {
             let listed: Vec<String> = SoundDetailKind::ALL
                 .iter()
