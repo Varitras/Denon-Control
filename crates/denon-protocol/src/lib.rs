@@ -7,6 +7,7 @@ mod dirac;
 mod error;
 mod heos;
 mod level;
+mod sound_detail;
 mod sound_mode_menu;
 mod speaker_map;
 mod state;
@@ -24,6 +25,10 @@ pub use heos::{
     HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying,
     PLAYER_ID_KEY, REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_music_sources, heos_now_playing,
     heos_players, parse_heos_line,
+};
+pub use sound_detail::{
+    AuroMaticMode, AuroMaticPreset, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
+    SoundDetail, SoundDetailKind,
 };
 pub use sound_mode_menu::{MENU_NAMES, MenuMode, menu_sound_mode};
 pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};

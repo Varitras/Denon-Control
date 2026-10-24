@@ -297,7 +297,7 @@ impl ReceiverState {
                 update(&mut menu.category, category.clone())
                     .then_some(Changed::SoundModeCategory(category))
             }
-            StateChange::Ignored { .. } => None,
+            StateChange::Ignored { .. } | StateChange::SoundDetail(_) => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);
                 None

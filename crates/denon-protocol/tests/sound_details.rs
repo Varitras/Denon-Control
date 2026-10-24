@@ -44,11 +44,23 @@ fn parses_every_probe_line() {
             SoundDetail::ImaxSubwooferOutput(ImaxSubwooferOutput::LfeAndMain),
         ),
         ("PSEFF 00", SoundDetail::EffectLevel(0)),
-        ("PSAUROPR MED", SoundDetail::AuroMaticPreset(AuroMaticPreset::Medium)),
-        ("PSAUROPR SPE", SoundDetail::AuroMaticPreset(AuroMaticPreset::Speech)),
+        (
+            "PSAUROPR MED",
+            SoundDetail::AuroMaticPreset(AuroMaticPreset::Medium),
+        ),
+        (
+            "PSAUROPR SPE",
+            SoundDetail::AuroMaticPreset(AuroMaticPreset::Speech),
+        ),
         ("PSAUROST 12", SoundDetail::AuroMaticStrength(12)),
-        ("PSAUROMODE EXP", SoundDetail::AuroMaticMode(AuroMaticMode::Expansion)),
-        ("PSAUROMODE DRCT", SoundDetail::AuroMaticMode(AuroMaticMode::Direct)),
+        (
+            "PSAUROMODE EXP",
+            SoundDetail::AuroMaticMode(AuroMaticMode::Expansion),
+        ),
+        (
+            "PSAUROMODE DRCT",
+            SoundDetail::AuroMaticMode(AuroMaticMode::Direct),
+        ),
     ] {
         assert_eq!(detail(line), Some(expected), "{line}");
     }
@@ -82,10 +94,28 @@ fn rejects_values_outside_the_sheet() {
 #[test]
 fn every_kind_has_a_query_whose_answer_is_that_kind() {
     let answers = [
-        "PSDEH OFF", "PSDELAY 000", "PSBSC 00", "PSGEQ OFF", "PSHEQ OFF", "PSRSTR OFF",
-        "PSLFC OFF", "PSCNTAMT 04", "PSCES OFF", "PSSPV ON", "PSNEURAL ON", "PSDIC 00",
-        "PSIMAX AUTO", "PSIMAXAUD AUTO", "PSIMAXHPF 080", "PSIMAXLPF 120", "PSIMAXSWO LFE",
-        "PSEFF 00", "PSDEL 000", "PSAUROPR MED", "PSAUROST 12", "PSAUROMODE EXP",
+        "PSDEH OFF",
+        "PSDELAY 000",
+        "PSBSC 00",
+        "PSGEQ OFF",
+        "PSHEQ OFF",
+        "PSRSTR OFF",
+        "PSLFC OFF",
+        "PSCNTAMT 04",
+        "PSCES OFF",
+        "PSSPV ON",
+        "PSNEURAL ON",
+        "PSDIC 00",
+        "PSIMAX AUTO",
+        "PSIMAXAUD AUTO",
+        "PSIMAXHPF 080",
+        "PSIMAXLPF 120",
+        "PSIMAXSWO LFE",
+        "PSEFF 00",
+        "PSDEL 000",
+        "PSAUROPR MED",
+        "PSAUROST 12",
+        "PSAUROMODE EXP",
     ];
     assert_eq!(SoundDetailKind::ALL.len(), answers.len());
     for (kind, answer) in SoundDetailKind::ALL.into_iter().zip(answers) {

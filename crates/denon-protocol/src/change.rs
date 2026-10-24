@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::sound_detail::SoundDetail;
 use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -384,6 +385,7 @@ pub enum StateChange {
     DynamicCompression(DynamicCompression),
     CinemaEq(bool),
     LoudnessManagement(bool),
+    SoundDetail(SoundDetail),
     Eco(EcoMode),
     Dimmer(DimmerLevel),
     AutoStandby(AutoStandby),
