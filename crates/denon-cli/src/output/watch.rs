@@ -288,10 +288,12 @@ pub fn describe_change(change: &Changed) -> WatchLine {
 mod tests {
     use super::*;
 
+    use std::collections::BTreeMap;
+
     use chrono::TimeZone;
     use denon_core::{
-        ChannelLevel, ConnectionState, KnownSoundModeCategory, SoundDetail, SoundModeCategory,
-        SoundModeMenu, SoundModeMenuEntry, Source, Volume,
+        Availability, ChannelLevel, ConnectionState, KnownSoundModeCategory, SoundDetail,
+        SoundDetailKind, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, Volume,
     };
 
     #[test]
@@ -335,8 +337,24 @@ mod tests {
         let line = describe_change(&Changed::SoundDetail(SoundDetail::BassSync(3)));
         assert_eq!(line.event, "sound_detail");
         assert_eq!(line.value, "bass_sync 3");
-        let line = describe_change(&Changed::SoundDetailAvailability);
+    }
+
+    /// The event carried no value, so `watch` could not tell what changed.
+    #[test]
+    fn describe_change_sound_detail_availability_lists_each_detail() {
+        let availability = BTreeMap::from([
+            (
+                SoundDetailKind::DialogueEnhancer,
+                Availability::NotAvailable,
+            ),
+            (SoundDetailKind::AudioDelay, Availability::Available),
+        ]);
+        let line = describe_change(&Changed::SoundDetailAvailability(availability));
         assert_eq!(line.event, "sound_detail_availability");
+        assert_eq!(
+            line.value,
+            "dialogue_enhancer not_available, audio_delay available"
+        );
     }
 
     #[test]
