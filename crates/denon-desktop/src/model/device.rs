@@ -4,11 +4,11 @@
 use std::collections::BTreeMap;
 
 use denon_core::{
-    Capabilities, Command, ConnectionState, DiracSlot, Error, Event, KnownSoundMode,
-    KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS,
-    QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source,
-    SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings, menu_sound_mode,
-    selection_deadline,
+    Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
+    Error, Event, KnownSoundMode, KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS,
+    MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
+    SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
+    menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
@@ -128,6 +128,9 @@ impl DeviceModel {
     /// `snapshot` is only called for events that change the state: the core has already applied
     /// the change, so the model re-reads instead of repeating the core's rules.
     pub fn apply(&mut self, event: &Event, snapshot: impl FnOnce() -> Snapshot) {
+        if let Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(_))) = event {
+            self.note_preset_switch();
+        }
         match event {
             Event::Changed(_) | Event::StateReset => self.resync(snapshot()),
             Event::Connection(connection) => self.set_connection(*connection),
@@ -144,8 +147,22 @@ impl DeviceModel {
         self.connection = connection;
     }
 
+    /// A preset switch loads another speaker configuration, so a setup read before (its present
+    /// speakers and unit come from the Web Control page) is read again. The first report after
+    /// connecting is no switch.
+    fn note_preset_switch(&mut self) {
+        let preset_known = self
+            .state
+            .device
+            .details
+            .contains_key(&DeviceDetailKind::SpeakerPreset);
+        if preset_known && self.speaker_setup_details.is_some() {
+            self.speaker_setup_reread = true;
+        }
+    }
+
     /// Whether the speaker setup must be read again: it was read before and a reconnect emptied
-    /// the state. Answered once; seen while handling events, so also with the window minimised.
+    /// the state or the speaker preset was switched. Answered once; seen while handling events, so also with the window minimised.
     pub fn take_speaker_setup_reread(&mut self) -> bool {
         std::mem::take(&mut self.speaker_setup_reread)
     }
