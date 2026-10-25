@@ -7,9 +7,9 @@ use eframe::egui::{Align, Button, Layout, RichText, Slider, SliderClamping, Ui};
 use super::theme::Tokens;
 use super::widgets::{
     CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, combo_row, labelled_row, limited_stepper_row,
-    pending_marker, section_label, stepper, toggle_row, value_row,
+    pending_marker, section_label, stepper, toggle_row,
 };
-use super::{ViewState, device_settings};
+use super::{ViewState, detail_rows, device_settings};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::zone2_settings::{zone2_setting_rows, zone2_steppers};
@@ -122,10 +122,8 @@ fn zone2_setting_controls(
             actions.push(action);
         }
     }
-    for row in zone2_setting_rows(settings) {
-        let value = row.value.map_or(UNKNOWN_VALUE, |value| tr(language, value));
-        value_row(ui, tr(language, row.label), value);
-    }
+    let rows = zone2_setting_rows(settings);
+    detail_rows::show(ui, model, language, &rows, actions);
 }
 
 /// The slider is never disabled while a volume is pending: the model paces a drag itself.

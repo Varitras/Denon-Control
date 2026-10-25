@@ -2,6 +2,7 @@
 //! state and reports actions, never sends.
 
 pub mod controls;
+pub mod detail_rows;
 pub mod device_dialog;
 pub mod device_info;
 pub mod device_settings;

@@ -11,8 +11,8 @@ use eframe::egui::{Id, PopupCloseBehavior, Ui};
 
 use super::ViewState;
 use super::widgets::{
-    CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, combo_row, combo_row_with, limited_stepper_row,
-    section_label, stepper_row, toggle_row, value_row,
+    CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, choice_row, combo_row, combo_row_with,
+    limited_stepper_row, section_label, step_row, stepper_row, toggle_row, value_row,
 };
 use crate::model::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
 use crate::model::device::{DeviceModel, sound_mode_groups, sound_mode_menu_view};
@@ -45,7 +45,7 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
         lfe_row(ui, model, language, actions);
         ui.separator();
         audio_states(ui, model, language);
-        sound_detail_rows(ui, model, language);
+        sound_detail_rows(ui, model, language, actions);
         channel_level_rows(ui, model, language, actions);
     });
     if let Some(media) = &model.state.media {
@@ -490,17 +490,37 @@ fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
 }
 
 /// Greyed when the receiver says the detail does not apply in the current mode.
-fn sound_detail_rows(ui: &mut Ui, model: &DeviceModel, language: Language) {
+fn sound_detail_rows(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
     let rows = detail_rows(&model.state.audio);
     if rows.is_empty() {
         return;
     }
     section_label(ui, tr(language, Text::SoundDetails));
     for row in rows {
+        let label = tr(language, row.label);
         let value = sound_detail_text(language, row.value);
-        ui.add_enabled_ui(row.enabled, |ui| {
-            value_row(ui, tr(language, row.label), &value);
-        });
+        let pending = row
+            .control
+            .is_some_and(|control| model.pending().is_pending(control));
+        let requested = ui
+            .add_enabled_ui(row.enabled, |ui| {
+                if let Some(step) = &row.step {
+                    return step_row(ui, label, &value, step, pending);
+                }
+                if row.choices.is_empty() {
+                    value_row(ui, label, &value);
+                    return None;
+                }
+                let text = |text: &SoundDetailText| sound_detail_text(language, *text);
+                choice_row(ui, label, &value, &row.choices, text, pending)
+            })
+            .inner;
+        actions.extend(requested);
     }
 }
 

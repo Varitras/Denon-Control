@@ -685,8 +685,10 @@ fn zone2_card_shows_hdmi_audio_through() {
     let mut state = playing_state();
     state.zone2_settings.hdmi_audio = Some(Zone2HdmiAudio::Through);
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
-    assert!(harness.query_by_label(english(Text::HdmiAudio)).is_some());
-    assert!(harness.query_by_label(english(Text::Through)).is_some());
+    assert_eq!(
+        combo_value_in_row(&harness, english(Text::HdmiAudio)).as_deref(),
+        Some(english(Text::Through))
+    );
 }
 
 #[test]
@@ -768,12 +770,10 @@ fn signal_tab_shows_hdmi_audio_output() {
     );
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
 
-    assert!(
-        harness
-            .query_by_label(english(Text::HdmiAudioOutput))
-            .is_some()
+    assert_eq!(
+        combo_value_in_row(&harness, english(Text::HdmiAudioOutput)).as_deref(),
+        Some(english(Text::Amplifier))
     );
-    assert!(harness.query_by_label(english(Text::Amplifier)).is_some());
 }
 
 #[test]
@@ -937,6 +937,15 @@ fn pick_in_row(harness: &mut Harness<'_, Fixture>, row_label: &str, choice: &str
     harness.run_steps(SETTLE_FRAMES);
 }
 
+/// What the drop-down in the row labelled `row_label` shows.
+fn combo_value_in_row(harness: &Harness<'_, Fixture>, row_label: &str) -> Option<String> {
+    let row = harness.get_by_label(row_label).rect();
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .and_then(|node| node.accesskit_node().value())
+}
+
 fn has_combo_in_row(harness: &Harness<'_, Fixture>, row_label: &str) -> bool {
     let row = harness.get_by_label(row_label).rect();
     harness
@@ -1056,6 +1065,31 @@ fn speaker_preset_needs_confirmation() {
         assert!(harness.query_by_label(question).is_none(), "{answer:?}");
         assert_eq!(harness.state().actions, expected, "{answer:?}");
     }
+}
+
+/// The held switch goes to the receiver it was picked on, even when another tab is shown when
+/// the user confirms.
+#[test]
+fn speaker_preset_confirmation_goes_to_its_device() {
+    let living_room = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+    let studio = device(STUDIO, 1, false, playing_state());
+    let mut harness = harness(vec![living_room, studio], WIDE);
+    pick_in_row(
+        &mut harness,
+        english(Text::SpeakerPreset),
+        english(Text::OutputSecond),
+    );
+    harness.state_mut().dashboard.selected = 1;
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::LoadPreset)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two))
+        )]
+    );
 }
 
 #[test]

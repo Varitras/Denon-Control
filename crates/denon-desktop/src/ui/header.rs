@@ -11,7 +11,8 @@ use crate::model::device::{DeviceModel, DeviceStatus};
 use crate::text::{Language, Text, tr};
 
 const LANGUAGE_SEPARATOR: &str = "|";
-const CONFIRMATION_ID: &str = "system-power-off-confirmation";
+const POWER_OFF_CONFIRMATION_ID: &str = "system-power-off-confirmation";
+const SPEAKER_PRESET_CONFIRMATION_ID: &str = "speaker-preset-confirmation";
 /// A label-only modal is as wide as its text; this keeps the question readable.
 const CONFIRMATION_MINIMUM_WIDTH: f32 = 320.0;
 const CONFIRMATION_BUTTON_GAP: f32 = 12.0;
@@ -184,12 +185,38 @@ fn device_menu(
 
 /// The modal asking before the whole receiver goes off; `None` while it stays open.
 pub fn confirm_system_power_off(ctx: &Context, language: Language) -> Option<Answer> {
-    let modal = Modal::new(Id::unique(CONFIRMATION_ID)).show(ctx, |ui| {
+    let question = Question {
+        id: POWER_OFF_CONFIRMATION_ID,
+        text: Text::ConfirmSwitchReceiverOff,
+        confirm: Text::SwitchOff,
+    };
+    confirm(ctx, language, &question)
+}
+
+/// The modal asking before the other speaker preset replaces the whole speaker setup.
+pub fn confirm_speaker_preset(ctx: &Context, language: Language) -> Option<Answer> {
+    let question = Question {
+        id: SPEAKER_PRESET_CONFIRMATION_ID,
+        text: Text::ConfirmSpeakerPreset,
+        confirm: Text::LoadPreset,
+    };
+    confirm(ctx, language, &question)
+}
+
+struct Question {
+    id: &'static str,
+    text: Text,
+    confirm: Text,
+}
+
+/// A yes/cancel modal; closing it counts as cancelled, `None` while it stays open.
+fn confirm(ctx: &Context, language: Language, question: &Question) -> Option<Answer> {
+    let modal = Modal::new(Id::unique(question.id)).show(ctx, |ui| {
         ui.set_min_width(CONFIRMATION_MINIMUM_WIDTH);
-        ui.label(tr(language, Text::ConfirmSwitchReceiverOff));
+        ui.label(tr(language, question.text));
         ui.add_space(CONFIRMATION_BUTTON_GAP);
         ui.horizontal(|ui| {
-            let confirmed = ui.button(tr(language, Text::SwitchOff)).clicked();
+            let confirmed = ui.button(tr(language, question.confirm)).clicked();
             let cancelled = ui.button(tr(language, Text::Cancel)).clicked();
             if confirmed {
                 return Some(Answer::Confirmed);

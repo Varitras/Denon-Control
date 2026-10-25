@@ -179,6 +179,12 @@ impl Action {
         }
     }
 
+    /// A preset switch replaces the whole speaker setup, possibly without the Dirac filter, so
+    /// the dashboard asks first.
+    pub fn needs_confirmation(&self) -> bool {
+        matches!(self, Self::SetDeviceDetail(DeviceDetail::SpeakerPreset(_)))
+    }
+
     /// A slider drag produces many absolute volumes; the sender throttles them and the core
     /// coalesces them, so they must not wait for the previous confirmation as a step does.
     pub fn ignores_pending(&self) -> bool {
