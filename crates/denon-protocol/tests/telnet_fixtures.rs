@@ -10,7 +10,13 @@ use denon_protocol::{
     Zone2AutoStandby, Zone2Setting, parse_line,
 };
 
-const FIXTURE_FILES: &[&str] = &["x3800h.txt", "x3600h.txt"];
+/// The preset switch burst (write probe 2026-10-25, `SPPR 2`) carries setup families no other
+/// capture has.
+const FIXTURE_FILES: &[&str] = &[
+    "x3800h.txt",
+    "x3600h.txt",
+    "x3800h_speaker_preset_switch.txt",
+];
 fn telnet_fixture_directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/telnet")
 }
