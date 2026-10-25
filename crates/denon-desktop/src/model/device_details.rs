@@ -143,10 +143,13 @@ fn value(detail: &DeviceDetail) -> Text {
 #[cfg(test)]
 mod tests {
     use denon_core::{
-        BluetoothOutput, DeviceDetail, DeviceServices, HdmiAudioOutput, InputMode, VideoProcessing,
+        BluetoothOutput, DeviceDetail, DeviceServices, HdmiAudioOutput, InputMode, SpeakerPreset,
+        VideoProcessing,
     };
 
     use super::*;
+    use crate::model::action::{Action, ControlId};
+    use crate::model::setting_control::Choice;
 
     fn settings_with(details: &[DeviceDetail]) -> DeviceSettings {
         let mut settings = DeviceSettings::default();
@@ -168,18 +171,73 @@ mod tests {
             [
                 DetailRow {
                     label: Text::HdmiAudioOutput,
-                    value: Some(Text::Amplifier)
+                    value: Some(Text::Amplifier),
+                    control: None,
+                    choices: Vec::new(),
                 },
                 DetailRow {
                     label: Text::VideoProcessing,
-                    value: Some(Text::Automatic)
+                    value: Some(Text::Automatic),
+                    control: None,
+                    choices: Vec::new(),
                 },
                 DetailRow {
                     label: Text::InputMode,
-                    value: Some(Text::Earc)
+                    value: Some(Text::Earc),
+                    control: None,
+                    choices: Vec::new(),
                 },
             ]
         );
+    }
+
+    #[test]
+    fn device_rows_offer_choices_for_settable_details_only() {
+        let settings = settings_with(&[
+            DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier),
+            DeviceDetail::VideoProcessing(VideoProcessing::Auto),
+        ]);
+        let rows = signal_detail_rows(&settings);
+        assert_eq!(
+            rows[0].control,
+            Some(ControlId::DeviceDetail(DeviceDetailKind::HdmiAudioOutput))
+        );
+        assert_eq!(
+            rows[0].choices,
+            [
+                Choice {
+                    text: Text::Amplifier,
+                    action: Action::SetDeviceDetail(DeviceDetail::HdmiAudioOutput(
+                        HdmiAudioOutput::Amplifier
+                    )),
+                    current: true
+                },
+                Choice {
+                    text: Text::Television,
+                    action: Action::SetDeviceDetail(DeviceDetail::HdmiAudioOutput(
+                        HdmiAudioOutput::Television
+                    )),
+                    current: false
+                },
+            ]
+        );
+        assert_eq!(rows[1].control, None);
+        assert!(rows[1].choices.is_empty());
+    }
+
+    #[test]
+    fn speaker_preset_and_transmitter_offer_their_choices() {
+        let settings = settings_with(&[
+            DeviceDetail::BluetoothTransmitter(false),
+            DeviceDetail::SpeakerPreset(SpeakerPreset::One),
+        ]);
+        let rows = device_detail_rows(&settings);
+        assert_eq!(rows[0].choices.len(), 2);
+        assert_eq!(
+            rows[1].choices[1].action,
+            Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two))
+        );
+        assert!(rows[2..].iter().all(|row| row.control.is_none()));
     }
 
     /// The receiver and the sheet call the setting Auto; "On" was a wrong word.
@@ -208,23 +266,33 @@ mod tests {
             [
                 DetailRow {
                     label: Text::BluetoothOutput,
-                    value: Some(Text::WithSpeakers)
+                    value: Some(Text::WithSpeakers),
+                    control: None,
+                    choices: Vec::new(),
                 },
                 DetailRow {
                     label: Text::AirPlay,
-                    value: Some(Text::Off)
+                    value: Some(Text::Off),
+                    control: None,
+                    choices: Vec::new(),
                 },
                 DetailRow {
                     label: Text::SpotifyConnect,
-                    value: None
+                    value: None,
+                    control: None,
+                    choices: Vec::new(),
                 },
                 DetailRow {
                     label: Text::SetupLock,
-                    value: Some(Text::On)
+                    value: Some(Text::On),
+                    control: None,
+                    choices: Vec::new(),
                 },
                 DetailRow {
                     label: Text::MenuLock,
-                    value: Some(Text::Off)
+                    value: Some(Text::Off),
+                    control: None,
+                    choices: Vec::new(),
                 },
             ]
         );

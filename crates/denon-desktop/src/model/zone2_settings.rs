@@ -146,6 +146,8 @@ pub fn zone2_setting_rows(settings: &Zone2Settings) -> Vec<DetailRow> {
 
 #[cfg(test)]
 mod tests {
+    use denon_core::{Zone2Setting, Zone2SettingKind};
+
     use super::*;
 
     #[test]
@@ -187,7 +189,35 @@ mod tests {
     }
 
     #[test]
-    fn read_only_rows_skip_unknown_values() {
+    fn zone2_rows_offer_their_choices() {
+        let settings = Zone2Settings {
+            channels: Some(Zone2Channels::Stereo),
+            high_pass: Some(false),
+            hdmi_audio: Some(Zone2HdmiAudio::Pcm),
+            auto_standby: Some(Zone2AutoStandby::TwoHours),
+            ..Zone2Settings::default()
+        };
+        let rows = zone2_setting_rows(&settings);
+        let counts: Vec<usize> = rows.iter().map(|row| row.choices.len()).collect();
+        assert_eq!(counts, [2, 2, 2, 4]);
+        assert_eq!(
+            rows[0].control,
+            Some(ControlId::Zone2Setting(Zone2SettingKind::Channels))
+        );
+        assert_eq!(
+            rows[0].choices[1].action,
+            Action::SetZone2Setting(Zone2Setting::Channels(Zone2Channels::Mono))
+        );
+        assert!(rows[1].choices.iter().any(|choice| choice.current
+            && choice.action == Action::SetZone2Setting(Zone2Setting::HighPass(false))));
+        assert_eq!(
+            rows[3].choices[3].action,
+            Action::SetZone2Setting(Zone2Setting::AutoStandby(Zone2AutoStandby::Off))
+        );
+    }
+
+    #[test]
+    fn rows_skip_unknown_values() {
         let settings = Zone2Settings {
             channels: Some(Zone2Channels::Mono),
             hdmi_audio: Some(Zone2HdmiAudio::Through),
@@ -199,15 +229,21 @@ mod tests {
             [
                 DetailRow {
                     label: Text::Zone2Channels,
-                    value: Some(Text::Mono)
+                    value: Some(Text::Mono),
+                    control: None,
+                    choices: Vec::new(),
                 },
                 DetailRow {
                     label: Text::HdmiAudio,
-                    value: Some(Text::Through)
+                    value: Some(Text::Through),
+                    control: None,
+                    choices: Vec::new(),
                 },
                 DetailRow {
                     label: Text::AutoStandby,
-                    value: Some(Text::EightHours)
+                    value: Some(Text::EightHours),
+                    control: None,
+                    choices: Vec::new(),
                 },
             ]
         );

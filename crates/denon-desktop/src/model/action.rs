@@ -388,9 +388,10 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
 #[cfg(test)]
 mod tests {
     use denon_core::{
-        Channel, ChannelLevel, Command, ConnectionState, KnownAutoStandby, KnownChannel,
-        KnownDimmerLevel, KnownSoundMode, QuietRefusal, ReceiverState, Snapshot, SoundMode, Source,
-        Volume, Zone,
+        Channel, ChannelLevel, Command, ConnectionState, DeviceDetail, DeviceDetailKind,
+        KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, QuietRefusal,
+        ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode, Source, VideoProcessing,
+        Volume, Zone, Zone2Setting, Zone2SettingKind,
     };
 
     use super::*;
@@ -751,6 +752,52 @@ mod tests {
             decibels: 13,
         };
         assert_eq!(command(&level, false), Err(Refusal::OutOfRange));
+    }
+
+    #[test]
+    fn read_value_actions_map_to_commands() {
+        let sound = Action::SetSoundDetail(SoundDetail::BassSync(3));
+        assert_eq!(
+            command(&sound, false),
+            Ok(Command::SetSoundDetail(SoundDetail::BassSync(3)))
+        );
+        assert_eq!(
+            sound.control(),
+            ControlId::SoundDetail(SoundDetailKind::BassSync)
+        );
+        let zone2 = Action::SetZone2Setting(Zone2Setting::HighPass(true));
+        assert_eq!(
+            command(&zone2, false),
+            Ok(Command::SetZone2Setting(Zone2Setting::HighPass(true)))
+        );
+        assert_eq!(
+            zone2.control(),
+            ControlId::Zone2Setting(Zone2SettingKind::HighPass)
+        );
+        let device = Action::SetDeviceDetail(DeviceDetail::Upscaler(false));
+        assert_eq!(
+            command(&device, false),
+            Ok(Command::SetDeviceDetail(DeviceDetail::Upscaler(false)))
+        );
+        assert_eq!(
+            device.control(),
+            ControlId::DeviceDetail(DeviceDetailKind::Upscaler)
+        );
+    }
+
+    #[test]
+    fn not_settable_actions_are_refused() {
+        for action in [
+            Action::SetSoundDetail(SoundDetail::NeuralX(true)),
+            Action::SetZone2Setting(Zone2Setting::Bass(1)),
+            Action::SetDeviceDetail(DeviceDetail::VideoProcessing(VideoProcessing::Game)),
+        ] {
+            assert_eq!(
+                command(&action, false),
+                Err(Refusal::Unsupported),
+                "{action:?}"
+            );
+        }
     }
 
     #[test]

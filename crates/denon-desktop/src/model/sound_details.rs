@@ -144,6 +144,8 @@ mod tests {
     use denon_core::{Availability, Intensity, SoundDetail};
 
     use super::*;
+    use crate::model::action::{Action, ControlId};
+    use crate::model::setting_control::Step;
 
     fn audio_with(details: &[SoundDetail]) -> AudioState {
         let mut audio = AudioState::default();
@@ -203,6 +205,76 @@ mod tests {
             .map(|row| row.enabled)
             .collect();
         assert_eq!(enabled, [false, true, false]);
+    }
+
+    #[test]
+    fn settable_sound_details_get_controls() {
+        let audio = audio_with(&[SoundDetail::DialogueEnhancer(Intensity::Off)]);
+        let row = &sound_detail_rows(&audio)[0];
+        assert_eq!(
+            row.control,
+            Some(ControlId::SoundDetail(SoundDetailKind::DialogueEnhancer))
+        );
+        assert_eq!(row.choices.len(), 4);
+        let current: Vec<bool> = row.choices.iter().map(|choice| choice.current).collect();
+        assert_eq!(current, [true, false, false, false]);
+        assert_eq!(
+            row.choices[1].action,
+            Action::SetSoundDetail(SoundDetail::DialogueEnhancer(Intensity::Low))
+        );
+        assert_eq!(row.step, None);
+
+        let lowest = &sound_detail_rows(&audio_with(&[SoundDetail::AudioDelay(0)]))[0];
+        assert!(lowest.choices.is_empty());
+        assert_eq!(
+            lowest.step,
+            Some(Step {
+                down: None,
+                up: Some(Action::SetSoundDetail(SoundDetail::AudioDelay(1)))
+            })
+        );
+        let highest = &sound_detail_rows(&audio_with(&[SoundDetail::AudioDelay(500)]))[0];
+        assert_eq!(highest.step.as_ref().and_then(|step| step.up.clone()), None);
+    }
+
+    #[test]
+    fn imax_filters_offer_the_sheet_frequencies() {
+        let audio = audio_with(&[SoundDetail::ImaxHighPass(80), SoundDetail::ImaxLowPass(120)]);
+        let rows = sound_detail_rows(&audio);
+        assert_eq!(rows[0].choices.len(), 11);
+        assert_eq!(rows[1].choices.len(), 9);
+        assert_eq!(
+            rows[0].choices[0].text,
+            SoundDetailText::Amount {
+                amount: 40,
+                unit: Unit::Hertz
+            }
+        );
+    }
+
+    #[test]
+    fn shown_only_sound_details_get_no_control() {
+        let audio = audio_with(&[SoundDetail::GraphicEq(false), SoundDetail::NeuralX(true)]);
+        for row in sound_detail_rows(&audio) {
+            assert_eq!(row.control, None);
+            assert!(row.choices.is_empty());
+            assert_eq!(row.step, None);
+        }
+    }
+
+    #[test]
+    fn unavailable_settable_detail_stays_disabled() {
+        let mut audio = audio_with(&[SoundDetail::Imax(ImaxMode::Auto)]);
+        audio
+            .sound_detail_availability
+            .insert(SoundDetailKind::Imax, Availability::NotAvailable);
+        let row = &sound_detail_rows(&audio)[0];
+        assert!(!row.enabled);
+        assert_eq!(
+            row.control,
+            Some(ControlId::SoundDetail(SoundDetailKind::Imax))
+        );
+        assert_eq!(row.choices.len(), 2);
     }
 
     #[test]
