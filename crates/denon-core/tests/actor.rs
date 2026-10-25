@@ -1429,8 +1429,8 @@ async fn sound_detail_availability_is_read_again_after_a_sound_detail_change() {
     .await;
 }
 
-/// The detail reads after going online report each detail for the first time; that is no change
-/// and must not cost a second availability read.
+/// The detail reads after going online report every detail; they must not cost a second
+/// availability read.
 #[tokio::test(start_paused = true)]
 async fn first_sound_detail_reports_read_availability_once() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
