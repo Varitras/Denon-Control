@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    Capabilities, Command, QueryTarget, StateChange, Zone2AutoStandby, Zone2Channel, Zone2Channels,
-    Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, encode, parse_line,
+    Capabilities, Changed, Command, ProtocolError, QueryTarget, ReceiverState, StateChange,
+    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
+    encode, parse_line,
 };
 
 fn setting(line: &str) -> Option<Zone2Setting> {
@@ -150,4 +151,93 @@ fn zone2_setting_queries_need_zone2() {
             "{kind:?}"
         );
     }
+}
+
+#[test]
+fn state_keeps_the_latest_zone2_setting() {
+    let mut state = ReceiverState::default();
+    let left = level(Zone2Channel::FrontLeft, 1);
+    let right = level(Zone2Channel::FrontRight, 0);
+    assert_eq!(
+        state.apply(StateChange::Zone2Setting(left)),
+        Some(Changed::Zone2Setting(left))
+    );
+    assert_eq!(
+        state.apply(StateChange::Zone2Setting(right)),
+        Some(Changed::Zone2Setting(right))
+    );
+    assert_eq!(state.zone2_settings.front_left, Some(1));
+    assert_eq!(state.zone2_settings.front_right, Some(0));
+    assert_eq!(state.apply(StateChange::Zone2Setting(left)), None);
+    let hdmi = Zone2Setting::HdmiAudio(Zone2HdmiAudio::Pcm);
+    state.apply(StateChange::Zone2Setting(hdmi));
+    assert_eq!(state.zone2_settings.hdmi_audio, Some(Zone2HdmiAudio::Pcm));
+}
+
+fn encoded(command: Command) -> String {
+    encode(&command, Some(&capabilities(2))).unwrap_or_else(|error| panic!("{command:?}: {error}"))
+}
+
+#[test]
+fn encodes_zone2_sets() {
+    assert_eq!(encoded(Command::Zone2Bass(2)), "Z2PSBAS 52");
+    assert_eq!(encoded(Command::Zone2Treble(-3)), "Z2PSTRE 47");
+    assert_eq!(
+        encoded(Command::Zone2ChannelLevel {
+            channel: Zone2Channel::FrontLeft,
+            decibels: 1
+        }),
+        "Z2CVFL 51"
+    );
+    assert_eq!(
+        encoded(Command::Zone2ChannelLevel {
+            channel: Zone2Channel::FrontRight,
+            decibels: -12
+        }),
+        "Z2CVFR 38"
+    );
+}
+
+#[test]
+fn refuses_zone2_sets_out_of_range() {
+    let refused = [
+        Command::Zone2Bass(11),
+        Command::Zone2Treble(-11),
+        Command::Zone2ChannelLevel {
+            channel: Zone2Channel::FrontLeft,
+            decibels: 13,
+        },
+        Command::Zone2ChannelLevel {
+            channel: Zone2Channel::FrontRight,
+            decibels: -13,
+        },
+    ];
+    for command in refused {
+        assert!(
+            matches!(
+                encode(&command, Some(&capabilities(2))),
+                Err(ProtocolError::OutOfRange { .. })
+            ),
+            "{command:?}"
+        );
+    }
+    assert!(encode(&Command::Zone2Bass(0), Some(&capabilities(1))).is_err());
+}
+
+/// A level set's echo carries both channels; only the set channel's line confirms it.
+#[test]
+fn zone2_level_set_is_confirmed_by_its_own_line() {
+    let command = Command::Zone2ChannelLevel {
+        channel: Zone2Channel::FrontLeft,
+        decibels: 1,
+    };
+    let rule = command.confirmation();
+    assert!(rule.is_confirmed_by(&parse_line(b"Z2CVFL 51")));
+    assert!(!rule.is_confirmed_by(&parse_line(b"Z2CVFR 50")));
+    assert!(!rule.is_confirmed_by(&parse_line(b"Z2CVFL 50")));
+    assert!(
+        Command::Zone2Bass(2)
+            .confirmation()
+            .is_confirmed_by(&parse_line(b"Z2PSBAS 52"))
+    );
 }
