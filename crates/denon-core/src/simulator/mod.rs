@@ -290,6 +290,17 @@ impl SimulatedReceiver {
         self.heos.close_all();
     }
 
+    /// Serves `body` as `Deviceinfo.xml` from now on, like another model; set it before a
+    /// client connects, because the capabilities are read once per synchronisation.
+    pub fn replace_device_info(&self, body: String) {
+        self.http.replace_device_info(body);
+    }
+
+    /// The profile's `Deviceinfo.xml`.
+    pub fn device_info(&self) -> &'static str {
+        self.profile.fixtures().device_info
+    }
+
     /// Serves `body` for the Web Control page `area` / `type=config_type` from now on, like a
     /// receiver whose page content changed.
     pub fn replace_ajax_page(&self, area: &str, config_type: &str, body: String) {

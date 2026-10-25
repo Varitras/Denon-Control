@@ -1579,3 +1579,32 @@ async fn zone2_bass_set_is_confirmed_with_zone2_off() {
     assert_eq!(settings.front_right, Some(-3));
     assert_eq!(settings.front_left, Some(0));
 }
+
+/// On a one-zone model every zone 2 query is unsupported; reading the zone 2
+/// settings must stay no error, or `read snapshot` fails as a whole.
+#[tokio::test(start_paused = true)]
+async fn reading_zone2_settings_on_a_single_zone_model_is_no_error() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let one_zone = receiver.device_info().replace(
+        "<DeviceZones>2</DeviceZones>",
+        "<DeviceZones>1</DeviceZones>",
+    );
+    receiver.replace_device_info(one_zone);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    assert_eq!(
+        handle
+            .snapshot()
+            .capabilities
+            .map(|capabilities| capabilities.zones),
+        Some(1)
+    );
+    handle.read_zone2_settings().await.expect("no error");
+    assert!(
+        !sent(&receiver)
+            .iter()
+            .any(|line| is_zone2_setting_query(line)),
+        "{:?}",
+        sent(&receiver)
+    );
+}
