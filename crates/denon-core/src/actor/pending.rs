@@ -193,6 +193,23 @@ mod tests {
         }
     }
 
+    /// A list query is confirmed only by its `END` line; queued behind
+    /// the other lists that came ~0.6 s after sending, too close to the normal second.
+    #[test]
+    fn speaker_setup_lists_get_the_list_deadline() {
+        use denon_protocol::SpeakerSetupKind;
+        for kind in SpeakerSetupKind::ALL {
+            let command = Command::Query(QueryTarget::SpeakerSetup(kind));
+            let expected = if kind.has_end_marker() {
+                SPEAKER_SETUP_LIST_CONFIRM_DEADLINE
+            } else {
+                COMMAND_CONFIRM_DEADLINE
+            };
+            assert_eq!(confirm_deadline(&command), expected, "{kind:?}");
+        }
+        assert!(SPEAKER_SETUP_LIST_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
+    }
+
     fn volume_change(digits: &str) -> StateChange {
         StateChange::ZoneVolume {
             zone: Zone::Main,

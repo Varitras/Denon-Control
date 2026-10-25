@@ -570,6 +570,42 @@ mod tests {
         }
     }
 
+    /// A reconnect empties the state; the model asks for a new speaker
+    /// setup read once it is online again, also while the window is minimised (no `ui()` then).
+    #[test]
+    fn speaker_setup_reads_again_after_a_reconnect() {
+        let mut model = online_model();
+        assert!(!model.take_speaker_setup_reread());
+        model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+        let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(!model.take_speaker_setup_reread(), "no reconnect yet");
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        model.apply(
+            &Event::Connection(ConnectionState::Synchronising),
+            no_snapshot,
+        );
+        assert!(!model.take_speaker_setup_reread(), "not online yet");
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(model.take_speaker_setup_reread());
+        assert!(!model.take_speaker_setup_reread(), "asked once");
+    }
+
+    #[test]
+    fn speaker_setup_never_read_is_not_read_after_a_reconnect() {
+        let mut model = online_model();
+        let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(!model.take_speaker_setup_reread());
+    }
+
     fn online_model() -> DeviceModel {
         DeviceModel::from_snapshot("Living room", snapshot(ConnectionState::Online, 2))
     }

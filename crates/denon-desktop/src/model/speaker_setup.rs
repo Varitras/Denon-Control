@@ -177,6 +177,15 @@ mod tests {
         assert_eq!(distance_step(1800, &feet, true), None);
     }
 
+    /// A value already above the maximum must not become smaller on
+    /// "up"; down still steps by one unit.
+    #[test]
+    fn step_from_above_the_maximum_never_moves_against_its_direction() {
+        let milliseconds = probe_layout(DistanceUnit::Milliseconds);
+        assert_eq!(distance_step(600, &milliseconds, true), None);
+        assert_eq!(distance_step(600, &milliseconds, false), Some(599));
+    }
+
     #[test]
     fn distance_steps_per_unit() {
         let metres = probe_layout(DistanceUnit::Metres);
