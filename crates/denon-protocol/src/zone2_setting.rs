@@ -228,9 +228,11 @@ impl Zone2Setting {
     }
 }
 
-/// Two digits, 50 = 0 dB.
+/// Two digits, 50 = 0 dB. Widened, so a value outside every range still gives a line (which the
+/// parser then refuses) instead of overflowing.
 fn level(decibels: i8) -> String {
-    format!("{:0LEVEL_DIGITS$}", LEVEL_ZERO + decibels)
+    let digits = i16::from(LEVEL_ZERO) + i16::from(decibels);
+    format!("{digits:0LEVEL_DIGITS$}")
 }
 
 /// Exactly two digits, 50 = 0 dB, within `range`; anything else stays unparsed.
