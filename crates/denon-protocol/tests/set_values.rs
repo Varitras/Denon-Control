@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use denon_protocol::{
     Capabilities, Command, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput,
     ProtocolError, SoundDetail, SoundDetailKind, SpeakerPreset, StateChange, VideoProcessing,
-    Zone2HdmiAudio, Zone2Setting, encode, parse_line,
+    Zone2Channel, Zone2HdmiAudio, Zone2Setting, encode, parse_line,
 };
 
 fn capabilities(zones: u8) -> Capabilities {
@@ -203,5 +203,30 @@ fn queries_and_set_prefixes_agree() {
             stem(kind.prefix()),
             "{kind:?}"
         );
+    }
+}
+
+/// The answer form was built before the settable check, and a level
+/// far outside the range overflowed (a panic in debug builds).
+#[test]
+fn extreme_zone2_levels_are_refused_without_a_panic() {
+    for decibels in [i8::MIN, -51, 78, i8::MAX] {
+        for setting in [
+            Zone2Setting::Bass(decibels),
+            Zone2Setting::Treble(decibels),
+            Zone2Setting::ChannelLevel {
+                channel: Zone2Channel::FrontLeft,
+                decibels,
+            },
+        ] {
+            let _ = setting.to_telnet();
+            let command = Command::SetZone2Setting(setting);
+            assert!(
+                encode(&command, Some(&capabilities(2))).is_err(),
+                "{setting:?}"
+            );
+        }
+        let bass = Command::Zone2Bass(decibels);
+        assert!(encode(&bass, Some(&capabilities(2))).is_err(), "{decibels}");
     }
 }
