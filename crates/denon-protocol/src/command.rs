@@ -4,7 +4,7 @@ use crate::change::{
 };
 use crate::device_detail::DeviceDetailKind;
 use crate::sound_detail::SoundDetailKind;
-use crate::speaker_setup::SpeakerSetupKind;
+use crate::speaker_setup::{CrossoverGroup, SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::{Zone2Channel, Zone2Setting, Zone2SettingKind};
 use crate::{ChannelLevel, Volume};
 
@@ -97,6 +97,24 @@ pub enum Command {
         channel: Zone2Channel,
         decibels: i8,
     },
+    /// Setup (calibration) level of one speaker; works while a Dirac filter locks the setup
+    /// menu (probe 2026-10-25).
+    SpeakerLevel {
+        channel: KnownChannel,
+        level: ChannelLevel,
+    },
+    /// Raw in the unit of the Web Control distances page (centimetres or 0.1 ms).
+    SpeakerDistance {
+        channel: KnownChannel,
+        raw: u16,
+    },
+    Crossover {
+        group: CrossoverGroup,
+        hertz: u16,
+    },
+    /// Decibels relative to flat.
+    TactileTransducerLevel(i8),
+    TactileTransducerLowPass(u16),
     Query(QueryTarget),
 }
 
@@ -398,6 +416,30 @@ impl Command {
                     channel: *channel,
                     decibels: *decibels,
                 })
+            }
+            Self::SpeakerLevel { channel, level } => {
+                StateChange::SpeakerSetup(SpeakerSetupLine::Level {
+                    channel: Channel::Known(*channel),
+                    level: *level,
+                })
+            }
+            Self::SpeakerDistance { channel, raw } => {
+                StateChange::SpeakerSetup(SpeakerSetupLine::Distance {
+                    channel: Channel::Known(*channel),
+                    raw: *raw,
+                })
+            }
+            Self::Crossover { group, hertz } => {
+                StateChange::SpeakerSetup(SpeakerSetupLine::Crossover {
+                    group: *group,
+                    hertz: *hertz,
+                })
+            }
+            Self::TactileTransducerLevel(decibels) => {
+                StateChange::SpeakerSetup(SpeakerSetupLine::TactileTransducerLevel(*decibels))
+            }
+            Self::TactileTransducerLowPass(hertz) => {
+                StateChange::SpeakerSetup(SpeakerSetupLine::TactileTransducerLowPass(*hertz))
             }
             Self::SelectSoundModeCategory(_) => {
                 return ConfirmationRule::Family(ChangeFamily::SoundModeOrCategory);

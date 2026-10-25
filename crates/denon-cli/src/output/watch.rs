@@ -210,6 +210,8 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             None,
             format!("{} {}", detail.kind().slug(), sound_detail_text(detail)),
         ),
+        // Filled in with the CLI task of the speaker setup.
+        Changed::SpeakerSetup(_) => WatchLine::new("speaker_setup", None, String::new()),
         Changed::Zone2Setting(setting) => WatchLine::new(
             "zone2_setting",
             None,

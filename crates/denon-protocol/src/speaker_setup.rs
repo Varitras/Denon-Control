@@ -2,11 +2,12 @@
 //! the tactile transducer. None of these families is in the protocol sheet; formats, ranges and
 //! the silent refusal of values outside them were measured on the X3800H (probes 2026-10-25).
 
+use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 use crate::change::{Channel, KnownChannel};
 use crate::level::LEVEL_ZERO;
-use crate::{ChannelLevel, LEVEL_LIMIT_DECIBELS};
+use crate::{ChannelLevel, LEVEL_LIMIT_DECIBELS, XmlElement};
 
 /// The crossover and tactile low-pass choices of the Web Control app (`speakers` 6); its `0`
 /// has no known meaning and is left out.
@@ -19,6 +20,48 @@ const DISTANCE_DIGITS: usize = 4;
 const HERTZ_DIGITS: usize = 3;
 const TACTILE_LEVEL_DIGITS: usize = 2;
 const VALUE_SEPARATOR: char = ' ';
+const UNIT_ELEMENT: &str = "Unit";
+const MILLISECONDS_MAXIMUM_ELEMENT: &str = "MsecMax";
+const LIST_ELEMENT: &str = "List";
+const INDEX_ATTRIBUTE: &str = "index";
+/// The distances page's own speaker index table (the receiver's Web Control script, distances component);
+/// the level and crossover pages use other tables.
+const DISTANCE_PAGE_CHANNELS: [KnownChannel; 34] = [
+    KnownChannel::FrontLeft,
+    KnownChannel::FrontRight,
+    KnownChannel::Center,
+    KnownChannel::Subwoofer,
+    KnownChannel::Subwoofer2,
+    KnownChannel::Subwoofer3,
+    KnownChannel::Subwoofer4,
+    KnownChannel::SurroundLeft,
+    KnownChannel::SurroundRight,
+    KnownChannel::SurroundBackLeft,
+    KnownChannel::SurroundBackRight,
+    KnownChannel::SurroundBack,
+    KnownChannel::FrontWideLeft,
+    KnownChannel::FrontWideRight,
+    KnownChannel::FrontHeightLeft,
+    KnownChannel::FrontHeightRight,
+    KnownChannel::FrontDolbyLeft,
+    KnownChannel::FrontDolbyRight,
+    KnownChannel::TopFrontLeft,
+    KnownChannel::TopFrontRight,
+    KnownChannel::TopMiddleLeft,
+    KnownChannel::TopMiddleRight,
+    KnownChannel::SurroundDolbyLeft,
+    KnownChannel::SurroundDolbyRight,
+    KnownChannel::TopRearLeft,
+    KnownChannel::TopRearRight,
+    KnownChannel::SurroundHeightLeft,
+    KnownChannel::SurroundHeightRight,
+    KnownChannel::RearHeightLeft,
+    KnownChannel::RearHeightRight,
+    KnownChannel::BackDolbyLeft,
+    KnownChannel::BackDolbyRight,
+    KnownChannel::CenterHeight,
+    KnownChannel::TopSurround,
+];
 
 /// Speaker groups of `SSCFR`, one crossover each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -254,4 +297,124 @@ fn digits_of_length(value: &str, length: usize) -> Option<u16> {
 fn offered_hertz(value: &str) -> Option<u16> {
     let hertz = digits_of_length(value, HERTZ_DIGITS)?;
     CROSSOVER_HERTZ.contains(&hertz).then_some(hertz)
+}
+
+/// The speaker setup as the receiver reported it; a value missing from a map is unknown.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpeakerSetup {
+    /// `SSSPC` name -> value; a name sent twice keeps the latest value.
+    pub configuration: BTreeMap<String, String>,
+    pub levels: BTreeMap<Channel, ChannelLevel>,
+    pub distances: BTreeMap<Channel, u16>,
+    pub crossovers: BTreeMap<CrossoverGroup, u16>,
+    pub tactile_transducer: TactileTransducer,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TactileTransducer {
+    pub on: Option<bool>,
+    /// Decibels relative to flat.
+    pub level: Option<i8>,
+    pub low_pass: Option<u16>,
+}
+
+impl SpeakerSetup {
+    /// `true` when the stored value changed.
+    pub(crate) fn store(&mut self, line: &SpeakerSetupLine) -> bool {
+        match line {
+            SpeakerSetupLine::Configuration { name, value } => {
+                store_entry(&mut self.configuration, name.clone(), value.clone())
+            }
+            SpeakerSetupLine::Level { channel, level } => {
+                store_entry(&mut self.levels, channel.clone(), *level)
+            }
+            SpeakerSetupLine::Distance { channel, raw } => {
+                store_entry(&mut self.distances, channel.clone(), *raw)
+            }
+            SpeakerSetupLine::Crossover { group, hertz } => {
+                store_entry(&mut self.crossovers, *group, *hertz)
+            }
+            SpeakerSetupLine::TactileTransducerOn(on) => {
+                store_value(&mut self.tactile_transducer.on, *on)
+            }
+            SpeakerSetupLine::TactileTransducerLevel(decibels) => {
+                store_value(&mut self.tactile_transducer.level, *decibels)
+            }
+            SpeakerSetupLine::TactileTransducerLowPass(hertz) => {
+                store_value(&mut self.tactile_transducer.low_pass, *hertz)
+            }
+        }
+    }
+}
+
+fn store_entry<K: Ord, V: PartialEq>(map: &mut BTreeMap<K, V>, key: K, value: V) -> bool {
+    if map.get(&key) == Some(&value) {
+        return false;
+    }
+    map.insert(key, value);
+    true
+}
+
+fn store_value<T: PartialEq>(slot: &mut Option<T>, value: T) -> bool {
+    if slot.as_ref() == Some(&value) {
+        return false;
+    }
+    *slot = Some(value);
+    true
+}
+
+/// `<Unit>` of the Web Control distances page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DistanceUnit {
+    /// Raw centimetres.
+    Metres,
+    /// Raw centimetres, shown as feet.
+    Feet,
+    /// Raw tenths of a millisecond.
+    Milliseconds,
+}
+
+impl DistanceUnit {
+    fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "1" => Some(Self::Metres),
+            "2" => Some(Self::Feet),
+            "3" => Some(Self::Milliseconds),
+            _ => None,
+        }
+    }
+}
+
+/// What only the Web Control distances page tells: the unit and the present speakers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeakerLayout {
+    pub unit: DistanceUnit,
+    /// `<MsecMax>`, the upper end in milliseconds.
+    pub maximum_milliseconds: u16,
+    /// In the page's order.
+    pub channels: Vec<KnownChannel>,
+}
+
+/// `None` when the page has no known unit or no maximum; indices outside the table are skipped.
+pub fn parse_speaker_layout(page: &XmlElement) -> Option<SpeakerLayout> {
+    let unit = DistanceUnit::from_code(page.child_text(UNIT_ELEMENT)?)?;
+    let maximum_milliseconds = page
+        .child_text(MILLISECONDS_MAXIMUM_ELEMENT)?
+        .parse()
+        .ok()?;
+    let channels = page
+        .child(LIST_ELEMENT)
+        .map(|list| {
+            list.children
+                .iter()
+                .filter_map(|speaker| speaker.attributes.get(INDEX_ATTRIBUTE)?.parse().ok())
+                .filter_map(|index: usize| DISTANCE_PAGE_CHANNELS.get(index).copied())
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(SpeakerLayout {
+        unit,
+        maximum_milliseconds,
+        channels,
+    })
 }

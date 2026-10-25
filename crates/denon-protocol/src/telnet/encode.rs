@@ -5,6 +5,7 @@ use super::parse::{FIRST_SUBWOOFER, OFF, ON, STANDBY};
 use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, Zone};
 use crate::command::{Command, QueryTarget};
 use crate::level::LEVEL_ZERO;
+use crate::speaker_setup::{CROSSOVER_HERTZ, MAXIMUM_DISTANCE_RAW, TACTILE_LEVEL_DECIBELS};
 use crate::volume::MAXIMUM_SET_VOLUME;
 use crate::zone2_setting::{ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS};
 use crate::{Capabilities, ChannelLevel, ProtocolError, Volume};
@@ -52,6 +53,12 @@ const CHANNEL_LEVEL: &str = "CV";
 const ZONE2_BASS: &str = "Z2PSBAS ";
 const ZONE2_TREBLE: &str = "Z2PSTRE ";
 const ZONE2_CHANNEL_LEVEL: &str = "Z2CV";
+const SPEAKER_LEVEL: &str = "SSLEV";
+const SPEAKER_DISTANCE: &str = "SSSDE";
+const CROSSOVER: &str = "SSCFR";
+const TACTILE_LEVEL: &str = "SSTTRLEV ";
+const TACTILE_LOW_PASS: &str = "SSTTRLPF ";
+const DISTANCE_MINIMUM_RAW: u16 = 0;
 
 enum Requirement {
     Dirac,
@@ -130,6 +137,11 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::Dimmer(_)
         | Command::AutoStandby(_)
         | Command::StepChannelLevel { .. }
+        | Command::SpeakerLevel { .. }
+        | Command::SpeakerDistance { .. }
+        | Command::Crossover { .. }
+        | Command::TactileTransducerLevel(_)
+        | Command::TactileTransducerLowPass(_)
         | Command::SelectSoundModeCategory(_)
         | Command::StepSoundMode { .. }
         | Command::Query(
@@ -363,6 +375,31 @@ fn encode_line(
             let prefix = format!("{ZONE2_CHANNEL_LEVEL}{} ", channel.token());
             zone2_level(&prefix, &ZONE2_CHANNEL_LEVEL_DECIBELS, *decibels)
         }
+        Command::SpeakerLevel { channel, level } => {
+            let limits = -LEVEL_LIMIT_DECIBELS..=LEVEL_LIMIT_DECIBELS;
+            require_within(level.decibels(), &limits)?;
+            Ok(format!(
+                "{SPEAKER_LEVEL}{} {}",
+                channel.token(),
+                level.to_telnet()
+            ))
+        }
+        Command::SpeakerDistance { channel, raw } => {
+            require_within(*raw, &(DISTANCE_MINIMUM_RAW..=MAXIMUM_DISTANCE_RAW))?;
+            Ok(format!("{SPEAKER_DISTANCE}{} {raw:04}", channel.token()))
+        }
+        Command::Crossover { group, hertz } => {
+            require_offered_hertz(*hertz)?;
+            Ok(format!("{CROSSOVER}{} {hertz:03}", group.token()))
+        }
+        Command::TactileTransducerLevel(decibels) => {
+            require_within(*decibels, &TACTILE_LEVEL_DECIBELS)?;
+            Ok(format!("{TACTILE_LEVEL}{:02}", LEVEL_ZERO + decibels))
+        }
+        Command::TactileTransducerLowPass(hertz) => {
+            require_offered_hertz(*hertz)?;
+            Ok(format!("{TACTILE_LOW_PASS}{hertz:03}"))
+        }
         Command::Query(target) => Ok(target.telnet().to_owned()),
     }
 }
@@ -422,6 +459,16 @@ fn select_sound_mode(mode: &SoundMode) -> Result<String, ProtocolError> {
 fn bass_treble(prefix: &str, decibels: i8) -> Result<String, ProtocolError> {
     require_within(decibels, &BASS_TREBLE_DECIBELS)?;
     Ok(format!("{prefix}{:02}", LEVEL_ZERO + decibels))
+}
+
+/// The receiver silently ignores a crossover it does not offer (`050`, probe 2026-10-25).
+fn require_offered_hertz(hertz: u16) -> Result<(), ProtocolError> {
+    if CROSSOVER_HERTZ.contains(&hertz) {
+        return Ok(());
+    }
+    let lowest = CROSSOVER_HERTZ[0];
+    let highest = CROSSOVER_HERTZ[CROSSOVER_HERTZ.len() - 1];
+    Err(out_of_range(hertz, lowest, highest))
 }
 
 /// Zone 2 tone and levels are set absolutely, 50 = 0 dB.

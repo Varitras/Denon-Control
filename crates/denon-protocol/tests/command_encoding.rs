@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    Capabilities, ChannelLevel, CoalescingKey, Command, DeviceDetailKind, KnownAutoStandby,
-    KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource,
-    ProtocolError, QueryTarget, SoundDetailKind, SoundMode, Source, SpeakerSetupKind, StateChange,
-    Volume, Zone, Zone2Channel, Zone2SettingKind, encode, parse_line,
+    CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, CrossoverGroup,
+    DeviceDetailKind, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
+    KnownSoundModeCategory, KnownSource, ProtocolError, QueryTarget, SoundDetailKind, SoundMode,
+    Source, SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel, Zone2SettingKind, encode,
+    parse_line,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -876,6 +877,20 @@ fn set_command_prototypes() -> Vec<Command> {
             channel: Zone2Channel::FrontLeft,
             decibels: 0,
         },
+        Command::SpeakerLevel {
+            channel: KnownChannel::FrontLeft,
+            level: level("50"),
+        },
+        Command::SpeakerDistance {
+            channel: KnownChannel::SurroundLeft,
+            raw: 40,
+        },
+        Command::Crossover {
+            group: CrossoverGroup::Front,
+            hertz: 80,
+        },
+        Command::TactileTransducerLevel(0),
+        Command::TactileTransducerLowPass(80),
     ]
 }
 
@@ -959,6 +974,30 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
             .flat_map(|zone| (1..=5).map(|slot| Command::QuickSelectRecall { zone: *zone, slot }))
             .collect(),
         Command::Lfe(_) => [0, -5, -10].map(Command::Lfe).to_vec(),
+        Command::SpeakerLevel { .. } => ["38", "505", "62"]
+            .map(|digits| Command::SpeakerLevel {
+                channel: KnownChannel::FrontLeft,
+                level: level(digits),
+            })
+            .to_vec(),
+        Command::SpeakerDistance { .. } => [0, 40, 1800]
+            .map(|raw| Command::SpeakerDistance {
+                channel: KnownChannel::SurroundLeft,
+                raw,
+            })
+            .to_vec(),
+        Command::Crossover { .. } => CROSSOVER_HERTZ
+            .map(|hertz| Command::Crossover {
+                group: CrossoverGroup::Front,
+                hertz,
+            })
+            .to_vec(),
+        Command::TactileTransducerLevel(_) => {
+            [-10, 0, 10].map(Command::TactileTransducerLevel).to_vec()
+        }
+        Command::TactileTransducerLowPass(_) => CROSSOVER_HERTZ
+            .map(Command::TactileTransducerLowPass)
+            .to_vec(),
         Command::Zone2Bass(_) => [-10, 0, 10].map(Command::Zone2Bass).to_vec(),
         Command::Zone2Treble(_) => [-10, 0, 10].map(Command::Zone2Treble).to_vec(),
         Command::Zone2ChannelLevel { .. } => [Zone2Channel::FrontLeft, Zone2Channel::FrontRight]

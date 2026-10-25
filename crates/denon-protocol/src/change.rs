@@ -505,6 +505,7 @@ pub enum Changed {
     DeviceDetail(DeviceDetail),
     DeviceServices(DeviceServices),
     Zone2Setting(Zone2Setting),
+    SpeakerSetup(SpeakerSetupLine),
     /// The whole new map; a kind missing from it is unknown.
     SoundDetailAvailability(BTreeMap<SoundDetailKind, Availability>),
     Eco(EcoMode),
