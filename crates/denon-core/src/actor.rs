@@ -40,13 +40,13 @@ use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
 
 /// A subscriber that falls further behind gets `Lagged` and resynchronises from `snapshot()`.
 pub const EVENT_CHANNEL_CAPACITY: usize = 256;
-/// Callers wait for room instead of piling up requests without bound.
 /// Measured 2026-10-25: a distance or crossover set is followed by `MVMAX 98` after ~0.26 s and
-/// the real limit after ~1.1 s; for this long after such a line an `MVMAX` change is not taken.
-const MAXIMUM_VOLUME_HOLD: Duration = Duration::from_secs(2);
+/// the real limit after ~1.1 s; the first `MVMAX` within this time after such a line is skipped.
+const WRONG_VOLUME_LIMIT_WINDOW: Duration = Duration::from_secs(2);
 const SPEAKER_SETUP_AREA: &str = "speakers";
 /// The Web Control distances page: unit and present speakers.
 const SPEAKER_DISTANCES_KIND: u16 = 4;
+/// Callers wait for room instead of piling up requests without bound.
 const REQUEST_CHANNEL_CAPACITY: usize = 64;
 /// Longer than the gap between the changes of a stepped menu selection (the next step's echo
 /// comes 1.04-1.21 s after its send), so the read follows the last step only.
@@ -204,7 +204,7 @@ impl Receiver {
             audyssey_read: None,
             availability_read: None,
             services_read: None,
-            volume_limit_held_until: None,
+            wrong_volume_limit_until: None,
             availability_due: None,
             speaker_map_outdated: false,
             speaker_map_unsupported: false,
@@ -498,8 +498,8 @@ struct Actor {
     availability_read: Option<AvailabilityRead>,
     /// Read once per connection after going online; these settings rarely change.
     services_read: Option<ServicesRead>,
-    /// Until when `MVMAX` changes are not taken, see `MAXIMUM_VOLUME_HOLD`.
-    volume_limit_held_until: Option<Instant>,
+    /// Until when the next `MVMAX` is the wrong one, see `WRONG_VOLUME_LIMIT_WINDOW`.
+    wrong_volume_limit_until: Option<Instant>,
     /// When the next sound detail availability read starts; pushed back by every trigger, so
     /// stepping through modes reads once after the last step.
     availability_due: Option<Instant>,
@@ -743,14 +743,16 @@ impl Actor {
             StateChange::Unrecognised(line) => Some(line.clone()),
             _ => None,
         };
-        if holds_volume_limit(&change) {
-            self.volume_limit_held_until = Some(now + MAXIMUM_VOLUME_HOLD);
+        if announces_wrong_volume_limit(&change) {
+            self.wrong_volume_limit_until = Some(now + WRONG_VOLUME_LIMIT_WINDOW);
         }
-        let limit_held = matches!(change, StateChange::MaximumVolume(_))
+        let is_volume_limit = matches!(change, StateChange::MaximumVolume(_));
+        let skip = is_volume_limit
             && self
-                .volume_limit_held_until
+                .wrong_volume_limit_until
+                .take()
                 .is_some_and(|until| now < until);
-        if !limit_held {
+        if !skip {
             self.apply(change.clone());
         }
         if let Some(line) = unrecognised {
@@ -1259,6 +1261,7 @@ impl Actor {
         self.availability_read = None;
         self.availability_due = None;
         self.services_read = None;
+        self.wrong_volume_limit_until = None;
         self.synchronisation = None;
         self.device_info_retry_at = None;
         self.device_info_failures = 0;
@@ -1345,7 +1348,7 @@ async fn sleep_until(wake_at: Option<Instant>) {
 }
 
 /// A distance or crossover line, after which the receiver briefly reports a wrong volume limit.
-fn holds_volume_limit(change: &StateChange) -> bool {
+fn announces_wrong_volume_limit(change: &StateChange) -> bool {
     matches!(
         change,
         StateChange::SpeakerSetup(

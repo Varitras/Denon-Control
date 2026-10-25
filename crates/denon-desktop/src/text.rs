@@ -242,7 +242,7 @@ texts! {
     TactileTransducer => ("Körperschallwandler", "Tactile transducer"),
     LowPass => ("Tiefpass", "Low-pass"),
     DiracCalibrationWarning => ("Dirac ist aktiv: Änderungen passen nicht mehr zur Dirac-Einmessung.", "Dirac is active: changes no longer match the Dirac calibration."),
-    DistanceWithoutUnit => ("Abstand ohne Einheit (Web Control nicht erreichbar) – nur Anzeige", "Distance without unit (Web Control unreachable) – shown only"),
+    DistanceWithoutUnit => ("Abstand ohne Einheit (Abstandsseite von Web Control nicht lesbar) – nur Anzeige", "Distance without unit (Web Control distances page not readable) – shown only"),
     Amplifier => ("Verstärker", "Amplifier"),
     Television => ("Fernseher", "TV"),
     Game => ("Spiel", "Game"),
@@ -304,7 +304,6 @@ pub fn decibels(language: Language, value: f32) -> String {
     }
 }
 
-/// Two decimal places with the language's separator, like [`decibels`].
 /// A value with a fixed number of decimals and its unit, in the language's decimal sign.
 pub fn measure(language: Language, value: f32, decimals: usize, unit: &str) -> String {
     let formatted = format!("{value:.decimals$}");
@@ -314,6 +313,7 @@ pub fn measure(language: Language, value: f32, decimals: usize, unit: &str) -> S
     }
 }
 
+/// Two decimal places with the language's separator, like [`decibels`].
 pub fn milliseconds(language: Language, value: f64) -> String {
     let formatted = format!("{value:.2}");
     match language {

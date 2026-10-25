@@ -77,10 +77,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSSDPSTS ", "status bitmap without documented layout"),
     ("SSSIM ", "undocumented value"),
     ("SSSOD END", "end marker of the source usage list"),
-    ("SSLEV END", "end marker of the speaker setup level list"),
-    ("SSCFR END", "end marker of the crossover list"),
-    ("SSTTR END", "end marker of the tactile transducer block"),
-    ("SSSDE END", "end marker of the speaker distance list"),
     ("SSSDESTP ", "follows the distance list; meaning unknown"),
     ("SSTTL", "mirror of the SSLEV setup levels, same values"),
     (

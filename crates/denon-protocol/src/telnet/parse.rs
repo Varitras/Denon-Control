@@ -9,7 +9,7 @@ use crate::change::{
 use crate::device_detail::DeviceDetail;
 use crate::level::LEVEL_ZERO;
 use crate::sound_detail::SoundDetailKind;
-use crate::speaker_setup::SpeakerSetupLine;
+use crate::speaker_setup::{SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::{Zone2Channel, Zone2Setting};
 use crate::{ChannelLevel, Volume};
 
@@ -199,6 +199,18 @@ const RULES: &[(&str, Rule)] = &[
     ("SSSPC", |value| {
         speaker_setup(SpeakerSetupLine::configuration(value))
     }),
+    ("SSLEV END", |value| {
+        list_end(SpeakerSetupKind::Levels, value)
+    }),
+    ("SSSDE END", |value| {
+        list_end(SpeakerSetupKind::Distances, value)
+    }),
+    ("SSCFR END", |value| {
+        list_end(SpeakerSetupKind::Crossovers, value)
+    }),
+    ("SSTTR END", |value| {
+        list_end(SpeakerSetupKind::TactileTransducer, value)
+    }),
     ("SSLEV", |value| {
         speaker_setup(SpeakerSetupLine::level(value))
     }),
@@ -375,6 +387,13 @@ fn zone_volume(zone: Zone, value: &str) -> Option<StateChange> {
 
 fn zone_mute(zone: Zone, value: &str) -> Option<StateChange> {
     on_off(value).map(|muted| StateChange::ZoneMute { zone, muted })
+}
+
+/// The whole line is the marker; anything after it is no end.
+fn list_end(kind: SpeakerSetupKind, value: &str) -> Option<StateChange> {
+    value
+        .is_empty()
+        .then_some(StateChange::SpeakerSetupEnd(kind))
 }
 
 fn speaker_setup(line: Option<SpeakerSetupLine>) -> Option<StateChange> {

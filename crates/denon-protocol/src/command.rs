@@ -274,7 +274,10 @@ impl ChangeFamily {
             (Self::Zone2Setting(kind), StateChange::Zone2Setting(setting)) => {
                 setting.kind() == kind
             }
-            (Self::SpeakerSetup(kind), StateChange::SpeakerSetup(line)) => line.kind() == kind,
+            (Self::SpeakerSetup(kind), StateChange::SpeakerSetupEnd(ended)) => *ended == kind,
+            (Self::SpeakerSetup(kind), StateChange::SpeakerSetup(line)) => {
+                !kind.has_end_marker() && line.kind() == kind
+            }
             (Self::SoundModeMenu, StateChange::SoundModeMenuEnd)
             | (Self::SoundModeCategory, StateChange::SoundModeCategory(_))
             | (

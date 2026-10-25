@@ -1294,10 +1294,10 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "Z2HDA THR",
         "Z2STBY2H",
         "SSSPCFRO YES",
-        "SSLEVFL 495",
-        "SSSDESL 0040",
-        "SSCFRFRO 080",
-        "SSTTR OFF",
+        "SSLEV END",
+        "SSSDE END",
+        "SSCFR END",
+        "SSTTR END",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);

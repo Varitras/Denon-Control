@@ -102,18 +102,10 @@ fn rejects_values_outside_the_sheet() {
     }
 }
 
-/// List end markers, the unexplained `SSSDESTP` and the `SSTTL` mirror of `SSLEV` are no values.
+/// The unexplained `SSSDESTP` and the `SSTTL` mirror of `SSLEV` are no values.
 #[test]
-fn list_markers_and_mirrors_stay_ignored() {
-    for line in [
-        "SSLEV END",
-        "SSCFR END",
-        "SSTTR END",
-        "SSSDE END",
-        "SSSDESTP 01S",
-        "SSTTLFL 495",
-        "SSTTL END",
-    ] {
+fn unexplained_lines_and_mirrors_stay_ignored() {
+    for line in ["SSSDESTP 01S", "SSTTLFL 495", "SSTTL END"] {
         assert!(
             matches!(parse_line(line.as_bytes()), StateChange::Ignored { .. }),
             "{line}"
@@ -122,18 +114,30 @@ fn list_markers_and_mirrors_stay_ignored() {
 }
 
 #[test]
+fn list_end_markers_complete_their_list() {
+    for (line, kind) in [
+        ("SSLEV END", SpeakerSetupKind::Levels),
+        ("SSSDE END", SpeakerSetupKind::Distances),
+        ("SSCFR END", SpeakerSetupKind::Crossovers),
+        ("SSTTR END", SpeakerSetupKind::TactileTransducer),
+    ] {
+        assert_eq!(
+            parse_line(line.as_bytes()),
+            StateChange::SpeakerSetupEnd(kind),
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn every_kind_is_answered_by_its_query() {
+    // A list is answered only by its end marker, the configuration (no marker) by any line.
     let answers = [
         (SpeakerSetupKind::Configuration, "SSSPC ?", "SSSPCFRO YES"),
-        (SpeakerSetupKind::Levels, "SSLEV ?", "SSLEVFL 495"),
-        (SpeakerSetupKind::Distances, "SSSDE ?", "SSSDESL 0040"),
-        (SpeakerSetupKind::Crossovers, "SSCFR ?", "SSCFRFRO 080"),
-        (SpeakerSetupKind::TactileTransducer, "SSTTR ?", "SSTTR OFF"),
-        (
-            SpeakerSetupKind::TactileTransducer,
-            "SSTTR ?",
-            "SSTTRLPF 080",
-        ),
+        (SpeakerSetupKind::Levels, "SSLEV ?", "SSLEV END"),
+        (SpeakerSetupKind::Distances, "SSSDE ?", "SSSDE END"),
+        (SpeakerSetupKind::Crossovers, "SSCFR ?", "SSCFR END"),
+        (SpeakerSetupKind::TactileTransducer, "SSTTR ?", "SSTTR END"),
     ];
     for (kind, query, answer) in answers {
         assert_eq!(kind.query(), query, "{kind:?}");
@@ -142,6 +146,12 @@ fn every_kind_is_answered_by_its_query() {
         let change = parse_line(answer.as_bytes());
         assert!(command.confirmation().is_confirmed_by(&change), "{answer}");
     }
+    let levels = Command::Query(QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels));
+    assert!(
+        !levels
+            .confirmation()
+            .is_confirmed_by(&parse_line(b"SSLEVFL 495"))
+    );
     assert_eq!(SpeakerSetupKind::ALL.len(), 5);
 }
 

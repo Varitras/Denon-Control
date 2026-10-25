@@ -5,7 +5,7 @@ use crate::device_detail::DeviceDetail;
 use crate::device_services::DeviceServices;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
-use crate::speaker_setup::SpeakerSetupLine;
+use crate::speaker_setup::{SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::Zone2Setting;
 use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume};
 
@@ -395,6 +395,8 @@ pub enum StateChange {
     DeviceDetail(DeviceDetail),
     Zone2Setting(Zone2Setting),
     SpeakerSetup(SpeakerSetupLine),
+    /// `SSLEV END`, `SSSDE END`, `SSCFR END`, `SSTTR END`: the list of a query is complete.
+    SpeakerSetupEnd(SpeakerSetupKind),
     Eco(EcoMode),
     Dimmer(DimmerLevel),
     AutoStandby(AutoStandby),

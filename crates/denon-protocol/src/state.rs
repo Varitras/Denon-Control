@@ -168,7 +168,8 @@ pub struct ReceiverState {
     pub zone2: ZoneState,
     pub zone2_settings: Zone2Settings,
     pub audio: AudioState,
-    /// Read on demand, so empty until a client asked for it.
+    /// Queried on demand only; until then it holds what the receiver pushed on its own (setup
+    /// levels on a source switch, other clients' setup changes).
     pub speaker_setup: SpeakerSetup,
     pub device: DeviceSettings,
     pub signal: SignalState,
@@ -374,7 +375,7 @@ impl ReceiverState {
                 .speaker_setup
                 .store(&line)
                 .then_some(Changed::SpeakerSetup(line)),
-            StateChange::Ignored { .. } => None,
+            StateChange::SpeakerSetupEnd(_) | StateChange::Ignored { .. } => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);
                 None
