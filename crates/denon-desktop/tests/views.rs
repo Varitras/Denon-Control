@@ -6,17 +6,18 @@ use std::path::Path;
 
 use denon_core::{
     AutoStandby, Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
-    ConnectionState, DeviceDetail, DeviceDetailKind, DimmerLevel, DiracChannel, DiracSlot,
-    DiracSlotState, DynamicCompression, DynamicVolumeLevel, EcoMode, HdmiAudioOutput, Identity,
-    Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
-    MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying, ReceiverState, Snapshot, SoundDetail,
-    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
-    SourceInfo, SpeakerMap, Volume, VolumeDisplay, Zone, Zone2HdmiAudio,
+    ConnectionState, CrossoverGroup, DeviceDetail, DeviceDetailKind, DimmerLevel, DiracChannel,
+    DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel, EcoMode,
+    HdmiAudioOutput, Identity, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
+    KnownSoundMode, KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying,
+    ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
+    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap, Volume,
+    VolumeDisplay, Zone, Zone2HdmiAudio,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
-use denon_desktop::model::device::{DeviceModel, DiracDetails};
+use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
 use denon_desktop::settings::load_state;
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
@@ -1242,4 +1243,141 @@ fn fallback_list_without_menu() {
             .is_none()
     );
     assert!(harness.query_by_label("ROCK ARENA").is_some());
+}
+
+fn speaker_layout() -> SpeakerLayout {
+    SpeakerLayout {
+        unit: DistanceUnit::Milliseconds,
+        maximum_milliseconds: 50,
+        channels: vec![
+            KnownChannel::FrontLeft,
+            KnownChannel::FrontRight,
+            KnownChannel::SurroundLeft,
+            KnownChannel::SurroundRight,
+        ],
+    }
+}
+
+/// `living_room` with a speaker setup read: levels and distances of every channel, SL at 4.0 ms.
+fn with_speaker_setup(layout: Option<SpeakerLayout>) -> DeviceModel {
+    let mut model = living_room();
+    let setup = &mut model.state.speaker_setup;
+    for channel in KnownChannel::ALL {
+        let flat = ChannelLevel::from_decibels(0.0).unwrap();
+        setup.levels.insert(Channel::Known(*channel), flat);
+        setup.distances.insert(Channel::Known(*channel), 300);
+    }
+    setup
+        .distances
+        .insert(Channel::Known(KnownChannel::SurroundLeft), 40);
+    setup.crossovers.insert(CrossoverGroup::Front, 80);
+    setup.crossovers.insert(CrossoverGroup::Center, 80);
+    model.speaker_setup_details = Some(SpeakerSetupDetails::Read(layout));
+    model
+}
+
+fn open_speaker_setup(harness: &mut Harness<'_, Fixture>) {
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::SpeakerSetup)).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn row_label(channel: KnownChannel, text: Text) -> String {
+    format!("{} {}", channel.token(), english(text))
+}
+
+#[test]
+fn speaker_setup_is_requested_and_shown() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_speaker_setup(&mut harness);
+    assert_eq!(
+        harness
+            .state_mut()
+            .dashboard
+            .take_speaker_setup_read_request(),
+        Some(LIVING_ROOM.to_owned())
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::SpeakerSetupReading))
+            .is_some()
+    );
+    harness.state_mut().devices[0].speaker_setup_details = Some(SpeakerSetupDetails::Failed);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::SpeakerSetupUnavailable))
+            .is_some()
+    );
+}
+
+#[test]
+fn speaker_setup_dialog_lists_present_speakers() {
+    let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);
+    open_speaker_setup(&mut harness);
+    for channel in speaker_layout().channels {
+        let label = row_label(channel, Text::SpeakerDistance);
+        assert!(harness.query_by_label(&label).is_some(), "{label}");
+    }
+    let center = row_label(KnownChannel::Center, Text::SpeakerDistance);
+    assert!(harness.query_by_label(&center).is_none());
+    assert!(harness.query_by_label("4.0 ms").is_some());
+    // Only the front group has a present speaker.
+    assert!(harness.query_by_label("FRO").is_some());
+    assert!(harness.query_by_label("CEN").is_none());
+}
+
+/// Settable under Dirac, with a warning.
+#[test]
+fn speaker_setup_dialog_warns_under_dirac() {
+    let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);
+    open_speaker_setup(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::DiracCalibrationWarning))
+            .is_some()
+    );
+    let label = row_label(KnownChannel::SurroundLeft, Text::SpeakerDistance);
+    assert_eq!(buttons_in_row(&harness, &label), vec![false, false]);
+}
+
+#[test]
+fn speaker_distance_step_sends_the_next_value() {
+    let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);
+    open_speaker_setup(&mut harness);
+    let label = row_label(KnownChannel::SurroundLeft, Text::SpeakerDistance);
+    let row = harness.get_by_label(&label).rect();
+    let plus = harness
+        .get_all_by_role(Role::Button)
+        .filter(|button| (button.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .max_by(|left, right| left.rect().center().x.total_cmp(&right.rect().center().x))
+        .expect("plus button");
+    plus.click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().actions.contains(&(
+        LIVING_ROOM.to_owned(),
+        Action::SpeakerDistance {
+            channel: KnownChannel::SurroundLeft,
+            raw: 41,
+        }
+    )));
+}
+
+#[test]
+fn speaker_setup_without_layout_shows_distances_read_only() {
+    let mut harness = harness(vec![with_speaker_setup(None)], WIDE);
+    open_speaker_setup(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::DistanceWithoutUnit))
+            .is_some()
+    );
+    let label = row_label(KnownChannel::SurroundLeft, Text::SpeakerDistance);
+    assert!(harness.query_by_label(&label).is_some());
+    assert!(
+        buttons_in_row(&harness, &label)
+            .iter()
+            .all(|disabled| *disabled)
+    );
 }
