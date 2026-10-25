@@ -566,6 +566,82 @@ mod tests {
     }
 
     #[test]
+    fn speaker_actions_map_to_commands() {
+        let level = Action::SpeakerLevel {
+            channel: KnownChannel::FrontLeft,
+            decibels: -12.0,
+        };
+        assert_eq!(
+            command(&level, false),
+            Ok(Command::SpeakerLevel {
+                channel: KnownChannel::FrontLeft,
+                level: ChannelLevel::from_decibels(-12.0).unwrap()
+            })
+        );
+        assert_eq!(
+            level.control(),
+            ControlId::SpeakerLevel(KnownChannel::FrontLeft)
+        );
+        let distance = Action::SpeakerDistance {
+            channel: KnownChannel::SurroundLeft,
+            raw: 41,
+        };
+        assert_eq!(
+            command(&distance, false),
+            Ok(Command::SpeakerDistance {
+                channel: KnownChannel::SurroundLeft,
+                raw: 41
+            })
+        );
+        let crossover = Action::Crossover {
+            group: CrossoverGroup::Front,
+            hertz: 90,
+        };
+        assert_eq!(
+            command(&crossover, false),
+            Ok(Command::Crossover {
+                group: CrossoverGroup::Front,
+                hertz: 90
+            })
+        );
+        assert_eq!(
+            command(&Action::TactileTransducerLevel(-10), false),
+            Ok(Command::TactileTransducerLevel(-10))
+        );
+        assert_eq!(
+            command(&Action::TactileTransducerLowPass(120), false),
+            Ok(Command::TactileTransducerLowPass(120))
+        );
+    }
+
+    #[test]
+    fn speaker_actions_out_of_range_are_refused() {
+        let refused = [
+            Action::SpeakerLevel {
+                channel: KnownChannel::FrontLeft,
+                decibels: 12.5,
+            },
+            Action::SpeakerDistance {
+                channel: KnownChannel::SurroundLeft,
+                raw: 1801,
+            },
+            Action::Crossover {
+                group: CrossoverGroup::Front,
+                hertz: 50,
+            },
+            Action::TactileTransducerLevel(11),
+            Action::TactileTransducerLowPass(50),
+        ];
+        for action in refused {
+            assert_eq!(
+                command(&action, false),
+                Err(Refusal::OutOfRange),
+                "{action:?}"
+            );
+        }
+    }
+
+    #[test]
     fn zone2_actions_map_to_commands() {
         assert_eq!(
             command(&Action::Zone2Bass(-2), false),

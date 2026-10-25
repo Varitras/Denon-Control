@@ -6,5 +6,6 @@ pub mod device;
 pub mod device_details;
 pub mod pending;
 pub mod sound_details;
+pub mod speaker_setup;
 pub mod throttle;
 pub mod zone2_settings;
