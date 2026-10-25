@@ -130,7 +130,7 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `read app-command <command>...` | Read-only AppCommand queries; only `Get…` names are accepted. |
 | `read now-playing` | What the receiver is playing, with the HEOS music source by name. |
 | `read speaker-map` | The speaker configuration. |
-| `read speaker-setup` | The speaker setup: configuration, level and distance per speaker (with the unit of the receiver's Web Control setting), crossovers and the tactile transducer. |
+| `read speaker-setup` | The speaker setup: configuration, level and distance per speaker (with the unit of the receiver's Web Control setting), crossovers (in Hz, or `full_band`) and the tactile transducer. |
 | `read snapshot` | Complete state and capabilities, including MAC address, firmware versions, the sound details with their availability, the device details and services, the zone 2 settings, and the serial number (known only once the receiver has sent it on its own). |
 | `devices` | List the configured devices and the file they came from. |
 | `discover [host]` | Without a host, search the local network for receivers (sent from every active IPv4 network interface) and print a `config.toml` snippet (MAC address included when the receiver reports one). With a host, find further receivers through HEOS, starting from that known host. |
@@ -255,7 +255,8 @@ type and the gain and delay per channel, read when opened), **Speaker setup…**
 the speaker configuration, and for every present speaker the level in 0.5 dB steps and the
 distance in the unit set on the receiver, the crossover per speaker group and the tactile
 transducer's level and low-pass; all changeable, also while a Dirac filter is active, with a
-warning that the Dirac calibration then no longer matches) and switches the whole receiver off after a confirmation.
+warning that the Dirac calibration then no longer matches; a group set to Full Band is shown,
+not changeable) and switches the whole receiver off after a confirmation.
 **Rename…** asks for a new
 name for the shown device (not empty, not used by another device, not `all`; Enter confirms) and
 **Remove** removes it from the list after a confirmation; removing the last device opens the

@@ -18,6 +18,7 @@ pub const TACTILE_LEVEL_DECIBELS: RangeInclusive<i8> = -10..=10;
 pub const MAXIMUM_DISTANCE_RAW: u16 = 1800;
 const DISTANCE_DIGITS: usize = 4;
 const HERTZ_DIGITS: usize = 3;
+const FULL_BAND: &str = "FUL";
 const VALUE_SEPARATOR: char = ' ';
 const UNIT_ELEMENT: &str = "Unit";
 const MILLISECONDS_MAXIMUM_ELEMENT: &str = "MsecMax";
@@ -221,7 +222,7 @@ pub enum SpeakerSetupLine {
     },
     Crossover {
         group: CrossoverGroup,
-        hertz: u16,
+        setting: CrossoverSetting,
     },
     TactileTransducerOn(bool),
     /// Decibels relative to flat.
@@ -272,8 +273,12 @@ impl SpeakerSetupLine {
     pub(crate) fn crossover(value: &str) -> Option<Self> {
         let (group, digits) = split(value)?;
         let group = CrossoverGroup::from_token(group)?;
-        let hertz = offered_hertz(digits)?;
-        Some(Self::Crossover { group, hertz })
+        let setting = if digits == FULL_BAND {
+            CrossoverSetting::FullBand
+        } else {
+            CrossoverSetting::Hertz(offered_hertz(digits)?)
+        };
+        Some(Self::Crossover { group, setting })
     }
 
     pub(crate) fn tactile_transducer_on(value: &str) -> Option<Self> {
@@ -295,6 +300,15 @@ impl SpeakerSetupLine {
     pub(crate) fn tactile_transducer_low_pass(value: &str) -> Option<Self> {
         offered_hertz(value).map(Self::TactileTransducerLowPass)
     }
+}
+
+/// A group's crossover: one of `CROSSOVER_HERTZ`, or Full Band (no crossover, the Web Control's
+/// other choice; `SSCFRFRO FUL` after a speaker preset switch, probe 2026-10-25). Full Band is
+/// read only: it was never set in a probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrossoverSetting {
+    Hertz(u16),
+    FullBand,
 }
 
 fn split(value: &str) -> Option<(&str, &str)> {
@@ -323,7 +337,7 @@ pub struct SpeakerSetup {
     pub configuration: BTreeMap<String, String>,
     pub levels: BTreeMap<Channel, ChannelLevel>,
     pub distances: BTreeMap<Channel, u16>,
-    pub crossovers: BTreeMap<CrossoverGroup, u16>,
+    pub crossovers: BTreeMap<CrossoverGroup, CrossoverSetting>,
     pub tactile_transducer: TactileTransducer,
 }
 
@@ -361,8 +375,8 @@ impl SpeakerSetup {
             SpeakerSetupLine::Distance { channel, raw } => {
                 store_entry(&mut self.distances, channel.clone(), *raw)
             }
-            SpeakerSetupLine::Crossover { group, hertz } => {
-                store_entry(&mut self.crossovers, *group, *hertz)
+            SpeakerSetupLine::Crossover { group, setting } => {
+                store_entry(&mut self.crossovers, *group, *setting)
             }
             SpeakerSetupLine::TactileTransducerOn(on) => {
                 store_value(&mut self.tactile_transducer.on, *on)

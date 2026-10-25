@@ -14,7 +14,9 @@ use denon_core::{
     VolumeDisplay, XmlElement, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio,
     Zone2Settings, ZoneState, discover_via_heos, discover_via_heos_with_port,
 };
-use denon_core::{CrossoverGroup, DistanceUnit, SpeakerLayout, SpeakerSetup, TactileTransducer};
+use denon_core::{
+    CrossoverGroup, CrossoverSetting, DistanceUnit, SpeakerLayout, SpeakerSetup, TactileTransducer,
+};
 
 const DEADLINE: Duration = Duration::from_secs(30);
 
@@ -41,7 +43,7 @@ fn read_everything(snapshot: &Snapshot) {
     let _: Option<&SourceInfo> = state.sources.values().next();
     let _: Option<&NowPlaying> = state.media.as_ref();
     let speaker_setup: &SpeakerSetup = &state.speaker_setup;
-    let _: Option<&u16> = speaker_setup.crossovers.get(&CrossoverGroup::Front);
+    let _: Option<&CrossoverSetting> = speaker_setup.crossovers.get(&CrossoverGroup::Front);
     let _: TactileTransducer = speaker_setup.tactile_transducer;
     let _ = |layout: SpeakerLayout| layout.unit == DistanceUnit::Metres;
     let zone2_settings: &Zone2Settings = &state.zone2_settings;

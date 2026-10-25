@@ -203,7 +203,10 @@ fn state_keeps_the_latest_speaker_setup_value() {
         speakers.distances.get(&known(KnownChannel::SurroundLeft)),
         Some(&40)
     );
-    assert_eq!(speakers.crossovers.get(&CrossoverGroup::Front), Some(&80));
+    assert_eq!(
+        speakers.crossovers.get(&CrossoverGroup::Front),
+        Some(&CrossoverSetting::Hertz(80))
+    );
     assert_eq!(
         speakers.tactile_transducer,
         TactileTransducer {

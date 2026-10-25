@@ -6,8 +6,9 @@
 use std::time::Duration;
 
 use denon_core::{
-    AUDIO_DELAY_MILLISECONDS, Channel, ChannelLevel, CrossoverGroup, DeviceDetail,
-    DeviceDetailKind, KnownChannel, SoundDetail, SoundDetailKind, Zone2Channels, Zone2Setting,
+    AUDIO_DELAY_MILLISECONDS, Channel, ChannelLevel, CrossoverGroup, CrossoverSetting,
+    DeviceDetail, DeviceDetailKind, KnownChannel, SoundDetail, SoundDetailKind, Zone2Channels,
+    Zone2Setting,
 };
 use denon_core::{
     Command, ConnectionState, DeviceConfiguration, Event, QueryTarget, Receiver, ReceiverHandle,
@@ -189,10 +190,12 @@ async fn real_receiver_sets_and_restores_speaker_setup() {
         .distances
         .get(&Channel::Known(KnownChannel::SurroundLeft))
         .expect("surround left distance");
-    let crossover = *start
-        .crossovers
-        .get(&CrossoverGroup::Front)
-        .expect("front crossover");
+    // Full Band was never set in a probe, so the check needs a front crossover in hertz.
+    let Some(CrossoverSetting::Hertz(crossover)) = start.crossovers.get(&CrossoverGroup::Front)
+    else {
+        panic!("front crossover in hertz: {:?}", start.crossovers);
+    };
+    let crossover = *crossover;
     let tactile = start.tactile_transducer.level.expect("tactile level");
     let stepped_level = ChannelLevel::from_decibels(level.decibels() + 0.5).expect("level step");
     let stepped_crossover = if crossover == 90 { 80 } else { 90 };
