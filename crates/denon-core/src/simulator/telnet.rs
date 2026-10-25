@@ -542,7 +542,7 @@ impl TelnetState {
     }
 
     /// Measured 2026-10-25: zone 2 tone and levels are set with zone 2 off too, and a level set
-    /// echoes both channels. The read-only settings are never sent.
+    /// echoes both channels. The choice settings are replaced like the other read values.
     fn apply_zone2_setting(&mut self, setting: Zone2Setting, line: &str) -> Option<Vec<String>> {
         let prefix = match setting {
             Zone2Setting::Bass(_) => ZONE2_BASS_PREFIX.to_owned(),

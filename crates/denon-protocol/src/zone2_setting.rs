@@ -1,5 +1,6 @@
-//! Zone 2 tone and output settings read over Telnet. Values from the FY23 protocol sheet,
-//! X3800H column, page 9; every query was answered by the X3800H in the read probe of
+//! Zone 2 tone and output settings over Telnet: tone and levels are set by their own commands,
+//! the kinds in `SETTABLE_ZONE2_SETTINGS` in their answer form. Values from the FY23 protocol
+//! sheet, X3800H column, page 9; every query was answered by the X3800H in the read probe of
 //! 2026-10-25, also with zone 2 off.
 
 use std::ops::RangeInclusive;

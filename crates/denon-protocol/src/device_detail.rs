@@ -1,8 +1,7 @@
 //! Further receiver settings read over Telnet: HDMI and video, the audio return channel,
 //! Bluetooth transmitter and speaker preset/selection; the kinds in `SETTABLE_DEVICE_DETAILS`
-//! take a set, the others are read only. Values from the FY23 protocol
-//! sheet, X3800H column, pages 6-7; every query was answered by the X3800H in the read probe of
-//! 2026-10-24.
+//! take a set, the others are read only. Values from the FY23 protocol sheet, X3800H column,
+//! pages 6-7; every query was answered by the X3800H in the read probe of 2026-10-24.
 
 use crate::telnet::{find_token, switch, switch_token};
 

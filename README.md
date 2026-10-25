@@ -37,7 +37,8 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   Of these values the receiver accepts sets for Dialogue Enhancer, Audio Delay, Bass Sync,
   Speaker Virtualizer and the IMAX settings, the zone 2 settings, the upscaler, HDMI output,
   HDMI audio output, Bluetooth transmitter and speaker preset; a set of any other is refused
-  before sending, because the receiver ignores it.
+  before sending (the receiver ignored the others tried; the input mode and the Bluetooth output
+  were not tried).
 
   Channel volumes arrive only when the receiver reports them; HEOS now playing is kept while
   the main zone plays a HEOS source. The snapshot also carries the receiver's capabilities
