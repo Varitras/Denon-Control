@@ -397,6 +397,36 @@ mod tests {
         assert_eq!(controls, SETTABLE_SOUND_DETAILS.len());
     }
 
+    /// Write probe 2026-10-26: both are taken in the modes where AppCommand0300 offers them;
+    /// elsewhere the row stays greyed.
+    #[test]
+    fn effect_level_and_delay_time_step() {
+        let mut audio = audio_with(&[SoundDetail::EffectLevel(10), SoundDetail::DelayTime(300)]);
+        audio
+            .sound_detail_availability
+            .insert(SoundDetailKind::EffectLevel, Availability::Available);
+        audio
+            .sound_detail_availability
+            .insert(SoundDetailKind::DelayTime, Availability::NotAvailable);
+        let rows = sound_detail_rows(&audio);
+        assert_eq!(
+            rows[0].step,
+            Some(Step {
+                down: Some(Action::SetSoundDetail(SoundDetail::EffectLevel(9))),
+                up: Some(Action::SetSoundDetail(SoundDetail::EffectLevel(11))),
+            })
+        );
+        assert!(rows[0].enabled);
+        assert_eq!(
+            rows[1].step,
+            Some(Step {
+                down: Some(Action::SetSoundDetail(SoundDetail::DelayTime(299))),
+                up: None,
+            })
+        );
+        assert!(!rows[1].enabled);
+    }
+
     #[test]
     fn shown_only_sound_details_get_no_control() {
         let audio = audio_with(&[SoundDetail::GraphicEq(false), SoundDetail::NeuralX(true)]);

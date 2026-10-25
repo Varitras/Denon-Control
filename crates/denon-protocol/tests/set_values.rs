@@ -230,3 +230,19 @@ fn extreme_zone2_levels_are_refused_without_a_panic() {
         assert!(encode(&bass, Some(&capabilities(2))).is_err(), "{decibels}");
     }
 }
+
+/// Write probe 2026-10-26: Effect Level is echoed in Rock Arena, Jazz Club, Video Game and Mono
+/// Movie, Delay Time in Matrix, exactly where AppCommand0300 reports them as available.
+#[test]
+fn effect_level_and_delay_time_are_settable() {
+    assert_eq!(
+        encoded(Command::SetSoundDetail(SoundDetail::EffectLevel(11))),
+        "PSEFF 11"
+    );
+    assert_eq!(
+        encoded(Command::SetSoundDetail(SoundDetail::DelayTime(31))),
+        "PSDEL 031"
+    );
+    let too_high = Command::SetSoundDetail(SoundDetail::EffectLevel(16));
+    assert!(encode(&too_high, Some(&capabilities(2))).is_err());
+}
