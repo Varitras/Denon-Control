@@ -1552,11 +1552,10 @@ async fn receiver_without_zone2_setting_answers_stays_online() {
     let snapshot = handle.snapshot();
     assert_eq!(snapshot.state.zone2_settings, Zone2Settings::default());
     assert_eq!(snapshot.connection, ConnectionState::Online);
-    let unexpected = events.try_recv();
-    assert!(
-        !matches!(unexpected, Ok(Event::Connection(_))),
-        "{unexpected:?}"
-    );
+    // Every buffered event: a drop and quick reconnect would end `Online` again.
+    while let Ok(event) = events.try_recv() {
+        assert!(!matches!(event, Event::Connection(_)), "{event:?}");
+    }
 }
 
 /// Measured 2026-10-25: zone 2 tone and levels are set and echoed while zone 2 is off.

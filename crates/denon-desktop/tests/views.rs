@@ -1394,3 +1394,33 @@ fn speaker_setup_without_answers_says_so() {
             .is_some()
     );
 }
+
+/// The `+` and `−` buttons on the line of `label`, by their text, with "disabled".
+fn step_buttons(harness: &Harness<'_, Fixture>, label: &str) -> Vec<(String, bool)> {
+    let row = harness.get_by_label(label).rect();
+    harness
+        .get_all_by_role(Role::Button)
+        .filter(|button| (button.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .map(|button| {
+            let node = button.accesskit_node();
+            (
+                node.label().unwrap_or_default().to_owned(),
+                node.is_disabled(),
+            )
+        })
+        .collect()
+}
+
+/// At +12 dB the level stepper offers only "down".
+#[test]
+fn zone2_level_stepper_stops_at_the_range_end() {
+    let mut state = playing_state();
+    state.zone2_settings.front_left = Some(12);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let mut buttons = step_buttons(&harness, english(Text::FrontLeft));
+    buttons.sort();
+    assert_eq!(
+        buttons,
+        [("+".to_owned(), true), ("\u{2212}".to_owned(), false)]
+    );
+}

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 use crate::change::{Channel, KnownChannel};
-use crate::level::LEVEL_ZERO;
+use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
 use crate::{ChannelLevel, LEVEL_LIMIT_DECIBELS, XmlElement};
 
 /// The crossover and tactile low-pass choices of the Web Control app (`speakers` 6); its `0`
@@ -18,7 +18,6 @@ pub const TACTILE_LEVEL_DECIBELS: RangeInclusive<i8> = -10..=10;
 pub const MAXIMUM_DISTANCE_RAW: u16 = 1800;
 const DISTANCE_DIGITS: usize = 4;
 const HERTZ_DIGITS: usize = 3;
-const TACTILE_LEVEL_DIGITS: usize = 2;
 const VALUE_SEPARATOR: char = ' ';
 const UNIT_ELEMENT: &str = "Unit";
 const MILLISECONDS_MAXIMUM_ELEMENT: &str = "MsecMax";
@@ -286,7 +285,7 @@ impl SpeakerSetupLine {
     }
 
     pub(crate) fn tactile_transducer_level(value: &str) -> Option<Self> {
-        let raw = digits_of_length(value, TACTILE_LEVEL_DIGITS)?;
+        let raw = digits_of_length(value, LEVEL_DIGITS)?;
         let decibels = i8::try_from(raw).ok()? - LEVEL_ZERO;
         TACTILE_LEVEL_DECIBELS
             .contains(&decibels)

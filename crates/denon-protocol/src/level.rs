@@ -3,6 +3,8 @@ use crate::{ProtocolError, Volume};
 
 /// Device value of a level line that means 0 dB (`CVFL 50`, `PSSWL 50`, `PSBAS 50`).
 pub(crate) const LEVEL_ZERO: i8 = 50;
+/// Whole-dB levels (bass, treble, zone 2 levels, tactile transducer) are two digits, `50` = 0 dB.
+pub(crate) const LEVEL_DIGITS: usize = 2;
 const NOT_A_HALF_STEP: &str = "level must be a multiple of 0.5 dB";
 
 /// Channel or subwoofer level relative to the calibrated level, in 0.5 dB steps.
