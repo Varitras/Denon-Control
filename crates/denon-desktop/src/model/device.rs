@@ -690,6 +690,36 @@ mod tests {
         assert_eq!(model.notice(), None);
     }
 
+    /// The preset dialog holds its action; when the preset changed in the
+    /// meantime, confirming sent `SPPR` for the preset already active.
+    #[test]
+    fn choosing_the_active_read_value_is_silent() {
+        use denon_core::{DeviceDetail, SoundDetail, SpeakerPreset, Zone2Channels, Zone2Setting};
+        let mut model = online_model();
+        let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::Two);
+        model.state.device.details.insert(preset.kind(), preset);
+        let delay = SoundDetail::AudioDelay(40);
+        model.state.audio.sound_details.insert(delay.kind(), delay);
+        model.state.zone2_settings.channels = Some(Zone2Channels::Mono);
+        for action in [
+            Action::SetDeviceDetail(preset),
+            Action::SetSoundDetail(delay),
+            Action::SetZone2Setting(Zone2Setting::Channels(Zone2Channels::Mono)),
+        ] {
+            assert_eq!(
+                model.submit(&action, 0.0, false),
+                Outcome::Dropped,
+                "{action:?}"
+            );
+            assert!(!model.pending().is_pending(action.control()), "{action:?}");
+        }
+        let other = Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+        assert!(matches!(
+            model.submit(&other, 0.0, false),
+            Outcome::Send(..)
+        ));
+    }
+
     #[test]
     fn choosing_the_active_fallback_mode_is_silent() {
         let mut model = online_model();
