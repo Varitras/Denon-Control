@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use denon_protocol::{
-    Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetailKind,
+    Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetail, DeviceDetailKind,
     DeviceServices, DiracSlot, Identity, KnownSoundModeCategory, MAXIMUM_SET_VOLUME, NowPlaying,
     QueryTarget, ReceiverState, SoundDetailKind, SpeakerLayout, SpeakerMap, SpeakerSetupKind,
     StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, parse_line,
@@ -771,7 +771,12 @@ impl Actor {
     /// snapshot on an event already sees the new value.
     fn apply(&mut self, change: StateChange) {
         let mut changed = None;
+        let mut preset_switched = false;
         self.snapshot.send_if_modified(|snapshot| {
+            if let StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) = change {
+                let details = &snapshot.state.device.details;
+                preset_switched = details.contains_key(&DeviceDetailKind::SpeakerPreset);
+            }
             changed = snapshot.state.apply(change);
             changed.is_some()
         });
@@ -785,10 +790,13 @@ impl Actor {
                 ..
             }
         );
-        let signal_channels_changed = matches!(
-            changed,
-            Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
-        );
+        // A speaker preset switch loads another speaker configuration without an `OPINF` line;
+        // the first report after connecting is no switch.
+        let signal_channels_changed = preset_switched
+            || matches!(
+                changed,
+                Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
+            );
         // What a sound detail applies to depends on the mode and the room correction, and may
         // depend on other details (unmeasured). The detail reads after connecting fall into the
         // debounce of the first availability read.

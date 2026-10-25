@@ -637,6 +637,45 @@ mod tests {
         assert!(!model.take_speaker_setup_reread(), "asked once");
     }
 
+    /// Write probe 2026-10-25: `SPPR 2` loads another speaker configuration, so the present
+    /// speakers and the unit of an open setup may no longer match.
+    #[test]
+    fn speaker_setup_reads_again_after_a_preset_switch() {
+        use denon_core::{Changed, DeviceDetail, SpeakerPreset};
+        let snapshot_with = |preset: Option<SpeakerPreset>| {
+            let mut snapshot = snapshot(ConnectionState::Online, 2);
+            if let Some(preset) = preset {
+                let detail = DeviceDetail::SpeakerPreset(preset);
+                snapshot.state.device.details.insert(detail.kind(), detail);
+            }
+            snapshot
+        };
+        let switched_to =
+            |preset| Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(preset)));
+        let mut model = online_model();
+        model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+        model.apply(&switched_to(SpeakerPreset::One), || {
+            snapshot_with(Some(SpeakerPreset::One))
+        });
+        assert!(
+            !model.take_speaker_setup_reread(),
+            "first report, no switch"
+        );
+        model.apply(&switched_to(SpeakerPreset::Two), || {
+            snapshot_with(Some(SpeakerPreset::Two))
+        });
+        assert!(model.take_speaker_setup_reread());
+
+        let mut never_read = online_model();
+        never_read.apply(&switched_to(SpeakerPreset::One), || {
+            snapshot_with(Some(SpeakerPreset::One))
+        });
+        never_read.apply(&switched_to(SpeakerPreset::Two), || {
+            snapshot_with(Some(SpeakerPreset::Two))
+        });
+        assert!(!never_read.take_speaker_setup_reread());
+    }
+
     #[test]
     fn speaker_setup_never_read_is_not_read_after_a_reconnect() {
         let mut model = online_model();
