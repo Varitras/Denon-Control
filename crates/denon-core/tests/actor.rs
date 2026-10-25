@@ -1406,6 +1406,29 @@ async fn sound_detail_availability_is_read_again_after_a_sound_mode_change() {
     .await;
 }
 
+/// Which IMAX values apply may depend on the IMAX mode, so a changed
+/// sound detail reads the availability again.
+#[tokio::test(start_paused = true)]
+async fn sound_detail_availability_is_read_again_after_a_sound_detail_change() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_details.len() == SoundDetailKind::ALL.len()
+            && !snapshot.state.audio.sound_detail_availability.is_empty()
+    })
+    .await;
+    receiver.replace_app_command(AVAILABILITY_COMMAND, DIALOGUE_ENHANCER_AVAILABLE.to_owned());
+    receiver.inject_line("PSIMAX OFF");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot
+            .state
+            .audio
+            .sound_detail_availability
+            .get(&SoundDetailKind::DialogueEnhancer)
+            == Some(&Availability::Available)
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn stepping_through_sound_modes_reads_availability_once() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
