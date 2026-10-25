@@ -10,6 +10,9 @@ use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::device_services::DeviceServices;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
+use crate::zone2_setting::{
+    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
+};
 use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume, VolumeDisplay};
 
 pub const UNRECOGNISED_LINE_CAPACITY: usize = 200;
@@ -48,6 +51,41 @@ pub struct ZoneState {
     pub source: Option<Source>,
     pub sleep: Option<SleepTimer>,
     pub quick_select: Option<u8>,
+}
+
+/// Zone 2's tone and output settings; levels in decibels relative to flat.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Zone2Settings {
+    pub bass: Option<i8>,
+    pub treble: Option<i8>,
+    pub front_left: Option<i8>,
+    pub front_right: Option<i8>,
+    pub channels: Option<Zone2Channels>,
+    pub high_pass: Option<bool>,
+    pub hdmi_audio: Option<Zone2HdmiAudio>,
+    pub auto_standby: Option<Zone2AutoStandby>,
+}
+
+impl Zone2Settings {
+    /// `true` when the stored value changed.
+    fn store(&mut self, setting: Zone2Setting) -> bool {
+        match setting {
+            Zone2Setting::Bass(decibels) => update(&mut self.bass, decibels),
+            Zone2Setting::Treble(decibels) => update(&mut self.treble, decibels),
+            Zone2Setting::ChannelLevel {
+                channel: Zone2Channel::FrontLeft,
+                decibels,
+            } => update(&mut self.front_left, decibels),
+            Zone2Setting::ChannelLevel {
+                channel: Zone2Channel::FrontRight,
+                decibels,
+            } => update(&mut self.front_right, decibels),
+            Zone2Setting::Channels(channels) => update(&mut self.channels, channels),
+            Zone2Setting::HighPass(on) => update(&mut self.high_pass, on),
+            Zone2Setting::HdmiAudio(audio) => update(&mut self.hdmi_audio, audio),
+            Zone2Setting::AutoStandby(standby) => update(&mut self.auto_standby, standby),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -127,6 +165,7 @@ pub struct ReceiverState {
     pub maximum_volume: Option<Volume>,
     pub main: ZoneState,
     pub zone2: ZoneState,
+    pub zone2_settings: Zone2Settings,
     pub audio: AudioState,
     pub device: DeviceSettings,
     pub signal: SignalState,
@@ -324,8 +363,10 @@ impl ReceiverState {
                 self.device.details.insert(detail.kind(), detail);
                 Some(Changed::DeviceDetail(detail))
             }
-            // Stored from the next task on; parsing comes first.
-            StateChange::Zone2Setting(_) => None,
+            StateChange::Zone2Setting(setting) => self
+                .zone2_settings
+                .store(setting)
+                .then_some(Changed::Zone2Setting(setting)),
             StateChange::Ignored { .. } => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);

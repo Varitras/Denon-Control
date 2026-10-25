@@ -4,7 +4,7 @@ use denon_protocol::{
     Capabilities, ChannelLevel, CoalescingKey, Command, DeviceDetailKind, KnownAutoStandby,
     KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource,
     ProtocolError, QueryTarget, SoundDetailKind, SoundMode, Source, StateChange, Volume, Zone,
-    Zone2SettingKind, encode, parse_line,
+    Zone2Channel, Zone2SettingKind, encode, parse_line,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -845,6 +845,12 @@ fn set_command_prototypes() -> Vec<Command> {
             channel: KnownChannel::FrontLeft,
             up: true,
         },
+        Command::Zone2Bass(0),
+        Command::Zone2Treble(0),
+        Command::Zone2ChannelLevel {
+            channel: Zone2Channel::FrontLeft,
+            decibels: 0,
+        },
     ]
 }
 
@@ -928,6 +934,14 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
             .flat_map(|zone| (1..=5).map(|slot| Command::QuickSelectRecall { zone: *zone, slot }))
             .collect(),
         Command::Lfe(_) => [0, -5, -10].map(Command::Lfe).to_vec(),
+        Command::Zone2Bass(_) => [-10, 0, 10].map(Command::Zone2Bass).to_vec(),
+        Command::Zone2Treble(_) => [-10, 0, 10].map(Command::Zone2Treble).to_vec(),
+        Command::Zone2ChannelLevel { .. } => [Zone2Channel::FrontLeft, Zone2Channel::FrontRight]
+            .into_iter()
+            .flat_map(|channel| {
+                [-12, 0, 12].map(|decibels| Command::Zone2ChannelLevel { channel, decibels })
+            })
+            .collect(),
         Command::Dimmer(_) => KnownDimmerLevel::ALL
             .iter()
             .map(|level| Command::Dimmer(*level))

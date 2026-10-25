@@ -4,7 +4,7 @@ use crate::change::{
 };
 use crate::device_detail::DeviceDetailKind;
 use crate::sound_detail::SoundDetailKind;
-use crate::zone2_setting::Zone2SettingKind;
+use crate::zone2_setting::{Zone2Channel, Zone2Setting, Zone2SettingKind};
 use crate::{ChannelLevel, Volume};
 
 /// A request to the receiver. Set commands are only those whose echo was verified on a device.
@@ -85,6 +85,16 @@ pub enum Command {
     StepChannelLevel {
         channel: KnownChannel,
         up: bool,
+    },
+    /// Zone 2 bass in whole dB relative to flat; works with zone 2 off (probe 2026-10-25).
+    Zone2Bass(i8),
+    /// Zone 2 treble in whole dB relative to flat.
+    Zone2Treble(i8),
+    /// Absolute zone 2 level in whole dB; the echo lists both channels, unlike the main zone's
+    /// levels, which only take steps.
+    Zone2ChannelLevel {
+        channel: Zone2Channel,
+        decibels: i8,
     },
     Query(QueryTarget),
 }
@@ -374,6 +384,16 @@ impl Command {
             Self::Lfe(decibels) => StateChange::Lfe(*decibels),
             Self::Dimmer(level) => StateChange::Dimmer(DimmerLevel::Known(*level)),
             Self::AutoStandby(setting) => StateChange::AutoStandby(AutoStandby::Known(*setting)),
+            Self::Zone2Bass(decibels) => StateChange::Zone2Setting(Zone2Setting::Bass(*decibels)),
+            Self::Zone2Treble(decibels) => {
+                StateChange::Zone2Setting(Zone2Setting::Treble(*decibels))
+            }
+            Self::Zone2ChannelLevel { channel, decibels } => {
+                StateChange::Zone2Setting(Zone2Setting::ChannelLevel {
+                    channel: *channel,
+                    decibels: *decibels,
+                })
+            }
             Self::SelectSoundModeCategory(_) => {
                 return ConfirmationRule::Family(ChangeFamily::SoundModeOrCategory);
             }
