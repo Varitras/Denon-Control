@@ -3,7 +3,7 @@
 use std::mem::discriminant;
 use std::time::Duration;
 
-use denon_protocol::{Command, ConfirmationRule, QueryTarget, StateChange, Zone};
+use denon_protocol::{Command, ConfirmationRule, DeviceDetail, QueryTarget, StateChange, Zone};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
@@ -21,6 +21,9 @@ pub(crate) const SOUND_MODE_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// lists queued together are answered one after the other, the last `END` ~0.6 s after its query
 /// (device check 2026-10-25).
 pub(crate) const SPEAKER_SETUP_LIST_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// A speaker preset switch is echoed after 0.97-1.94 s, behind the preset's whole speaker setup
+/// (write probe 2026-10-25).
+pub(crate) const SPEAKER_PRESET_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// No command waits longer; front ends keep their own safety nets above it.
 pub const LONGEST_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 
@@ -58,6 +61,13 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
     );
     if is_speaker_setup_list {
         return SPEAKER_SETUP_LIST_CONFIRM_DEADLINE;
+    }
+    let is_speaker_preset = matches!(
+        command,
+        Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(_))
+    );
+    if is_speaker_preset {
+        return SPEAKER_PRESET_CONFIRM_DEADLINE;
     }
     COMMAND_CONFIRM_DEADLINE
 }
@@ -189,6 +199,7 @@ mod tests {
             ZONE2_SLOW_CONFIRM_DEADLINE,
             SOUND_MODE_CONFIRM_DEADLINE,
             SPEAKER_SETUP_LIST_CONFIRM_DEADLINE,
+            SPEAKER_PRESET_CONFIRM_DEADLINE,
         ] {
             assert!(deadline <= LONGEST_CONFIRM_DEADLINE);
         }
@@ -220,6 +231,17 @@ mod tests {
             assert_eq!(confirm_deadline(&command), expected, "{kind:?}");
         }
         assert!(SPEAKER_SETUP_LIST_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
+    }
+
+    /// Probe 2026-10-25: a preset switch is echoed after 0.97-1.94 s.
+    #[test]
+    fn speaker_preset_gets_the_preset_deadline() {
+        use denon_protocol::SpeakerPreset;
+        let preset = Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two));
+        assert_eq!(confirm_deadline(&preset), SPEAKER_PRESET_CONFIRM_DEADLINE);
+        let upscaler = Command::SetDeviceDetail(DeviceDetail::Upscaler(true));
+        assert_eq!(confirm_deadline(&upscaler), COMMAND_CONFIRM_DEADLINE);
+        assert!(SPEAKER_PRESET_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
     }
 
     fn volume_change(digits: &str) -> StateChange {

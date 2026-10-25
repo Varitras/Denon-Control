@@ -1,23 +1,40 @@
 //! The receiver's further sound parameters (Dialogue Enhancer, Audio Delay, IMAX, Auro-Matic …):
-//! read only. Values and ranges from the FY23 protocol sheet, X3800H column, pages 6-7; every
-//! query was answered by the X3800H in the read probe of 2026-10-24.
+//! the kinds in `SETTABLE_SOUND_DETAILS` take a set, the others are read only. Values and ranges
+//! from the FY23 protocol sheet, X3800H column, pages 6-7; every query was answered by the X3800H
+//! in the read probe of 2026-10-24.
 
 use std::ops::RangeInclusive;
 
+use crate::telnet::{switch, switch_token};
+
 /// `PSDELAY`: the sheet states 0-500 ms (FY16 note) as the only range.
-const AUDIO_DELAY_MILLISECONDS: RangeInclusive<u16> = 0..=500;
-const BASS_SYNC: RangeInclusive<u8> = 0..=16;
+pub const AUDIO_DELAY_MILLISECONDS: RangeInclusive<u16> = 0..=500;
+pub const BASS_SYNC_LEVELS: RangeInclusive<u8> = 0..=16;
 const CONTAINMENT_AMOUNT: RangeInclusive<u8> = 1..=7;
 const DIALOG_CONTROL: RangeInclusive<u8> = 0..=6;
 /// The sheet says 1-15 dB, but the X3800H answered `PSEFF 00` in Multi Ch In (probe 2026-10-24).
 const EFFECT_LEVEL_DECIBELS: RangeInclusive<u8> = 0..=15;
 const DELAY_TIME_MILLISECONDS: RangeInclusive<u16> = 0..=300;
 const AURO_MATIC_STRENGTH: RangeInclusive<u8> = 1..=16;
-const IMAX_HIGH_PASS_HERTZ: [u16; 11] = [40, 60, 80, 90, 100, 110, 120, 150, 180, 200, 250];
-const IMAX_LOW_PASS_HERTZ: [u16; 9] = [80, 90, 100, 110, 120, 150, 180, 200, 250];
+pub const IMAX_HIGH_PASS_HERTZ: [u16; 11] = [40, 60, 80, 90, 100, 110, 120, 150, 180, 200, 250];
+pub const IMAX_LOW_PASS_HERTZ: [u16; 9] = [80, 90, 100, 110, 120, 150, 180, 200, 250];
 /// Numbers come as fixed-width ASCII digits.
 const TWO_DIGITS: usize = 2;
 const THREE_DIGITS: usize = 3;
+
+/// The kinds the X3800H echoed a set for in the write probe of 2026-10-25 (STEREO); the others
+/// got no echo and kept their value.
+pub const SETTABLE_SOUND_DETAILS: [SoundDetailKind; 9] = [
+    SoundDetailKind::DialogueEnhancer,
+    SoundDetailKind::AudioDelay,
+    SoundDetailKind::BassSync,
+    SoundDetailKind::SpeakerVirtualizer,
+    SoundDetailKind::Imax,
+    SoundDetailKind::ImaxAudio,
+    SoundDetailKind::ImaxHighPass,
+    SoundDetailKind::ImaxLowPass,
+    SoundDetailKind::ImaxSubwooferOutput,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SoundDetailKind {
@@ -163,7 +180,7 @@ impl SoundDetailKind {
             Self::AudioDelay => {
                 SoundDetail::AudioDelay(number(value, THREE_DIGITS, &AUDIO_DELAY_MILLISECONDS)?)
             }
-            Self::BassSync => SoundDetail::BassSync(number(value, TWO_DIGITS, &BASS_SYNC)?),
+            Self::BassSync => SoundDetail::BassSync(number(value, TWO_DIGITS, &BASS_SYNC_LEVELS)?),
             Self::GraphicEq => SoundDetail::GraphicEq(switch(value)?),
             Self::HeadphoneEq => SoundDetail::HeadphoneEq(switch(value)?),
             Self::Restorer => SoundDetail::Restorer(Intensity::from_restorer(value)?),
@@ -256,6 +273,35 @@ impl SoundDetail {
             Self::AuroMaticMode(_) => SoundDetailKind::AuroMaticMode,
         }
     }
+
+    /// The answer form, which is also the set form.
+    pub fn to_telnet(&self) -> String {
+        let value = match *self {
+            Self::DialogueEnhancer(intensity) => intensity.enhancer_token().to_owned(),
+            Self::Restorer(intensity) => intensity.restorer_token().to_owned(),
+            Self::GraphicEq(on)
+            | Self::HeadphoneEq(on)
+            | Self::AudysseyLfc(on)
+            | Self::CenterSpread(on)
+            | Self::SpeakerVirtualizer(on)
+            | Self::NeuralX(on) => switch_token(on).to_owned(),
+            Self::BassSync(value)
+            | Self::ContainmentAmount(value)
+            | Self::DialogControl(value)
+            | Self::EffectLevel(value)
+            | Self::AuroMaticStrength(value) => format!("{value:0TWO_DIGITS$}"),
+            Self::AudioDelay(value)
+            | Self::ImaxHighPass(value)
+            | Self::ImaxLowPass(value)
+            | Self::DelayTime(value) => format!("{value:0THREE_DIGITS$}"),
+            Self::Imax(mode) => mode.token().to_owned(),
+            Self::ImaxAudio(audio) => audio.token().to_owned(),
+            Self::ImaxSubwooferOutput(output) => output.token().to_owned(),
+            Self::AuroMaticPreset(preset) => preset.token().to_owned(),
+            Self::AuroMaticMode(mode) => mode.token().to_owned(),
+        };
+        format!("{}{value}", self.kind().prefix())
+    }
 }
 
 /// Dialogue Enhancer and Restorer levels. The Restorer's `LOW`/`MED`/`HI` are the sheet's
@@ -269,24 +315,34 @@ pub enum Intensity {
 }
 
 impl Intensity {
-    fn from_enhancer(token: &str) -> Option<Self> {
-        match token {
-            "OFF" => Some(Self::Off),
-            "LOW" => Some(Self::Low),
-            "MED" => Some(Self::Medium),
-            "HIGH" => Some(Self::High),
-            _ => None,
+    pub const ALL: [Self; 4] = [Self::Off, Self::Low, Self::Medium, Self::High];
+
+    fn enhancer_token(self) -> &'static str {
+        match self {
+            Self::Off => "OFF",
+            Self::Low => "LOW",
+            Self::Medium => "MED",
+            Self::High => "HIGH",
         }
     }
 
-    fn from_restorer(token: &str) -> Option<Self> {
-        match token {
-            "OFF" => Some(Self::Off),
-            "LOW" => Some(Self::Low),
-            "MED" => Some(Self::Medium),
-            "HI" => Some(Self::High),
-            _ => None,
+    fn restorer_token(self) -> &'static str {
+        match self {
+            Self::High => "HI",
+            other => other.enhancer_token(),
         }
+    }
+
+    fn from_enhancer(token: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|intensity| intensity.enhancer_token() == token)
+    }
+
+    fn from_restorer(token: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|intensity| intensity.restorer_token() == token)
     }
 }
 
@@ -297,12 +353,17 @@ pub enum ImaxMode {
 }
 
 impl ImaxMode {
-    fn from_token(token: &str) -> Option<Self> {
-        match token {
-            "AUTO" => Some(Self::Auto),
-            "OFF" => Some(Self::Off),
-            _ => None,
+    pub const ALL: [Self; 2] = [Self::Auto, Self::Off];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Auto => "AUTO",
+            Self::Off => "OFF",
         }
+    }
+
+    fn from_token(token: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.token() == token)
     }
 }
 
@@ -313,12 +374,17 @@ pub enum ImaxAudio {
 }
 
 impl ImaxAudio {
-    fn from_token(token: &str) -> Option<Self> {
-        match token {
-            "AUTO" => Some(Self::Auto),
-            "MANUAL" => Some(Self::Manual),
-            _ => None,
+    pub const ALL: [Self; 2] = [Self::Auto, Self::Manual];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Auto => "AUTO",
+            Self::Manual => "MANUAL",
         }
+    }
+
+    fn from_token(token: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|audio| audio.token() == token)
     }
 }
 
@@ -329,12 +395,17 @@ pub enum ImaxSubwooferOutput {
 }
 
 impl ImaxSubwooferOutput {
-    fn from_token(token: &str) -> Option<Self> {
-        match token {
-            "L+M" => Some(Self::LfeAndMain),
-            "LFE" => Some(Self::Lfe),
-            _ => None,
+    pub const ALL: [Self; 2] = [Self::LfeAndMain, Self::Lfe];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::LfeAndMain => "L+M",
+            Self::Lfe => "LFE",
         }
+    }
+
+    fn from_token(token: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|output| output.token() == token)
     }
 }
 
@@ -348,15 +419,26 @@ pub enum AuroMaticPreset {
 }
 
 impl AuroMaticPreset {
-    fn from_token(token: &str) -> Option<Self> {
-        match token {
-            "SMA" => Some(Self::Small),
-            "MED" => Some(Self::Medium),
-            "LAR" => Some(Self::Large),
-            "SPE" => Some(Self::Speech),
-            "MOV" => Some(Self::Movie),
-            _ => None,
+    const ALL: [Self; 5] = [
+        Self::Small,
+        Self::Medium,
+        Self::Large,
+        Self::Speech,
+        Self::Movie,
+    ];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Small => "SMA",
+            Self::Medium => "MED",
+            Self::Large => "LAR",
+            Self::Speech => "SPE",
+            Self::Movie => "MOV",
         }
+    }
+
+    fn from_token(token: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|preset| preset.token() == token)
     }
 }
 
@@ -367,20 +449,17 @@ pub enum AuroMaticMode {
 }
 
 impl AuroMaticMode {
-    fn from_token(token: &str) -> Option<Self> {
-        match token {
-            "DRCT" => Some(Self::Direct),
-            "EXP" => Some(Self::Expansion),
-            _ => None,
+    const ALL: [Self; 2] = [Self::Direct, Self::Expansion];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Direct => "DRCT",
+            Self::Expansion => "EXP",
         }
     }
-}
 
-fn switch(value: &str) -> Option<bool> {
-    match value {
-        "ON" => Some(true),
-        "OFF" => Some(false),
-        _ => None,
+    fn from_token(token: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.token() == token)
     }
 }
 

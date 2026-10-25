@@ -6,8 +6,8 @@ use denon_core::{
 };
 use eframe::egui::Ui;
 
-use super::ViewState;
 use super::widgets::{UNKNOWN_VALUE, card, combo_row, value_row};
+use super::{ViewState, detail_rows};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::device_details::device_detail_rows;
@@ -64,10 +64,8 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
         if let Some(setting) = standby {
             actions.push(Action::AutoStandby(setting));
         }
-        for row in device_detail_rows(settings) {
-            let value = row.value.map_or(UNKNOWN_VALUE, |value| tr(language, value));
-            value_row(ui, tr(language, row.label), value);
-        }
+        let rows = device_detail_rows(settings);
+        detail_rows::show(ui, model, language, &rows, actions);
     });
 }
 

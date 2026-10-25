@@ -7,7 +7,9 @@ use eframe::egui::{
 };
 
 use super::theme::{FAMILY_MEDIUM, RADIUS_WINDOW, Tokens};
+use crate::model::action::Action;
 use crate::model::device::DeviceStatus;
+use crate::model::setting_control::{Choice, Step};
 
 const CARD_MARGIN: i8 = 12;
 const CARD_TITLE_GAP: f32 = 6.0;
@@ -172,6 +174,52 @@ pub fn combo_row_with<R>(
         .inner
     })
     .inner
+}
+
+/// A drop-down row over a value's choices, disabled like [`toggle_row`]. Picking the current
+/// value sends nothing.
+pub fn choice_row<T>(
+    ui: &mut Ui,
+    label: &str,
+    selected_text: &str,
+    choices: &[Choice<T>],
+    text: impl Fn(&T) -> String,
+    pending: bool,
+) -> Option<Action> {
+    combo_row(ui, label, label, selected_text, pending, |ui| {
+        let mut picked = None;
+        for choice in choices {
+            let clicked = ui
+                .selectable_label(choice.current, text(&choice.text))
+                .clicked();
+            if clicked && !choice.current {
+                picked = Some(choice.action.clone());
+            }
+        }
+        picked
+    })
+}
+
+/// A stepper row over a stepped value's neighbours, its ends disabled where there is none.
+pub fn step_row(
+    ui: &mut Ui,
+    label: &str,
+    value_text: &str,
+    step: &Step,
+    pending: bool,
+) -> Option<Action> {
+    let can_step = StepperLimits {
+        down: step.down.is_some(),
+        up: step.up.is_some(),
+    };
+    let response = limited_stepper_row(ui, label, value_text, pending, can_step);
+    if response.up {
+        return step.up.clone();
+    }
+    if response.down {
+        return step.down.clone();
+    }
+    None
 }
 
 /// A stepper row whose ends are disabled at the receiver's range, otherwise like

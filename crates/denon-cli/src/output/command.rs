@@ -4,7 +4,10 @@ use std::time::Duration;
 use denon_core::{Command, Confirmation, Zone};
 use serde::Serialize;
 
+use super::device_detail::device_detail_text;
 use super::layout::{decibels, on_off, on_standby, write_json};
+use super::sound_detail::sound_detail_text;
+use super::zone2_setting::zone2_setting_text;
 
 /// A confirmed command, ready to print.
 #[derive(Debug)]
@@ -175,6 +178,18 @@ pub fn describe(command: &Command) -> (String, String) {
         Command::TactileTransducerLowPass(hertz) => (
             "Tactile transducer low-pass".to_owned(),
             format!("{hertz} Hz"),
+        ),
+        Command::SetSoundDetail(detail) => (
+            format!("Sound detail {}", detail.kind().slug()),
+            sound_detail_text(detail),
+        ),
+        Command::SetZone2Setting(setting) => (
+            format!("Zone 2 setting {}", setting.slug()),
+            zone2_setting_text(setting),
+        ),
+        Command::SetDeviceDetail(detail) => (
+            format!("Device detail {}", detail.kind().slug()),
+            device_detail_text(detail),
         ),
         Command::Query(target) => ("Query".to_owned(), format!("{target:?}")),
     }

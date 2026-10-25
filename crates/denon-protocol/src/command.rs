@@ -2,8 +2,8 @@ use crate::change::{
     AutoStandby, Channel, DimmerLevel, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownSoundModeCategory, SleepTimer, SoundMode, Source, StateChange, Zone,
 };
-use crate::device_detail::DeviceDetailKind;
-use crate::sound_detail::SoundDetailKind;
+use crate::device_detail::{DeviceDetail, DeviceDetailKind};
+use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::speaker_setup::{CrossoverGroup, SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::{Zone2Channel, Zone2Setting, Zone2SettingKind};
 use crate::{ChannelLevel, Volume};
@@ -115,6 +115,13 @@ pub enum Command {
     /// Decibels relative to flat.
     TactileTransducerLevel(i8),
     TactileTransducerLowPass(u16),
+    /// Only the kinds in `SETTABLE_SOUND_DETAILS`; the set form is the answer form.
+    SetSoundDetail(SoundDetail),
+    /// Only the kinds in `SETTABLE_ZONE2_SETTINGS`; works with zone 2 off.
+    SetZone2Setting(Zone2Setting),
+    /// Only the kinds in `SETTABLE_DEVICE_DETAILS`. A speaker preset switch loads that preset's
+    /// whole speaker setup and is echoed after up to 1.94 s (probe 2026-10-25).
+    SetDeviceDetail(DeviceDetail),
     Query(QueryTarget),
 }
 
@@ -444,6 +451,9 @@ impl Command {
             Self::TactileTransducerLowPass(hertz) => {
                 StateChange::SpeakerSetup(SpeakerSetupLine::TactileTransducerLowPass(*hertz))
             }
+            Self::SetSoundDetail(detail) => StateChange::SoundDetail(*detail),
+            Self::SetZone2Setting(setting) => StateChange::Zone2Setting(*setting),
+            Self::SetDeviceDetail(detail) => StateChange::DeviceDetail(*detail),
             Self::SelectSoundModeCategory(_) => {
                 return ConfirmationRule::Family(ChangeFamily::SoundModeOrCategory);
             }

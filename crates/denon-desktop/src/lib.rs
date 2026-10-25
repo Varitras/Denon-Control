@@ -34,6 +34,8 @@ pub struct Dashboard {
     state_folder: PathBuf,
     /// The device the "switch whole receiver off" confirmation was opened for.
     confirming_power_off: Option<String>,
+    /// A speaker preset switch held back until confirmed, with its device.
+    confirming_preset: Option<(String, Action)>,
     /// The device whose info dialog is open.
     showing_info: Option<String>,
     /// The device whose Dirac details are open.
@@ -62,6 +64,7 @@ impl Dashboard {
             },
             state_folder,
             confirming_power_off: None,
+            confirming_preset: None,
             showing_info: None,
             showing_dirac: None,
             dirac_read_requested: None,
@@ -87,11 +90,17 @@ impl Dashboard {
         };
         let mut actions = Vec::new();
         layout::show(ui, model, &self.view, &mut actions);
+        let (held, actions): (Vec<Action>, Vec<Action>) =
+            actions.into_iter().partition(Action::needs_confirmation);
+        if let Some(action) = held.into_iter().last() {
+            self.confirming_preset = Some((model.name.clone(), action));
+        }
         let mut requests: Vec<(String, Action)> = actions
             .into_iter()
             .map(|action| (model.name.clone(), action))
             .collect();
         requests.extend(self.confirmation(ui.ctx()));
+        requests.extend(self.preset_confirmation(ui.ctx()));
         self.device_info(ui.ctx(), devices);
         self.dirac_details(ui.ctx(), devices);
         requests.extend(self.speaker_setup(ui.ctx(), devices));
@@ -217,6 +226,14 @@ impl Dashboard {
         if ui::device_info::show(ctx, self.view.language, model) {
             self.showing_info = None;
         }
+    }
+
+    /// The held action goes to the device it was picked on, whichever tab is shown by then.
+    fn preset_confirmation(&mut self, ctx: &Context) -> Option<(String, Action)> {
+        self.confirming_preset.as_ref()?;
+        let answer = header::confirm_speaker_preset(ctx, self.view.language)?;
+        let held = self.confirming_preset.take()?;
+        (answer == Answer::Confirmed).then_some(held)
     }
 
     fn confirmation(&mut self, ctx: &Context) -> Option<(String, Action)> {

@@ -1,7 +1,20 @@
 //! Further receiver settings read over Telnet: HDMI and video, the audio return channel,
-//! Bluetooth transmitter and speaker preset/selection. Read only. Values from the FY23 protocol
+//! Bluetooth transmitter and speaker preset/selection; the kinds in `SETTABLE_DEVICE_DETAILS`
+//! take a set, the others are read only. Values from the FY23 protocol
 //! sheet, X3800H column, pages 6-7; every query was answered by the X3800H in the read probe of
 //! 2026-10-24.
+
+use crate::telnet::{switch, switch_token};
+
+/// The kinds the X3800H echoed a set for in the write probe of 2026-10-25. Video processing,
+/// speaker selection and front speakers got no echo; the input mode was not probed.
+pub const SETTABLE_DEVICE_DETAILS: [DeviceDetailKind; 5] = [
+    DeviceDetailKind::Upscaler,
+    DeviceDetailKind::HdmiMonitor,
+    DeviceDetailKind::HdmiAudioOutput,
+    DeviceDetailKind::BluetoothTransmitter,
+    DeviceDetailKind::SpeakerPreset,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DeviceDetailKind {
@@ -55,6 +68,21 @@ impl DeviceDetailKind {
         }
     }
 
+    /// The Telnet line prefix up to the value, including a separating space where there is one.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::HdmiMonitor => "VSMONI",
+            Self::HdmiAudioOutput => "VSAUDIO ",
+            Self::VideoProcessing => "VSVPM",
+            Self::Upscaler => "VSSCH",
+            Self::InputMode => "SD",
+            Self::BluetoothTransmitter | Self::BluetoothOutput => "BTTX ",
+            Self::SpeakerPreset => "SPPR ",
+            Self::SpeakerSelection => "PSSP:",
+            Self::FrontSpeakers => "PSFRONT ",
+        }
+    }
+
     /// Stable machine name for the CLI.
     pub fn slug(self) -> &'static str {
         match self {
@@ -104,97 +132,76 @@ impl DeviceDetail {
 
     /// `VSMONI…`, no separator.
     pub(crate) fn hdmi_monitor(value: &str) -> Option<Self> {
-        let monitor = match value {
-            "AUTO" => HdmiMonitor::Auto,
-            "1" => HdmiMonitor::First,
-            "2" => HdmiMonitor::Second,
-            _ => return None,
-        };
-        Some(Self::HdmiMonitor(monitor))
+        from_token(&HdmiMonitor::ALL, HdmiMonitor::token, value).map(Self::HdmiMonitor)
     }
 
     pub(crate) fn hdmi_audio_output(value: &str) -> Option<Self> {
-        let output = match value {
-            "AMP" => HdmiAudioOutput::Amplifier,
-            "TV" => HdmiAudioOutput::Television,
-            _ => return None,
-        };
-        Some(Self::HdmiAudioOutput(output))
+        from_token(&HdmiAudioOutput::ALL, HdmiAudioOutput::token, value).map(Self::HdmiAudioOutput)
     }
 
     /// `VSVPM…`, no separator.
     pub(crate) fn video_processing(value: &str) -> Option<Self> {
-        let mode = match value {
-            "AUTO" => VideoProcessing::Auto,
-            "GAME" => VideoProcessing::Game,
-            "MOVI" => VideoProcessing::Movie,
-            "BYP" => VideoProcessing::Bypass,
-            _ => return None,
-        };
-        Some(Self::VideoProcessing(mode))
+        from_token(&VideoProcessing::ALL, VideoProcessing::token, value).map(Self::VideoProcessing)
     }
 
     /// `VSSCH…`: the X3800H column offers only Auto and Off, the resolutions are `---`.
     pub(crate) fn upscaler(value: &str) -> Option<Self> {
-        match value {
-            "AUTO" => Some(Self::Upscaler(true)),
-            "OFF" => Some(Self::Upscaler(false)),
-            _ => None,
-        }
+        from_token(&[true, false], upscaler_token, value).map(Self::Upscaler)
     }
 
     /// One prefix, two settings: the transmitter switch and its output mode.
     pub(crate) fn bluetooth(value: &str) -> Option<Self> {
-        match value {
-            "ON" => Some(Self::BluetoothTransmitter(true)),
-            "OFF" => Some(Self::BluetoothTransmitter(false)),
-            "SP" => Some(Self::BluetoothOutput(BluetoothOutput::WithSpeakers)),
-            "BT" => Some(Self::BluetoothOutput(BluetoothOutput::BluetoothOnly)),
-            _ => None,
-        }
+        let transmitter = switch(value).map(Self::BluetoothTransmitter);
+        transmitter.or_else(|| {
+            from_token(&BluetoothOutput::ALL, BluetoothOutput::token, value)
+                .map(Self::BluetoothOutput)
+        })
     }
 
     /// `SD…`, no separator; `7.1IN` is `---` on the X3800H.
     pub(crate) fn input_mode(value: &str) -> Option<Self> {
-        let mode = match value {
-            "AUTO" => InputMode::Auto,
-            "HDMI" => InputMode::Hdmi,
-            "DIGITAL" => InputMode::Digital,
-            "ANALOG" => InputMode::Analog,
-            "ARC" => InputMode::Arc,
-            "EARC" => InputMode::EnhancedArc,
-            "NO" => InputMode::None,
-            _ => return None,
-        };
-        Some(Self::InputMode(mode))
+        from_token(&InputMode::ALL, InputMode::token, value).map(Self::InputMode)
     }
 
     pub(crate) fn speaker_preset(value: &str) -> Option<Self> {
-        match value {
-            "1" => Some(Self::SpeakerPreset(SpeakerPreset::One)),
-            "2" => Some(Self::SpeakerPreset(SpeakerPreset::Two)),
-            _ => None,
-        }
+        from_token(&SpeakerPreset::ALL, SpeakerPreset::token, value).map(Self::SpeakerPreset)
     }
 
     pub(crate) fn speaker_selection(value: &str) -> Option<Self> {
-        let selection = match value {
-            "FL" => SpeakerSelection::Floor,
-            "HF" => SpeakerSelection::HeightAndFloor,
-            _ => return None,
-        };
-        Some(Self::SpeakerSelection(selection))
+        from_token(&SpeakerSelection::ALL, SpeakerSelection::token, value)
+            .map(Self::SpeakerSelection)
     }
 
     pub(crate) fn front_speakers(value: &str) -> Option<Self> {
-        let front = match value {
-            "SPA" => FrontSpeakers::A,
-            "SPB" => FrontSpeakers::B,
-            "A+B" => FrontSpeakers::AAndB,
-            _ => return None,
-        };
-        Some(Self::FrontSpeakers(front))
+        from_token(&FrontSpeakers::ALL, FrontSpeakers::token, value).map(Self::FrontSpeakers)
     }
+
+    /// The answer form, which is also the set form.
+    pub fn to_telnet(&self) -> String {
+        let value = match *self {
+            Self::HdmiMonitor(monitor) => monitor.token(),
+            Self::HdmiAudioOutput(output) => output.token(),
+            Self::VideoProcessing(mode) => mode.token(),
+            Self::Upscaler(on) => upscaler_token(on),
+            Self::InputMode(mode) => mode.token(),
+            Self::BluetoothTransmitter(on) => switch_token(on),
+            Self::BluetoothOutput(output) => output.token(),
+            Self::SpeakerPreset(preset) => preset.token(),
+            Self::SpeakerSelection(selection) => selection.token(),
+            Self::FrontSpeakers(front) => front.token(),
+        };
+        format!("{}{value}", self.kind().prefix())
+    }
+}
+
+fn upscaler_token(on: bool) -> &'static str {
+    if on { "AUTO" } else { "OFF" }
+}
+
+fn from_token<T: Copy>(all: &[T], token: fn(T) -> &'static str, value: &str) -> Option<T> {
+    all.iter()
+        .copied()
+        .find(|candidate| token(*candidate) == value)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,10 +211,33 @@ pub enum HdmiMonitor {
     Second,
 }
 
+impl HdmiMonitor {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::First, Self::Second];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Auto => "AUTO",
+            Self::First => "1",
+            Self::Second => "2",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HdmiAudioOutput {
     Amplifier,
     Television,
+}
+
+impl HdmiAudioOutput {
+    pub const ALL: [Self; 2] = [Self::Amplifier, Self::Television];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Amplifier => "AMP",
+            Self::Television => "TV",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,6 +246,19 @@ pub enum VideoProcessing {
     Game,
     Movie,
     Bypass,
+}
+
+impl VideoProcessing {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Game, Self::Movie, Self::Bypass];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Auto => "AUTO",
+            Self::Game => "GAME",
+            Self::Movie => "MOVI",
+            Self::Bypass => "BYP",
+        }
+    }
 }
 
 /// The input mode of the current source: the X3800H sent `SDAUTO` after a switch to NET and
@@ -231,10 +274,45 @@ pub enum InputMode {
     None,
 }
 
+impl InputMode {
+    pub const ALL: [Self; 7] = [
+        Self::Auto,
+        Self::Hdmi,
+        Self::Digital,
+        Self::Analog,
+        Self::Arc,
+        Self::EnhancedArc,
+        Self::None,
+    ];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Auto => "AUTO",
+            Self::Hdmi => "HDMI",
+            Self::Digital => "DIGITAL",
+            Self::Analog => "ANALOG",
+            Self::Arc => "ARC",
+            Self::EnhancedArc => "EARC",
+            Self::None => "NO",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BluetoothOutput {
     WithSpeakers,
     BluetoothOnly,
+}
+
+impl BluetoothOutput {
+    pub const ALL: [Self; 2] = [Self::WithSpeakers, Self::BluetoothOnly];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::WithSpeakers => "SP",
+            Self::BluetoothOnly => "BT",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,10 +321,32 @@ pub enum SpeakerPreset {
     Two,
 }
 
+impl SpeakerPreset {
+    pub const ALL: [Self; 2] = [Self::One, Self::Two];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::One => "1",
+            Self::Two => "2",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeakerSelection {
     Floor,
     HeightAndFloor,
+}
+
+impl SpeakerSelection {
+    pub const ALL: [Self; 2] = [Self::Floor, Self::HeightAndFloor];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Floor => "FL",
+            Self::HeightAndFloor => "HF",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,4 +354,16 @@ pub enum FrontSpeakers {
     A,
     B,
     AAndB,
+}
+
+impl FrontSpeakers {
+    pub const ALL: [Self; 3] = [Self::A, Self::B, Self::AAndB];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::A => "SPA",
+            Self::B => "SPB",
+            Self::AAndB => "A+B",
+        }
+    }
 }

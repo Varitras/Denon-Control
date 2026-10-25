@@ -1,13 +1,17 @@
 use std::fmt::Display;
 use std::ops::RangeInclusive;
 
-use super::parse::{FIRST_SUBWOOFER, OFF, ON, STANDBY};
-use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, Zone};
+use super::parse::{FIRST_SUBWOOFER, OFF, ON, STANDBY, parse_line};
+use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, StateChange, Zone};
 use crate::command::{Command, QueryTarget};
+use crate::device_detail::SETTABLE_DEVICE_DETAILS;
 use crate::level::LEVEL_ZERO;
+use crate::sound_detail::SETTABLE_SOUND_DETAILS;
 use crate::speaker_setup::{CROSSOVER_HERTZ, MAXIMUM_DISTANCE_RAW, TACTILE_LEVEL_DECIBELS};
 use crate::volume::MAXIMUM_SET_VOLUME;
-use crate::zone2_setting::{ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS};
+use crate::zone2_setting::{
+    SETTABLE_ZONE2_SETTINGS, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone2Setting,
+};
 use crate::{Capabilities, ChannelLevel, ProtocolError, Volume};
 
 const CAPABILITIES_UNKNOWN: &str = "capabilities not yet known";
@@ -19,6 +23,8 @@ const NO_TV_IN_ZONE2: &str = "zone 2 does not offer the TV input";
 const SOUND_MODE_NOT_IN_SHEET: &str = "sound mode token is not in the protocol sheet";
 const ZONE2_WHOLE_DECIBELS: &str = "zone 2 accepts whole dB only";
 const FORBIDDEN_LINE: &str = "line contains a forbidden fragment";
+const NOT_SETTABLE: &str = "this value is not settable through this command";
+const VALUE_NOT_IN_SHEET: &str = "value is not in the protocol sheet";
 const FORBIDDEN_FRAGMENTS: &[&str] = &["CVZRL", "MEMORY", "formiPhoneApp", "\r", "\n"];
 const ZONES_WITH_ZONE2: u8 = 2;
 
@@ -50,9 +56,6 @@ const LFE: &str = "PSLFE ";
 const DIMMER: &str = "DIM ";
 const AUTO_STANDBY: &str = "STBY";
 const CHANNEL_LEVEL: &str = "CV";
-const ZONE2_BASS: &str = "Z2PSBAS ";
-const ZONE2_TREBLE: &str = "Z2PSTRE ";
-const ZONE2_CHANNEL_LEVEL: &str = "Z2CV";
 const SPEAKER_LEVEL: &str = "SSLEV";
 const SPEAKER_DISTANCE: &str = "SSSDE";
 const CROSSOVER: &str = "SSCFR";
@@ -119,6 +122,7 @@ fn requirement(command: &Command) -> Option<Requirement> {
         Command::Zone2Bass(_)
         | Command::Zone2Treble(_)
         | Command::Zone2ChannelLevel { .. }
+        | Command::SetZone2Setting(_)
         | Command::Query(
             QueryTarget::Zone2 | QueryTarget::Zone2QuickSelect | QueryTarget::Zone2Setting(_),
         ) => Some(Requirement::Zone2),
@@ -142,6 +146,8 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::Crossover { .. }
         | Command::TactileTransducerLevel(_)
         | Command::TactileTransducerLowPass(_)
+        | Command::SetSoundDetail(_)
+        | Command::SetDeviceDetail(_)
         | Command::SelectSoundModeCategory(_)
         | Command::StepSoundMode { .. }
         | Command::Query(
@@ -234,7 +240,7 @@ fn sleep_prefix(zone: Zone) -> &'static str {
     }
 }
 
-fn on_off(on: bool) -> &'static str {
+pub(crate) fn switch_token(on: bool) -> &'static str {
     if on { ON } else { OFF }
 }
 
@@ -320,7 +326,9 @@ fn encode_line(
         requirement.check(capabilities)?;
     }
     match command {
-        Command::ZonePower { zone, on } => Ok(format!("{}{}", power_prefix(*zone), on_off(*on))),
+        Command::ZonePower { zone, on } => {
+            Ok(format!("{}{}", power_prefix(*zone), switch_token(*on)))
+        }
         Command::SystemPower { on } => {
             let state = if *on { ON } else { STANDBY };
             Ok(format!("{SYSTEM_POWER}{state}"))
@@ -330,14 +338,16 @@ fn encode_line(
             let direction = if *up { STEP_UP } else { STEP_DOWN };
             Ok(format!("{}{direction}", volume_prefix(*zone)))
         }
-        Command::Mute { zone, muted } => Ok(format!("{}{}", mute_prefix(*zone), on_off(*muted))),
+        Command::Mute { zone, muted } => {
+            Ok(format!("{}{}", mute_prefix(*zone), switch_token(*muted)))
+        }
         Command::SelectSource { zone, source } => select_source(*zone, source),
         Command::SelectSoundMode(mode) => select_sound_mode(mode),
-        Command::ToneControl(on) => Ok(format!("{TONE_CONTROL}{}", on_off(*on))),
+        Command::ToneControl(on) => Ok(format!("{TONE_CONTROL}{}", switch_token(*on))),
         Command::Bass(decibels) => bass_treble(BASS, *decibels),
         Command::Treble(decibels) => bass_treble(TREBLE, *decibels),
         Command::SubwooferLevel { index, level } => subwoofer_level(*index, *level),
-        Command::SubwooferMode(on) => Ok(format!("{SUBWOOFER_MODE}{}", on_off(*on))),
+        Command::SubwooferMode(on) => Ok(format!("{SUBWOOFER_MODE}{}", switch_token(*on))),
         Command::DiracSlot(slot) => dirac_slot(*slot),
         Command::QuickSelectRecall { zone, slot } => {
             require_within(*slot, &QUICK_SELECT_SLOTS)?;
@@ -366,14 +376,20 @@ fn encode_line(
         }
         Command::Sleep { zone, minutes } => sleep(*zone, *minutes),
         Command::Zone2Bass(decibels) => {
-            zone2_level(ZONE2_BASS, &ZONE2_BASS_TREBLE_DECIBELS, *decibels)
+            require_within(*decibels, &ZONE2_BASS_TREBLE_DECIBELS)?;
+            Ok(Zone2Setting::Bass(*decibels).to_telnet())
         }
         Command::Zone2Treble(decibels) => {
-            zone2_level(ZONE2_TREBLE, &ZONE2_BASS_TREBLE_DECIBELS, *decibels)
+            require_within(*decibels, &ZONE2_BASS_TREBLE_DECIBELS)?;
+            Ok(Zone2Setting::Treble(*decibels).to_telnet())
         }
         Command::Zone2ChannelLevel { channel, decibels } => {
-            let prefix = format!("{ZONE2_CHANNEL_LEVEL}{} ", channel.token());
-            zone2_level(&prefix, &ZONE2_CHANNEL_LEVEL_DECIBELS, *decibels)
+            require_within(*decibels, &ZONE2_CHANNEL_LEVEL_DECIBELS)?;
+            let setting = Zone2Setting::ChannelLevel {
+                channel: *channel,
+                decibels: *decibels,
+            };
+            Ok(setting.to_telnet())
         }
         Command::SpeakerLevel { channel, level } => {
             let limits = -LEVEL_LIMIT_DECIBELS..=LEVEL_LIMIT_DECIBELS;
@@ -400,8 +416,48 @@ fn encode_line(
             require_offered_hertz(*hertz)?;
             Ok(format!("{TACTILE_LOW_PASS}{hertz:03}"))
         }
+        Command::SetSoundDetail(detail) => {
+            let is_settable = SETTABLE_SOUND_DETAILS.contains(&detail.kind());
+            answer_form(
+                is_settable,
+                detail.to_telnet(),
+                StateChange::SoundDetail(*detail),
+            )
+        }
+        Command::SetZone2Setting(setting) => {
+            let is_settable = SETTABLE_ZONE2_SETTINGS.contains(&setting.kind());
+            answer_form(
+                is_settable,
+                setting.to_telnet(),
+                StateChange::Zone2Setting(*setting),
+            )
+        }
+        Command::SetDeviceDetail(detail) => {
+            let is_settable = SETTABLE_DEVICE_DETAILS.contains(&detail.kind());
+            answer_form(
+                is_settable,
+                detail.to_telnet(),
+                StateChange::DeviceDetail(*detail),
+            )
+        }
         Command::Query(target) => Ok(target.telnet().to_owned()),
     }
+}
+
+/// The set form is the answer form, so a line the parser would not read back as `value` holds a
+/// value outside the sheet's range or vocabulary.
+fn answer_form(
+    is_settable: bool,
+    line: String,
+    value: StateChange,
+) -> Result<String, ProtocolError> {
+    if !is_settable {
+        return Err(unsupported(NOT_SETTABLE));
+    }
+    if parse_line(line.as_bytes()) != value {
+        return Err(unsupported(VALUE_NOT_IN_SHEET));
+    }
+    Ok(line)
 }
 
 fn require_within<T: PartialOrd + Display>(
@@ -469,16 +525,6 @@ fn require_offered_hertz(hertz: u16) -> Result<(), ProtocolError> {
     let lowest = CROSSOVER_HERTZ[0];
     let highest = CROSSOVER_HERTZ[CROSSOVER_HERTZ.len() - 1];
     Err(out_of_range(hertz, lowest, highest))
-}
-
-/// Zone 2 tone and levels are set absolutely, 50 = 0 dB.
-fn zone2_level(
-    prefix: &str,
-    range: &RangeInclusive<i8>,
-    decibels: i8,
-) -> Result<String, ProtocolError> {
-    require_within(decibels, range)?;
-    Ok(format!("{prefix}{:02}", LEVEL_ZERO + decibels))
 }
 
 /// The first subwoofer has no index digit (`PSSWL 50`, `PSSWL2 50`).

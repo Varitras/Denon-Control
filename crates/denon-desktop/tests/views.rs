@@ -12,8 +12,9 @@ use denon_core::{
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
     KnownSoundMode, KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying,
     ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
-    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap, Volume,
-    VolumeDisplay, Zone, Zone2HdmiAudio,
+    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
+    SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio,
+    Zone2Setting,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
@@ -684,8 +685,10 @@ fn zone2_card_shows_hdmi_audio_through() {
     let mut state = playing_state();
     state.zone2_settings.hdmi_audio = Some(Zone2HdmiAudio::Through);
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
-    assert!(harness.query_by_label(english(Text::HdmiAudio)).is_some());
-    assert!(harness.query_by_label(english(Text::Through)).is_some());
+    assert_eq!(
+        combo_value_in_row(&harness, english(Text::HdmiAudio)).as_deref(),
+        Some(english(Text::Through))
+    );
 }
 
 #[test]
@@ -767,12 +770,10 @@ fn signal_tab_shows_hdmi_audio_output() {
     );
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
 
-    assert!(
-        harness
-            .query_by_label(english(Text::HdmiAudioOutput))
-            .is_some()
+    assert_eq!(
+        combo_value_in_row(&harness, english(Text::HdmiAudioOutput)).as_deref(),
+        Some(english(Text::Amplifier))
     );
-    assert!(harness.query_by_label(english(Text::Amplifier)).is_some());
 }
 
 #[test]
@@ -912,6 +913,190 @@ fn choose_in_row(harness: &mut Harness<'_, Fixture>, row_label: &str, choice: &s
     harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(choice).click();
     harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Opens the drop-down in the row labelled `row_label` and picks `choice` from its list, which
+/// opens below it; other widgets with the same text (quick select buttons) are left alone.
+fn pick_in_row(harness: &mut Harness<'_, Fixture>, row_label: &str, choice: &str) {
+    let row = harness.get_by_label(row_label).rect();
+    let combo = harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .unwrap_or_else(|| panic!("no drop-down in the {row_label:?} row"));
+    let combo_rect = combo.rect();
+    combo.click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_all_by_label(choice)
+        .find(|node| {
+            let center = node.rect().center();
+            center.y > combo_rect.bottom() && combo_rect.x_range().contains(center.x)
+        })
+        .unwrap_or_else(|| panic!("no {choice:?} below the {row_label:?} drop-down"))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// What the drop-down in the row labelled `row_label` shows.
+fn combo_value_in_row(harness: &Harness<'_, Fixture>, row_label: &str) -> Option<String> {
+    let row = harness.get_by_label(row_label).rect();
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .and_then(|node| node.accesskit_node().value())
+}
+
+fn has_combo_in_row(harness: &Harness<'_, Fixture>, row_label: &str) -> bool {
+    let row = harness.get_by_label(row_label).rect();
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .any(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
+}
+
+fn with_sound_detail(detail: SoundDetail) -> DeviceModel {
+    let mut state = playing_state();
+    state.audio.sound_details.insert(detail.kind(), detail);
+    device(LIVING_ROOM, 2, true, state)
+}
+
+fn with_device_detail(detail: DeviceDetail) -> DeviceModel {
+    let mut state = playing_state();
+    state.device.details.insert(detail.kind(), detail);
+    device(LIVING_ROOM, 2, true, state)
+}
+
+#[test]
+fn dialogue_enhancer_choice_sends_the_value() {
+    let model = with_sound_detail(SoundDetail::DialogueEnhancer(Intensity::Off));
+    let mut harness = harness(vec![model], WIDE);
+    pick_in_row(
+        &mut harness,
+        english(Text::DialogueEnhancer),
+        english(Text::CompressionLow),
+    );
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::SetSoundDetail(SoundDetail::DialogueEnhancer(Intensity::Low))
+        )]
+    );
+}
+
+#[test]
+fn audio_delay_step_sends_the_next_value() {
+    let model = with_sound_detail(SoundDetail::AudioDelay(40));
+    let mut harness = harness(vec![model], WIDE);
+    click_in_row(&mut harness, english(Text::AudioDelay), "+");
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::SetSoundDetail(SoundDetail::AudioDelay(41))
+        )]
+    );
+}
+
+/// Write probe 2026-10-25: the zone 2 settings are taken with zone 2 off.
+#[test]
+fn zone2_channels_choice_works_while_zone2_is_off() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    state.zone2_settings.channels = Some(Zone2Channels::Stereo);
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    pick_in_row(
+        &mut harness,
+        english(Text::Zone2Channels),
+        english(Text::Mono),
+    );
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::SetZone2Setting(Zone2Setting::Channels(Zone2Channels::Mono))
+        )]
+    );
+}
+
+#[test]
+fn hdmi_audio_output_choice_sends_the_value() {
+    let model = with_device_detail(DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier));
+    let mut harness = harness(vec![model], WIDE);
+    pick_in_row(
+        &mut harness,
+        english(Text::HdmiAudioOutput),
+        english(Text::Television),
+    );
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::SetDeviceDetail(DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Television))
+        )]
+    );
+}
+
+#[test]
+fn speaker_preset_needs_confirmation() {
+    let model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+    let mut harness = harness(vec![model], WIDE);
+    let question = english(Text::ConfirmSpeakerPreset);
+
+    for (answer, expected) in [
+        (Text::Cancel, Vec::new()),
+        (
+            Text::LoadPreset,
+            vec![(
+                LIVING_ROOM.to_owned(),
+                Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two)),
+            )],
+        ),
+    ] {
+        pick_in_row(
+            &mut harness,
+            english(Text::SpeakerPreset),
+            english(Text::OutputSecond),
+        );
+        assert!(harness.query_by_label(question).is_some(), "{answer:?}");
+        assert!(harness.state().actions.is_empty(), "{answer:?}");
+
+        harness.get_by_label(english(answer)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_label(question).is_none(), "{answer:?}");
+        assert_eq!(harness.state().actions, expected, "{answer:?}");
+    }
+}
+
+/// The held switch goes to the receiver it was picked on, even when another tab is shown when
+/// the user confirms.
+#[test]
+fn speaker_preset_confirmation_goes_to_its_device() {
+    let living_room = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+    let studio = device(STUDIO, 1, false, playing_state());
+    let mut harness = harness(vec![living_room, studio], WIDE);
+    pick_in_row(
+        &mut harness,
+        english(Text::SpeakerPreset),
+        english(Text::OutputSecond),
+    );
+    harness.state_mut().dashboard.selected = 1;
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::LoadPreset)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two))
+        )]
+    );
+}
+
+#[test]
+fn shown_only_details_have_no_combo() {
+    let model = with_device_detail(DeviceDetail::VideoProcessing(VideoProcessing::Auto));
+    let harness = harness(vec![model], WIDE);
+    assert!(!has_combo_in_row(&harness, english(Text::VideoProcessing)));
 }
 
 fn with_zone2_and_radio() -> DeviceModel {

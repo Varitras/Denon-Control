@@ -5,7 +5,10 @@
 
 use std::time::Duration;
 
-use denon_core::{Channel, ChannelLevel, CrossoverGroup, KnownChannel};
+use denon_core::{
+    AUDIO_DELAY_MILLISECONDS, Channel, ChannelLevel, CrossoverGroup, DeviceDetail,
+    DeviceDetailKind, KnownChannel, SoundDetail, SoundDetailKind, Zone2Channels, Zone2Setting,
+};
 use denon_core::{
     Command, ConnectionState, DeviceConfiguration, Event, QueryTarget, Receiver, ReceiverHandle,
     Zone2Channel,
@@ -245,4 +248,87 @@ async fn real_receiver_sets_and_restores_speaker_setup() {
     handle.shutdown().await;
     assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(end, start);
+}
+
+/// Audio Delay one millisecond, zone 2 channels and the upscaler switched, each returned to its
+/// start, also after a failed step; the speaker preset is left out.
+#[tokio::test]
+#[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
+async fn real_receiver_sets_and_restores_read_values() {
+    let Some(host) = host() else { return };
+    if !writes_allowed() {
+        return;
+    }
+    let (handle, mut events) = connect(host).await;
+    wait_until_online(&mut events).await;
+    read_values(&handle).await;
+    let start = handle.snapshot().state;
+    let delay = match start.audio.sound_details.get(&SoundDetailKind::AudioDelay) {
+        Some(SoundDetail::AudioDelay(milliseconds)) => *milliseconds,
+        other => panic!("audio delay: {other:?}"),
+    };
+    let channels = start.zone2_settings.channels.expect("zone 2 channels");
+    let upscaler = match start.device.details.get(&DeviceDetailKind::Upscaler) {
+        Some(DeviceDetail::Upscaler(on)) => *on,
+        other => panic!("upscaler: {other:?}"),
+    };
+    let stepped_delay = if delay < *AUDIO_DELAY_MILLISECONDS.end() {
+        delay + 1
+    } else {
+        delay - 1
+    };
+    let other_channels = match channels {
+        Zone2Channels::Stereo => Zone2Channels::Mono,
+        Zone2Channels::Mono => Zone2Channels::Stereo,
+    };
+    let pairs = [
+        (
+            Command::SetSoundDetail(SoundDetail::AudioDelay(stepped_delay)),
+            Command::SetSoundDetail(SoundDetail::AudioDelay(delay)),
+        ),
+        (
+            Command::SetZone2Setting(Zone2Setting::Channels(other_channels)),
+            Command::SetZone2Setting(Zone2Setting::Channels(channels)),
+        ),
+        (
+            Command::SetDeviceDetail(DeviceDetail::Upscaler(!upscaler)),
+            Command::SetDeviceDetail(DeviceDetail::Upscaler(upscaler)),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (step, restore) in pairs {
+        for command in [step, restore] {
+            if let Err(error) = handle.send(command.clone()).await {
+                failures.push(format!("{command:?}: {error}"));
+            }
+        }
+    }
+    read_values(&handle).await;
+    let end = handle.snapshot().state;
+    handle.shutdown().await;
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(
+        end.audio.sound_details.get(&SoundDetailKind::AudioDelay),
+        Some(&SoundDetail::AudioDelay(delay))
+    );
+    assert_eq!(end.zone2_settings.channels, Some(channels));
+    assert_eq!(
+        end.device.details.get(&DeviceDetailKind::Upscaler),
+        Some(&DeviceDetail::Upscaler(upscaler))
+    );
+}
+
+async fn read_values(handle: &ReceiverHandle) {
+    handle
+        .read_sound_details()
+        .await
+        .expect("sound details read");
+    handle
+        .read_zone2_settings()
+        .await
+        .expect("zone 2 settings read");
+    handle
+        .read_device_details()
+        .await
+        .expect("device details read");
 }

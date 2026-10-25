@@ -5,11 +5,20 @@
 use std::ops::RangeInclusive;
 
 use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
+use crate::telnet::{switch, switch_token};
 
 /// `Z2PSBAS`/`Z2PSTRE` `40`-`60`; the sheet's "00=0dB" contradicts its own range, 50 is 0 dB.
 pub const ZONE2_BASS_TREBLE_DECIBELS: RangeInclusive<i8> = -10..=10;
 /// `Z2CVFL`/`Z2CVFR` `38`-`62` in whole dB, unlike the main zone's half steps.
 pub const ZONE2_CHANNEL_LEVEL_DECIBELS: RangeInclusive<i8> = -12..=12;
+
+const BASS: &str = "Z2PSBAS ";
+const TREBLE: &str = "Z2PSTRE ";
+const CHANNEL_LEVEL: &str = "Z2CV";
+const CHANNELS: &str = "Z2CS";
+const HIGH_PASS: &str = "Z2HPF";
+const HDMI_AUDIO: &str = "Z2HDA ";
+const AUTO_STANDBY: &str = "Z2STBY";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Zone2Channel {
@@ -32,10 +41,32 @@ pub enum Zone2Channels {
     Mono,
 }
 
+impl Zone2Channels {
+    pub const ALL: [Self; 2] = [Self::Stereo, Self::Mono];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Stereo => "ST",
+            Self::Mono => "MONO",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Zone2HdmiAudio {
     Through,
     Pcm,
+}
+
+impl Zone2HdmiAudio {
+    pub const ALL: [Self; 2] = [Self::Through, Self::Pcm];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Through => "THR",
+            Self::Pcm => "PCM",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +76,28 @@ pub enum Zone2AutoStandby {
     EightHours,
     Off,
 }
+
+impl Zone2AutoStandby {
+    pub const ALL: [Self; 4] = [Self::TwoHours, Self::FourHours, Self::EightHours, Self::Off];
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::TwoHours => "2H",
+            Self::FourHours => "4H",
+            Self::EightHours => "8H",
+            Self::Off => "OFF",
+        }
+    }
+}
+
+/// Set through `Command::SetZone2Setting` (write probe 2026-10-25); bass, treble and the channel
+/// levels have their own range-checked commands.
+pub const SETTABLE_ZONE2_SETTINGS: [Zone2SettingKind; 4] = [
+    Zone2SettingKind::Channels,
+    Zone2SettingKind::HighPass,
+    Zone2SettingKind::HdmiAudio,
+    Zone2SettingKind::AutoStandby,
+];
 
 /// One query each; `Z2CV?` answers both channel levels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -142,43 +195,51 @@ impl Zone2Setting {
 
     /// `Z2CS…`, no separator.
     pub(crate) fn channels(value: &str) -> Option<Self> {
-        let channels = match value {
-            "ST" => Zone2Channels::Stereo,
-            "MONO" => Zone2Channels::Mono,
-            _ => return None,
-        };
-        Some(Self::Channels(channels))
+        Zone2Channels::ALL
+            .into_iter()
+            .find(|channels| channels.token() == value)
+            .map(Self::Channels)
     }
 
     /// `Z2HPF…`, no separator.
     pub(crate) fn high_pass(value: &str) -> Option<Self> {
-        match value {
-            "ON" => Some(Self::HighPass(true)),
-            "OFF" => Some(Self::HighPass(false)),
-            _ => None,
-        }
+        switch(value).map(Self::HighPass)
     }
 
     pub(crate) fn hdmi_audio(value: &str) -> Option<Self> {
-        let audio = match value {
-            "THR" => Zone2HdmiAudio::Through,
-            "PCM" => Zone2HdmiAudio::Pcm,
-            _ => return None,
-        };
-        Some(Self::HdmiAudio(audio))
+        Zone2HdmiAudio::ALL
+            .into_iter()
+            .find(|audio| audio.token() == value)
+            .map(Self::HdmiAudio)
     }
 
     /// `Z2STBY…`, no separator.
     pub(crate) fn auto_standby(value: &str) -> Option<Self> {
-        let standby = match value {
-            "2H" => Zone2AutoStandby::TwoHours,
-            "4H" => Zone2AutoStandby::FourHours,
-            "8H" => Zone2AutoStandby::EightHours,
-            "OFF" => Zone2AutoStandby::Off,
-            _ => return None,
-        };
-        Some(Self::AutoStandby(standby))
+        Zone2AutoStandby::ALL
+            .into_iter()
+            .find(|standby| standby.token() == value)
+            .map(Self::AutoStandby)
     }
+
+    /// The answer form, which is also the set form.
+    pub fn to_telnet(&self) -> String {
+        match *self {
+            Self::Bass(decibels) => format!("{BASS}{}", level(decibels)),
+            Self::Treble(decibels) => format!("{TREBLE}{}", level(decibels)),
+            Self::ChannelLevel { channel, decibels } => {
+                format!("{CHANNEL_LEVEL}{} {}", channel.token(), level(decibels))
+            }
+            Self::Channels(channels) => format!("{CHANNELS}{}", channels.token()),
+            Self::HighPass(on) => format!("{HIGH_PASS}{}", switch_token(on)),
+            Self::HdmiAudio(audio) => format!("{HDMI_AUDIO}{}", audio.token()),
+            Self::AutoStandby(standby) => format!("{AUTO_STANDBY}{}", standby.token()),
+        }
+    }
+}
+
+/// Two digits, 50 = 0 dB.
+fn level(decibels: i8) -> String {
+    format!("{:0LEVEL_DIGITS$}", LEVEL_ZERO + decibels)
 }
 
 /// Exactly two digits, 50 = 0 dB, within `range`; anything else stays unparsed.
