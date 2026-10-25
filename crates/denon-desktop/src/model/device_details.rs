@@ -100,7 +100,12 @@ fn device_choices(detail: DeviceDetail) -> Vec<Choice> {
         DeviceDetail::SpeakerPreset(_) => {
             SpeakerPreset::ALL.map(DeviceDetail::SpeakerPreset).to_vec()
         }
-        _ => Vec::new(),
+        // Shown only: the receiver takes no set for them, or they were not probed.
+        DeviceDetail::VideoProcessing(_)
+        | DeviceDetail::InputMode(_)
+        | DeviceDetail::BluetoothOutput(_)
+        | DeviceDetail::SpeakerSelection(_)
+        | DeviceDetail::FrontSpeakers(_) => Vec::new(),
     };
     choices(
         candidates,
@@ -248,6 +253,38 @@ mod tests {
         );
         assert_eq!(rows[1].control, None);
         assert!(rows[1].choices.is_empty());
+    }
+
+    /// A kind added to the settable list needs its own choices.
+    #[test]
+    fn every_settable_device_detail_offers_choices() {
+        let samples = [
+            DeviceDetail::HdmiMonitor(HdmiMonitor::Auto),
+            DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier),
+            DeviceDetail::VideoProcessing(VideoProcessing::Auto),
+            DeviceDetail::Upscaler(false),
+            DeviceDetail::InputMode(InputMode::Auto),
+            DeviceDetail::BluetoothTransmitter(false),
+            DeviceDetail::BluetoothOutput(BluetoothOutput::WithSpeakers),
+            DeviceDetail::SpeakerPreset(SpeakerPreset::One),
+            DeviceDetail::SpeakerSelection(SpeakerSelection::Floor),
+            DeviceDetail::FrontSpeakers(FrontSpeakers::A),
+        ];
+        let kinds: Vec<DeviceDetailKind> = samples.iter().map(DeviceDetail::kind).collect();
+        assert_eq!(kinds, DeviceDetailKind::ALL);
+        let settings = settings_with(&samples);
+        let mut rows = signal_detail_rows(&settings);
+        rows.extend(device_detail_rows(&settings));
+        for row in &rows {
+            assert_eq!(
+                !row.choices.is_empty(),
+                row.control.is_some(),
+                "{:?}",
+                row.label
+            );
+        }
+        let controls = rows.iter().filter(|row| row.control.is_some()).count();
+        assert_eq!(controls, SETTABLE_DEVICE_DETAILS.len());
     }
 
     #[test]
