@@ -9,6 +9,7 @@ use crate::change::{
 use crate::device_detail::DeviceDetail;
 use crate::level::LEVEL_ZERO;
 use crate::sound_detail::SoundDetailKind;
+use crate::zone2_setting::{Zone2Channel, Zone2Setting};
 use crate::{ChannelLevel, Volume};
 
 pub(super) const ON: &str = "ON";
@@ -37,8 +38,9 @@ const DEVICE_INFO_MAC_SUFFIX: &str = "MAC";
 const DEVICE_INFO_FIRMWARE_PARTS: &[&str] = &[
     "MAIN", "MAINFBL", "DSP", "APLD", "GUIDAT", "PIMG", "HEOSVER", "HEOSBLD", "HEOSMOD", "AUDYIF",
 ];
-/// Zone 2 setting families that share the `Z2` prefix but are no source; `Z2MU`, `Z2SLP` and
-/// `Z2QUICK` have rules of their own, everything else after `Z2` is a source token.
+/// Zone 2 setting families that share the `Z2` prefix but are no source. The known values have
+/// rules of their own; this keeps an unknown setting line (`Z2CSXX`, `Z2CVSW 50`) from posing as
+/// a source token.
 const ZONE2_SETTING_FAMILIES: &[&str] = &["CV", "HPF", "STBY", "PS", "CS", "HDA"];
 /// Factory names (`SSFUNGDN…`) and group markers (`SSFUNGAR…`) share the `SSFUN` prefix.
 const SOURCE_NAME_SUBFAMILIES: &[&str] = &["GDN", "GAR"];
@@ -79,6 +81,26 @@ const RULES: &[(&str, Rule)] = &[
     ("Z2MU", |value| zone_mute(Zone::Zone2, value)),
     ("Z2SLP", |value| sleep(Zone::Zone2, value)),
     ("Z2QUICK", |value| quick_select(Zone::Zone2, value)),
+    ("Z2PSBAS ", |value| zone2_setting(Zone2Setting::bass(value))),
+    ("Z2PSTRE ", |value| {
+        zone2_setting(Zone2Setting::treble(value))
+    }),
+    ("Z2CVFL ", |value| {
+        zone2_setting(Zone2Setting::channel_level(Zone2Channel::FrontLeft, value))
+    }),
+    ("Z2CVFR ", |value| {
+        zone2_setting(Zone2Setting::channel_level(Zone2Channel::FrontRight, value))
+    }),
+    ("Z2CS", |value| zone2_setting(Zone2Setting::channels(value))),
+    ("Z2HPF", |value| {
+        zone2_setting(Zone2Setting::high_pass(value))
+    }),
+    ("Z2HDA ", |value| {
+        zone2_setting(Zone2Setting::hdmi_audio(value))
+    }),
+    ("Z2STBY", |value| {
+        zone2_setting(Zone2Setting::auto_standby(value))
+    }),
     ("PSDYNEQ ", |value| {
         on_off(value).map(StateChange::DynamicEq)
     }),
@@ -331,6 +353,10 @@ fn zone_volume(zone: Zone, value: &str) -> Option<StateChange> {
 
 fn zone_mute(zone: Zone, value: &str) -> Option<StateChange> {
     on_off(value).map(|muted| StateChange::ZoneMute { zone, muted })
+}
+
+fn zone2_setting(setting: Option<Zone2Setting>) -> Option<StateChange> {
+    setting.map(StateChange::Zone2Setting)
 }
 
 fn zone_source(zone: Zone, source: Source) -> StateChange {

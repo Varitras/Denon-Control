@@ -158,8 +158,13 @@ async fn read_from(
         ReadAction::Snapshot => {
             // Read after going online in the background; the snapshot must not miss them.
             handle.read_sound_mode_menu().await?;
-            handle.read_sound_details().await?;
-            handle.read_device_details().await?;
+            // Independent queries: awaited one after the other, each read's unanswered queries
+            // would add their own confirmation deadline.
+            tokio::try_join!(
+                handle.read_sound_details(),
+                handle.read_device_details(),
+                handle.read_zone2_settings(),
+            )?;
             let mut snapshot = handle.snapshot();
             if let Ok(services) = handle.read_device_services().await {
                 snapshot.state.device.services = services;

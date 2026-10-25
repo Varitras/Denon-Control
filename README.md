@@ -30,7 +30,10 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   output, HDMI audio output, video processing, upscaler, the current source's input mode
   (including ARC/eARC), the Bluetooth transmitter and its output, speaker preset, speaker
   selection and front speakers, and once per connection over AppCommand0300 whether AirPlay,
-  Spotify Connect, the setup lock and the menu lock are on.
+  Spotify Connect, the setup lock and the menu lock are on. On two-zone models it reads zone 2's
+  bass, treble, front left and right level, stereo/mono, high-pass filter, HDMI audio and auto
+  standby; the receiver answers these, and accepts bass, treble and level sets, while zone 2 is
+  off.
 
   Channel volumes arrive only when the receiver reports them; HEOS now playing is kept while
   the main zone plays a HEOS source. The snapshot also carries the receiver's capabilities
@@ -121,7 +124,7 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `read app-command <command>...` | Read-only AppCommand queries; only `Get…` names are accepted. |
 | `read now-playing` | What the receiver is playing, with the HEOS music source by name. |
 | `read speaker-map` | The speaker configuration. |
-| `read snapshot` | Complete state and capabilities, including MAC address, firmware versions, the sound details with their availability, the device details and services, and the serial number (known only once the receiver has sent it on its own). |
+| `read snapshot` | Complete state and capabilities, including MAC address, firmware versions, the sound details with their availability, the device details and services, the zone 2 settings, and the serial number (known only once the receiver has sent it on its own). |
 | `devices` | List the configured devices and the file they came from. |
 | `discover [host]` | Without a host, search the local network for receivers (sent from every active IPv4 network interface) and print a `config.toml` snippet (MAC address included when the receiver reports one). With a host, find further receivers through HEOS, starting from that known host. |
 
@@ -214,7 +217,10 @@ A tab shows three columns (stacked in a narrow window):
 
 - **Controls:** power, volume (slider and steps), mute, source, quick select and sleep timer for
   the main zone and zone 2 (the main zone's source list ends with the sources hidden on the
-  receiver; zone 2's source can be changed while zone 2 is on and can also follow the main zone), and a **Device** card with the front display brightness and auto standby
+  receiver; zone 2's source can be changed while zone 2 is on and can also follow the main zone;
+  zone 2's bass, treble and front left and right level can be changed in 1 dB steps even while
+  zone 2 is off, and its stereo/mono, high-pass filter, HDMI audio and auto standby are shown),
+  and a **Device** card with the front display brightness and auto standby
   (changeable), the ECO mode, Bluetooth transmitter and output, speaker preset, speaker
   selection, front speakers, AirPlay, Spotify Connect, setup lock and menu lock (shown only).
 - **Signal:** input format, sample rate, channel layout, input and output resolution, HDMI

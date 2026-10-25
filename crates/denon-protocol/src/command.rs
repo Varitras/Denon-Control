@@ -4,6 +4,7 @@ use crate::change::{
 };
 use crate::device_detail::DeviceDetailKind;
 use crate::sound_detail::SoundDetailKind;
+use crate::zone2_setting::{Zone2Channel, Zone2Setting, Zone2SettingKind};
 use crate::{ChannelLevel, Volume};
 
 /// A request to the receiver. Set commands are only those whose echo was verified on a device.
@@ -85,6 +86,16 @@ pub enum Command {
         channel: KnownChannel,
         up: bool,
     },
+    /// Zone 2 bass in whole dB relative to flat; works with zone 2 off (probe 2026-10-25).
+    Zone2Bass(i8),
+    /// Zone 2 treble in whole dB relative to flat.
+    Zone2Treble(i8),
+    /// Absolute zone 2 level in whole dB; the echo lists both channels, unlike the main zone's
+    /// levels, which only take steps.
+    Zone2ChannelLevel {
+        channel: Zone2Channel,
+        decibels: i8,
+    },
     Query(QueryTarget),
 }
 
@@ -126,6 +137,7 @@ pub enum QueryTarget {
     DynamicCompression,
     SoundDetail(SoundDetailKind),
     DeviceDetail(DeviceDetailKind),
+    Zone2Setting(Zone2SettingKind),
     Eco,
     Dimmer,
     AutoStandby,
@@ -174,6 +186,7 @@ pub enum ChangeFamily {
     AutoStandby,
     SoundDetail(SoundDetailKind),
     DeviceDetail(DeviceDetailKind),
+    Zone2Setting(Zone2SettingKind),
     /// The level of one channel, as listed after a channel step.
     ChannelLevel(KnownChannel),
     /// Completed by `OPSMLALL END`, so the whole list has arrived.
@@ -236,6 +249,9 @@ impl ChangeFamily {
             (Self::SoundDetail(kind), StateChange::SoundDetail(detail)) => detail.kind() == kind,
             (Self::DeviceDetail(kind), StateChange::DeviceDetail(detail)) => {
                 detail.kind().answering_query() == kind.answering_query()
+            }
+            (Self::Zone2Setting(kind), StateChange::Zone2Setting(setting)) => {
+                setting.kind() == kind
             }
             (Self::SoundModeMenu, StateChange::SoundModeMenuEnd)
             | (Self::SoundModeCategory, StateChange::SoundModeCategory(_))
@@ -314,6 +330,7 @@ impl QueryTarget {
             Self::AutoStandby => ChangeFamily::AutoStandby,
             Self::SoundDetail(kind) => ChangeFamily::SoundDetail(kind),
             Self::DeviceDetail(kind) => ChangeFamily::DeviceDetail(kind),
+            Self::Zone2Setting(kind) => ChangeFamily::Zone2Setting(kind),
             Self::Zone2QuickSelect => ChangeFamily::QuickSelect(Zone::Zone2),
             Self::SoundModeMenu => ChangeFamily::SoundModeMenu,
             Self::SoundModeCategory => ChangeFamily::SoundModeCategory,
@@ -367,6 +384,16 @@ impl Command {
             Self::Lfe(decibels) => StateChange::Lfe(*decibels),
             Self::Dimmer(level) => StateChange::Dimmer(DimmerLevel::Known(*level)),
             Self::AutoStandby(setting) => StateChange::AutoStandby(AutoStandby::Known(*setting)),
+            Self::Zone2Bass(decibels) => StateChange::Zone2Setting(Zone2Setting::Bass(*decibels)),
+            Self::Zone2Treble(decibels) => {
+                StateChange::Zone2Setting(Zone2Setting::Treble(*decibels))
+            }
+            Self::Zone2ChannelLevel { channel, decibels } => {
+                StateChange::Zone2Setting(Zone2Setting::ChannelLevel {
+                    channel: *channel,
+                    decibels: *decibels,
+                })
+            }
             Self::SelectSoundModeCategory(_) => {
                 return ConfirmationRule::Family(ChangeFamily::SoundModeOrCategory);
             }

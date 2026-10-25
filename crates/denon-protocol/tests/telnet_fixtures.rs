@@ -7,7 +7,7 @@ use denon_protocol::{
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
     KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, ReceiverState, SleepTimer,
     SoundMode, SoundModeCategory, SoundModeMenuEntry, Source, StateChange, Volume, Zone,
-    parse_line,
+    Zone2AutoStandby, Zone2Setting, parse_line,
 };
 
 const FIXTURE_FILES: &[&str] = &["x3800h.txt", "x3600h.txt"];
@@ -508,9 +508,10 @@ fn device_setting_lines_are_parsed() {
     for (line, expected) in expectations {
         assert_eq!(parsed(line), expected, "{line:?}");
     }
+    // Zone 2's own auto standby, never the main zone's.
     assert_eq!(
         parsed("Z2STBY2H"),
-        StateChange::Ignored { family: "Z2STBY" }
+        StateChange::Zone2Setting(Zone2Setting::AutoStandby(Zone2AutoStandby::TwoHours))
     );
     assert_eq!(
         parsed("SSECOSTS ON"),

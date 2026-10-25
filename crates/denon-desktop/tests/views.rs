@@ -12,7 +12,7 @@ use denon_core::{
     KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
     MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying, ReceiverState, Snapshot, SoundDetail,
     SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
-    SourceInfo, SpeakerMap, Volume, VolumeDisplay, Zone,
+    SourceInfo, SpeakerMap, Volume, VolumeDisplay, Zone, Zone2HdmiAudio,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
@@ -660,6 +660,31 @@ fn zone2_shows_its_source_and_quick_select() {
             .count(),
         2
     );
+}
+
+/// Measured 2026-10-25: zone 2 tone and levels can be set while zone 2 is off.
+#[test]
+fn zone2_card_shows_level_steppers_while_zone2_is_off() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    state.zone2_settings.front_left = Some(0);
+    state.zone2_settings.bass = Some(10);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(harness.query_by_label(english(Text::ZoneIsOff)).is_some());
+    assert_eq!(
+        buttons_in_row(&harness, english(Text::FrontLeft)),
+        vec![false, false]
+    );
+    assert!(harness.query_by_label(english(Text::FrontRight)).is_none());
+}
+
+#[test]
+fn zone2_card_shows_hdmi_audio_through() {
+    let mut state = playing_state();
+    state.zone2_settings.hdmi_audio = Some(Zone2HdmiAudio::Through);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(harness.query_by_label(english(Text::HdmiAudio)).is_some());
+    assert!(harness.query_by_label(english(Text::Through)).is_some());
 }
 
 #[test]

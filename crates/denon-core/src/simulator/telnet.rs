@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use denon_protocol::{
     ChannelLevel, DeviceDetailKind, SoundDetailKind, SoundMode, Source, StateChange, Volume, Zone,
-    parse_line,
+    Zone2Setting, parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -42,6 +42,9 @@ const AUTO_STANDBY_PREFIX: &str = "STBY";
 const ZONE2_QUICK_SELECT_PREFIX: &str = "Z2QUICK";
 const CHANNEL_LEVEL_PREFIX: &str = "CV";
 const CHANNEL_LIST_END: &str = "CVEND";
+const ZONE2_BASS_PREFIX: &str = "Z2PSBAS ";
+const ZONE2_TREBLE_PREFIX: &str = "Z2PSTRE ";
+const ZONE2_CHANNEL_LEVEL_PREFIX: &str = "Z2CV";
 const STEP_UP_SUFFIX: &str = " UP";
 const STEP_DOWN_SUFFIX: &str = " DOWN";
 const CHANNEL_STEP_DECIBELS: f32 = 0.5;
@@ -87,6 +90,7 @@ impl TelnetSide {
         sound_mode_menu: Option<&str>,
         sound_details: Option<&str>,
         device_details: Option<&str>,
+        zone2_settings: Option<&str>,
     ) -> Self {
         let lines_of = |fixture: Option<&str>| -> Vec<String> {
             fixture
@@ -96,6 +100,7 @@ impl TelnetSide {
         let mut state = TelnetState::from_fixture(fixture);
         state.sound_details = lines_of(sound_details);
         state.device_details = lines_of(device_details);
+        state.static_lines.extend(lines_of(zone2_settings));
         state.sound_mode_menu = sound_mode_menu.and_then(MenuModel::from_fixture);
         Self {
             inner: Mutex::new(TelnetInner {
@@ -420,6 +425,9 @@ impl TelnetState {
 
     /// Settings the simulator answers by replacing its replayed line; `None` for other lines.
     fn apply_setting(&mut self, change: &StateChange, line: &str) -> Option<Vec<String>> {
+        if let StateChange::Zone2Setting(setting) = change {
+            return self.apply_zone2_setting(*setting, line);
+        }
         let prefix = match change {
             StateChange::Lfe(_) => LFE_PREFIX,
             StateChange::Dimmer(_) => DIMMER_PREFIX,
@@ -433,6 +441,24 @@ impl TelnetState {
             _ => return None,
         };
         self.replace_static(prefix, line);
+        Some(vec![line.to_owned()])
+    }
+
+    /// Measured 2026-10-25: zone 2 tone and levels are set with zone 2 off too, and a level set
+    /// echoes both channels. The read-only settings are never sent.
+    fn apply_zone2_setting(&mut self, setting: Zone2Setting, line: &str) -> Option<Vec<String>> {
+        let prefix = match setting {
+            Zone2Setting::Bass(_) => ZONE2_BASS_PREFIX.to_owned(),
+            Zone2Setting::Treble(_) => ZONE2_TREBLE_PREFIX.to_owned(),
+            Zone2Setting::ChannelLevel { channel, .. } => {
+                format!("{ZONE2_CHANNEL_LEVEL_PREFIX}{} ", channel.token())
+            }
+            _ => return None,
+        };
+        self.replace_static(&prefix, line);
+        if let Zone2Setting::ChannelLevel { .. } = setting {
+            return Some(self.static_answer(ZONE2_CHANNEL_LEVEL_PREFIX));
+        }
         Some(vec![line.to_owned()])
     }
 
@@ -716,6 +742,16 @@ mod tests {
         assert_eq!(answer(&mut state, "MV?"), ["MV47", "MVMAX 80"]);
         assert_eq!(answer(&mut state, "Z2?"), ["Z2ON", "Z2SOURCE", "Z262"]);
         assert_eq!(answer(&mut state, "MU?"), ["MUON"]);
+    }
+
+    /// Measured 2026-10-25: a level set echoes both channels, also with zone 2 off.
+    #[test]
+    fn zone2_level_set_echoes_both_channels() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert_eq!(answer(&mut state, "Z2CVFL 51"), ["Z2CVFL 51", "Z2CVFR 50"]);
+        assert_eq!(answer(&mut state, "Z2CV?"), ["Z2CVFL 51", "Z2CVFR 50"]);
+        assert_eq!(answer(&mut state, "Z2PSBAS 52"), ["Z2PSBAS 52"]);
+        assert_eq!(answer(&mut state, "Z2PSBAS ?"), ["Z2PSBAS 52"]);
     }
 
     #[test]

@@ -63,6 +63,8 @@ struct Fixtures {
     sound_details: Option<&'static str>,
     /// Answers to the device detail queries; a model without it answers none of them.
     device_details: Option<&'static str>,
+    /// Zone 2 setting answers the Telnet capture lacks; replayed like the capture's lines.
+    zone2_settings: Option<&'static str>,
     device_info: &'static str,
     status_lite: &'static str,
     ajax: &'static [AjaxFixture],
@@ -79,6 +81,7 @@ impl SimulatorProfile {
                 sound_mode_menu: Some(fixture!("telnet/x3800h_sound_mode_menu.txt")),
                 sound_details: Some(fixture!("telnet/x3800h_sound_details.txt")),
                 device_details: Some(fixture!("telnet/x3800h_device_details.txt")),
+                zone2_settings: Some(fixture!("telnet/x3800h_zone2_settings.txt")),
                 device_info: fixture!("http/deviceinfo_x3800h.xml"),
                 status_lite: fixture!("http/statuslite_x3800h.xml"),
                 ajax: &[
@@ -111,6 +114,7 @@ impl SimulatorProfile {
                 sound_mode_menu: None,
                 sound_details: None,
                 device_details: None,
+                zone2_settings: None,
                 device_info: fixture!("http/deviceinfo_x3600h.xml"),
                 status_lite: fixture!("http/statuslite_x3600h.xml"),
                 ajax: &[
@@ -162,6 +166,7 @@ impl SimulatedReceiver {
             fixtures.sound_mode_menu,
             fixtures.sound_details,
             fixtures.device_details,
+            fixtures.zone2_settings,
         ));
         let heos = Arc::new(heos::HeosSide::new(
             fixtures.heos_player_address,
@@ -283,6 +288,17 @@ impl SimulatedReceiver {
     pub fn drop_connections(&self) {
         self.telnet.clients.close_all();
         self.heos.close_all();
+    }
+
+    /// Serves `body` as `Deviceinfo.xml` from now on, like another model; set it before a
+    /// client connects, because the capabilities are read once per synchronisation.
+    pub fn replace_device_info(&self, body: String) {
+        self.http.replace_device_info(body);
+    }
+
+    /// The profile's `Deviceinfo.xml`.
+    pub fn device_info(&self) -> &'static str {
+        self.profile.fixtures().device_info
     }
 
     /// Serves `body` for the Web Control page `area` / `type=config_type` from now on, like a

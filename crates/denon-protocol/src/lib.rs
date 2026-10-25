@@ -18,6 +18,7 @@ mod status_lite;
 mod telnet;
 mod volume;
 mod xml_tree;
+mod zone2_setting;
 
 pub use appcommand::{
     MAXIMUM_APP_COMMANDS_PER_REQUEST, app_command_0300_commands_request, app_command_0300_request,
@@ -49,6 +50,10 @@ pub use sound_mode_menu::{MENU_NAMES, MenuMode, menu_sound_mode};
 pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};
 pub use status_lite::{StatusLite, parse_status_lite};
 pub use xml_tree::{XmlElement, parse_xml_tree};
+pub use zone2_setting::{
+    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone2AutoStandby, Zone2Channel,
+    Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
+};
 
 pub use change::{
     AutoStandby, Changed, Channel, DeviceIdentifier, DimmerLevel, DynamicCompression,
@@ -62,7 +67,7 @@ pub use error::ProtocolError;
 pub use level::ChannelLevel;
 pub use state::{
     AudioState, DeviceSettings, DiracSlotState, Identity, ReceiverState, SignalState, SourceInfo,
-    UNRECOGNISED_LINE_CAPACITY, ZoneState,
+    UNRECOGNISED_LINE_CAPACITY, Zone2Settings, ZoneState,
 };
 pub use telnet::{LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, encode, parse_line};
 pub use volume::{MAXIMUM_SET_DECIBELS, MAXIMUM_SET_VOLUME, Volume, VolumeDisplay};

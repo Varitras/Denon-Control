@@ -5,6 +5,7 @@ use crate::device_detail::DeviceDetail;
 use crate::device_services::DeviceServices;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
+use crate::zone2_setting::Zone2Setting;
 use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -391,6 +392,7 @@ pub enum StateChange {
     LoudnessManagement(bool),
     SoundDetail(SoundDetail),
     DeviceDetail(DeviceDetail),
+    Zone2Setting(Zone2Setting),
     Eco(EcoMode),
     Dimmer(DimmerLevel),
     AutoStandby(AutoStandby),
@@ -500,6 +502,7 @@ pub enum Changed {
     SoundDetail(SoundDetail),
     DeviceDetail(DeviceDetail),
     DeviceServices(DeviceServices),
+    Zone2Setting(Zone2Setting),
     /// The whole new map; a kind missing from it is unknown.
     SoundDetailAvailability(BTreeMap<SoundDetailKind, Availability>),
     Eco(EcoMode),

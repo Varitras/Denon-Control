@@ -115,6 +115,8 @@ pub(super) struct HttpSide {
     /// AppCommand answers a test replaced, by command name.
     replaced_app_commands: Mutex<HashMap<String, String>>,
     app_command_reads: Mutex<HashMap<String, usize>>,
+    /// `Deviceinfo.xml` a test replaced, served instead of the fixture.
+    replaced_device_info: Mutex<Option<String>>,
 }
 
 impl HttpSide {
@@ -126,7 +128,12 @@ impl HttpSide {
             ajax_reads: Mutex::new(HashMap::new()),
             replaced_app_commands: Mutex::new(HashMap::new()),
             app_command_reads: Mutex::new(HashMap::new()),
+            replaced_device_info: Mutex::new(None),
         }
+    }
+
+    pub(super) fn replace_device_info(&self, body: String) {
+        *lock(&self.replaced_device_info) = Some(body);
     }
 
     pub(super) fn replace_ajax_page(&self, area: &str, config_type: &str, body: String) {
@@ -359,7 +366,11 @@ fn route(side: &HttpSide, request: &Request) -> Response {
         .unwrap_or((&request.target, ""));
     let not_found = || Response::empty(Status::NotFound);
     match (request.method.as_str(), path) {
-        (GET, DEVICE_INFO_PATH) => Response::ok(XML_CONTENT_TYPE, fixtures.device_info),
+        (GET, DEVICE_INFO_PATH) => {
+            let replaced = lock(&side.replaced_device_info).clone();
+            let body = replaced.as_deref().unwrap_or(fixtures.device_info);
+            Response::ok(XML_CONTENT_TYPE, body)
+        }
         (GET, STATUS_LITE_PATH) => Response::ok(XML_CONTENT_TYPE, fixtures.status_lite),
         (POST, APP_COMMAND_PATH | APP_COMMAND_0300_PATH) => {
             Response::ok(XML_CONTENT_TYPE, &app_command_response(side, &request.body))

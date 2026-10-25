@@ -99,12 +99,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "display text of the sound mode; the sound mode comes from MS",
     ),
     ("TR1 ", "trigger output 1"),
-    (
-        "Z2CV",
-        "zone 2 channel trim, not part of the zone state model",
-    ),
-    ("Z2HPF", "zone 2 high pass filter setup"),
-    ("Z2STBY", "zone 2 auto standby setting"),
 ];
 
 #[cfg(test)]

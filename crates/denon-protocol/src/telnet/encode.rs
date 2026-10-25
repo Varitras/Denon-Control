@@ -6,6 +6,7 @@ use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, Zone
 use crate::command::{Command, QueryTarget};
 use crate::level::LEVEL_ZERO;
 use crate::volume::MAXIMUM_SET_VOLUME;
+use crate::zone2_setting::{ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS};
 use crate::{Capabilities, ChannelLevel, ProtocolError, Volume};
 
 const CAPABILITIES_UNKNOWN: &str = "capabilities not yet known";
@@ -48,6 +49,9 @@ const LFE: &str = "PSLFE ";
 const DIMMER: &str = "DIM ";
 const AUTO_STANDBY: &str = "STBY";
 const CHANNEL_LEVEL: &str = "CV";
+const ZONE2_BASS: &str = "Z2PSBAS ";
+const ZONE2_TREBLE: &str = "Z2PSTRE ";
+const ZONE2_CHANNEL_LEVEL: &str = "Z2CV";
 
 enum Requirement {
     Dirac,
@@ -105,9 +109,12 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::Query(QueryTarget::Mute(zone) | QueryTarget::Sleep(zone)) => {
             zone_requirement(*zone)
         }
-        Command::Query(QueryTarget::Zone2 | QueryTarget::Zone2QuickSelect) => {
-            Some(Requirement::Zone2)
-        }
+        Command::Zone2Bass(_)
+        | Command::Zone2Treble(_)
+        | Command::Zone2ChannelLevel { .. }
+        | Command::Query(
+            QueryTarget::Zone2 | QueryTarget::Zone2QuickSelect | QueryTarget::Zone2Setting(_),
+        ) => Some(Requirement::Zone2),
         Command::DiracSlot(_)
         | Command::Query(QueryTarget::DiracSlot | QueryTarget::DiracSlots) => {
             Some(Requirement::Dirac)
@@ -261,6 +268,7 @@ impl QueryTarget {
             Self::AutoStandby => "STBY?",
             Self::SoundDetail(kind) => kind.query(),
             Self::DeviceDetail(kind) => kind.answering_query(),
+            Self::Zone2Setting(kind) => kind.query(),
             Self::Zone2QuickSelect => "Z2QUICK ?",
             Self::SoundModeMenu => "OPSMLALL ?",
             Self::SoundModeCategory => "SSSMG ?",
@@ -343,6 +351,16 @@ fn encode_line(
             Ok(format!("{SOUND_MODE}{direction}"))
         }
         Command::Sleep { zone, minutes } => sleep(*zone, *minutes),
+        Command::Zone2Bass(decibels) => {
+            zone2_level(ZONE2_BASS, &ZONE2_BASS_TREBLE_DECIBELS, *decibels)
+        }
+        Command::Zone2Treble(decibels) => {
+            zone2_level(ZONE2_TREBLE, &ZONE2_BASS_TREBLE_DECIBELS, *decibels)
+        }
+        Command::Zone2ChannelLevel { channel, decibels } => {
+            let prefix = format!("{ZONE2_CHANNEL_LEVEL}{} ", channel.token());
+            zone2_level(&prefix, &ZONE2_CHANNEL_LEVEL_DECIBELS, *decibels)
+        }
         Command::Query(target) => Ok(target.telnet().to_owned()),
     }
 }
@@ -401,6 +419,16 @@ fn select_sound_mode(mode: &SoundMode) -> Result<String, ProtocolError> {
 
 fn bass_treble(prefix: &str, decibels: i8) -> Result<String, ProtocolError> {
     require_within(decibels, &BASS_TREBLE_DECIBELS)?;
+    Ok(format!("{prefix}{:02}", LEVEL_ZERO + decibels))
+}
+
+/// Zone 2 tone and levels are set absolutely, 50 = 0 dB.
+fn zone2_level(
+    prefix: &str,
+    range: &RangeInclusive<i8>,
+    decibels: i8,
+) -> Result<String, ProtocolError> {
+    require_within(decibels, range)?;
     Ok(format!("{prefix}{:02}", LEVEL_ZERO + decibels))
 }
 

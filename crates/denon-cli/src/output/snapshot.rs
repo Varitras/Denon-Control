@@ -13,6 +13,7 @@ use super::media::NowPlayingReport;
 use super::sound_detail::{availability_name, sound_detail_text};
 use super::speaker::SpeakerMapReport;
 use super::status::StatusReport;
+use super::zone2_setting::zone2_setting_list;
 
 /// The model is reported with the status; this adds what identifies the unit.
 #[derive(Debug, Serialize)]
@@ -51,12 +52,13 @@ struct DeviceSettingsReport {
     eco: Option<String>,
     dimmer: Option<String>,
     auto_standby: Option<String>,
-    details: Vec<DeviceDetailReport>,
+    details: Vec<NamedValueReport>,
     services: DeviceServicesReport,
 }
 
+/// One reported value by its stable name; used for the device details and zone 2 settings.
 #[derive(Debug, Serialize)]
-struct DeviceDetailReport {
+struct NamedValueReport {
     name: &'static str,
     value: String,
 }
@@ -80,7 +82,7 @@ impl From<&DeviceSettings> for DeviceSettingsReport {
                 .iter()
                 .filter_map(|kind| {
                     let detail = settings.details.get(kind)?;
-                    Some(DeviceDetailReport {
+                    Some(NamedValueReport {
                         name: kind.slug(),
                         value: device_detail_text(detail),
                     })
@@ -327,6 +329,7 @@ pub struct SnapshotReport {
     signal_details: SignalDetailsReport,
     audio: AudioReport,
     device_settings: DeviceSettingsReport,
+    zone2_settings: Vec<NamedValueReport>,
     sources: BTreeMap<String, SourceReport>,
     media: Option<NowPlayingReport>,
     speaker_map: Option<SpeakerMapReport>,
@@ -357,6 +360,10 @@ impl SnapshotReport {
             },
             audio: AudioReport::from_state(&state.audio),
             device_settings: DeviceSettingsReport::from(&state.device),
+            zone2_settings: zone2_setting_list(&state.zone2_settings)
+                .into_iter()
+                .map(|(name, value)| NamedValueReport { name, value })
+                .collect(),
             sources: state
                 .sources
                 .iter()
@@ -477,6 +484,11 @@ impl SnapshotReport {
         ));
         rows.extend(self.audio.rows());
         rows.extend(self.device_settings.rows());
+        rows.extend(
+            self.zone2_settings
+                .iter()
+                .map(|setting| row(format!("Zone 2 setting {}", setting.name), &setting.value)),
+        );
         for (token, source) in &self.sources {
             let used = source.used.map(|used| if used { "used" } else { "unused" });
             rows.push(row(

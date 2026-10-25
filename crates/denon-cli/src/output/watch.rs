@@ -11,6 +11,7 @@ use super::layout::{
 };
 use super::sound_detail::{availability_name, sound_detail_text};
 use super::status::{StatusReport, connection_name};
+use super::zone2_setting::zone2_setting_text;
 
 const CLOCK_FORMAT: &str = "%H:%M:%S%.3f";
 const SEPARATOR: &str = "  ";
@@ -209,6 +210,11 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             None,
             format!("{} {}", detail.kind().slug(), sound_detail_text(detail)),
         ),
+        Changed::Zone2Setting(setting) => WatchLine::new(
+            "zone2_setting",
+            None,
+            format!("{} {}", setting.slug(), zone2_setting_text(setting)),
+        ),
         Changed::DeviceDetail(detail) => WatchLine::new(
             "device_detail",
             None,
@@ -314,7 +320,8 @@ mod tests {
     use denon_core::{
         Availability, ChannelLevel, ConnectionState, DeviceDetail, DeviceServices,
         KnownSoundModeCategory, SoundDetail, SoundDetailKind, SoundModeCategory, SoundModeMenu,
-        SoundModeMenuEntry, Source, SpeakerPreset, Volume,
+        SoundModeMenuEntry, Source, SpeakerPreset, Volume, Zone2Channel, Zone2HdmiAudio,
+        Zone2Setting,
     };
 
     #[test]
@@ -358,6 +365,20 @@ mod tests {
         let line = describe_change(&Changed::SoundDetail(SoundDetail::BassSync(3)));
         assert_eq!(line.event, "sound_detail");
         assert_eq!(line.value, "bass_sync 3");
+    }
+
+    #[test]
+    fn describe_change_zone2_setting() {
+        let line = describe_change(&Changed::Zone2Setting(Zone2Setting::ChannelLevel {
+            channel: Zone2Channel::FrontRight,
+            decibels: -3,
+        }));
+        assert_eq!(line.event, "zone2_setting");
+        assert_eq!(line.value, "front_right -3.0 dB");
+        let line = describe_change(&Changed::Zone2Setting(Zone2Setting::HdmiAudio(
+            Zone2HdmiAudio::Pcm,
+        )));
+        assert_eq!(line.value, "hdmi_audio pcm");
     }
 
     #[test]

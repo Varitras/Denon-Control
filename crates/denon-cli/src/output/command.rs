@@ -147,6 +147,15 @@ pub fn describe(command: &Command) -> (String, String) {
             format!("{} sleep timer", zone_name(*zone)),
             minutes.map_or_else(|| "off".to_owned(), |count| format!("{count} min")),
         ),
+        Command::Zone2Bass(level) => ("Zone 2 bass".to_owned(), decibels(f32::from(*level))),
+        Command::Zone2Treble(level) => ("Zone 2 treble".to_owned(), decibels(f32::from(*level))),
+        Command::Zone2ChannelLevel {
+            channel,
+            decibels: level,
+        } => (
+            format!("Zone 2 channel {} level", channel.token()),
+            decibels(f32::from(*level)),
+        ),
         Command::Query(target) => ("Query".to_owned(), format!("{target:?}")),
     }
 }

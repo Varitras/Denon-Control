@@ -15,7 +15,7 @@ use denon_protocol::{
     Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetailKind,
     DeviceServices, DiracSlot, Identity, KnownSoundModeCategory, NowPlaying, QueryTarget,
     ReceiverState, SoundDetailKind, SpeakerMap, StateChange, VolumeDisplay, XmlElement, Zone,
-    encode, parse_line,
+    Zone2SettingKind, encode, parse_line,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -289,18 +289,26 @@ impl ReceiverHandle {
         }
     }
 
-    /// Queries every sound detail; a detail the model does not answer is no error. All queries
-    /// are queued at once: awaited one by one, a model without answers cost 22 confirmation
-    /// deadlines (about 24 s).
+    /// Queries every sound detail; a detail the model does not answer is no error.
     pub async fn read_sound_details(&self) -> Result<(), Error> {
+        self.query_all(SoundDetailKind::ALL.map(QueryTarget::SoundDetail))
+            .await
+    }
+
+    /// Sends every query at once and waits for all of them: awaited one by one, a model without
+    /// answers cost one confirmation deadline per query (22 sound details, about 24 s). A query
+    /// the model does not answer is no error, and one it cannot take (zone 2 on a one-zone
+    /// model) is not sent, as in the round after going online.
+    async fn query_all(&self, targets: impl IntoIterator<Item = QueryTarget>) -> Result<(), Error> {
+        let capabilities = self.snapshot().capabilities;
         let mut queries = tokio::task::JoinSet::new();
-        for kind in SoundDetailKind::ALL {
+        for target in targets {
+            let command = Command::Query(target);
+            if encode(&command, capabilities.as_ref()).is_err() {
+                continue;
+            }
             let handle = self.clone();
-            queries.spawn(async move {
-                handle
-                    .send(Command::Query(QueryTarget::SoundDetail(kind)))
-                    .await
-            });
+            queries.spawn(async move { handle.send(command).await });
         }
         while let Some(joined) = queries.join_next().await {
             let result = joined.map_err(|error| Error::Connection(error.to_string()))?;
@@ -329,30 +337,20 @@ impl ReceiverHandle {
         self.auxiliary.read_setup(area, kind).await
     }
 
-    /// Queries every device detail; a detail the model does not answer is no error. Queued at
-    /// once, like `read_sound_details`.
+    /// Queries every device detail; a detail the model does not answer is no error. The
+    /// Bluetooth output has no query of its own: `BTTX ?` answers it too.
     pub async fn read_device_details(&self) -> Result<(), Error> {
-        let mut queries = tokio::task::JoinSet::new();
-        for query in DeviceDetailKind::ALL
-            .iter()
-            .filter(|kind| kind.query().is_some())
-        {
-            let handle = self.clone();
-            let kind = *query;
-            queries.spawn(async move {
-                handle
-                    .send(Command::Query(QueryTarget::DeviceDetail(kind)))
-                    .await
-            });
-        }
-        while let Some(joined) = queries.join_next().await {
-            let result = joined.map_err(|error| Error::Connection(error.to_string()))?;
-            match result {
-                Ok(_) | Err(Error::Unconfirmed { .. }) => {}
-                Err(other) => return Err(other),
-            }
-        }
-        Ok(())
+        let kinds = DeviceDetailKind::ALL
+            .into_iter()
+            .filter(|kind| kind.query().is_some());
+        self.query_all(kinds.map(QueryTarget::DeviceDetail)).await
+    }
+
+    /// Queries every zone 2 setting; a setting the model does not answer is no error, and a
+    /// one-zone model is not asked.
+    pub async fn read_zone2_settings(&self) -> Result<(), Error> {
+        self.query_all(Zone2SettingKind::ALL.map(QueryTarget::Zone2Setting))
+            .await
     }
 
     /// AirPlay, Spotify Connect and the locks, read now (after going online they are read in
@@ -362,8 +360,8 @@ impl ReceiverHandle {
     }
 
     /// Whether each sound detail applies in the current mode, read now. After going online it
-    /// is read in the background once the sound and device detail queries have left the queue
-    /// (31 queries, about 3.7 s). A kind missing from the map is unknown.
+    /// is read in the background once the detail queries of `read_details_after_online` have
+    /// left the queue. A kind missing from the map is unknown.
     pub async fn read_sound_detail_availability(
         &self,
     ) -> Result<BTreeMap<SoundDetailKind, Availability>, Error> {
@@ -824,9 +822,9 @@ impl Actor {
         }
     }
 
-    /// The sound and device detail queries, after going online rather than in the round: 31
-    /// more queries would delay every connection by about 3.7 s, and pushed lines keep the
-    /// values current anyway.
+    /// The sound detail, device detail and zone 2 setting queries, after going online rather
+    /// than in the round: several dozen more queries at the send spacing would delay every
+    /// connection by seconds, and pushed lines keep the values current anyway.
     fn read_details_after_online(&mut self) {
         if self.startup == Startup::Commands {
             return;
@@ -843,6 +841,12 @@ impl Actor {
             .filter(|kind| kind.query().is_some())
         {
             let command = Command::Query(QueryTarget::DeviceDetail(*kind));
+            if self.encode_for_device(&command).is_ok() {
+                self.enqueue(command, Priority::Internal, Vec::new());
+            }
+        }
+        for kind in Zone2SettingKind::ALL {
+            let command = Command::Query(QueryTarget::Zone2Setting(kind));
             if self.encode_for_device(&command).is_ok() {
                 self.enqueue(command, Priority::Internal, Vec::new());
             }
