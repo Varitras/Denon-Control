@@ -675,6 +675,7 @@ fn zone2_card_shows_level_steppers_while_zone2_is_off() {
         buttons_in_row(&harness, english(Text::FrontLeft)),
         vec![false, false]
     );
+    assert!(harness.query_by_label(english(Text::FrontRight)).is_none());
 }
 
 #[test]

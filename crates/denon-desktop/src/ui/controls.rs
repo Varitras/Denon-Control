@@ -1,16 +1,18 @@
-//! Column 1: one card per zone with power, volume, mute, source, quick select and sleep timer.
+//! Column 1: one card per zone with power, volume, mute, source, quick select and sleep timer;
+//! the zone 2 card adds its tone, levels and output settings.
 
 use denon_core::{KnownSource, SleepTimer, Source, Volume, Zone, ZoneState};
 use eframe::egui::{Align, Button, Layout, RichText, Slider, SliderClamping, Ui};
 
 use super::theme::Tokens;
 use super::widgets::{
-    CARD_GAP, UNKNOWN_VALUE, card, combo_row, labelled_row, pending_marker, section_label, stepper,
-    toggle_row,
+    CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, combo_row, labelled_row, limited_stepper_row,
+    pending_marker, section_label, stepper, toggle_row, value_row,
 };
 use super::{ViewState, device_settings};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
+use crate::model::zone2_settings::{zone2_setting_rows, zone2_steppers};
 use crate::text::{Language, Text, decibels, tr};
 
 /// Bottom of the volume slider; the receiver's scale starts here.
@@ -79,8 +81,51 @@ fn zone_card(
                 quick_select_row(ui, model, language, zone, actions);
                 sleep_row(ui, model, language, zone, actions);
             });
+            if zone == Zone::Zone2 {
+                zone2_setting_controls(ui, model, language, actions);
+            }
         });
     });
+}
+
+/// Outside the zone's enabled block: the receiver sets these while zone 2 is off (probe
+/// 2026-10-25).
+fn zone2_setting_controls(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
+    let settings = &model.state.zone2_settings;
+    // Like the device detail rows: a model that never answers shows no empty steppers.
+    for stepper in zone2_steppers(settings) {
+        let Some(level) = stepper.decibels else {
+            continue;
+        };
+        let value_text = decibels(language, f32::from(level));
+        let can_step = StepperLimits {
+            down: stepper.can_step_down,
+            up: stepper.can_step_up,
+        };
+        let pending = model.pending().is_pending(stepper.control);
+        let label = tr(language, stepper.label);
+        let step = ui
+            .push_id(("zone2-setting", label), |ui| {
+                limited_stepper_row(ui, label, &value_text, pending, can_step)
+            })
+            .inner;
+        let requested = step.up || step.down;
+        if !requested {
+            continue;
+        }
+        if let Some(action) = stepper.step(step.up) {
+            actions.push(action);
+        }
+    }
+    for row in zone2_setting_rows(settings) {
+        let value = row.value.map_or(UNKNOWN_VALUE, |value| tr(language, value));
+        value_row(ui, tr(language, row.label), value);
+    }
 }
 
 /// The slider is never disabled while a volume is pending: the model paces a drag itself.

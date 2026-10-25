@@ -1,5 +1,7 @@
 //! What the user can ask of a receiver, and how each request becomes a typed command.
 
+use std::ops::RangeInclusive;
+
 use denon_core::{
     Channel, ChannelLevel, Command, Error, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownSoundMode, KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, ProtocolError,
@@ -66,6 +68,13 @@ pub enum Action {
         channel: KnownChannel,
         up: bool,
     },
+    /// Zone 2 tone and levels in whole dB, set absolutely.
+    Zone2Bass(i8),
+    Zone2Treble(i8),
+    Zone2ChannelLevel {
+        channel: Zone2Channel,
+        decibels: i8,
+    },
 }
 
 /// One `CV<ch> UP`/`DOWN` step.
@@ -95,6 +104,9 @@ pub enum ControlId {
     Dimmer,
     AutoStandby,
     ChannelLevel(KnownChannel),
+    Zone2Bass,
+    Zone2Treble,
+    Zone2ChannelLevel(Zone2Channel),
 }
 
 impl Action {
@@ -122,6 +134,9 @@ impl Action {
             Self::Dimmer(_) => ControlId::Dimmer,
             Self::AutoStandby(_) => ControlId::AutoStandby,
             Self::StepChannelLevel { channel, .. } => ControlId::ChannelLevel(*channel),
+            Self::Zone2Bass(_) => ControlId::Zone2Bass,
+            Self::Zone2Treble(_) => ControlId::Zone2Treble,
+            Self::Zone2ChannelLevel { channel, .. } => ControlId::Zone2ChannelLevel(*channel),
         }
     }
 
@@ -199,6 +214,13 @@ fn check_channel_step(model: &DeviceModel, channel: KnownChannel, up: bool) -> R
     Ok(())
 }
 
+fn require_zone2_range(decibels: i8, range: &RangeInclusive<i8>) -> Result<(), Refusal> {
+    if range.contains(&decibels) {
+        return Ok(());
+    }
+    Err(Refusal::OutOfRange)
+}
+
 fn out_of_range(error: ProtocolError) -> Refusal {
     tracing::debug!(%error, "value outside what the receiver accepts");
     Refusal::OutOfRange
@@ -273,6 +295,21 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             Command::StepChannelLevel {
                 channel: *channel,
                 up: *up,
+            }
+        }
+        Action::Zone2Bass(decibels) => {
+            require_zone2_range(*decibels, &ZONE2_BASS_TREBLE_DECIBELS)?;
+            Command::Zone2Bass(*decibels)
+        }
+        Action::Zone2Treble(decibels) => {
+            require_zone2_range(*decibels, &ZONE2_BASS_TREBLE_DECIBELS)?;
+            Command::Zone2Treble(*decibels)
+        }
+        Action::Zone2ChannelLevel { channel, decibels } => {
+            require_zone2_range(*decibels, &ZONE2_CHANNEL_LEVEL_DECIBELS)?;
+            Command::Zone2ChannelLevel {
+                channel: *channel,
+                decibels: *decibels,
             }
         }
     };
