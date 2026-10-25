@@ -9,13 +9,13 @@ use denon_core::{
 };
 use denon_protocol::{
     AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, Command,
-    CrossoverGroup, DeviceDetail, DeviceDetailKind, DeviceServices, DimmerLevel, DistanceUnit,
-    DynamicCompression, DynamicVolumeLevel, EcoMode, HdmiAudioOutput, Intensity, KnownAutoStandby,
-    KnownChannel, KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
-    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SoundDetail,
-    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerPreset, Volume,
-    VolumeDisplay, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio,
-    Zone2Setting, Zone2SettingKind, Zone2Settings,
+    CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind, DeviceServices, DimmerLevel,
+    DistanceUnit, DynamicCompression, DynamicVolumeLevel, EcoMode, HdmiAudioOutput, Intensity,
+    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, MultEqMode, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
+    SoundModeMenu, Source, SpeakerPreset, Volume, VolumeDisplay, Zone, Zone2AutoStandby,
+    Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -1731,7 +1731,10 @@ async fn speaker_setup_is_read_on_demand() {
     .await;
     let setup = handle.snapshot().state.speaker_setup;
     assert_eq!(setup.levels.len(), KnownChannel::ALL.len());
-    assert_eq!(setup.crossovers.get(&CrossoverGroup::Front), Some(&80));
+    assert_eq!(
+        setup.crossovers.get(&CrossoverGroup::Front),
+        Some(&CrossoverSetting::Hertz(80))
+    );
     assert_eq!(setup.tactile_transducer.level, Some(0));
     assert_eq!(
         setup

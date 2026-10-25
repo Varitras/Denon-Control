@@ -375,10 +375,15 @@ mod tests {
     fn describe_change_speaker_setup() {
         let line = describe_change(&Changed::SpeakerSetup(SpeakerSetupLine::Crossover {
             group: CrossoverGroup::Front,
-            hertz: 90,
+            setting: denon_core::CrossoverSetting::Hertz(90),
         }));
         assert_eq!(line.event, "speaker_setup");
         assert_eq!(line.value, "crossover FRO 90 Hz");
+        let line = describe_change(&Changed::SpeakerSetup(SpeakerSetupLine::Crossover {
+            group: CrossoverGroup::Front,
+            setting: denon_core::CrossoverSetting::FullBand,
+        }));
+        assert_eq!(line.value, "crossover FRO full_band");
     }
 
     #[test]

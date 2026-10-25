@@ -3,8 +3,8 @@
 //! and reports actions; the rows come from `model::speaker_setup`.
 
 use denon_core::{
-    CROSSOVER_HERTZ, ChannelLevel, KnownChannel, LEVEL_LIMIT_DECIBELS, SpeakerLayout, SpeakerSetup,
-    TACTILE_LEVEL_DECIBELS,
+    CROSSOVER_HERTZ, ChannelLevel, CrossoverSetting, KnownChannel, LEVEL_LIMIT_DECIBELS,
+    SpeakerLayout, SpeakerSetup, TACTILE_LEVEL_DECIBELS,
 };
 use eframe::egui::{Context, Id, Modal, ScrollArea, Ui};
 
@@ -103,7 +103,12 @@ fn setup_sections(
     }
     ui.add_space(SECTION_GAP);
     section_label(ui, tr(language, Text::Crossovers));
-    for (group, current) in crossover_groups(setup, layout) {
+    for (group, setting) in crossover_groups(setup, layout) {
+        // Full Band was never set in a probe; the group is shown, not offered frequencies.
+        let CrossoverSetting::Hertz(current) = setting else {
+            value_row(ui, group.token(), tr(language, Text::FullBand));
+            continue;
+        };
         let pending = model.pending().is_pending(ControlId::Crossover(group));
         let chosen = combo_row(
             ui,

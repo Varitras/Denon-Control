@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    Capabilities, Channel, ChannelLevel, Command, CrossoverGroup, DistanceUnit, KnownChannel,
-    ProtocolError, QueryTarget, ReceiverState, SpeakerSetupKind, SpeakerSetupLine, StateChange,
-    TactileTransducer, encode, parse_line, parse_speaker_layout, parse_xml_tree,
+    Capabilities, Channel, ChannelLevel, Command, CrossoverGroup, CrossoverSetting, DistanceUnit,
+    KnownChannel, ProtocolError, QueryTarget, ReceiverState, SpeakerSetupKind, SpeakerSetupLine,
+    StateChange, TactileTransducer, encode, parse_line, parse_speaker_layout, parse_xml_tree,
 };
 
 fn setup_line(line: &str) -> Option<SpeakerSetupLine> {
@@ -19,6 +19,26 @@ fn known(channel: KnownChannel) -> Channel {
 
 fn level(digits: &str) -> ChannelLevel {
     ChannelLevel::from_telnet(digits).unwrap()
+}
+
+/// After `SPPR 2` the receiver sent `SSCFRFRO FUL` (Full Band, the Web
+/// Control's other crossover choice); it stayed unparsed and the old frequency stayed shown.
+#[test]
+fn full_band_crossover_is_read() {
+    assert_eq!(
+        setup_line("SSCFRFRO FUL"),
+        Some(SpeakerSetupLine::Crossover {
+            group: CrossoverGroup::Front,
+            setting: CrossoverSetting::FullBand,
+        })
+    );
+    let mut state = ReceiverState::default();
+    state.apply(parse_line(b"SSCFRFRO 080"));
+    state.apply(parse_line(b"SSCFRFRO FUL"));
+    assert_eq!(
+        state.speaker_setup.crossovers.get(&CrossoverGroup::Front),
+        Some(&CrossoverSetting::FullBand)
+    );
 }
 
 /// The X3800H's answers (probes 2026-10-25).
@@ -57,7 +77,7 @@ fn parses_every_probe_line() {
             "SSCFRFRO 080",
             SpeakerSetupLine::Crossover {
                 group: CrossoverGroup::Front,
-                hertz: 80,
+                setting: CrossoverSetting::Hertz(80),
             },
         ),
         ("SSTTR OFF", SpeakerSetupLine::TactileTransducerOn(false)),
@@ -183,7 +203,10 @@ fn state_keeps_the_latest_speaker_setup_value() {
         speakers.distances.get(&known(KnownChannel::SurroundLeft)),
         Some(&40)
     );
-    assert_eq!(speakers.crossovers.get(&CrossoverGroup::Front), Some(&80));
+    assert_eq!(
+        speakers.crossovers.get(&CrossoverGroup::Front),
+        Some(&CrossoverSetting::Hertz(80))
+    );
     assert_eq!(
         speakers.tactile_transducer,
         TactileTransducer {

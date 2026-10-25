@@ -2,8 +2,8 @@
 //! and draws them.
 
 use denon_core::{
-    Channel, ChannelLevel, CrossoverGroup, DistanceUnit, KnownChannel, ReceiverState,
-    SpeakerLayout, SpeakerSetup,
+    Channel, ChannelLevel, CrossoverGroup, CrossoverSetting, DistanceUnit, KnownChannel,
+    ReceiverState, SpeakerLayout, SpeakerSetup,
 };
 
 /// One step of the Web Control app in feet: 0.1 ft.
@@ -34,7 +34,7 @@ pub fn speaker_rows(setup: &SpeakerSetup, layout: Option<&SpeakerLayout>) -> Vec
 pub fn crossover_groups(
     setup: &SpeakerSetup,
     layout: Option<&SpeakerLayout>,
-) -> Vec<(CrossoverGroup, u16)> {
+) -> Vec<(CrossoverGroup, CrossoverSetting)> {
     let is_present = |group: CrossoverGroup| {
         layout.is_none_or(|layout| {
             group
@@ -47,7 +47,7 @@ pub fn crossover_groups(
         .crossovers
         .iter()
         .filter(|(group, _)| is_present(**group))
-        .map(|(group, hertz)| (*group, *hertz))
+        .map(|(group, setting)| (*group, *setting))
         .collect()
 }
 
@@ -122,7 +122,7 @@ mod tests {
             .distances
             .insert(Channel::Known(KnownChannel::SurroundLeft), 40);
         for group in CrossoverGroup::ALL {
-            setup.crossovers.insert(group, 80);
+            setup.crossovers.insert(group, CrossoverSetting::Hertz(80));
         }
         setup
     }
@@ -167,7 +167,10 @@ mod tests {
         let groups = crossover_groups(&probe_setup(), Some(&probe_layout(DistanceUnit::Metres)));
         assert_eq!(
             groups,
-            [(CrossoverGroup::Front, 80), (CrossoverGroup::Surround, 80)]
+            [
+                (CrossoverGroup::Front, CrossoverSetting::Hertz(80)),
+                (CrossoverGroup::Surround, CrossoverSetting::Hertz(80))
+            ]
         );
         assert_eq!(
             crossover_groups(&probe_setup(), None).len(),

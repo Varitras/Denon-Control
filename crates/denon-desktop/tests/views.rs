@@ -6,15 +6,15 @@ use std::path::Path;
 
 use denon_core::{
     AutoStandby, Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
-    ConnectionState, CrossoverGroup, DeviceDetail, DeviceDetailKind, DimmerLevel, DiracChannel,
-    DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel, EcoMode,
-    HdmiAudioOutput, Identity, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MultEqMode, NowPlaying,
-    ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
-    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
-    SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio,
-    Zone2Setting,
+    ConnectionState, CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind, DimmerLevel,
+    DiracChannel, DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel,
+    EcoMode, HdmiAudioOutput, Identity, Intensity, KnownAutoStandby, KnownChannel,
+    KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
+    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MultEqMode,
+    NowPlaying, ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode,
+    SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout,
+    SpeakerMap, SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels,
+    Zone2HdmiAudio, Zone2Setting,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
@@ -1474,8 +1474,9 @@ fn with_speaker_setup(layout: Option<SpeakerLayout>) -> DeviceModel {
     setup
         .distances
         .insert(Channel::Known(KnownChannel::SurroundLeft), 40);
-    setup.crossovers.insert(CrossoverGroup::Front, 80);
-    setup.crossovers.insert(CrossoverGroup::Center, 80);
+    let eighty = CrossoverSetting::Hertz(80);
+    setup.crossovers.insert(CrossoverGroup::Front, eighty);
+    setup.crossovers.insert(CrossoverGroup::Center, eighty);
     model.speaker_setup_details = Some(SpeakerSetupDetails::Read(layout));
     model
 }
@@ -1530,6 +1531,22 @@ fn speaker_setup_dialog_lists_present_speakers() {
     // Only the front group has a present speaker.
     assert!(harness.query_by_label("FRO").is_some());
     assert!(harness.query_by_label("CEN").is_none());
+}
+
+/// A Full Band group is shown as such; it was never set in a probe, so
+/// it offers no frequencies.
+#[test]
+fn full_band_crossover_is_shown_without_choices() {
+    let mut model = with_speaker_setup(Some(speaker_layout()));
+    model
+        .state
+        .speaker_setup
+        .crossovers
+        .insert(CrossoverGroup::Front, CrossoverSetting::FullBand);
+    let mut harness = harness(vec![model], WIDE);
+    open_speaker_setup(&mut harness);
+    assert!(harness.query_by_label(english(Text::FullBand)).is_some());
+    assert!(!has_combo_in_row(&harness, "FRO"));
 }
 
 /// Settable under Dirac, with a warning.

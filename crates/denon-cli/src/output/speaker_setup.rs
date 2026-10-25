@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
-use denon_core::{Channel, SpeakerLayout, SpeakerSetup, SpeakerSetupLine};
+use denon_core::{Channel, CrossoverSetting, SpeakerLayout, SpeakerSetup, SpeakerSetupLine};
 use serde::Serialize;
 
 use super::layout::{Rows, decibels, on_off, or_unknown, row, write_json, write_rows};
@@ -15,6 +15,25 @@ struct SpeakerReport {
     distance_raw: Option<u16>,
     /// With the unit of the Web Control distances page; `None` without that page.
     distance: Option<String>,
+}
+
+/// Hertz as a number, Full Band as `"full_band"`.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(untagged)]
+enum CrossoverReport {
+    Hertz(u16),
+    Text(&'static str),
+}
+
+const FULL_BAND: &str = "full_band";
+
+impl From<CrossoverSetting> for CrossoverReport {
+    fn from(setting: CrossoverSetting) -> Self {
+        match setting {
+            CrossoverSetting::Hertz(hertz) => Self::Hertz(hertz),
+            CrossoverSetting::FullBand => Self::Text(FULL_BAND),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -30,7 +49,7 @@ struct SpeakerSetupReport {
     unit: Option<&'static str>,
     configuration: BTreeMap<String, String>,
     speakers: Vec<SpeakerReport>,
-    crossovers: BTreeMap<&'static str, u16>,
+    crossovers: BTreeMap<&'static str, CrossoverReport>,
     tactile_transducer: TactileTransducerReport,
 }
 
@@ -60,7 +79,7 @@ impl SpeakerSetupReport {
             crossovers: setup
                 .crossovers
                 .iter()
-                .map(|(group, hertz)| (group.token(), *hertz))
+                .map(|(group, setting)| (group.token(), CrossoverReport::from(*setting)))
                 .collect(),
             tactile_transducer: TactileTransducerReport {
                 on: tactile.on,
@@ -87,8 +106,8 @@ impl SpeakerSetupReport {
                 or_unknown(speaker.distance.clone().or(raw)),
             ));
         }
-        for (group, hertz) in &self.crossovers {
-            rows.push(row(format!("Crossover {group}"), hertz_text(*hertz)));
+        for (group, setting) in &self.crossovers {
+            rows.push(row(format!("Crossover {group}"), crossover_text(*setting)));
         }
         let tactile = &self.tactile_transducer;
         rows.push(row(
@@ -128,8 +147,9 @@ pub fn speaker_setup_text(line: &SpeakerSetupLine) -> String {
             format!("level {channel} {}", decibels(level.decibels()))
         }
         SpeakerSetupLine::Distance { channel, raw } => format!("distance {channel} {raw}"),
-        SpeakerSetupLine::Crossover { group, hertz } => {
-            format!("crossover {} {}", group.token(), hertz_text(*hertz))
+        SpeakerSetupLine::Crossover { group, setting } => {
+            let setting = crossover_text(CrossoverReport::from(*setting));
+            format!("crossover {} {setting}", group.token())
         }
         SpeakerSetupLine::TactileTransducerOn(on) => format!("tactile_transducer {}", on_off(*on)),
         SpeakerSetupLine::TactileTransducerLevel(level) => {
@@ -147,6 +167,40 @@ fn distance(raw: u16, layout: &SpeakerLayout) -> String {
     format!("{:.decimals$} {}", unit.value(raw), unit.symbol())
 }
 
+fn crossover_text(setting: CrossoverReport) -> String {
+    match setting {
+        CrossoverReport::Hertz(hertz) => hertz_text(hertz),
+        CrossoverReport::Text(text) => text.to_owned(),
+    }
+}
+
 fn hertz_text(hertz: u16) -> String {
     format!("{hertz} Hz")
+}
+
+#[cfg(test)]
+mod tests {
+    use denon_core::CrossoverGroup;
+
+    use super::*;
+
+    /// Full Band is a value of its own, not a frequency.
+    #[test]
+    fn full_band_crossover_is_reported_as_text() {
+        let mut setup = SpeakerSetup::default();
+        setup
+            .crossovers
+            .insert(CrossoverGroup::Front, CrossoverSetting::FullBand);
+        setup
+            .crossovers
+            .insert(CrossoverGroup::Center, CrossoverSetting::Hertz(80));
+        let mut json = Vec::new();
+        write_speaker_setup(&mut json, &setup, None, true).unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(report["crossovers"]["FRO"], "full_band");
+        assert_eq!(report["crossovers"]["CEN"], 80);
+        let mut text = Vec::new();
+        write_speaker_setup(&mut text, &setup, None, false).unwrap();
+        assert!(String::from_utf8(text).unwrap().contains("full_band"));
+    }
 }

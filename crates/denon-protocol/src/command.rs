@@ -4,7 +4,7 @@ use crate::change::{
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
-use crate::speaker_setup::{CrossoverGroup, SpeakerSetupKind, SpeakerSetupLine};
+use crate::speaker_setup::{CrossoverGroup, CrossoverSetting, SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::{Zone2Channel, Zone2Setting, Zone2SettingKind};
 use crate::{ChannelLevel, Volume};
 
@@ -442,7 +442,7 @@ impl Command {
             Self::Crossover { group, hertz } => {
                 StateChange::SpeakerSetup(SpeakerSetupLine::Crossover {
                     group: *group,
-                    hertz: *hertz,
+                    setting: CrossoverSetting::Hertz(*hertz),
                 })
             }
             Self::TactileTransducerLevel(decibels) => {

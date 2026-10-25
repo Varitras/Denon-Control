@@ -51,9 +51,9 @@ pub use sound_detail_availability::{
 pub use sound_mode_menu::{MENU_NAMES, MenuMode, menu_sound_mode};
 pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};
 pub use speaker_setup::{
-    CROSSOVER_HERTZ, CrossoverGroup, DistanceUnit, MAXIMUM_DISTANCE_RAW, SpeakerLayout,
-    SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine, TACTILE_LEVEL_DECIBELS, TactileTransducer,
-    parse_speaker_layout,
+    CROSSOVER_HERTZ, CrossoverGroup, CrossoverSetting, DistanceUnit, MAXIMUM_DISTANCE_RAW,
+    SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine, TACTILE_LEVEL_DECIBELS,
+    TactileTransducer, parse_speaker_layout,
 };
 pub use status_lite::{StatusLite, parse_status_lite};
 pub use xml_tree::{XmlElement, parse_xml_tree};
