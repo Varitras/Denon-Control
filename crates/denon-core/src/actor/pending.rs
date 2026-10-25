@@ -222,6 +222,17 @@ mod tests {
         assert!(SPEAKER_SETUP_LIST_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
     }
 
+    /// Probe 2026-10-25: a preset switch is echoed after 0.97-1.94 s.
+    #[test]
+    fn speaker_preset_gets_the_preset_deadline() {
+        use denon_protocol::{DeviceDetail, SpeakerPreset};
+        let preset = Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two));
+        assert_eq!(confirm_deadline(&preset), SPEAKER_PRESET_CONFIRM_DEADLINE);
+        let upscaler = Command::SetDeviceDetail(DeviceDetail::Upscaler(true));
+        assert_eq!(confirm_deadline(&upscaler), COMMAND_CONFIRM_DEADLINE);
+        assert!(SPEAKER_PRESET_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
+    }
+
     fn volume_change(digits: &str) -> StateChange {
         StateChange::ZoneVolume {
             zone: Zone::Main,

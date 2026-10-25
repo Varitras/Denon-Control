@@ -13,9 +13,9 @@ use denon_protocol::{
     DynamicCompression, DynamicVolumeLevel, EcoMode, HdmiAudioOutput, Intensity, KnownAutoStandby,
     KnownChannel, KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
     KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SoundDetail,
-    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, Volume, VolumeDisplay,
-    Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2SettingKind,
-    Zone2Settings,
+    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerPreset, Volume,
+    VolumeDisplay, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio,
+    Zone2Setting, Zone2SettingKind, Zone2Settings,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -250,6 +250,63 @@ async fn synchronisation_reads_device_settings_lfe_and_zone2_quick_select() {
         Some(AutoStandby::Known(KnownAutoStandby::Off))
     );
     assert_eq!(state.zone2.quick_select, Some(0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn sound_detail_set_is_confirmed() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let set = handle
+        .send(Command::SetSoundDetail(SoundDetail::BassSync(1)))
+        .await;
+    assert!(set.is_ok(), "{set:?}");
+    assert_eq!(
+        handle
+            .snapshot()
+            .state
+            .audio
+            .sound_details
+            .get(&SoundDetailKind::BassSync),
+        Some(&SoundDetail::BassSync(1))
+    );
+}
+
+/// Probe 2026-10-25: `SPPR 2` is echoed after up to 1.94 s, beyond the normal second.
+#[tokio::test(start_paused = true)]
+async fn speaker_preset_set_is_confirmed_after_its_late_echo() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let set = handle
+        .send(Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(
+            SpeakerPreset::Two,
+        )))
+        .await;
+    assert!(set.is_ok(), "{set:?}");
+    assert_eq!(
+        handle
+            .snapshot()
+            .state
+            .device
+            .details
+            .get(&DeviceDetailKind::SpeakerPreset),
+        Some(&DeviceDetail::SpeakerPreset(SpeakerPreset::Two))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn zone2_setting_set_with_zone2_off() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    assert_eq!(handle.snapshot().state.zone2.power, Some(false));
+    let set = handle
+        .send(Command::SetZone2Setting(Zone2Setting::Channels(
+            Zone2Channels::Mono,
+        )))
+        .await;
+    assert!(set.is_ok(), "{set:?}");
+    let snapshot = handle.snapshot();
+    assert_eq!(
+        snapshot.state.zone2_settings.channels,
+        Some(Zone2Channels::Mono)
+    );
+    assert_eq!(snapshot.state.zone2.power, Some(false));
 }
 
 #[tokio::test(start_paused = true)]

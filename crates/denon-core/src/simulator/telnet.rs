@@ -855,6 +855,38 @@ mod tests {
         assert_eq!(answer(&mut state, "SSLEVFL 50")[0], "SSLEVFL 50");
     }
 
+    fn state_with_details(profile: SimulatorProfile) -> TelnetState {
+        let fixtures = profile.fixtures();
+        let lines = |fixture: Option<&str>| -> Vec<String> {
+            fixture
+                .map(|lines| lines.lines().map(str::to_owned).collect())
+                .unwrap_or_default()
+        };
+        let mut state = TelnetState::from_fixture(fixtures.telnet);
+        state.sound_details = lines(fixtures.sound_details);
+        state.device_details = lines(fixtures.device_details);
+        state.static_lines.extend(lines(fixtures.zone2_settings));
+        state
+    }
+
+    /// Write probe 2026-10-25: a set of a settable read value is echoed and read back; `BTTX ON`
+    /// is followed by the output mode line; the others get no echo.
+    #[test]
+    fn read_value_sets_are_echoed() {
+        let mut state = state_with_details(SimulatorProfile::X3800h);
+        assert_eq!(answer(&mut state, "PSDELAY 001"), ["PSDELAY 001"]);
+        assert_eq!(answer(&mut state, "PSDELAY ?"), ["PSDELAY 001"]);
+        assert_eq!(answer(&mut state, "VSAUDIO TV"), ["VSAUDIO TV"]);
+        assert_eq!(answer(&mut state, "VSAUDIO ?"), ["VSAUDIO TV"]);
+        assert_eq!(answer(&mut state, "Z2CSMONO"), ["Z2CSMONO"]);
+        assert_eq!(answer(&mut state, "Z2CS?"), ["Z2CSMONO"]);
+        assert_eq!(answer(&mut state, "BTTX ON"), ["BTTX ON", "BTTX SP"]);
+        assert_eq!(answer(&mut state, "BTTX ?"), ["BTTX ON", "BTTX SP"]);
+        assert!(answer(&mut state, "PSGEQ ON").is_empty());
+        assert!(answer(&mut state, "VSVPMGAME").is_empty());
+        assert_eq!(answer(&mut state, "VSVPM ?"), ["VSVPMAUTO"]);
+    }
+
     /// Measured 2026-10-25: a level set echoes both channels, also with zone 2 off.
     #[test]
     fn zone2_level_set_echoes_both_channels() {
