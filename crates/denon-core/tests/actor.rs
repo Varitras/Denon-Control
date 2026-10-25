@@ -1609,6 +1609,9 @@ async fn reading_zone2_settings_on_a_single_zone_model_is_no_error() {
     );
 }
 
+/// Channels in the probe's `SSSDE ?` answer.
+const DISTANCE_CHANNELS: usize = 32;
+
 #[tokio::test(start_paused = true)]
 async fn speaker_setup_is_read_on_demand() {
     let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
@@ -1629,8 +1632,9 @@ async fn speaker_setup_is_read_on_demand() {
             KnownChannel::SurroundRight,
         ]
     );
+    // `SSSDE ?` lists no front wide channels, `SSLEV ?` lists every channel.
     wait_for_snapshot(&handle, |snapshot| {
-        snapshot.state.speaker_setup.distances.len() == KnownChannel::ALL.len()
+        snapshot.state.speaker_setup.distances.len() == DISTANCE_CHANNELS
     })
     .await;
     let setup = handle.snapshot().state.speaker_setup;

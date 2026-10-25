@@ -14,8 +14,9 @@ use std::time::Duration;
 use denon_protocol::{
     Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetailKind,
     DeviceServices, DiracSlot, Identity, KnownSoundModeCategory, NowPlaying, QueryTarget,
-    ReceiverState, SoundDetailKind, SpeakerMap, StateChange, VolumeDisplay, XmlElement, Zone,
-    Zone2SettingKind, encode, parse_line,
+    ReceiverState, SoundDetailKind, SpeakerLayout, SpeakerMap, SpeakerSetupKind, SpeakerSetupLine,
+    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, parse_line,
+    parse_speaker_layout,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -40,6 +41,12 @@ use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
 /// A subscriber that falls further behind gets `Lagged` and resynchronises from `snapshot()`.
 pub const EVENT_CHANNEL_CAPACITY: usize = 256;
 /// Callers wait for room instead of piling up requests without bound.
+/// Measured 2026-10-25: a distance or crossover set is followed by `MVMAX 98` after ~0.26 s and
+/// the real limit after ~1.1 s; for this long after such a line an `MVMAX` change is not taken.
+const MAXIMUM_VOLUME_HOLD: Duration = Duration::from_secs(2);
+const SPEAKER_SETUP_AREA: &str = "speakers";
+/// The Web Control distances page: unit and present speakers.
+const SPEAKER_DISTANCES_KIND: u16 = 4;
 const REQUEST_CHANNEL_CAPACITY: usize = 64;
 /// Longer than the gap between the changes of a stepped menu selection (the next step's echo
 /// comes 1.04-1.21 s after its send), so the read follows the last step only.
@@ -197,6 +204,7 @@ impl Receiver {
             audyssey_read: None,
             availability_read: None,
             services_read: None,
+            volume_limit_held_until: None,
             availability_due: None,
             speaker_map_outdated: false,
             speaker_map_unsupported: false,
@@ -353,6 +361,24 @@ impl ReceiverHandle {
             .await
     }
 
+    /// Queries the speaker setup and reads the Web Control distances page for the unit and the
+    /// present speakers; `None` when that page cannot be read (unreachable, older model), the
+    /// Telnet values arrive either way.
+    pub async fn read_speaker_setup(&self) -> Result<Option<SpeakerLayout>, Error> {
+        self.query_all(SpeakerSetupKind::ALL.map(QueryTarget::SpeakerSetup))
+            .await?;
+        match self
+            .read_setup(SPEAKER_SETUP_AREA, SPEAKER_DISTANCES_KIND)
+            .await
+        {
+            Ok(page) => Ok(parse_speaker_layout(&page)),
+            Err(error) => {
+                tracing::debug!(%error, "speaker distances page not read");
+                Ok(None)
+            }
+        }
+    }
+
     /// AirPlay, Spotify Connect and the locks, read now (after going online they are read in
     /// the background once per connection).
     pub async fn read_device_services(&self) -> Result<DeviceServices, Error> {
@@ -472,6 +498,8 @@ struct Actor {
     availability_read: Option<AvailabilityRead>,
     /// Read once per connection after going online; these settings rarely change.
     services_read: Option<ServicesRead>,
+    /// Until when `MVMAX` changes are not taken, see `MAXIMUM_VOLUME_HOLD`.
+    volume_limit_held_until: Option<Instant>,
     /// When the next sound detail availability read starts; pushed back by every trigger, so
     /// stepping through modes reads once after the last step.
     availability_due: Option<Instant>,
@@ -715,7 +743,16 @@ impl Actor {
             StateChange::Unrecognised(line) => Some(line.clone()),
             _ => None,
         };
-        self.apply(change.clone());
+        if holds_volume_limit(&change) {
+            self.volume_limit_held_until = Some(now + MAXIMUM_VOLUME_HOLD);
+        }
+        let limit_held = matches!(change, StateChange::MaximumVolume(_))
+            && self
+                .volume_limit_held_until
+                .is_some_and(|until| now < until);
+        if !limit_held {
+            self.apply(change.clone());
+        }
         if let Some(line) = unrecognised {
             self.publish(Event::UnrecognisedLine(line));
         }
@@ -1305,4 +1342,14 @@ async fn sleep_until(wake_at: Option<Instant>) {
         Some(wake_at) => tokio::time::sleep_until(wake_at).await,
         None => std::future::pending().await,
     }
+}
+
+/// A distance or crossover line, after which the receiver briefly reports a wrong volume limit.
+fn holds_volume_limit(change: &StateChange) -> bool {
+    matches!(
+        change,
+        StateChange::SpeakerSetup(
+            SpeakerSetupLine::Distance { .. } | SpeakerSetupLine::Crossover { .. }
+        )
+    )
 }
