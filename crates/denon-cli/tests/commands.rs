@@ -973,6 +973,45 @@ async fn read_snapshot_reports_device_details() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn read_snapshot_reports_zone2_settings() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let snapshot: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    let settings = snapshot["zone2_settings"]
+        .as_array()
+        .expect("zone 2 settings");
+    assert_eq!(settings.len(), 8);
+    let setting = |name: &str| {
+        settings
+            .iter()
+            .find(|setting| setting["name"] == name)
+            .unwrap_or_else(|| panic!("{name} listed"))["value"]
+            .clone()
+    };
+    assert_eq!(setting("hdmi_audio"), "through");
+    assert_eq!(setting("channels"), "stereo");
+    assert_eq!(setting("front_left"), "0.0 dB");
+    assert_eq!(setting("auto_standby"), "2h");
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_text_lists_zone2_settings() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    for expected in ["Zone 2 setting front_left", "Zone 2 setting hdmi_audio"] {
+        assert!(
+            result.stdout.contains(expected),
+            "{expected}: {}",
+            result.stdout
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn read_snapshot_text_lists_device_details() {
     let (_receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;

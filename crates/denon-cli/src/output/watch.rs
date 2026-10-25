@@ -316,7 +316,8 @@ mod tests {
     use denon_core::{
         Availability, ChannelLevel, ConnectionState, DeviceDetail, DeviceServices,
         KnownSoundModeCategory, SoundDetail, SoundDetailKind, SoundModeCategory, SoundModeMenu,
-        SoundModeMenuEntry, Source, SpeakerPreset, Volume,
+        SoundModeMenuEntry, Source, SpeakerPreset, Volume, Zone2Channel, Zone2HdmiAudio,
+        Zone2Setting,
     };
 
     #[test]
@@ -360,6 +361,20 @@ mod tests {
         let line = describe_change(&Changed::SoundDetail(SoundDetail::BassSync(3)));
         assert_eq!(line.event, "sound_detail");
         assert_eq!(line.value, "bass_sync 3");
+    }
+
+    #[test]
+    fn describe_change_zone2_setting() {
+        let line = describe_change(&Changed::Zone2Setting(Zone2Setting::ChannelLevel {
+            channel: Zone2Channel::FrontRight,
+            decibels: -3,
+        }));
+        assert_eq!(line.event, "zone2_setting");
+        assert_eq!(line.value, "front_right -3.0 dB");
+        let line = describe_change(&Changed::Zone2Setting(Zone2Setting::HdmiAudio(
+            Zone2HdmiAudio::Pcm,
+        )));
+        assert_eq!(line.value, "hdmi_audio pcm");
     }
 
     #[test]
