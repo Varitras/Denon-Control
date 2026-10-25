@@ -60,6 +60,8 @@ texts! {
     SwitchReceiverOff => ("Ganzen Receiver ausschalten", "Switch whole receiver off"),
     ConfirmSwitchReceiverOff => ("Ganzen Receiver wirklich ausschalten?", "Really switch the whole receiver off?"),
     Cancel => ("Abbrechen", "Cancel"),
+    ConfirmSpeakerPreset => ("Anderes Lautsprecher-Preset laden? Das lädt dessen ganzes Lautsprecher-Setup, eventuell ohne Dirac-Filter.", "Load the other speaker preset? It loads that preset's whole speaker setup, possibly without the Dirac filter."),
+    LoadPreset => ("Laden", "Load"),
     InputSignal => ("Eingangssignal", "Input signal"),
     ActiveSpeakers => ("Aktive Lautsprecher", "Active speakers"),
     SoundMode => ("Klangmodus", "Sound mode"),
