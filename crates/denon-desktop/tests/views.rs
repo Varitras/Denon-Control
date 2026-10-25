@@ -1379,3 +1379,41 @@ fn speaker_setup_without_layout_shows_distances_read_only() {
     assert!(harness.query_by_label("40").is_some());
     assert!(harness.query_by_label("4.0 ms").is_none());
 }
+
+/// After a reconnect the state is empty; the open dialog asks for a new
+/// read once the device is online again, and only then.
+#[test]
+fn speaker_setup_reads_again_after_a_reconnect() {
+    let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);
+    open_speaker_setup(&mut harness);
+    harness
+        .state_mut()
+        .dashboard
+        .take_speaker_setup_read_request();
+    harness.state_mut().devices[0].connection = ConnectionState::Disconnected;
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness
+            .state_mut()
+            .dashboard
+            .take_speaker_setup_read_request(),
+        None
+    );
+    harness.state_mut().devices[0].connection = ConnectionState::Online;
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness
+            .state_mut()
+            .dashboard
+            .take_speaker_setup_read_request(),
+        Some(LIVING_ROOM.to_owned())
+    );
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness
+            .state_mut()
+            .dashboard
+            .take_speaker_setup_read_request(),
+        None
+    );
+}

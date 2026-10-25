@@ -166,6 +166,15 @@ mod tests {
         );
     }
 
+    /// 59.1 ft is 1801 cm, above the 1800 cm cap; the Web Control app
+    /// clamps the step to the cap instead of refusing it.
+    #[test]
+    fn feet_step_reaches_the_largest_distance() {
+        let feet = probe_layout(DistanceUnit::Feet);
+        assert_eq!(distance_step(1798, &feet, true), Some(1800));
+        assert_eq!(distance_step(1800, &feet, true), None);
+    }
+
     #[test]
     fn distance_steps_per_unit() {
         let metres = probe_layout(DistanceUnit::Metres);
