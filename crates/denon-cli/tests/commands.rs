@@ -630,6 +630,41 @@ async fn read_speaker_map_lists_channels() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn read_speaker_setup_reports_levels_and_distances() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "speaker-setup"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let report: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(report["unit"], "ms");
+    let speakers = report["speakers"].as_array().expect("speakers");
+    assert_eq!(speakers.len(), 6);
+    let surround_left = speakers
+        .iter()
+        .find(|speaker| speaker["channel"] == "SL")
+        .expect("SL listed");
+    assert_eq!(surround_left["distance_raw"], 40);
+    assert_eq!(surround_left["distance"], "4.0 ms");
+    assert_eq!(report["crossovers"]["FRO"], 80);
+    assert_eq!(report["tactile_transducer"]["low_pass_hz"], 80);
+}
+
+#[tokio::test(start_paused = true)]
+async fn read_speaker_setup_text_lists_crossovers() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "speaker-setup"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    for expected in ["Speaker SL distance", "4.0 ms", "Crossover FRO", "80 Hz"] {
+        assert!(
+            result.stdout.contains(expected),
+            "{expected}: {}",
+            result.stdout
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn read_app_command_renders_each_answer() {
     let (_receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;

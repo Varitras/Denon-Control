@@ -320,10 +320,10 @@ mod tests {
 
     use chrono::TimeZone;
     use denon_core::{
-        Availability, ChannelLevel, ConnectionState, DeviceDetail, DeviceServices,
+        Availability, ChannelLevel, ConnectionState, CrossoverGroup, DeviceDetail, DeviceServices,
         KnownSoundModeCategory, SoundDetail, SoundDetailKind, SoundModeCategory, SoundModeMenu,
-        SoundModeMenuEntry, Source, SpeakerPreset, Volume, Zone2Channel, Zone2HdmiAudio,
-        Zone2Setting,
+        SoundModeMenuEntry, Source, SpeakerPreset, SpeakerSetupLine, Volume, Zone2Channel,
+        Zone2HdmiAudio, Zone2Setting,
     };
 
     #[test]
@@ -367,6 +367,16 @@ mod tests {
         let line = describe_change(&Changed::SoundDetail(SoundDetail::BassSync(3)));
         assert_eq!(line.event, "sound_detail");
         assert_eq!(line.value, "bass_sync 3");
+    }
+
+    #[test]
+    fn describe_change_speaker_setup() {
+        let line = describe_change(&Changed::SpeakerSetup(SpeakerSetupLine::Crossover {
+            group: CrossoverGroup::Front,
+            hertz: 90,
+        }));
+        assert_eq!(line.event, "speaker_setup");
+        assert_eq!(line.value, "crossover FRO 90 Hz");
     }
 
     #[test]
