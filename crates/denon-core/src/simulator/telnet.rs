@@ -744,6 +744,19 @@ mod tests {
         assert_eq!(answer(&mut state, "MU?"), ["MUON"]);
     }
 
+    /// Measured 2026-10-25: speaker setup sets are echoed; a tactile transducer set answers the
+    /// whole block.
+    #[test]
+    fn speaker_setup_sets_are_echoed() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert_eq!(answer(&mut state, "SSCFRFRO 090"), ["SSCFRFRO 090"]);
+        assert_eq!(
+            answer(&mut state, "SSTTRLEV 51"),
+            ["SSTTR OFF", "SSTTRLEV 51", "SSTTRLPF 080", "SSTTR END"]
+        );
+        assert_eq!(answer(&mut state, "SSLEVFL 50")[0], "SSLEVFL 50");
+    }
+
     /// Measured 2026-10-25: a level set echoes both channels, also with zone 2 off.
     #[test]
     fn zone2_level_set_echoes_both_channels() {
