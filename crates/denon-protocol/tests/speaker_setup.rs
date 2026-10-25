@@ -1,6 +1,9 @@
+use std::collections::BTreeSet;
+
 use denon_protocol::{
-    Channel, ChannelLevel, Command, CrossoverGroup, KnownChannel, QueryTarget, SpeakerSetupKind,
-    SpeakerSetupLine, StateChange, parse_line,
+    Capabilities, Channel, ChannelLevel, Command, CrossoverGroup, DistanceUnit, KnownChannel,
+    ProtocolError, QueryTarget, ReceiverState, SpeakerSetupKind, SpeakerSetupLine, StateChange,
+    TactileTransducer, encode, parse_line, parse_speaker_layout, parse_xml_tree,
 };
 
 fn setup_line(line: &str) -> Option<SpeakerSetupLine> {
@@ -140,4 +143,174 @@ fn every_kind_is_answered_by_its_query() {
         assert!(command.confirmation().is_confirmed_by(&change), "{answer}");
     }
     assert_eq!(SpeakerSetupKind::ALL.len(), 5);
+}
+
+const LAYOUT_PAGE: &str = include_str!("fixtures/http/ajax_speakers_4_x3800h.xml");
+
+fn setup(line: &str) -> StateChange {
+    StateChange::SpeakerSetup(setup_line(line).unwrap_or_else(|| panic!("{line}")))
+}
+
+/// `SSSPC ?` sends `SSSPCSBK NO`, then `SSSPCSBK 2SP`: the configuration keeps the latest value.
+#[test]
+fn state_keeps_the_latest_speaker_setup_value() {
+    let mut state = ReceiverState::default();
+    assert!(state.apply(setup("SSLEVFL 495")).is_some());
+    assert_eq!(state.apply(setup("SSLEVFL 495")), None);
+    state.apply(setup("SSSDESL 0040"));
+    state.apply(setup("SSCFRFRO 080"));
+    state.apply(setup("SSTTRLEV 40"));
+    state.apply(setup("SSTTRLPF 090"));
+    state.apply(setup("SSTTR OFF"));
+    state.apply(setup("SSSPCSBK NO"));
+    state.apply(setup("SSSPCSBK 2SP"));
+    let speakers = &state.speaker_setup;
+    assert_eq!(
+        speakers.levels.get(&known(KnownChannel::FrontLeft)),
+        Some(&level("495"))
+    );
+    assert_eq!(
+        speakers.distances.get(&known(KnownChannel::SurroundLeft)),
+        Some(&40)
+    );
+    assert_eq!(speakers.crossovers.get(&CrossoverGroup::Front), Some(&80));
+    assert_eq!(
+        speakers.tactile_transducer,
+        TactileTransducer {
+            on: Some(false),
+            level: Some(-10),
+            low_pass: Some(90),
+        }
+    );
+    assert_eq!(
+        speakers.configuration.get("SBK").map(String::as_str),
+        Some("2SP")
+    );
+}
+
+fn capabilities() -> Capabilities {
+    Capabilities {
+        model: "AVC-TEST".to_owned(),
+        mac: None,
+        zones: 2,
+        has_dirac: true,
+        has_audyssey: false,
+        maximum_volume: None,
+        supported_commands: BTreeSet::new(),
+        sources: Vec::new(),
+    }
+}
+
+fn encoded(command: Command) -> String {
+    encode(&command, Some(&capabilities())).unwrap_or_else(|error| panic!("{command:?}: {error}"))
+}
+
+#[test]
+fn encodes_speaker_setup_sets() {
+    let decibels = |value: f32| ChannelLevel::from_decibels(value).unwrap();
+    assert_eq!(
+        encoded(Command::SpeakerLevel {
+            channel: KnownChannel::FrontLeft,
+            level: decibels(0.0)
+        }),
+        "SSLEVFL 50"
+    );
+    assert_eq!(
+        encoded(Command::SpeakerLevel {
+            channel: KnownChannel::FrontLeft,
+            level: decibels(-12.0)
+        }),
+        "SSLEVFL 38"
+    );
+    assert_eq!(
+        encoded(Command::SpeakerDistance {
+            channel: KnownChannel::SurroundLeft,
+            raw: 41
+        }),
+        "SSSDESL 0041"
+    );
+    assert_eq!(
+        encoded(Command::Crossover {
+            group: CrossoverGroup::Front,
+            hertz: 90
+        }),
+        "SSCFRFRO 090"
+    );
+    assert_eq!(encoded(Command::TactileTransducerLevel(-10)), "SSTTRLEV 40");
+    assert_eq!(
+        encoded(Command::TactileTransducerLowPass(90)),
+        "SSTTRLPF 090"
+    );
+}
+
+#[test]
+fn refuses_speaker_setup_sets_out_of_range() {
+    let refused = [
+        Command::SpeakerLevel {
+            channel: KnownChannel::FrontLeft,
+            level: ChannelLevel::from_decibels(-12.5).unwrap(),
+        },
+        Command::SpeakerDistance {
+            channel: KnownChannel::SurroundLeft,
+            raw: 1801,
+        },
+        Command::Crossover {
+            group: CrossoverGroup::Front,
+            hertz: 50,
+        },
+        Command::TactileTransducerLevel(11),
+        Command::TactileTransducerLowPass(50),
+    ];
+    for command in refused {
+        assert!(
+            matches!(
+                encode(&command, Some(&capabilities())),
+                Err(ProtocolError::OutOfRange { .. })
+            ),
+            "{command:?}"
+        );
+    }
+}
+
+/// The echo of the set channel confirms, another channel's line does not.
+#[test]
+fn distance_set_is_confirmed_by_its_echo() {
+    let rule = Command::SpeakerDistance {
+        channel: KnownChannel::SurroundLeft,
+        raw: 41,
+    }
+    .confirmation();
+    assert!(rule.is_confirmed_by(&parse_line(b"SSSDESL 0041")));
+    assert!(!rule.is_confirmed_by(&parse_line(b"SSSDESR 0041")));
+    assert!(!rule.is_confirmed_by(&parse_line(b"SSSDESL 0040")));
+}
+
+#[test]
+fn layout_from_the_probe_page() {
+    let page = parse_xml_tree(LAYOUT_PAGE).unwrap();
+    let layout = parse_speaker_layout(&page).expect("layout");
+    assert_eq!(layout.unit, DistanceUnit::Milliseconds);
+    assert_eq!(layout.maximum_milliseconds, 50);
+    assert_eq!(
+        layout.channels,
+        [
+            KnownChannel::FrontLeft,
+            KnownChannel::FrontRight,
+            KnownChannel::Subwoofer,
+            KnownChannel::Subwoofer2,
+            KnownChannel::SurroundLeft,
+            KnownChannel::SurroundRight,
+        ]
+    );
+}
+
+#[test]
+fn layout_units() {
+    let with_unit = |unit: &str| {
+        let page = LAYOUT_PAGE.replace("<Unit>3</Unit>", &format!("<Unit>{unit}</Unit>"));
+        parse_speaker_layout(&parse_xml_tree(&page).unwrap()).map(|layout| layout.unit)
+    };
+    assert_eq!(with_unit("1"), Some(DistanceUnit::Metres));
+    assert_eq!(with_unit("2"), Some(DistanceUnit::Feet));
+    assert_eq!(with_unit("9"), None);
 }
