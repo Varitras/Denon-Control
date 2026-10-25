@@ -1,0 +1,171 @@
+use std::collections::BTreeSet;
+
+use denon_protocol::{
+    Capabilities, Command, DeviceDetail, FrontSpeakers, HdmiAudioOutput, ProtocolError,
+    SoundDetail, SpeakerPreset, StateChange, VideoProcessing, Zone2HdmiAudio, Zone2Setting, encode,
+    parse_line,
+};
+
+fn capabilities(zones: u8) -> Capabilities {
+    Capabilities {
+        model: "AVC-TEST".to_owned(),
+        mac: None,
+        zones,
+        has_dirac: true,
+        has_audyssey: false,
+        maximum_volume: None,
+        supported_commands: BTreeSet::new(),
+        sources: Vec::new(),
+    }
+}
+
+fn encoded(command: Command) -> String {
+    encode(&command, Some(&capabilities(2))).unwrap_or_else(|error| panic!("{command:?}: {error}"))
+}
+
+/// Probe lines of the three families (2026-10-24/25) and the sheet's other values.
+const LINES: &[&str] = &[
+    "PSDEH OFF",
+    "PSDEH HIGH",
+    "PSDELAY 000",
+    "PSDELAY 500",
+    "PSDEL 000",
+    "PSBSC 00",
+    "PSBSC 16",
+    "PSGEQ OFF",
+    "PSHEQ OFF",
+    "PSRSTR OFF",
+    "PSRSTR HI",
+    "PSRSTR MED",
+    "PSLFC OFF",
+    "PSCNTAMT 04",
+    "PSCES OFF",
+    "PSSPV ON",
+    "PSNEURAL ON",
+    "PSDIC 00",
+    "PSIMAX AUTO",
+    "PSIMAXAUD AUTO",
+    "PSIMAXAUD MANUAL",
+    "PSIMAXHPF 080",
+    "PSIMAXLPF 120",
+    "PSIMAXSWO LFE",
+    "PSIMAXSWO L+M",
+    "PSEFF 00",
+    "PSAUROPR MED",
+    "PSAUROPR SPE",
+    "PSAUROST 12",
+    "PSAUROMODE EXP",
+    "PSAUROMODE DRCT",
+    "Z2PSBAS 50",
+    "Z2PSTRE 60",
+    "Z2CVFL 38",
+    "Z2CVFR 62",
+    "Z2CSST",
+    "Z2CSMONO",
+    "Z2HPFON",
+    "Z2HPFOFF",
+    "Z2HDA THR",
+    "Z2HDA PCM",
+    "Z2STBY2H",
+    "Z2STBY8H",
+    "Z2STBYOFF",
+    "VSMONIAUTO",
+    "VSMONI2",
+    "VSAUDIO AMP",
+    "VSAUDIO TV",
+    "VSVPMAUTO",
+    "VSVPMBYP",
+    "VSSCHOFF",
+    "VSSCHAUTO",
+    "SDEARC",
+    "SDNO",
+    "SDAUTO",
+    "BTTX OFF",
+    "BTTX ON",
+    "BTTX SP",
+    "BTTX BT",
+    "SPPR 1",
+    "SPPR 2",
+    "PSSP:HF",
+    "PSSP:FL",
+    "PSFRONT SPA",
+    "PSFRONT A+B",
+];
+
+/// The set form is the answer form, so every value must come back as the line it was read from.
+#[test]
+fn every_value_round_trips_through_its_answer_form() {
+    for line in LINES {
+        let answer_form = match parse_line(line.as_bytes()) {
+            StateChange::SoundDetail(detail) => detail.to_telnet(),
+            StateChange::Zone2Setting(setting) => setting.to_telnet(),
+            StateChange::DeviceDetail(detail) => detail.to_telnet(),
+            other => panic!("{line} parsed as {other:?}"),
+        };
+        assert_eq!(&answer_form, line);
+    }
+}
+
+#[test]
+fn settable_values_encode_as_their_answer_form() {
+    assert_eq!(
+        encoded(Command::SetSoundDetail(SoundDetail::AudioDelay(1))),
+        "PSDELAY 001"
+    );
+    assert_eq!(
+        encoded(Command::SetSoundDetail(SoundDetail::ImaxHighPass(90))),
+        "PSIMAXHPF 090"
+    );
+    assert_eq!(
+        encoded(Command::SetZone2Setting(Zone2Setting::HdmiAudio(
+            Zone2HdmiAudio::Pcm
+        ))),
+        "Z2HDA PCM"
+    );
+    assert_eq!(
+        encoded(Command::SetDeviceDetail(DeviceDetail::HdmiAudioOutput(
+            HdmiAudioOutput::Television
+        ))),
+        "VSAUDIO TV"
+    );
+    assert_eq!(
+        encoded(Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(
+            SpeakerPreset::Two
+        ))),
+        "SPPR 2"
+    );
+}
+
+/// The probe of 2026-10-25 got no echo for these; zone 2 bass has its own command.
+#[test]
+fn values_outside_the_settable_lists_are_refused() {
+    for command in [
+        Command::SetSoundDetail(SoundDetail::GraphicEq(true)),
+        Command::SetZone2Setting(Zone2Setting::Bass(1)),
+        Command::SetDeviceDetail(DeviceDetail::VideoProcessing(VideoProcessing::Game)),
+        Command::SetDeviceDetail(DeviceDetail::FrontSpeakers(FrontSpeakers::B)),
+    ] {
+        assert!(
+            matches!(
+                encode(&command, Some(&capabilities(2))),
+                Err(ProtocolError::Unsupported { .. })
+            ),
+            "{command:?}"
+        );
+    }
+}
+
+/// `BTTX ON` is echoed together with `BTTX SP` and `OPTXM` lines (probe 2026-10-25).
+#[test]
+fn bluetooth_transmitter_is_confirmed_only_by_its_own_line() {
+    let rule = Command::SetDeviceDetail(DeviceDetail::BluetoothTransmitter(true)).confirmation();
+    assert!(rule.is_confirmed_by(&parse_line(b"BTTX ON")));
+    assert!(!rule.is_confirmed_by(&parse_line(b"BTTX SP")));
+    assert!(!rule.is_confirmed_by(&parse_line(b"OPTXM ACT")));
+}
+
+#[test]
+fn zone2_settings_need_zone2() {
+    let command = Command::SetZone2Setting(Zone2Setting::HighPass(true));
+    assert!(encode(&command, Some(&capabilities(1))).is_err());
+}
