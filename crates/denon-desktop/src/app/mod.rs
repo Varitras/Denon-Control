@@ -308,6 +308,9 @@ impl DenonApp {
                 if let Some(device) = dashboard.take_dirac_read_request() {
                     session.read_dirac_slots(&device);
                 }
+                if let Some(device) = dashboard.take_speaker_setup_read_request() {
+                    session.read_speaker_setup(&device);
+                }
                 request_repaint_at_deadline(ui.ctx(), session, now);
             }
             Content::Setup(search) => {

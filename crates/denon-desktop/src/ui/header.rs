@@ -31,6 +31,8 @@ pub enum HeaderRequest {
     ShowDeviceInfo,
     /// Read and show the Dirac slots of the selected device.
     ShowDiracDetails,
+    /// Read and show the speaker setup of the selected device.
+    ShowSpeakerSetup,
     /// Ask for a new name for the selected device.
     RenameDevice,
     /// Ask before removing the selected device from the configuration.
@@ -152,19 +154,22 @@ fn device_menu(
             .is_some_and(|capabilities| capabilities.has_dirac);
         let dirac = Button::new(tr(language, Text::DiracDetails));
         let dirac = ui.add_enabled(has_dirac, dirac).clicked();
+        let speakers = Button::new(tr(language, Text::SpeakerSetup));
+        let speakers = ui.add_enabled(has_device, speakers).clicked();
         let rename = Button::new(tr(language, Text::DeviceRename));
         let rename = ui.add_enabled(has_device, rename).clicked();
         let remove = Button::new(tr(language, Text::DeviceRemove));
         let remove = ui.add_enabled(has_device, remove).clicked();
         let button = Button::new(tr(language, Text::SwitchReceiverOff));
         let switch_off = ui.add_enabled(can_switch_off, button).clicked();
-        if search || info || dirac || rename || remove || switch_off {
+        if search || info || dirac || speakers || rename || remove || switch_off {
             ui.close();
         }
         let requests = [
             (search, HeaderRequest::SearchForReceivers),
             (info, HeaderRequest::ShowDeviceInfo),
             (dirac, HeaderRequest::ShowDiracDetails),
+            (speakers, HeaderRequest::ShowSpeakerSetup),
             (rename, HeaderRequest::RenameDevice),
             (remove, HeaderRequest::RemoveDevice),
             (switch_off, HeaderRequest::AskSystemPowerOff),

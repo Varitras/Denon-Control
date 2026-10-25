@@ -1375,9 +1375,7 @@ fn speaker_setup_without_layout_shows_distances_read_only() {
     );
     let label = row_label(KnownChannel::SurroundLeft, Text::SpeakerDistance);
     assert!(harness.query_by_label(&label).is_some());
-    assert!(
-        buttons_in_row(&harness, &label)
-            .iter()
-            .all(|disabled| *disabled)
-    );
+    // The raw value without a unit, in a row without steppers.
+    assert!(harness.query_by_label("40").is_some());
+    assert!(harness.query_by_label("4.0 ms").is_none());
 }
