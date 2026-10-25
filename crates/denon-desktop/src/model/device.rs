@@ -88,6 +88,8 @@ pub struct DeviceModel {
     pub dirac_details: Option<DiracDetails>,
     /// Read on demand only, like the Dirac details.
     pub speaker_setup_details: Option<SpeakerSetupDetails>,
+    /// A reconnect emptied a speaker setup that was read; see `take_speaker_setup_reread`.
+    speaker_setup_reread: bool,
     pub connection: ConnectionState,
     /// Always the receiver's own report; a control shows this, never what was clicked.
     pub state: ReceiverState,
@@ -103,6 +105,7 @@ impl DeviceModel {
             name: name.into(),
             dirac_details: None,
             speaker_setup_details: None,
+            speaker_setup_reread: false,
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,
@@ -132,7 +135,18 @@ impl DeviceModel {
     }
 
     fn set_connection(&mut self, connection: ConnectionState) {
+        let was_offline = self.connection != ConnectionState::Online;
+        let back_online = was_offline && connection == ConnectionState::Online;
+        if back_online && self.speaker_setup_details.is_some() {
+            self.speaker_setup_reread = true;
+        }
         self.connection = connection;
+    }
+
+    /// Whether the speaker setup must be read again: it was read before and a reconnect emptied
+    /// the state. Answered once; seen while handling events, so also with the window minimised.
+    pub fn take_speaker_setup_reread(&mut self) -> bool {
+        std::mem::take(&mut self.speaker_setup_reread)
     }
 
     pub fn status(&self) -> DeviceStatus {
@@ -568,6 +582,42 @@ mod tests {
             state: ReceiverState::default(),
             capabilities: Some(capabilities(zones)),
         }
+    }
+
+    /// A reconnect empties the state; the model asks for a new speaker
+    /// setup read once it is online again, also while the window is minimised (no `ui()` then).
+    #[test]
+    fn speaker_setup_reads_again_after_a_reconnect() {
+        let mut model = online_model();
+        assert!(!model.take_speaker_setup_reread());
+        model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+        let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(!model.take_speaker_setup_reread(), "no reconnect yet");
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        model.apply(
+            &Event::Connection(ConnectionState::Synchronising),
+            no_snapshot,
+        );
+        assert!(!model.take_speaker_setup_reread(), "not online yet");
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(model.take_speaker_setup_reread());
+        assert!(!model.take_speaker_setup_reread(), "asked once");
+    }
+
+    #[test]
+    fn speaker_setup_never_read_is_not_read_after_a_reconnect() {
+        let mut model = online_model();
+        let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(!model.take_speaker_setup_reread());
     }
 
     fn online_model() -> DeviceModel {

@@ -353,6 +353,10 @@ fn layout_skips_speakers_the_page_does_not_show() {
         "<Speaker index=\"0\" display=\"3\">0</Speaker>",
         "<Speaker index=\"0\" display=\"2\">0</Speaker><Speaker index=\"2\" display=\"1\">0</Speaker><Speaker index=\"9\">0</Speaker>",
     );
+    assert_ne!(
+        page, LAYOUT_PAGE,
+        "the fixture changed; the replacement hit nothing"
+    );
     let layout = parse_speaker_layout(&parse_xml_tree(&page).unwrap()).expect("layout");
     assert_eq!(layout.channels[0], KnownChannel::FrontLeft);
     assert!(!layout.channels.contains(&KnownChannel::Center));

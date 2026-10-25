@@ -17,6 +17,10 @@ pub(crate) const ZONE2_SLOW_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// Sound mode sets, steps and category selectors answer after 1.04-1.21 s, the whole menu list
 /// after 1.55-1.7 s (measured on the X3800H, 2026-10-23/24).
 pub(crate) const SOUND_MODE_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// A speaker setup list query is confirmed by its `END` line, 0.03-0.42 s after its first line;
+/// lists queued together are answered one after the other, the last `END` ~0.6 s after its query
+/// (device check 2026-10-25).
+pub(crate) const SPEAKER_SETUP_LIST_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// No command waits longer; front ends keep their own safety nets above it.
 pub const LONGEST_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 
@@ -47,6 +51,13 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
     );
     if is_slow_zone2_command {
         return ZONE2_SLOW_CONFIRM_DEADLINE;
+    }
+    let is_speaker_setup_list = matches!(
+        command,
+        Command::Query(QueryTarget::SpeakerSetup(kind)) if kind.has_end_marker()
+    );
+    if is_speaker_setup_list {
+        return SPEAKER_SETUP_LIST_CONFIRM_DEADLINE;
     }
     COMMAND_CONFIRM_DEADLINE
 }
@@ -177,6 +188,7 @@ mod tests {
             COMMAND_CONFIRM_DEADLINE,
             ZONE2_SLOW_CONFIRM_DEADLINE,
             SOUND_MODE_CONFIRM_DEADLINE,
+            SPEAKER_SETUP_LIST_CONFIRM_DEADLINE,
         ] {
             assert!(deadline <= LONGEST_CONFIRM_DEADLINE);
         }
@@ -191,6 +203,23 @@ mod tests {
         ] {
             assert_eq!(confirm_deadline(&command), SOUND_MODE_CONFIRM_DEADLINE);
         }
+    }
+
+    /// A list query is confirmed only by its `END` line; queued behind
+    /// the other lists that came ~0.6 s after sending, too close to the normal second.
+    #[test]
+    fn speaker_setup_lists_get_the_list_deadline() {
+        use denon_protocol::SpeakerSetupKind;
+        for kind in SpeakerSetupKind::ALL {
+            let command = Command::Query(QueryTarget::SpeakerSetup(kind));
+            let expected = if kind.has_end_marker() {
+                SPEAKER_SETUP_LIST_CONFIRM_DEADLINE
+            } else {
+                COMMAND_CONFIRM_DEADLINE
+            };
+            assert_eq!(confirm_deadline(&command), expected, "{kind:?}");
+        }
+        assert!(SPEAKER_SETUP_LIST_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
     }
 
     fn volume_change(digits: &str) -> StateChange {

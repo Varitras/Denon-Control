@@ -69,8 +69,15 @@ pub fn distance_step(raw: u16, layout: &SpeakerLayout, up: bool) -> Option<u16> 
             }
         }
     };
-    let next = next.min(unit.maximum_raw(layout.maximum_milliseconds));
-    (next != raw).then_some(next)
+    let maximum = unit.maximum_raw(layout.maximum_milliseconds);
+    // Above the maximum (a value set elsewhere), "up" has nowhere to go and must not shrink it.
+    if up && raw >= maximum {
+        return None;
+    }
+    if up {
+        return Some(next.min(maximum));
+    }
+    Some(next)
 }
 
 /// The receiver takes the setup while a Dirac filter is active, but its calibration then no
@@ -175,6 +182,15 @@ mod tests {
         let feet = probe_layout(DistanceUnit::Feet);
         assert_eq!(distance_step(1798, &feet, true), Some(1800));
         assert_eq!(distance_step(1800, &feet, true), None);
+    }
+
+    /// A value already above the maximum must not become smaller on
+    /// "up"; down still steps by one unit.
+    #[test]
+    fn step_from_above_the_maximum_never_moves_against_its_direction() {
+        let milliseconds = probe_layout(DistanceUnit::Milliseconds);
+        assert_eq!(distance_step(600, &milliseconds, true), None);
+        assert_eq!(distance_step(600, &milliseconds, false), Some(599));
     }
 
     #[test]

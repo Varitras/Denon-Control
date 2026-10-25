@@ -242,6 +242,7 @@ texts! {
     TactileTransducer => ("Körperschallwandler", "Tactile transducer"),
     LowPass => ("Tiefpass", "Low-pass"),
     DiracCalibrationWarning => ("Dirac ist aktiv: Änderungen passen nicht mehr zur Dirac-Einmessung.", "Dirac is active: changes no longer match the Dirac calibration."),
+    SpeakerSetupEmpty => ("Der Receiver meldet kein Lautsprecher-Setup.", "The receiver reports no speaker setup."),
     DistanceWithoutUnit => ("Abstand ohne Einheit (Abstandsseite von Web Control nicht lesbar) – nur Anzeige", "Distance without unit (Web Control distances page not readable) – shown only"),
     Amplifier => ("Verstärker", "Amplifier"),
     Television => ("Fernseher", "TV"),

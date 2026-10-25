@@ -54,8 +54,12 @@ impl Session {
                 let Some(snapshot) = self.bridge.snapshot(&device) else {
                     return;
                 };
-                if let Some(model) = model_named(&mut self.models, &device) {
-                    model.apply(&event, || snapshot);
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                model.apply(&event, || snapshot);
+                if model.take_speaker_setup_reread() {
+                    self.read_speaker_setup(&device);
                 }
             }
             BridgeMessage::Resync { device } => {
