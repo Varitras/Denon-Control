@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_protocol::{
-    ChannelLevel, DeviceDetailKind, SoundDetailKind, SoundMode, Source, SpeakerSetupLine,
-    StateChange, Volume, Zone, Zone2Setting, parse_line,
+    ChannelLevel, DeviceDetail, DeviceDetailKind, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
+    SETTABLE_ZONE2_SETTINGS, SoundDetailKind, SoundMode, Source, SpeakerSetupLine, StateChange,
+    Volume, Zone, Zone2Setting, parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -31,6 +32,8 @@ const SOUND_MODE_BURST: &[&str] = &["PSDRC", "PSLFE", "PSBAS", "PSTRE", "PSTONE 
 /// Measured 2026-10-23 on the X3800H: `Z2ON`, `Z2<source>` and `Z2QUICK<n>` answer after
 /// 2.04-2.10 s, `Z2OFF` at once.
 const ZONE2_SLOW_ECHO: Duration = Duration::from_millis(2100);
+/// Write probe 2026-10-25 on the X3800H: `SPPR <n>` answers after 0.97-1.94 s.
+const SPEAKER_PRESET_ECHO: Duration = Duration::from_millis(1900);
 /// Measured 2026-10-23 on the X3800H: a sound mode set answers after 1.04-1.21 s.
 const SOUND_MODE_SLOW_ECHO: Duration = Duration::from_millis(1100);
 /// Measured 2026-10-23/24: the `OPSMLALL ?` list ends 1.55-1.7 s after the query.
@@ -480,6 +483,16 @@ impl TelnetState {
         if let StateChange::SpeakerSetup(setup) = change {
             return self.apply_speaker_setup(setup, line);
         }
+        if let StateChange::SoundDetail(detail) = change {
+            let is_settable = SETTABLE_SOUND_DETAILS.contains(&detail.kind());
+            return is_settable.then(|| {
+                replace_same_kind(&mut self.sound_details, change, line);
+                vec![line.to_owned()]
+            });
+        }
+        if let StateChange::DeviceDetail(detail) = change {
+            return self.apply_device_detail(*detail, change, line);
+        }
         let prefix = match change {
             StateChange::Lfe(_) => LFE_PREFIX,
             StateChange::Dimmer(_) => DIMMER_PREFIX,
@@ -505,6 +518,14 @@ impl TelnetState {
             Zone2Setting::ChannelLevel { channel, .. } => {
                 format!("{ZONE2_CHANNEL_LEVEL_PREFIX}{} ", channel.token())
             }
+            _ if SETTABLE_ZONE2_SETTINGS.contains(&setting.kind()) => {
+                replace_same_kind(
+                    &mut self.static_lines,
+                    &StateChange::Zone2Setting(setting),
+                    line,
+                );
+                return Some(vec![line.to_owned()]);
+            }
             _ => return None,
         };
         self.replace_static(&prefix, line);
@@ -512,6 +533,32 @@ impl TelnetState {
             return Some(self.static_answer(ZONE2_CHANNEL_LEVEL_PREFIX));
         }
         Some(vec![line.to_owned()])
+    }
+
+    /// Write probe 2026-10-25: each settable detail is echoed; `BTTX ON/OFF` is followed by the
+    /// output mode line. A preset switch also re-sends that preset's speaker setup, which the
+    /// simulator, holding one preset, leaves out.
+    fn apply_device_detail(
+        &mut self,
+        detail: DeviceDetail,
+        change: &StateChange,
+        line: &str,
+    ) -> Option<Vec<String>> {
+        if !SETTABLE_DEVICE_DETAILS.contains(&detail.kind()) {
+            return None;
+        }
+        replace_same_kind(&mut self.device_details, change, line);
+        let mut echo = vec![line.to_owned()];
+        if let DeviceDetail::BluetoothTransmitter(_) = detail {
+            let output = self.device_details.iter().find(|known| {
+                matches!(
+                    parse_line(known.as_bytes()),
+                    StateChange::DeviceDetail(DeviceDetail::BluetoothOutput(_))
+                )
+            });
+            echo.extend(output.cloned());
+        }
+        Some(echo)
     }
 
     /// Measured 2026-10-25: each set is echoed; a level set also mirrors itself as `SSTTL`, a
@@ -687,6 +734,24 @@ impl TelnetState {
     }
 }
 
+/// Replaces the line holding the same kind of read value as `change`, or adds `line`.
+fn replace_same_kind(lines: &mut Vec<String>, change: &StateChange, line: &str) {
+    let same_kind = |known: &String| match (parse_line(known.as_bytes()), change) {
+        (StateChange::SoundDetail(old), StateChange::SoundDetail(new)) => old.kind() == new.kind(),
+        (StateChange::Zone2Setting(old), StateChange::Zone2Setting(new)) => {
+            old.kind() == new.kind()
+        }
+        (StateChange::DeviceDetail(old), StateChange::DeviceDetail(new)) => {
+            old.kind() == new.kind()
+        }
+        _ => false,
+    };
+    match lines.iter_mut().find(|known| same_kind(known)) {
+        Some(known) => *known = line.to_owned(),
+        None => lines.push(line.to_owned()),
+    }
+}
+
 /// First word of a line, the family a static query answers by prefix.
 /// How late the device echoes a set; `None` for an answer at once.
 fn echo_delay(line: &str) -> Option<Duration> {
@@ -709,6 +774,7 @@ fn echo_delay(line: &str) -> Option<Duration> {
             zone: Zone::Zone2, ..
         } => Some(ZONE2_SLOW_ECHO),
         StateChange::SoundMode(_) => Some(SOUND_MODE_SLOW_ECHO),
+        StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) => Some(SPEAKER_PRESET_ECHO),
         _ => None,
     }
 }
