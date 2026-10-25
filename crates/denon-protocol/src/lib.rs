@@ -41,8 +41,9 @@ pub use heos::{
 };
 pub use sound_detail::{
     AUDIO_DELAY_MILLISECONDS, AuroMaticMode, AuroMaticPreset, BASS_SYNC_LEVELS,
-    IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
-    SETTABLE_SOUND_DETAILS, SoundDetail, SoundDetailKind,
+    DELAY_TIME_MILLISECONDS, EFFECT_LEVEL_DECIBELS, IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ,
+    ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity, SETTABLE_SOUND_DETAILS, SoundDetail,
+    SoundDetailKind,
 };
 pub use sound_detail_availability::{
     Availability, SOUND_DETAIL_AVAILABILITY, parse_sound_detail_availability,

@@ -13,8 +13,8 @@ pub const BASS_SYNC_LEVELS: RangeInclusive<u8> = 0..=16;
 const CONTAINMENT_AMOUNT: RangeInclusive<u8> = 1..=7;
 const DIALOG_CONTROL: RangeInclusive<u8> = 0..=6;
 /// The sheet says 1-15 dB, but the X3800H answered `PSEFF 00` in Multi Ch In (probe 2026-10-24).
-const EFFECT_LEVEL_DECIBELS: RangeInclusive<u8> = 0..=15;
-const DELAY_TIME_MILLISECONDS: RangeInclusive<u16> = 0..=300;
+pub const EFFECT_LEVEL_DECIBELS: RangeInclusive<u8> = 0..=15;
+pub const DELAY_TIME_MILLISECONDS: RangeInclusive<u16> = 0..=300;
 const AURO_MATIC_STRENGTH: RangeInclusive<u8> = 1..=16;
 pub const IMAX_HIGH_PASS_HERTZ: [u16; 11] = [40, 60, 80, 90, 100, 110, 120, 150, 180, 200, 250];
 pub const IMAX_LOW_PASS_HERTZ: [u16; 9] = [80, 90, 100, 110, 120, 150, 180, 200, 250];
@@ -22,9 +22,10 @@ pub const IMAX_LOW_PASS_HERTZ: [u16; 9] = [80, 90, 100, 110, 120, 150, 180, 200,
 const TWO_DIGITS: usize = 2;
 const THREE_DIGITS: usize = 3;
 
-/// The kinds the X3800H echoed a set for in the write probe of 2026-10-25 (STEREO); the others
-/// got no echo and kept their value.
-pub const SETTABLE_SOUND_DETAILS: [SoundDetailKind; 9] = [
+/// The kinds the X3800H echoed a set for in the write probes of 2026-10-25 (STEREO) and
+/// 2026-10-26 (seven basic modes): Effect Level and Delay Time only in the modes where
+/// AppCommand0300 offers them; the others got no echo in any mode and kept their value.
+pub const SETTABLE_SOUND_DETAILS: [SoundDetailKind; 11] = [
     SoundDetailKind::DialogueEnhancer,
     SoundDetailKind::AudioDelay,
     SoundDetailKind::BassSync,
@@ -34,6 +35,8 @@ pub const SETTABLE_SOUND_DETAILS: [SoundDetailKind; 9] = [
     SoundDetailKind::ImaxHighPass,
     SoundDetailKind::ImaxLowPass,
     SoundDetailKind::ImaxSubwooferOutput,
+    SoundDetailKind::EffectLevel,
+    SoundDetailKind::DelayTime,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

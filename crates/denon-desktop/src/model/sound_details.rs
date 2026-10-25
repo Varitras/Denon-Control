@@ -4,8 +4,9 @@ use std::ops::{Add, RangeInclusive, Sub};
 
 use denon_core::{
     AUDIO_DELAY_MILLISECONDS, AudioState, AuroMaticMode, AuroMaticPreset, Availability,
-    BASS_SYNC_LEVELS, IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, ImaxAudio, ImaxMode,
-    ImaxSubwooferOutput, Intensity, SETTABLE_SOUND_DETAILS, SoundDetail, SoundDetailKind,
+    BASS_SYNC_LEVELS, DELAY_TIME_MILLISECONDS, EFFECT_LEVEL_DECIBELS, IMAX_HIGH_PASS_HERTZ,
+    IMAX_LOW_PASS_HERTZ, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
+    SETTABLE_SOUND_DETAILS, SoundDetail, SoundDetailKind,
 };
 
 use crate::model::action::{Action, ControlId};
@@ -119,6 +120,16 @@ fn sound_step(detail: SoundDetail) -> Option<Step> {
             SoundDetail::AudioDelay,
         )),
         SoundDetail::BassSync(level) => Some(step(level, &BASS_SYNC_LEVELS, SoundDetail::BassSync)),
+        SoundDetail::EffectLevel(decibels) => Some(step(
+            decibels,
+            &EFFECT_LEVEL_DECIBELS,
+            SoundDetail::EffectLevel,
+        )),
+        SoundDetail::DelayTime(milliseconds) => Some(step(
+            milliseconds,
+            &DELAY_TIME_MILLISECONDS,
+            SoundDetail::DelayTime,
+        )),
         // Choices instead, or shown only.
         SoundDetail::DialogueEnhancer(_)
         | SoundDetail::SpeakerVirtualizer(_)
@@ -135,8 +146,6 @@ fn sound_step(detail: SoundDetail) -> Option<Step> {
         | SoundDetail::CenterSpread(_)
         | SoundDetail::NeuralX(_)
         | SoundDetail::DialogControl(_)
-        | SoundDetail::EffectLevel(_)
-        | SoundDetail::DelayTime(_)
         | SoundDetail::AuroMaticPreset(_)
         | SoundDetail::AuroMaticStrength(_)
         | SoundDetail::AuroMaticMode(_) => None,
@@ -395,6 +404,36 @@ mod tests {
             .filter(|row| row.control.is_some())
             .count();
         assert_eq!(controls, SETTABLE_SOUND_DETAILS.len());
+    }
+
+    /// Write probe 2026-10-26: both are taken in the modes where AppCommand0300 offers them;
+    /// elsewhere the row stays greyed.
+    #[test]
+    fn effect_level_and_delay_time_step() {
+        let mut audio = audio_with(&[SoundDetail::EffectLevel(10), SoundDetail::DelayTime(300)]);
+        audio
+            .sound_detail_availability
+            .insert(SoundDetailKind::EffectLevel, Availability::Available);
+        audio
+            .sound_detail_availability
+            .insert(SoundDetailKind::DelayTime, Availability::NotAvailable);
+        let rows = sound_detail_rows(&audio);
+        assert_eq!(
+            rows[0].step,
+            Some(Step {
+                down: Some(Action::SetSoundDetail(SoundDetail::EffectLevel(9))),
+                up: Some(Action::SetSoundDetail(SoundDetail::EffectLevel(11))),
+            })
+        );
+        assert!(rows[0].enabled);
+        assert_eq!(
+            rows[1].step,
+            Some(Step {
+                down: Some(Action::SetSoundDetail(SoundDetail::DelayTime(299))),
+                up: None,
+            })
+        );
+        assert!(!rows[1].enabled);
     }
 
     #[test]
