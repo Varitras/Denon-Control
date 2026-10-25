@@ -768,7 +768,12 @@ impl Actor {
     /// snapshot on an event already sees the new value.
     fn apply(&mut self, change: StateChange) {
         let mut changed = None;
+        let mut replaced_sound_detail = false;
         self.snapshot.send_if_modified(|snapshot| {
+            if let StateChange::SoundDetail(detail) = &change {
+                let details = &snapshot.state.audio.sound_details;
+                replaced_sound_detail = details.contains_key(&detail.kind());
+            }
             changed = snapshot.state.apply(change);
             changed.is_some()
         });
@@ -786,14 +791,17 @@ impl Actor {
             changed,
             Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
         );
-        // What a sound detail applies to depends on the mode and the room correction.
-        let availability_may_change = matches!(
-            changed,
-            Changed::SoundMode(_)
-                | Changed::SoundModeMenu(_)
-                | Changed::DiracActiveSlot(_)
-                | Changed::MultEq(_)
-        );
+        // What a sound detail applies to depends on the mode and the room correction, and may
+        // depend on other details (unmeasured); the first report of a detail after connecting is
+        // no change.
+        let availability_may_change = replaced_sound_detail
+            || matches!(
+                changed,
+                Changed::SoundMode(_)
+                    | Changed::SoundModeMenu(_)
+                    | Changed::DiracActiveSlot(_)
+                    | Changed::MultEq(_)
+            );
         self.publish(Event::Changed(changed));
         if main_source_changed {
             self.follow_heos_source();

@@ -1429,6 +1429,19 @@ async fn sound_detail_availability_is_read_again_after_a_sound_detail_change() {
     .await;
 }
 
+/// The detail reads after going online report each detail for the first time; that is no change
+/// and must not cost a second availability read.
+#[tokio::test(start_paused = true)]
+async fn first_sound_detail_reports_read_availability_once() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_details.len() == SoundDetailKind::ALL.len()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn stepping_through_sound_modes_reads_availability_once() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
