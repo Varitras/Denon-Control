@@ -1,5 +1,5 @@
 //! The "Device" card: ECO mode (shown only: the receiver ignores ECO commands), front display
-//! brightness and auto standby.
+//! brightness, auto standby, and the device details and services.
 
 use denon_core::{
     AutoStandby, DimmerLevel, EcoMode, KnownAutoStandby, KnownDimmerLevel, KnownEcoMode,

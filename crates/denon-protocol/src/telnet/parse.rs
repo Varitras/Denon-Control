@@ -346,6 +346,18 @@ pub(crate) fn switch(value: &str) -> Option<bool> {
     }
 }
 
+/// The candidate whose token is `value`; one token table per value type, read and written alike.
+pub(crate) fn find_token<T: Copy>(
+    candidates: &[T],
+    token: fn(T) -> &'static str,
+    value: &str,
+) -> Option<T> {
+    candidates
+        .iter()
+        .copied()
+        .find(|candidate| token(*candidate) == value)
+}
+
 fn is_digits(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
 }

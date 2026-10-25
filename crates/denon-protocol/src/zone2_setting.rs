@@ -1,11 +1,12 @@
-//! Zone 2 tone and output settings read over Telnet. Values from the FY23 protocol sheet,
-//! X3800H column, page 9; every query was answered by the X3800H in the read probe of
+//! Zone 2 tone and output settings over Telnet: tone and levels are set by their own commands,
+//! the kinds in `SETTABLE_ZONE2_SETTINGS` in their answer form. Values from the FY23 protocol
+//! sheet, X3800H column, page 9; every query was answered by the X3800H in the read probe of
 //! 2026-10-25, also with zone 2 off.
 
 use std::ops::RangeInclusive;
 
 use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
-use crate::telnet::{switch, switch_token};
+use crate::telnet::{find_token, switch, switch_token};
 
 /// `Z2PSBAS`/`Z2PSTRE` `40`-`60`; the sheet's "00=0dB" contradicts its own range, 50 is 0 dB.
 pub const ZONE2_BASS_TREBLE_DECIBELS: RangeInclusive<i8> = -10..=10;
@@ -195,10 +196,7 @@ impl Zone2Setting {
 
     /// `Z2CS…`, no separator.
     pub(crate) fn channels(value: &str) -> Option<Self> {
-        Zone2Channels::ALL
-            .into_iter()
-            .find(|channels| channels.token() == value)
-            .map(Self::Channels)
+        find_token(&Zone2Channels::ALL, Zone2Channels::token, value).map(Self::Channels)
     }
 
     /// `Z2HPF…`, no separator.
@@ -207,18 +205,12 @@ impl Zone2Setting {
     }
 
     pub(crate) fn hdmi_audio(value: &str) -> Option<Self> {
-        Zone2HdmiAudio::ALL
-            .into_iter()
-            .find(|audio| audio.token() == value)
-            .map(Self::HdmiAudio)
+        find_token(&Zone2HdmiAudio::ALL, Zone2HdmiAudio::token, value).map(Self::HdmiAudio)
     }
 
     /// `Z2STBY…`, no separator.
     pub(crate) fn auto_standby(value: &str) -> Option<Self> {
-        Zone2AutoStandby::ALL
-            .into_iter()
-            .find(|standby| standby.token() == value)
-            .map(Self::AutoStandby)
+        find_token(&Zone2AutoStandby::ALL, Zone2AutoStandby::token, value).map(Self::AutoStandby)
     }
 
     /// The answer form, which is also the set form.
@@ -237,9 +229,11 @@ impl Zone2Setting {
     }
 }
 
-/// Two digits, 50 = 0 dB.
+/// Two digits, 50 = 0 dB. Widened, so a value outside every range still gives a line (which the
+/// parser then refuses) instead of overflowing.
 fn level(decibels: i8) -> String {
-    format!("{:0LEVEL_DIGITS$}", LEVEL_ZERO + decibels)
+    let digits = i16::from(LEVEL_ZERO) + i16::from(decibels);
+    format!("{digits:0LEVEL_DIGITS$}")
 }
 
 /// Exactly two digits, 50 = 0 dB, within `range`; anything else stays unparsed.

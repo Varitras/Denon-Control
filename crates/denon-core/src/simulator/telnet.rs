@@ -25,6 +25,23 @@ const OFF: &str = "OFF";
 const STANDBY: &str = "STANDBY";
 const VOLUME_UP: &str = "MVUP";
 const VOLUME_DOWN: &str = "MVDOWN";
+/// Audio Delay and Bass Sync sets are not followed by the `MVMAX` pair (probe 2026-10-25).
+const LIMIT_REPORTING_SOUND_DETAILS: [SoundDetailKind; 7] = [
+    SoundDetailKind::DialogueEnhancer,
+    SoundDetailKind::SpeakerVirtualizer,
+    SoundDetailKind::Imax,
+    SoundDetailKind::ImaxAudio,
+    SoundDetailKind::ImaxHighPass,
+    SoundDetailKind::ImaxLowPass,
+    SoundDetailKind::ImaxSubwooferOutput,
+];
+
+#[derive(Clone, Copy)]
+struct VolumeLimitPair {
+    wrong_after: Duration,
+    real_after: Duration,
+}
+
 /// Measured: `MS?` answers the sound mode followed by these tone and signal lines. Other
 /// bursts are not modelled yet: `SI?` (video and ALS lines), `MSSMART ?`/`HD?` (Dirac slot
 /// list), and the Telnet lines the device emits when another client reads over HTTP.
@@ -55,10 +72,21 @@ const CROSSOVER_PREFIX: &str = "SSCFR";
 const TACTILE_PREFIX: &str = "SSTTR";
 const TACTILE_LEVEL_PREFIX: &str = "SSTTRLEV ";
 const TACTILE_LOW_PASS_PREFIX: &str = "SSTTRLPF ";
-/// Measured 2026-10-25: after a distance or crossover set the receiver sends `MVMAX 98`, then
-/// its real limit.
-const WRONG_LIMIT_DELAY: Duration = Duration::from_millis(270);
-const REAL_LIMIT_DELAY: Duration = Duration::from_millis(1100);
+/// Measured 2026-10-25 (from the set to `MVMAX 98`, and to the real limit): after a distance or
+/// crossover set ~0.27 s and ~1.1 s; after a sound detail or `VSAUDIO` set 0.16-0.28 s and
+/// 0.99-1.12 s; after `VSSCH`, `VSMONI` or `Z2HDA` 0.17-0.19 s and 1.88-1.90 s.
+const SPEAKER_SETUP_LIMITS: VolumeLimitPair = VolumeLimitPair {
+    wrong_after: Duration::from_millis(270),
+    real_after: Duration::from_millis(1100),
+};
+const QUICK_LIMITS: VolumeLimitPair = VolumeLimitPair {
+    wrong_after: Duration::from_millis(170),
+    real_after: Duration::from_millis(1000),
+};
+const SLOW_LIMITS: VolumeLimitPair = VolumeLimitPair {
+    wrong_after: Duration::from_millis(180),
+    real_after: Duration::from_millis(1890),
+};
 const WRONG_LIMIT_LINE: &str = "MVMAX 98";
 /// Measured 2026-10-25: a speaker setup list arrives over ~0.4 s (`SSLEV ?` 4.001 s, `SSLEV END`
 /// 4.424 s); the simulator sends the first line at once and the rest after this.
@@ -159,9 +187,9 @@ impl TelnetSide {
         if lines.is_empty() {
             return;
         }
-        if reports_wrong_volume_limit(&line) {
+        if let Some(pair) = volume_limit_pair(&line) {
             let real_limit = inner.state.maximum_volume_line();
-            self.follow_with_volume_limits(real_limit);
+            self.follow_with_volume_limits(pair, real_limit);
         }
         if SETUP_LIST_QUERIES.contains(&line.as_str()) {
             self.send_list_slowly(lines);
@@ -188,13 +216,17 @@ impl TelnetSide {
         });
     }
 
-    fn follow_with_volume_limits(self: &Arc<Self>, real_limit: Option<String>) {
+    fn follow_with_volume_limits(
+        self: &Arc<Self>,
+        pair: VolumeLimitPair,
+        real_limit: Option<String>,
+    ) {
         let side = Arc::clone(self);
         tokio::spawn(async move {
-            tokio::time::sleep(WRONG_LIMIT_DELAY).await;
+            tokio::time::sleep(pair.wrong_after).await;
             side.clients
                 .broadcast(&encode(&[WRONG_LIMIT_LINE.to_owned()]));
-            tokio::time::sleep(REAL_LIMIT_DELAY - WRONG_LIMIT_DELAY).await;
+            tokio::time::sleep(pair.real_after - pair.wrong_after).await;
             if let Some(line) = real_limit {
                 side.clients.broadcast(&encode(&[line]));
             }
@@ -510,7 +542,7 @@ impl TelnetState {
     }
 
     /// Measured 2026-10-25: zone 2 tone and levels are set with zone 2 off too, and a level set
-    /// echoes both channels. The read-only settings are never sent.
+    /// echoes both channels. The choice settings are replaced like the other read values.
     fn apply_zone2_setting(&mut self, setting: Zone2Setting, line: &str) -> Option<Vec<String>> {
         let prefix = match setting {
             Zone2Setting::Bass(_) => ZONE2_BASS_PREFIX.to_owned(),
@@ -779,14 +811,21 @@ fn echo_delay(line: &str) -> Option<Duration> {
     }
 }
 
-/// Distance and crossover sets; read-only lines and queries never are.
-fn reports_wrong_volume_limit(line: &str) -> bool {
-    matches!(
-        parse_line(line.as_bytes()),
+/// When the receiver follows an echoed set with `MVMAX 98` and its real limit. A preset switch
+/// does too, inside the speaker setup burst the simulator leaves out.
+fn volume_limit_pair(line: &str) -> Option<VolumeLimitPair> {
+    match parse_line(line.as_bytes()) {
         StateChange::SpeakerSetup(
-            SpeakerSetupLine::Distance { .. } | SpeakerSetupLine::Crossover { .. }
-        )
-    )
+            SpeakerSetupLine::Distance { .. } | SpeakerSetupLine::Crossover { .. },
+        ) => Some(SPEAKER_SETUP_LIMITS),
+        StateChange::SoundDetail(detail) => LIMIT_REPORTING_SOUND_DETAILS
+            .contains(&detail.kind())
+            .then_some(QUICK_LIMITS),
+        StateChange::DeviceDetail(DeviceDetail::HdmiAudioOutput(_)) => Some(QUICK_LIMITS),
+        StateChange::DeviceDetail(DeviceDetail::Upscaler(_) | DeviceDetail::HdmiMonitor(_))
+        | StateChange::Zone2Setting(Zone2Setting::HdmiAudio(_)) => Some(SLOW_LIMITS),
+        _ => None,
+    }
 }
 
 fn family_token(line: &str) -> &str {

@@ -418,42 +418,37 @@ fn encode_line(
         }
         Command::SetSoundDetail(detail) => {
             let is_settable = SETTABLE_SOUND_DETAILS.contains(&detail.kind());
-            answer_form(
-                is_settable,
-                detail.to_telnet(),
-                StateChange::SoundDetail(*detail),
-            )
+            answer_form(is_settable, StateChange::SoundDetail(*detail), || {
+                detail.to_telnet()
+            })
         }
         Command::SetZone2Setting(setting) => {
             let is_settable = SETTABLE_ZONE2_SETTINGS.contains(&setting.kind());
-            answer_form(
-                is_settable,
-                setting.to_telnet(),
-                StateChange::Zone2Setting(*setting),
-            )
+            answer_form(is_settable, StateChange::Zone2Setting(*setting), || {
+                setting.to_telnet()
+            })
         }
         Command::SetDeviceDetail(detail) => {
             let is_settable = SETTABLE_DEVICE_DETAILS.contains(&detail.kind());
-            answer_form(
-                is_settable,
-                detail.to_telnet(),
-                StateChange::DeviceDetail(*detail),
-            )
+            answer_form(is_settable, StateChange::DeviceDetail(*detail), || {
+                detail.to_telnet()
+            })
         }
         Command::Query(target) => Ok(target.telnet().to_owned()),
     }
 }
 
 /// The set form is the answer form, so a line the parser would not read back as `value` holds a
-/// value outside the sheet's range or vocabulary.
+/// value outside the sheet's range or vocabulary. The line is built only for a settable kind.
 fn answer_form(
     is_settable: bool,
-    line: String,
     value: StateChange,
+    line: impl FnOnce() -> String,
 ) -> Result<String, ProtocolError> {
     if !is_settable {
         return Err(unsupported(NOT_SETTABLE));
     }
+    let line = line();
     if parse_line(line.as_bytes()) != value {
         return Err(unsupported(VALUE_NOT_IN_SHEET));
     }

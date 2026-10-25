@@ -3,7 +3,7 @@
 use crate::model::action::Action;
 use crate::text::Text;
 
-/// On before Off, as the receiver's own menus list them.
+/// The order of every on/off choice.
 pub const SWITCH_STATES: [bool; 2] = [true, false];
 
 /// One selectable value. The current one is drawn as selected; its action is never sent.

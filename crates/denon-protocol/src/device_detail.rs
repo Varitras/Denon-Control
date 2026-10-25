@@ -1,10 +1,9 @@
 //! Further receiver settings read over Telnet: HDMI and video, the audio return channel,
 //! Bluetooth transmitter and speaker preset/selection; the kinds in `SETTABLE_DEVICE_DETAILS`
-//! take a set, the others are read only. Values from the FY23 protocol
-//! sheet, X3800H column, pages 6-7; every query was answered by the X3800H in the read probe of
-//! 2026-10-24.
+//! take a set, the others are read only. Values from the FY23 protocol sheet, X3800H column,
+//! pages 6-7; every query was answered by the X3800H in the read probe of 2026-10-24.
 
-use crate::telnet::{switch, switch_token};
+use crate::telnet::{find_token, switch, switch_token};
 
 /// The kinds the X3800H echoed a set for in the write probe of 2026-10-25. Video processing,
 /// speaker selection and front speakers got no echo; the input mode was not probed.
@@ -132,48 +131,48 @@ impl DeviceDetail {
 
     /// `VSMONI…`, no separator.
     pub(crate) fn hdmi_monitor(value: &str) -> Option<Self> {
-        from_token(&HdmiMonitor::ALL, HdmiMonitor::token, value).map(Self::HdmiMonitor)
+        find_token(&HdmiMonitor::ALL, HdmiMonitor::token, value).map(Self::HdmiMonitor)
     }
 
     pub(crate) fn hdmi_audio_output(value: &str) -> Option<Self> {
-        from_token(&HdmiAudioOutput::ALL, HdmiAudioOutput::token, value).map(Self::HdmiAudioOutput)
+        find_token(&HdmiAudioOutput::ALL, HdmiAudioOutput::token, value).map(Self::HdmiAudioOutput)
     }
 
     /// `VSVPM…`, no separator.
     pub(crate) fn video_processing(value: &str) -> Option<Self> {
-        from_token(&VideoProcessing::ALL, VideoProcessing::token, value).map(Self::VideoProcessing)
+        find_token(&VideoProcessing::ALL, VideoProcessing::token, value).map(Self::VideoProcessing)
     }
 
     /// `VSSCH…`: the X3800H column offers only Auto and Off, the resolutions are `---`.
     pub(crate) fn upscaler(value: &str) -> Option<Self> {
-        from_token(&[true, false], upscaler_token, value).map(Self::Upscaler)
+        find_token(&[true, false], upscaler_token, value).map(Self::Upscaler)
     }
 
     /// One prefix, two settings: the transmitter switch and its output mode.
     pub(crate) fn bluetooth(value: &str) -> Option<Self> {
         let transmitter = switch(value).map(Self::BluetoothTransmitter);
         transmitter.or_else(|| {
-            from_token(&BluetoothOutput::ALL, BluetoothOutput::token, value)
+            find_token(&BluetoothOutput::ALL, BluetoothOutput::token, value)
                 .map(Self::BluetoothOutput)
         })
     }
 
     /// `SD…`, no separator; `7.1IN` is `---` on the X3800H.
     pub(crate) fn input_mode(value: &str) -> Option<Self> {
-        from_token(&InputMode::ALL, InputMode::token, value).map(Self::InputMode)
+        find_token(&InputMode::ALL, InputMode::token, value).map(Self::InputMode)
     }
 
     pub(crate) fn speaker_preset(value: &str) -> Option<Self> {
-        from_token(&SpeakerPreset::ALL, SpeakerPreset::token, value).map(Self::SpeakerPreset)
+        find_token(&SpeakerPreset::ALL, SpeakerPreset::token, value).map(Self::SpeakerPreset)
     }
 
     pub(crate) fn speaker_selection(value: &str) -> Option<Self> {
-        from_token(&SpeakerSelection::ALL, SpeakerSelection::token, value)
+        find_token(&SpeakerSelection::ALL, SpeakerSelection::token, value)
             .map(Self::SpeakerSelection)
     }
 
     pub(crate) fn front_speakers(value: &str) -> Option<Self> {
-        from_token(&FrontSpeakers::ALL, FrontSpeakers::token, value).map(Self::FrontSpeakers)
+        find_token(&FrontSpeakers::ALL, FrontSpeakers::token, value).map(Self::FrontSpeakers)
     }
 
     /// The answer form, which is also the set form.
@@ -196,12 +195,6 @@ impl DeviceDetail {
 
 fn upscaler_token(on: bool) -> &'static str {
     if on { "AUTO" } else { "OFF" }
-}
-
-fn from_token<T: Copy>(all: &[T], token: fn(T) -> &'static str, value: &str) -> Option<T> {
-    all.iter()
-        .copied()
-        .find(|candidate| token(*candidate) == value)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

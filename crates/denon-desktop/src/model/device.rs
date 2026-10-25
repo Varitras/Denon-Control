@@ -7,7 +7,8 @@ use denon_core::{
     Capabilities, Command, ConnectionState, DiracSlot, Error, Event, KnownSoundMode,
     KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS,
     QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source,
-    SpeakerLayout, Zone, menu_sound_mode, selection_deadline,
+    SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings, menu_sound_mode,
+    selection_deadline,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
@@ -317,7 +318,8 @@ impl DeviceModel {
     }
 
     /// The receiver answers nothing when asked for the sound mode it already has, so such a
-    /// request would only end as "not confirmed".
+    /// request would only end as "not confirmed". A read value equal to the reported one is
+    /// dropped too: the speaker preset dialog holds its action while the preset may change.
     fn is_already_set(&self, action: &Action) -> bool {
         let audio = &self.state.audio;
         match action {
@@ -331,6 +333,13 @@ impl DeviceModel {
                     })
                 })
             }
+            Action::SetSoundDetail(detail) => {
+                audio.sound_details.get(&detail.kind()) == Some(detail)
+            }
+            Action::SetDeviceDetail(detail) => {
+                self.state.device.details.get(&detail.kind()) == Some(detail)
+            }
+            Action::SetZone2Setting(setting) => is_reported(&self.state.zone2_settings, *setting),
             _ => false,
         }
     }
@@ -548,6 +557,26 @@ pub fn sound_mode_groups() -> &'static [(Text, &'static [KnownSoundMode])] {
     SOUND_MODE_GROUPS
 }
 
+/// Whether `setting` is the value zone 2 last reported.
+fn is_reported(settings: &Zone2Settings, setting: Zone2Setting) -> bool {
+    match setting {
+        Zone2Setting::Bass(decibels) => settings.bass == Some(decibels),
+        Zone2Setting::Treble(decibels) => settings.treble == Some(decibels),
+        Zone2Setting::ChannelLevel {
+            channel: Zone2Channel::FrontLeft,
+            decibels,
+        } => settings.front_left == Some(decibels),
+        Zone2Setting::ChannelLevel {
+            channel: Zone2Channel::FrontRight,
+            decibels,
+        } => settings.front_right == Some(decibels),
+        Zone2Setting::Channels(channels) => settings.channels == Some(channels),
+        Zone2Setting::HighPass(on) => settings.high_pass == Some(on),
+        Zone2Setting::HdmiAudio(audio) => settings.hdmi_audio == Some(audio),
+        Zone2Setting::AutoStandby(standby) => settings.auto_standby == Some(standby),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -688,6 +717,36 @@ mod tests {
         assert_eq!(model.submit(&action, 0.0, false), Outcome::Dropped);
         assert!(!model.pending().is_pending(ControlId::SoundMode));
         assert_eq!(model.notice(), None);
+    }
+
+    /// The preset dialog holds its action; when the preset changed in the
+    /// meantime, confirming sent `SPPR` for the preset already active.
+    #[test]
+    fn choosing_the_active_read_value_is_silent() {
+        use denon_core::{DeviceDetail, SoundDetail, SpeakerPreset, Zone2Channels, Zone2Setting};
+        let mut model = online_model();
+        let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::Two);
+        model.state.device.details.insert(preset.kind(), preset);
+        let delay = SoundDetail::AudioDelay(40);
+        model.state.audio.sound_details.insert(delay.kind(), delay);
+        model.state.zone2_settings.channels = Some(Zone2Channels::Mono);
+        for action in [
+            Action::SetDeviceDetail(preset),
+            Action::SetSoundDetail(delay),
+            Action::SetZone2Setting(Zone2Setting::Channels(Zone2Channels::Mono)),
+        ] {
+            assert_eq!(
+                model.submit(&action, 0.0, false),
+                Outcome::Dropped,
+                "{action:?}"
+            );
+            assert!(!model.pending().is_pending(action.control()), "{action:?}");
+        }
+        let other = Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+        assert!(matches!(
+            model.submit(&other, 0.0, false),
+            Outcome::Send(..)
+        ));
     }
 
     #[test]

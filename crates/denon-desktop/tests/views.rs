@@ -23,7 +23,7 @@ use denon_desktop::settings::load_state;
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::Tokens;
-use eframe::egui::{Rect, Role, Theme, Vec2};
+use eframe::egui::{Key, Rect, Role, Theme, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -1090,6 +1090,25 @@ fn speaker_preset_confirmation_goes_to_its_device() {
             Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two))
         )]
     );
+}
+
+/// Closing the question with Escape counts as cancelled.
+#[test]
+fn closing_the_preset_dialog_sends_nothing() {
+    let model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+    let mut harness = harness(vec![model], WIDE);
+    let question = english(Text::ConfirmSpeakerPreset);
+    pick_in_row(
+        &mut harness,
+        english(Text::SpeakerPreset),
+        english(Text::OutputSecond),
+    );
+    assert!(harness.query_by_label(question).is_some());
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(question).is_none());
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().actions.is_empty());
 }
 
 #[test]

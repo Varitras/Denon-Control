@@ -274,7 +274,8 @@ fn require_within(decibels: i8, range: &RangeInclusive<i8>) -> Result<(), Refusa
     Err(Refusal::OutOfRange)
 }
 
-/// The receiver gives no echo for the read values outside the settable lists.
+/// Only the read values a write probe saw echoed are offered: the receiver ignored the others
+/// tried, some were not tried, and zone 2 tone and levels have their own actions.
 fn require_settable(is_settable: bool) -> Result<(), Refusal> {
     if is_settable {
         return Ok(());

@@ -86,7 +86,22 @@ fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
         SoundDetail::ImaxSubwooferOutput(_) => ImaxSubwooferOutput::ALL
             .map(SoundDetail::ImaxSubwooferOutput)
             .to_vec(),
-        _ => Vec::new(),
+        // Stepped instead, or shown only: the receiver takes no set for them.
+        SoundDetail::AudioDelay(_)
+        | SoundDetail::BassSync(_)
+        | SoundDetail::GraphicEq(_)
+        | SoundDetail::HeadphoneEq(_)
+        | SoundDetail::Restorer(_)
+        | SoundDetail::AudysseyLfc(_)
+        | SoundDetail::ContainmentAmount(_)
+        | SoundDetail::CenterSpread(_)
+        | SoundDetail::NeuralX(_)
+        | SoundDetail::DialogControl(_)
+        | SoundDetail::EffectLevel(_)
+        | SoundDetail::DelayTime(_)
+        | SoundDetail::AuroMaticPreset(_)
+        | SoundDetail::AuroMaticStrength(_)
+        | SoundDetail::AuroMaticMode(_) => Vec::new(),
     };
     choices(
         candidates,
@@ -104,7 +119,27 @@ fn sound_step(detail: SoundDetail) -> Option<Step> {
             SoundDetail::AudioDelay,
         )),
         SoundDetail::BassSync(level) => Some(step(level, &BASS_SYNC_LEVELS, SoundDetail::BassSync)),
-        _ => None,
+        // Choices instead, or shown only.
+        SoundDetail::DialogueEnhancer(_)
+        | SoundDetail::SpeakerVirtualizer(_)
+        | SoundDetail::Imax(_)
+        | SoundDetail::ImaxAudio(_)
+        | SoundDetail::ImaxHighPass(_)
+        | SoundDetail::ImaxLowPass(_)
+        | SoundDetail::ImaxSubwooferOutput(_)
+        | SoundDetail::GraphicEq(_)
+        | SoundDetail::HeadphoneEq(_)
+        | SoundDetail::Restorer(_)
+        | SoundDetail::AudysseyLfc(_)
+        | SoundDetail::ContainmentAmount(_)
+        | SoundDetail::CenterSpread(_)
+        | SoundDetail::NeuralX(_)
+        | SoundDetail::DialogControl(_)
+        | SoundDetail::EffectLevel(_)
+        | SoundDetail::DelayTime(_)
+        | SoundDetail::AuroMaticPreset(_)
+        | SoundDetail::AuroMaticStrength(_)
+        | SoundDetail::AuroMaticMode(_) => None,
     }
 }
 
@@ -320,6 +355,46 @@ mod tests {
                 unit: Unit::Hertz
             }
         );
+    }
+
+    /// A kind added to the settable list needs its own choices or step.
+    #[test]
+    fn every_settable_sound_detail_offers_a_control() {
+        let samples = [
+            SoundDetail::DialogueEnhancer(Intensity::Off),
+            SoundDetail::AudioDelay(0),
+            SoundDetail::BassSync(0),
+            SoundDetail::GraphicEq(false),
+            SoundDetail::HeadphoneEq(false),
+            SoundDetail::Restorer(Intensity::Off),
+            SoundDetail::AudysseyLfc(false),
+            SoundDetail::ContainmentAmount(1),
+            SoundDetail::CenterSpread(false),
+            SoundDetail::SpeakerVirtualizer(true),
+            SoundDetail::NeuralX(true),
+            SoundDetail::DialogControl(0),
+            SoundDetail::Imax(ImaxMode::Auto),
+            SoundDetail::ImaxAudio(ImaxAudio::Auto),
+            SoundDetail::ImaxHighPass(80),
+            SoundDetail::ImaxLowPass(120),
+            SoundDetail::ImaxSubwooferOutput(ImaxSubwooferOutput::Lfe),
+            SoundDetail::EffectLevel(0),
+            SoundDetail::DelayTime(0),
+            SoundDetail::AuroMaticPreset(AuroMaticPreset::Medium),
+            SoundDetail::AuroMaticStrength(12),
+            SoundDetail::AuroMaticMode(AuroMaticMode::Expansion),
+        ];
+        let kinds: Vec<SoundDetailKind> = samples.iter().map(SoundDetail::kind).collect();
+        assert_eq!(kinds, SoundDetailKind::ALL);
+        for row in sound_detail_rows(&audio_with(&samples)) {
+            let has_control = !row.choices.is_empty() || row.step.is_some();
+            assert_eq!(has_control, row.control.is_some(), "{:?}", row.label);
+        }
+        let controls = sound_detail_rows(&audio_with(&samples))
+            .iter()
+            .filter(|row| row.control.is_some())
+            .count();
+        assert_eq!(controls, SETTABLE_SOUND_DETAILS.len());
     }
 
     #[test]

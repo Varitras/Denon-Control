@@ -15,8 +15,8 @@ use denon_protocol::{
     Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetailKind,
     DeviceServices, DiracSlot, Identity, KnownSoundModeCategory, MAXIMUM_SET_VOLUME, NowPlaying,
     QueryTarget, ReceiverState, SoundDetailKind, SpeakerLayout, SpeakerMap, SpeakerSetupKind,
-    SpeakerSetupLine, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
-    parse_line, parse_speaker_layout,
+    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, parse_line,
+    parse_speaker_layout,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -40,10 +40,11 @@ use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
 
 /// A subscriber that falls further behind gets `Lagged` and resynchronises from `snapshot()`.
 pub const EVENT_CHANNEL_CAPACITY: usize = 256;
-/// Measured 2026-10-25: a distance or crossover set is followed by `MVMAX 98` after ~0.26 s and
-/// the real limit after ~1.1 s; sets close together share one such pair. Within this time after
-/// such a line `MVMAX 98` is skipped, any other limit is taken.
-const WRONG_VOLUME_LIMIT_WINDOW: Duration = Duration::from_secs(2);
+/// Measured 2026-10-25: distance, crossover, speaker preset and most read value sets are followed
+/// by `MVMAX 98` and the real limit 0.27-1.85 s later; sets close together share one pair. No line
+/// before the 98 says which set caused it, so a 98 is taken only when no other limit follows
+/// within this time.
+const WRONG_VOLUME_LIMIT_HOLD: Duration = Duration::from_secs(3);
 const SPEAKER_SETUP_AREA: &str = "speakers";
 /// The Web Control distances page: unit and present speakers.
 const SPEAKER_DISTANCES_KIND: u16 = 4;
@@ -205,7 +206,7 @@ impl Receiver {
             audyssey_read: None,
             availability_read: None,
             services_read: None,
-            wrong_volume_limit_until: None,
+            held_volume_limit: None,
             availability_due: None,
             speaker_map_outdated: false,
             speaker_map_unsupported: false,
@@ -499,8 +500,8 @@ struct Actor {
     availability_read: Option<AvailabilityRead>,
     /// Read once per connection after going online; these settings rarely change.
     services_read: Option<ServicesRead>,
-    /// Until when `MVMAX 98` is the wrong limit, see `WRONG_VOLUME_LIMIT_WINDOW`.
-    wrong_volume_limit_until: Option<Instant>,
+    /// A `MVMAX 98` and when it is taken, see `WRONG_VOLUME_LIMIT_HOLD`.
+    held_volume_limit: Option<(StateChange, Instant)>,
     /// When the next sound detail availability read starts; pushed back by every trigger, so
     /// stepping through modes reads once after the last step.
     availability_due: Option<Instant>,
@@ -571,6 +572,9 @@ impl Actor {
             self.machine.next_check_at(),
             self.device_info_retry_at,
             self.heos_retry_at,
+            self.held_volume_limit
+                .as_ref()
+                .map(|(_, taken_at)| *taken_at),
             // A due read waits for the running one; its completion wakes the loop anyway.
             self.availability_due
                 .filter(|_| self.availability_read.is_none()),
@@ -744,14 +748,15 @@ impl Actor {
             StateChange::Unrecognised(line) => Some(line.clone()),
             _ => None,
         };
-        if announces_wrong_volume_limit(&change) {
-            self.wrong_volume_limit_until = Some(now + WRONG_VOLUME_LIMIT_WINDOW);
+        let is_held = is_wrong_volume_limit(&change);
+        let is_other_limit = !is_held && matches!(change, StateChange::MaximumVolume(_));
+        if is_held {
+            self.held_volume_limit = Some((change.clone(), now + WRONG_VOLUME_LIMIT_HOLD));
         }
-        let in_window = self
-            .wrong_volume_limit_until
-            .is_some_and(|until| now < until);
-        let skip = in_window && is_wrong_volume_limit(&change);
-        if !skip {
+        if is_other_limit {
+            self.held_volume_limit = None;
+        }
+        if !is_held {
             self.apply(change.clone());
         }
         if let Some(line) = unrecognised {
@@ -784,13 +789,16 @@ impl Actor {
             changed,
             Changed::ActiveSpeakers(_) | Changed::InputChannels(_)
         );
-        // What a sound detail applies to depends on the mode and the room correction.
+        // What a sound detail applies to depends on the mode and the room correction, and may
+        // depend on other details (unmeasured). The detail reads after connecting fall into the
+        // debounce of the first availability read.
         let availability_may_change = matches!(
             changed,
             Changed::SoundMode(_)
                 | Changed::SoundModeMenu(_)
                 | Changed::DiracActiveSlot(_)
                 | Changed::MultEq(_)
+                | Changed::SoundDetail(_)
         );
         self.publish(Event::Changed(changed));
         if main_source_changed {
@@ -1137,6 +1145,13 @@ impl Actor {
         if self.availability_due.is_some_and(|due| now >= due) {
             self.start_availability_read();
         }
+        let held_is_due = self
+            .held_volume_limit
+            .as_ref()
+            .is_some_and(|(_, taken_at)| now >= *taken_at);
+        if let Some((limit, _)) = self.held_volume_limit.take_if(|_| held_is_due) {
+            self.apply(limit);
+        }
         if self.heos_retry_at.is_some_and(|retry_at| now >= retry_at) {
             self.heos_retry_at = None;
             self.follow_heos_source();
@@ -1260,7 +1275,7 @@ impl Actor {
         self.availability_read = None;
         self.availability_due = None;
         self.services_read = None;
-        self.wrong_volume_limit_until = None;
+        self.held_volume_limit = None;
         self.synchronisation = None;
         self.device_info_retry_at = None;
         self.device_info_failures = 0;
@@ -1346,21 +1361,11 @@ async fn sleep_until(wake_at: Option<Instant>) {
     }
 }
 
-/// The receiver's top volume, which it reports as the limit after a distance or crossover change
-/// (every probe of 2026-10-25 showed 98).
+/// The receiver's top volume, which it reports as the limit after many sets (every probe of
+/// 2026-10-25 showed 98).
 fn is_wrong_volume_limit(change: &StateChange) -> bool {
     matches!(
         change,
         StateChange::MaximumVolume(limit) if limit.absolute() == MAXIMUM_SET_VOLUME
-    )
-}
-
-/// A distance or crossover line, after which the receiver briefly reports a wrong volume limit.
-fn announces_wrong_volume_limit(change: &StateChange) -> bool {
-    matches!(
-        change,
-        StateChange::SpeakerSetup(
-            SpeakerSetupLine::Distance { .. } | SpeakerSetupLine::Crossover { .. }
-        )
     )
 }

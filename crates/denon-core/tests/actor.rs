@@ -1406,6 +1406,42 @@ async fn sound_detail_availability_is_read_again_after_a_sound_mode_change() {
     .await;
 }
 
+/// Which IMAX values apply may depend on the IMAX mode, so a changed
+/// sound detail reads the availability again.
+#[tokio::test(start_paused = true)]
+async fn sound_detail_availability_is_read_again_after_a_sound_detail_change() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_details.len() == SoundDetailKind::ALL.len()
+            && !snapshot.state.audio.sound_detail_availability.is_empty()
+    })
+    .await;
+    receiver.replace_app_command(AVAILABILITY_COMMAND, DIALOGUE_ENHANCER_AVAILABLE.to_owned());
+    receiver.inject_line("PSIMAX OFF");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot
+            .state
+            .audio
+            .sound_detail_availability
+            .get(&SoundDetailKind::DialogueEnhancer)
+            == Some(&Availability::Available)
+    })
+    .await;
+}
+
+/// The detail reads after going online report every detail; they must not cost a second
+/// availability read.
+#[tokio::test(start_paused = true)]
+async fn first_sound_detail_reports_read_availability_once() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.sound_details.len() == SoundDetailKind::ALL.len()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(receiver.app_command_reads(AVAILABILITY_COMMAND), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn stepping_through_sound_modes_reads_availability_once() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
@@ -1761,6 +1797,47 @@ async fn pushed_crossover_line_holds_the_volume_limit() {
     tokio::time::sleep(SIMULATOR_INTERVAL).await;
     assert!(!saw_volume_limit(&mut events, volume("98")));
     assert_eq!(handle.snapshot().state.maximum_volume, before);
+}
+
+/// An upscaler set is followed by `MVMAX 98` and the real limit 1.7 s
+/// later; only distance and crossover lines held the 98 back.
+#[tokio::test(start_paused = true)]
+async fn read_value_set_does_not_lift_the_volume_limit() {
+    let (_receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let before = handle.snapshot().state.maximum_volume;
+    handle
+        .send(Command::SetDeviceDetail(DeviceDetail::Upscaler(true)))
+        .await
+        .expect("confirmed");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(!saw_volume_limit(&mut events, volume("98")));
+    assert_eq!(handle.snapshot().state.maximum_volume, before);
+}
+
+/// Another client's set gives no line the core could key on; `MVMAX 98` followed by a real limit
+/// must still not show.
+#[tokio::test(start_paused = true)]
+async fn pushed_wrong_volume_limit_without_setup_line_is_held() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.inject_line("MVMAX 98");
+    tokio::time::sleep(Duration::from_millis(1700)).await;
+    receiver.inject_line("MVMAX 70");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.maximum_volume == Some(volume("70"))
+    })
+    .await;
+    assert!(!saw_volume_limit(&mut events, volume("98")));
+}
+
+/// A receiver whose limit really is 98 reports it alone; it is taken once nothing follows.
+#[tokio::test(start_paused = true)]
+async fn volume_limit_of_98_alone_is_taken_after_the_hold() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.inject_line("MVMAX 98");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.maximum_volume == Some(volume("98"))
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]

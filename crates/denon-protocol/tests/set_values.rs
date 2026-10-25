@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    Capabilities, Command, DeviceDetail, FrontSpeakers, HdmiAudioOutput, ProtocolError,
-    SoundDetail, SpeakerPreset, StateChange, VideoProcessing, Zone2HdmiAudio, Zone2Setting, encode,
-    parse_line,
+    Capabilities, Command, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput,
+    ProtocolError, SoundDetail, SoundDetailKind, SpeakerPreset, StateChange, VideoProcessing,
+    Zone2Channel, Zone2HdmiAudio, Zone2Setting, encode, parse_line,
 };
 
 fn capabilities(zones: u8) -> Capabilities {
@@ -187,4 +187,46 @@ fn bluetooth_transmitter_is_confirmed_only_by_its_own_line() {
 fn zone2_settings_need_zone2() {
     let command = Command::SetZone2Setting(Zone2Setting::HighPass(true));
     assert!(encode(&command, Some(&capabilities(1))).is_err());
+}
+
+/// Each prefix is written three times (parse rule, query, set prefix);
+/// the round trip above ties the set prefix to the parse rule, this ties it to the query.
+#[test]
+fn queries_and_set_prefixes_agree() {
+    let stem = |line: &str| line.trim_end_matches('?').trim_end().to_owned();
+    for kind in SoundDetailKind::ALL {
+        assert_eq!(stem(kind.query()), stem(kind.prefix()), "{kind:?}");
+    }
+    for kind in DeviceDetailKind::ALL {
+        assert_eq!(
+            stem(kind.answering_query()),
+            stem(kind.prefix()),
+            "{kind:?}"
+        );
+    }
+}
+
+/// The answer form was built before the settable check, and a level
+/// far outside the range overflowed (a panic in debug builds).
+#[test]
+fn extreme_zone2_levels_are_refused_without_a_panic() {
+    for decibels in [i8::MIN, -51, 78, i8::MAX] {
+        for setting in [
+            Zone2Setting::Bass(decibels),
+            Zone2Setting::Treble(decibels),
+            Zone2Setting::ChannelLevel {
+                channel: Zone2Channel::FrontLeft,
+                decibels,
+            },
+        ] {
+            let _ = setting.to_telnet();
+            let command = Command::SetZone2Setting(setting);
+            assert!(
+                encode(&command, Some(&capabilities(2))).is_err(),
+                "{setting:?}"
+            );
+        }
+        let bass = Command::Zone2Bass(decibels);
+        assert!(encode(&bass, Some(&capabilities(2))).is_err(), "{decibels}");
+    }
 }

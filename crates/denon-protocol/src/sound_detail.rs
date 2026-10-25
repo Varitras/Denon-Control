@@ -5,7 +5,7 @@
 
 use std::ops::RangeInclusive;
 
-use crate::telnet::{switch, switch_token};
+use crate::telnet::{find_token, switch, switch_token};
 
 /// `PSDELAY`: the sheet states 0-500 ms (FY16 note) as the only range.
 pub const AUDIO_DELAY_MILLISECONDS: RangeInclusive<u16> = 0..=500;
@@ -334,15 +334,11 @@ impl Intensity {
     }
 
     fn from_enhancer(token: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|intensity| intensity.enhancer_token() == token)
+        find_token(&Self::ALL, Self::enhancer_token, token)
     }
 
     fn from_restorer(token: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|intensity| intensity.restorer_token() == token)
+        find_token(&Self::ALL, Self::restorer_token, token)
     }
 }
 
@@ -363,7 +359,7 @@ impl ImaxMode {
     }
 
     fn from_token(token: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|mode| mode.token() == token)
+        find_token(&Self::ALL, Self::token, token)
     }
 }
 
@@ -384,7 +380,7 @@ impl ImaxAudio {
     }
 
     fn from_token(token: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|audio| audio.token() == token)
+        find_token(&Self::ALL, Self::token, token)
     }
 }
 
@@ -405,7 +401,7 @@ impl ImaxSubwooferOutput {
     }
 
     fn from_token(token: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|output| output.token() == token)
+        find_token(&Self::ALL, Self::token, token)
     }
 }
 
@@ -438,7 +434,7 @@ impl AuroMaticPreset {
     }
 
     fn from_token(token: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|preset| preset.token() == token)
+        find_token(&Self::ALL, Self::token, token)
     }
 }
 
@@ -459,7 +455,7 @@ impl AuroMaticMode {
     }
 
     fn from_token(token: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|mode| mode.token() == token)
+        find_token(&Self::ALL, Self::token, token)
     }
 }
 
