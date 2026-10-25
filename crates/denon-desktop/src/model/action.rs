@@ -3,7 +3,8 @@
 use denon_core::{
     Channel, ChannelLevel, Command, Error, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownSoundMode, KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, ProtocolError,
-    QuietRefusal, SoundMode, Source, Volume, Zone, check_step, check_volume,
+    QuietRefusal, SoundMode, Source, Volume, ZONE2_BASS_TREBLE_DECIBELS,
+    ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, check_step, check_volume,
 };
 
 use super::device::DeviceModel;
@@ -525,6 +526,50 @@ mod tests {
             up: true,
         };
         assert!(to_command(&unknown_channel, &model, false).is_ok());
+    }
+
+    #[test]
+    fn zone2_actions_map_to_commands() {
+        assert_eq!(
+            command(&Action::Zone2Bass(-2), false),
+            Ok(Command::Zone2Bass(-2))
+        );
+        assert_eq!(
+            command(&Action::Zone2Treble(4), false),
+            Ok(Command::Zone2Treble(4))
+        );
+        let level = Action::Zone2ChannelLevel {
+            channel: Zone2Channel::FrontRight,
+            decibels: 12,
+        };
+        assert_eq!(
+            command(&level, false),
+            Ok(Command::Zone2ChannelLevel {
+                channel: Zone2Channel::FrontRight,
+                decibels: 12
+            })
+        );
+        assert_eq!(
+            level.control(),
+            ControlId::Zone2ChannelLevel(Zone2Channel::FrontRight)
+        );
+    }
+
+    #[test]
+    fn zone2_actions_out_of_range_are_refused() {
+        assert_eq!(
+            command(&Action::Zone2Bass(11), false),
+            Err(Refusal::OutOfRange)
+        );
+        assert_eq!(
+            command(&Action::Zone2Treble(-11), false),
+            Err(Refusal::OutOfRange)
+        );
+        let level = Action::Zone2ChannelLevel {
+            channel: Zone2Channel::FrontLeft,
+            decibels: 13,
+        };
+        assert_eq!(command(&level, false), Err(Refusal::OutOfRange));
     }
 
     #[test]
