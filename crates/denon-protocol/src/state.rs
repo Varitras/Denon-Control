@@ -324,6 +324,8 @@ impl ReceiverState {
                 self.device.details.insert(detail.kind(), detail);
                 Some(Changed::DeviceDetail(detail))
             }
+            // Stored from the next task on; parsing comes first.
+            StateChange::Zone2Setting(_) => None,
             StateChange::Ignored { .. } => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);

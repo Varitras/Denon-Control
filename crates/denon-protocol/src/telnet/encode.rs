@@ -105,9 +105,9 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::Query(QueryTarget::Mute(zone) | QueryTarget::Sleep(zone)) => {
             zone_requirement(*zone)
         }
-        Command::Query(QueryTarget::Zone2 | QueryTarget::Zone2QuickSelect) => {
-            Some(Requirement::Zone2)
-        }
+        Command::Query(
+            QueryTarget::Zone2 | QueryTarget::Zone2QuickSelect | QueryTarget::Zone2Setting(_),
+        ) => Some(Requirement::Zone2),
         Command::DiracSlot(_)
         | Command::Query(QueryTarget::DiracSlot | QueryTarget::DiracSlots) => {
             Some(Requirement::Dirac)
@@ -261,6 +261,7 @@ impl QueryTarget {
             Self::AutoStandby => "STBY?",
             Self::SoundDetail(kind) => kind.query(),
             Self::DeviceDetail(kind) => kind.answering_query(),
+            Self::Zone2Setting(kind) => kind.query(),
             Self::Zone2QuickSelect => "Z2QUICK ?",
             Self::SoundModeMenu => "OPSMLALL ?",
             Self::SoundModeCategory => "SSSMG ?",

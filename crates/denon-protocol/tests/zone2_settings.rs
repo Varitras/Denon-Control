@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    Capabilities, Command, QueryTarget, StateChange, Zone2AutoStandby, Zone2Channel,
-    Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, encode, parse_line,
+    Capabilities, Command, QueryTarget, StateChange, Zone2AutoStandby, Zone2Channel, Zone2Channels,
+    Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, encode, parse_line,
 };
 
 fn setting(line: &str) -> Option<Zone2Setting> {
@@ -45,7 +45,10 @@ fn parses_every_probe_line() {
         ("Z2CSMONO", Zone2Setting::Channels(Zone2Channels::Mono)),
         ("Z2HPFOFF", Zone2Setting::HighPass(false)),
         ("Z2HPFON", Zone2Setting::HighPass(true)),
-        ("Z2HDA THR", Zone2Setting::HdmiAudio(Zone2HdmiAudio::Through)),
+        (
+            "Z2HDA THR",
+            Zone2Setting::HdmiAudio(Zone2HdmiAudio::Through),
+        ),
         ("Z2HDA PCM", Zone2Setting::HdmiAudio(Zone2HdmiAudio::Pcm)),
         (
             "Z2STBY2H",
@@ -59,7 +62,10 @@ fn parses_every_probe_line() {
             "Z2STBY8H",
             Zone2Setting::AutoStandby(Zone2AutoStandby::EightHours),
         ),
-        ("Z2STBYOFF", Zone2Setting::AutoStandby(Zone2AutoStandby::Off)),
+        (
+            "Z2STBYOFF",
+            Zone2Setting::AutoStandby(Zone2AutoStandby::Off),
+        ),
     ] {
         assert_eq!(setting(line), Some(expected), "{line}");
     }
@@ -93,7 +99,14 @@ fn rejects_values_outside_the_sheet() {
 
 #[test]
 fn setting_lines_never_become_a_zone2_source() {
-    let probe_lines = ["Z2PSBAS 50", "Z2CVFL 50", "Z2CSST", "Z2HPFOFF", "Z2HDA PCM", "Z2STBY2H"];
+    let probe_lines = [
+        "Z2PSBAS 50",
+        "Z2CVFL 50",
+        "Z2CSST",
+        "Z2HPFOFF",
+        "Z2HDA PCM",
+        "Z2STBY2H",
+    ];
     for line in probe_lines.iter().chain(OUTSIDE_THE_SHEET) {
         let change = parse_line(line.as_bytes());
         assert!(
@@ -132,6 +145,9 @@ fn every_kind_is_answered_by_its_query() {
 fn zone2_setting_queries_need_zone2() {
     for kind in Zone2SettingKind::ALL {
         let command = Command::Query(QueryTarget::Zone2Setting(kind));
-        assert!(encode(&command, Some(&capabilities(1))).is_err(), "{kind:?}");
+        assert!(
+            encode(&command, Some(&capabilities(1))).is_err(),
+            "{kind:?}"
+        );
     }
 }
