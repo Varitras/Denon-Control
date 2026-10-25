@@ -15,6 +15,7 @@ mod speaker;
 mod status;
 mod watch;
 mod xml;
+mod zone2_setting;
 
 pub use command::{CommandResult, describe, write_command_results};
 pub use devices::{DeviceLine, DevicesReport};
