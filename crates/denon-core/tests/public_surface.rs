@@ -11,7 +11,8 @@ use denon_core::{
     KnownMultEqMode, KnownSoundMode, KnownSource, MultEqMode, NowPlaying, ProtocolError,
     QueryTarget, Receiver, ReceiverState, SignalState, SimulatedReceiver, SimulatorProfile,
     SleepTimer, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Startup, Volume,
-    VolumeDisplay, XmlElement, Zone, ZoneState, discover_via_heos, discover_via_heos_with_port,
+    VolumeDisplay, XmlElement, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio,
+    Zone2Settings, ZoneState, discover_via_heos, discover_via_heos_with_port,
 };
 
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -38,6 +39,14 @@ fn read_everything(snapshot: &Snapshot) {
     let _: Option<&String> = signal.sample_rate.as_ref();
     let _: Option<&SourceInfo> = state.sources.values().next();
     let _: Option<&NowPlaying> = state.media.as_ref();
+    let zone2_settings: &Zone2Settings = &state.zone2_settings;
+    let _: Option<Zone2Channels> = zone2_settings.channels;
+    let _: Option<Zone2HdmiAudio> = zone2_settings.hdmi_audio;
+    let _: Option<Zone2AutoStandby> = zone2_settings.auto_standby;
+    let _ = Command::Zone2ChannelLevel {
+        channel: Zone2Channel::FrontLeft,
+        decibels: 0,
+    };
     let map: Option<&SpeakerMap> = state.speaker_map.as_ref();
     let _: Option<&ChannelCell> = map.and_then(|map| map.input_signal.first());
 }

@@ -15,7 +15,7 @@ use denon_protocol::{
     Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetailKind,
     DeviceServices, DiracSlot, Identity, KnownSoundModeCategory, NowPlaying, QueryTarget,
     ReceiverState, SoundDetailKind, SpeakerMap, StateChange, VolumeDisplay, XmlElement, Zone,
-    encode, parse_line,
+    Zone2SettingKind, encode, parse_line,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -342,6 +342,28 @@ impl ReceiverHandle {
             queries.spawn(async move {
                 handle
                     .send(Command::Query(QueryTarget::DeviceDetail(kind)))
+                    .await
+            });
+        }
+        while let Some(joined) = queries.join_next().await {
+            let result = joined.map_err(|error| Error::Connection(error.to_string()))?;
+            match result {
+                Ok(_) | Err(Error::Unconfirmed { .. }) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(())
+    }
+
+    /// Queries every zone 2 setting; a setting the model does not answer is no error. Queued at
+    /// once, like `read_device_details`.
+    pub async fn read_zone2_settings(&self) -> Result<(), Error> {
+        let mut queries = tokio::task::JoinSet::new();
+        for kind in Zone2SettingKind::ALL {
+            let handle = self.clone();
+            queries.spawn(async move {
+                handle
+                    .send(Command::Query(QueryTarget::Zone2Setting(kind)))
                     .await
             });
         }
@@ -843,6 +865,12 @@ impl Actor {
             .filter(|kind| kind.query().is_some())
         {
             let command = Command::Query(QueryTarget::DeviceDetail(*kind));
+            if self.encode_for_device(&command).is_ok() {
+                self.enqueue(command, Priority::Internal, Vec::new());
+            }
+        }
+        for kind in Zone2SettingKind::ALL {
+            let command = Command::Query(QueryTarget::Zone2Setting(kind));
             if self.encode_for_device(&command).is_ok() {
                 self.enqueue(command, Priority::Internal, Vec::new());
             }
