@@ -7,16 +7,16 @@ use std::ops::RangeInclusive;
 use crate::telnet::{switch, switch_token};
 
 /// `PSDELAY`: the sheet states 0-500 ms (FY16 note) as the only range.
-const AUDIO_DELAY_MILLISECONDS: RangeInclusive<u16> = 0..=500;
-const BASS_SYNC: RangeInclusive<u8> = 0..=16;
+pub const AUDIO_DELAY_MILLISECONDS: RangeInclusive<u16> = 0..=500;
+pub const BASS_SYNC_LEVELS: RangeInclusive<u8> = 0..=16;
 const CONTAINMENT_AMOUNT: RangeInclusive<u8> = 1..=7;
 const DIALOG_CONTROL: RangeInclusive<u8> = 0..=6;
 /// The sheet says 1-15 dB, but the X3800H answered `PSEFF 00` in Multi Ch In (probe 2026-10-24).
 const EFFECT_LEVEL_DECIBELS: RangeInclusive<u8> = 0..=15;
 const DELAY_TIME_MILLISECONDS: RangeInclusive<u16> = 0..=300;
 const AURO_MATIC_STRENGTH: RangeInclusive<u8> = 1..=16;
-const IMAX_HIGH_PASS_HERTZ: [u16; 11] = [40, 60, 80, 90, 100, 110, 120, 150, 180, 200, 250];
-const IMAX_LOW_PASS_HERTZ: [u16; 9] = [80, 90, 100, 110, 120, 150, 180, 200, 250];
+pub const IMAX_HIGH_PASS_HERTZ: [u16; 11] = [40, 60, 80, 90, 100, 110, 120, 150, 180, 200, 250];
+pub const IMAX_LOW_PASS_HERTZ: [u16; 9] = [80, 90, 100, 110, 120, 150, 180, 200, 250];
 /// Numbers come as fixed-width ASCII digits.
 const TWO_DIGITS: usize = 2;
 const THREE_DIGITS: usize = 3;
@@ -179,7 +179,7 @@ impl SoundDetailKind {
             Self::AudioDelay => {
                 SoundDetail::AudioDelay(number(value, THREE_DIGITS, &AUDIO_DELAY_MILLISECONDS)?)
             }
-            Self::BassSync => SoundDetail::BassSync(number(value, TWO_DIGITS, &BASS_SYNC)?),
+            Self::BassSync => SoundDetail::BassSync(number(value, TWO_DIGITS, &BASS_SYNC_LEVELS)?),
             Self::GraphicEq => SoundDetail::GraphicEq(switch(value)?),
             Self::HeadphoneEq => SoundDetail::HeadphoneEq(switch(value)?),
             Self::Restorer => SoundDetail::Restorer(Intensity::from_restorer(value)?),
@@ -314,7 +314,7 @@ pub enum Intensity {
 }
 
 impl Intensity {
-    const ALL: [Self; 4] = [Self::Off, Self::Low, Self::Medium, Self::High];
+    pub const ALL: [Self; 4] = [Self::Off, Self::Low, Self::Medium, Self::High];
 
     fn enhancer_token(self) -> &'static str {
         match self {
@@ -352,7 +352,7 @@ pub enum ImaxMode {
 }
 
 impl ImaxMode {
-    const ALL: [Self; 2] = [Self::Auto, Self::Off];
+    pub const ALL: [Self; 2] = [Self::Auto, Self::Off];
 
     fn token(self) -> &'static str {
         match self {
@@ -373,7 +373,7 @@ pub enum ImaxAudio {
 }
 
 impl ImaxAudio {
-    const ALL: [Self; 2] = [Self::Auto, Self::Manual];
+    pub const ALL: [Self; 2] = [Self::Auto, Self::Manual];
 
     fn token(self) -> &'static str {
         match self {
@@ -394,7 +394,7 @@ pub enum ImaxSubwooferOutput {
 }
 
 impl ImaxSubwooferOutput {
-    const ALL: [Self; 2] = [Self::LfeAndMain, Self::Lfe];
+    pub const ALL: [Self; 2] = [Self::LfeAndMain, Self::Lfe];
 
     fn token(self) -> &'static str {
         match self {

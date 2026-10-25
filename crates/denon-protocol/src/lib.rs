@@ -40,7 +40,8 @@ pub use heos::{
     heos_players, parse_heos_line,
 };
 pub use sound_detail::{
-    AuroMaticMode, AuroMaticPreset, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
+    AUDIO_DELAY_MILLISECONDS, AuroMaticMode, AuroMaticPreset, BASS_SYNC_LEVELS,
+    IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
     SETTABLE_SOUND_DETAILS, SoundDetail, SoundDetailKind,
 };
 pub use sound_detail_availability::{

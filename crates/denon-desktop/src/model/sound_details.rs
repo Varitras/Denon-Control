@@ -1,19 +1,29 @@
 //! The Sound tab's detail rows, derived from the state; the UI only formats and draws them.
 
+use std::ops::{Add, RangeInclusive, Sub};
+
 use denon_core::{
-    AudioState, AuroMaticMode, AuroMaticPreset, Availability, ImaxAudio, ImaxMode,
-    ImaxSubwooferOutput, Intensity, SoundDetail, SoundDetailKind,
+    AUDIO_DELAY_MILLISECONDS, AudioState, AuroMaticMode, AuroMaticPreset, Availability,
+    BASS_SYNC_LEVELS, IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, ImaxAudio, ImaxMode,
+    ImaxSubwooferOutput, Intensity, SETTABLE_SOUND_DETAILS, SoundDetail, SoundDetailKind,
 };
 
+use crate::model::action::{Action, ControlId};
+use crate::model::setting_control::{Choice, SWITCH_STATES, Step, choices};
 use crate::text::Text;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SoundDetailRow {
     pub label: Text,
     pub value: SoundDetailText,
     /// False when the receiver reported the detail as not available or not adjustable in the
-    /// current mode; unknown availability keeps it enabled.
+    /// current mode; unknown availability keeps it enabled. A disabled row keeps its control.
     pub enabled: bool,
+    /// `None` for the details the receiver takes no set for.
+    pub control: Option<ControlId>,
+    pub choices: Vec<Choice<SoundDetailText>>,
+    /// The stepped numbers (Audio Delay, Bass Sync) instead of choices.
+    pub step: Option<Step>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,13 +52,73 @@ pub fn sound_detail_rows(audio: &AudioState) -> Vec<SoundDetailRow> {
                 availability,
                 Some(Availability::NotAvailable | Availability::NotAdjustable)
             );
+            let is_settable = SETTABLE_SOUND_DETAILS.contains(kind);
             Some(SoundDetailRow {
                 label: label(*kind),
                 value: value(detail),
                 enabled,
+                control: is_settable.then_some(ControlId::SoundDetail(*kind)),
+                choices: if is_settable {
+                    sound_choices(*detail)
+                } else {
+                    Vec::new()
+                },
+                step: is_settable.then(|| sound_step(*detail)).flatten(),
             })
         })
         .collect()
+}
+
+fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
+    let candidates: Vec<SoundDetail> = match detail {
+        SoundDetail::DialogueEnhancer(_) => {
+            Intensity::ALL.map(SoundDetail::DialogueEnhancer).to_vec()
+        }
+        SoundDetail::SpeakerVirtualizer(_) => {
+            SWITCH_STATES.map(SoundDetail::SpeakerVirtualizer).to_vec()
+        }
+        SoundDetail::Imax(_) => ImaxMode::ALL.map(SoundDetail::Imax).to_vec(),
+        SoundDetail::ImaxAudio(_) => ImaxAudio::ALL.map(SoundDetail::ImaxAudio).to_vec(),
+        SoundDetail::ImaxHighPass(_) => {
+            IMAX_HIGH_PASS_HERTZ.map(SoundDetail::ImaxHighPass).to_vec()
+        }
+        SoundDetail::ImaxLowPass(_) => IMAX_LOW_PASS_HERTZ.map(SoundDetail::ImaxLowPass).to_vec(),
+        SoundDetail::ImaxSubwooferOutput(_) => ImaxSubwooferOutput::ALL
+            .map(SoundDetail::ImaxSubwooferOutput)
+            .to_vec(),
+        _ => Vec::new(),
+    };
+    choices(
+        candidates,
+        detail,
+        |candidate| value(&candidate),
+        Action::SetSoundDetail,
+    )
+}
+
+fn sound_step(detail: SoundDetail) -> Option<Step> {
+    match detail {
+        SoundDetail::AudioDelay(milliseconds) => Some(step(
+            milliseconds,
+            &AUDIO_DELAY_MILLISECONDS,
+            SoundDetail::AudioDelay,
+        )),
+        SoundDetail::BassSync(level) => Some(step(level, &BASS_SYNC_LEVELS, SoundDetail::BassSync)),
+        _ => None,
+    }
+}
+
+/// One unit down and up, within `range`.
+fn step<T>(value: T, range: &RangeInclusive<T>, detail: fn(T) -> SoundDetail) -> Step
+where
+    T: Copy + PartialOrd + Add<Output = T> + Sub<Output = T> + From<u8>,
+{
+    let one = T::from(1);
+    let set = |value| Action::SetSoundDetail(detail(value));
+    Step {
+        down: (value > *range.start()).then(|| set(value - one)),
+        up: (value < *range.end()).then(|| set(value + one)),
+    }
 }
 
 fn label(kind: SoundDetailKind) -> Text {

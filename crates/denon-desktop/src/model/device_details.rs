@@ -3,16 +3,34 @@
 
 use denon_core::{
     BluetoothOutput, DeviceDetail, DeviceDetailKind, DeviceSettings, FrontSpeakers,
-    HdmiAudioOutput, HdmiMonitor, InputMode, SpeakerPreset, SpeakerSelection, VideoProcessing,
+    HdmiAudioOutput, HdmiMonitor, InputMode, SETTABLE_DEVICE_DETAILS, SpeakerPreset,
+    SpeakerSelection, VideoProcessing,
 };
 
+use crate::model::action::{Action, ControlId};
+use crate::model::setting_control::{Choice, SWITCH_STATES, choices};
 use crate::text::Text;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DetailRow {
     pub label: Text,
     /// `None` while unknown.
     pub value: Option<Text>,
+    /// `None` for a value the receiver takes no set for, or one it has not reported.
+    pub control: Option<ControlId>,
+    pub choices: Vec<Choice>,
+}
+
+impl DetailRow {
+    /// A row the user can only read.
+    pub fn shown(label: Text, value: Option<Text>) -> Self {
+        Self {
+            label,
+            value,
+            control: None,
+            choices: Vec::new(),
+        }
+    }
 }
 
 const SIGNAL_KINDS: [DeviceDetailKind; 5] = [
@@ -41,22 +59,10 @@ pub fn device_detail_rows(device: &DeviceSettings) -> Vec<DetailRow> {
     let services = &device.services;
     let switch = |on: Option<bool>| on.map(|on| if on { Text::On } else { Text::Off });
     rows.extend([
-        DetailRow {
-            label: Text::AirPlay,
-            value: switch(services.airplay),
-        },
-        DetailRow {
-            label: Text::SpotifyConnect,
-            value: switch(services.spotify),
-        },
-        DetailRow {
-            label: Text::SetupLock,
-            value: switch(services.setup_lock),
-        },
-        DetailRow {
-            label: Text::MenuLock,
-            value: switch(services.menu_lock),
-        },
+        DetailRow::shown(Text::AirPlay, switch(services.airplay)),
+        DetailRow::shown(Text::SpotifyConnect, switch(services.spotify)),
+        DetailRow::shown(Text::SetupLock, switch(services.setup_lock)),
+        DetailRow::shown(Text::MenuLock, switch(services.menu_lock)),
     ]);
     rows
 }
@@ -66,12 +72,42 @@ fn reported_rows(device: &DeviceSettings, kinds: &[DeviceDetailKind]) -> Vec<Det
         .iter()
         .filter_map(|kind| {
             let detail = device.details.get(kind)?;
+            let is_settable = SETTABLE_DEVICE_DETAILS.contains(kind);
             Some(DetailRow {
                 label: label(*kind),
                 value: Some(value(detail)),
+                control: is_settable.then_some(ControlId::DeviceDetail(*kind)),
+                choices: if is_settable {
+                    device_choices(*detail)
+                } else {
+                    Vec::new()
+                },
             })
         })
         .collect()
+}
+
+fn device_choices(detail: DeviceDetail) -> Vec<Choice> {
+    let candidates: Vec<DeviceDetail> = match detail {
+        DeviceDetail::HdmiMonitor(_) => HdmiMonitor::ALL.map(DeviceDetail::HdmiMonitor).to_vec(),
+        DeviceDetail::HdmiAudioOutput(_) => HdmiAudioOutput::ALL
+            .map(DeviceDetail::HdmiAudioOutput)
+            .to_vec(),
+        DeviceDetail::Upscaler(_) => SWITCH_STATES.map(DeviceDetail::Upscaler).to_vec(),
+        DeviceDetail::BluetoothTransmitter(_) => SWITCH_STATES
+            .map(DeviceDetail::BluetoothTransmitter)
+            .to_vec(),
+        DeviceDetail::SpeakerPreset(_) => {
+            SpeakerPreset::ALL.map(DeviceDetail::SpeakerPreset).to_vec()
+        }
+        _ => Vec::new(),
+    };
+    choices(
+        candidates,
+        detail,
+        |candidate| value(&candidate),
+        Action::SetDeviceDetail,
+    )
 }
 
 fn label(kind: DeviceDetailKind) -> Text {
@@ -166,27 +202,16 @@ mod tests {
             DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier),
             DeviceDetail::VideoProcessing(VideoProcessing::Auto),
         ]);
+        let shown: Vec<(Text, Option<Text>)> = signal_detail_rows(&settings)
+            .into_iter()
+            .map(|row| (row.label, row.value))
+            .collect();
         assert_eq!(
-            signal_detail_rows(&settings),
+            shown,
             [
-                DetailRow {
-                    label: Text::HdmiAudioOutput,
-                    value: Some(Text::Amplifier),
-                    control: None,
-                    choices: Vec::new(),
-                },
-                DetailRow {
-                    label: Text::VideoProcessing,
-                    value: Some(Text::Automatic),
-                    control: None,
-                    choices: Vec::new(),
-                },
-                DetailRow {
-                    label: Text::InputMode,
-                    value: Some(Text::Earc),
-                    control: None,
-                    choices: Vec::new(),
-                },
+                (Text::HdmiAudioOutput, Some(Text::Amplifier)),
+                (Text::VideoProcessing, Some(Text::Automatic)),
+                (Text::InputMode, Some(Text::Earc)),
             ]
         );
     }

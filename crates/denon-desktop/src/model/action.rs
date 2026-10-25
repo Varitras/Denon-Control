@@ -3,11 +3,13 @@
 use std::ops::RangeInclusive;
 
 use denon_core::{
-    CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, Error, KnownAutoStandby,
-    KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS,
-    LFE_DECIBELS, MAXIMUM_DISTANCE_RAW, ProtocolError, QuietRefusal, SoundMode, Source,
+    CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
+    DeviceDetailKind, Error, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
+    KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MAXIMUM_DISTANCE_RAW,
+    ProtocolError, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
+    SETTABLE_ZONE2_SETTINGS, SoundDetail, SoundDetailKind, SoundMode, Source,
     TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,
-    Zone2Channel, check_step, check_volume,
+    Zone2Channel, Zone2Setting, Zone2SettingKind, check_step, check_volume,
 };
 
 use super::device::DeviceModel;
@@ -92,6 +94,10 @@ pub enum Action {
     },
     TactileTransducerLevel(i8),
     TactileTransducerLowPass(u16),
+    /// A read value the receiver takes a set for; the others are refused.
+    SetSoundDetail(SoundDetail),
+    SetZone2Setting(Zone2Setting),
+    SetDeviceDetail(DeviceDetail),
 }
 
 /// One `CV<ch> UP`/`DOWN` step.
@@ -129,6 +135,9 @@ pub enum ControlId {
     Crossover(CrossoverGroup),
     TactileTransducerLevel,
     TactileTransducerLowPass,
+    SoundDetail(SoundDetailKind),
+    Zone2Setting(Zone2SettingKind),
+    DeviceDetail(DeviceDetailKind),
 }
 
 impl Action {
@@ -164,6 +173,9 @@ impl Action {
             Self::Crossover { group, .. } => ControlId::Crossover(*group),
             Self::TactileTransducerLevel(_) => ControlId::TactileTransducerLevel,
             Self::TactileTransducerLowPass(_) => ControlId::TactileTransducerLowPass,
+            Self::SetSoundDetail(detail) => ControlId::SoundDetail(detail.kind()),
+            Self::SetZone2Setting(setting) => ControlId::Zone2Setting(setting.kind()),
+            Self::SetDeviceDetail(detail) => ControlId::DeviceDetail(detail.kind()),
         }
     }
 
@@ -254,6 +266,14 @@ fn require_within(decibels: i8, range: &RangeInclusive<i8>) -> Result<(), Refusa
         return Ok(());
     }
     Err(Refusal::OutOfRange)
+}
+
+/// The receiver gives no echo for the read values outside the settable lists.
+fn require_settable(is_settable: bool) -> Result<(), Refusal> {
+    if is_settable {
+        return Ok(());
+    }
+    Err(Refusal::Unsupported)
 }
 
 fn out_of_range(error: ProtocolError) -> Refusal {
@@ -379,6 +399,18 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         Action::TactileTransducerLowPass(hertz) => {
             require_offered_hertz(*hertz)?;
             Command::TactileTransducerLowPass(*hertz)
+        }
+        Action::SetSoundDetail(detail) => {
+            require_settable(SETTABLE_SOUND_DETAILS.contains(&detail.kind()))?;
+            Command::SetSoundDetail(*detail)
+        }
+        Action::SetZone2Setting(setting) => {
+            require_settable(SETTABLE_ZONE2_SETTINGS.contains(&setting.kind()))?;
+            Command::SetZone2Setting(*setting)
+        }
+        Action::SetDeviceDetail(detail) => {
+            require_settable(SETTABLE_DEVICE_DETAILS.contains(&detail.kind()))?;
+            Command::SetDeviceDetail(*detail)
         }
     };
     check_step(&command, loud, &model.state)?;

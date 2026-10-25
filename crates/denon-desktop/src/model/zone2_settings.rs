@@ -4,12 +4,13 @@
 use std::ops::RangeInclusive;
 
 use denon_core::{
-    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone2AutoStandby, Zone2Channel,
-    Zone2Channels, Zone2HdmiAudio, Zone2Settings,
+    SETTABLE_ZONE2_SETTINGS, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS,
+    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2Settings,
 };
 
 use crate::model::action::{Action, ControlId};
 use crate::model::device_details::DetailRow;
+use crate::model::setting_control::{SWITCH_STATES, choices};
 use crate::text::Text;
 
 /// Zone 2 accepts whole dB only.
@@ -105,43 +106,94 @@ pub fn zone2_steppers(settings: &Zone2Settings) -> [Zone2Stepper; 4] {
     ]
 }
 
-/// The read-only settings the receiver reported, in card order.
+/// The choice settings the receiver reported, in card order.
 pub fn zone2_setting_rows(settings: &Zone2Settings) -> Vec<DetailRow> {
-    let switch = |on: bool| if on { Text::On } else { Text::Off };
-    let rows = [
-        (
+    [
+        choice_row(
             Text::Zone2Channels,
-            settings.channels.map(|channels| match channels {
-                Zone2Channels::Stereo => Text::Stereo,
-                Zone2Channels::Mono => Text::Mono,
-            }),
+            settings.channels,
+            Zone2Channels::ALL,
+            Zone2Setting::Channels,
+            channels_text,
         ),
-        (Text::HighPassFilter, settings.high_pass.map(switch)),
-        (
+        choice_row(
+            Text::HighPassFilter,
+            settings.high_pass,
+            SWITCH_STATES,
+            Zone2Setting::HighPass,
+            switch_text,
+        ),
+        choice_row(
             Text::HdmiAudio,
-            settings.hdmi_audio.map(|audio| match audio {
-                Zone2HdmiAudio::Through => Text::Through,
-                Zone2HdmiAudio::Pcm => Text::Pcm,
-            }),
+            settings.hdmi_audio,
+            Zone2HdmiAudio::ALL,
+            Zone2Setting::HdmiAudio,
+            hdmi_audio_text,
         ),
-        (
+        choice_row(
             Text::AutoStandby,
-            settings.auto_standby.map(|standby| match standby {
-                Zone2AutoStandby::TwoHours => Text::TwoHours,
-                Zone2AutoStandby::FourHours => Text::FourHours,
-                Zone2AutoStandby::EightHours => Text::EightHours,
-                Zone2AutoStandby::Off => Text::Off,
-            }),
+            settings.auto_standby,
+            Zone2AutoStandby::ALL,
+            Zone2Setting::AutoStandby,
+            auto_standby_text,
         ),
-    ];
-    rows.into_iter()
-        .filter_map(|(label, value)| {
-            value.map(|value| DetailRow {
-                label,
-                value: Some(value),
-            })
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// `None` while the receiver has not reported the value.
+fn choice_row<V: Copy + PartialEq>(
+    label: Text,
+    current: Option<V>,
+    candidates: impl IntoIterator<Item = V>,
+    setting: fn(V) -> Zone2Setting,
+    text: fn(V) -> Text,
+) -> Option<DetailRow> {
+    let current = current?;
+    let kind = setting(current).kind();
+    let is_settable = SETTABLE_ZONE2_SETTINGS.contains(&kind);
+    let choices = if is_settable {
+        choices(candidates, current, text, |value| {
+            Action::SetZone2Setting(setting(value))
         })
-        .collect()
+    } else {
+        Vec::new()
+    };
+    Some(DetailRow {
+        label,
+        value: Some(text(current)),
+        control: is_settable.then_some(ControlId::Zone2Setting(kind)),
+        choices,
+    })
+}
+
+fn channels_text(channels: Zone2Channels) -> Text {
+    match channels {
+        Zone2Channels::Stereo => Text::Stereo,
+        Zone2Channels::Mono => Text::Mono,
+    }
+}
+
+fn switch_text(on: bool) -> Text {
+    if on { Text::On } else { Text::Off }
+}
+
+fn hdmi_audio_text(audio: Zone2HdmiAudio) -> Text {
+    match audio {
+        Zone2HdmiAudio::Through => Text::Through,
+        Zone2HdmiAudio::Pcm => Text::Pcm,
+    }
+}
+
+fn auto_standby_text(standby: Zone2AutoStandby) -> Text {
+    match standby {
+        Zone2AutoStandby::TwoHours => Text::TwoHours,
+        Zone2AutoStandby::FourHours => Text::FourHours,
+        Zone2AutoStandby::EightHours => Text::EightHours,
+        Zone2AutoStandby::Off => Text::Off,
+    }
 }
 
 #[cfg(test)]
@@ -224,27 +276,16 @@ mod tests {
             auto_standby: Some(Zone2AutoStandby::EightHours),
             ..Zone2Settings::default()
         };
+        let shown: Vec<(Text, Option<Text>)> = zone2_setting_rows(&settings)
+            .into_iter()
+            .map(|row| (row.label, row.value))
+            .collect();
         assert_eq!(
-            zone2_setting_rows(&settings),
+            shown,
             [
-                DetailRow {
-                    label: Text::Zone2Channels,
-                    value: Some(Text::Mono),
-                    control: None,
-                    choices: Vec::new(),
-                },
-                DetailRow {
-                    label: Text::HdmiAudio,
-                    value: Some(Text::Through),
-                    control: None,
-                    choices: Vec::new(),
-                },
-                DetailRow {
-                    label: Text::AutoStandby,
-                    value: Some(Text::EightHours),
-                    control: None,
-                    choices: Vec::new(),
-                },
+                (Text::Zone2Channels, Some(Text::Mono)),
+                (Text::HdmiAudio, Some(Text::Through)),
+                (Text::AutoStandby, Some(Text::EightHours)),
             ]
         );
     }

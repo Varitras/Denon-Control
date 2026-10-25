@@ -29,12 +29,13 @@ pub use connection::ConnectionState;
 /// re-exported here. Protocol methods that exist for denon-core itself and name types outside
 /// this list (`Command::confirmation`, `ReceiverState::apply` …) are `#[doc(hidden)]`.
 pub use denon_protocol::{
-    AudioState, AuroMaticMode, AuroMaticPreset, AutoStandby, Availability, BluetoothOutput,
-    CROSSOVER_HERTZ, Capabilities, Changed, Channel, ChannelCell, ChannelLevel, ChannelPresence,
-    Command, CrossoverGroup, DeviceDetail, DeviceDetailKind, DeviceIdentifier, DeviceServices,
-    DeviceSettings, DimmerLevel, DiracChannel, DiracSlot, DiracSlotState, DistanceUnit,
-    DynamicCompression, DynamicVolumeLevel, EcoMode, FrontSpeakers, HdmiAudioOutput, HdmiMonitor,
-    HeosPlayer, Identity, ImaxAudio, ImaxMode, ImaxSubwooferOutput, InputMode, Intensity,
+    AUDIO_DELAY_MILLISECONDS, AudioState, AuroMaticMode, AuroMaticPreset, AutoStandby,
+    Availability, BASS_SYNC_LEVELS, BluetoothOutput, CROSSOVER_HERTZ, Capabilities, Changed,
+    Channel, ChannelCell, ChannelLevel, ChannelPresence, Command, CrossoverGroup, DeviceDetail,
+    DeviceDetailKind, DeviceIdentifier, DeviceServices, DeviceSettings, DimmerLevel, DiracChannel,
+    DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel, EcoMode,
+    FrontSpeakers, HdmiAudioOutput, HdmiMonitor, HeosPlayer, IMAX_HIGH_PASS_HERTZ,
+    IMAX_LOW_PASS_HERTZ, Identity, ImaxAudio, ImaxMode, ImaxSubwooferOutput, InputMode, Intensity,
     KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
     KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
     KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MAXIMUM_DISTANCE_RAW, MAXIMUM_SET_DECIBELS,
