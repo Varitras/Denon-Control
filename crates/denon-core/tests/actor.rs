@@ -1733,3 +1733,31 @@ async fn distance_set_is_confirmed() {
         Some(&41)
     );
 }
+
+/// Each list query was confirmed by its first line, so a read could return
+/// while ~0.4 s of the list were still on the way and the CLI printed `unknown`.
+#[tokio::test(start_paused = true)]
+async fn speaker_setup_read_returns_with_every_list_complete() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    handle.read_speaker_setup().await.expect("read");
+    let setup = handle.snapshot().state.speaker_setup;
+    assert_eq!(setup.levels.len(), KnownChannel::ALL.len());
+    assert_eq!(setup.distances.len(), DISTANCE_CHANNELS);
+    assert_eq!(setup.crossovers.len(), CrossoverGroup::ALL.len());
+    assert_eq!(setup.tactile_transducer.low_pass, Some(80));
+}
+
+/// The hold also dropped the real limit that follows `MVMAX 98`.
+#[tokio::test(start_paused = true)]
+async fn volume_limit_after_the_wrong_one_is_taken() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.inject_line("SSCFRFRO 090");
+    tokio::time::sleep(SIMULATOR_INTERVAL).await;
+    receiver.inject_line("MVMAX 98");
+    tokio::time::sleep(SIMULATOR_INTERVAL).await;
+    receiver.inject_line("MVMAX 70");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.maximum_volume == Some(volume("70"))
+    })
+    .await;
+}

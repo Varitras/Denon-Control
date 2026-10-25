@@ -57,6 +57,10 @@ const TACTILE_LOW_PASS_PREFIX: &str = "SSTTRLPF ";
 const WRONG_LIMIT_DELAY: Duration = Duration::from_millis(270);
 const REAL_LIMIT_DELAY: Duration = Duration::from_millis(1100);
 const WRONG_LIMIT_LINE: &str = "MVMAX 98";
+/// Measured 2026-10-25: a speaker setup list arrives over ~0.4 s (`SSLEV ?` 4.001 s, `SSLEV END`
+/// 4.424 s); the simulator sends the first line at once and the rest after this.
+const SETUP_LIST_TAIL: Duration = Duration::from_millis(400);
+const SETUP_LIST_QUERIES: [&str; 4] = ["SSLEV ?", "SSSDE ?", "SSCFR ?", "SSTTR ?"];
 const STEP_UP_SUFFIX: &str = " UP";
 const STEP_DOWN_SUFFIX: &str = " DOWN";
 const CHANNEL_STEP_DECIBELS: f32 = 0.5;
@@ -156,6 +160,10 @@ impl TelnetSide {
             let real_limit = inner.state.maximum_volume_line();
             self.follow_with_volume_limits(real_limit);
         }
+        if SETUP_LIST_QUERIES.contains(&line.as_str()) {
+            self.send_list_slowly(lines);
+            return;
+        }
         let Some(delay) = echo_delay(&line) else {
             self.clients.broadcast(&encode(&lines));
             return;
@@ -164,6 +172,16 @@ impl TelnetSide {
         tokio::spawn(async move {
             tokio::time::sleep(delay).await;
             side.clients.broadcast(&encode(&lines));
+        });
+    }
+
+    fn send_list_slowly(self: &Arc<Self>, mut lines: Vec<String>) {
+        let tail = lines.split_off(1);
+        self.clients.broadcast(&encode(&lines));
+        let side = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(SETUP_LIST_TAIL).await;
+            side.clients.broadcast(&encode(&tail));
         });
     }
 
