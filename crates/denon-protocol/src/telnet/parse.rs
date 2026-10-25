@@ -102,7 +102,7 @@ const RULES: &[(&str, Rule)] = &[
         zone2_setting(Zone2Setting::auto_standby(value))
     }),
     ("PSDYNEQ ", |value| {
-        on_off(value).map(StateChange::DynamicEq)
+        switch(value).map(StateChange::DynamicEq)
     }),
     ("PSDYNVOL ", |value| {
         non_empty(value)
@@ -115,7 +115,7 @@ const RULES: &[(&str, Rule)] = &[
         number(value).map(StateChange::ReferenceLevel)
     }),
     ("PSTONE CTRL ", |value| {
-        on_off(value).map(StateChange::ToneControl)
+        switch(value).map(StateChange::ToneControl)
     }),
     ("PSBAS ", |value| bass_treble(value).map(StateChange::Bass)),
     ("PSTRE ", |value| {
@@ -123,7 +123,7 @@ const RULES: &[(&str, Rule)] = &[
     }),
     ("PSSWL", subwoofer_level),
     ("PSSWR ", |value| {
-        on_off(value).map(StateChange::SubwooferMode)
+        switch(value).map(StateChange::SubwooferMode)
     }),
     ("PSLFE ", lfe),
     ("PSDRC ", |value| {
@@ -131,10 +131,10 @@ const RULES: &[(&str, Rule)] = &[
             .map(|level| StateChange::DynamicCompression(DynamicCompression::from_token(level)))
     }),
     ("PSCINEMA EQ.", |value| {
-        on_off(value).map(StateChange::CinemaEq)
+        switch(value).map(StateChange::CinemaEq)
     }),
     ("PSLOM ", |value| {
-        on_off(value).map(StateChange::LoudnessManagement)
+        switch(value).map(StateChange::LoudnessManagement)
     }),
     ("PSDIRAC ", dirac_active_slot),
     ("ECO", |value| {
@@ -338,7 +338,7 @@ fn non_empty(value: &str) -> Option<&str> {
     (!value.is_empty()).then_some(value)
 }
 
-fn on_off(value: &str) -> Option<bool> {
+pub(crate) fn switch(value: &str) -> Option<bool> {
     match value {
         ON => Some(true),
         OFF => Some(false),
@@ -375,7 +375,7 @@ fn system_power(value: &str) -> Option<StateChange> {
 }
 
 fn zone_power(zone: Zone, value: &str) -> Option<StateChange> {
-    on_off(value).map(|on| StateChange::ZonePower { zone, on })
+    switch(value).map(|on| StateChange::ZonePower { zone, on })
 }
 
 fn zone_volume(zone: Zone, value: &str) -> Option<StateChange> {
@@ -385,7 +385,7 @@ fn zone_volume(zone: Zone, value: &str) -> Option<StateChange> {
 }
 
 fn zone_mute(zone: Zone, value: &str) -> Option<StateChange> {
-    on_off(value).map(|muted| StateChange::ZoneMute { zone, muted })
+    switch(value).map(|muted| StateChange::ZoneMute { zone, muted })
 }
 
 /// The whole line is the marker; anything after it is no end.
@@ -522,7 +522,7 @@ fn dirac_slot(value: &str) -> Option<StateChange> {
         });
     }
     if let Some(loaded) = field.strip_prefix(DIRAC_FILTER_LOADED) {
-        let loaded = on_off(loaded)?;
+        let loaded = switch(loaded)?;
         return Some(StateChange::DiracSlotFilterLoaded { index, loaded });
     }
     let filter_type = non_empty(field.strip_prefix(DIRAC_FILTER_TYPE)?)?;

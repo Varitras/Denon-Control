@@ -29,7 +29,7 @@ pub use audyssey::parse_audyssey_setup;
 pub use capabilities::{Capabilities, parse_device_info};
 pub use device_detail::{
     BluetoothOutput, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput, HdmiMonitor,
-    InputMode, SpeakerPreset, SpeakerSelection, VideoProcessing,
+    InputMode, SETTABLE_DEVICE_DETAILS, SpeakerPreset, SpeakerSelection, VideoProcessing,
 };
 pub use device_services::{DeviceServices, device_services_request, parse_device_services};
 pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
@@ -41,7 +41,7 @@ pub use heos::{
 };
 pub use sound_detail::{
     AuroMaticMode, AuroMaticPreset, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
-    SoundDetail, SoundDetailKind,
+    SETTABLE_SOUND_DETAILS, SoundDetail, SoundDetailKind,
 };
 pub use sound_detail_availability::{
     Availability, SOUND_DETAIL_AVAILABILITY, parse_sound_detail_availability,
@@ -57,8 +57,8 @@ pub use speaker_setup::{
 pub use status_lite::{StatusLite, parse_status_lite};
 pub use xml_tree::{XmlElement, parse_xml_tree};
 pub use zone2_setting::{
-    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone2AutoStandby, Zone2Channel,
-    Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
+    SETTABLE_ZONE2_SETTINGS, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS,
+    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
 };
 
 pub use change::{

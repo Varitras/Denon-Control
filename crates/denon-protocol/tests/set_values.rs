@@ -155,6 +155,25 @@ fn values_outside_the_settable_lists_are_refused() {
     }
 }
 
+/// A value the parser would not take back is never sent.
+#[test]
+fn values_outside_the_sheet_are_refused() {
+    for command in [
+        Command::SetSoundDetail(SoundDetail::AudioDelay(501)),
+        Command::SetSoundDetail(SoundDetail::BassSync(17)),
+        Command::SetSoundDetail(SoundDetail::ImaxHighPass(50)),
+        Command::SetSoundDetail(SoundDetail::ImaxLowPass(1000)),
+    ] {
+        assert!(
+            matches!(
+                encode(&command, Some(&capabilities(2))),
+                Err(ProtocolError::Unsupported { .. })
+            ),
+            "{command:?}"
+        );
+    }
+}
+
 /// `BTTX ON` is echoed together with `BTTX SP` and `OPTXM` lines (probe 2026-10-25).
 #[test]
 fn bluetooth_transmitter_is_confirmed_only_by_its_own_line() {

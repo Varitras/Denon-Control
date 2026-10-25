@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 
 use denon_protocol::{
     CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, CrossoverGroup,
-    DeviceDetailKind, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
-    KnownSoundModeCategory, KnownSource, ProtocolError, QueryTarget, SoundDetailKind, SoundMode,
-    Source, SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel, Zone2SettingKind, encode,
-    parse_line,
+    DeviceDetail, DeviceDetailKind, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, ProtocolError, QueryTarget, SoundDetail,
+    SoundDetailKind, SoundMode, Source, SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel,
+    Zone2Setting, Zone2SettingKind, encode, parse_line,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -891,6 +891,9 @@ fn set_command_prototypes() -> Vec<Command> {
         },
         Command::TactileTransducerLevel(0),
         Command::TactileTransducerLowPass(80),
+        Command::SetSoundDetail(SoundDetail::BassSync(0)),
+        Command::SetZone2Setting(Zone2Setting::HighPass(true)),
+        Command::SetDeviceDetail(DeviceDetail::Upscaler(true)),
     ]
 }
 
@@ -1039,6 +1042,52 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
         Command::StepSoundMode { .. } => SWITCH_STATES
             .map(|forward| Command::StepSoundMode { forward })
             .to_vec(),
+        Command::SetSoundDetail(_) => [
+            "PSDEH OFF",
+            "PSDEH HIGH",
+            "PSDELAY 000",
+            "PSDELAY 500",
+            "PSBSC 00",
+            "PSBSC 16",
+            "PSSPV ON",
+            "PSIMAX OFF",
+            "PSIMAXAUD MANUAL",
+            "PSIMAXHPF 040",
+            "PSIMAXHPF 250",
+            "PSIMAXLPF 080",
+            "PSIMAXLPF 250",
+            "PSIMAXSWO L+M",
+        ]
+        .into_iter()
+        .map(|line| match parse_line(line.as_bytes()) {
+            StateChange::SoundDetail(detail) => Command::SetSoundDetail(detail),
+            other => panic!("{line}: {other:?}"),
+        })
+        .collect(),
+        Command::SetZone2Setting(_) => {
+            ["Z2CSMONO", "Z2HPFOFF", "Z2HDA PCM", "Z2STBY8H", "Z2STBYOFF"]
+                .into_iter()
+                .map(|line| match parse_line(line.as_bytes()) {
+                    StateChange::Zone2Setting(setting) => Command::SetZone2Setting(setting),
+                    other => panic!("{line}: {other:?}"),
+                })
+                .collect()
+        }
+        Command::SetDeviceDetail(_) => [
+            "VSSCHOFF",
+            "VSMONI2",
+            "VSAUDIO TV",
+            "BTTX ON",
+            "BTTX OFF",
+            "SPPR 1",
+            "SPPR 2",
+        ]
+        .into_iter()
+        .map(|line| match parse_line(line.as_bytes()) {
+            StateChange::DeviceDetail(detail) => Command::SetDeviceDetail(detail),
+            other => panic!("{line}: {other:?}"),
+        })
+        .collect(),
         Command::Query(_) => all_query_targets()
             .into_iter()
             .map(Command::Query)
