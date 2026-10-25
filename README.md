@@ -32,8 +32,12 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   selection and front speakers, and once per connection over AppCommand0300 whether AirPlay,
   Spotify Connect, the setup lock and the menu lock are on. On two-zone models it reads zone 2's
   bass, treble, front left and right level, stereo/mono, high-pass filter, HDMI audio and auto
-  standby; the receiver answers these, and accepts bass, treble and level sets, while zone 2 is
-  off.
+  standby; the receiver answers these, and accepts their sets, while zone 2 is off.
+
+  Of these values the receiver accepts sets for Dialogue Enhancer, Audio Delay, Bass Sync,
+  Speaker Virtualizer and the IMAX settings, the zone 2 settings, the upscaler, HDMI output,
+  HDMI audio output, Bluetooth transmitter and speaker preset; a set of any other is refused
+  before sending, because the receiver ignores it.
 
   Channel volumes arrive only when the receiver reports them; HEOS now playing is kept while
   the main zone plays a HEOS source. The snapshot also carries the receiver's capabilities
@@ -41,7 +45,8 @@ A Rust library for reading and controlling Denon AV receivers over the local net
 - Sends typed commands and waits for the receiver's confirming line; a command the receiver
   ignores (for example volume while the zone is in standby) fails with an error after one second,
   or after three seconds for zone 2 power-on, source and quick select, which the receiver
-  confirms only after about two seconds.
+  confirms only after about two seconds, and for a speaker preset switch, confirmed after up to
+  two seconds.
 - Reads auxiliary data over HTTP (device information, Web Control setup pages, the Dirac slot
   list, the input signal and speaker map) and over the HEOS CLI on TCP port 1255 (now playing
   and player discovery).
@@ -219,14 +224,16 @@ A tab shows three columns (stacked in a narrow window):
 - **Controls:** power, volume (slider and steps), mute, source, quick select and sleep timer for
   the main zone and zone 2 (the main zone's source list ends with the sources hidden on the
   receiver; zone 2's source can be changed while zone 2 is on and can also follow the main zone;
-  zone 2's bass, treble and front left and right level can be changed in 1 dB steps even while
-  zone 2 is off, and its stereo/mono, high-pass filter, HDMI audio and auto standby are shown),
-  and a **Device** card with the front display brightness and auto standby
-  (changeable), the ECO mode, Bluetooth transmitter and output, speaker preset, speaker
-  selection, front speakers, AirPlay, Spotify Connect, setup lock and menu lock (shown only).
+  zone 2's bass, treble and front left and right level can be changed in 1 dB steps, and its
+  stereo/mono, high-pass filter, HDMI audio and auto standby chosen, even while zone 2 is off),
+  and a **Device** card with the front display brightness, auto standby, Bluetooth transmitter
+  and speaker preset (changeable; switching the preset asks first, because it loads that
+  preset's whole speaker setup, possibly without the Dirac filter), and the ECO mode, Bluetooth
+  output, speaker selection, front speakers, AirPlay, Spotify Connect, setup lock and menu lock
+  (shown only).
 - **Signal:** input format, sample rate, channel layout, input and output resolution, HDMI
-  output, HDMI audio output, video processing, upscaler and input mode, and the active
-  speakers.
+  output, HDMI audio output and upscaler (changeable), video processing and input mode, and the
+  active speakers.
 - **Sound:** sound mode — on receivers that report their sound mode menu, the picker shows that
   menu in the receiver's categories Movie, Music, Game and Pure (grouped into stereo, Dolby, DTS,
   multi-channel input and other modes) and selects an entry directly (the basic modes) or by
@@ -236,9 +243,10 @@ A tab shows three columns (stacked in a narrow window):
   levels, LFE and the channel levels the receiver has reported (in steps within its range), and,
   shown only because the receiver does not accept them over the network, Dynamic EQ, Dynamic
   Volume, MultEQ, reference level, Cinema EQ, dynamic compression and loudness management (greyed
-  with a note when Audyssey is not calibrated); the sound details, read only and greyed when the
-  receiver says they do not apply in the current mode; what is playing, with the HEOS music
-  source.
+  with a note when Audyssey is not calibrated); the sound details, greyed when the receiver says
+  they do not apply in the current mode, with Dialogue Enhancer, Audio Delay, Bass Sync, Speaker
+  Virtualizer and the IMAX settings changeable and the others shown only; what is playing, with
+  the HEOS music source.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter
@@ -291,8 +299,10 @@ It needs a Rust toolchain with `rustfmt` and `clippy`, plus `cargo-audit` and `c
 ## Real-device tests
 
 `crates/denon-core/tests/real_device.rs` and `crates/denon-cli/tests/real_device.rs` talk to a
-physical receiver and only read: they send queries, or set a value the receiver already has. They
-are ignored by default and skip themselves while `DENON_TEST_HOST` is unset:
+physical receiver. They are ignored by default and skip themselves while `DENON_TEST_HOST` is
+unset. Most only read: they send queries, or set a value the receiver already has. The checks that
+change values also need `DENON_TEST_ALLOW_WRITES=1`; each returns every value it changes to the
+value it read at the start, also after a failed step:
 
 ```powershell
 $env:DENON_TEST_HOST = "<receiver address>"
