@@ -1,0 +1,183 @@
+//! Rows, steps and distance values for the speaker setup dialog; the UI only translates, formats
+//! and draws them.
+
+use denon_core::{
+    Channel, ChannelLevel, CrossoverGroup, DistanceUnit, KnownChannel, ReceiverState,
+    SpeakerLayout, SpeakerSetup,
+};
+
+/// One step of the Web Control app in feet: 0.1 ft.
+const FEET_STEP: f32 = 0.1;
+
+/// One present speaker; `None` while the receiver has not reported the value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpeakerRow {
+    pub channel: KnownChannel,
+    pub level: Option<ChannelLevel>,
+    pub distance_raw: Option<u16>,
+}
+
+/// The present speakers (`SpeakerSetup::present_channels`) with their level and distance.
+pub fn speaker_rows(setup: &SpeakerSetup, layout: Option<&SpeakerLayout>) -> Vec<SpeakerRow> {
+    setup
+        .present_channels(layout)
+        .into_iter()
+        .map(|channel| SpeakerRow {
+            channel,
+            level: setup.levels.get(&Channel::Known(channel)).copied(),
+            distance_raw: setup.distances.get(&Channel::Known(channel)).copied(),
+        })
+        .collect()
+}
+
+/// Groups with a present speaker; without a layout every reported group.
+pub fn crossover_groups(
+    setup: &SpeakerSetup,
+    layout: Option<&SpeakerLayout>,
+) -> Vec<(CrossoverGroup, u16)> {
+    let is_present = |group: CrossoverGroup| {
+        layout.is_none_or(|layout| {
+            group
+                .channels()
+                .iter()
+                .any(|channel| layout.channels.contains(channel))
+        })
+    };
+    setup
+        .crossovers
+        .iter()
+        .filter(|(group, _)| is_present(**group))
+        .map(|(group, hertz)| (*group, *hertz))
+        .collect()
+}
+
+/// One step of the unit (0.01 m, 0.1 ft, 0.1 ms); `None` past the range end. Feet step from
+/// the shown tenth to the next one, so a step never lands on the same raw value.
+pub fn distance_step(raw: u16, layout: &SpeakerLayout, up: bool) -> Option<u16> {
+    let unit = layout.unit;
+    let next = match unit {
+        DistanceUnit::Feet => {
+            let step = if up { FEET_STEP } else { -FEET_STEP };
+            unit.raw(unit.value(raw) + step)?
+        }
+        DistanceUnit::Metres | DistanceUnit::Milliseconds => {
+            if up {
+                raw.checked_add(1)?
+            } else {
+                raw.checked_sub(1)?
+            }
+        }
+    };
+    (next <= unit.maximum_raw(layout.maximum_milliseconds)).then_some(next)
+}
+
+/// The receiver takes the setup while a Dirac filter is active, but its calibration then no
+/// longer matches (settable, with this warning).
+pub fn dirac_warning(state: &ReceiverState) -> bool {
+    matches!(state.audio.dirac_active_slot, Some(Some(_)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn probe_layout(unit: DistanceUnit) -> SpeakerLayout {
+        SpeakerLayout {
+            unit,
+            maximum_milliseconds: 50,
+            channels: vec![
+                KnownChannel::FrontLeft,
+                KnownChannel::FrontRight,
+                KnownChannel::Subwoofer,
+                KnownChannel::Subwoofer2,
+                KnownChannel::SurroundLeft,
+                KnownChannel::SurroundRight,
+            ],
+        }
+    }
+
+    fn probe_setup() -> SpeakerSetup {
+        let mut setup = SpeakerSetup::default();
+        for channel in KnownChannel::ALL {
+            setup.levels.insert(
+                Channel::Known(*channel),
+                ChannelLevel::from_decibels(0.0).unwrap(),
+            );
+            setup.distances.insert(Channel::Known(*channel), 300);
+        }
+        setup.levels.insert(
+            Channel::Known(KnownChannel::FrontLeft),
+            ChannelLevel::from_decibels(-0.5).unwrap(),
+        );
+        setup
+            .distances
+            .insert(Channel::Known(KnownChannel::SurroundLeft), 40);
+        for group in CrossoverGroup::ALL {
+            setup.crossovers.insert(group, 80);
+        }
+        setup
+    }
+
+    #[test]
+    fn rows_follow_the_layout() {
+        let rows = speaker_rows(
+            &probe_setup(),
+            Some(&probe_layout(DistanceUnit::Milliseconds)),
+        );
+        let channels: Vec<KnownChannel> = rows.iter().map(|row| row.channel).collect();
+        assert_eq!(channels, probe_layout(DistanceUnit::Milliseconds).channels);
+        assert_eq!(
+            rows[0].level,
+            Some(ChannelLevel::from_decibels(-0.5).unwrap())
+        );
+        assert_eq!(rows[4].distance_raw, Some(40));
+    }
+
+    #[test]
+    fn rows_without_layout_list_reported_channels() {
+        let mut setup = SpeakerSetup::default();
+        setup.levels.insert(
+            Channel::Known(KnownChannel::SurroundRight),
+            ChannelLevel::from_decibels(1.0).unwrap(),
+        );
+        setup.levels.insert(
+            Channel::Known(KnownChannel::FrontLeft),
+            ChannelLevel::from_decibels(0.0).unwrap(),
+        );
+        let rows = speaker_rows(&setup, None);
+        let channels: Vec<KnownChannel> = rows.iter().map(|row| row.channel).collect();
+        assert_eq!(
+            channels,
+            [KnownChannel::FrontLeft, KnownChannel::SurroundRight]
+        );
+        assert_eq!(rows[0].distance_raw, None);
+    }
+
+    #[test]
+    fn crossover_groups_of_present_speakers() {
+        let groups = crossover_groups(&probe_setup(), Some(&probe_layout(DistanceUnit::Metres)));
+        assert_eq!(
+            groups,
+            [(CrossoverGroup::Front, 80), (CrossoverGroup::Surround, 80)]
+        );
+        assert_eq!(
+            crossover_groups(&probe_setup(), None).len(),
+            CrossoverGroup::ALL.len()
+        );
+    }
+
+    #[test]
+    fn distance_steps_per_unit() {
+        let metres = probe_layout(DistanceUnit::Metres);
+        assert_eq!(distance_step(40, &metres, true), Some(41));
+        assert_eq!(distance_step(40, &metres, false), Some(39));
+        assert_eq!(distance_step(1800, &metres, true), None);
+        assert_eq!(distance_step(0, &metres, false), None);
+        let milliseconds = probe_layout(DistanceUnit::Milliseconds);
+        assert_eq!(distance_step(40, &milliseconds, true), Some(41));
+        assert_eq!(distance_step(500, &milliseconds, true), None);
+        let feet = probe_layout(DistanceUnit::Feet);
+        assert_eq!(distance_step(40, &feet, true), Some(43));
+        assert_eq!(distance_step(40, &feet, false), Some(37));
+    }
+}

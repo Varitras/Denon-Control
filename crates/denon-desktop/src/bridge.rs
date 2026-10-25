@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use denon_core::{
     Command, Configuration, Devices, DiracSlot, Error, Event, KnownSoundModeCategory,
-    ReceiverHandle, Snapshot,
+    ReceiverHandle, Snapshot, SpeakerLayout,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -51,6 +51,11 @@ pub enum BridgeMessage {
         device: String,
         result: Result<Vec<DiracSlot>, Error>,
     },
+    /// The answer to `read_speaker_setup`.
+    SpeakerSetup {
+        device: String,
+        result: Result<Option<SpeakerLayout>, Error>,
+    },
 }
 
 /// A command that was not handed to the bridge: no result will arrive, so the caller releases
@@ -77,6 +82,7 @@ enum Work {
         command: Command,
     },
     ReadDiracSlots,
+    ReadSpeakerSetup,
     SelectSoundModeEntry {
         request: RequestId,
         category: KnownSoundModeCategory,
@@ -208,6 +214,12 @@ impl Bridge {
         self.queue(device, Work::ReadDiracSlots)
     }
 
+    /// Reads the speaker setup; the values arrive as state changes, the distances page's unit
+    /// and speakers as `BridgeMessage::SpeakerSetup`.
+    pub fn read_speaker_setup(&self, device: &str) -> Result<(), SubmitError> {
+        self.queue(device, Work::ReadSpeakerSetup)
+    }
+
     fn queue(&self, device: &str, work: Work) -> Result<(), SubmitError> {
         let handle = self.handles.get(device).ok_or(SubmitError::UnknownDevice)?;
         let job = Job {
@@ -326,6 +338,10 @@ async fn run_job(job: Job, outbox: Outbox) {
         Work::ReadDiracSlots => BridgeMessage::DiracSlots {
             device: job.device,
             result: job.handle.read_dirac_slots().await,
+        },
+        Work::ReadSpeakerSetup => BridgeMessage::SpeakerSetup {
+            device: job.device,
+            result: job.handle.read_speaker_setup().await,
         },
     };
     outbox.post(message);

@@ -3,10 +3,11 @@
 use std::ops::RangeInclusive;
 
 use denon_core::{
-    Channel, ChannelLevel, Command, Error, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownSoundMode, KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, ProtocolError,
-    QuietRefusal, SoundMode, Source, Volume, ZONE2_BASS_TREBLE_DECIBELS,
-    ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, check_step, check_volume,
+    CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, Error, KnownAutoStandby,
+    KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS,
+    LFE_DECIBELS, MAXIMUM_DISTANCE_RAW, ProtocolError, QuietRefusal, SoundMode, Source,
+    TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,
+    Zone2Channel, check_step, check_volume,
 };
 
 use super::device::DeviceModel;
@@ -75,6 +76,22 @@ pub enum Action {
         channel: Zone2Channel,
         decibels: i8,
     },
+    /// Setup level, 0.5 dB steps.
+    SpeakerLevel {
+        channel: KnownChannel,
+        decibels: f32,
+    },
+    /// Raw in the unit of the distances page.
+    SpeakerDistance {
+        channel: KnownChannel,
+        raw: u16,
+    },
+    Crossover {
+        group: CrossoverGroup,
+        hertz: u16,
+    },
+    TactileTransducerLevel(i8),
+    TactileTransducerLowPass(u16),
 }
 
 /// One `CV<ch> UP`/`DOWN` step.
@@ -107,6 +124,11 @@ pub enum ControlId {
     Zone2Bass,
     Zone2Treble,
     Zone2ChannelLevel(Zone2Channel),
+    SpeakerLevel(KnownChannel),
+    SpeakerDistance(KnownChannel),
+    Crossover(CrossoverGroup),
+    TactileTransducerLevel,
+    TactileTransducerLowPass,
 }
 
 impl Action {
@@ -137,6 +159,11 @@ impl Action {
             Self::Zone2Bass(_) => ControlId::Zone2Bass,
             Self::Zone2Treble(_) => ControlId::Zone2Treble,
             Self::Zone2ChannelLevel { channel, .. } => ControlId::Zone2ChannelLevel(*channel),
+            Self::SpeakerLevel { channel, .. } => ControlId::SpeakerLevel(*channel),
+            Self::SpeakerDistance { channel, .. } => ControlId::SpeakerDistance(*channel),
+            Self::Crossover { group, .. } => ControlId::Crossover(*group),
+            Self::TactileTransducerLevel(_) => ControlId::TactileTransducerLevel,
+            Self::TactileTransducerLowPass(_) => ControlId::TactileTransducerLowPass,
         }
     }
 
@@ -214,7 +241,15 @@ fn check_channel_step(model: &DeviceModel, channel: KnownChannel, up: bool) -> R
     Ok(())
 }
 
-fn require_zone2_range(decibels: i8, range: &RangeInclusive<i8>) -> Result<(), Refusal> {
+/// The receiver ignores a crossover it does not offer, so it is refused here.
+fn require_offered_hertz(hertz: u16) -> Result<(), Refusal> {
+    if CROSSOVER_HERTZ.contains(&hertz) {
+        return Ok(());
+    }
+    Err(Refusal::OutOfRange)
+}
+
+fn require_within(decibels: i8, range: &RangeInclusive<i8>) -> Result<(), Refusal> {
     if range.contains(&decibels) {
         return Ok(());
     }
@@ -298,19 +333,52 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             }
         }
         Action::Zone2Bass(decibels) => {
-            require_zone2_range(*decibels, &ZONE2_BASS_TREBLE_DECIBELS)?;
+            require_within(*decibels, &ZONE2_BASS_TREBLE_DECIBELS)?;
             Command::Zone2Bass(*decibels)
         }
         Action::Zone2Treble(decibels) => {
-            require_zone2_range(*decibels, &ZONE2_BASS_TREBLE_DECIBELS)?;
+            require_within(*decibels, &ZONE2_BASS_TREBLE_DECIBELS)?;
             Command::Zone2Treble(*decibels)
         }
         Action::Zone2ChannelLevel { channel, decibels } => {
-            require_zone2_range(*decibels, &ZONE2_CHANNEL_LEVEL_DECIBELS)?;
+            require_within(*decibels, &ZONE2_CHANNEL_LEVEL_DECIBELS)?;
             Command::Zone2ChannelLevel {
                 channel: *channel,
                 decibels: *decibels,
             }
+        }
+        Action::SpeakerLevel { channel, decibels } => {
+            if decibels.abs() > LEVEL_LIMIT_DECIBELS {
+                return Err(Refusal::OutOfRange);
+            }
+            Command::SpeakerLevel {
+                channel: *channel,
+                level: ChannelLevel::from_decibels(*decibels).map_err(out_of_range)?,
+            }
+        }
+        Action::SpeakerDistance { channel, raw } => {
+            if *raw > MAXIMUM_DISTANCE_RAW {
+                return Err(Refusal::OutOfRange);
+            }
+            Command::SpeakerDistance {
+                channel: *channel,
+                raw: *raw,
+            }
+        }
+        Action::Crossover { group, hertz } => {
+            require_offered_hertz(*hertz)?;
+            Command::Crossover {
+                group: *group,
+                hertz: *hertz,
+            }
+        }
+        Action::TactileTransducerLevel(decibels) => {
+            require_within(*decibels, &TACTILE_LEVEL_DECIBELS)?;
+            Command::TactileTransducerLevel(*decibels)
+        }
+        Action::TactileTransducerLowPass(hertz) => {
+            require_offered_hertz(*hertz)?;
+            Command::TactileTransducerLowPass(*hertz)
         }
     };
     check_step(&command, loud, &model.state)?;
@@ -563,6 +631,82 @@ mod tests {
             up: true,
         };
         assert!(to_command(&unknown_channel, &model, false).is_ok());
+    }
+
+    #[test]
+    fn speaker_actions_map_to_commands() {
+        let level = Action::SpeakerLevel {
+            channel: KnownChannel::FrontLeft,
+            decibels: -12.0,
+        };
+        assert_eq!(
+            command(&level, false),
+            Ok(Command::SpeakerLevel {
+                channel: KnownChannel::FrontLeft,
+                level: ChannelLevel::from_decibels(-12.0).unwrap()
+            })
+        );
+        assert_eq!(
+            level.control(),
+            ControlId::SpeakerLevel(KnownChannel::FrontLeft)
+        );
+        let distance = Action::SpeakerDistance {
+            channel: KnownChannel::SurroundLeft,
+            raw: 41,
+        };
+        assert_eq!(
+            command(&distance, false),
+            Ok(Command::SpeakerDistance {
+                channel: KnownChannel::SurroundLeft,
+                raw: 41
+            })
+        );
+        let crossover = Action::Crossover {
+            group: CrossoverGroup::Front,
+            hertz: 90,
+        };
+        assert_eq!(
+            command(&crossover, false),
+            Ok(Command::Crossover {
+                group: CrossoverGroup::Front,
+                hertz: 90
+            })
+        );
+        assert_eq!(
+            command(&Action::TactileTransducerLevel(-10), false),
+            Ok(Command::TactileTransducerLevel(-10))
+        );
+        assert_eq!(
+            command(&Action::TactileTransducerLowPass(120), false),
+            Ok(Command::TactileTransducerLowPass(120))
+        );
+    }
+
+    #[test]
+    fn speaker_actions_out_of_range_are_refused() {
+        let refused = [
+            Action::SpeakerLevel {
+                channel: KnownChannel::FrontLeft,
+                decibels: 12.5,
+            },
+            Action::SpeakerDistance {
+                channel: KnownChannel::SurroundLeft,
+                raw: 1801,
+            },
+            Action::Crossover {
+                group: CrossoverGroup::Front,
+                hertz: 50,
+            },
+            Action::TactileTransducerLevel(11),
+            Action::TactileTransducerLowPass(50),
+        ];
+        for action in refused {
+            assert_eq!(
+                command(&action, false),
+                Err(Refusal::OutOfRange),
+                "{action:?}"
+            );
+        }
     }
 
     #[test]

@@ -9,9 +9,9 @@ use denon_core::{
 };
 use denon_protocol::{
     AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, Command,
-    DeviceDetail, DeviceDetailKind, DeviceServices, DimmerLevel, DynamicCompression,
-    DynamicVolumeLevel, EcoMode, HdmiAudioOutput, Intensity, KnownAutoStandby, KnownChannel,
-    KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
+    CrossoverGroup, DeviceDetail, DeviceDetailKind, DeviceServices, DimmerLevel, DistanceUnit,
+    DynamicCompression, DynamicVolumeLevel, EcoMode, HdmiAudioOutput, Intensity, KnownAutoStandby,
+    KnownChannel, KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
     KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SoundDetail,
     SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, Volume, VolumeDisplay,
     Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2SettingKind,
@@ -1607,4 +1607,157 @@ async fn reading_zone2_settings_on_a_single_zone_model_is_no_error() {
         "{:?}",
         sent(&receiver)
     );
+}
+
+/// Channels in the probe's `SSSDE ?` answer.
+const DISTANCE_CHANNELS: usize = 32;
+
+#[tokio::test(start_paused = true)]
+async fn speaker_setup_is_read_on_demand() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let layout = handle
+        .read_speaker_setup()
+        .await
+        .expect("read")
+        .expect("layout");
+    assert_eq!(layout.unit, DistanceUnit::Milliseconds);
+    assert_eq!(
+        layout.channels,
+        [
+            KnownChannel::FrontLeft,
+            KnownChannel::FrontRight,
+            KnownChannel::Subwoofer,
+            KnownChannel::Subwoofer2,
+            KnownChannel::SurroundLeft,
+            KnownChannel::SurroundRight,
+        ]
+    );
+    // `SSSDE ?` lists no front wide channels, `SSLEV ?` lists every channel.
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.speaker_setup.distances.len() == DISTANCE_CHANNELS
+    })
+    .await;
+    let setup = handle.snapshot().state.speaker_setup;
+    assert_eq!(setup.levels.len(), KnownChannel::ALL.len());
+    assert_eq!(setup.crossovers.get(&CrossoverGroup::Front), Some(&80));
+    assert_eq!(setup.tactile_transducer.level, Some(0));
+    assert_eq!(
+        setup
+            .distances
+            .get(&Channel::Known(KnownChannel::SurroundLeft)),
+        Some(&40)
+    );
+}
+
+/// About 100 lines that are rarely needed: they are read when asked for, not on every connect.
+#[tokio::test(start_paused = true)]
+async fn speaker_setup_is_not_read_after_going_online() {
+    let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(!sent(&receiver).iter().any(|line| line == "SSSDE ?"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn speaker_setup_without_web_control_has_no_layout() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    let layout = handle.read_speaker_setup().await.expect("read");
+    assert_eq!(layout, None);
+    wait_for_snapshot(&handle, |snapshot| {
+        !snapshot.state.speaker_setup.distances.is_empty()
+    })
+    .await;
+}
+
+fn saw_volume_limit(events: &mut broadcast::Receiver<Event>, limit: Volume) -> bool {
+    let mut seen = false;
+    while let Ok(event) = events.try_recv() {
+        seen |= event == Event::Changed(Changed::MaximumVolume(limit));
+    }
+    seen
+}
+
+/// Measured 2026-10-25: a crossover set is followed by `MVMAX 98`, then the real limit.
+#[tokio::test(start_paused = true)]
+async fn crossover_set_does_not_lift_the_volume_limit() {
+    let (_receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let before = handle.snapshot().state.maximum_volume;
+    handle
+        .send(Command::Crossover {
+            group: CrossoverGroup::Front,
+            hertz: 90,
+        })
+        .await
+        .expect("confirmed");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!saw_volume_limit(&mut events, volume("98")));
+    assert_eq!(handle.snapshot().state.maximum_volume, before);
+}
+
+/// The hold follows the line, so another client's crossover change is covered too.
+#[tokio::test(start_paused = true)]
+async fn pushed_crossover_line_holds_the_volume_limit() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let before = handle.snapshot().state.maximum_volume;
+    receiver.inject_line("SSCFRFRO 090");
+    tokio::time::sleep(SIMULATOR_INTERVAL).await;
+    receiver.inject_line("MVMAX 98");
+    tokio::time::sleep(SIMULATOR_INTERVAL).await;
+    assert!(!saw_volume_limit(&mut events, volume("98")));
+    assert_eq!(handle.snapshot().state.maximum_volume, before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn volume_limit_change_without_setup_line_applies() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.inject_line("MVMAX 70");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.maximum_volume == Some(volume("70"))
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn distance_set_is_confirmed() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    handle
+        .send(Command::SpeakerDistance {
+            channel: KnownChannel::SurroundLeft,
+            raw: 41,
+        })
+        .await
+        .expect("confirmed");
+    let distances = handle.snapshot().state.speaker_setup.distances;
+    assert_eq!(
+        distances.get(&Channel::Known(KnownChannel::SurroundLeft)),
+        Some(&41)
+    );
+}
+
+/// Each list query was confirmed by its first line, so a read could return
+/// while ~0.4 s of the list were still on the way and the CLI printed `unknown`.
+#[tokio::test(start_paused = true)]
+async fn speaker_setup_read_returns_with_every_list_complete() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    handle.read_speaker_setup().await.expect("read");
+    let setup = handle.snapshot().state.speaker_setup;
+    assert_eq!(setup.levels.len(), KnownChannel::ALL.len());
+    assert_eq!(setup.distances.len(), DISTANCE_CHANNELS);
+    assert_eq!(setup.crossovers.len(), CrossoverGroup::ALL.len());
+    assert_eq!(setup.tactile_transducer.low_pass, Some(80));
+}
+
+/// The hold also dropped the real limit that follows `MVMAX 98`.
+#[tokio::test(start_paused = true)]
+async fn volume_limit_after_the_wrong_one_is_taken() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.inject_line("SSCFRFRO 090");
+    tokio::time::sleep(SIMULATOR_INTERVAL).await;
+    receiver.inject_line("MVMAX 98");
+    tokio::time::sleep(SIMULATOR_INTERVAL).await;
+    receiver.inject_line("MVMAX 70");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.maximum_volume == Some(volume("70"))
+    })
+    .await;
 }

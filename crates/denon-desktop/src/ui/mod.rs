@@ -14,6 +14,7 @@ pub mod setup;
 pub mod signal;
 pub mod sound;
 pub mod speaker_grid;
+pub mod speaker_setup;
 pub mod theme;
 pub mod widgets;
 

@@ -7,7 +7,7 @@ use denon_core::{
     Capabilities, Command, ConnectionState, DiracSlot, Error, Event, KnownSoundMode,
     KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS,
     QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source,
-    Zone, menu_sound_mode, selection_deadline,
+    SpeakerLayout, Zone, menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
@@ -63,6 +63,16 @@ impl Notice {
     }
 }
 
+/// The speaker setup read the device menu asked for; the values arrive in the receiver state,
+/// this holds what only the Web Control distances page tells.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SpeakerSetupDetails {
+    Reading,
+    /// `None` without the distances page: no unit and no list of present speakers.
+    Read(Option<SpeakerLayout>),
+    Failed,
+}
+
 /// The Dirac slot read the device menu asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiracDetails {
@@ -76,6 +86,8 @@ pub struct DeviceModel {
     pub name: String,
     /// Read on demand only: per-channel data is not part of the receiver state.
     pub dirac_details: Option<DiracDetails>,
+    /// Read on demand only, like the Dirac details.
+    pub speaker_setup_details: Option<SpeakerSetupDetails>,
     pub connection: ConnectionState,
     /// Always the receiver's own report; a control shows this, never what was clicked.
     pub state: ReceiverState,
@@ -90,6 +102,7 @@ impl DeviceModel {
         let mut model = Self {
             name: name.into(),
             dirac_details: None,
+            speaker_setup_details: None,
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,

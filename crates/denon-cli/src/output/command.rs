@@ -156,6 +156,26 @@ pub fn describe(command: &Command) -> (String, String) {
             format!("Zone 2 channel {} level", channel.token()),
             decibels(f32::from(*level)),
         ),
+        Command::SpeakerLevel { channel, level } => (
+            format!("Speaker {} setup level", channel.token()),
+            decibels(level.decibels()),
+        ),
+        Command::SpeakerDistance { channel, raw } => (
+            format!("Speaker {} distance", channel.token()),
+            format!("{raw} (raw)"),
+        ),
+        Command::Crossover { group, hertz } => (
+            format!("Crossover {}", group.token()),
+            format!("{hertz} Hz"),
+        ),
+        Command::TactileTransducerLevel(level) => (
+            "Tactile transducer level".to_owned(),
+            decibels(f32::from(*level)),
+        ),
+        Command::TactileTransducerLowPass(hertz) => (
+            "Tactile transducer low-pass".to_owned(),
+            format!("{hertz} Hz"),
+        ),
         Command::Query(target) => ("Query".to_owned(), format!("{target:?}")),
     }
 }

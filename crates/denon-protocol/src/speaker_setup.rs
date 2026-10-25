@@ -1,0 +1,499 @@
+//! The speaker setup over Telnet: configuration, level, distance and crossover per speaker, and
+//! the tactile transducer. None of these families is in the protocol sheet; formats, ranges and
+//! the silent refusal of values outside them were measured on the X3800H (probes 2026-10-25).
+
+use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
+
+use crate::change::{Channel, KnownChannel};
+use crate::level::LEVEL_ZERO;
+use crate::{ChannelLevel, LEVEL_LIMIT_DECIBELS, XmlElement};
+
+/// The crossover and tactile low-pass choices of the Web Control app (`speakers` 6); its `0`
+/// has no known meaning and is left out.
+pub const CROSSOVER_HERTZ: [u16; 12] = [40, 60, 70, 80, 90, 100, 110, 120, 150, 180, 200, 250];
+/// `SSTTRLEV 40` was taken (-10 dB); the upper end mirrors it.
+pub const TACTILE_LEVEL_DECIBELS: RangeInclusive<i8> = -10..=10;
+/// 18.00 m in centimetres, the Web Control app's maximum; feet and milliseconds stay below it.
+pub const MAXIMUM_DISTANCE_RAW: u16 = 1800;
+const DISTANCE_DIGITS: usize = 4;
+const HERTZ_DIGITS: usize = 3;
+const TACTILE_LEVEL_DIGITS: usize = 2;
+const VALUE_SEPARATOR: char = ' ';
+const UNIT_ELEMENT: &str = "Unit";
+const MILLISECONDS_MAXIMUM_ELEMENT: &str = "MsecMax";
+const LIST_ELEMENT: &str = "List";
+const INDEX_ATTRIBUTE: &str = "index";
+/// Raw distances are centimetres for metres and feet (the Web Control app's conversion).
+const CENTIMETRES_PER_METRE: f32 = 100.0;
+const CENTIMETRES_PER_FOOT: f32 = 30.48;
+/// Raw milliseconds are tenths.
+const RAW_PER_MILLISECOND: f32 = 10.0;
+const TENTHS_PER_UNIT: f32 = 10.0;
+const METRE_DECIMALS: usize = 2;
+const TENTH_DECIMALS: usize = 1;
+/// The distances page's own speaker index table (the receiver's Web Control script, distances component);
+/// the level and crossover pages use other tables.
+const DISTANCE_PAGE_CHANNELS: [KnownChannel; 34] = [
+    KnownChannel::FrontLeft,
+    KnownChannel::FrontRight,
+    KnownChannel::Center,
+    KnownChannel::Subwoofer,
+    KnownChannel::Subwoofer2,
+    KnownChannel::Subwoofer3,
+    KnownChannel::Subwoofer4,
+    KnownChannel::SurroundLeft,
+    KnownChannel::SurroundRight,
+    KnownChannel::SurroundBackLeft,
+    KnownChannel::SurroundBackRight,
+    KnownChannel::SurroundBack,
+    KnownChannel::FrontWideLeft,
+    KnownChannel::FrontWideRight,
+    KnownChannel::FrontHeightLeft,
+    KnownChannel::FrontHeightRight,
+    KnownChannel::FrontDolbyLeft,
+    KnownChannel::FrontDolbyRight,
+    KnownChannel::TopFrontLeft,
+    KnownChannel::TopFrontRight,
+    KnownChannel::TopMiddleLeft,
+    KnownChannel::TopMiddleRight,
+    KnownChannel::SurroundDolbyLeft,
+    KnownChannel::SurroundDolbyRight,
+    KnownChannel::TopRearLeft,
+    KnownChannel::TopRearRight,
+    KnownChannel::SurroundHeightLeft,
+    KnownChannel::SurroundHeightRight,
+    KnownChannel::RearHeightLeft,
+    KnownChannel::RearHeightRight,
+    KnownChannel::BackDolbyLeft,
+    KnownChannel::BackDolbyRight,
+    KnownChannel::CenterHeight,
+    KnownChannel::TopSurround,
+];
+
+/// Speaker groups of `SSCFR`, one crossover each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CrossoverGroup {
+    Front,
+    Center,
+    Surround,
+    SurroundBack,
+    FrontHeight,
+    TopFront,
+    TopMiddle,
+    FrontDolby,
+    SurroundDolby,
+    TopRear,
+    RearHeight,
+    BackDolby,
+    SurroundHeight,
+    TopSurround,
+    CenterHeight,
+}
+
+impl CrossoverGroup {
+    pub const ALL: [Self; 15] = [
+        Self::Front,
+        Self::Center,
+        Self::Surround,
+        Self::SurroundBack,
+        Self::FrontHeight,
+        Self::TopFront,
+        Self::TopMiddle,
+        Self::FrontDolby,
+        Self::SurroundDolby,
+        Self::TopRear,
+        Self::RearHeight,
+        Self::BackDolby,
+        Self::SurroundHeight,
+        Self::TopSurround,
+        Self::CenterHeight,
+    ];
+
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Front => "FRO",
+            Self::Center => "CEN",
+            Self::Surround => "SUA",
+            Self::SurroundBack => "SBK",
+            Self::FrontHeight => "FRH",
+            Self::TopFront => "TFR",
+            Self::TopMiddle => "TPM",
+            Self::FrontDolby => "FRD",
+            Self::SurroundDolby => "SUD",
+            Self::TopRear => "TPR",
+            Self::RearHeight => "RHE",
+            Self::BackDolby => "BKD",
+            Self::SurroundHeight => "SHE",
+            Self::TopSurround => "TPS",
+            Self::CenterHeight => "CHE",
+        }
+    }
+
+    fn from_token(token: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|group| group.token() == token)
+    }
+
+    /// The speakers a group's crossover applies to. Inferred from the token names; the receiver
+    /// documents no mapping.
+    pub fn channels(self) -> &'static [KnownChannel] {
+        use KnownChannel as Speaker;
+        match self {
+            Self::Front => &[Speaker::FrontLeft, Speaker::FrontRight],
+            Self::Center => &[Speaker::Center],
+            Self::Surround => &[Speaker::SurroundLeft, Speaker::SurroundRight],
+            Self::SurroundBack => &[
+                Speaker::SurroundBackLeft,
+                Speaker::SurroundBackRight,
+                Speaker::SurroundBack,
+            ],
+            Self::FrontHeight => &[Speaker::FrontHeightLeft, Speaker::FrontHeightRight],
+            Self::TopFront => &[Speaker::TopFrontLeft, Speaker::TopFrontRight],
+            Self::TopMiddle => &[Speaker::TopMiddleLeft, Speaker::TopMiddleRight],
+            Self::FrontDolby => &[Speaker::FrontDolbyLeft, Speaker::FrontDolbyRight],
+            Self::SurroundDolby => &[Speaker::SurroundDolbyLeft, Speaker::SurroundDolbyRight],
+            Self::TopRear => &[Speaker::TopRearLeft, Speaker::TopRearRight],
+            Self::RearHeight => &[Speaker::RearHeightLeft, Speaker::RearHeightRight],
+            Self::BackDolby => &[Speaker::BackDolbyLeft, Speaker::BackDolbyRight],
+            Self::SurroundHeight => &[Speaker::SurroundHeightLeft, Speaker::SurroundHeightRight],
+            Self::TopSurround => &[Speaker::TopSurround],
+            Self::CenterHeight => &[Speaker::CenterHeight],
+        }
+    }
+}
+
+/// One query each; a query is answered by a list of lines of its kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SpeakerSetupKind {
+    Configuration,
+    Levels,
+    Distances,
+    Crossovers,
+    TactileTransducer,
+}
+
+impl SpeakerSetupKind {
+    pub const ALL: [Self; 5] = [
+        Self::Configuration,
+        Self::Levels,
+        Self::Distances,
+        Self::Crossovers,
+        Self::TactileTransducer,
+    ];
+
+    /// Lists that end with `<family> END`; a query of these is complete only then, ~0.4 s after
+    /// its first line (probe 2026-10-25). `SSSPC` has no end marker.
+    pub fn has_end_marker(self) -> bool {
+        !matches!(self, Self::Configuration)
+    }
+
+    pub fn query(self) -> &'static str {
+        match self {
+            Self::Configuration => "SSSPC ?",
+            Self::Levels => "SSLEV ?",
+            Self::Distances => "SSSDE ?",
+            Self::Crossovers => "SSCFR ?",
+            Self::TactileTransducer => "SSTTR ?",
+        }
+    }
+}
+
+/// One line of the speaker setup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpeakerSetupLine {
+    /// `SSSPC<name> <value>`, kept raw: most tokens are undocumented.
+    Configuration {
+        name: String,
+        value: String,
+    },
+    /// Setup (calibration) level, not the `CV` channel level adjust.
+    Level {
+        channel: Channel,
+        level: ChannelLevel,
+    },
+    /// Raw in the unit of the Web Control distances page: centimetres, or 0.1 ms.
+    Distance {
+        channel: Channel,
+        raw: u16,
+    },
+    Crossover {
+        group: CrossoverGroup,
+        hertz: u16,
+    },
+    TactileTransducerOn(bool),
+    /// Decibels relative to flat.
+    TactileTransducerLevel(i8),
+    TactileTransducerLowPass(u16),
+}
+
+impl SpeakerSetupLine {
+    pub fn kind(&self) -> SpeakerSetupKind {
+        match self {
+            Self::Configuration { .. } => SpeakerSetupKind::Configuration,
+            Self::Level { .. } => SpeakerSetupKind::Levels,
+            Self::Distance { .. } => SpeakerSetupKind::Distances,
+            Self::Crossover { .. } => SpeakerSetupKind::Crossovers,
+            Self::TactileTransducerOn(_)
+            | Self::TactileTransducerLevel(_)
+            | Self::TactileTransducerLowPass(_) => SpeakerSetupKind::TactileTransducer,
+        }
+    }
+
+    pub(crate) fn configuration(value: &str) -> Option<Self> {
+        let (name, value) = split(value)?;
+        Some(Self::Configuration {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        })
+    }
+
+    pub(crate) fn level(value: &str) -> Option<Self> {
+        let (channel, digits) = split(value)?;
+        let level = ChannelLevel::from_telnet(digits).ok()?;
+        let within = level.decibels().abs() <= LEVEL_LIMIT_DECIBELS;
+        within.then(|| Self::Level {
+            channel: Channel::from_token(channel),
+            level,
+        })
+    }
+
+    pub(crate) fn distance(value: &str) -> Option<Self> {
+        let (channel, digits) = split(value)?;
+        let raw = digits_of_length(digits, DISTANCE_DIGITS)?;
+        (raw <= MAXIMUM_DISTANCE_RAW).then(|| Self::Distance {
+            channel: Channel::from_token(channel),
+            raw,
+        })
+    }
+
+    pub(crate) fn crossover(value: &str) -> Option<Self> {
+        let (group, digits) = split(value)?;
+        let group = CrossoverGroup::from_token(group)?;
+        let hertz = offered_hertz(digits)?;
+        Some(Self::Crossover { group, hertz })
+    }
+
+    pub(crate) fn tactile_transducer_on(value: &str) -> Option<Self> {
+        match value {
+            "ON" => Some(Self::TactileTransducerOn(true)),
+            "OFF" => Some(Self::TactileTransducerOn(false)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn tactile_transducer_level(value: &str) -> Option<Self> {
+        let raw = digits_of_length(value, TACTILE_LEVEL_DIGITS)?;
+        let decibels = i8::try_from(raw).ok()? - LEVEL_ZERO;
+        TACTILE_LEVEL_DECIBELS
+            .contains(&decibels)
+            .then_some(Self::TactileTransducerLevel(decibels))
+    }
+
+    pub(crate) fn tactile_transducer_low_pass(value: &str) -> Option<Self> {
+        offered_hertz(value).map(Self::TactileTransducerLowPass)
+    }
+}
+
+fn split(value: &str) -> Option<(&str, &str)> {
+    let (name, rest) = value.split_once(VALUE_SEPARATOR)?;
+    let both_present = !name.is_empty() && !rest.is_empty();
+    both_present.then_some((name, rest))
+}
+
+fn digits_of_length(value: &str, length: usize) -> Option<u16> {
+    let is_digits = value.len() == length && value.bytes().all(|byte| byte.is_ascii_digit());
+    if !is_digits {
+        return None;
+    }
+    value.parse().ok()
+}
+
+fn offered_hertz(value: &str) -> Option<u16> {
+    let hertz = digits_of_length(value, HERTZ_DIGITS)?;
+    CROSSOVER_HERTZ.contains(&hertz).then_some(hertz)
+}
+
+/// The speaker setup as the receiver reported it; a value missing from a map is unknown.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpeakerSetup {
+    /// `SSSPC` name -> value; a name sent twice keeps the latest value.
+    pub configuration: BTreeMap<String, String>,
+    pub levels: BTreeMap<Channel, ChannelLevel>,
+    pub distances: BTreeMap<Channel, u16>,
+    pub crossovers: BTreeMap<CrossoverGroup, u16>,
+    pub tactile_transducer: TactileTransducer,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TactileTransducer {
+    pub on: Option<bool>,
+    /// Decibels relative to flat.
+    pub level: Option<i8>,
+    pub low_pass: Option<u16>,
+}
+
+impl SpeakerSetup {
+    /// The layout's speakers in page order; without a layout every channel with a reported
+    /// level, in `KnownChannel::ALL` order.
+    pub fn present_channels(&self, layout: Option<&SpeakerLayout>) -> Vec<KnownChannel> {
+        if let Some(layout) = layout {
+            return layout.channels.clone();
+        }
+        KnownChannel::ALL
+            .iter()
+            .copied()
+            .filter(|channel| self.levels.contains_key(&Channel::Known(*channel)))
+            .collect()
+    }
+
+    /// `true` when the stored value changed.
+    pub(crate) fn store(&mut self, line: &SpeakerSetupLine) -> bool {
+        match line {
+            SpeakerSetupLine::Configuration { name, value } => {
+                store_entry(&mut self.configuration, name.clone(), value.clone())
+            }
+            SpeakerSetupLine::Level { channel, level } => {
+                store_entry(&mut self.levels, channel.clone(), *level)
+            }
+            SpeakerSetupLine::Distance { channel, raw } => {
+                store_entry(&mut self.distances, channel.clone(), *raw)
+            }
+            SpeakerSetupLine::Crossover { group, hertz } => {
+                store_entry(&mut self.crossovers, *group, *hertz)
+            }
+            SpeakerSetupLine::TactileTransducerOn(on) => {
+                store_value(&mut self.tactile_transducer.on, *on)
+            }
+            SpeakerSetupLine::TactileTransducerLevel(decibels) => {
+                store_value(&mut self.tactile_transducer.level, *decibels)
+            }
+            SpeakerSetupLine::TactileTransducerLowPass(hertz) => {
+                store_value(&mut self.tactile_transducer.low_pass, *hertz)
+            }
+        }
+    }
+}
+
+fn store_entry<K: Ord, V: PartialEq>(map: &mut BTreeMap<K, V>, key: K, value: V) -> bool {
+    if map.get(&key) == Some(&value) {
+        return false;
+    }
+    map.insert(key, value);
+    true
+}
+
+fn store_value<T: PartialEq>(slot: &mut Option<T>, value: T) -> bool {
+    if slot.as_ref() == Some(&value) {
+        return false;
+    }
+    *slot = Some(value);
+    true
+}
+
+/// `<Unit>` of the Web Control distances page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DistanceUnit {
+    /// Raw centimetres.
+    Metres,
+    /// Raw centimetres, shown as feet.
+    Feet,
+    /// Raw tenths of a millisecond.
+    Milliseconds,
+}
+
+impl DistanceUnit {
+    /// The distance in this unit; feet are rounded to the tenth the Web Control app shows.
+    pub fn value(self, raw: u16) -> f32 {
+        let raw = f32::from(raw);
+        match self {
+            Self::Metres => raw / CENTIMETRES_PER_METRE,
+            Self::Feet => tenths(raw / CENTIMETRES_PER_FOOT),
+            Self::Milliseconds => raw / RAW_PER_MILLISECOND,
+        }
+    }
+
+    /// The raw value for a distance in this unit; `None` below zero or past `u16`.
+    pub fn raw(self, value: f32) -> Option<u16> {
+        let raw = match self {
+            Self::Metres => value * CENTIMETRES_PER_METRE,
+            Self::Feet => value * CENTIMETRES_PER_FOOT,
+            Self::Milliseconds => value * RAW_PER_MILLISECOND,
+        }
+        .round();
+        let within = (0.0..=f32::from(u16::MAX)).contains(&raw);
+        within.then_some(raw as u16)
+    }
+
+    /// Decimals the Web Control app shows: 0.01 m, 0.1 ft, 0.1 ms.
+    pub fn decimals(self) -> usize {
+        match self {
+            Self::Metres => METRE_DECIMALS,
+            Self::Feet | Self::Milliseconds => TENTH_DECIMALS,
+        }
+    }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Metres => "m",
+            Self::Feet => "ft",
+            Self::Milliseconds => "ms",
+        }
+    }
+
+    /// The largest raw value: 18.00 m (also for feet), `<MsecMax>` for milliseconds.
+    pub fn maximum_raw(self, maximum_milliseconds: u16) -> u16 {
+        match self {
+            Self::Metres | Self::Feet => MAXIMUM_DISTANCE_RAW,
+            Self::Milliseconds => self
+                .raw(f32::from(maximum_milliseconds))
+                .unwrap_or(MAXIMUM_DISTANCE_RAW),
+        }
+    }
+
+    fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "1" => Some(Self::Metres),
+            "2" => Some(Self::Feet),
+            "3" => Some(Self::Milliseconds),
+            _ => None,
+        }
+    }
+}
+
+/// What only the Web Control distances page tells: the unit and the present speakers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeakerLayout {
+    pub unit: DistanceUnit,
+    /// `<MsecMax>`, the upper end in milliseconds.
+    pub maximum_milliseconds: u16,
+    /// In the page's order.
+    pub channels: Vec<KnownChannel>,
+}
+
+/// `None` when the page has no known unit or no maximum; indices outside the table are skipped.
+pub fn parse_speaker_layout(page: &XmlElement) -> Option<SpeakerLayout> {
+    let unit = DistanceUnit::from_code(page.child_text(UNIT_ELEMENT)?)?;
+    let maximum_milliseconds = page
+        .child_text(MILLISECONDS_MAXIMUM_ELEMENT)?
+        .parse()
+        .ok()?;
+    let channels = page
+        .child(LIST_ELEMENT)
+        .map(|list| {
+            list.children
+                .iter()
+                .filter_map(|speaker| speaker.attributes.get(INDEX_ATTRIBUTE)?.parse().ok())
+                .filter_map(|index: usize| DISTANCE_PAGE_CHANNELS.get(index).copied())
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(SpeakerLayout {
+        unit,
+        maximum_milliseconds,
+        channels,
+    })
+}
+
+fn tenths(value: f32) -> f32 {
+    (value * TENTHS_PER_UNIT).round() / TENTHS_PER_UNIT
+}

@@ -65,6 +65,8 @@ struct Fixtures {
     device_details: Option<&'static str>,
     /// Zone 2 setting answers the Telnet capture lacks; replayed like the capture's lines.
     zone2_settings: Option<&'static str>,
+    /// Speaker distances and the `SSTTL` mirror the Telnet capture lacks.
+    speaker_setup: Option<&'static str>,
     device_info: &'static str,
     status_lite: &'static str,
     ajax: &'static [AjaxFixture],
@@ -82,6 +84,7 @@ impl SimulatorProfile {
                 sound_details: Some(fixture!("telnet/x3800h_sound_details.txt")),
                 device_details: Some(fixture!("telnet/x3800h_device_details.txt")),
                 zone2_settings: Some(fixture!("telnet/x3800h_zone2_settings.txt")),
+                speaker_setup: Some(fixture!("telnet/x3800h_speaker_setup.txt")),
                 device_info: fixture!("http/deviceinfo_x3800h.xml"),
                 status_lite: fixture!("http/statuslite_x3800h.xml"),
                 ajax: &[
@@ -105,6 +108,11 @@ impl SimulatorProfile {
                         config_type: "2",
                         body: fixture!("http/ajax_info_2_x3800h.xml"),
                     },
+                    AjaxFixture {
+                        area: "speakers",
+                        config_type: "4",
+                        body: fixture!("http/ajax_speakers_4_x3800h.xml"),
+                    },
                 ],
                 dirac_slots: Some(fixture!("http/dirac_slots.json")),
                 heos_player_address: "HOST_1",
@@ -115,6 +123,7 @@ impl SimulatorProfile {
                 sound_details: None,
                 device_details: None,
                 zone2_settings: None,
+                speaker_setup: None,
                 device_info: fixture!("http/deviceinfo_x3600h.xml"),
                 status_lite: fixture!("http/statuslite_x3600h.xml"),
                 ajax: &[
@@ -167,6 +176,7 @@ impl SimulatedReceiver {
             fixtures.sound_details,
             fixtures.device_details,
             fixtures.zone2_settings,
+            fixtures.speaker_setup,
         ));
         let heos = Arc::new(heos::HeosSide::new(
             fixtures.heos_player_address,

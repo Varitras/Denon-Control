@@ -1131,3 +1131,22 @@ async fn the_setup_screen_switches_the_language() {
     let saved = load_state(searching.folder.path());
     assert_eq!(saved.language, Some(Language::German));
 }
+
+/// The device menu reads the speaker setup through the bridge and the dialog shows it.
+#[tokio::test]
+async fn speaker_setup_menu_reads_the_setup() {
+    let mut running = Running::online().await;
+    running
+        .harness
+        .get_by_label(english(Text::DeviceMenu))
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::SpeakerSetup))
+        .click();
+    running
+        .step_until(|harness| harness.query_by_label("SL Distance").is_some())
+        .await;
+    assert!(running.harness.query_by_label("4.0 ms").is_some());
+}

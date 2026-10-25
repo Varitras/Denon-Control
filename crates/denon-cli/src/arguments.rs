@@ -232,6 +232,8 @@ pub enum ReadAction {
     NowPlaying,
     /// The speaker configuration
     SpeakerMap,
+    /// Speaker setup: level, distance and crossover per speaker, tactile transducer
+    SpeakerSetup,
     /// Complete state and capabilities
     Snapshot,
 }
@@ -243,9 +245,11 @@ impl ReadAction {
     pub fn needs_full_state(&self) -> bool {
         match self {
             Self::Snapshot | Self::NowPlaying => true,
-            Self::Setup { .. } | Self::DiracSlots | Self::AppCommand { .. } | Self::SpeakerMap => {
-                false
-            }
+            Self::Setup { .. }
+            | Self::DiracSlots
+            | Self::AppCommand { .. }
+            | Self::SpeakerMap
+            | Self::SpeakerSetup => false,
         }
     }
 }

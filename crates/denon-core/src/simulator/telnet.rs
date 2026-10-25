@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_protocol::{
-    ChannelLevel, DeviceDetailKind, SoundDetailKind, SoundMode, Source, StateChange, Volume, Zone,
-    Zone2Setting, parse_line,
+    ChannelLevel, DeviceDetailKind, SoundDetailKind, SoundMode, Source, SpeakerSetupLine,
+    StateChange, Volume, Zone, Zone2Setting, parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -45,6 +45,22 @@ const CHANNEL_LIST_END: &str = "CVEND";
 const ZONE2_BASS_PREFIX: &str = "Z2PSBAS ";
 const ZONE2_TREBLE_PREFIX: &str = "Z2PSTRE ";
 const ZONE2_CHANNEL_LEVEL_PREFIX: &str = "Z2CV";
+const SPEAKER_LEVEL_PREFIX: &str = "SSLEV";
+const SPEAKER_LEVEL_MIRROR_PREFIX: &str = "SSTTL";
+const SPEAKER_DISTANCE_PREFIX: &str = "SSSDE";
+const CROSSOVER_PREFIX: &str = "SSCFR";
+const TACTILE_PREFIX: &str = "SSTTR";
+const TACTILE_LEVEL_PREFIX: &str = "SSTTRLEV ";
+const TACTILE_LOW_PASS_PREFIX: &str = "SSTTRLPF ";
+/// Measured 2026-10-25: after a distance or crossover set the receiver sends `MVMAX 98`, then
+/// its real limit.
+const WRONG_LIMIT_DELAY: Duration = Duration::from_millis(270);
+const REAL_LIMIT_DELAY: Duration = Duration::from_millis(1100);
+const WRONG_LIMIT_LINE: &str = "MVMAX 98";
+/// Measured 2026-10-25: a speaker setup list arrives over ~0.4 s (`SSLEV ?` 4.001 s, `SSLEV END`
+/// 4.424 s); the simulator sends the first line at once and the rest after this.
+const SETUP_LIST_TAIL: Duration = Duration::from_millis(400);
+const SETUP_LIST_QUERIES: [&str; 4] = ["SSLEV ?", "SSSDE ?", "SSCFR ?", "SSTTR ?"];
 const STEP_UP_SUFFIX: &str = " UP";
 const STEP_DOWN_SUFFIX: &str = " DOWN";
 const CHANNEL_STEP_DECIBELS: f32 = 0.5;
@@ -91,6 +107,7 @@ impl TelnetSide {
         sound_details: Option<&str>,
         device_details: Option<&str>,
         zone2_settings: Option<&str>,
+        speaker_setup: Option<&str>,
     ) -> Self {
         let lines_of = |fixture: Option<&str>| -> Vec<String> {
             fixture
@@ -101,6 +118,7 @@ impl TelnetSide {
         state.sound_details = lines_of(sound_details);
         state.device_details = lines_of(device_details);
         state.static_lines.extend(lines_of(zone2_settings));
+        state.static_lines.extend(lines_of(speaker_setup));
         state.sound_mode_menu = sound_mode_menu.and_then(MenuModel::from_fixture);
         Self {
             inner: Mutex::new(TelnetInner {
@@ -138,6 +156,14 @@ impl TelnetSide {
         if lines.is_empty() {
             return;
         }
+        if reports_wrong_volume_limit(&line) {
+            let real_limit = inner.state.maximum_volume_line();
+            self.follow_with_volume_limits(real_limit);
+        }
+        if SETUP_LIST_QUERIES.contains(&line.as_str()) {
+            self.send_list_slowly(lines);
+            return;
+        }
         let Some(delay) = echo_delay(&line) else {
             self.clients.broadcast(&encode(&lines));
             return;
@@ -146,6 +172,29 @@ impl TelnetSide {
         tokio::spawn(async move {
             tokio::time::sleep(delay).await;
             side.clients.broadcast(&encode(&lines));
+        });
+    }
+
+    fn send_list_slowly(self: &Arc<Self>, mut lines: Vec<String>) {
+        let tail = lines.split_off(1);
+        self.clients.broadcast(&encode(&lines));
+        let side = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(SETUP_LIST_TAIL).await;
+            side.clients.broadcast(&encode(&tail));
+        });
+    }
+
+    fn follow_with_volume_limits(self: &Arc<Self>, real_limit: Option<String>) {
+        let side = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(WRONG_LIMIT_DELAY).await;
+            side.clients
+                .broadcast(&encode(&[WRONG_LIMIT_LINE.to_owned()]));
+            tokio::time::sleep(REAL_LIMIT_DELAY - WRONG_LIMIT_DELAY).await;
+            if let Some(line) = real_limit {
+                side.clients.broadcast(&encode(&[line]));
+            }
         });
     }
 
@@ -428,6 +477,9 @@ impl TelnetState {
         if let StateChange::Zone2Setting(setting) = change {
             return self.apply_zone2_setting(*setting, line);
         }
+        if let StateChange::SpeakerSetup(setup) = change {
+            return self.apply_speaker_setup(setup, line);
+        }
         let prefix = match change {
             StateChange::Lfe(_) => LFE_PREFIX,
             StateChange::Dimmer(_) => DIMMER_PREFIX,
@@ -460,6 +512,42 @@ impl TelnetState {
             return Some(self.static_answer(ZONE2_CHANNEL_LEVEL_PREFIX));
         }
         Some(vec![line.to_owned()])
+    }
+
+    /// Measured 2026-10-25: each set is echoed; a level set also mirrors itself as `SSTTL`, a
+    /// tactile transducer set answers the whole block. The receiver takes these sets while a
+    /// Dirac filter locks its setup menu.
+    fn apply_speaker_setup(&mut self, setup: &SpeakerSetupLine, line: &str) -> Option<Vec<String>> {
+        match setup {
+            SpeakerSetupLine::Level { channel, level } => {
+                let mirror = format!(
+                    "{SPEAKER_LEVEL_MIRROR_PREFIX}{channel} {}",
+                    level.to_telnet()
+                );
+                self.replace_static(&format!("{SPEAKER_LEVEL_PREFIX}{channel} "), line);
+                self.replace_static(&format!("{SPEAKER_LEVEL_MIRROR_PREFIX}{channel} "), &mirror);
+                Some(vec![line.to_owned(), mirror])
+            }
+            SpeakerSetupLine::Distance { channel, .. } => {
+                self.replace_static(&format!("{SPEAKER_DISTANCE_PREFIX}{channel} "), line);
+                Some(vec![line.to_owned()])
+            }
+            SpeakerSetupLine::Crossover { group, .. } => {
+                self.replace_static(&format!("{CROSSOVER_PREFIX}{} ", group.token()), line);
+                Some(vec![line.to_owned()])
+            }
+            SpeakerSetupLine::TactileTransducerLevel(_) => {
+                self.replace_static(TACTILE_LEVEL_PREFIX, line);
+                Some(self.static_answer(TACTILE_PREFIX))
+            }
+            SpeakerSetupLine::TactileTransducerLowPass(_) => {
+                self.replace_static(TACTILE_LOW_PASS_PREFIX, line);
+                Some(self.static_answer(TACTILE_PREFIX))
+            }
+            SpeakerSetupLine::Configuration { .. } | SpeakerSetupLine::TactileTransducerOn(_) => {
+                None
+            }
+        }
     }
 
     /// Measured: a step answers with the whole channel level list.
@@ -625,6 +713,16 @@ fn echo_delay(line: &str) -> Option<Duration> {
     }
 }
 
+/// Distance and crossover sets; read-only lines and queries never are.
+fn reports_wrong_volume_limit(line: &str) -> bool {
+    matches!(
+        parse_line(line.as_bytes()),
+        StateChange::SpeakerSetup(
+            SpeakerSetupLine::Distance { .. } | SpeakerSetupLine::Crossover { .. }
+        )
+    )
+}
+
 fn family_token(line: &str) -> &str {
     line.split(' ').next().unwrap_or(line)
 }
@@ -742,6 +840,19 @@ mod tests {
         assert_eq!(answer(&mut state, "MV?"), ["MV47", "MVMAX 80"]);
         assert_eq!(answer(&mut state, "Z2?"), ["Z2ON", "Z2SOURCE", "Z262"]);
         assert_eq!(answer(&mut state, "MU?"), ["MUON"]);
+    }
+
+    /// Measured 2026-10-25: speaker setup sets are echoed; a tactile transducer set answers the
+    /// whole block.
+    #[test]
+    fn speaker_setup_sets_are_echoed() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert_eq!(answer(&mut state, "SSCFRFRO 090"), ["SSCFRFRO 090"]);
+        assert_eq!(
+            answer(&mut state, "SSTTRLEV 51"),
+            ["SSTTR OFF", "SSTTRLEV 51", "SSTTRLPF 080", "SSTTR END"]
+        );
+        assert_eq!(answer(&mut state, "SSLEVFL 50")[0], "SSLEVFL 50");
     }
 
     /// Measured 2026-10-25: a level set echoes both channels, also with zone 2 off.

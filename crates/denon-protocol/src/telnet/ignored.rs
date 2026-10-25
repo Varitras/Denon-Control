@@ -47,7 +47,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSANA", "analog input assignment setup"),
     ("SSAST ", "undocumented value"),
     ("SSAUDSTS ", "audio status bitmap without documented layout"),
-    ("SSCFR", "crossover setup, read on demand via /ajax"),
     ("SSDIN", "digital input assignment setup"),
     ("SSEACSTS ", "status bitmap without documented layout"),
     ("SSECOSTS ", "ECO meter status"),
@@ -68,10 +67,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSINS ", "input signal notification without a value"),
     ("SSKPI ", "undocumented value"),
     ("SSLAN ", "menu language"),
-    (
-        "SSLEV",
-        "speaker calibration levels, read on demand via /ajax; live levels come from CV",
-    ),
     ("SSLOC ", "undocumented value"),
     ("SSLRSSTS ", "status bitmap without documented layout"),
     ("SSPAAMOD ", "undocumented value"),
@@ -82,11 +77,8 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSSDPSTS ", "status bitmap without documented layout"),
     ("SSSIM ", "undocumented value"),
     ("SSSOD END", "end marker of the source usage list"),
-    (
-        "SSSPC",
-        "speaker configuration setup, read on demand via /ajax",
-    ),
-    ("SSTTR", "undocumented value"),
+    ("SSSDESTP ", "follows the distance list; meaning unknown"),
+    ("SSTTL", "mirror of the SSLEV setup levels, same values"),
     (
         "SSVCTZ",
         "volume setup per zone (limits, power-on level), read on demand via /ajax",
@@ -112,7 +104,12 @@ mod tests {
     use crate::telnet::parse::{apply_rules, rule_prefixes};
     use crate::telnet::parse_line;
 
-    const FIXTURE_FILES: &[&str] = &["x3800h.txt", "x3600h.txt", "x3800h_device_details.txt"];
+    const FIXTURE_FILES: &[&str] = &[
+        "x3800h.txt",
+        "x3600h.txt",
+        "x3800h_device_details.txt",
+        "x3800h_speaker_setup.txt",
+    ];
 
     fn fixture_lines() -> Vec<String> {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/telnet");

@@ -10,6 +10,7 @@ use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::device_services::DeviceServices;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
+use crate::speaker_setup::SpeakerSetup;
 use crate::zone2_setting::{
     Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
 };
@@ -167,6 +168,9 @@ pub struct ReceiverState {
     pub zone2: ZoneState,
     pub zone2_settings: Zone2Settings,
     pub audio: AudioState,
+    /// Queried on demand only; until then it holds what the receiver pushed on its own (setup
+    /// levels on a source switch, other clients' setup changes).
+    pub speaker_setup: SpeakerSetup,
     pub device: DeviceSettings,
     pub signal: SignalState,
     /// Keyed by the device source token (`Source`'s `Display`).
@@ -367,7 +371,11 @@ impl ReceiverState {
                 .zone2_settings
                 .store(setting)
                 .then_some(Changed::Zone2Setting(setting)),
-            StateChange::Ignored { .. } => None,
+            StateChange::SpeakerSetup(line) => self
+                .speaker_setup
+                .store(&line)
+                .then_some(Changed::SpeakerSetup(line)),
+            StateChange::SpeakerSetupEnd(_) | StateChange::Ignored { .. } => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);
                 None

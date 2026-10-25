@@ -40,6 +40,10 @@ pub struct Dashboard {
     showing_dirac: Option<String>,
     /// The device menu asked for a Dirac read; the app answers it.
     dirac_read_requested: Option<String>,
+    /// The device whose speaker setup is open.
+    showing_speaker_setup: Option<String>,
+    /// The device menu asked for a speaker setup read; the app answers it.
+    speaker_setup_read_requested: Option<String>,
     /// The device menu asked for the search for receivers; the app answers it.
     search_requested: bool,
     /// The device menu asked to rename or remove the shown device; the app answers it.
@@ -61,6 +65,8 @@ impl Dashboard {
             showing_info: None,
             showing_dirac: None,
             dirac_read_requested: None,
+            showing_speaker_setup: None,
+            speaker_setup_read_requested: None,
             search_requested: false,
             dialog_requested: None,
             theme_applied: false,
@@ -88,6 +94,7 @@ impl Dashboard {
         requests.extend(self.confirmation(ui.ctx()));
         self.device_info(ui.ctx(), devices);
         self.dirac_details(ui.ctx(), devices);
+        requests.extend(self.speaker_setup(ui.ctx(), devices));
         requests
     }
 
@@ -129,6 +136,11 @@ impl Dashboard {
                 self.showing_dirac.clone_from(&device);
                 self.dirac_read_requested = device;
             }
+            HeaderRequest::ShowSpeakerSetup => {
+                let device = devices.get(self.selected).map(|model| model.name.clone());
+                self.showing_speaker_setup.clone_from(&device);
+                self.speaker_setup_read_requested = device;
+            }
             HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
             HeaderRequest::RemoveDevice => self.dialog_requested = Some(DialogKind::Remove),
             HeaderRequest::AskSystemPowerOff => {
@@ -152,6 +164,32 @@ impl Dashboard {
     /// The device whose Dirac slots the device menu asked to read since the last call.
     pub fn take_dirac_read_request(&mut self) -> Option<String> {
         self.dirac_read_requested.take()
+    }
+
+    /// The device whose speaker setup the device menu asked to read since the last call.
+    pub fn take_speaker_setup_read_request(&mut self) -> Option<String> {
+        self.speaker_setup_read_requested.take()
+    }
+
+    /// The dialog's steps go to its device, whichever tab is shown.
+    fn speaker_setup(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<(String, Action)> {
+        let Some(name) = &self.showing_speaker_setup else {
+            return Vec::new();
+        };
+        let Some(model) = devices.iter().find(|model| &model.name == name) else {
+            self.showing_speaker_setup = None;
+            return Vec::new();
+        };
+        let response = ui::speaker_setup::show(ctx, self.view.language, model);
+        let requests = response
+            .actions
+            .into_iter()
+            .map(|action| (model.name.clone(), action))
+            .collect();
+        if response.closed {
+            self.showing_speaker_setup = None;
+        }
+        requests
     }
 
     fn dirac_details(&mut self, ctx: &Context, devices: &[DeviceModel]) {

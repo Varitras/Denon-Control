@@ -10,6 +10,7 @@ use super::layout::{
     write_json,
 };
 use super::sound_detail::{availability_name, sound_detail_text};
+use super::speaker_setup::speaker_setup_text;
 use super::status::{StatusReport, connection_name};
 use super::zone2_setting::zone2_setting_text;
 
@@ -210,6 +211,9 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             None,
             format!("{} {}", detail.kind().slug(), sound_detail_text(detail)),
         ),
+        Changed::SpeakerSetup(line) => {
+            WatchLine::new("speaker_setup", None, speaker_setup_text(line))
+        }
         Changed::Zone2Setting(setting) => WatchLine::new(
             "zone2_setting",
             None,
@@ -318,10 +322,10 @@ mod tests {
 
     use chrono::TimeZone;
     use denon_core::{
-        Availability, ChannelLevel, ConnectionState, DeviceDetail, DeviceServices,
+        Availability, ChannelLevel, ConnectionState, CrossoverGroup, DeviceDetail, DeviceServices,
         KnownSoundModeCategory, SoundDetail, SoundDetailKind, SoundModeCategory, SoundModeMenu,
-        SoundModeMenuEntry, Source, SpeakerPreset, Volume, Zone2Channel, Zone2HdmiAudio,
-        Zone2Setting,
+        SoundModeMenuEntry, Source, SpeakerPreset, SpeakerSetupLine, Volume, Zone2Channel,
+        Zone2HdmiAudio, Zone2Setting,
     };
 
     #[test]
@@ -365,6 +369,16 @@ mod tests {
         let line = describe_change(&Changed::SoundDetail(SoundDetail::BassSync(3)));
         assert_eq!(line.event, "sound_detail");
         assert_eq!(line.value, "bass_sync 3");
+    }
+
+    #[test]
+    fn describe_change_speaker_setup() {
+        let line = describe_change(&Changed::SpeakerSetup(SpeakerSetupLine::Crossover {
+            group: CrossoverGroup::Front,
+            hertz: 90,
+        }));
+        assert_eq!(line.event, "speaker_setup");
+        assert_eq!(line.value, "crossover FRO 90 Hz");
     }
 
     #[test]

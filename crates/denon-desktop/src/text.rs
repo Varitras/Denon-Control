@@ -232,6 +232,17 @@ texts! {
     TwoHours => ("2 h", "2 h"),
     FourHours => ("4 h", "4 h"),
     EightHours => ("8 h", "8 h"),
+    SpeakerSetup => ("Lautsprecher-Setup…", "Speaker setup…"),
+    SpeakerSetupReading => ("Das Lautsprecher-Setup wird gelesen…", "Reading the speaker setup…"),
+    SpeakerSetupUnavailable => ("Das Lautsprecher-Setup konnte nicht gelesen werden.", "The speaker setup could not be read."),
+    SpeakerConfiguration => ("Konfiguration", "Configuration"),
+    SpeakerLevel => ("Pegel", "Level"),
+    SpeakerDistance => ("Abstand", "Distance"),
+    Crossovers => ("Trennfrequenzen", "Crossovers"),
+    TactileTransducer => ("Körperschallwandler", "Tactile transducer"),
+    LowPass => ("Tiefpass", "Low-pass"),
+    DiracCalibrationWarning => ("Dirac ist aktiv: Änderungen passen nicht mehr zur Dirac-Einmessung.", "Dirac is active: changes no longer match the Dirac calibration."),
+    DistanceWithoutUnit => ("Abstand ohne Einheit (Abstandsseite von Web Control nicht lesbar) – nur Anzeige", "Distance without unit (Web Control distances page not readable) – shown only"),
     Amplifier => ("Verstärker", "Amplifier"),
     Television => ("Fernseher", "TV"),
     Game => ("Spiel", "Game"),
@@ -290,6 +301,15 @@ pub fn decibels(language: Language, value: f32) -> String {
     match language {
         Language::German => format!("{} dB", number.replace('.', ",")),
         Language::English => format!("{number} dB"),
+    }
+}
+
+/// A value with a fixed number of decimals and its unit, in the language's decimal sign.
+pub fn measure(language: Language, value: f32, decimals: usize, unit: &str) -> String {
+    let formatted = format!("{value:.decimals$}");
+    match language {
+        Language::German => format!("{} {unit}", formatted.replace('.', ",")),
+        Language::English => format!("{formatted} {unit}"),
     }
 }
 

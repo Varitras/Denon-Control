@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use denon_core::{Channel, ChannelLevel, CrossoverGroup, KnownChannel};
 use denon_core::{
     Command, ConnectionState, DeviceConfiguration, Event, QueryTarget, Receiver, ReceiverHandle,
     Zone2Channel,
@@ -159,4 +160,89 @@ fn front_right_level(decibels: i8) -> Command {
         channel: Zone2Channel::FrontRight,
         decibels,
     }
+}
+
+/// One step from the start of a level, a distance, a crossover and the tactile level, each
+/// returned to its start, also after a failed step.
+#[tokio::test]
+#[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
+async fn real_receiver_sets_and_restores_speaker_setup() {
+    let Some(host) = host() else { return };
+    if !writes_allowed() {
+        return;
+    }
+    let (handle, mut events) = connect(host).await;
+    wait_until_online(&mut events).await;
+    handle
+        .read_speaker_setup()
+        .await
+        .expect("speaker setup read");
+    let start = handle.snapshot().state.speaker_setup;
+    let level = *start
+        .levels
+        .get(&Channel::Known(KnownChannel::FrontLeft))
+        .expect("front left level");
+    let distance = *start
+        .distances
+        .get(&Channel::Known(KnownChannel::SurroundLeft))
+        .expect("surround left distance");
+    let crossover = *start
+        .crossovers
+        .get(&CrossoverGroup::Front)
+        .expect("front crossover");
+    let tactile = start.tactile_transducer.level.expect("tactile level");
+    let stepped_level = ChannelLevel::from_decibels(level.decibels() + 0.5).expect("level step");
+    let stepped_crossover = if crossover == 90 { 80 } else { 90 };
+    let pairs = [
+        (
+            Command::SpeakerLevel {
+                channel: KnownChannel::FrontLeft,
+                level: stepped_level,
+            },
+            Command::SpeakerLevel {
+                channel: KnownChannel::FrontLeft,
+                level,
+            },
+        ),
+        (
+            Command::SpeakerDistance {
+                channel: KnownChannel::SurroundLeft,
+                raw: distance + 1,
+            },
+            Command::SpeakerDistance {
+                channel: KnownChannel::SurroundLeft,
+                raw: distance,
+            },
+        ),
+        (
+            Command::Crossover {
+                group: CrossoverGroup::Front,
+                hertz: stepped_crossover,
+            },
+            Command::Crossover {
+                group: CrossoverGroup::Front,
+                hertz: crossover,
+            },
+        ),
+        (
+            Command::TactileTransducerLevel(tactile + 1),
+            Command::TactileTransducerLevel(tactile),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (step, restore) in pairs {
+        for command in [step, restore] {
+            if let Err(error) = handle.send(command.clone()).await {
+                failures.push(format!("{command:?}: {error}"));
+            }
+        }
+    }
+    handle
+        .read_speaker_setup()
+        .await
+        .expect("speaker setup read");
+    let end = handle.snapshot().state.speaker_setup;
+    handle.shutdown().await;
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(end, start);
 }

@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    Capabilities, ChannelLevel, CoalescingKey, Command, DeviceDetailKind, KnownAutoStandby,
-    KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource,
-    ProtocolError, QueryTarget, SoundDetailKind, SoundMode, Source, StateChange, Volume, Zone,
-    Zone2Channel, Zone2SettingKind, encode, parse_line,
+    CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, CrossoverGroup,
+    DeviceDetailKind, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
+    KnownSoundModeCategory, KnownSource, ProtocolError, QueryTarget, SoundDetailKind, SoundMode,
+    Source, SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel, Zone2SettingKind, encode,
+    parse_line,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -657,6 +658,26 @@ fn queries_use_measured_syntax() {
             QueryTarget::Zone2Setting(Zone2SettingKind::AutoStandby),
             "Z2STBY?",
         ),
+        (
+            QueryTarget::SpeakerSetup(SpeakerSetupKind::Configuration),
+            "SSSPC ?",
+        ),
+        (
+            QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels),
+            "SSLEV ?",
+        ),
+        (
+            QueryTarget::SpeakerSetup(SpeakerSetupKind::Distances),
+            "SSSDE ?",
+        ),
+        (
+            QueryTarget::SpeakerSetup(SpeakerSetupKind::Crossovers),
+            "SSCFR ?",
+        ),
+        (
+            QueryTarget::SpeakerSetup(SpeakerSetupKind::TactileTransducer),
+            "SSTTR ?",
+        ),
     ];
     assert_eq!(expectations.len(), all_query_targets().len());
     for (target, telnet) in expectations {
@@ -706,6 +727,7 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::SoundDetail(SoundDetailKind::DialogueEnhancer),
     QueryTarget::DeviceDetail(DeviceDetailKind::HdmiMonitor),
     QueryTarget::Zone2Setting(Zone2SettingKind::Bass),
+    QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels),
 ];
 
 /// Every value of the prototype's variant. The match has no wildcard, so a new target does not
@@ -720,6 +742,10 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         QueryTarget::DeviceDetail(_) => DeviceDetailKind::ALL
             .into_iter()
             .map(QueryTarget::DeviceDetail)
+            .collect(),
+        QueryTarget::SpeakerSetup(_) => SpeakerSetupKind::ALL
+            .into_iter()
+            .map(QueryTarget::SpeakerSetup)
             .collect(),
         QueryTarget::Zone2Setting(_) => Zone2SettingKind::ALL
             .into_iter()
@@ -851,6 +877,20 @@ fn set_command_prototypes() -> Vec<Command> {
             channel: Zone2Channel::FrontLeft,
             decibels: 0,
         },
+        Command::SpeakerLevel {
+            channel: KnownChannel::FrontLeft,
+            level: level("50"),
+        },
+        Command::SpeakerDistance {
+            channel: KnownChannel::SurroundLeft,
+            raw: 40,
+        },
+        Command::Crossover {
+            group: CrossoverGroup::Front,
+            hertz: 80,
+        },
+        Command::TactileTransducerLevel(0),
+        Command::TactileTransducerLowPass(80),
     ]
 }
 
@@ -934,6 +974,30 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
             .flat_map(|zone| (1..=5).map(|slot| Command::QuickSelectRecall { zone: *zone, slot }))
             .collect(),
         Command::Lfe(_) => [0, -5, -10].map(Command::Lfe).to_vec(),
+        Command::SpeakerLevel { .. } => ["38", "505", "62"]
+            .map(|digits| Command::SpeakerLevel {
+                channel: KnownChannel::FrontLeft,
+                level: level(digits),
+            })
+            .to_vec(),
+        Command::SpeakerDistance { .. } => [0, 40, 1800]
+            .map(|raw| Command::SpeakerDistance {
+                channel: KnownChannel::SurroundLeft,
+                raw,
+            })
+            .to_vec(),
+        Command::Crossover { .. } => CROSSOVER_HERTZ
+            .map(|hertz| Command::Crossover {
+                group: CrossoverGroup::Front,
+                hertz,
+            })
+            .to_vec(),
+        Command::TactileTransducerLevel(_) => {
+            [-10, 0, 10].map(Command::TactileTransducerLevel).to_vec()
+        }
+        Command::TactileTransducerLowPass(_) => CROSSOVER_HERTZ
+            .map(Command::TactileTransducerLowPass)
+            .to_vec(),
         Command::Zone2Bass(_) => [-10, 0, 10].map(Command::Zone2Bass).to_vec(),
         Command::Zone2Treble(_) => [-10, 0, 10].map(Command::Zone2Treble).to_vec(),
         Command::Zone2ChannelLevel { .. } => [Zone2Channel::FrontLeft, Zone2Channel::FrontRight]
@@ -1229,6 +1293,11 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "Z2HPFOFF",
         "Z2HDA THR",
         "Z2STBY2H",
+        "SSSPCFRO YES",
+        "SSLEV END",
+        "SSSDE END",
+        "SSCFR END",
+        "SSTTR END",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);
