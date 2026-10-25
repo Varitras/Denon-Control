@@ -24,6 +24,9 @@ const UNIT_ELEMENT: &str = "Unit";
 const MILLISECONDS_MAXIMUM_ELEMENT: &str = "MsecMax";
 const LIST_ELEMENT: &str = "List";
 const INDEX_ATTRIBUTE: &str = "index";
+const DISPLAY_ATTRIBUTE: &str = "display";
+/// `display` values the Web Control app draws: 2 editable, 3 shown only.
+const SHOWN_DISPLAYS: [&str; 2] = ["2", "3"];
 /// Raw distances are centimetres for metres and feet (the Web Control app's conversion).
 const CENTIMETRES_PER_METRE: f32 = 100.0;
 const CENTIMETRES_PER_FOOT: f32 = 30.48;
@@ -470,7 +473,8 @@ pub struct SpeakerLayout {
     pub channels: Vec<KnownChannel>,
 }
 
-/// `None` when the page has no known unit or no maximum; indices outside the table are skipped.
+/// `None` when the page has no known unit or no maximum; indices outside the table and speakers
+/// the page does not show are skipped.
 pub fn parse_speaker_layout(page: &XmlElement) -> Option<SpeakerLayout> {
     let unit = DistanceUnit::from_code(page.child_text(UNIT_ELEMENT)?)?;
     let maximum_milliseconds = page
@@ -482,6 +486,7 @@ pub fn parse_speaker_layout(page: &XmlElement) -> Option<SpeakerLayout> {
         .map(|list| {
             list.children
                 .iter()
+                .filter(|speaker| is_shown(speaker))
                 .filter_map(|speaker| speaker.attributes.get(INDEX_ATTRIBUTE)?.parse().ok())
                 .filter_map(|index: usize| DISTANCE_PAGE_CHANNELS.get(index).copied())
                 .collect()
@@ -492,6 +497,13 @@ pub fn parse_speaker_layout(page: &XmlElement) -> Option<SpeakerLayout> {
         maximum_milliseconds,
         channels,
     })
+}
+
+fn is_shown(speaker: &XmlElement) -> bool {
+    speaker
+        .attributes
+        .get(DISPLAY_ATTRIBUTE)
+        .is_some_and(|display| SHOWN_DISPLAYS.contains(&display.as_str()))
 }
 
 fn tenths(value: f32) -> f32 {

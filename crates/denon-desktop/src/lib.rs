@@ -44,6 +44,8 @@ pub struct Dashboard {
     showing_speaker_setup: Option<String>,
     /// The device menu asked for a speaker setup read; the app answers it.
     speaker_setup_read_requested: Option<String>,
+    /// The open speaker setup's device lost its connection; a reconnect empties its state.
+    speaker_setup_lost_connection: bool,
     /// The device menu asked for the search for receivers; the app answers it.
     search_requested: bool,
     /// The device menu asked to rename or remove the shown device; the app answers it.
@@ -67,6 +69,7 @@ impl Dashboard {
             dirac_read_requested: None,
             showing_speaker_setup: None,
             speaker_setup_read_requested: None,
+            speaker_setup_lost_connection: false,
             search_requested: false,
             dialog_requested: None,
             theme_applied: false,
@@ -137,6 +140,7 @@ impl Dashboard {
                 self.dirac_read_requested = device;
             }
             HeaderRequest::ShowSpeakerSetup => {
+                self.speaker_setup_lost_connection = false;
                 let device = devices.get(self.selected).map(|model| model.name.clone());
                 self.showing_speaker_setup.clone_from(&device);
                 self.speaker_setup_read_requested = device;
@@ -180,6 +184,14 @@ impl Dashboard {
             self.showing_speaker_setup = None;
             return Vec::new();
         };
+        let online = model.can_control();
+        if !online {
+            self.speaker_setup_lost_connection = true;
+        }
+        if online && self.speaker_setup_lost_connection {
+            self.speaker_setup_lost_connection = false;
+            self.speaker_setup_read_requested = Some(model.name.clone());
+        }
         let response = ui::speaker_setup::show(ctx, self.view.language, model);
         let requests = response
             .actions

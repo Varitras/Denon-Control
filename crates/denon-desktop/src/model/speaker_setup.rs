@@ -51,8 +51,9 @@ pub fn crossover_groups(
         .collect()
 }
 
-/// One step of the unit (0.01 m, 0.1 ft, 0.1 ms); `None` past the range end. Feet step from
-/// the shown tenth to the next one, so a step never lands on the same raw value.
+/// One step of the unit (0.01 m, 0.1 ft, 0.1 ms); `None` at the range end. Feet step from the
+/// shown tenth to the next one; a step past the maximum lands on it, as in the Web Control app
+/// (59.1 ft would be 1801 cm, the cap is 1800).
 pub fn distance_step(raw: u16, layout: &SpeakerLayout, up: bool) -> Option<u16> {
     let unit = layout.unit;
     let next = match unit {
@@ -68,7 +69,8 @@ pub fn distance_step(raw: u16, layout: &SpeakerLayout, up: bool) -> Option<u16> 
             }
         }
     };
-    (next <= unit.maximum_raw(layout.maximum_milliseconds)).then_some(next)
+    let next = next.min(unit.maximum_raw(layout.maximum_milliseconds));
+    (next != raw).then_some(next)
 }
 
 /// The receiver takes the setup while a Dirac filter is active, but its calibration then no
