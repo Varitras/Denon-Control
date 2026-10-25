@@ -25,9 +25,6 @@ const OFF: &str = "OFF";
 const STANDBY: &str = "STANDBY";
 const VOLUME_UP: &str = "MVUP";
 const VOLUME_DOWN: &str = "MVDOWN";
-/// Measured: `MS?` answers the sound mode followed by these tone and signal lines. Other
-/// bursts are not modelled yet: `SI?` (video and ALS lines), `MSSMART ?`/`HD?` (Dirac slot
-/// list), and the Telnet lines the device emits when another client reads over HTTP.
 /// Audio Delay and Bass Sync sets are not followed by the `MVMAX` pair (probe 2026-10-25).
 const LIMIT_REPORTING_SOUND_DETAILS: [SoundDetailKind; 7] = [
     SoundDetailKind::DialogueEnhancer,
@@ -45,6 +42,9 @@ struct VolumeLimitPair {
     real_after: Duration,
 }
 
+/// Measured: `MS?` answers the sound mode followed by these tone and signal lines. Other
+/// bursts are not modelled yet: `SI?` (video and ALS lines), `MSSMART ?`/`HD?` (Dirac slot
+/// list), and the Telnet lines the device emits when another client reads over HTTP.
 const SOUND_MODE_BURST: &[&str] = &["PSDRC", "PSLFE", "PSBAS", "PSTRE", "PSTONE CTRL", "SYSDA"];
 /// Measured 2026-10-23 on the X3800H: `Z2ON`, `Z2<source>` and `Z2QUICK<n>` answer after
 /// 2.04-2.10 s, `Z2OFF` at once.
@@ -73,8 +73,8 @@ const TACTILE_PREFIX: &str = "SSTTR";
 const TACTILE_LEVEL_PREFIX: &str = "SSTTRLEV ";
 const TACTILE_LOW_PASS_PREFIX: &str = "SSTTRLPF ";
 /// Measured 2026-10-25 (from the set to `MVMAX 98`, and to the real limit): after a distance or
-/// crossover set 0.27 s and 1.1 s; after a sound detail or `VSAUDIO` set 0.17 s and 1.0 s; after
-/// `VSSCH`, `VSMONI` or `Z2HDA` 0.18 s and 1.89 s.
+/// crossover set ~0.27 s and ~1.1 s; after a sound detail or `VSAUDIO` set 0.16-0.28 s and
+/// 0.99-1.12 s; after `VSSCH`, `VSMONI` or `Z2HDA` 0.17-0.19 s and 1.88-1.90 s.
 const SPEAKER_SETUP_LIMITS: VolumeLimitPair = VolumeLimitPair {
     wrong_after: Duration::from_millis(270),
     real_after: Duration::from_millis(1100),
@@ -811,7 +811,6 @@ fn echo_delay(line: &str) -> Option<Duration> {
     }
 }
 
-/// Distance and crossover sets; read-only lines and queries never are.
 /// When the receiver follows an echoed set with `MVMAX 98` and its real limit. A preset switch
 /// does too, inside the speaker setup burst the simulator leaves out.
 fn volume_limit_pair(line: &str) -> Option<VolumeLimitPair> {

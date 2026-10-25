@@ -748,12 +748,15 @@ impl Actor {
             StateChange::Unrecognised(line) => Some(line.clone()),
             _ => None,
         };
-        if is_wrong_volume_limit(&change) {
+        let is_held = is_wrong_volume_limit(&change);
+        let is_other_limit = !is_held && matches!(change, StateChange::MaximumVolume(_));
+        if is_held {
             self.held_volume_limit = Some((change.clone(), now + WRONG_VOLUME_LIMIT_HOLD));
-        } else {
-            if let StateChange::MaximumVolume(_) = change {
-                self.held_volume_limit = None;
-            }
+        }
+        if is_other_limit {
+            self.held_volume_limit = None;
+        }
+        if !is_held {
             self.apply(change.clone());
         }
         if let Some(line) = unrecognised {

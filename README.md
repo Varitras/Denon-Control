@@ -26,7 +26,7 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   Sync, Graphic EQ, Headphone EQ, Restorer, Audyssey LFC and Containment Amount, Center Spread,
   Speaker Virtualizer, Neural:X, Dialog Control, the IMAX settings, Effect Level, Delay Time and
   the Auro-Matic settings) and, over AppCommand0300, whether each applies in the current mode;
-  that is read again after a sound mode, Dirac slot or MultEQ change. It also reads the HDMI
+  that is read again after a sound mode, Dirac slot, MultEQ or sound detail change. It also reads the HDMI
   output, HDMI audio output, video processing, upscaler, the current source's input mode
   (including ARC/eARC), the Bluetooth transmitter and its output, speaker preset, speaker
   selection and front speakers, and once per connection over AppCommand0300 whether AirPlay,
