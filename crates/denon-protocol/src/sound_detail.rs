@@ -1,6 +1,7 @@
 //! The receiver's further sound parameters (Dialogue Enhancer, Audio Delay, IMAX, Auro-Matic …):
-//! the kinds in `SETTABLE_SOUND_DETAILS` take a set, the others are read only. Values and ranges from the FY23 protocol sheet, X3800H column, pages 6-7; every
-//! query was answered by the X3800H in the read probe of 2026-10-24.
+//! the kinds in `SETTABLE_SOUND_DETAILS` take a set, the others are read only. Values and ranges
+//! from the FY23 protocol sheet, X3800H column, pages 6-7; every query was answered by the X3800H
+//! in the read probe of 2026-10-24.
 
 use std::ops::RangeInclusive;
 
