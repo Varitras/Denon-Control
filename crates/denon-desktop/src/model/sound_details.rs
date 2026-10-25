@@ -4,8 +4,9 @@ use std::ops::{Add, RangeInclusive, Sub};
 
 use denon_core::{
     AUDIO_DELAY_MILLISECONDS, AudioState, AuroMaticMode, AuroMaticPreset, Availability,
-    BASS_SYNC_LEVELS, IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, ImaxAudio, ImaxMode,
-    ImaxSubwooferOutput, Intensity, SETTABLE_SOUND_DETAILS, SoundDetail, SoundDetailKind,
+    BASS_SYNC_LEVELS, DELAY_TIME_MILLISECONDS, EFFECT_LEVEL_DECIBELS, IMAX_HIGH_PASS_HERTZ,
+    IMAX_LOW_PASS_HERTZ, ImaxAudio, ImaxMode, ImaxSubwooferOutput, Intensity,
+    SETTABLE_SOUND_DETAILS, SoundDetail, SoundDetailKind,
 };
 
 use crate::model::action::{Action, ControlId};
@@ -119,6 +120,16 @@ fn sound_step(detail: SoundDetail) -> Option<Step> {
             SoundDetail::AudioDelay,
         )),
         SoundDetail::BassSync(level) => Some(step(level, &BASS_SYNC_LEVELS, SoundDetail::BassSync)),
+        SoundDetail::EffectLevel(decibels) => Some(step(
+            decibels,
+            &EFFECT_LEVEL_DECIBELS,
+            SoundDetail::EffectLevel,
+        )),
+        SoundDetail::DelayTime(milliseconds) => Some(step(
+            milliseconds,
+            &DELAY_TIME_MILLISECONDS,
+            SoundDetail::DelayTime,
+        )),
         // Choices instead, or shown only.
         SoundDetail::DialogueEnhancer(_)
         | SoundDetail::SpeakerVirtualizer(_)
@@ -135,8 +146,6 @@ fn sound_step(detail: SoundDetail) -> Option<Step> {
         | SoundDetail::CenterSpread(_)
         | SoundDetail::NeuralX(_)
         | SoundDetail::DialogControl(_)
-        | SoundDetail::EffectLevel(_)
-        | SoundDetail::DelayTime(_)
         | SoundDetail::AuroMaticPreset(_)
         | SoundDetail::AuroMaticStrength(_)
         | SoundDetail::AuroMaticMode(_) => None,
