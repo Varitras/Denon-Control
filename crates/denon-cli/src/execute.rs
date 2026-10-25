@@ -155,6 +155,16 @@ async fn read_from(
             let map = handle.read_speaker_map().await?;
             output::write_speaker_map(stdout, &map, json)?;
         }
+        ReadAction::SpeakerSetup => {
+            let layout = handle.read_speaker_setup().await?;
+            let snapshot = handle.snapshot();
+            output::write_speaker_setup(
+                stdout,
+                &snapshot.state.speaker_setup,
+                layout.as_ref(),
+                json,
+            )?;
+        }
         ReadAction::Snapshot => {
             // Read after going online in the background; the snapshot must not miss them.
             handle.read_sound_mode_menu().await?;

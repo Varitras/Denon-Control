@@ -13,9 +13,7 @@ use super::widgets::{
 };
 use crate::model::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
-use crate::model::speaker_setup::{
-    crossover_groups, dirac_warning, distance_step, distance_value, speaker_rows,
-};
+use crate::model::speaker_setup::{crossover_groups, dirac_warning, distance_step, speaker_rows};
 use crate::text::{Language, Text, decibels, measure, tr};
 
 const MODAL_ID: &str = "speaker-setup";
@@ -178,8 +176,8 @@ fn distance_row(
     let value_text = raw.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
         |raw| {
-            let distance = distance_value(raw, layout.unit);
-            measure(language, distance.value, distance.decimals, distance.unit)
+            let unit = layout.unit;
+            measure(language, unit.value(raw), unit.decimals(), unit.symbol())
         },
     );
     let next = |up: bool| distance_step(raw?, layout, up);

@@ -24,6 +24,14 @@ const UNIT_ELEMENT: &str = "Unit";
 const MILLISECONDS_MAXIMUM_ELEMENT: &str = "MsecMax";
 const LIST_ELEMENT: &str = "List";
 const INDEX_ATTRIBUTE: &str = "index";
+/// Raw distances are centimetres for metres and feet (the Web Control app's conversion).
+const CENTIMETRES_PER_METRE: f32 = 100.0;
+const CENTIMETRES_PER_FOOT: f32 = 30.48;
+/// Raw milliseconds are tenths.
+const RAW_PER_MILLISECOND: f32 = 10.0;
+const TENTHS_PER_UNIT: f32 = 10.0;
+const METRE_DECIMALS: usize = 2;
+const TENTH_DECIMALS: usize = 1;
 /// The distances page's own speaker index table (the receiver's Web Control script, distances component);
 /// the level and crossover pages use other tables.
 const DISTANCE_PAGE_CHANNELS: [KnownChannel; 34] = [
@@ -319,6 +327,19 @@ pub struct TactileTransducer {
 }
 
 impl SpeakerSetup {
+    /// The layout's speakers in page order; without a layout every channel with a reported
+    /// level, in `KnownChannel::ALL` order.
+    pub fn present_channels(&self, layout: Option<&SpeakerLayout>) -> Vec<KnownChannel> {
+        if let Some(layout) = layout {
+            return layout.channels.clone();
+        }
+        KnownChannel::ALL
+            .iter()
+            .copied()
+            .filter(|channel| self.levels.contains_key(&Channel::Known(*channel)))
+            .collect()
+    }
+
     /// `true` when the stored value changed.
     pub(crate) fn store(&mut self, line: &SpeakerSetupLine) -> bool {
         match line {
@@ -375,6 +396,54 @@ pub enum DistanceUnit {
 }
 
 impl DistanceUnit {
+    /// The distance in this unit; feet are rounded to the tenth the Web Control app shows.
+    pub fn value(self, raw: u16) -> f32 {
+        let raw = f32::from(raw);
+        match self {
+            Self::Metres => raw / CENTIMETRES_PER_METRE,
+            Self::Feet => tenths(raw / CENTIMETRES_PER_FOOT),
+            Self::Milliseconds => raw / RAW_PER_MILLISECOND,
+        }
+    }
+
+    /// The raw value for a distance in this unit; `None` below zero or past `u16`.
+    pub fn raw(self, value: f32) -> Option<u16> {
+        let raw = match self {
+            Self::Metres => value * CENTIMETRES_PER_METRE,
+            Self::Feet => value * CENTIMETRES_PER_FOOT,
+            Self::Milliseconds => value * RAW_PER_MILLISECOND,
+        }
+        .round();
+        let within = (0.0..=f32::from(u16::MAX)).contains(&raw);
+        within.then_some(raw as u16)
+    }
+
+    /// Decimals the Web Control app shows: 0.01 m, 0.1 ft, 0.1 ms.
+    pub fn decimals(self) -> usize {
+        match self {
+            Self::Metres => METRE_DECIMALS,
+            Self::Feet | Self::Milliseconds => TENTH_DECIMALS,
+        }
+    }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Metres => "m",
+            Self::Feet => "ft",
+            Self::Milliseconds => "ms",
+        }
+    }
+
+    /// The largest raw value: 18.00 m (also for feet), `<MsecMax>` for milliseconds.
+    pub fn maximum_raw(self, maximum_milliseconds: u16) -> u16 {
+        match self {
+            Self::Metres | Self::Feet => MAXIMUM_DISTANCE_RAW,
+            Self::Milliseconds => self
+                .raw(f32::from(maximum_milliseconds))
+                .unwrap_or(MAXIMUM_DISTANCE_RAW),
+        }
+    }
+
     fn from_code(code: &str) -> Option<Self> {
         match code {
             "1" => Some(Self::Metres),
@@ -417,4 +486,8 @@ pub fn parse_speaker_layout(page: &XmlElement) -> Option<SpeakerLayout> {
         maximum_milliseconds,
         channels,
     })
+}
+
+fn tenths(value: f32) -> f32 {
+    (value * TENTHS_PER_UNIT).round() / TENTHS_PER_UNIT
 }

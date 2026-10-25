@@ -10,6 +10,7 @@ use super::layout::{
     write_json,
 };
 use super::sound_detail::{availability_name, sound_detail_text};
+use super::speaker_setup::speaker_setup_text;
 use super::status::{StatusReport, connection_name};
 use super::zone2_setting::zone2_setting_text;
 
@@ -210,8 +211,9 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             None,
             format!("{} {}", detail.kind().slug(), sound_detail_text(detail)),
         ),
-        // Filled in with the CLI task of the speaker setup.
-        Changed::SpeakerSetup(_) => WatchLine::new("speaker_setup", None, String::new()),
+        Changed::SpeakerSetup(line) => {
+            WatchLine::new("speaker_setup", None, speaker_setup_text(line))
+        }
         Changed::Zone2Setting(setting) => WatchLine::new(
             "zone2_setting",
             None,

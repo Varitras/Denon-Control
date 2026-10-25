@@ -314,3 +314,23 @@ fn layout_units() {
     assert_eq!(with_unit("2"), Some(DistanceUnit::Feet));
     assert_eq!(with_unit("9"), None);
 }
+
+#[test]
+fn distance_units_convert_like_the_web_control_app() {
+    assert_eq!(DistanceUnit::Metres.value(40), 0.4);
+    assert_eq!(DistanceUnit::Feet.value(40), 1.3);
+    assert_eq!(DistanceUnit::Milliseconds.value(40), 4.0);
+    assert_eq!(DistanceUnit::Feet.raw(1.4), Some(43));
+    assert_eq!(DistanceUnit::Metres.raw(-0.01), None);
+    assert_eq!(
+        [
+            DistanceUnit::Metres,
+            DistanceUnit::Feet,
+            DistanceUnit::Milliseconds
+        ]
+        .map(|unit| (unit.decimals(), unit.symbol())),
+        [(2, "m"), (1, "ft"), (1, "ms")]
+    );
+    assert_eq!(DistanceUnit::Milliseconds.maximum_raw(50), 500);
+    assert_eq!(DistanceUnit::Feet.maximum_raw(50), 1800);
+}
