@@ -1,6 +1,7 @@
 //! Checks against a physical receiver. They run only with `DENON_TEST_HOST=<address>` and
 //! `--ignored`; the address never enters the repository. The one check that writes also needs
-//! `DENON_TEST_ALLOW_WRITES=1` and restores every value it changed.
+//! `DENON_TEST_ALLOW_WRITES=1`; it returns every value it changes to flat, also after a failed
+//! step.
 
 use std::time::Duration;
 
@@ -10,12 +11,14 @@ use denon_core::{
 };
 use tokio::sync::broadcast;
 
+/// Name, value at the start and the set command of one zone 2 value.
+type Zone2Value = (&'static str, Option<i8>, fn(i8) -> Command);
+
 const HOST_VARIABLE: &str = "DENON_TEST_HOST";
 const WRITES_VARIABLE: &str = "DENON_TEST_ALLOW_WRITES";
 const WRITES_ALLOWED: &str = "1";
-
-/// Name, value at the start and the set command of one zone 2 value.
-type Zone2Value = (&'static str, Option<i8>, fn(i8) -> Command);
+/// One step up and one down from flat, each returned to flat at once.
+const STEPS_FROM_FLAT: [i8; 2] = [1, -1];
 const ONLINE_DEADLINE: Duration = Duration::from_secs(10);
 /// Every Telnet query ends with it; a set command never does.
 const QUERY_MARK: char = '?';
@@ -112,31 +115,48 @@ async fn real_receiver_sets_and_restores_zone2_settings() {
         .await
         .expect("zone 2 settings read");
     let start = handle.snapshot().state.zone2_settings;
-    let front_left = |decibels| Command::Zone2ChannelLevel {
-        channel: Zone2Channel::FrontLeft,
-        decibels,
-    };
-    let values: [Zone2Value; 3] = [
+    let values: [Zone2Value; 4] = [
         ("bass", start.bass, Command::Zone2Bass),
         ("treble", start.treble, Command::Zone2Treble),
-        ("front left", start.front_left, front_left),
+        ("front left", start.front_left, front_left_level),
+        ("front right", start.front_right, front_right_level),
     ];
-    // Checked before the first write, so a refused start changes nothing.
+    // Checked before the first write: the check only ever returns a value to flat.
     for (name, value, _) in &values {
         assert_eq!(*value, Some(0), "zone 2 {name} must start flat");
     }
+    // Every step is followed by the return to flat, also after a failure, so a refused or
+    // unconfirmed step leaves no value changed.
+    let mut failures = Vec::new();
     for (name, _, command) in values {
-        for decibels in [1, 0] {
-            handle
-                .send(command(decibels))
-                .await
-                .unwrap_or_else(|error| panic!("zone 2 {name} {decibels} dB: {error}"));
+        for step in STEPS_FROM_FLAT {
+            for decibels in [step, 0] {
+                if let Err(error) = handle.send(command(decibels)).await {
+                    failures.push(format!("zone 2 {name} {decibels} dB: {error}"));
+                }
+            }
         }
     }
     handle
         .read_zone2_settings()
         .await
         .expect("zone 2 settings read");
-    assert_eq!(handle.snapshot().state.zone2_settings, start);
+    let end = handle.snapshot().state.zone2_settings;
     handle.shutdown().await;
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(end, start);
+}
+
+fn front_left_level(decibels: i8) -> Command {
+    Command::Zone2ChannelLevel {
+        channel: Zone2Channel::FrontLeft,
+        decibels,
+    }
+}
+
+fn front_right_level(decibels: i8) -> Command {
+    Command::Zone2ChannelLevel {
+        channel: Zone2Channel::FrontRight,
+        decibels,
+    }
 }
