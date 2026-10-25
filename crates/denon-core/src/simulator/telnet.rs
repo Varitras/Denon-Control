@@ -718,6 +718,16 @@ mod tests {
         assert_eq!(answer(&mut state, "MU?"), ["MUON"]);
     }
 
+    /// Measured 2026-10-25: a level set echoes both channels, also with zone 2 off.
+    #[test]
+    fn zone2_level_set_echoes_both_channels() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert_eq!(answer(&mut state, "Z2CVFL 51"), ["Z2CVFL 51", "Z2CVFR 50"]);
+        assert_eq!(answer(&mut state, "Z2CV?"), ["Z2CVFL 51", "Z2CVFR 50"]);
+        assert_eq!(answer(&mut state, "Z2PSBAS 52"), ["Z2PSBAS 52"]);
+        assert_eq!(answer(&mut state, "Z2PSBAS ?"), ["Z2PSBAS 52"]);
+    }
+
     #[test]
     fn set_commands_change_state_and_echo_to_everyone() {
         let mut state = state(SimulatorProfile::X3800h);

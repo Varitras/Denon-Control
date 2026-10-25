@@ -14,7 +14,8 @@ use denon_protocol::{
     KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
     KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SoundDetail,
     SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, Volume, VolumeDisplay,
-    Zone,
+    Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2SettingKind,
+    Zone2Settings,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -22,7 +23,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 /// The last query sent after going online.
-const LAST_ONLINE_READ: &str = "PSFRONT?";
+const LAST_ONLINE_READ: &str = "Z2STBY?";
 /// Simulated time; generous because synchronisation alone takes a few seconds of it.
 const EVENT_DEADLINE: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -127,13 +128,18 @@ async fn start_online_settled(
     broadcast::Receiver<Event>,
 ) {
     let (receiver, handle, events) = start_online(profile).await;
-    while !receiver
-        .sent_lines()
-        .iter()
-        .any(|(_, line)| line == LAST_ONLINE_READ)
-    {
-        tokio::time::sleep(SIMULATOR_INTERVAL).await;
-    }
+    let settled = async {
+        while !receiver
+            .sent_lines()
+            .iter()
+            .any(|(_, line)| line == LAST_ONLINE_READ)
+        {
+            tokio::time::sleep(SIMULATOR_INTERVAL).await;
+        }
+    };
+    tokio::time::timeout(EVENT_DEADLINE, settled)
+        .await
+        .expect("last online read sent");
     (receiver, handle, events)
 }
 
@@ -1482,4 +1488,94 @@ async fn receiver_without_device_details_still_goes_online() {
     tokio::time::sleep(EVENT_DEADLINE / 10).await;
     assert!(handle.snapshot().state.device.details.is_empty());
     assert_eq!(handle.snapshot().connection, ConnectionState::Online);
+}
+
+fn is_zone2_setting_query(line: &str) -> bool {
+    Zone2SettingKind::ALL
+        .iter()
+        .any(|kind| kind.query() == line)
+}
+
+#[tokio::test(start_paused = true)]
+async fn zone2_settings_are_read_after_going_online() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.zone2_settings.auto_standby.is_some()
+    })
+    .await;
+    let settings = handle.snapshot().state.zone2_settings;
+    assert_eq!(
+        settings,
+        Zone2Settings {
+            bass: Some(0),
+            treble: Some(0),
+            front_left: Some(0),
+            front_right: Some(0),
+            channels: Some(Zone2Channels::Stereo),
+            high_pass: Some(false),
+            hdmi_audio: Some(Zone2HdmiAudio::Through),
+            auto_standby: Some(Zone2AutoStandby::TwoHours),
+        }
+    );
+}
+
+/// `Z2CV?` answers both levels; the round must not ask per channel.
+#[tokio::test(start_paused = true)]
+async fn zone2_level_query_is_sent_once() {
+    let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let count = sent(&receiver)
+        .iter()
+        .filter(|line| line.as_str() == "Z2CV?")
+        .count();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn zone2_settings_are_queried_after_the_synchronisation_round() {
+    let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let lines = sent(&receiver);
+    let last_round_query = lines
+        .iter()
+        .rposition(|line| line == "SSSOD ?")
+        .expect("round sent");
+    let first_zone2_query = lines
+        .iter()
+        .position(|line| is_zone2_setting_query(line))
+        .expect("zone 2 settings sent");
+    assert!(first_zone2_query > last_round_query, "{lines:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn receiver_without_zone2_setting_answers_stays_online() {
+    let (_receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3600h).await;
+    tokio::time::sleep(CONFIRM_DEADLINE * 2).await;
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.state.zone2_settings, Zone2Settings::default());
+    assert_eq!(snapshot.connection, ConnectionState::Online);
+    let unexpected = events.try_recv();
+    assert!(
+        !matches!(unexpected, Ok(Event::Connection(_))),
+        "{unexpected:?}"
+    );
+}
+
+/// Measured 2026-10-25: zone 2 tone and levels are set and echoed while zone 2 is off.
+#[tokio::test(start_paused = true)]
+async fn zone2_bass_set_is_confirmed_with_zone2_off() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    assert_eq!(handle.snapshot().state.zone2.power, Some(false));
+    handle.send(Command::Zone2Bass(2)).await.expect("confirmed");
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.state.zone2_settings.bass, Some(2));
+    assert_eq!(snapshot.state.zone2.power, Some(false));
+    handle
+        .send(Command::Zone2ChannelLevel {
+            channel: Zone2Channel::FrontRight,
+            decibels: -3,
+        })
+        .await
+        .expect("confirmed");
+    let settings = handle.snapshot().state.zone2_settings;
+    assert_eq!(settings.front_right, Some(-3));
+    assert_eq!(settings.front_left, Some(0));
 }
