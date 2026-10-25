@@ -184,8 +184,9 @@ impl SpeakerSetupKind {
         Self::TactileTransducer,
     ];
 
-    /// Lists that end with `<family> END`; a query of these is complete only then, ~0.4 s after
-    /// its first line (probe 2026-10-25). `SSSPC` has no end marker.
+    /// Lists that end with `<family> END`; a query of these is complete only then, up to 0.42 s
+    /// after its first line (`SSLEV`; `SSCFR` 0.16 s, `SSTTR` 0.03 s, probe 2026-10-25). `SSSPC`
+    /// has no end marker.
     pub fn has_end_marker(self) -> bool {
         !matches!(self, Self::Configuration)
     }

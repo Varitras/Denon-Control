@@ -88,6 +88,8 @@ pub struct DeviceModel {
     pub dirac_details: Option<DiracDetails>,
     /// Read on demand only, like the Dirac details.
     pub speaker_setup_details: Option<SpeakerSetupDetails>,
+    /// A reconnect emptied a speaker setup that was read; see `take_speaker_setup_reread`.
+    speaker_setup_reread: bool,
     pub connection: ConnectionState,
     /// Always the receiver's own report; a control shows this, never what was clicked.
     pub state: ReceiverState,
@@ -103,6 +105,7 @@ impl DeviceModel {
             name: name.into(),
             dirac_details: None,
             speaker_setup_details: None,
+            speaker_setup_reread: false,
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,
@@ -132,7 +135,18 @@ impl DeviceModel {
     }
 
     fn set_connection(&mut self, connection: ConnectionState) {
+        let was_offline = self.connection != ConnectionState::Online;
+        let back_online = was_offline && connection == ConnectionState::Online;
+        if back_online && self.speaker_setup_details.is_some() {
+            self.speaker_setup_reread = true;
+        }
         self.connection = connection;
+    }
+
+    /// Whether the speaker setup must be read again: it was read before and a reconnect emptied
+    /// the state. Answered once; seen while handling events, so also with the window minimised.
+    pub fn take_speaker_setup_reread(&mut self) -> bool {
+        std::mem::take(&mut self.speaker_setup_reread)
     }
 
     pub fn status(&self) -> DeviceStatus {

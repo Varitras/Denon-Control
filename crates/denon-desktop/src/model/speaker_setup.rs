@@ -69,8 +69,15 @@ pub fn distance_step(raw: u16, layout: &SpeakerLayout, up: bool) -> Option<u16> 
             }
         }
     };
-    let next = next.min(unit.maximum_raw(layout.maximum_milliseconds));
-    (next != raw).then_some(next)
+    let maximum = unit.maximum_raw(layout.maximum_milliseconds);
+    // Above the maximum (a value set elsewhere), "up" has nowhere to go and must not shrink it.
+    if up && raw >= maximum {
+        return None;
+    }
+    if up {
+        return Some(next.min(maximum));
+    }
+    Some(next)
 }
 
 /// The receiver takes the setup while a Dirac filter is active, but its calibration then no

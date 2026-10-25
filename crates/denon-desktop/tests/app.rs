@@ -1150,3 +1150,29 @@ async fn speaker_setup_menu_reads_the_setup() {
         .await;
     assert!(running.harness.query_by_label("4.0 ms").is_some());
 }
+
+/// A reconnect empties the state; the app reads the speaker setup
+/// again on its own, from the events, not from the drawn dialog.
+#[tokio::test]
+async fn speaker_setup_is_read_again_after_a_reconnect() {
+    let mut running = Running::online().await;
+    running
+        .harness
+        .get_by_label(english(Text::DeviceMenu))
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::SpeakerSetup))
+        .click();
+    running
+        .step_until(|harness| harness.query_by_label("4.0 ms").is_some())
+        .await;
+    running.simulator.drop_connections();
+    running
+        .step_until(|harness| harness.query_by_label("4.0 ms").is_none())
+        .await;
+    running
+        .step_until(|harness| harness.query_by_label("4.0 ms").is_some())
+        .await;
+}

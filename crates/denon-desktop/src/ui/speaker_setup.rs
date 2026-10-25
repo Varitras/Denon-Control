@@ -3,7 +3,7 @@
 //! and reports actions; the rows come from `model::speaker_setup`.
 
 use denon_core::{
-    CROSSOVER_HERTZ, ChannelLevel, KnownChannel, LEVEL_LIMIT_DECIBELS, SpeakerLayout,
+    CROSSOVER_HERTZ, ChannelLevel, KnownChannel, LEVEL_LIMIT_DECIBELS, SpeakerLayout, SpeakerSetup,
     TACTILE_LEVEL_DECIBELS,
 };
 use eframe::egui::{Context, Id, Modal, ScrollArea, Ui};
@@ -72,6 +72,12 @@ fn setup_sections(
         ui.add_space(SECTION_GAP);
     }
     let setup = &model.state.speaker_setup;
+    // A model that answers none of the setup queries (and no distances page) has nothing to show.
+    let reported_nothing = *setup == SpeakerSetup::default() && layout.is_none();
+    if reported_nothing {
+        ui.label(tr(language, Text::SpeakerSetupEmpty));
+        return;
+    }
     section_label(ui, tr(language, Text::SpeakerConfiguration));
     for (name, value) in &setup.configuration {
         value_row(ui, name, value);
