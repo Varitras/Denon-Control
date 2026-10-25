@@ -7,7 +7,7 @@ use crate::change::{
     StateChange, Zone,
 };
 use crate::device_detail::DeviceDetail;
-use crate::level::LEVEL_ZERO;
+use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
 use crate::sound_detail::SoundDetailKind;
 use crate::speaker_setup::{SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::{Zone2Channel, Zone2Setting};
@@ -45,7 +45,6 @@ const DEVICE_INFO_FIRMWARE_PARTS: &[&str] = &[
 const ZONE2_SETTING_FAMILIES: &[&str] = &["CV", "HPF", "STBY", "PS", "CS", "HDA"];
 /// Factory names (`SSFUNGDN…`) and group markers (`SSFUNGAR…`) share the `SSFUN` prefix.
 const SOURCE_NAME_SUBFAMILIES: &[&str] = &["GDN", "GAR"];
-const BASS_TREBLE_DIGITS: usize = 2;
 const LFE_DIGITS: usize = 2;
 const MAXIMUM_SLEEP_DIGITS: usize = 3;
 /// `PSSWL 50` without an index is the first subwoofer.
@@ -361,7 +360,7 @@ fn number<T: FromStr>(value: &str) -> Option<T> {
 
 /// `PSBAS`/`PSTRE` use whole dB steps around 50 = 0 dB.
 fn bass_treble(value: &str) -> Option<i8> {
-    if value.len() != BASS_TREBLE_DIGITS {
+    if value.len() != LEVEL_DIGITS {
         return None;
     }
     number::<i8>(value).map(|raw| raw - LEVEL_ZERO)

@@ -107,7 +107,7 @@ fn zone2_setting_controls(
             down: stepper.can_step_down,
             up: stepper.can_step_up,
         };
-        let pending = model.pending().is_pending(stepper.control);
+        let pending = model.pending().is_pending(stepper.target.control());
         let label = tr(language, stepper.label);
         let step = ui
             .push_id(("zone2-setting", label), |ui| {

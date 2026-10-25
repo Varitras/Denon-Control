@@ -12,10 +12,39 @@ use crate::model::action::{Action, ControlId};
 use crate::model::device_details::DetailRow;
 use crate::text::Text;
 
+/// Zone 2 accepts whole dB only.
+const STEP_DECIBELS: i8 = 1;
+
+/// What a zone 2 stepper sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zone2StepTarget {
+    Bass,
+    Treble,
+    ChannelLevel(Zone2Channel),
+}
+
+impl Zone2StepTarget {
+    pub fn control(self) -> ControlId {
+        match self {
+            Self::Bass => ControlId::Zone2Bass,
+            Self::Treble => ControlId::Zone2Treble,
+            Self::ChannelLevel(channel) => ControlId::Zone2ChannelLevel(channel),
+        }
+    }
+
+    fn action(self, decibels: i8) -> Action {
+        match self {
+            Self::Bass => Action::Zone2Bass(decibels),
+            Self::Treble => Action::Zone2Treble(decibels),
+            Self::ChannelLevel(channel) => Action::Zone2ChannelLevel { channel, decibels },
+        }
+    }
+}
+
 /// One 1 dB stepper; `None` while the receiver has not reported the value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Zone2Stepper {
-    pub control: ControlId,
+    pub target: Zone2StepTarget,
     pub label: Text,
     pub decibels: Option<i8>,
     pub can_step_down: bool,
@@ -24,13 +53,13 @@ pub struct Zone2Stepper {
 
 impl Zone2Stepper {
     fn new(
-        control: ControlId,
+        target: Zone2StepTarget,
         label: Text,
         decibels: Option<i8>,
         range: &RangeInclusive<i8>,
     ) -> Self {
         Self {
-            control,
+            target,
             label,
             decibels,
             can_step_down: decibels.is_some_and(|level| level > *range.start()),
@@ -40,17 +69,9 @@ impl Zone2Stepper {
 
     /// The action for one step from the reported value; `None` while it is unknown.
     pub fn step(&self, up: bool) -> Option<Action> {
-        let step = if up { 1 } else { -1 };
+        let step = if up { STEP_DECIBELS } else { -STEP_DECIBELS };
         let decibels = self.decibels? + step;
-        let action = match self.control {
-            ControlId::Zone2Bass => Action::Zone2Bass(decibels),
-            ControlId::Zone2Treble => Action::Zone2Treble(decibels),
-            ControlId::Zone2ChannelLevel(channel) => {
-                Action::Zone2ChannelLevel { channel, decibels }
-            }
-            _ => return None,
-        };
-        Some(action)
+        Some(self.target.action(decibels))
     }
 }
 
@@ -58,25 +79,25 @@ impl Zone2Stepper {
 pub fn zone2_steppers(settings: &Zone2Settings) -> [Zone2Stepper; 4] {
     [
         Zone2Stepper::new(
-            ControlId::Zone2Bass,
+            Zone2StepTarget::Bass,
             Text::Bass,
             settings.bass,
             &ZONE2_BASS_TREBLE_DECIBELS,
         ),
         Zone2Stepper::new(
-            ControlId::Zone2Treble,
+            Zone2StepTarget::Treble,
             Text::Treble,
             settings.treble,
             &ZONE2_BASS_TREBLE_DECIBELS,
         ),
         Zone2Stepper::new(
-            ControlId::Zone2ChannelLevel(Zone2Channel::FrontLeft),
+            Zone2StepTarget::ChannelLevel(Zone2Channel::FrontLeft),
             Text::FrontLeft,
             settings.front_left,
             &ZONE2_CHANNEL_LEVEL_DECIBELS,
         ),
         Zone2Stepper::new(
-            ControlId::Zone2ChannelLevel(Zone2Channel::FrontRight),
+            Zone2StepTarget::ChannelLevel(Zone2Channel::FrontRight),
             Text::FrontRight,
             settings.front_right,
             &ZONE2_CHANNEL_LEVEL_DECIBELS,
@@ -137,7 +158,7 @@ mod tests {
             ..Zone2Settings::default()
         };
         let [bass, treble, left, right] = zone2_steppers(&settings);
-        assert_eq!(bass.control, ControlId::Zone2Bass);
+        assert_eq!(bass.target.control(), ControlId::Zone2Bass);
         assert_eq!((bass.can_step_down, bass.can_step_up), (true, false));
         assert_eq!((treble.can_step_down, treble.can_step_up), (false, true));
         assert_eq!(left.label, Text::FrontLeft);

@@ -4,13 +4,12 @@
 
 use std::ops::RangeInclusive;
 
-use crate::level::LEVEL_ZERO;
+use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
 
 /// `Z2PSBAS`/`Z2PSTRE` `40`-`60`; the sheet's "00=0dB" contradicts its own range, 50 is 0 dB.
 pub const ZONE2_BASS_TREBLE_DECIBELS: RangeInclusive<i8> = -10..=10;
 /// `Z2CVFL`/`Z2CVFR` `38`-`62` in whole dB, unlike the main zone's half steps.
 pub const ZONE2_CHANNEL_LEVEL_DECIBELS: RangeInclusive<i8> = -12..=12;
-const LEVEL_DIGITS: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Zone2Channel {
