@@ -1761,3 +1761,25 @@ async fn volume_limit_after_the_wrong_one_is_taken() {
     })
     .await;
 }
+
+/// Device check 2026-10-25: sets 0.1 s apart produced one `MVMAX 98` and one real limit; the next
+/// setup line re-armed the window and the real limit was skipped too.
+#[tokio::test(start_paused = true)]
+async fn quick_setup_changes_keep_the_real_volume_limit() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    for line in [
+        "SSSDESL 0041",
+        "SSCFRFRO 090",
+        "MVMAX 98",
+        "SSCFRFRO 080",
+        "MVMAX 70",
+    ] {
+        receiver.inject_line(line);
+        tokio::time::sleep(SIMULATOR_INTERVAL).await;
+    }
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.maximum_volume == Some(volume("70"))
+    })
+    .await;
+    assert!(!saw_volume_limit(&mut events, volume("98")));
+}

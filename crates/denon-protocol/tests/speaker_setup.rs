@@ -344,3 +344,18 @@ fn distance_units_convert_like_the_web_control_app() {
     assert_eq!(DistanceUnit::Milliseconds.maximum_raw(50), 500);
     assert_eq!(DistanceUnit::Feet.maximum_raw(50), 1800);
 }
+
+/// The Web Control app draws a speaker only with `display` 2 (editable) or
+/// 3 (shown); any other or no `display` is not a present speaker.
+#[test]
+fn layout_skips_speakers_the_page_does_not_show() {
+    let page = LAYOUT_PAGE.replace(
+        "<Speaker index=\"0\" display=\"3\">0</Speaker>",
+        "<Speaker index=\"0\" display=\"2\">0</Speaker><Speaker index=\"2\" display=\"1\">0</Speaker><Speaker index=\"9\">0</Speaker>",
+    );
+    let layout = parse_speaker_layout(&parse_xml_tree(&page).unwrap()).expect("layout");
+    assert_eq!(layout.channels[0], KnownChannel::FrontLeft);
+    assert!(!layout.channels.contains(&KnownChannel::Center));
+    assert!(!layout.channels.contains(&KnownChannel::SurroundBackLeft));
+    assert_eq!(layout.channels.len(), 6);
+}
