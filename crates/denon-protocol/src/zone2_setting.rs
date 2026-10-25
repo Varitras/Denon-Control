@@ -5,7 +5,7 @@
 use std::ops::RangeInclusive;
 
 use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
-use crate::telnet::{switch, switch_token};
+use crate::telnet::{find_token, switch, switch_token};
 
 /// `Z2PSBAS`/`Z2PSTRE` `40`-`60`; the sheet's "00=0dB" contradicts its own range, 50 is 0 dB.
 pub const ZONE2_BASS_TREBLE_DECIBELS: RangeInclusive<i8> = -10..=10;
@@ -195,10 +195,7 @@ impl Zone2Setting {
 
     /// `Z2CS…`, no separator.
     pub(crate) fn channels(value: &str) -> Option<Self> {
-        Zone2Channels::ALL
-            .into_iter()
-            .find(|channels| channels.token() == value)
-            .map(Self::Channels)
+        find_token(&Zone2Channels::ALL, Zone2Channels::token, value).map(Self::Channels)
     }
 
     /// `Z2HPF…`, no separator.
@@ -207,18 +204,12 @@ impl Zone2Setting {
     }
 
     pub(crate) fn hdmi_audio(value: &str) -> Option<Self> {
-        Zone2HdmiAudio::ALL
-            .into_iter()
-            .find(|audio| audio.token() == value)
-            .map(Self::HdmiAudio)
+        find_token(&Zone2HdmiAudio::ALL, Zone2HdmiAudio::token, value).map(Self::HdmiAudio)
     }
 
     /// `Z2STBY…`, no separator.
     pub(crate) fn auto_standby(value: &str) -> Option<Self> {
-        Zone2AutoStandby::ALL
-            .into_iter()
-            .find(|standby| standby.token() == value)
-            .map(Self::AutoStandby)
+        find_token(&Zone2AutoStandby::ALL, Zone2AutoStandby::token, value).map(Self::AutoStandby)
     }
 
     /// The answer form, which is also the set form.
