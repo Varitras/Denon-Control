@@ -9,6 +9,7 @@ use crate::change::{
 use crate::device_detail::DeviceDetail;
 use crate::level::LEVEL_ZERO;
 use crate::sound_detail::SoundDetailKind;
+use crate::speaker_setup::SpeakerSetupLine;
 use crate::zone2_setting::{Zone2Channel, Zone2Setting};
 use crate::{ChannelLevel, Volume};
 
@@ -195,6 +196,27 @@ const RULES: &[(&str, Rule)] = &[
     ("PSFRONT ", |value| {
         DeviceDetail::front_speakers(value).map(StateChange::DeviceDetail)
     }),
+    ("SSSPC", |value| {
+        speaker_setup(SpeakerSetupLine::configuration(value))
+    }),
+    ("SSLEV", |value| {
+        speaker_setup(SpeakerSetupLine::level(value))
+    }),
+    ("SSSDE", |value| {
+        speaker_setup(SpeakerSetupLine::distance(value))
+    }),
+    ("SSCFR", |value| {
+        speaker_setup(SpeakerSetupLine::crossover(value))
+    }),
+    ("SSTTR ", |value| {
+        speaker_setup(SpeakerSetupLine::tactile_transducer_on(value))
+    }),
+    ("SSTTRLEV ", |value| {
+        speaker_setup(SpeakerSetupLine::tactile_transducer_level(value))
+    }),
+    ("SSTTRLPF ", |value| {
+        speaker_setup(SpeakerSetupLine::tactile_transducer_low_pass(value))
+    }),
     ("PSDEH ", |value| {
         sound_detail(SoundDetailKind::DialogueEnhancer, value)
     }),
@@ -353,6 +375,10 @@ fn zone_volume(zone: Zone, value: &str) -> Option<StateChange> {
 
 fn zone_mute(zone: Zone, value: &str) -> Option<StateChange> {
     on_off(value).map(|muted| StateChange::ZoneMute { zone, muted })
+}
+
+fn speaker_setup(line: Option<SpeakerSetupLine>) -> Option<StateChange> {
+    line.map(StateChange::SpeakerSetup)
 }
 
 fn zone2_setting(setting: Option<Zone2Setting>) -> Option<StateChange> {

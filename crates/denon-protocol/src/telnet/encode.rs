@@ -164,7 +164,8 @@ fn requirement(command: &Command) -> Option<Requirement> {
             | QueryTarget::SoundModeMenu
             | QueryTarget::SoundModeCategory
             | QueryTarget::SoundDetail(_)
-            | QueryTarget::DeviceDetail(_),
+            | QueryTarget::DeviceDetail(_)
+            | QueryTarget::SpeakerSetup(_),
         ) => None,
     }
 }
@@ -269,6 +270,7 @@ impl QueryTarget {
             Self::SoundDetail(kind) => kind.query(),
             Self::DeviceDetail(kind) => kind.answering_query(),
             Self::Zone2Setting(kind) => kind.query(),
+            Self::SpeakerSetup(kind) => kind.query(),
             Self::Zone2QuickSelect => "Z2QUICK ?",
             Self::SoundModeMenu => "OPSMLALL ?",
             Self::SoundModeCategory => "SSSMG ?",

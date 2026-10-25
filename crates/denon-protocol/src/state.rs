@@ -367,6 +367,8 @@ impl ReceiverState {
                 .zone2_settings
                 .store(setting)
                 .then_some(Changed::Zone2Setting(setting)),
+            // Stored from the next task on; parsing comes first.
+            StateChange::SpeakerSetup(_) => None,
             StateChange::Ignored { .. } => None,
             StateChange::Unrecognised(line) => {
                 self.remember_unrecognised(line);

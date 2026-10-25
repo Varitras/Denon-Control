@@ -4,6 +4,7 @@ use crate::change::{
 };
 use crate::device_detail::DeviceDetailKind;
 use crate::sound_detail::SoundDetailKind;
+use crate::speaker_setup::SpeakerSetupKind;
 use crate::zone2_setting::{Zone2Channel, Zone2Setting, Zone2SettingKind};
 use crate::{ChannelLevel, Volume};
 
@@ -138,6 +139,7 @@ pub enum QueryTarget {
     SoundDetail(SoundDetailKind),
     DeviceDetail(DeviceDetailKind),
     Zone2Setting(Zone2SettingKind),
+    SpeakerSetup(SpeakerSetupKind),
     Eco,
     Dimmer,
     AutoStandby,
@@ -187,6 +189,7 @@ pub enum ChangeFamily {
     SoundDetail(SoundDetailKind),
     DeviceDetail(DeviceDetailKind),
     Zone2Setting(Zone2SettingKind),
+    SpeakerSetup(SpeakerSetupKind),
     /// The level of one channel, as listed after a channel step.
     ChannelLevel(KnownChannel),
     /// Completed by `OPSMLALL END`, so the whole list has arrived.
@@ -253,6 +256,7 @@ impl ChangeFamily {
             (Self::Zone2Setting(kind), StateChange::Zone2Setting(setting)) => {
                 setting.kind() == kind
             }
+            (Self::SpeakerSetup(kind), StateChange::SpeakerSetup(line)) => line.kind() == kind,
             (Self::SoundModeMenu, StateChange::SoundModeMenuEnd)
             | (Self::SoundModeCategory, StateChange::SoundModeCategory(_))
             | (
@@ -331,6 +335,7 @@ impl QueryTarget {
             Self::SoundDetail(kind) => ChangeFamily::SoundDetail(kind),
             Self::DeviceDetail(kind) => ChangeFamily::DeviceDetail(kind),
             Self::Zone2Setting(kind) => ChangeFamily::Zone2Setting(kind),
+            Self::SpeakerSetup(kind) => ChangeFamily::SpeakerSetup(kind),
             Self::Zone2QuickSelect => ChangeFamily::QuickSelect(Zone::Zone2),
             Self::SoundModeMenu => ChangeFamily::SoundModeMenu,
             Self::SoundModeCategory => ChangeFamily::SoundModeCategory,

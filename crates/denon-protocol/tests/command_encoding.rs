@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use denon_protocol::{
     Capabilities, ChannelLevel, CoalescingKey, Command, DeviceDetailKind, KnownAutoStandby,
     KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource,
-    ProtocolError, QueryTarget, SoundDetailKind, SoundMode, Source, StateChange, Volume, Zone,
-    Zone2Channel, Zone2SettingKind, encode, parse_line,
+    ProtocolError, QueryTarget, SoundDetailKind, SoundMode, Source, SpeakerSetupKind, StateChange,
+    Volume, Zone, Zone2Channel, Zone2SettingKind, encode, parse_line,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -657,6 +657,26 @@ fn queries_use_measured_syntax() {
             QueryTarget::Zone2Setting(Zone2SettingKind::AutoStandby),
             "Z2STBY?",
         ),
+        (
+            QueryTarget::SpeakerSetup(SpeakerSetupKind::Configuration),
+            "SSSPC ?",
+        ),
+        (
+            QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels),
+            "SSLEV ?",
+        ),
+        (
+            QueryTarget::SpeakerSetup(SpeakerSetupKind::Distances),
+            "SSSDE ?",
+        ),
+        (
+            QueryTarget::SpeakerSetup(SpeakerSetupKind::Crossovers),
+            "SSCFR ?",
+        ),
+        (
+            QueryTarget::SpeakerSetup(SpeakerSetupKind::TactileTransducer),
+            "SSTTR ?",
+        ),
     ];
     assert_eq!(expectations.len(), all_query_targets().len());
     for (target, telnet) in expectations {
@@ -706,6 +726,7 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::SoundDetail(SoundDetailKind::DialogueEnhancer),
     QueryTarget::DeviceDetail(DeviceDetailKind::HdmiMonitor),
     QueryTarget::Zone2Setting(Zone2SettingKind::Bass),
+    QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels),
 ];
 
 /// Every value of the prototype's variant. The match has no wildcard, so a new target does not
@@ -720,6 +741,10 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         QueryTarget::DeviceDetail(_) => DeviceDetailKind::ALL
             .into_iter()
             .map(QueryTarget::DeviceDetail)
+            .collect(),
+        QueryTarget::SpeakerSetup(_) => SpeakerSetupKind::ALL
+            .into_iter()
+            .map(QueryTarget::SpeakerSetup)
             .collect(),
         QueryTarget::Zone2Setting(_) => Zone2SettingKind::ALL
             .into_iter()
@@ -1229,6 +1254,11 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "Z2HPFOFF",
         "Z2HDA THR",
         "Z2STBY2H",
+        "SSSPCFRO YES",
+        "SSLEVFL 495",
+        "SSSDESL 0040",
+        "SSCFRFRO 080",
+        "SSTTR OFF",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);

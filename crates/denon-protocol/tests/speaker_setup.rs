@@ -60,7 +60,10 @@ fn parses_every_probe_line() {
         ("SSTTR OFF", SpeakerSetupLine::TactileTransducerOn(false)),
         ("SSTTRLEV 50", SpeakerSetupLine::TactileTransducerLevel(0)),
         ("SSTTRLEV 40", SpeakerSetupLine::TactileTransducerLevel(-10)),
-        ("SSTTRLPF 080", SpeakerSetupLine::TactileTransducerLowPass(80)),
+        (
+            "SSTTRLPF 080",
+            SpeakerSetupLine::TactileTransducerLowPass(80),
+        ),
         (
             "SSSPCSWM STD",
             SpeakerSetupLine::Configuration {
@@ -123,7 +126,11 @@ fn every_kind_is_answered_by_its_query() {
         (SpeakerSetupKind::Distances, "SSSDE ?", "SSSDESL 0040"),
         (SpeakerSetupKind::Crossovers, "SSCFR ?", "SSCFRFRO 080"),
         (SpeakerSetupKind::TactileTransducer, "SSTTR ?", "SSTTR OFF"),
-        (SpeakerSetupKind::TactileTransducer, "SSTTR ?", "SSTTRLPF 080"),
+        (
+            SpeakerSetupKind::TactileTransducer,
+            "SSTTR ?",
+            "SSTTRLPF 080",
+        ),
     ];
     for (kind, query, answer) in answers {
         assert_eq!(kind.query(), query, "{kind:?}");
