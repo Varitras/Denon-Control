@@ -18,7 +18,8 @@ A Rust library for reading and controlling Denon AV receivers over the local net
     and on Dirac models the active Dirac slot and the slot list;
   - ECO mode, display dimmer and auto standby;
   - input format, sample rate, channel layout, input and output resolution, and afterwards the
-    speaker map;
+    speaker map (read again when the input channels or active speakers change, or the speaker
+    preset is switched);
   - source names and usage, model, MAC address and firmware versions; afterwards, from Web
     Control, whether Audyssey is calibrated.
 

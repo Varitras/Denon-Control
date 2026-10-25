@@ -3,6 +3,10 @@
 /// `StateChange::Ignored` without their payload, because several of these families carry
 /// addresses or user-given names (`NSET`, `NSFRN`, `R1`, `R2`, `SSQS`). A parse rule with a
 /// longer matching prefix wins over an entry here.
+/// Families seen only in the burst after `SPPR <n>` (write probe 2026-10-25).
+const PRESET_SWITCH_SETUP: &str =
+    "speaker setup value sent after a speaker preset switch; meaning undocumented, not modelled";
+
 pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("CVEND", "end marker of the CV channel volume list"),
     (
@@ -39,6 +43,11 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "main zone name, user-given (no separator); never stored",
     ),
     ("R2", "zone 2 name, user-given (no separator); never stored"),
+    ("SSAUSCHS", PRESET_SWITCH_SETUP),
+    ("SSBEL", PRESET_SWITCH_SETUP),
+    ("SSDSS", PRESET_SWITCH_SETUP),
+    ("SSDYNEQ ", PRESET_SWITCH_SETUP),
+    ("SSDYNVOL ", PRESET_SWITCH_SETUP),
     (
         "SSFRSDST ",
         "front speaker status sent with PSFRONT; PSFRONT carries the value",
@@ -67,17 +76,24 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSINS ", "input signal notification without a value"),
     ("SSKPI ", "undocumented value"),
     ("SSLAN ", "menu language"),
+    ("SSLDS", PRESET_SWITCH_SETUP),
+    ("SSLFL ", PRESET_SWITCH_SETUP),
     ("SSLOC ", "undocumented value"),
     ("SSLRSSTS ", "status bitmap without documented layout"),
+    ("SSPAAHSP ", PRESET_SWITCH_SETUP),
+    ("SSPAALAY ", PRESET_SWITCH_SETUP),
     ("SSPAAMOD ", "undocumented value"),
+    ("SSPAATER", PRESET_SWITCH_SETUP),
     (
         "SSQS",
         "quick select memory setup with user-given slot names; never stored",
     ),
+    ("SSSCO", PRESET_SWITCH_SETUP),
     ("SSSDPSTS ", "status bitmap without documented layout"),
     ("SSSIM ", "undocumented value"),
     ("SSSOD END", "end marker of the source usage list"),
     ("SSSDESTP ", "follows the distance list; meaning unknown"),
+    ("SSSWO ", PRESET_SWITCH_SETUP),
     ("SSTTL", "mirror of the SSLEV setup levels, same values"),
     (
         "SSVCTZ",
@@ -108,6 +124,7 @@ mod tests {
         "x3800h.txt",
         "x3600h.txt",
         "x3800h_device_details.txt",
+        "x3800h_speaker_preset_switch.txt",
         "x3800h_speaker_setup.txt",
     ];
 

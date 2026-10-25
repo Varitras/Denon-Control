@@ -1134,6 +1134,18 @@ const REPORTED_VOLUME: &str = "55";
 /// The simulator reports `Z240` after connecting.
 const REPORTED_ZONE2_VOLUME: &str = "40";
 
+/// Write probe 2026-10-25: `SPPR 2` loads another speaker configuration and switches Dirac off,
+/// but sends no `OPINF` line, so nothing read the active speakers again.
+#[tokio::test(start_paused = true)]
+async fn speaker_preset_switch_reads_the_speaker_map_again() {
+    let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let before = receiver.ajax_reads(INFO_AREA, INFO_TYPE);
+    receiver.inject_line("SPPR 2");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(receiver.ajax_reads(INFO_AREA, INFO_TYPE), before + 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn quick_start_sends_only_power_and_zone_volume_queries() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;

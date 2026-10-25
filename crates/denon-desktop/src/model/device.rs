@@ -4,11 +4,11 @@
 use std::collections::BTreeMap;
 
 use denon_core::{
-    Capabilities, Command, ConnectionState, DiracSlot, Error, Event, KnownSoundMode,
-    KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS,
-    QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source,
-    SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings, menu_sound_mode,
-    selection_deadline,
+    Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
+    Error, Event, KnownSoundMode, KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS,
+    MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
+    SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
+    menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
@@ -128,6 +128,9 @@ impl DeviceModel {
     /// `snapshot` is only called for events that change the state: the core has already applied
     /// the change, so the model re-reads instead of repeating the core's rules.
     pub fn apply(&mut self, event: &Event, snapshot: impl FnOnce() -> Snapshot) {
+        if let Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(_))) = event {
+            self.note_preset_switch();
+        }
         match event {
             Event::Changed(_) | Event::StateReset => self.resync(snapshot()),
             Event::Connection(connection) => self.set_connection(*connection),
@@ -144,8 +147,22 @@ impl DeviceModel {
         self.connection = connection;
     }
 
+    /// A preset switch loads another speaker configuration, so a setup read before (its present
+    /// speakers and unit come from the Web Control page) is read again. The first report after
+    /// connecting is no switch.
+    fn note_preset_switch(&mut self) {
+        let preset_known = self
+            .state
+            .device
+            .details
+            .contains_key(&DeviceDetailKind::SpeakerPreset);
+        if preset_known && self.speaker_setup_details.is_some() {
+            self.speaker_setup_reread = true;
+        }
+    }
+
     /// Whether the speaker setup must be read again: it was read before and a reconnect emptied
-    /// the state. Answered once; seen while handling events, so also with the window minimised.
+    /// the state or the speaker preset was switched. Answered once; seen while handling events, so also with the window minimised.
     pub fn take_speaker_setup_reread(&mut self) -> bool {
         std::mem::take(&mut self.speaker_setup_reread)
     }
@@ -635,6 +652,45 @@ mod tests {
         model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
         assert!(model.take_speaker_setup_reread());
         assert!(!model.take_speaker_setup_reread(), "asked once");
+    }
+
+    /// Write probe 2026-10-25: `SPPR 2` loads another speaker configuration, so the present
+    /// speakers and the unit of an open setup may no longer match.
+    #[test]
+    fn speaker_setup_reads_again_after_a_preset_switch() {
+        use denon_core::{Changed, DeviceDetail, SpeakerPreset};
+        let snapshot_with = |preset: Option<SpeakerPreset>| {
+            let mut snapshot = snapshot(ConnectionState::Online, 2);
+            if let Some(preset) = preset {
+                let detail = DeviceDetail::SpeakerPreset(preset);
+                snapshot.state.device.details.insert(detail.kind(), detail);
+            }
+            snapshot
+        };
+        let switched_to =
+            |preset| Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(preset)));
+        let mut model = online_model();
+        model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+        model.apply(&switched_to(SpeakerPreset::One), || {
+            snapshot_with(Some(SpeakerPreset::One))
+        });
+        assert!(
+            !model.take_speaker_setup_reread(),
+            "first report, no switch"
+        );
+        model.apply(&switched_to(SpeakerPreset::Two), || {
+            snapshot_with(Some(SpeakerPreset::Two))
+        });
+        assert!(model.take_speaker_setup_reread());
+
+        let mut never_read = online_model();
+        never_read.apply(&switched_to(SpeakerPreset::One), || {
+            snapshot_with(Some(SpeakerPreset::One))
+        });
+        never_read.apply(&switched_to(SpeakerPreset::Two), || {
+            snapshot_with(Some(SpeakerPreset::Two))
+        });
+        assert!(!never_read.take_speaker_setup_reread());
     }
 
     #[test]
