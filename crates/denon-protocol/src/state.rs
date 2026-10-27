@@ -9,7 +9,7 @@ use crate::change::{
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::device_services::DeviceServices;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
-use crate::sound_detail_availability::Availability;
+use crate::sound_detail_availability::{Availability, center_spread_availability};
 use crate::speaker_setup::SpeakerSetup;
 use crate::zone2_setting::{
     Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
@@ -218,7 +218,13 @@ impl ReceiverState {
                     .then_some(Changed::QuickSelect { zone, slot })
             }
             StateChange::SoundMode(mode) => {
-                update(&mut self.audio.sound_mode, mode.clone()).then_some(Changed::SoundMode(mode))
+                let changed = update(&mut self.audio.sound_mode, mode.clone());
+                let availability = with_center_spread(
+                    self.audio.sound_detail_availability.clone(),
+                    self.audio.sound_mode.as_ref(),
+                );
+                self.audio.sound_detail_availability = availability;
+                changed.then_some(Changed::SoundMode(mode))
             }
             StateChange::DynamicEq(on) => {
                 update(&mut self.audio.dynamic_eq, on).then_some(Changed::DynamicEq(on))
@@ -402,6 +408,7 @@ impl ReceiverState {
         &mut self,
         availability: BTreeMap<SoundDetailKind, Availability>,
     ) -> Option<Changed> {
+        let availability = with_center_spread(availability, self.audio.sound_mode.as_ref());
         if self.audio.sound_detail_availability == availability {
             return None;
         }
@@ -484,6 +491,22 @@ fn update_entry<K: Ord, V: PartialEq>(map: &mut BTreeMap<K, V>, key: K, value: V
     }
     map.insert(key, value);
     true
+}
+
+/// `availability` with the Center Spread entry the sound mode decides.
+fn with_center_spread(
+    mut availability: BTreeMap<SoundDetailKind, Availability>,
+    sound_mode: Option<&SoundMode>,
+) -> BTreeMap<SoundDetailKind, Availability> {
+    match center_spread_availability(sound_mode) {
+        Some(center_spread) => {
+            availability.insert(SoundDetailKind::CenterSpread, center_spread);
+        }
+        None => {
+            availability.remove(&SoundDetailKind::CenterSpread);
+        }
+    }
+    availability
 }
 
 #[cfg(test)]

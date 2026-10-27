@@ -75,6 +75,8 @@ fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
         SoundDetail::DialogueEnhancer(_) => {
             Intensity::ALL.map(SoundDetail::DialogueEnhancer).to_vec()
         }
+        SoundDetail::Restorer(_) => Intensity::ALL.map(SoundDetail::Restorer).to_vec(),
+        SoundDetail::CenterSpread(_) => SWITCH_STATES.map(SoundDetail::CenterSpread).to_vec(),
         SoundDetail::SpeakerVirtualizer(_) => {
             SWITCH_STATES.map(SoundDetail::SpeakerVirtualizer).to_vec()
         }
@@ -92,10 +94,8 @@ fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
         | SoundDetail::BassSync(_)
         | SoundDetail::GraphicEq(_)
         | SoundDetail::HeadphoneEq(_)
-        | SoundDetail::Restorer(_)
         | SoundDetail::AudysseyLfc(_)
         | SoundDetail::ContainmentAmount(_)
-        | SoundDetail::CenterSpread(_)
         | SoundDetail::NeuralX(_)
         | SoundDetail::DialogControl(_)
         | SoundDetail::EffectLevel(_)

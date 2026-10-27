@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::appcommand::{MAXIMUM_APP_COMMANDS_PER_REQUEST, app_command_0300_commands_request};
+use crate::change::{KnownSoundMode, SoundMode};
 use crate::sound_detail::SoundDetailKind;
 use crate::xml_tree::XmlElement;
 
@@ -37,7 +38,8 @@ impl Availability {
 
 /// AppCommand0300 command and parameter per kind, as the vendor app (AVR Remote 3.13) queries
 /// them. The pairing with the Telnet families is inferred from the names. Headphone EQ, Speaker
-/// Virtualizer and Auro-Matic mode have no parameter there and stay unknown.
+/// Virtualizer and Auro-Matic mode have no parameter there and stay unknown; Center Spread follows
+/// the sound mode instead (`center_spread_availability`).
 pub const SOUND_DETAIL_AVAILABILITY: &[(&str, &str, SoundDetailKind)] = &[
     (
         "GetDialogEnhancer",
@@ -53,11 +55,6 @@ pub const SOUND_DETAIL_AVAILABILITY: &[(&str, &str, SoundDetailKind)] = &[
         "GetAudyssey",
         "containamount",
         SoundDetailKind::ContainmentAmount,
-    ),
-    (
-        "GetSurroundParameter",
-        "cspread",
-        SoundDetailKind::CenterSpread,
     ),
     ("GetSurroundParameter", "dtsneux", SoundDetailKind::NeuralX),
     (
@@ -107,6 +104,18 @@ pub const SOUND_DETAIL_AVAILABILITY: &[(&str, &str, SoundDetailKind)] = &[
         SoundDetailKind::AuroMaticStrength,
     ),
 ];
+
+/// The manual allows Center Spread only in the Dolby Surround mode, and the write probe of
+/// 2026-10-27 saw it echoed there although `cspread` came with `control="0"`. `None` while the
+/// sound mode is unknown.
+pub(crate) fn center_spread_availability(sound_mode: Option<&SoundMode>) -> Option<Availability> {
+    let dolby_surround = SoundMode::Known(KnownSoundMode::DolbyAudioDolbySurround);
+    let mode = sound_mode?;
+    if *mode == dolby_surround {
+        return Some(Availability::Available);
+    }
+    Some(Availability::NotAvailable)
+}
 
 /// Every command of the table once, its parameters in table order, split into bodies of at most
 /// `MAXIMUM_APP_COMMANDS_PER_REQUEST` commands.
