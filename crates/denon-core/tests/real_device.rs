@@ -336,8 +336,8 @@ async fn read_values(handle: &ReceiverHandle) {
         .expect("device details read");
 }
 
-/// One entry `MS` cannot set (an upmixer of the active category) over Web Control, then the start
-/// entry again.
+/// Entries `MS` cannot set over Web Control: an upmixer of the active category, then one of
+/// another category (the category switch first), then the start entry again.
 #[tokio::test]
 #[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
 async fn real_receiver_selects_an_upmixer_over_web_control() {
@@ -355,37 +355,41 @@ async fn real_receiver_selects_an_upmixer_over_web_control() {
         .sound_mode_menu
         .expect("sound mode menu");
     let start = active_entry(&menu).expect("an active entry");
-    let SoundModeCategory::Known(category) = start.0.clone() else {
-        panic!("unknown category {:?}", start.0);
+    let upmixer_in = |in_category: &dyn Fn(&SoundModeCategory) -> bool| {
+        menu.entries
+            .iter()
+            .find(|entry| {
+                let is_basic = menu_sound_mode(&entry.name).is_some_and(|mode| mode.direct);
+                in_category(&entry.category) && !entry.active && !is_basic
+            })
+            .map(|entry| (entry.category.clone(), entry.name.clone()))
     };
-    let target = menu
-        .entries
-        .iter()
-        .find(|entry| {
-            let is_basic = menu_sound_mode(&entry.name).is_some_and(|mode| mode.direct);
-            entry.category == start.0 && !entry.active && !is_basic
-        })
-        .map(|entry| entry.name.clone())
-        .expect("an entry MS cannot set in the active category");
-    let selected = handle.select_sound_mode_entry(category, &target).await;
-    let after_target = handle
-        .snapshot()
-        .state
-        .audio
-        .sound_mode_menu
-        .and_then(|menu| active_entry(&menu));
-    let restored = handle.select_sound_mode_entry(category, &start.1).await;
-    let end = handle
-        .snapshot()
-        .state
-        .audio
-        .sound_mode_menu
-        .and_then(|menu| active_entry(&menu));
+    let same_category = upmixer_in(&|category| *category == start.0).expect("an upmixer here");
+    let other_category =
+        upmixer_in(&|category| *category != start.0).expect("an upmixer in another category");
+    let mut reached = Vec::new();
+    for (category, name) in [same_category.clone(), other_category.clone(), start.clone()] {
+        let SoundModeCategory::Known(known) = category else {
+            panic!("unknown category {category:?}");
+        };
+        let result = handle.select_sound_mode_entry(known, &name).await;
+        let active = handle
+            .snapshot()
+            .state
+            .audio
+            .sound_mode_menu
+            .and_then(|menu| active_entry(&menu));
+        reached.push((result.is_ok(), active));
+    }
     handle.shutdown().await;
-    assert!(selected.is_ok(), "{selected:?}");
-    assert_eq!(after_target, Some((start.0.clone(), target)));
-    assert!(restored.is_ok(), "{restored:?}");
-    assert_eq!(end, Some(start));
+    assert_eq!(
+        reached,
+        [
+            (true, Some(same_category)),
+            (true, Some(other_category)),
+            (true, Some(start))
+        ]
+    );
 }
 
 fn active_entry(menu: &SoundModeMenu) -> Option<(SoundModeCategory, String)> {
