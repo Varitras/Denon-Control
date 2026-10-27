@@ -467,6 +467,26 @@ mod tests {
         assert_eq!(receiver.web_sound_mode_sets(), 1);
     }
 
+    /// The page read right after the category set may still show the
+    /// old category, whose entries sit at the same positions; an entry set then lands in the
+    /// wrong category.
+    #[tokio::test]
+    async fn category_switch_not_yet_on_the_page_sets_no_entry() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let movie_page = harness(&receiver)
+            .auxiliary
+            .read_setup_page(WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE)
+            .await
+            .expect("page");
+        receiver.replace_ajax_page(WEB_SOUND_MODE_AREA, "9", movie_page);
+        let selection = harness(&receiver)
+            .auxiliary
+            .select_web_sound_mode(KnownSoundModeCategory::Music, "Multi In + Neural:X")
+            .await;
+        assert!(selection.is_err(), "{selection:?}");
+        assert_eq!(receiver.web_sound_mode_sets(), 1, "only the category set");
+    }
+
     #[tokio::test]
     async fn web_sound_mode_name_missing_is_unsupported() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
