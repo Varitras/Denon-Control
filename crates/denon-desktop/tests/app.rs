@@ -1,6 +1,8 @@
 //! The whole window: startup problems and a running window against the simulator. The bridge
 //! thread runs on the real clock, so the running tests step frames until a condition holds,
-//! with a bounded wait between steps that ends early when the bridge wakes the window.
+//! with a bounded wait between steps that ends early when the bridge wakes the window. The
+//! runtime has worker threads so the simulator keeps reading while a frame is drawn: on one
+//! thread it stamped piled-up commands as simultaneous and dropped them.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -201,7 +203,7 @@ fn is_online(harness: &Harness<'_, DenonApp>) -> bool {
         .is_some()
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn app_drains_bridge_messages_into_model() {
     let mut running = Running::online().await;
     assert!(
@@ -221,7 +223,7 @@ async fn app_drains_bridge_messages_into_model() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_repaint_requested_when_idle() {
     let mut running = Running::online().await;
     running.harness.run_steps(SETTLE_FRAMES * 2);
@@ -238,7 +240,7 @@ async fn no_repaint_requested_when_idle() {
     assert!(requests.is_empty(), "{requests:?}");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_volume_step_past_zero_needs_allow_loud() {
     let mut running = Running::online().await;
     running.simulator.inject_line(INJECTED_VOLUME_LINE);
@@ -278,7 +280,7 @@ async fn a_volume_step_past_zero_needs_allow_loud() {
     assert_eq!(loud_step, None);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn closing_the_app_disconnects_from_the_receiver() {
     let mut running = Running::online().await;
 
@@ -432,7 +434,7 @@ impl Searching {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn missing_config_search_applies_and_starts_dashboard() {
     let mut searching = Searching::start(true).await;
     searching.harness.get_by_label(english(Text::SetupTitle));
@@ -453,7 +455,7 @@ async fn missing_config_search_applies_and_starts_dashboard() {
     assert_eq!(written.devices[0].host, SIMULATED_RECEIVER_HOST);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn set_up_again_backs_up_the_old_file_and_opens_the_setup() {
     const BROKEN: &str = "[[devices]\nbroken";
     let mut searching = Searching::start_with_file(true, Some(BROKEN)).await;
@@ -477,7 +479,7 @@ async fn set_up_again_backs_up_the_old_file_and_opens_the_setup() {
     assert_eq!(written.devices[0].name, SIMULATED_RECEIVER_NAME);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nothing_found_allows_manual_address() {
     let mut searching = Searching::start(false).await;
 
@@ -520,7 +522,7 @@ async fn nothing_found_allows_manual_address() {
     assert_eq!(written.devices[0].host, SIMULATED_RECEIVER_HOST);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn existing_file_is_not_overwritten() {
     const OWN_CONTENT: &str = "# written by hand while the search ran
 ";
@@ -700,7 +702,7 @@ impl Editing {
 /// A lost power query fails the synchronisation, and the reconnect costs about ten seconds;
 /// two devices coming online at once must lose no command (the simulator once dropped commands
 /// across clients, which made these tests slow at random and let some run into `WAIT_DEADLINE`).
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_devices_lose_no_command_while_coming_online() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
     let editing = Editing::online(&devices).await;
@@ -708,7 +710,7 @@ async fn two_devices_lose_no_command_while_coming_online() {
     assert_eq!(editing.lost_commands(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn menu_search_adds_new_receiver_and_restarts() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
     let names_after = [DEVICE, SECOND_DEVICE, SIMULATED_RECEIVER_NAME];
@@ -759,7 +761,7 @@ async fn menu_search_adds_new_receiver_and_restarts() {
     assert_eq!(selected.accesskit_node().toggled(), Some(Toggled::True));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn menu_search_updates_moved_receiver() {
     let mut editing = Editing::online(&[(SIMULATED_RECEIVER_NAME, ALIAS_HOST)]).await;
 
@@ -781,7 +783,7 @@ async fn menu_search_updates_moved_receiver() {
     assert_eq!(editing.backups(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_edit_keeps_old_configuration() {
     let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
     editing.search_from_menu().await;
@@ -806,7 +808,7 @@ async fn a_refused_edit_keeps_old_configuration() {
     assert!(tokio::time::timeout(WAIT_SLICE, one_client).await.is_ok());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apply_after_a_hand_edit_of_the_file_is_refused() {
     let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
     editing.search_from_menu().await;
@@ -831,7 +833,7 @@ host = \"{SIMULATED_RECEIVER_HOST}\"
     assert!(is_online(&editing.harness));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn search_is_not_offered_for_an_unreadable_file() {
     let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
     std::fs::write(
@@ -861,7 +863,7 @@ fn tab_names(harness: &Harness<'_, DenonApp>, names: &[&str]) -> usize {
         .count()
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn renaming_a_device_edits_the_file_and_keeps_the_tab() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
     let mut editing = Editing::online(&devices).await;
@@ -894,7 +896,7 @@ async fn renaming_a_device_edits_the_file_and_keeps_the_tab() {
     assert_eq!(selected.accesskit_node().toggled(), Some(Toggled::True));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_name_that_cannot_be_used_is_explained_and_not_applied() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
     let cases = [
@@ -917,7 +919,7 @@ async fn a_name_that_cannot_be_used_is_explained_and_not_applied() {
     assert_eq!(editing.backups(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn removing_a_device_edits_the_file_after_a_confirmation() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
     let mut editing = Editing::online(&devices).await;
@@ -948,7 +950,7 @@ async fn removing_a_device_edits_the_file_after_a_confirmation() {
     assert_eq!(editing.backups(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn removing_the_last_device_opens_the_setup() {
     let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
 
@@ -968,7 +970,7 @@ async fn removing_the_last_device_opens_the_setup() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_file_changed_meanwhile_refuses_rename_and_remove() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
     let mut editing = Editing::online(&devices).await;
@@ -1011,7 +1013,7 @@ fn assert_no_technical_texts(harness: &Harness<'_, DenonApp>, folder: &Path) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unreadable_file_under_an_open_dialog_shows_only_a_plain_sentence() {
     let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
     editing.menu_item(Text::DeviceRename);
@@ -1026,7 +1028,7 @@ async fn an_unreadable_file_under_an_open_dialog_shows_only_a_plain_sentence() {
     assert_no_technical_texts(&editing.harness, editing.folder.path());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_write_in_the_setup_shows_only_a_plain_sentence() {
     let mut searching = Searching::start(true).await;
     searching.search_until_listed().await;
@@ -1040,7 +1042,7 @@ async fn a_failed_write_in_the_setup_shows_only_a_plain_sentence() {
     assert_no_technical_texts(&searching.harness, searching.folder.path());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_host_edited_meanwhile_refuses_rename() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
     let mut editing = Editing::online(&devices).await;
@@ -1060,7 +1062,7 @@ async fn a_host_edited_meanwhile_refuses_rename() {
     assert_eq!(editing.backups(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn enter_applies_a_valid_name() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
     let mut editing = Editing::online(&devices).await;
@@ -1075,7 +1077,7 @@ async fn enter_applies_a_valid_name() {
     assert_eq!(editing.written().devices[0].name, NEW_NAME);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn enter_does_not_apply_a_name_that_cannot_be_used() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
     let mut editing = Editing::online(&devices).await;
@@ -1089,7 +1091,7 @@ async fn enter_does_not_apply_a_name_that_cannot_be_used() {
     assert_eq!(editing.backups(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn enter_on_a_name_that_cannot_be_used_keeps_the_field_focused() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
     let mut editing = Editing::online(&devices).await;
@@ -1116,7 +1118,7 @@ fn the_message_window_switches_the_language() {
     assert_eq!(load_state(folder.path()).language, Some(Language::German));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_setup_screen_switches_the_language() {
     let mut searching = Searching::start(true).await;
     searching.harness.get_by_label(english(Text::SetupTitle));
@@ -1135,7 +1137,7 @@ async fn the_setup_screen_switches_the_language() {
 /// On a single-thread test runtime the simulator was not polled while the test
 /// drew a frame, stamped the commands that had piled up as simultaneous and dropped some, though
 /// the core sent them 120 ms apart; missing speaker setup answers then failed the setup tests.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn drawing_frames_loses_no_simulator_command() {
     let mut running = Running::online().await;
     running
@@ -1154,7 +1156,7 @@ async fn drawing_frames_loses_no_simulator_command() {
 }
 
 /// The device menu reads the speaker setup through the bridge and the dialog shows it.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn speaker_setup_menu_reads_the_setup() {
     let mut running = Running::online().await;
     running
@@ -1174,7 +1176,7 @@ async fn speaker_setup_menu_reads_the_setup() {
 
 /// A reconnect empties the state; the app reads the speaker setup
 /// again on its own, from the events, not from the drawn dialog.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn speaker_setup_is_read_again_after_a_reconnect() {
     let mut running = Running::online().await;
     running

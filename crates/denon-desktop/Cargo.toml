@@ -29,3 +29,5 @@ windows-sys.workspace = true
 denon-desktop = { path = ".", features = ["test-support"] }
 egui_kittest.workspace = true
 tempfile.workspace = true
+# The app tests keep the simulator polled while a frame is drawn (multi-thread runtime).
+tokio = { workspace = true, features = ["rt-multi-thread"] }
