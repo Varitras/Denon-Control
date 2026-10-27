@@ -1132,6 +1132,27 @@ async fn the_setup_screen_switches_the_language() {
     assert_eq!(saved.language, Some(Language::German));
 }
 
+/// On a single-thread test runtime the simulator was not polled while the test
+/// drew a frame, stamped the commands that had piled up as simultaneous and dropped some, though
+/// the core sent them 120 ms apart; missing speaker setup answers then failed the setup tests.
+#[tokio::test]
+async fn drawing_frames_loses_no_simulator_command() {
+    let mut running = Running::online().await;
+    running
+        .harness
+        .get_by_label(english(Text::DeviceMenu))
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::SpeakerSetup))
+        .click();
+    running
+        .step_until(|harness| harness.query_by_label("4.0 ms").is_some())
+        .await;
+    assert_eq!(running.simulator.lost_commands(), 0);
+}
+
 /// The device menu reads the speaker setup through the bridge and the dialog shows it.
 #[tokio::test]
 async fn speaker_setup_menu_reads_the_setup() {
