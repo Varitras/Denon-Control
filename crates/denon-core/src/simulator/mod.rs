@@ -322,7 +322,8 @@ impl SimulatedReceiver {
         self.http.ajax_reads(area, config_type)
     }
 
-    /// Sends `line` to every Telnet client and applies it, like a change made with the remote.
+    /// Answers Web Control sound mode sets without acting on them, like a receiver that ignores
+    /// the app.
     pub fn set_web_sound_mode_ignored(&self, ignored: bool) {
         self.http.set_web_sound_mode_ignored(ignored);
     }
@@ -332,6 +333,7 @@ impl SimulatedReceiver {
         self.http.web_sound_mode_sets()
     }
 
+    /// Sends `line` to every Telnet client and applies it, like a change made with the remote.
     pub fn inject_line(&self, line: &str) {
         self.telnet.inject_line(line);
     }

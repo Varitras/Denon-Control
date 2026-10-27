@@ -249,9 +249,9 @@ impl ReceiverHandle {
     /// set for the basic modes, otherwise one Web Control request (confirmed when the Telnet
     /// menu names the entry active). When that fails, the category selector and single steps,
     /// each confirmed and followed by a fresh menu before the next decision. Sends nothing when
-    /// the entry is already active. Fails early when the receiver comes back to a mode it had before (its own
-    /// step order did not lead to the entry). One selection at a time per receiver: two at once
-    /// would take each other's answers as confirmation.
+    /// the entry is already active. Fails early when the receiver comes back to a mode it had
+    /// before (its own step order did not lead to the entry). One selection at a time per
+    /// receiver: two at once would take each other's answers as confirmation.
     pub async fn select_sound_mode_entry(
         &self,
         category: KnownSoundModeCategory,
