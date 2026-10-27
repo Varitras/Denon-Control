@@ -517,6 +517,8 @@ async fn name_missing_from_the_web_list_falls_back_to_stepping() {
 #[tokio::test(start_paused = true)]
 async fn selects_stepped_entry() {
     let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
+    // The stepping path: without Web Control.
+    receiver.set_http_available(false);
     let result = handle
         .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi In + Neural:X")
         .await;
@@ -624,6 +626,8 @@ async fn selecting_the_active_entry_sends_nothing() {
 #[tokio::test(start_paused = true)]
 async fn selection_fails_on_unconfirmed_step() {
     let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
+    // The stepping path: without Web Control.
+    receiver.set_http_available(false);
     receiver.set_answering(false);
     let result = handle
         .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi In + DSurr")

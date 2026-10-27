@@ -3,7 +3,8 @@
 //! the receiver's own cycle across categories (probe 2026-10-24). So each decision is made again
 //! from the fresh menu after the previous command was confirmed, steps go forward from a direct
 //! entry inside the category, and a state seen before ends the selection: a step back can leave
-//! the category, and its selector then lands on the category's default again.
+//! the category, and its selector then lands on the category's default again. Web Control sets
+//! every entry directly (probe 2026-10-27), so it is tried first; stepping stays the fallback.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -26,6 +27,11 @@ const STEP_MARGIN: usize = 2;
 const WAITS_PER_COMMAND: u32 = 3;
 /// The re-sent list ended up to ~1.4 s after the confirming echo (probes 2026-10-23/24).
 const MENU_AFTER_CHANGE_DEADLINE: Duration = SOUND_MODE_CONFIRM_DEADLINE;
+/// A Web Control selection changes the mode at most twice (the category's default, then the
+/// entry), each followed by its list.
+const WEB_SELECTION_CHANGES: u32 = 2;
+pub(super) const WEB_SELECTION_DEADLINE: Duration =
+    MENU_AFTER_CHANGE_DEADLINE.saturating_mul(WEB_SELECTION_CHANGES);
 
 /// Category and name of a menu entry, the state a selection passes through.
 pub(super) type EntryKey = (SoundModeCategory, String);
@@ -109,7 +115,48 @@ pub(super) fn step_limit(menu: &SoundModeMenu) -> usize {
 /// pending that long.
 pub fn selection_deadline(menu: &SoundModeMenu) -> Duration {
     let commands = u32::try_from(step_limit(menu)).unwrap_or(u32::MAX);
-    SOUND_MODE_CONFIRM_DEADLINE * commands.saturating_mul(WAITS_PER_COMMAND)
+    WEB_SELECTION_DEADLINE
+        + SOUND_MODE_CONFIRM_DEADLINE * commands.saturating_mul(WAITS_PER_COMMAND)
+}
+
+/// Whether the entry needs more than a direct `MS` set: those go over Web Control first.
+pub(super) fn needs_web_or_steps(menu: &SoundModeMenu, target: &Target) -> bool {
+    let direct_target = menu_sound_mode(&target.name)
+        .filter(|mode| mode.direct)
+        .map(|mode| SoundMode::Known(mode.mode));
+    match next_command(menu, target, &[], step_limit(menu)) {
+        Next::Send(Command::SelectSoundMode(mode)) => Some(mode) != direct_target,
+        Next::Send(_) => true,
+        Next::Done | Next::Fail(_) => false,
+    }
+}
+
+/// True once a re-sent menu names the target as active, within `WEB_SELECTION_DEADLINE`; menus
+/// in between (the category's default after a category set) are passed over.
+pub(super) async fn wait_for_active(
+    events: &mut broadcast::Receiver<Event>,
+    target: &Target,
+) -> bool {
+    let wanted_category = SoundModeCategory::Known(target.category);
+    let names_target = |menu: &SoundModeMenu| {
+        menu.entries.iter().any(|entry| {
+            entry.active && entry.category == wanted_category && entry.name == target.name
+        })
+    };
+    let target_active = async {
+        loop {
+            match events.recv().await {
+                Ok(Event::Changed(Changed::SoundModeMenu(menu))) if names_target(&menu) => {
+                    return true;
+                }
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+    };
+    tokio::time::timeout(WEB_SELECTION_DEADLINE, target_active)
+        .await
+        .unwrap_or(false)
 }
 
 /// `visited`: the active entry before each command sent so far.
@@ -383,10 +430,11 @@ mod tests {
     #[test]
     fn selection_deadline_covers_every_command_and_its_list() {
         let menu = menu_with_active("MOV", "Multi Ch In");
-        // 16 commands, each with its confirmation, the re-sent list and one query, 3 s apiece.
+        // The Web Control attempt (two changes, 3 s each), then 16 commands, each with its
+        // confirmation, the re-sent list and one query, 3 s apiece.
         assert_eq!(
             selection_deadline(&menu),
-            std::time::Duration::from_secs(16 * 3 * 3)
+            std::time::Duration::from_secs(2 * 3 + 16 * 3 * 3)
         );
     }
 

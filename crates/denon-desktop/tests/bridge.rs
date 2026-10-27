@@ -219,13 +219,8 @@ async fn a_sound_mode_menu_entry_is_selected_through_the_core() {
         .expect("a result");
     assert_eq!(result.0, request);
     assert!(result.1.is_ok(), "{:?}", result.1);
-    assert!(
-        harness
-            .simulator
-            .sent_lines()
-            .iter()
-            .any(|(_, line)| line == "MSRIGHT")
-    );
+    // The core sets this upmixer entry over Web Control (one request, no steps).
+    assert_eq!(harness.simulator.web_sound_mode_sets(), 1);
 }
 
 #[tokio::test]
