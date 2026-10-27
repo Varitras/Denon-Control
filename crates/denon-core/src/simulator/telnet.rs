@@ -918,6 +918,8 @@ mod tests {
     const TEST_DEADLINE: Duration = Duration::from_secs(2);
     const SILENCE: Duration = Duration::from_millis(300);
     const FAST_GAP: Duration = Duration::from_millis(20);
+    /// Above the 100 ms rule with room, like the core's 120 ms pacing.
+    const PACED_GAP: Duration = Duration::from_millis(150);
 
     async fn connect(address: SocketAddr) -> (TelnetReader, TelnetWriter) {
         TelnetLink::connect(&address.ip().to_string(), address.port(), TEST_DEADLINE)
@@ -1201,6 +1203,26 @@ mod tests {
         let accepted = accepted_commands(&receiver);
         assert_eq!(receiver.lost_commands(), sent.len() - accepted.len());
         assert_eq!(echoes, accepted);
+    }
+
+    /// The connection task stamped a command only once it had finished writing
+    /// an answer, so commands sent 150 ms apart during a long answer looked simultaneous and the
+    /// second one was dropped (the core's sends were all at least 120 ms apart).
+    #[tokio::test]
+    async fn commands_are_stamped_on_arrival_while_an_answer_is_written() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_split_reads(true);
+        let (mut reader, mut writer) = connect(receiver.telnet_address()).await;
+        writer.send("OPSMLALL ?").await.expect("send");
+        // The list goes out after `SOUND_MODE_MENU_ANSWER`; split, it takes about a second.
+        tokio::time::sleep(SOUND_MODE_MENU_ANSWER + PACED_GAP).await;
+        for line in ["PW?", "ZM?"] {
+            writer.send(line).await.expect("send");
+            tokio::time::sleep(PACED_GAP).await;
+        }
+        lines_until_silent(&mut reader).await;
+        assert_eq!(receiver.sent_lines().len(), 3);
+        assert_eq!(receiver.lost_commands(), 0);
     }
 
     /// Probe 2026-10-24 (X3800H): a query 30 ms after another client's query was answered every
