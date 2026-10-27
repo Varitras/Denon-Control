@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use denon_protocol::{
     Capabilities, Command, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput,
-    ProtocolError, SoundDetail, SoundDetailKind, SpeakerPreset, StateChange, VideoProcessing,
-    Zone2Channel, Zone2HdmiAudio, Zone2Setting, encode, parse_line,
+    Intensity, ProtocolError, SoundDetail, SoundDetailKind, SpeakerPreset, StateChange,
+    VideoProcessing, Zone2Channel, Zone2HdmiAudio, Zone2Setting, encode, parse_line,
 };
 
 fn capabilities(zones: u8) -> Capabilities {
@@ -245,4 +245,20 @@ fn effect_level_and_delay_time_are_settable() {
     );
     let too_high = Command::SetSoundDetail(SoundDetail::EffectLevel(16));
     assert!(encode(&too_high, Some(&capabilities(2))).is_err());
+}
+
+/// Write probe 2026-10-27: Restorer is echoed in the upmixer modes (where AppCommand0300 offers
+/// it), Center Spread in Dolby Surround.
+#[test]
+fn restorer_and_center_spread_are_settable() {
+    assert_eq!(
+        encoded(Command::SetSoundDetail(SoundDetail::Restorer(
+            Intensity::Low
+        ))),
+        "PSRSTR LOW"
+    );
+    assert_eq!(
+        encoded(Command::SetSoundDetail(SoundDetail::CenterSpread(true))),
+        "PSCES ON"
+    );
 }

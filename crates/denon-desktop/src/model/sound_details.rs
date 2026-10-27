@@ -436,6 +436,26 @@ mod tests {
         assert!(!rows[1].enabled);
     }
 
+    /// Write probe 2026-10-27: Restorer in the upmixers, Center Spread in Dolby Surround.
+    #[test]
+    fn restorer_and_center_spread_offer_choices() {
+        let audio = audio_with(&[
+            SoundDetail::Restorer(Intensity::Off),
+            SoundDetail::CenterSpread(false),
+        ]);
+        let rows = sound_detail_rows(&audio);
+        assert_eq!(rows[0].choices.len(), 4);
+        assert_eq!(
+            rows[0].choices[3].action,
+            Action::SetSoundDetail(SoundDetail::Restorer(Intensity::High))
+        );
+        assert_eq!(rows[1].choices.len(), 2);
+        assert_eq!(
+            rows[1].choices[0].action,
+            Action::SetSoundDetail(SoundDetail::CenterSpread(true))
+        );
+    }
+
     #[test]
     fn shown_only_sound_details_get_no_control() {
         let audio = audio_with(&[SoundDetail::GraphicEq(false), SoundDetail::NeuralX(true)]);
