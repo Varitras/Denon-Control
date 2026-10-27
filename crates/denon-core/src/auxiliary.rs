@@ -179,6 +179,13 @@ impl Auxiliary {
                 .await?;
             list = parse_web_sound_mode_list(&http.get(&list_url).await?)?;
         }
+        // The probes read the page back only after ~4 s; a page still showing the old category
+        // has its shared names at the same positions, so an entry set would land there.
+        if list.category != category {
+            return Err(Error::Unsupported(
+                "the Web Control page does not show the category yet".to_owned(),
+            ));
+        }
         let entry = list
             .entries
             .iter()
