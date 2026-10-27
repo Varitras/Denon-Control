@@ -28,7 +28,11 @@ fn parses_the_movie_list() {
 fn parses_the_pure_list_with_auto() {
     let list = parse_web_sound_mode_list(PURE_PAGE).expect("page");
     assert_eq!(list.category, KnownSoundModeCategory::Pure);
-    let names: Vec<&str> = list.entries.iter().map(|entry| entry.name.as_str()).collect();
+    let names: Vec<&str> = list
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
     assert_eq!(names, ["Direct", "Pure Direct", "Auto"]);
 }
 
