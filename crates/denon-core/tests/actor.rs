@@ -1477,14 +1477,13 @@ async fn failed_availability_read_leaves_it_unknown() {
     let (handle, mut events) = spawn(&receiver);
     wait_for_connection(&mut events, ConnectionState::Online).await;
     tokio::time::sleep(Duration::from_secs(10)).await;
-    assert!(
-        handle
-            .snapshot()
-            .state
-            .audio
-            .sound_detail_availability
-            .is_empty()
-    );
+    // Center Spread follows the sound mode, not AppCommand0300.
+    let availability = handle.snapshot().state.audio.sound_detail_availability;
+    let from_app_command: Vec<_> = availability
+        .keys()
+        .filter(|kind| **kind != SoundDetailKind::CenterSpread)
+        .collect();
+    assert!(from_app_command.is_empty(), "{availability:?}");
     assert_eq!(handle.snapshot().connection, ConnectionState::Online);
 }
 

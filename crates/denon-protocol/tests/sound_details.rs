@@ -191,7 +191,6 @@ fn availability_from_the_probe_response() {
             Availability::NotAvailable,
         ),
         (SoundDetailKind::Restorer, Availability::NotAdjustable),
-        (SoundDetailKind::CenterSpread, Availability::NotAvailable),
         (SoundDetailKind::GraphicEq, Availability::NotAvailable),
         (
             SoundDetailKind::ContainmentAmount,
@@ -204,6 +203,7 @@ fn availability_from_the_probe_response() {
         SoundDetailKind::HeadphoneEq,
         SoundDetailKind::SpeakerVirtualizer,
         SoundDetailKind::AuroMaticMode,
+        SoundDetailKind::CenterSpread,
     ] {
         assert_eq!(
             availability.get(&kind),
@@ -211,6 +211,27 @@ fn availability_from_the_probe_response() {
             "{kind:?} has no 0300 parameter"
         );
     }
+}
+
+/// The manual allows Center Spread only in Dolby Surround, and the write probe of 2026-10-27 saw
+/// it echoed there although AppCommand0300 reported `cspread` with `control="0"`.
+#[test]
+fn center_spread_follows_the_dolby_surround_mode() {
+    let mut state = ReceiverState::default();
+    state.apply(parse_line(b"MSDOLBY AUDIO-DSUR"));
+    state.set_sound_detail_availability(availability_of(AVAILABILITY_FIXTURE));
+    let center_spread = |state: &ReceiverState| {
+        state
+            .audio
+            .sound_detail_availability
+            .get(&SoundDetailKind::CenterSpread)
+            .copied()
+    };
+    assert_eq!(center_spread(&state), Some(Availability::Available));
+    state.apply(parse_line(b"MSSTEREO"));
+    assert_eq!(center_spread(&state), Some(Availability::NotAvailable));
+    state.apply(parse_line(b"MSDOLBY AUDIO-DSUR"));
+    assert_eq!(center_spread(&state), Some(Availability::Available));
 }
 
 #[test]

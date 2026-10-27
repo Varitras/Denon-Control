@@ -75,6 +75,8 @@ fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
         SoundDetail::DialogueEnhancer(_) => {
             Intensity::ALL.map(SoundDetail::DialogueEnhancer).to_vec()
         }
+        SoundDetail::Restorer(_) => Intensity::ALL.map(SoundDetail::Restorer).to_vec(),
+        SoundDetail::CenterSpread(_) => SWITCH_STATES.map(SoundDetail::CenterSpread).to_vec(),
         SoundDetail::SpeakerVirtualizer(_) => {
             SWITCH_STATES.map(SoundDetail::SpeakerVirtualizer).to_vec()
         }
@@ -92,10 +94,8 @@ fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
         | SoundDetail::BassSync(_)
         | SoundDetail::GraphicEq(_)
         | SoundDetail::HeadphoneEq(_)
-        | SoundDetail::Restorer(_)
         | SoundDetail::AudysseyLfc(_)
         | SoundDetail::ContainmentAmount(_)
-        | SoundDetail::CenterSpread(_)
         | SoundDetail::NeuralX(_)
         | SoundDetail::DialogControl(_)
         | SoundDetail::EffectLevel(_)
@@ -434,6 +434,26 @@ mod tests {
             })
         );
         assert!(!rows[1].enabled);
+    }
+
+    /// Write probe 2026-10-27: Restorer in the upmixers, Center Spread in Dolby Surround.
+    #[test]
+    fn restorer_and_center_spread_offer_choices() {
+        let audio = audio_with(&[
+            SoundDetail::Restorer(Intensity::Off),
+            SoundDetail::CenterSpread(false),
+        ]);
+        let rows = sound_detail_rows(&audio);
+        assert_eq!(rows[0].choices.len(), 4);
+        assert_eq!(
+            rows[0].choices[3].action,
+            Action::SetSoundDetail(SoundDetail::Restorer(Intensity::High))
+        );
+        assert_eq!(rows[1].choices.len(), 2);
+        assert_eq!(
+            rows[1].choices[0].action,
+            Action::SetSoundDetail(SoundDetail::CenterSpread(true))
+        );
     }
 
     #[test]
