@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use denon_core::{
     AUDIO_DELAY_MILLISECONDS, Channel, ChannelLevel, CrossoverGroup, CrossoverSetting,
-    DeviceDetail, DeviceDetailKind, KnownChannel, SoundDetail, SoundDetailKind, Zone2Channels,
-    Zone2Setting,
+    DeviceDetail, DeviceDetailKind, KnownChannel, SoundDetail, SoundDetailKind, SoundModeCategory,
+    SoundModeMenu, Zone2Channels, Zone2Setting, menu_sound_mode,
 };
 use denon_core::{
     Command, ConnectionState, DeviceConfiguration, Event, QueryTarget, Receiver, ReceiverHandle,
@@ -334,4 +334,63 @@ async fn read_values(handle: &ReceiverHandle) {
         .read_device_details()
         .await
         .expect("device details read");
+}
+
+/// One entry `MS` cannot set (an upmixer of the active category) over Web Control, then the start
+/// entry again.
+#[tokio::test]
+#[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
+async fn real_receiver_selects_an_upmixer_over_web_control() {
+    let Some(host) = host() else { return };
+    if !writes_allowed() {
+        return;
+    }
+    let (handle, mut events) = connect(host).await;
+    wait_until_online(&mut events).await;
+    handle.read_sound_mode_menu().await.expect("menu read");
+    let menu = handle
+        .snapshot()
+        .state
+        .audio
+        .sound_mode_menu
+        .expect("sound mode menu");
+    let start = active_entry(&menu).expect("an active entry");
+    let SoundModeCategory::Known(category) = start.0.clone() else {
+        panic!("unknown category {:?}", start.0);
+    };
+    let target = menu
+        .entries
+        .iter()
+        .find(|entry| {
+            let is_basic = menu_sound_mode(&entry.name).is_some_and(|mode| mode.direct);
+            entry.category == start.0 && !entry.active && !is_basic
+        })
+        .map(|entry| entry.name.clone())
+        .expect("an entry MS cannot set in the active category");
+    let selected = handle.select_sound_mode_entry(category, &target).await;
+    let after_target = handle
+        .snapshot()
+        .state
+        .audio
+        .sound_mode_menu
+        .and_then(|menu| active_entry(&menu));
+    let restored = handle.select_sound_mode_entry(category, &start.1).await;
+    let end = handle
+        .snapshot()
+        .state
+        .audio
+        .sound_mode_menu
+        .and_then(|menu| active_entry(&menu));
+    handle.shutdown().await;
+    assert!(selected.is_ok(), "{selected:?}");
+    assert_eq!(after_target, Some((start.0.clone(), target)));
+    assert!(restored.is_ok(), "{restored:?}");
+    assert_eq!(end, Some(start));
+}
+
+fn active_entry(menu: &SoundModeMenu) -> Option<(SoundModeCategory, String)> {
+    menu.entries
+        .iter()
+        .find(|entry| entry.active)
+        .map(|entry| (entry.category.clone(), entry.name.clone()))
 }
