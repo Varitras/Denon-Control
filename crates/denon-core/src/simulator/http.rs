@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,10 +9,16 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
+use denon_protocol::{
+    KnownSoundModeCategory, WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE, web_category_number,
+};
+
+use super::sound_mode_menu::WebSoundModeSet;
+use super::telnet::TelnetSide;
 use super::{Fixtures, fixture, lock};
 use crate::auxiliary::{
-    AJAX_PREFIX, AJAX_SUFFIX, AJAX_TYPE_PARAMETER, APP_COMMAND_PATH, DEVICE_INFO_PATH,
-    DIRAC_SLOTS_PATH, STATUS_LITE_PATH,
+    AJAX_PREFIX, AJAX_SET_SUFFIX, AJAX_SUFFIX, AJAX_TYPE_PARAMETER, APP_COMMAND_PATH,
+    DEVICE_INFO_PATH, DIRAC_SLOTS_PATH, STATUS_LITE_PATH,
 };
 
 /// Measured: the receiver answers a single-line AppCommand body with this empty `<rx>`.
@@ -97,6 +103,9 @@ const MAXIMUM_HEADER_LENGTH: usize = 16 * 1024;
 const READ_CHUNK_LENGTH: usize = 4096;
 /// AppCommand bodies are a few hundred bytes; anything far larger is a broken client.
 const MAXIMUM_BODY_LENGTH: usize = 64 * 1024;
+const DATA_PARAMETER: &str = "data=";
+const SOUND_MODE_ELEMENT: &str = "SoundMode";
+const CATEGORY_ELEMENT: &str = "Genre";
 /// A client that stalls mid-request must not keep a simulator task alive forever.
 const HTTP_READ_DEADLINE: Duration = Duration::from_secs(2);
 /// Deliberately not the test host: the client must accept the certificate because it is the
@@ -108,6 +117,9 @@ type AjaxPage = (String, String);
 
 pub(super) struct HttpSide {
     fixtures: Fixtures,
+    /// The menu model behind the Web Control sound mode page lives with the Telnet state.
+    telnet: Arc<TelnetSide>,
+    web_sound_mode_sets: AtomicUsize,
     available: AtomicBool,
     /// Pages a test replaced, served instead of the fixture.
     replaced_ajax: Mutex<HashMap<AjaxPage, String>>,
@@ -120,9 +132,11 @@ pub(super) struct HttpSide {
 }
 
 impl HttpSide {
-    pub(super) fn new(fixtures: Fixtures) -> Self {
+    pub(super) fn new(fixtures: Fixtures, telnet: Arc<TelnetSide>) -> Self {
         Self {
             fixtures,
+            telnet,
+            web_sound_mode_sets: AtomicUsize::new(0),
             available: AtomicBool::new(true),
             replaced_ajax: Mutex::new(HashMap::new()),
             ajax_reads: Mutex::new(HashMap::new()),
@@ -130,6 +144,10 @@ impl HttpSide {
             app_command_reads: Mutex::new(HashMap::new()),
             replaced_device_info: Mutex::new(None),
         }
+    }
+
+    pub(super) fn web_sound_mode_sets(&self) -> usize {
+        self.web_sound_mode_sets.load(Ordering::SeqCst)
     }
 
     pub(super) fn replace_device_info(&self, body: String) {
@@ -378,9 +396,73 @@ fn route(side: &HttpSide, request: &Request) -> Response {
         (GET, DIRAC_SLOTS_PATH) => fixtures
             .dirac_slots
             .map_or_else(not_found, |slots| Response::ok(JSON_CONTENT_TYPE, slots)),
+        (GET, path) if is_web_sound_mode_set(path) => web_sound_mode_set(side, query),
         (GET, path) => ajax_response(side, path, query).unwrap_or_else(not_found),
         _ => not_found(),
     }
+}
+
+fn is_web_sound_mode_set(path: &str) -> bool {
+    path.strip_prefix(AJAX_PREFIX)
+        .and_then(|rest| rest.strip_suffix(AJAX_SET_SUFFIX))
+        == Some(WEB_SOUND_MODE_AREA)
+}
+
+/// `data=` holds `<SoundMode>n</SoundMode>` or `<Genre>n</Genre>`, percent-encoded by the app.
+fn web_sound_mode_set(side: &HttpSide, query: &str) -> Response {
+    let set = query
+        .split('&')
+        .find_map(|parameter| parameter.strip_prefix(DATA_PARAMETER))
+        .map(percent_decode)
+        .and_then(|data| parse_web_sound_mode_set(&data));
+    let applied = set.is_some_and(|set| side.telnet.apply_web_sound_mode(set));
+    if !applied {
+        return Response::empty(Status::NotFound);
+    }
+    side.web_sound_mode_sets.fetch_add(1, Ordering::SeqCst);
+    Response::ok(XML_CONTENT_TYPE, "")
+}
+
+fn parse_web_sound_mode_set(data: &str) -> Option<WebSoundModeSet> {
+    let element_value = |element: &str| {
+        data.strip_prefix(&format!("<{element}>"))?
+            .strip_suffix(&format!("</{element}>"))?
+            .parse::<u16>()
+            .ok()
+    };
+    if let Some(position) = element_value(SOUND_MODE_ELEMENT) {
+        return Some(WebSoundModeSet::Entry(position));
+    }
+    let number = element_value(CATEGORY_ELEMENT)?;
+    KnownSoundModeCategory::ALL
+        .iter()
+        .copied()
+        .find(|category| u16::from(web_category_number(*category)) == number)
+        .map(WebSoundModeSet::Category)
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut position = 0;
+    while position < bytes.len() {
+        let escaped = (bytes[position] == b'%')
+            .then(|| bytes.get(position + 1..position + 3))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(byte) => {
+                decoded.push(byte);
+                position += 3;
+            }
+            None => {
+                decoded.push(bytes[position]);
+                position += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 fn ajax_response(side: &HttpSide, path: &str, query: &str) -> Option<Response> {
@@ -390,6 +472,11 @@ fn ajax_response(side: &HttpSide, path: &str, query: &str) -> Option<Response> {
         .find_map(|parameter| parameter.strip_prefix(AJAX_TYPE_PARAMETER))?;
     let page = (area.to_owned(), config_type.to_owned());
     *lock(&side.ajax_reads).entry(page.clone()).or_default() += 1;
+    let is_sound_mode_page =
+        area == WEB_SOUND_MODE_AREA && config_type == WEB_SOUND_MODE_LIST_TYPE.to_string();
+    if is_sound_mode_page && let Some(page) = side.telnet.web_sound_mode_page() {
+        return Some(Response::ok(XML_CONTENT_TYPE, &page));
+    }
     if let Some(body) = lock(&side.replaced_ajax).get(&page) {
         return Some(Response::ok(XML_CONTENT_TYPE, body));
     }
@@ -487,9 +574,22 @@ mod tests {
     const SINGLE_LINE_BODY: &str =
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><tx><cmd id=\"1\">GetAllZoneVolume</cmd></tx>";
 
+    fn http_side(profile: SimulatorProfile) -> HttpSide {
+        let fixtures = profile.fixtures();
+        let telnet = Arc::new(TelnetSide::new(
+            fixtures.telnet,
+            fixtures.sound_mode_menu,
+            fixtures.sound_details,
+            fixtures.device_details,
+            fixtures.zone2_settings,
+            fixtures.speaker_setup,
+        ));
+        HttpSide::new(fixtures, telnet)
+    }
+
     fn route_get(profile: SimulatorProfile, target: &str) -> Response {
         route(
-            &HttpSide::new(profile.fixtures()),
+            &http_side(profile),
             &Request {
                 method: GET.into(),
                 target: target.into(),
@@ -500,7 +600,7 @@ mod tests {
 
     fn route_post(profile: SimulatorProfile, target: &str, body: &str) -> Response {
         route(
-            &HttpSide::new(profile.fixtures()),
+            &http_side(profile),
             &Request {
                 method: POST.into(),
                 target: target.into(),

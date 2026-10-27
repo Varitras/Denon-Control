@@ -7,7 +7,7 @@
 //! change that keeps the `MS` token sends no `MS` line. The cycle is modelled as the distinct
 //! names in menu order; the device once skipped Mono Movie, which this model does not reproduce.
 
-use denon_protocol::{KnownSoundModeCategory, MENU_NAMES, menu_sound_mode};
+use denon_protocol::{KnownSoundModeCategory, MENU_NAMES, menu_sound_mode, web_category_number};
 
 const MENU_PREFIX: &str = "OPSMLALL ";
 const MENU_END: &str = "OPSMLALL END";
@@ -40,6 +40,14 @@ const SELECTOR_DEFAULTS: &[(&str, &str)] = &[
 struct Entry {
     category: String,
     name: String,
+}
+
+/// A Web Control `set_config` type 4 request (the receiver's Web Control script).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WebSoundModeSet {
+    /// The 1-based position in the active category's list.
+    Entry(u16),
+    Category(KnownSoundModeCategory),
 }
 
 #[derive(Debug, Clone)]
@@ -113,6 +121,64 @@ impl MenuModel {
             },
         };
         Some(next.map_or_else(Vec::new, |index| self.activate(index)))
+    }
+
+    /// The `control` type 9 page: the active entry's category, `selected="1"` on the active
+    /// entry and `2` on the others, as the device sends it.
+    pub(super) fn web_page(&self) -> String {
+        let category = &self.entries[self.active].category;
+        let number = KnownSoundModeCategory::ALL
+            .iter()
+            .find(|known| known.token() == category)
+            .map_or(0, |known| web_category_number(*known));
+        let items: String = self
+            .category_positions(category)
+            .into_iter()
+            .enumerate()
+            .map(|(position, index)| {
+                let selected = if index == self.active { 1 } else { 2 };
+                format!(
+                    r#"<Item index="{}" selected="{selected}">{}</Item>"#,
+                    position + 1,
+                    self.entries[index].name
+                )
+            })
+            .collect();
+        format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<SoundModeSettings><Genre>{number}</Genre><SoundMode><List>{items}</List></SoundMode></SoundModeSettings>"#
+        )
+    }
+
+    /// The lines a Web Control set sends; `None` for a position the list does not have.
+    pub(super) fn apply_web(&mut self, set: WebSoundModeSet) -> Option<Vec<String>> {
+        match set {
+            WebSoundModeSet::Entry(position) => self.select_web_entry(position),
+            WebSoundModeSet::Category(category) => self.select_web_category(category),
+        }
+    }
+
+    fn select_web_entry(&mut self, position: u16) -> Option<Vec<String>> {
+        let category = self.entries[self.active].category.clone();
+        let offset = usize::from(position.checked_sub(1)?);
+        let index = *self.category_positions(&category).get(offset)?;
+        if index == self.active {
+            return Some(Vec::new());
+        }
+        Some(self.activate(index))
+    }
+
+    fn select_web_category(&mut self, category: KnownSoundModeCategory) -> Option<Vec<String>> {
+        Some(
+            self.recall(category)
+                .map_or_else(Vec::new, |index| self.activate(index)),
+        )
+    }
+
+    fn category_positions(&self, category: &str) -> Vec<usize> {
+        (0..self.entries.len())
+            .filter(|index| self.entries[*index].category == category)
+            .collect()
     }
 
     fn step(&self, forward: bool) -> usize {

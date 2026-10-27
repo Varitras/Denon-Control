@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use denon_protocol::{
-    Availability, Capabilities, DeviceServices, DiracSlot, KnownSource,
+    Availability, Capabilities, DeviceServices, DiracSlot, KnownSoundModeCategory, KnownSource,
     MAXIMUM_APP_COMMANDS_PER_REQUEST, NowPlaying, SOUND_DETAIL_AVAILABILITY, SoundDetailKind,
-    Source, SpeakerMap, VolumeDisplay, XmlElement, app_command_request, device_services_request,
-    parse_app_command_response, parse_audyssey_setup, parse_device_info, parse_device_services,
-    parse_dirac_slots, parse_sound_detail_availability, parse_speaker_map, parse_status_lite,
-    parse_xml_tree, sound_detail_availability_requests,
+    Source, SpeakerMap, VolumeDisplay, WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE, XmlElement,
+    app_command_request, device_services_request, parse_app_command_response, parse_audyssey_setup,
+    parse_device_info, parse_device_services, parse_dirac_slots, parse_sound_detail_availability,
+    parse_speaker_map, parse_status_lite, parse_web_sound_mode_list, parse_xml_tree,
+    sound_detail_availability_requests, web_sound_mode_category_query, web_sound_mode_entry_query,
 };
 use tokio::sync::{Mutex, MutexGuard, OnceCell, mpsc, watch};
 
@@ -31,6 +32,8 @@ pub(crate) const DIRAC_SLOTS_PATH: &str = "/api/list-slots";
 /// A Web Control setup page is `{AJAX_PREFIX}{area}{AJAX_SUFFIX}?{AJAX_TYPE_PARAMETER}{kind}`.
 pub(crate) const AJAX_PREFIX: &str = "/ajax/";
 pub(crate) const AJAX_SUFFIX: &str = "/get_config";
+/// The app's setter for the same areas: `{AJAX_PREFIX}{area}{AJAX_SET_SUFFIX}?type=…&data=…`.
+pub(crate) const AJAX_SET_SUFFIX: &str = "/set_config";
 pub(crate) const AJAX_TYPE_PARAMETER: &str = "type=";
 /// Only the latest value matters; the follower waits while the actor is busy.
 const MEDIA_UPDATE_CAPACITY: usize = 1;
@@ -46,6 +49,15 @@ const SPEAKER_MAP_KIND: u16 = 2;
 /// The audio page with the Audyssey settings and whether Audyssey is calibrated.
 const AUDYSSEY_AREA: &str = "audio";
 const AUDYSSEY_KIND: u16 = 9;
+
+/// What a Web Control sound mode selection did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WebSelection {
+    /// The entry set went out; the Telnet menu confirms it.
+    Sent,
+    /// The entry was active, possibly after the category switch selected it as the default.
+    AlreadyActive,
+}
 
 /// Shared by the actor and every handle of one receiver.
 pub(crate) struct Auxiliary {
@@ -128,15 +140,60 @@ impl Auxiliary {
             return Err(Error::Unsupported(format!("unknown setup area {area:?}")));
         }
         let _turn = self.take_turn().await?;
+        let base = self.web_control_base().await?;
+        self.http()?
+            .get(&format!(
+                "{base}{AJAX_PREFIX}{area}{AJAX_SUFFIX}?{AJAX_TYPE_PARAMETER}{kind}"
+            ))
+            .await
+    }
+
+    /// Detected once per receiver: HTTP on 11080 or HTTPS on 10443, or the configured URL.
+    async fn web_control_base(&self) -> Result<&String, Error> {
         let http = self.http()?;
-        let base = self
-            .web_control
+        self.web_control
             .get_or_try_init(|| detect_web_control(http, self.configured_web_control.as_deref()))
+            .await
+    }
+
+    /// Sets the entry `name` of `category` over Web Control: the list of the category the
+    /// receiver shows, a category set first when it is another one, then the entry by name. One
+    /// turn for the whole exchange, so no other Web Control read lands between.
+    pub(crate) async fn select_web_sound_mode(
+        &self,
+        category: KnownSoundModeCategory,
+        name: &str,
+    ) -> Result<WebSelection, Error> {
+        let _turn = self.take_turn().await?;
+        let base = self.web_control_base().await?;
+        let http = self.http()?;
+        let list_url = format!(
+            "{base}{AJAX_PREFIX}{WEB_SOUND_MODE_AREA}{AJAX_SUFFIX}?{AJAX_TYPE_PARAMETER}{WEB_SOUND_MODE_LIST_TYPE}"
+        );
+        let set_url = |query: String| {
+            format!("{base}{AJAX_PREFIX}{WEB_SOUND_MODE_AREA}{AJAX_SET_SUFFIX}?{query}")
+        };
+        let mut list = parse_web_sound_mode_list(&http.get(&list_url).await?)?;
+        if list.category != category {
+            http.get(&set_url(web_sound_mode_category_query(category)))
+                .await?;
+            list = parse_web_sound_mode_list(&http.get(&list_url).await?)?;
+        }
+        let entry = list
+            .entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .ok_or_else(|| {
+                Error::Unsupported(format!(
+                    "{name:?} is not in the Web Control sound mode list"
+                ))
+            })?;
+        if entry.active {
+            return Ok(WebSelection::AlreadyActive);
+        }
+        http.get(&set_url(web_sound_mode_entry_query(entry.index)))
             .await?;
-        http.get(&format!(
-            "{base}{AJAX_PREFIX}{area}{AJAX_SUFFIX}?{AJAX_TYPE_PARAMETER}{kind}"
-        ))
-        .await
+        Ok(WebSelection::Sent)
     }
 
     pub(crate) async fn read_dirac_slots(&self) -> Result<Vec<DiracSlot>, Error> {

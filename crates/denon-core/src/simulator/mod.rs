@@ -182,7 +182,7 @@ impl SimulatedReceiver {
             fixtures.heos_player_address,
             SIMULATOR_HOST,
         ));
-        let http = Arc::new(http::HttpSide::new(fixtures));
+        let http = Arc::new(http::HttpSide::new(fixtures, Arc::clone(&telnet)));
         let tls = http::tls_acceptor();
         let (telnet_listener, telnet_address) = bind().await;
         let (http_listener, http_address) = bind().await;
@@ -323,6 +323,11 @@ impl SimulatedReceiver {
     }
 
     /// Sends `line` to every Telnet client and applies it, like a change made with the remote.
+    /// Web Control sound mode sets (entry or category) the simulator applied.
+    pub fn web_sound_mode_sets(&self) -> usize {
+        self.http.web_sound_mode_sets()
+    }
+
     pub fn inject_line(&self, line: &str) {
         self.telnet.inject_line(line);
     }

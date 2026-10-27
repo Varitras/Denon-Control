@@ -11,7 +11,7 @@ use denon_protocol::{
 use tokio::net::TcpStream;
 use tokio::time::Instant;
 
-use super::sound_mode_menu::MenuModel;
+use super::sound_mode_menu::{MenuModel, WebSoundModeSet};
 use super::{ClientId, Clients, lock, serve_lines};
 use crate::telnet_io::TELNET_COMMAND_INTERVAL;
 
@@ -204,6 +204,30 @@ impl TelnetSide {
             tokio::time::sleep(delay).await;
             side.clients.broadcast(&encode(&lines));
         });
+    }
+
+    /// The `control` type 9 page; `None` without a menu.
+    pub(super) fn web_sound_mode_page(&self) -> Option<String> {
+        let inner = lock(&self.inner);
+        inner
+            .state
+            .sound_mode_menu
+            .as_ref()
+            .map(MenuModel::web_page)
+    }
+
+    /// Applies a Web Control set at once and pushes its lines like the `MS` echo (probe
+    /// 2026-10-27: one `MS` line ~0.9 s later); false for a set the menu does not have.
+    pub(super) fn apply_web_sound_mode(self: &Arc<Self>, set: WebSoundModeSet) -> bool {
+        let Some(lines) = lock(&self.inner).state.apply_web_sound_mode(set) else {
+            return false;
+        };
+        let side = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(SOUND_MODE_SLOW_ECHO).await;
+            side.clients.broadcast(&encode(&lines));
+        });
+        true
     }
 
     fn send_list_slowly(self: &Arc<Self>, mut lines: Vec<String>) {
@@ -491,6 +515,20 @@ impl TelnetState {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// A Web Control sound mode set; like an `MS` set it needs the main zone on.
+    fn apply_web_sound_mode(&mut self, set: WebSoundModeSet) -> Option<Vec<String>> {
+        let main_is_on = self.zone(Zone::Main).is_on();
+        let menu = self.sound_mode_menu.as_mut()?;
+        let mut trial = menu.clone();
+        let lines = trial.apply_web(set)?;
+        if !main_is_on {
+            return Some(Vec::new());
+        }
+        *menu = trial;
+        self.sound_mode = Some(SoundMode::from_token(&menu.active_token()));
+        Some(lines)
     }
 
     /// Sound mode lines the menu model decides; the main zone must be on, like for any mode.
