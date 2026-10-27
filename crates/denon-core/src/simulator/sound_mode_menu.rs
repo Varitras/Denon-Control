@@ -249,6 +249,38 @@ mod tests {
         (&entry.category, &entry.name)
     }
 
+    /// Web Control `control` type 9 shows the active entry's category (probe 2026-10-27).
+    #[test]
+    fn web_page_lists_the_active_category() {
+        let list = denon_protocol::parse_web_sound_mode_list(&model().web_page()).unwrap();
+        assert_eq!(list.category, KnownSoundModeCategory::Movie);
+        assert_eq!(list.entries.len(), 8);
+        let active: Vec<&str> = list
+            .entries
+            .iter()
+            .filter(|entry| entry.active)
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(active, ["Multi Ch In"]);
+    }
+
+    /// Probe 2026-10-27: an entry set reaches an upmixer at once, like the app's request.
+    #[test]
+    fn web_entry_set_activates_the_entry() {
+        let mut model = model();
+        let answer = model.select_web_entry(3).unwrap();
+        assert_eq!(active(&model), ("MOV", "Multi In + DSurr"));
+        assert_eq!(answer.first().map(String::as_str), Some("MSM CH IN+DSUR"));
+    }
+
+    /// Probe 2026-10-27: a category set selects that category's default, like `MSMUSIC`.
+    #[test]
+    fn web_category_set_recalls_the_default() {
+        let mut model = model();
+        model.select_web_category(KnownSoundModeCategory::Music);
+        assert_eq!(active(&model), ("MUS", "Stereo"));
+    }
+
     #[test]
     fn selector_lands_on_the_category_default_not_the_mode_used_last() {
         let mut model = model();

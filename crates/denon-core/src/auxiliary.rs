@@ -321,6 +321,8 @@ impl Drop for HeosSession {
 mod tests {
     use std::time::Duration;
 
+    use denon_protocol::KnownSoundModeCategory;
+
     use super::*;
     use crate::simulator::{SimulatedReceiver, SimulatorProfile};
 
@@ -371,6 +373,66 @@ mod tests {
             .await
             .expect("status lite");
         assert_eq!(display, VolumeDisplay::Relative);
+    }
+
+    #[tokio::test]
+    async fn web_sound_mode_sets_an_entry_of_the_active_category() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let selection = harness(&receiver)
+            .auxiliary
+            .select_web_sound_mode(KnownSoundModeCategory::Movie, "Multi In + DSurr")
+            .await;
+        assert_eq!(selection, Ok(WebSelection::Sent));
+        assert_eq!(receiver.web_sound_mode_sets(), 1);
+    }
+
+    #[tokio::test]
+    async fn web_sound_mode_switches_the_category_first() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let selection = harness(&receiver)
+            .auxiliary
+            .select_web_sound_mode(KnownSoundModeCategory::Music, "Multi In + Neural:X")
+            .await;
+        assert_eq!(selection, Ok(WebSelection::Sent));
+        assert_eq!(receiver.web_sound_mode_sets(), 2);
+    }
+
+    /// The category switch lands on the category's default; when that is the target, the entry
+    /// set is not sent.
+    #[tokio::test]
+    async fn switching_to_the_target_category_default_sets_nothing_more() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let selection = harness(&receiver)
+            .auxiliary
+            .select_web_sound_mode(KnownSoundModeCategory::Music, "Stereo")
+            .await;
+        assert_eq!(selection, Ok(WebSelection::AlreadyActive));
+        assert_eq!(receiver.web_sound_mode_sets(), 1);
+    }
+
+    #[tokio::test]
+    async fn web_sound_mode_name_missing_is_unsupported() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let selection = harness(&receiver)
+            .auxiliary
+            .select_web_sound_mode(KnownSoundModeCategory::Movie, "Rock Arena")
+            .await;
+        assert!(
+            matches!(selection, Err(Error::Unsupported(_))),
+            "{selection:?}"
+        );
+        assert_eq!(receiver.web_sound_mode_sets(), 0);
+    }
+
+    #[tokio::test]
+    async fn web_sound_mode_without_http_fails() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_http_available(false);
+        let selection = harness(&receiver)
+            .auxiliary
+            .select_web_sound_mode(KnownSoundModeCategory::Movie, "Multi In + DSurr")
+            .await;
+        assert!(selection.is_err(), "{selection:?}");
     }
 
     #[tokio::test]
