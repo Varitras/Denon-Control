@@ -558,46 +558,48 @@ async fn serve_lines<Handle>(
     let (sender, mut outgoing) = unbounded_channel();
     let id = clients.add(sender.clone());
     let (mut read_half, mut write_half) = stream.into_split();
-    let mut buffer = LineBuffer::default();
-    let mut chunk = [0_u8; READ_CHUNK_LENGTH];
-    loop {
-        tokio::select! {
-            read = read_half.read(&mut chunk) => {
-                let count = match read {
-                    Ok(0) | Err(_) => break,
-                    Ok(count) => count,
-                };
-                buffer.extend(&chunk[..count]);
-                let within_limit = loop {
-                    match buffer.next_line() {
-                        Ok(Some(line)) => handle_line(id, &sender, line),
-                        Ok(None) => break true,
-                        Err(LineTooLong) => break false,
-                    }
-                };
-                // A client that never ends its line is cut off, as the reader does.
-                if !within_limit {
-                    break;
-                }
-            }
-            message = outgoing.recv() => {
-                let Some(Outgoing::Bytes(mut bytes)) = message else { break };
-                let mut closing = false;
-                while let Ok(next) = outgoing.try_recv() {
-                    match next {
-                        Outgoing::Bytes(more) => bytes.extend_from_slice(&more),
-                        Outgoing::Close => {
-                            closing = true;
-                            break;
-                        }
-                    }
-                }
-                let split = split_reads.is_some_and(|flag| flag.load(Ordering::SeqCst));
-                if write(&mut write_half, &bytes, split).await.is_err() || closing {
-                    break;
+    // Reading and writing run side by side: a command is stamped when it arrives, not after a
+    // long answer has been written (otherwise commands 120 ms apart looked simultaneous).
+    let reading = async {
+        let mut buffer = LineBuffer::default();
+        let mut chunk = [0_u8; READ_CHUNK_LENGTH];
+        loop {
+            let count = match read_half.read(&mut chunk).await {
+                Ok(0) | Err(_) => return,
+                Ok(count) => count,
+            };
+            buffer.extend(&chunk[..count]);
+            loop {
+                match buffer.next_line() {
+                    Ok(Some(line)) => handle_line(id, &sender, line),
+                    Ok(None) => break,
+                    // A client that never ends its line is cut off, as the reader does.
+                    Err(LineTooLong) => return,
                 }
             }
         }
+    };
+    let writing = async {
+        while let Some(Outgoing::Bytes(mut bytes)) = outgoing.recv().await {
+            let mut closing = false;
+            while let Ok(next) = outgoing.try_recv() {
+                match next {
+                    Outgoing::Bytes(more) => bytes.extend_from_slice(&more),
+                    Outgoing::Close => {
+                        closing = true;
+                        break;
+                    }
+                }
+            }
+            let split = split_reads.is_some_and(|flag| flag.load(Ordering::SeqCst));
+            if write(&mut write_half, &bytes, split).await.is_err() || closing {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        () = reading => {}
+        () = writing => {}
     }
     clients.remove(id);
 }
