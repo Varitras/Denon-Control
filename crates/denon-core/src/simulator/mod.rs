@@ -182,7 +182,7 @@ impl SimulatedReceiver {
             fixtures.heos_player_address,
             SIMULATOR_HOST,
         ));
-        let http = Arc::new(http::HttpSide::new(fixtures));
+        let http = Arc::new(http::HttpSide::new(fixtures, Arc::clone(&telnet)));
         let tls = http::tls_acceptor();
         let (telnet_listener, telnet_address) = bind().await;
         let (http_listener, http_address) = bind().await;
@@ -320,6 +320,17 @@ impl SimulatedReceiver {
     /// How often the Web Control page `area` / `type=config_type` was requested.
     pub fn ajax_reads(&self, area: &str, config_type: &str) -> usize {
         self.http.ajax_reads(area, config_type)
+    }
+
+    /// Answers Web Control sound mode sets without acting on them, like a receiver that ignores
+    /// the app.
+    pub fn set_web_sound_mode_ignored(&self, ignored: bool) {
+        self.http.set_web_sound_mode_ignored(ignored);
+    }
+
+    /// Web Control sound mode sets (entry or category) the simulator applied.
+    pub fn web_sound_mode_sets(&self) -> usize {
+        self.http.web_sound_mode_sets()
     }
 
     /// Sends `line` to every Telnet client and applies it, like a change made with the remote.

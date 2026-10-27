@@ -25,7 +25,9 @@ use tracing::Instrument;
 pub use self::pending::LONGEST_CONFIRM_DEADLINE;
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
 pub use self::sound_mode_selection::selection_deadline;
-use self::sound_mode_selection::{Next, Target, next_command, step_limit, wait_for_menu};
+use self::sound_mode_selection::{
+    Next, Target, needs_web_or_steps, next_command, step_limit, wait_for_active, wait_for_menu,
+};
 use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
 use crate::auxiliary::{Auxiliary, HeosSession, is_heos_source};
 use crate::configuration::DeviceConfiguration;
@@ -244,11 +246,12 @@ impl ReceiverHandle {
     }
 
     /// Makes the entry `name` of `category` in the receiver's sound mode menu active: a direct
-    /// set for the basic modes, otherwise the category selector and single steps, each confirmed
-    /// and followed by a fresh menu before the next decision. Sends nothing when the entry is
-    /// already active. Fails early when the receiver comes back to a mode it had before (its own
-    /// step order did not lead to the entry). One selection at a time per receiver: two at once
-    /// would take each other's answers as confirmation.
+    /// set for the basic modes, otherwise one Web Control request (confirmed when the Telnet
+    /// menu names the entry active). When that fails, the category selector and single steps,
+    /// each confirmed and followed by a fresh menu before the next decision. Sends nothing when
+    /// the entry is already active. Fails early when the receiver comes back to a mode it had
+    /// before (its own step order did not lead to the entry). One selection at a time per
+    /// receiver: two at once would take each other's answers as confirmation.
     pub async fn select_sound_mode_entry(
         &self,
         category: KnownSoundModeCategory,
@@ -265,6 +268,17 @@ impl ReceiverHandle {
                 .sound_mode_menu
                 .unwrap_or_default()
         };
+        if needs_web_or_steps(&menu_now(), &target) {
+            match self.select_over_web_control(&target).await {
+                Ok(true) => return Ok(()),
+                Ok(false) => {
+                    tracing::debug!("Web Control sound mode set not confirmed; stepping instead");
+                }
+                Err(error) => {
+                    tracing::debug!(%error, "Web Control sound mode set failed; stepping instead");
+                }
+            }
+        }
         let limit = step_limit(&menu_now());
         let mut visited = Vec::new();
         loop {
@@ -287,6 +301,15 @@ impl ReceiverHandle {
                 }
             }
         }
+    }
+
+    /// True once the Telnet menu names the target active after the Web Control request.
+    async fn select_over_web_control(&self, target: &Target) -> Result<bool, Error> {
+        let mut events = self.subscribe();
+        self.auxiliary
+            .select_web_sound_mode(target.category, &target.name)
+            .await?;
+        Ok(wait_for_active(&mut events, target).await)
     }
 
     /// Reads the sound mode menu into the snapshot now and waits for it; after going online it

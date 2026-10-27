@@ -18,6 +18,7 @@ mod state;
 mod status_lite;
 mod telnet;
 mod volume;
+mod web_sound_mode;
 mod xml_tree;
 mod zone2_setting;
 
@@ -57,6 +58,11 @@ pub use speaker_setup::{
     TactileTransducer, parse_speaker_layout,
 };
 pub use status_lite::{StatusLite, parse_status_lite};
+pub use web_sound_mode::{
+    WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE, WebSoundModeEntry, WebSoundModeList,
+    parse_web_sound_mode_list, web_category_number, web_sound_mode_category_query,
+    web_sound_mode_entry_query,
+};
 pub use xml_tree::{XmlElement, parse_xml_tree};
 pub use zone2_setting::{
     SETTABLE_ZONE2_SETTINGS, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS,
