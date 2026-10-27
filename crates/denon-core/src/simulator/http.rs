@@ -120,6 +120,8 @@ pub(super) struct HttpSide {
     /// The menu model behind the Web Control sound mode page lives with the Telnet state.
     telnet: Arc<TelnetSide>,
     web_sound_mode_sets: AtomicUsize,
+    /// Answers sound mode sets without acting on them, like a receiver that ignores the app.
+    web_sound_mode_ignored: AtomicBool,
     available: AtomicBool,
     /// Pages a test replaced, served instead of the fixture.
     replaced_ajax: Mutex<HashMap<AjaxPage, String>>,
@@ -137,6 +139,7 @@ impl HttpSide {
             fixtures,
             telnet,
             web_sound_mode_sets: AtomicUsize::new(0),
+            web_sound_mode_ignored: AtomicBool::new(false),
             available: AtomicBool::new(true),
             replaced_ajax: Mutex::new(HashMap::new()),
             ajax_reads: Mutex::new(HashMap::new()),
@@ -144,6 +147,10 @@ impl HttpSide {
             app_command_reads: Mutex::new(HashMap::new()),
             replaced_device_info: Mutex::new(None),
         }
+    }
+
+    pub(super) fn set_web_sound_mode_ignored(&self, ignored: bool) {
+        self.web_sound_mode_ignored.store(ignored, Ordering::SeqCst);
     }
 
     pub(super) fn web_sound_mode_sets(&self) -> usize {
@@ -410,6 +417,9 @@ fn is_web_sound_mode_set(path: &str) -> bool {
 
 /// `data=` holds `<SoundMode>n</SoundMode>` or `<Genre>n</Genre>`, percent-encoded by the app.
 fn web_sound_mode_set(side: &HttpSide, query: &str) -> Response {
+    if side.web_sound_mode_ignored.load(Ordering::SeqCst) {
+        return Response::ok(XML_CONTENT_TYPE, "");
+    }
     let set = query
         .split('&')
         .find_map(|parameter| parameter.strip_prefix(DATA_PARAMETER))
@@ -472,13 +482,13 @@ fn ajax_response(side: &HttpSide, path: &str, query: &str) -> Option<Response> {
         .find_map(|parameter| parameter.strip_prefix(AJAX_TYPE_PARAMETER))?;
     let page = (area.to_owned(), config_type.to_owned());
     *lock(&side.ajax_reads).entry(page.clone()).or_default() += 1;
+    if let Some(body) = lock(&side.replaced_ajax).get(&page) {
+        return Some(Response::ok(XML_CONTENT_TYPE, body));
+    }
     let is_sound_mode_page =
         area == WEB_SOUND_MODE_AREA && config_type == WEB_SOUND_MODE_LIST_TYPE.to_string();
     if is_sound_mode_page && let Some(page) = side.telnet.web_sound_mode_page() {
         return Some(Response::ok(XML_CONTENT_TYPE, &page));
-    }
-    if let Some(body) = lock(&side.replaced_ajax).get(&page) {
-        return Some(Response::ok(XML_CONTENT_TYPE, body));
     }
     let fixture = side
         .fixtures

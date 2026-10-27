@@ -323,6 +323,10 @@ impl SimulatedReceiver {
     }
 
     /// Sends `line` to every Telnet client and applies it, like a change made with the remote.
+    pub fn set_web_sound_mode_ignored(&self, ignored: bool) {
+        self.http.set_web_sound_mode_ignored(ignored);
+    }
+
     /// Web Control sound mode sets (entry or category) the simulator applied.
     pub fn web_sound_mode_sets(&self) -> usize {
         self.http.web_sound_mode_sets()

@@ -431,6 +431,89 @@ async fn selects_direct_menu_entry() {
     );
 }
 
+fn sent_count(receiver: &SimulatedReceiver, wanted: &str) -> usize {
+    receiver
+        .sent_lines()
+        .iter()
+        .filter(|(_, line)| line == wanted)
+        .count()
+}
+
+/// The Movie page without the Neural:X upmixer, which the Telnet menu still lists.
+const MOVIE_PAGE_WITHOUT_NEURAL_X: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<SoundModeSettings><Genre>1</Genre><SoundMode><List><Item index="1" selected="2">Stereo</Item><Item index="2" selected="1">Multi Ch In</Item><Item index="3" selected="2">Multi In + DSurr</Item></List></SoundMode></SoundModeSettings>"#;
+
+/// Probe 2026-10-27: Web Control sets an upmixer entry with one request.
+#[tokio::test(start_paused = true)]
+async fn upmixer_entry_is_selected_with_one_web_request() {
+    let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi In + DSurr")
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        active_menu_entry(&handle),
+        ("MOV".to_owned(), "Multi In + DSurr".to_owned())
+    );
+    assert_eq!(receiver.web_sound_mode_sets(), 1);
+    for stepping in ["MSRIGHT", "MSLEFT", "MSMOVIE"] {
+        assert_eq!(sent_count(&receiver, stepping), 0, "{stepping}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn entry_of_another_category_is_selected_over_web_control() {
+    let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Music, "Multi In + Neural:X")
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        active_menu_entry(&handle),
+        ("MUS".to_owned(), "Multi In + Neural:X".to_owned())
+    );
+    assert_eq!(receiver.web_sound_mode_sets(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn selection_without_web_control_steps_as_before() {
+    let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi In + Neural:X")
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(sent_count(&receiver, "MSRIGHT"), 2);
+}
+
+/// A set the receiver answers but does not act on must not hang the selection.
+#[tokio::test(start_paused = true)]
+async fn web_set_without_menu_change_falls_back_to_stepping() {
+    let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
+    receiver.set_web_sound_mode_ignored(true);
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi In + Neural:X")
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(sent_count(&receiver, "MSRIGHT"), 2);
+    assert_eq!(
+        active_menu_entry(&handle),
+        ("MOV".to_owned(), "Multi In + Neural:X".to_owned())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn name_missing_from_the_web_list_falls_back_to_stepping() {
+    let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
+    receiver.replace_ajax_page("control", "9", MOVIE_PAGE_WITHOUT_NEURAL_X.to_owned());
+    let result = handle
+        .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi In + Neural:X")
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(receiver.web_sound_mode_sets(), 0);
+    assert_eq!(sent_count(&receiver, "MSRIGHT"), 2);
+}
+
 #[tokio::test(start_paused = true)]
 async fn selects_stepped_entry() {
     let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
