@@ -1,0 +1,7 @@
+{"heos": {"command": "event/player_state_changed", "message": "pid=1&state=stop"}}
+{"heos": {"command": "event/repeat_mode_changed", "message": "pid=1&repeat=on_all"}}
+{"heos": {"command": "event/shuffle_mode_changed", "message": "pid=1&shuffle=on"}}
+{"heos": {"command": "event/player_now_playing_progress", "message": "pid=1&cur_pos=198000&duration=0"}}
+{"heos": {"command": "event/player_queue_changed", "message": "pid=1"}}
+{"heos": {"command": "event/player_now_playing_changed", "message": "pid=1"}}
+{"heos": {"command": "event/player_state_changed", "message": "pid=2&state=stop"}}
