@@ -177,7 +177,8 @@ pub struct ReceiverState {
     pub sources: BTreeMap<String, SourceInfo>,
     /// HEOS now playing, kept only while the main zone plays a HEOS source.
     pub media: Option<NowPlaying>,
-    /// HEOS play state, mode, progress and queue; kept exactly as long as `media`.
+    /// HEOS play state, mode, progress and queue, kept while the main zone plays a HEOS source;
+    /// HEOS may report no title (`media` `None`) while this is known, for example after stop.
     pub playback: Option<HeosPlayback>,
     /// Input signal and active speakers as the receiver's info screen shows them; read over
     /// Web Control, so `None` until the first read after synchronisation succeeded.

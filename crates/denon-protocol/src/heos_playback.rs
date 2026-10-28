@@ -37,6 +37,9 @@ const PAUSE_TOKEN: &str = "pause";
 const STOP_TOKEN: &str = "stop";
 const ON_TOKEN: &str = "on";
 const OFF_TOKEN: &str = "off";
+const REPEAT_ALL_TOKEN: &str = "on_all";
+const REPEAT_ONE_TOKEN: &str = "on_one";
+const SECONDS_PER_MINUTE: u64 = 60;
 const STATION_TYPE: &str = "station";
 const TRACK_TYPE: &str = "song";
 
@@ -77,8 +80,8 @@ impl Repeat {
     pub fn token(self) -> &'static str {
         match self {
             Self::Off => OFF_TOKEN,
-            Self::All => "on_all",
-            Self::One => "on_one",
+            Self::All => REPEAT_ALL_TOKEN,
+            Self::One => REPEAT_ONE_TOKEN,
         }
     }
 
@@ -100,6 +103,26 @@ pub struct Progress {
     pub position: Duration,
     /// `None` when HEOS reports 0, as for a station.
     pub duration: Option<Duration>,
+}
+
+impl Progress {
+    /// `m:ss / m:ss`, or `m:ss` alone without a duration (a station).
+    pub fn clock_text(&self) -> String {
+        let position = minutes_and_seconds(self.position);
+        match self.duration {
+            Some(duration) => format!("{position} / {}", minutes_and_seconds(duration)),
+            None => position,
+        }
+    }
+}
+
+fn minutes_and_seconds(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    format!(
+        "{}:{:02}",
+        seconds / SECONDS_PER_MINUTE,
+        seconds % SECONDS_PER_MINUTE
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,6 +285,7 @@ pub fn heos_queue(message: &HeosMessage) -> Result<(Vec<QueueEntry>, usize), Pro
     };
     let queue = entries
         .iter()
+        .take(QUEUE_DISPLAY_LIMIT)
         .filter_map(|entry| {
             Some(QueueEntry {
                 queue_id: entry.get("qid")?.as_i64()?,

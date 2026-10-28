@@ -407,6 +407,11 @@ impl SimulatedReceiver {
         self.heos.playback_requests()
     }
 
+    /// How often `command` was requested over HEOS since start.
+    pub fn heos_command_count(&self, command: &str) -> usize {
+        self.heos.command_count(command)
+    }
+
     /// Every later HEOS answer, with the events it causes, waits `delay`.
     pub fn set_heos_reply_delay(&self, delay: Duration) {
         self.heos.set_reply_delay(delay);

@@ -102,8 +102,9 @@ pub struct DeviceModel {
     pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
     notice: Option<Notice>,
-    /// The progress last reported by HEOS and the first tick that saw it.
-    progress_anchor: Option<(Progress, f64)>,
+    /// The progress and play state last reported by HEOS and the first tick that saw them; a
+    /// resume brings no progress event, so the state is part of the key.
+    progress_anchor: Option<(Progress, PlayState, f64)>,
     last_tick: Option<f64>,
 }
 
@@ -322,8 +323,9 @@ impl DeviceModel {
         let progress = playback.progress?;
         let since_event = self
             .progress_anchor
-            .filter(|(anchored, _)| *anchored == progress)
-            .map_or(Duration::ZERO, |(_, seen_at)| {
+            .as_ref()
+            .filter(|(anchored, state, _)| *anchored == progress && *state == playback.state)
+            .map_or(Duration::ZERO, |(_, _, seen_at)| {
                 Duration::from_secs_f64((now - seen_at).max(0.0))
             });
         let playing = playback.state == PlayState::Play;
@@ -342,20 +344,23 @@ impl DeviceModel {
     /// Progress events carry no time; the first tick after one stands in for its arrival.
     fn anchor_progress(&mut self, now: f64) {
         self.last_tick = Some(now);
-        let reported = self
-            .state
-            .playback
-            .as_ref()
-            .and_then(|playback| playback.progress);
-        let Some(reported) = reported else {
+        let reported = self.state.playback.as_ref().and_then(|playback| {
+            playback
+                .progress
+                .map(|progress| (progress, playback.state.clone()))
+        });
+        let Some((progress, state)) = reported else {
             self.progress_anchor = None;
             return;
         };
         let is_new = self
             .progress_anchor
-            .is_none_or(|(anchored, _)| anchored != reported);
+            .as_ref()
+            .is_none_or(|(anchored, anchored_state, _)| {
+                *anchored != progress || *anchored_state != state
+            });
         if is_new {
-            self.progress_anchor = Some((reported, now));
+            self.progress_anchor = Some((progress, state, now));
         }
     }
 

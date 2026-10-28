@@ -27,6 +27,9 @@ const HEOS_REPLY_DEADLINE: Duration = Duration::from_secs(3);
 /// broken peer, not a large household.
 const MAXIMUM_LINE_LENGTH: u64 = 256 * 1024;
 const LINE_END: u8 = b'\n';
+/// Events kept while one reply is awaited; more means a broken peer, and the session ends
+/// rather than grow without limit.
+const MAXIMUM_PENDING_EVENTS: usize = 64;
 /// HEOS CLI specification: a slow command first answers with this message, then for real.
 const UNDER_PROCESS: &str = "command under process";
 const ERROR_TEXT_KEY: &str = "text";
@@ -215,7 +218,7 @@ impl HeosLink {
         loop {
             let message = self.next_message().await?;
             if matches!(message, HeosMessage::Event { .. }) {
-                self.pending_events.push_back(message);
+                self.keep_event(message)?;
                 continue;
             }
             let HeosMessage::Reply {
@@ -238,6 +241,21 @@ impl HeosLink {
         }
     }
 
+    /// An event equal to one already waiting adds nothing: HEOS announces one change several
+    /// times in a row (probe 2026-10-28), and each would cause the same read.
+    fn keep_event(&mut self, event: HeosMessage) -> Result<(), Error> {
+        if self.pending_events.contains(&event) {
+            return Ok(());
+        }
+        if self.pending_events.len() >= MAXIMUM_PENDING_EVENTS {
+            return Err(Error::Connection(format!(
+                "HEOS sent over {MAXIMUM_PENDING_EVENTS} events during one reply"
+            )));
+        }
+        self.pending_events.push_back(event);
+        Ok(())
+    }
+
     async fn next_message(&mut self) -> Result<HeosMessage, Error> {
         let room = MAXIMUM_LINE_LENGTH.saturating_sub(self.partial_line.len() as u64);
         let count = (&mut self.reader)
@@ -254,6 +272,9 @@ impl HeosLink {
                 "HEOS line too long or cut off".to_owned(),
             ));
         }
-        Ok(parse_heos_line(&String::from_utf8_lossy(&bytes))?)
+        // An unreadable line means the stream is out of step, not that one request was refused:
+        // the session ends and reconnects.
+        parse_heos_line(&String::from_utf8_lossy(&bytes))
+            .map_err(|error| Error::Connection(format!("HEOS sent an unreadable line: {error}")))
     }
 }

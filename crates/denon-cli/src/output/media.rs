@@ -1,7 +1,5 @@
 use std::io::{self, Write};
 
-use std::time::Duration;
-
 use denon_core::{NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, Repeat};
 use serde::Serialize;
 
@@ -62,7 +60,6 @@ pub fn write_now_playing(
     }
 }
 
-const SECONDS_PER_MINUTE: u64 = 60;
 /// HEOS confirmed the command with its reply.
 const CONFIRMED: &str = "confirmed";
 
@@ -125,20 +122,6 @@ pub(super) fn playback_mode_text(mode: PlayMode) -> String {
     format!("repeat {}, shuffle {shuffle}", repeat_name(mode.repeat))
 }
 
-fn minutes_and_seconds(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    format!(
-        "{}:{:02}",
-        seconds / SECONDS_PER_MINUTE,
-        seconds % SECONDS_PER_MINUTE
-    )
-}
-
-/// `m:ss / m:ss`, or `m:ss` alone when HEOS reports no duration (a station).
 pub(super) fn progress_text(progress: Progress) -> String {
-    let position = minutes_and_seconds(progress.position);
-    match progress.duration {
-        Some(duration) => format!("{position} / {}", minutes_and_seconds(duration)),
-        None => position,
-    }
+    progress.clock_text()
 }

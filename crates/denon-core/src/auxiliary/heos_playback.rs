@@ -109,10 +109,10 @@ impl Auxiliary {
             if updates.send(HeosUpdate::Media(media)).await.is_err() {
                 return Ok(());
             }
-            let (queue, queue_count) = link.queue().await?;
+            let (queue, queue_count) = unless_refused(link.queue().await)?.unwrap_or_default();
             HeosPlayback {
-                state: link.play_state().await?,
-                mode: Some(link.play_mode().await?),
+                state: unless_refused(link.play_state().await)?.unwrap_or_default(),
+                mode: unless_refused(link.play_mode().await)?,
                 progress: None,
                 queue,
                 queue_count,
@@ -127,7 +127,7 @@ impl Auxiliary {
         }
         let player_id = link.player_id()?;
         loop {
-            let update = tokio::select! {
+            let caused = tokio::select! {
                 request = commands.recv() => {
                     let Some(request) = request else {
                         return Ok(());
@@ -139,11 +139,10 @@ impl Auxiliary {
                     self.apply_event(&mut link, &mut playback, &event?, player_id).await?
                 }
             };
-            let Some(update) = update else {
-                continue;
-            };
-            if updates.send(update).await.is_err() {
-                return Ok(());
+            for update in caused {
+                if updates.send(update).await.is_err() {
+                    return Ok(());
+                }
             }
         }
     }
@@ -168,16 +167,16 @@ impl Auxiliary {
         broken.map_or(Ok(()), Err)
     }
 
-    /// The update an event of the receiver's player causes; `None` for others' events.
+    /// The updates an event of the receiver's player causes; none for others' events.
     async fn apply_event(
         &self,
         link: &mut HeosLink,
         playback: &mut HeosPlayback,
         event: &HeosMessage,
         player_id: i64,
-    ) -> Result<Option<HeosUpdate>, Error> {
+    ) -> Result<Vec<HeosUpdate>, Error> {
         let Some(event) = denon_protocol::playback_event(event, player_id) else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         match event {
             PlaybackEvent::State(state) => playback.state = state,
@@ -194,13 +193,36 @@ impl Auxiliary {
             PlaybackEvent::Progress(progress) => playback.progress = Some(progress),
             PlaybackEvent::QueueChanged => {
                 let _turn = self.take_turn().await?;
-                (playback.queue, playback.queue_count) = link.queue().await?;
+                (playback.queue, playback.queue_count) =
+                    unless_refused(link.queue().await)?.unwrap_or_default();
             }
+            // The position belongs to the title before; the next progress event names the new
+            // one's.
             PlaybackEvent::NowPlayingChanged => {
-                let _turn = self.take_turn().await?;
-                return Ok(Some(HeosUpdate::Media(link.now_playing().await?)));
+                let media = {
+                    let _turn = self.take_turn().await?;
+                    link.now_playing().await?
+                };
+                playback.progress = None;
+                return Ok(vec![
+                    HeosUpdate::Media(media),
+                    HeosUpdate::Playback(playback.clone()),
+                ]);
             }
         }
-        Ok(Some(HeosUpdate::Playback(playback.clone())))
+        Ok(vec![HeosUpdate::Playback(playback.clone())])
+    }
+}
+
+/// A playback read HEOS refuses or answers unreadably leaves that part unknown, so now playing
+/// stays; only a broken connection ends the session.
+fn unless_refused<T>(result: Result<T, Error>) -> Result<Option<T>, Error> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error @ (Error::Connection(_) | Error::Shutdown)) => Err(error),
+        Err(error) => {
+            tracing::debug!(%error, "HEOS playback read refused");
+            Ok(None)
+        }
     }
 }

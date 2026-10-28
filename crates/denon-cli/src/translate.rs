@@ -107,7 +107,6 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
     })
 }
 
-/// Applies the core guard before each send and words its refusal for the command line.
 /// The HEOS playback command of a playback action; `None` for every other action.
 pub fn playback_command(action: &Action) -> Option<PlaybackCommand> {
     let command = match action {
@@ -131,6 +130,7 @@ fn repeat(mode: RepeatArgument) -> Repeat {
     }
 }
 
+/// Applies the core guard before each send and words its refusal for the command line.
 pub fn check_quiet(command: &Command, loud: bool, state: &ReceiverState) -> Result<(), CliError> {
     check_step(command, loud, state).map_err(refusal)
 }

@@ -53,6 +53,8 @@ struct PlayerModel {
     failures: BTreeMap<String, String>,
     reply_delay: Duration,
     playback_requests: Vec<String>,
+    /// Requests per command name, for tests that count reads.
+    command_counts: BTreeMap<String, usize>,
 }
 
 impl PlayerModel {
@@ -67,6 +69,7 @@ impl PlayerModel {
             failures: BTreeMap::new(),
             reply_delay: Duration::ZERO,
             playback_requests: Vec::new(),
+            command_counts: BTreeMap::new(),
         }
     }
 
@@ -173,6 +176,14 @@ impl HeosSide {
         lock(&self.player).reply_delay = delay;
     }
 
+    pub(super) fn command_count(&self, command: &str) -> usize {
+        lock(&self.player)
+            .command_counts
+            .get(command)
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub(super) fn playback_requests(&self) -> Vec<String> {
         lock(&self.player).playback_requests.clone()
     }
@@ -231,6 +242,7 @@ impl HeosSide {
             SET_PLAY_MODE_COMMAND,
         ]
         .contains(&command);
+        *player.command_counts.entry(command.to_owned()).or_default() += 1;
         if is_playback_command {
             player.playback_requests.push(request.to_owned());
         }

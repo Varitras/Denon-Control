@@ -1,10 +1,8 @@
 //! The HEOS playback row inside "Now playing": transport buttons, repeat and shuffle, the
 //! position and the queue. Draws the model and reports actions, never sends.
 
-use std::time::Duration;
-
 use denon_core::{
-    HeosPlayback, MediaKind, NowPlaying, PlayState, PlaybackCommand, Progress, QueueEntry, Repeat,
+    HeosPlayback, MediaKind, NowPlaying, PlayState, PlaybackCommand, QueueEntry, Repeat,
 };
 use eframe::egui::{Align, CollapsingHeader, Layout, RichText, Ui};
 
@@ -15,7 +13,6 @@ use crate::model::device::DeviceModel;
 use crate::text::{Language, Text, tr};
 
 const QUEUE_ID: &str = "heos-queue";
-const SECONDS_PER_MINUTE: u64 = 60;
 
 pub fn show(
     ui: &mut Ui,
@@ -39,7 +36,7 @@ pub fn show(
         mode_rows(ui, playback, pending, language, actions);
     });
     if let Some(progress) = model.shown_progress(now) {
-        value_row(ui, tr(language, Text::Position), &progress_text(progress));
+        value_row(ui, tr(language, Text::Position), &progress.clock_text());
     }
     queue(ui, playback, media.queue_id, language);
 }
@@ -113,23 +110,6 @@ fn next_repeat(repeat: Repeat) -> Repeat {
         Repeat::Off => Repeat::All,
         Repeat::All => Repeat::One,
         Repeat::One => Repeat::Off,
-    }
-}
-
-fn minutes_and_seconds(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    format!(
-        "{}:{:02}",
-        seconds / SECONDS_PER_MINUTE,
-        seconds % SECONDS_PER_MINUTE
-    )
-}
-
-fn progress_text(progress: Progress) -> String {
-    let position = minutes_and_seconds(progress.position);
-    match progress.duration {
-        Some(duration) => format!("{position} / {}", minutes_and_seconds(duration)),
-        None => position,
     }
 }
 
