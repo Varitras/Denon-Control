@@ -10,6 +10,7 @@ pub mod dirac_details;
 pub mod discovery;
 pub mod header;
 pub mod layout;
+pub mod playback;
 pub mod problem;
 pub mod setup;
 pub mod signal;

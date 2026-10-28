@@ -2,22 +2,26 @@
 //! confirmation. Time is passed in as plain seconds so nothing here depends on a window.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
     Error, Event, KnownSoundMode, KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS,
-    MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
-    SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
-    menu_sound_mode, selection_deadline,
+    MAXIMUM_SET_DECIBELS, PlayState, Progress, QuietRefusal, ReceiverState, Snapshot, SoundMode,
+    SoundModeCategory, SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting,
+    Zone2Settings, menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
+use super::progress::shown_position;
 use super::throttle::VolumeThrottle;
 use crate::text::Text;
 
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
+/// How often the shown HEOS position moves on while playing.
+const PROGRESS_STEP_SECONDS: f64 = 1.0;
 
 /// How a device is shown at a glance, derived from the connection and the whole-receiver
 /// power.
@@ -98,6 +102,9 @@ pub struct DeviceModel {
     pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
     notice: Option<Notice>,
+    /// The progress last reported by HEOS and the first tick that saw it.
+    progress_anchor: Option<(Progress, f64)>,
+    last_tick: Option<f64>,
 }
 
 impl DeviceModel {
@@ -113,6 +120,8 @@ impl DeviceModel {
             pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
             notice: None,
+            progress_anchor: None,
+            last_tick: None,
         };
         model.resync(snapshot);
         model
@@ -280,6 +289,7 @@ impl DeviceModel {
     /// result under the returned control.
     pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
         self.expire_stale(now);
+        self.anchor_progress(now);
         let zones: Vec<Zone> = self.throttles.keys().copied().collect();
         zones
             .into_iter()
@@ -288,16 +298,65 @@ impl DeviceModel {
     }
 
     /// The next time `tick` has something to do, for `request_repaint_after`; `None` when idle.
+    /// While HEOS plays, the shown position moves on once a second.
     pub fn next_deadline(&self) -> Option<f64> {
         let flushes = self
             .throttles
             .values()
             .filter_map(VolumeThrottle::next_deadline);
+        let progress_step = self
+            .last_tick
+            .filter(|_| self.progress_moves())
+            .map(|tick| tick + PROGRESS_STEP_SECONDS);
         self.pending
             .next_deadline()
             .into_iter()
             .chain(flushes)
+            .chain(progress_step)
             .reduce(f64::min)
+    }
+
+    /// The position to show at `now`: the reported one, advanced locally while playing.
+    pub fn shown_progress(&self, now: f64) -> Option<Progress> {
+        let playback = self.state.playback.as_ref()?;
+        let progress = playback.progress?;
+        let since_event = self
+            .progress_anchor
+            .filter(|(anchored, _)| *anchored == progress)
+            .map_or(Duration::ZERO, |(_, seen_at)| {
+                Duration::from_secs_f64((now - seen_at).max(0.0))
+            });
+        let playing = playback.state == PlayState::Play;
+        Some(Progress {
+            position: shown_position(&progress, since_event, playing),
+            duration: progress.duration,
+        })
+    }
+
+    fn progress_moves(&self) -> bool {
+        self.state.playback.as_ref().is_some_and(|playback| {
+            playback.state == PlayState::Play && playback.progress.is_some()
+        })
+    }
+
+    /// Progress events carry no time; the first tick after one stands in for its arrival.
+    fn anchor_progress(&mut self, now: f64) {
+        self.last_tick = Some(now);
+        let reported = self
+            .state
+            .playback
+            .as_ref()
+            .and_then(|playback| playback.progress);
+        let Some(reported) = reported else {
+            self.progress_anchor = None;
+            return;
+        };
+        let is_new = self
+            .progress_anchor
+            .is_none_or(|(anchored, _)| anchored != reported);
+        if is_new {
+            self.progress_anchor = Some((reported, now));
+        }
     }
 
     pub fn pending(&self) -> &PendingRequests {

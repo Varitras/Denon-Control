@@ -1,11 +1,21 @@
 //! The position the app shows between HEOS progress events, which come every five seconds.
 
+use std::time::Duration;
+
+use denon_core::Progress;
+
+/// The reported position plus the time since it was reported while playing, never past the
+/// duration.
+pub fn shown_position(progress: &Progress, since_event: Duration, playing: bool) -> Duration {
+    let elapsed = if playing { since_event } else { Duration::ZERO };
+    let position = progress.position + elapsed;
+    progress
+        .duration
+        .map_or(position, |duration| position.min(duration))
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use denon_core::Progress;
-
     use super::*;
 
     fn progress(position: u64, duration: Option<u64>) -> Progress {

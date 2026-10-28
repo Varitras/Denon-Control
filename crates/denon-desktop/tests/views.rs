@@ -1779,6 +1779,8 @@ fn queue_expands_with_more_line() {
     }
     let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
     let header = format!("{} (55)", english(Text::Queue));
+    harness.get_by_label(&header).scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(&header).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.query_by_label_contains("SONG_50").is_some());
@@ -1803,8 +1805,8 @@ fn no_queue_section_when_the_queue_is_empty() {
 #[test]
 fn position_shows_minutes_and_seconds() {
     let state = playback_state(PlayState::Pause, MediaKind::Track);
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
-    assert!(harness.query_by_label("3:18 / 4:05").is_some());
+    let track = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(track.query_by_label("3:18 / 4:05").is_some());
     let mut station = playback_state(PlayState::Pause, MediaKind::Station);
     if let Some(playback) = station.playback.as_mut() {
         playback.progress = Some(Progress {
@@ -1812,6 +1814,6 @@ fn position_shows_minutes_and_seconds() {
             duration: None,
         });
     }
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, station)], WIDE);
-    assert!(harness.query_by_label("3:18").is_some());
+    let on_station = harness(vec![device(LIVING_ROOM, 2, true, station)], WIDE);
+    assert!(on_station.query_by_label("3:18").is_some());
 }

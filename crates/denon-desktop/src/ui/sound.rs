@@ -10,6 +10,7 @@ use denon_core::{
 use eframe::egui::{Id, PopupCloseBehavior, Ui};
 
 use super::ViewState;
+use super::playback;
 use super::widgets::{
     CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, choice_row, combo_row, combo_row_with,
     limited_stepper_row, section_label, step_row, stepper_row, toggle_row, value_row,
@@ -49,7 +50,7 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
         channel_level_rows(ui, model, language, actions);
     });
     if let Some(media) = &model.state.media {
-        now_playing(ui, media, language);
+        now_playing(ui, model, media, language, actions);
     }
 }
 
@@ -602,7 +603,13 @@ fn channel_level_rows(
     }
 }
 
-fn now_playing(ui: &mut Ui, media: &NowPlaying, language: Language) {
+fn now_playing(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    media: &NowPlaying,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
     let rows = [
         (Text::Song, &media.song),
         (Text::Artist, &media.artist),
@@ -627,6 +634,7 @@ fn now_playing(ui: &mut Ui, media: &NowPlaying, language: Language) {
         if let Some(source) = source {
             value_row(ui, tr(language, Text::MusicSource), &source);
         }
+        playback::show(ui, model, media, language, actions);
     });
 }
 
