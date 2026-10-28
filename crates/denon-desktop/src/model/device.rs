@@ -6,18 +6,21 @@ use std::collections::BTreeMap;
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
     Error, Event, KnownSoundMode, KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS,
-    MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
-    SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
-    menu_sound_mode, selection_deadline,
+    MAXIMUM_SET_DECIBELS, PlayState, Progress, QuietRefusal, ReceiverState, Snapshot, SoundMode,
+    SoundModeCategory, SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting,
+    Zone2Settings, menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
+use super::progress::ProgressAnchor;
 use super::throttle::VolumeThrottle;
 use crate::text::Text;
 
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
+/// How often the shown HEOS position moves on while playing.
+const PROGRESS_STEP_SECONDS: f64 = 1.0;
 
 /// How a device is shown at a glance, derived from the connection and the whole-receiver
 /// power.
@@ -25,7 +28,7 @@ const ZONES_WITH_ZONE2: u8 = 2;
 pub enum DeviceStatus {
     /// Online and controllable.
     Online,
-    /// Online, the whole receiver in standby: only the power switches act.
+    /// Online with the whole receiver in standby; the controls stay usable.
     Standby,
     /// Opening the connection: not yet controllable.
     Connecting,
@@ -98,6 +101,8 @@ pub struct DeviceModel {
     pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
     notice: Option<Notice>,
+    progress_anchor: Option<ProgressAnchor>,
+    last_tick: Option<f64>,
 }
 
 impl DeviceModel {
@@ -113,6 +118,8 @@ impl DeviceModel {
             pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
             notice: None,
+            progress_anchor: None,
+            last_tick: None,
         };
         model.resync(snapshot);
         model
@@ -280,6 +287,7 @@ impl DeviceModel {
     /// result under the returned control.
     pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
         self.expire_stale(now);
+        self.anchor_progress(now);
         let zones: Vec<Zone> = self.throttles.keys().copied().collect();
         zones
             .into_iter()
@@ -288,16 +296,63 @@ impl DeviceModel {
     }
 
     /// The next time `tick` has something to do, for `request_repaint_after`; `None` when idle.
+    /// While HEOS plays, the shown position moves on once a second.
     pub fn next_deadline(&self) -> Option<f64> {
         let flushes = self
             .throttles
             .values()
             .filter_map(VolumeThrottle::next_deadline);
+        let progress_step = self
+            .last_tick
+            .filter(|_| self.progress_moves())
+            .map(|tick| tick + PROGRESS_STEP_SECONDS);
         self.pending
             .next_deadline()
             .into_iter()
             .chain(flushes)
+            .chain(progress_step)
             .reduce(f64::min)
+    }
+
+    /// The position to show at `now`: the reported one, advanced locally while playing.
+    pub fn shown_progress(&self, now: f64) -> Option<Progress> {
+        let playback = self.state.playback.as_ref()?;
+        let progress = playback.progress?;
+        let position = self
+            .progress_anchor
+            .as_ref()
+            .filter(|anchor| anchor.describes(&progress, &playback.state))
+            .map_or(progress.position, |anchor| anchor.shown(now));
+        Some(Progress {
+            position,
+            duration: progress.duration,
+        })
+    }
+
+    fn progress_moves(&self) -> bool {
+        self.state.playback.as_ref().is_some_and(|playback| {
+            playback.state == PlayState::Play && playback.progress.is_some()
+        })
+    }
+
+    /// Progress events carry no time; the first tick after one stands in for its arrival.
+    fn anchor_progress(&mut self, now: f64) {
+        self.last_tick = Some(now);
+        let reported = self.state.playback.as_ref().and_then(|playback| {
+            playback
+                .progress
+                .map(|progress| (progress, playback.state.clone()))
+        });
+        let Some((progress, state)) = reported else {
+            self.progress_anchor = None;
+            return;
+        };
+        self.progress_anchor = Some(ProgressAnchor::follow(
+            self.progress_anchor.as_ref(),
+            progress,
+            state,
+            now,
+        ));
     }
 
     pub fn pending(&self) -> &PendingRequests {
@@ -319,6 +374,13 @@ impl DeviceModel {
         }
         if let Action::SoundModeEntry { category, name } = action {
             return self.submit_menu_entry(*category, name, now);
+        }
+        if let Action::Playback(command) = action {
+            let request = self.pending.register(ControlId::Playback, now);
+            return Outcome::Playback {
+                command: *command,
+                request,
+            };
         }
         let command = match to_command(action, self, loud) {
             Ok(command) => command,
@@ -599,9 +661,10 @@ mod tests {
     use std::collections::BTreeSet;
 
     use denon_core::{
-        Capabilities, Changed, ConnectionState, Error, Event, KnownSoundMode,
-        KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState, Snapshot,
-        SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, SourceInfo, Volume, Zone,
+        Capabilities, Changed, ConnectionState, Error, Event, HeosPlayback, KnownSoundMode,
+        KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, PlayState, PlaybackCommand, QuietRefusal,
+        ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
+        SourceInfo, Volume, Zone,
     };
     use tokio::time::Instant;
 
@@ -761,6 +824,108 @@ mod tests {
         let menu = model.state.audio.sound_mode_menu.as_ref().unwrap();
         let expected = 10.0 + denon_core::selection_deadline(menu).as_secs_f64();
         assert!(model.pending().next_deadline().unwrap() > expected);
+    }
+
+    fn playing_model(state: PlayState) -> DeviceModel {
+        let mut model = online_model();
+        model.state.playback = Some(HeosPlayback {
+            state,
+            progress: Some(denon_core::Progress {
+                position: std::time::Duration::from_secs(198),
+                duration: Some(std::time::Duration::from_secs(245)),
+            }),
+            ..HeosPlayback::default()
+        });
+        model
+    }
+
+    #[test]
+    fn progress_repaints_each_second_while_playing() {
+        let mut model = playing_model(PlayState::Play);
+        model.tick(10.0, false);
+        assert_eq!(model.next_deadline(), Some(11.0));
+        let mut paused = playing_model(PlayState::Pause);
+        paused.tick(10.0, false);
+        assert_eq!(paused.next_deadline(), None);
+    }
+
+    /// No event comes while paused, so resuming must not count the pause.
+    #[test]
+    fn resume_after_pause_does_not_jump_ahead() {
+        let mut model = playing_model(PlayState::Play);
+        model.tick(10.0, false);
+        if let Some(playback) = model.state.playback.as_mut() {
+            playback.state = PlayState::Pause;
+        }
+        model.tick(11.0, false);
+        if let Some(playback) = model.state.playback.as_mut() {
+            playback.state = PlayState::Play;
+        }
+        model.tick(130.0, false);
+        // One second played before the pause, half a second after it (the
+        // pause keeps the shown position instead of falling back to the report).
+        let shown = model.shown_progress(130.5).expect("progress");
+        assert_eq!(shown.position, std::time::Duration::from_millis(199_500));
+    }
+
+    /// Pausing keeps the position already shown, resuming adds only the
+    /// time played after it.
+    #[test]
+    fn pausing_between_progress_events_keeps_the_shown_position() {
+        let mut model = playing_model(PlayState::Play);
+        model.tick(10.0, false);
+        model.tick(13.0, false);
+        let seconds = |model: &DeviceModel, now: f64| {
+            model
+                .shown_progress(now)
+                .expect("progress")
+                .position
+                .as_secs_f64()
+        };
+        assert_eq!(seconds(&model, 13.0), 201.0);
+        if let Some(playback) = model.state.playback.as_mut() {
+            playback.state = PlayState::Pause;
+        }
+        model.tick(13.0, false);
+        assert_eq!(seconds(&model, 13.0), 201.0);
+        model.tick(60.0, false);
+        assert_eq!(seconds(&model, 60.0), 201.0);
+        if let Some(playback) = model.state.playback.as_mut() {
+            playback.state = PlayState::Play;
+        }
+        model.tick(60.0, false);
+        assert_eq!(seconds(&model, 61.0), 202.0);
+    }
+
+    #[test]
+    fn shown_progress_counts_from_the_first_tick_after_the_event() {
+        let mut model = playing_model(PlayState::Play);
+        model.tick(10.0, false);
+        model.tick(11.0, false);
+        let shown = model.shown_progress(12.5).expect("progress");
+        assert_eq!(shown.position, std::time::Duration::from_millis(200_500));
+        assert_eq!(shown.duration, Some(std::time::Duration::from_secs(245)));
+    }
+
+    #[test]
+    fn playback_action_is_submitted_with_a_request_id() {
+        let mut model = online_model();
+        let outcome = model.submit(&Action::Playback(PlaybackCommand::Pause), 0.0, false);
+        let Outcome::Playback { command, .. } = outcome else {
+            panic!("a playback command, got {outcome:?}");
+        };
+        assert_eq!(command, PlaybackCommand::Pause);
+        assert!(model.pending().is_pending(ControlId::Playback));
+    }
+
+    #[test]
+    fn playback_is_dropped_while_pending() {
+        let mut model = online_model();
+        model.submit(&Action::Playback(PlaybackCommand::Pause), 0.0, false);
+        assert_eq!(
+            model.submit(&Action::Playback(PlaybackCommand::Play), 0.1, false),
+            Outcome::Dropped
+        );
     }
 
     #[test]

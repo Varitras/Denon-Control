@@ -86,7 +86,8 @@ pub fn load_configuration(path: &Path) -> Result<Configuration, ConfigurationLoa
 }
 
 /// Opens the log for appending; a file above the threshold is first moved aside to
-/// `<name>.1`, so the log stays bounded without a background task.
+/// `<name>.1`. Checked once when the program starts: no background task, so the file can grow
+/// beyond the threshold during a run.
 pub fn open_log(path: &Path) -> io::Result<File> {
     roll_if_large(path)?;
     OpenOptions::new().create(true).append(true).open(path)

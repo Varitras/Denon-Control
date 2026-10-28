@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use denon_core::{
     Command, Configuration, Devices, DiracSlot, Error, Event, KnownSoundModeCategory,
-    ReceiverHandle, Snapshot, SpeakerLayout,
+    PlaybackCommand, ReceiverHandle, Snapshot, SpeakerLayout,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -87,6 +87,10 @@ enum Work {
         request: RequestId,
         category: KnownSoundModeCategory,
         name: String,
+    },
+    Playback {
+        request: RequestId,
+        command: PlaybackCommand,
     },
 }
 
@@ -206,6 +210,17 @@ impl Bridge {
                 name,
             },
         )
+    }
+
+    /// Sends a HEOS playback command; the HEOS reply arrives as `BridgeMessage::Result`
+    /// carrying `request`.
+    pub fn control_playback(
+        &self,
+        device: &str,
+        request: RequestId,
+        command: PlaybackCommand,
+    ) -> Result<(), SubmitError> {
+        self.queue(device, Work::Playback { request, command })
     }
 
     /// Reads the Dirac slots with their channel gains and delays; the answer arrives as
@@ -334,6 +349,11 @@ async fn run_job(job: Job, outbox: Outbox) {
             device: job.device,
             request,
             result: job.handle.select_sound_mode_entry(category, &name).await,
+        },
+        Work::Playback { request, command } => BridgeMessage::Result {
+            device: job.device,
+            request,
+            result: job.handle.control_playback(command).await,
         },
         Work::ReadDiracSlots => BridgeMessage::DiracSlots {
             device: job.device,

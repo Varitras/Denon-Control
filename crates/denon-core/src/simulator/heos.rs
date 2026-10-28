@@ -1,9 +1,16 @@
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use denon_protocol::{
-    ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND,
-    HEOS_SCHEME, REGISTER_FOR_CHANGE_EVENTS_COMMAND,
+    ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND,
+    GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND, GET_QUEUE_COMMAND,
+    HEOS_SCHEME, NOW_PLAYING_CHANGED_EVENT, PLAY_NEXT_COMMAND, PLAY_PREVIOUS_COMMAND,
+    PLAY_STATE_CHANGED_EVENT, PLAYER_ID_KEY, PROGRESS_EVENT, QUEUE_CHANGED_EVENT,
+    QUEUE_DISPLAY_LIMIT, REGISTER_FOR_CHANGE_EVENTS_COMMAND, REPEAT_MODE_CHANGED_EVENT,
+    SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND, SHUFFLE_MODE_CHANGED_EVENT,
 };
+use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -13,58 +20,384 @@ const PLAYERS_RESPONSE: &str = fixture!("http/heos_get_players.json");
 /// Synthetic: no now-playing answer was captured, the shape follows the HEOS CLI specification.
 const NOW_PLAYING_RESPONSE: &str = fixture!("http/heos_now_playing.json");
 const MUSIC_SOURCES_RESPONSE: &str = fixture!("http/heos_get_music_sources.json");
-const FIXTURE_SONG: &str = "SONG_TITLE";
 const LINE_END: &str = "\r\n";
 const SUCCESS: &str = "success";
 const FAILURE: &str = "fail";
 /// Error id 1 of the HEOS CLI specification.
 const UNRECOGNISED_COMMAND: &str = "eid=1&text=Unrecognized Command";
+/// What the X3800H answered to `play_next` on a station (probe 2026-10-28).
+const SKIP_LIMIT: &str = "eid=17&text=Reached skip limit";
+/// Error id 2 of the HEOS CLI specification ("invalid ID"), used for forced failures.
+const FORCED_FAILURE_ID: &str = "eid=2";
+const STATION_TYPE: &str = "station";
+const STATE_KEY: &str = "state";
+const REPEAT_KEY: &str = "repeat";
+const SHUFFLE_KEY: &str = "shuffle";
+const PLAY: &str = "play";
+const PAUSE: &str = "pause";
+const STOP: &str = "stop";
+const REPEAT_OFF: &str = "off";
+const SHUFFLE_OFF: &str = "off";
+const QUEUE_ARTIST: &str = "ARTIST_NAME";
+
+/// The receiver's HEOS player as the 2026-10-28 probes showed it on a station; a track source
+/// (`song`) follows the HEOS CLI specification.
+struct PlayerModel {
+    now_playing: Value,
+    state: &'static str,
+    repeat: String,
+    shuffle: String,
+    queue: Vec<String>,
+    position: usize,
+    /// The next request of each named command answers `fail` with this text.
+    failures: BTreeMap<String, String>,
+    reply_delay: Duration,
+    playback_requests: Vec<String>,
+    /// Requests per command name, for tests that count reads.
+    command_counts: BTreeMap<String, usize>,
+}
+
+impl PlayerModel {
+    fn new() -> Self {
+        Self {
+            now_playing: serde_json::from_str(NOW_PLAYING_RESPONSE).expect("fixture is JSON"),
+            state: PLAY,
+            repeat: REPEAT_OFF.to_owned(),
+            shuffle: SHUFFLE_OFF.to_owned(),
+            queue: Vec::new(),
+            position: 0,
+            failures: BTreeMap::new(),
+            reply_delay: Duration::ZERO,
+            playback_requests: Vec::new(),
+            command_counts: BTreeMap::new(),
+        }
+    }
+
+    fn payload_mut(&mut self) -> &mut serde_json::Map<String, Value> {
+        self.now_playing["payload"]
+            .as_object_mut()
+            .expect("now-playing fixture has a payload object")
+    }
+
+    fn is_station(&self) -> bool {
+        self.now_playing["payload"]["type"] == STATION_TYPE
+    }
+
+    fn play_queue_entry(&mut self, position: usize) {
+        self.position = position;
+        let song = self.queue[position].clone();
+        let payload = self.payload_mut();
+        payload.insert("song".to_owned(), Value::from(song));
+        payload.insert("qid".to_owned(), Value::from(position + 1));
+    }
+}
+
+/// The reply to one request and the events it causes.
+struct Answer {
+    reply: String,
+    events: Vec<String>,
+}
+
+impl Answer {
+    fn reply(reply: String) -> Self {
+        Self {
+            reply,
+            events: Vec::new(),
+        }
+    }
+}
 
 pub(super) struct HeosSide {
     pub(super) connections: Clients,
     subscribers: Clients,
     players: String,
-    now_playing: Mutex<String>,
+    own_player: i64,
+    player: Mutex<PlayerModel>,
 }
 
 impl HeosSide {
     /// The player list names the simulator's own address for this model, so a client finds
     /// its receiver among the players as it would on the real network.
     pub(super) fn new(player_address: &str, own_address: &str) -> Self {
+        let players: Value = serde_json::from_str(PLAYERS_RESPONSE).expect("fixture is JSON");
+        let own_player = players["payload"]
+            .as_array()
+            .and_then(|entries| entries.iter().find(|entry| entry["ip"] == player_address))
+            .and_then(|entry| entry["pid"].as_i64())
+            .expect("the player list names this model's address");
         Self {
             connections: Clients::default(),
             subscribers: Clients::default(),
             players: PLAYERS_RESPONSE
                 .trim_end()
                 .replace(player_address, own_address),
-            now_playing: Mutex::new(NOW_PLAYING_RESPONSE.trim_end().to_owned()),
+            own_player,
+            player: Mutex::new(PlayerModel::new()),
         }
     }
 
     pub(super) fn set_now_playing_song(&self, song: &str) {
-        *lock(&self.now_playing) = NOW_PLAYING_RESPONSE.trim_end().replace(FIXTURE_SONG, song);
+        lock(&self.player)
+            .payload_mut()
+            .insert("song".to_owned(), Value::from(song));
     }
 
-    fn handle_line(&self, id: ClientId, sender: &UnboundedSender<Outgoing>, raw: &[u8]) {
+    pub(super) fn set_media_kind(&self, kind: &str) {
+        lock(&self.player)
+            .payload_mut()
+            .insert("type".to_owned(), Value::from(kind));
+    }
+
+    /// Plays the first song of the new queue and announces the change.
+    pub(super) fn set_queue(&self, songs: &[&str]) {
+        {
+            let mut player = lock(&self.player);
+            player.queue = songs.iter().map(|song| (*song).to_owned()).collect();
+            if !player.queue.is_empty() {
+                player.play_queue_entry(0);
+            }
+        }
+        self.inject_event(&self.event(QUEUE_CHANGED_EVENT, ""));
+        self.inject_event(&self.event(NOW_PLAYING_CHANGED_EVENT, ""));
+    }
+
+    pub(super) fn inject_progress(&self, position_milliseconds: u64, duration_milliseconds: u64) {
+        let fields = format!("&cur_pos={position_milliseconds}&duration={duration_milliseconds}");
+        self.inject_event(&self.event(PROGRESS_EVENT, &fields));
+    }
+
+    pub(super) fn fail_command(&self, command: &str, text: &str) {
+        lock(&self.player)
+            .failures
+            .insert(command.to_owned(), text.to_owned());
+    }
+
+    pub(super) fn set_reply_delay(&self, delay: Duration) {
+        lock(&self.player).reply_delay = delay;
+    }
+
+    pub(super) fn command_count(&self, command: &str) -> usize {
+        lock(&self.player)
+            .command_counts
+            .get(command)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn playback_requests(&self) -> Vec<String> {
+        lock(&self.player).playback_requests.clone()
+    }
+
+    fn handle_line(self: &Arc<Self>, id: ClientId, sender: &UnboundedSender<Outgoing>, raw: &[u8]) {
         let line = String::from_utf8_lossy(raw);
         let request = line.strip_prefix(HEOS_SCHEME).unwrap_or(&line);
         let (command, query) = request.split_once('?').unwrap_or((request, ""));
-        let reply = match command {
-            GET_PLAYERS_COMMAND => self.players.clone(),
-            GET_NOW_PLAYING_COMMAND => lock(&self.now_playing).clone(),
-            GET_MUSIC_SOURCES_COMMAND => MUSIC_SOURCES_RESPONSE.trim_end().to_owned(),
-            REGISTER_FOR_CHANGE_EVENTS_COMMAND => {
-                if query == ENABLE_CHANGE_EVENTS {
-                    self.subscribers.insert(id, sender.clone());
-                } else {
-                    self.subscribers.remove(id);
-                }
-                status_line(command, SUCCESS, query)
+        if command == REGISTER_FOR_CHANGE_EVENTS_COMMAND {
+            if query == ENABLE_CHANGE_EVENTS {
+                self.subscribers.insert(id, sender.clone());
+            } else {
+                self.subscribers.remove(id);
             }
-            _ => status_line(command, FAILURE, UNRECOGNISED_COMMAND),
+        }
+        let (answer, delay) = {
+            let mut player = lock(&self.player);
+            (
+                self.answer(&mut player, request, command, query),
+                player.reply_delay,
+            )
         };
-        // The client may have disconnected meanwhile; nobody waits for the answer then.
-        let _ = sender.send(Outgoing::Bytes(format!("{reply}{LINE_END}").into_bytes()));
+        let sender = sender.clone();
+        let side = Arc::clone(self);
+        let deliver = move || {
+            // The client may have disconnected meanwhile; nobody waits for the answer then.
+            let _ = sender.send(Outgoing::Bytes(
+                format!("{}{LINE_END}", answer.reply).into_bytes(),
+            ));
+            for event in answer.events {
+                side.subscribers
+                    .broadcast(format!("{event}{LINE_END}").as_bytes());
+            }
+        };
+        if delay.is_zero() {
+            deliver();
+            return;
+        }
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            deliver();
+        });
+    }
+
+    fn answer(
+        &self,
+        player: &mut PlayerModel,
+        request: &str,
+        command: &str,
+        query: &str,
+    ) -> Answer {
+        let is_playback_command = [
+            SET_PLAY_STATE_COMMAND,
+            PLAY_NEXT_COMMAND,
+            PLAY_PREVIOUS_COMMAND,
+            SET_PLAY_MODE_COMMAND,
+        ]
+        .contains(&command);
+        *player.command_counts.entry(command.to_owned()).or_default() += 1;
+        if is_playback_command {
+            player.playback_requests.push(request.to_owned());
+        }
+        if let Some(text) = player.failures.remove(command) {
+            let fields = format!("{FORCED_FAILURE_ID}&text={text}");
+            return Answer::reply(status_line(command, FAILURE, &fields));
+        }
+        let fields = query_fields(query);
+        let player_field = format!("{PLAYER_ID_KEY}={}", self.own_player);
+        match command {
+            GET_PLAYERS_COMMAND => Answer::reply(self.players.clone()),
+            GET_NOW_PLAYING_COMMAND => Answer::reply(player.now_playing.to_string()),
+            GET_MUSIC_SOURCES_COMMAND => {
+                Answer::reply(MUSIC_SOURCES_RESPONSE.trim_end().to_owned())
+            }
+            REGISTER_FOR_CHANGE_EVENTS_COMMAND => {
+                Answer::reply(status_line(command, SUCCESS, query))
+            }
+            GET_PLAY_STATE_COMMAND => Answer::reply(status_line(
+                command,
+                SUCCESS,
+                &format!("{player_field}&{STATE_KEY}={}", player.state),
+            )),
+            GET_PLAY_MODE_COMMAND => Answer::reply(status_line(
+                command,
+                SUCCESS,
+                &format!(
+                    "{player_field}&{REPEAT_KEY}={}&{SHUFFLE_KEY}={}",
+                    player.repeat, player.shuffle
+                ),
+            )),
+            GET_QUEUE_COMMAND => Answer::reply(self.queue_reply(player, &player_field)),
+            SET_PLAY_STATE_COMMAND => self.set_play_state(player, query, &fields),
+            PLAY_NEXT_COMMAND => self.skip(player, query, true),
+            PLAY_PREVIOUS_COMMAND => self.skip(player, query, false),
+            SET_PLAY_MODE_COMMAND => self.set_play_mode(player, query, &fields),
+            _ => Answer::reply(status_line(command, FAILURE, UNRECOGNISED_COMMAND)),
+        }
+    }
+
+    /// A station cannot pause: HEOS stops it (probe 2026-10-28).
+    fn set_play_state(
+        &self,
+        player: &mut PlayerModel,
+        query: &str,
+        fields: &BTreeMap<&str, &str>,
+    ) -> Answer {
+        let requested = fields.get(STATE_KEY).copied().unwrap_or_default();
+        let reached = match requested {
+            PLAY => PLAY,
+            PAUSE if player.is_station() => STOP,
+            PAUSE => PAUSE,
+            STOP => STOP,
+            _ => {
+                return Answer::reply(status_line(
+                    SET_PLAY_STATE_COMMAND,
+                    FAILURE,
+                    UNRECOGNISED_COMMAND,
+                ));
+            }
+        };
+        player.state = reached;
+        Answer {
+            reply: status_line(SET_PLAY_STATE_COMMAND, SUCCESS, query),
+            events: vec![
+                self.event(PLAY_STATE_CHANGED_EVENT, &format!("&{STATE_KEY}={reached}")),
+                self.event(NOW_PLAYING_CHANGED_EVENT, ""),
+            ],
+        }
+    }
+
+    /// A station refuses next and accepts previous without effect (probe 2026-10-28); a queue
+    /// moves within its bounds.
+    fn skip(&self, player: &mut PlayerModel, query: &str, forward: bool) -> Answer {
+        let command = if forward {
+            PLAY_NEXT_COMMAND
+        } else {
+            PLAY_PREVIOUS_COMMAND
+        };
+        let target = if forward {
+            player.position.checked_add(1)
+        } else {
+            player.position.checked_sub(1)
+        };
+        let target = target.filter(|position| *position < player.queue.len());
+        let moves = !player.is_station() && target.is_some();
+        if moves && let Some(position) = target {
+            player.play_queue_entry(position);
+            return Answer {
+                reply: status_line(command, SUCCESS, query),
+                events: vec![self.event(NOW_PLAYING_CHANGED_EVENT, "")],
+            };
+        }
+        if forward {
+            return Answer::reply(status_line(command, FAILURE, SKIP_LIMIT));
+        }
+        Answer::reply(status_line(command, SUCCESS, query))
+    }
+
+    fn set_play_mode(
+        &self,
+        player: &mut PlayerModel,
+        query: &str,
+        fields: &BTreeMap<&str, &str>,
+    ) -> Answer {
+        let mut events = Vec::new();
+        if let Some(repeat) = fields.get(REPEAT_KEY) {
+            player.repeat = (*repeat).to_owned();
+            events.push(self.event(
+                REPEAT_MODE_CHANGED_EVENT,
+                &format!("&{REPEAT_KEY}={repeat}"),
+            ));
+        }
+        if let Some(shuffle) = fields.get(SHUFFLE_KEY) {
+            player.shuffle = (*shuffle).to_owned();
+            events.push(self.event(
+                SHUFFLE_MODE_CHANGED_EVENT,
+                &format!("&{SHUFFLE_KEY}={shuffle}"),
+            ));
+        }
+        Answer {
+            reply: status_line(SET_PLAY_MODE_COMMAND, SUCCESS, query),
+            events,
+        }
+    }
+
+    fn queue_reply(&self, player: &PlayerModel, player_field: &str) -> String {
+        let entries: Vec<Value> = player
+            .queue
+            .iter()
+            .take(QUEUE_DISPLAY_LIMIT)
+            .enumerate()
+            .map(|(index, song)| {
+                serde_json::json!({
+                    "song": song, "album": "", "artist": QUEUE_ARTIST, "qid": index + 1
+                })
+            })
+            .collect();
+        let last = QUEUE_DISPLAY_LIMIT - 1;
+        let message = format!(
+            "{player_field}&range=0,{last}&returned={}&count={}",
+            entries.len(),
+            player.queue.len()
+        );
+        serde_json::json!({
+            "heos": { "command": GET_QUEUE_COMMAND, "result": SUCCESS, "message": message },
+            "payload": entries
+        })
+        .to_string()
+    }
+
+    /// An event about the own player; `fields` starts with `&` when it is not empty.
+    fn event(&self, name: &str, fields: &str) -> String {
+        let message = format!("{PLAYER_ID_KEY}={}{fields}", self.own_player);
+        serde_json::json!({ "heos": { "command": name, "message": message } }).to_string()
     }
 
     pub(super) fn inject_event(&self, line: &str) {
@@ -76,6 +409,13 @@ impl HeosSide {
         self.subscribers.close_all();
         self.connections.close_all();
     }
+}
+
+fn query_fields(query: &str) -> BTreeMap<&str, &str> {
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .collect()
 }
 
 pub(super) async fn serve(stream: TcpStream, side: Arc<HeosSide>) {
@@ -94,7 +434,12 @@ fn status_line(command: &str, result: &str, message: &str) -> String {
 mod tests {
     use std::time::Duration;
 
-    use denon_protocol::{HeosMessage, HeosResult, heos_players, parse_heos_line};
+    use std::collections::BTreeMap;
+
+    use denon_protocol::{
+        HeosMessage, HeosResult, PlayMode, PlayState, PlaybackEvent, Repeat, heos_now_playing,
+        heos_play_mode, heos_play_state, heos_players, heos_queue, parse_heos_line, playback_event,
+    };
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpStream;
     use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -102,6 +447,8 @@ mod tests {
     use crate::simulator::{SimulatedReceiver, SimulatorProfile};
 
     const TEST_DEADLINE: Duration = Duration::from_secs(2);
+    /// No further event within this time counts as quiet.
+    const QUIET_TIME: Duration = Duration::from_millis(300);
     const EVENT_LINE: &str =
         "{\"heos\":{\"command\":\"event/player_volume_changed\",\"message\":\"pid=1&level=10\"}}";
 
@@ -189,5 +536,165 @@ mod tests {
         receiver.inject_heos_event(EVENT_LINE);
         let players = client.request("player/get_players").await;
         assert_eq!(reply_result(&players), &HeosResult::Success);
+    }
+
+    /// The player id the X3800H profile's player list gives the simulator.
+    const OWN_PLAYER: i64 = 1;
+
+    async fn registered(receiver: &SimulatedReceiver) -> HeosClient {
+        let mut client = HeosClient::connect(receiver).await;
+        client
+            .request("system/register_for_change_events?enable=on")
+            .await;
+        client
+    }
+
+    /// Reads messages until the reply to `command`, keeping the events seen on the way.
+    async fn exchange(client: &mut HeosClient, command: &str) -> (HeosMessage, Vec<HeosMessage>) {
+        client
+            .writer
+            .write_all(format!("heos://{command}\r\n").as_bytes())
+            .await
+            .expect("write");
+        let mut events = Vec::new();
+        loop {
+            let message = client.message().await;
+            if matches!(message, HeosMessage::Reply { .. }) {
+                return (message, events);
+            }
+            events.push(message);
+        }
+    }
+
+    /// Events after a reply arrive later; collect them until the client is quiet.
+    async fn later_events(client: &mut HeosClient) -> Vec<HeosMessage> {
+        let mut events = Vec::new();
+        loop {
+            let mut line = String::new();
+            let read = tokio::time::timeout(QUIET_TIME, client.reader.read_line(&mut line)).await;
+            let Ok(Ok(count)) = read else {
+                return events;
+            };
+            if count == 0 {
+                return events;
+            }
+            events.push(parse_heos_line(line.trim_end()).expect("event"));
+        }
+    }
+
+    fn reply_message(message: &HeosMessage) -> &BTreeMap<String, String> {
+        match message {
+            HeosMessage::Reply { message, .. } => message,
+            HeosMessage::Event { .. } => panic!("expected a reply, got {message:?}"),
+        }
+    }
+
+    fn own_events(events: &[HeosMessage]) -> Vec<PlaybackEvent> {
+        events
+            .iter()
+            .filter_map(|event| playback_event(event, OWN_PLAYER))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn station_pause_becomes_stop_and_is_announced() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let mut client = registered(&receiver).await;
+        let (reply, mut events) =
+            exchange(&mut client, "player/set_play_state?pid=1&state=pause").await;
+        assert_eq!(reply_result(&reply), &HeosResult::Success);
+        events.extend(later_events(&mut client).await);
+        assert!(own_events(&events).contains(&PlaybackEvent::State(PlayState::Stop)));
+        let state = client.request("player/get_play_state?pid=1").await;
+        assert_eq!(heos_play_state(&state), Ok(PlayState::Stop));
+        assert_eq!(
+            receiver.heos_playback_requests(),
+            ["player/set_play_state?pid=1&state=pause"]
+        );
+    }
+
+    #[tokio::test]
+    async fn station_next_fails_with_skip_limit() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let mut client = HeosClient::connect(&receiver).await;
+        let reply = client.request("player/play_next?pid=1").await;
+        assert_eq!(reply_result(&reply), &HeosResult::Failure);
+        let fields = reply_message(&reply);
+        assert_eq!(fields.get("eid").map(String::as_str), Some("17"));
+        assert_eq!(
+            fields.get("text").map(String::as_str),
+            Some("Reached skip limit")
+        );
+    }
+
+    #[tokio::test]
+    async fn station_previous_succeeds_without_change() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let mut client = HeosClient::connect(&receiver).await;
+        let before = client.request("player/get_now_playing_media?pid=1").await;
+        let reply = client.request("player/play_previous?pid=1").await;
+        assert_eq!(reply_result(&reply), &HeosResult::Success);
+        let after = client.request("player/get_now_playing_media?pid=1").await;
+        assert_eq!(heos_now_playing(&before), heos_now_playing(&after));
+    }
+
+    #[tokio::test]
+    async fn repeat_and_shuffle_are_stored_and_announced() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let mut client = registered(&receiver).await;
+        let (_, mut events) =
+            exchange(&mut client, "player/set_play_mode?pid=1&repeat=on_all").await;
+        let (_, more) = exchange(&mut client, "player/set_play_mode?pid=1&shuffle=on").await;
+        events.extend(more);
+        events.extend(later_events(&mut client).await);
+        let announced = own_events(&events);
+        assert!(announced.contains(&PlaybackEvent::Repeat(Repeat::All)));
+        assert!(announced.contains(&PlaybackEvent::Shuffle(true)));
+        let mode = client.request("player/get_play_mode?pid=1").await;
+        assert_eq!(
+            heos_play_mode(&mode),
+            Ok(PlayMode {
+                repeat: Repeat::All,
+                shuffle: true
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn track_next_moves_in_the_queue() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_media_kind("song");
+        receiver.set_heos_queue(&["A", "B"]);
+        let mut client = registered(&receiver).await;
+        let (reply, mut events) = exchange(&mut client, "player/play_next?pid=1").await;
+        assert_eq!(reply_result(&reply), &HeosResult::Success);
+        events.extend(later_events(&mut client).await);
+        assert!(own_events(&events).contains(&PlaybackEvent::NowPlayingChanged));
+        let playing = client.request("player/get_now_playing_media?pid=1").await;
+        let playing = heos_now_playing(&playing)
+            .expect("reply")
+            .expect("something plays");
+        assert_eq!(playing.song.as_deref(), Some("B"));
+        assert_eq!(playing.queue_id, Some(2));
+        let queue = client.request("player/get_queue?pid=1&range=0,49").await;
+        assert_eq!(heos_queue(&queue).expect("queue").1, 2);
+    }
+
+    #[tokio::test]
+    async fn forced_failure_answers_fail_once() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.fail_heos_command("player/set_play_state", "Busy");
+        let mut client = HeosClient::connect(&receiver).await;
+        let failed = client
+            .request("player/set_play_state?pid=1&state=play")
+            .await;
+        assert_eq!(
+            reply_message(&failed).get("text").map(String::as_str),
+            Some("Busy")
+        );
+        let next = client
+            .request("player/set_play_state?pid=1&state=play")
+            .await;
+        assert_eq!(reply_result(&next), &HeosResult::Success);
     }
 }

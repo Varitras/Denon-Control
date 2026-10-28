@@ -1,8 +1,9 @@
 //! Reads that complement the Telnet state: device info on 8080, Web Control `/ajax`,
-//! AppCommand, Dirac Live and HEOS now playing.
+//! AppCommand, Dirac Live and HEOS now playing and playback.
+
+mod heos_playback;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use denon_protocol::{
@@ -22,6 +23,9 @@ use crate::error::Error;
 use crate::heos_link::HeosLink;
 use crate::http::{DeviceHttp, detect_web_control};
 
+use heos_playback::PlaybackRequest;
+pub(crate) use heos_playback::{HeosSession, HeosUpdate};
+
 pub(crate) const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
 pub(crate) const STATUS_LITE_PATH: &str = "/goform/formMainZone_MainZoneXmlStatusLite.xml";
 pub(crate) const APP_COMMAND_PATH: &str = "/goform/AppCommand.xml";
@@ -35,8 +39,6 @@ pub(crate) const AJAX_SUFFIX: &str = "/get_config";
 /// The app's setter for the same areas: `{AJAX_PREFIX}{area}{AJAX_SET_SUFFIX}?type=…&data=…`.
 pub(crate) const AJAX_SET_SUFFIX: &str = "/set_config";
 pub(crate) const AJAX_TYPE_PARAMETER: &str = "type=";
-/// Only the latest value matters; the follower waits while the actor is busy.
-const MEDIA_UPDATE_CAPACITY: usize = 1;
 /// The Web Control areas measured on the X3800H; the area becomes a path segment, so only
 /// these names are ever put into a URL.
 const SETUP_AREAS: &[&str] = &[
@@ -72,6 +74,8 @@ pub(crate) struct Auxiliary {
     capabilities: watch::Receiver<Option<Capabilities>>,
     /// The actor's HEOS session has delivered media and keeps the snapshot current.
     following_media: AtomicBool,
+    /// The command channel of the actor's HEOS session while one runs.
+    playback_commands: std::sync::Mutex<Option<mpsc::Sender<PlaybackRequest>>>,
 }
 
 impl Auxiliary {
@@ -91,6 +95,7 @@ impl Auxiliary {
             queue_idle,
             capabilities,
             following_media: AtomicBool::new(false),
+            playback_commands: std::sync::Mutex::new(None),
         }
     }
 
@@ -100,6 +105,25 @@ impl Auxiliary {
 
     pub(crate) fn following_media(&self) -> bool {
         self.following_media.load(Ordering::SeqCst)
+    }
+
+    fn set_playback_commands(&self, commands: Option<mpsc::Sender<PlaybackRequest>>) {
+        *lock_commands(&self.playback_commands) = commands;
+    }
+
+    /// Clears the channel only when it is still `commands`'s own.
+    fn forget_playback_commands(&self, commands: &mpsc::Sender<PlaybackRequest>) {
+        let mut registered = lock_commands(&self.playback_commands);
+        let is_own = registered
+            .as_ref()
+            .is_some_and(|current| current.same_channel(commands));
+        if is_own {
+            *registered = None;
+        }
+    }
+
+    fn playback_commands(&self) -> Option<mpsc::Sender<PlaybackRequest>> {
+        lock_commands(&self.playback_commands).clone()
     }
 
     /// Exempt from the turn: synchronisation waits for it, and it is plain HTTP on 8080,
@@ -281,36 +305,6 @@ impl Auxiliary {
         link.now_playing().await
     }
 
-    /// Feeds `updates` with now playing until the receiver drops it or HEOS fails; the HEOS
-    /// connection lives exactly as long as this future.
-    pub(crate) async fn follow_now_playing(&self, updates: mpsc::Sender<Option<NowPlaying>>) {
-        if let Err(error) = self.stream_now_playing(&updates).await {
-            tracing::warn!(%error, "HEOS now playing unavailable");
-        }
-    }
-
-    async fn stream_now_playing(
-        &self,
-        updates: &mpsc::Sender<Option<NowPlaying>>,
-    ) -> Result<(), Error> {
-        let mut link = HeosLink::connect(&self.host, self.ports.heos).await?;
-        {
-            let _turn = self.take_turn().await?;
-            link.register_for_events().await?;
-            link.find_own_player(&self.host).await?;
-        }
-        loop {
-            let media = {
-                let _turn = self.take_turn().await?;
-                link.now_playing().await?
-            };
-            if updates.send(media).await.is_err() {
-                return Ok(());
-            }
-            link.wait_for_now_playing_change().await?;
-        }
-    }
-
     /// `/ajax` reads make the receiver emit extra Telnet lines and delay its answers (measured:
     /// delayed, not lost), so no auxiliary read starts while Telnet commands are queued.
     async fn take_turn(&self) -> Result<MutexGuard<'_, ()>, Error> {
@@ -358,31 +352,15 @@ fn is_query_name(command: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric())
 }
 
-/// The HEOS connection of the actor, open while the main zone plays a HEOS source.
-pub(crate) struct HeosSession {
-    task: tokio::task::JoinHandle<()>,
-    pub(crate) updates: mpsc::Receiver<Option<NowPlaying>>,
-}
-
-impl HeosSession {
-    pub(crate) fn start(auxiliary: Arc<Auxiliary>) -> Self {
-        let (sender, updates) = mpsc::channel(MEDIA_UPDATE_CAPACITY);
-        let task = tokio::spawn(tracing::Instrument::in_current_span(async move {
-            auxiliary.follow_now_playing(sender).await;
-        }));
-        Self { task, updates }
-    }
-}
-
-/// Aborting the task drops the HEOS connection.
-impl Drop for HeosSession {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
+fn lock_commands<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
     use denon_protocol::KnownSoundModeCategory;

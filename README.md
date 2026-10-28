@@ -43,8 +43,9 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   before sending (the receiver ignored the others tried; the input mode and the Bluetooth output
   were not tried).
 
-  Channel volumes arrive only when the receiver reports them; HEOS now playing is kept while
-  the main zone plays a HEOS source. The snapshot also carries the receiver's capabilities
+  Channel volumes arrive only when the receiver reports them; HEOS now playing and playback
+  (play state, repeat and shuffle, position, queue) are kept while the main zone plays a HEOS
+  source. The snapshot also carries the receiver's capabilities
   (zone count, Dirac Live, Audyssey) so applications can hide controls the model lacks.
 - Sends typed commands and waits for the receiver's confirming line; a command the receiver
   ignores (for example volume while the zone is in standby) fails with an error after one second,
@@ -52,8 +53,8 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   confirms only after about two seconds, and for a speaker preset switch, confirmed after up to
   two seconds.
 - Reads auxiliary data over HTTP (device information, Web Control setup pages, the Dirac slot
-  list, the input signal and speaker map) and over the HEOS CLI on TCP port 1255 (now playing
-  and player discovery).
+  list, the input signal and speaker map) and over the HEOS CLI on TCP port 1255 (now playing,
+  playback control and player discovery).
 - Ships a receiver simulator (feature `test-support`) for tests without hardware.
 
 ## Crates
@@ -126,6 +127,9 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `dirac <slot>\|off` | Select a Dirac filter slot. |
 | `quick <n>` | Recall a quick select slot; storing a slot is not possible. |
 | `sleep <minutes>\|off [-z 2]` | Sleep timer. |
+| `play`, `pause`, `stop` | Control what HEOS plays (network audio, source `NET`, such as a streaming service or a station); HEOS confirms each command. HEOS stops a station when asked to pause. |
+| `next`, `previous` | Skip within the HEOS source; a station cannot skip (the receiver refuses next). |
+| `repeat off\|all\|one`, `shuffle on\|off` | Play mode of the HEOS source. |
 | `status` | Overview: power, volume, mute, source, sound mode, input signal, Dirac slot, zone 2. |
 | `watch [--unrecognised]` | Stream changes until Ctrl+C. |
 | `read setup <area> <type>` | Read a setup page. |
@@ -188,7 +192,8 @@ the highest of all devices.
 
 ### Log file
 
-`denon.log` is appended to; above 1 MB it is rolled once to `denon.log.1`.
+`denon.log` is appended to. When the program starts, a log above 1 MB is first rolled to
+`denon.log.1`; during a run the file keeps growing.
 
 ## Desktop app
 
@@ -207,7 +212,7 @@ and keeps its files next to the executable:
 | --- | --- |
 | `config.toml` | The receivers, in the format shown above. Read at start; written by the setup screen and by the device menu (see below). |
 | `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every change the app makes to it and by **Set up again**. Never overwritten or deleted by the app. |
-| `denon-desktop.log` | Log, rolled once to `denon-desktop.log.1` above 1 MB. |
+| `denon-desktop.log` | Log; when the app starts, a file above 1 MB is first rolled to `denon-desktop.log.1`. |
 | `denon-desktop.state.toml` | The chosen language. |
 
 The app needs no file editing, and the setup and message screens have the **DE | EN** switch
@@ -218,9 +223,10 @@ offers **Search again**, reminds you to allow the firewall request Windows may h
 has a collapsed section **Enter address yourself**; an address typed there is checked like a
 found receiver.
 
-If `config.toml` is unreadable or invalid (including duplicate device names), or a configured
-device cannot be connected at start, the window says that the saved settings could not be read;
-the reason is written to the log only. **Set up again** moves the old file aside as a
+If `config.toml` is unreadable or invalid (including duplicate device names), or the connection
+of a configured device cannot even be started, the window says that the saved settings could not
+be read; the reason is written to the log only. A receiver that is merely unreachable is shown in
+its tab as connecting or waiting, and the app keeps trying. **Set up again** moves the old file aside as a
 `config.toml.<seconds>.bak` backup and opens the setup screen.
 
 A tab shows three columns (stacked in a narrow window):
@@ -252,7 +258,9 @@ A tab shows three columns (stacked in a narrow window):
   with a note when Audyssey is not calibrated); the sound details, greyed when the receiver says
   they do not apply in the current mode, with Dialogue Enhancer, Audio Delay, Bass Sync, Speaker
   Virtualizer, the IMAX settings, Effect Level, Delay Time, Restorer and Center Spread changeable
-  and the others shown only; what is playing, with the HEOS music source.
+  and the others shown only; what is playing, with the HEOS music source, and while HEOS plays:
+  previous, play/pause, stop and next (previous and next not for a station), repeat (off, all,
+  one) and shuffle, the position and the queue.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter

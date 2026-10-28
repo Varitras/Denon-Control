@@ -183,6 +183,19 @@ async fn execute(
             let request = translate::translate(&cli.action)?;
             execute::command(connector, &device, request, cli.json, stdout).await?;
         }
+        Action::Play
+        | Action::Pause
+        | Action::Stop
+        | Action::Next
+        | Action::Previous
+        | Action::Repeat { .. }
+        | Action::Shuffle { .. } => {
+            let (_, _, selection) = configured(cli, environment)?;
+            let device = single_device(selection)?;
+            let command = translate::playback_command(&cli.action)
+                .expect("every playback action has a playback command");
+            execute::playback(connector, &device, command, cli.json, stdout).await?;
+        }
     }
     Ok(Outcome::Success)
 }

@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-use denon_core::NowPlaying;
+use denon_core::{NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, Repeat};
 use serde::Serialize;
 
 use super::layout::{Rows, or_unknown, row, write_json, write_rows};
@@ -44,7 +44,8 @@ impl NowPlayingReport {
     }
 }
 
-/// `None` is the main zone playing no HEOS source: JSON `null`, text a plain statement.
+/// `None` is the main zone playing no HEOS source, or HEOS reporting no title: JSON `null`, text
+/// a plain statement.
 pub fn write_now_playing(
     stdout: &mut impl Write,
     playing: Option<&NowPlaying>,
@@ -58,4 +59,70 @@ pub fn write_now_playing(
         Some(report) => write_rows(stdout, &report.rows()),
         None => writeln!(stdout, "Nothing playing"),
     }
+}
+
+/// HEOS confirmed the command with its reply.
+const CONFIRMED: &str = "confirmed";
+
+#[derive(Serialize)]
+struct PlaybackResultJson<'a> {
+    device: &'a str,
+    command: &'a str,
+    result: &'a str,
+}
+
+fn playback_command_text(command: PlaybackCommand) -> String {
+    match command {
+        PlaybackCommand::Play => "play".to_owned(),
+        PlaybackCommand::Pause => "pause".to_owned(),
+        PlaybackCommand::Stop => "stop".to_owned(),
+        PlaybackCommand::Next => "next".to_owned(),
+        PlaybackCommand::Previous => "previous".to_owned(),
+        PlaybackCommand::SetRepeat(repeat) => format!("repeat {}", repeat_name(repeat)),
+        PlaybackCommand::SetShuffle(on) => format!("shuffle {}", if on { "on" } else { "off" }),
+    }
+}
+
+pub fn write_playback_result(
+    stdout: &mut impl Write,
+    device: &str,
+    command: PlaybackCommand,
+    json: bool,
+) -> io::Result<()> {
+    let command = playback_command_text(command);
+    if json {
+        let entry = PlaybackResultJson {
+            device,
+            command: &command,
+            result: CONFIRMED,
+        };
+        return write_json(stdout, &entry);
+    }
+    writeln!(stdout, "HEOS playback: {command} ({CONFIRMED})")
+}
+
+pub(super) fn playback_state_name(state: &PlayState) -> &str {
+    match state {
+        PlayState::Play => "play",
+        PlayState::Pause => "pause",
+        PlayState::Stop => "stop",
+        PlayState::Unknown(raw) => raw,
+    }
+}
+
+pub(super) fn repeat_name(repeat: Repeat) -> &'static str {
+    match repeat {
+        Repeat::Off => "off",
+        Repeat::All => "all",
+        Repeat::One => "one",
+    }
+}
+
+pub(super) fn playback_mode_text(mode: PlayMode) -> String {
+    let shuffle = if mode.shuffle { "on" } else { "off" };
+    format!("repeat {}, shuffle {shuffle}", repeat_name(mode.repeat))
+}
+
+pub(super) fn progress_text(progress: Progress) -> String {
+    progress.clock_text()
 }

@@ -13,10 +13,10 @@ use std::time::Duration;
 
 use denon_protocol::{
     Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetail, DeviceDetailKind,
-    DeviceServices, DiracSlot, Identity, KnownSoundModeCategory, MAXIMUM_SET_VOLUME, NowPlaying,
-    QueryTarget, ReceiverState, SoundDetailKind, SpeakerLayout, SpeakerMap, SpeakerSetupKind,
-    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, parse_line,
-    parse_speaker_layout,
+    DeviceServices, DiracSlot, HeosPlayback, Identity, KnownSoundModeCategory, MAXIMUM_SET_VOLUME,
+    MediaKind, NowPlaying, PlaybackCommand, QueryTarget, ReceiverState, SoundDetailKind,
+    SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone,
+    Zone2SettingKind, encode, parse_line, parse_speaker_layout,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -29,7 +29,7 @@ use self::sound_mode_selection::{
     Next, Target, needs_web_or_steps, next_command, step_limit, wait_for_active, wait_for_menu,
 };
 use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
-use crate::auxiliary::{Auxiliary, HeosSession, is_heos_source};
+use crate::auxiliary::{Auxiliary, HeosSession, HeosUpdate, is_heos_source};
 use crate::configuration::DeviceConfiguration;
 use crate::connection::{
     BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
@@ -445,6 +445,24 @@ impl ReceiverHandle {
         self.auxiliary.read_now_playing().await
     }
 
+    /// Plays, pauses, stops, skips or sets the play mode of the HEOS source; confirmed by the
+    /// HEOS reply. A station cannot skip (probe 2026-10-28: next fails, previous does nothing),
+    /// so next and previous are refused for one before anything is sent.
+    pub async fn control_playback(&self, command: PlaybackCommand) -> Result<(), Error> {
+        let skips = matches!(command, PlaybackCommand::Next | PlaybackCommand::Previous);
+        let on_station = self
+            .snapshot()
+            .state
+            .media
+            .is_some_and(|media| media.kind == Some(MediaKind::Station));
+        if skips && on_station {
+            return Err(Error::Unsupported(
+                "next and previous are not available for a station".to_owned(),
+            ));
+        }
+        self.auxiliary.control_playback(command).await
+    }
+
     /// The info screen's input signal and active speakers, read now over Web Control; the
     /// snapshot keeps its own copy current without this call.
     pub async fn read_speaker_map(&self) -> Result<SpeakerMap, Error> {
@@ -575,7 +593,7 @@ impl Actor {
                     self.availability_read = None;
                     self.on_sound_detail_availability(availability);
                 }
-                media = next_media(&mut self.heos_session) => self.on_media(media),
+                update = next_heos_update(&mut self.heos_session) => self.on_heos_update(update),
                 line = next_line(&mut self.reader) => self.on_line(line),
                 () = sleep_until(wake_at) => self.on_timer().await,
             }
@@ -695,8 +713,10 @@ impl Actor {
             return;
         }
         if learned {
-            // Queries for gated families were skipped while capabilities were unknown.
+            // Queries for gated families were skipped while capabilities were unknown, and the
+            // reads over HTTP failed while it was down.
             self.enqueue_queries();
+            self.read_after_online(now);
             return;
         }
         self.schedule_device_info_retry(now);
@@ -1040,6 +1060,7 @@ impl Actor {
     fn follow_heos_source(&mut self) {
         if !self.heos_source_active() {
             self.clear_heos();
+            self.set_playback(None);
             return self.set_media(None);
         }
         let idle = self.heos_session.is_none() && self.heos_retry_at.is_none();
@@ -1066,18 +1087,22 @@ impl Actor {
 
     /// `None` from the session means it ended (HEOS failed); its media is then unknown, and
     /// the session is re-armed with backoff while the HEOS source stays active.
-    fn on_media(&mut self, media: Option<Option<NowPlaying>>) {
-        let Some(media) = media else {
+    fn on_heos_update(&mut self, update: Option<HeosUpdate>) {
+        let Some(update) = update else {
             return self.on_heos_session_ended(Instant::now());
         };
         self.heos_failures = 0;
         self.auxiliary.set_following_media(true);
-        self.set_media(media);
+        match update {
+            HeosUpdate::Media(media) => self.set_media(media),
+            HeosUpdate::Playback(playback) => self.set_playback(Some(playback)),
+        }
     }
 
     fn on_heos_session_ended(&mut self, now: Instant) {
         self.heos_session = None;
         self.auxiliary.set_following_media(false);
+        self.set_playback(None);
         self.set_media(None);
         if self.heos_source_active() {
             self.heos_retry_at = Some(now + next_backoff(&mut self.heos_failures));
@@ -1088,6 +1113,17 @@ impl Actor {
         let mut changed = None;
         self.snapshot.send_if_modified(|snapshot| {
             changed = snapshot.state.set_media(media);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
+        }
+    }
+
+    fn set_playback(&mut self, playback: Option<HeosPlayback>) {
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_playback(playback);
             changed.is_some()
         });
         if let Some(changed) = changed {
@@ -1282,15 +1318,21 @@ impl Actor {
             return;
         }
         self.publish_connection();
+        self.read_after_online(now);
+        if self.capabilities.is_none() {
+            self.schedule_device_info_retry(now);
+        }
+    }
+
+    /// Everything read once the receiver is online; run again when device info recovers, since
+    /// the HTTP reads among them fail without retry while HTTP is down.
+    fn read_after_online(&mut self, now: Instant) {
         self.refresh_speaker_map();
         self.read_audyssey();
         self.read_sound_mode_menu();
         self.read_details_after_online();
         self.schedule_availability_read(now);
         self.read_device_services();
-        if self.capabilities.is_none() {
-            self.schedule_device_info_retry(now);
-        }
     }
 
     /// Every error of the link — I/O, end of stream, an over-long line, a missed deadline —
@@ -1371,7 +1413,7 @@ async fn completion<Output>(
     }
 }
 
-async fn next_media(session: &mut Option<HeosSession>) -> Option<Option<NowPlaying>> {
+async fn next_heos_update(session: &mut Option<HeosSession>) -> Option<HeosUpdate> {
     match session {
         Some(session) => session.updates.recv().await,
         None => std::future::pending().await,

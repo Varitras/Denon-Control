@@ -1,4 +1,4 @@
-//! The bounded log file next to the executable.
+//! The log file next to the executable, rolled at start (see `open_log`).
 
 use std::io;
 use std::path::Path;

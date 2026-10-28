@@ -6,7 +6,7 @@ use denon_core::{
     CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
     DeviceDetailKind, Error, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
     KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MAXIMUM_DISTANCE_RAW,
-    ProtocolError, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
+    PlaybackCommand, ProtocolError, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
     SETTABLE_ZONE2_SETTINGS, SoundDetail, SoundDetailKind, SoundMode, Source,
     TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,
     Zone2Channel, Zone2Setting, Zone2SettingKind, check_step, check_volume,
@@ -98,6 +98,8 @@ pub enum Action {
     SetSoundDetail(SoundDetail),
     SetZone2Setting(Zone2Setting),
     SetDeviceDetail(DeviceDetail),
+    /// Controls the HEOS source; the core sends it over HEOS, never as a Telnet command.
+    Playback(PlaybackCommand),
 }
 
 /// One `CV<ch> UP`/`DOWN` step.
@@ -138,6 +140,8 @@ pub enum ControlId {
     SoundDetail(SoundDetailKind),
     Zone2Setting(Zone2SettingKind),
     DeviceDetail(DeviceDetailKind),
+    /// The whole playback row: one HEOS command at a time.
+    Playback,
 }
 
 impl Action {
@@ -176,6 +180,7 @@ impl Action {
             Self::SetSoundDetail(detail) => ControlId::SoundDetail(detail.kind()),
             Self::SetZone2Setting(setting) => ControlId::Zone2Setting(setting.kind()),
             Self::SetDeviceDetail(detail) => ControlId::DeviceDetail(detail.kind()),
+            Self::Playback(_) => ControlId::Playback,
         }
     }
 
@@ -202,6 +207,11 @@ pub enum Outcome {
     SelectSoundModeEntry {
         category: KnownSoundModeCategory,
         name: String,
+        request: RequestId,
+    },
+    /// A HEOS playback command; the id comes back with the HEOS reply.
+    Playback {
+        command: PlaybackCommand,
         request: RequestId,
     },
     /// A volume that came too soon after the previous one; `DeviceModel::tick` hands it out later.
@@ -318,7 +328,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         },
         Action::SoundMode(mode) => Command::SelectSoundMode(SoundMode::Known(*mode)),
         // `DeviceModel::submit` hands a menu entry to the core's selection, never as one command.
-        Action::SoundModeEntry { .. } => return Err(Refusal::Unsupported),
+        Action::SoundModeEntry { .. } | Action::Playback(_) => return Err(Refusal::Unsupported),
         Action::ToneControl(on) => Command::ToneControl(*on),
         Action::Bass(decibels) => Command::Bass(*decibels),
         Action::Treble(decibels) => Command::Treble(*decibels),

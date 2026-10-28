@@ -10,6 +10,7 @@ use denon_core::{
 use eframe::egui::{Id, PopupCloseBehavior, Ui};
 
 use super::ViewState;
+use super::playback;
 use super::widgets::{
     CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, choice_row, combo_row, combo_row_with,
     limited_stepper_row, section_label, step_row, stepper_row, toggle_row, value_row,
@@ -48,9 +49,7 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
         sound_detail_rows(ui, model, language, actions);
         channel_level_rows(ui, model, language, actions);
     });
-    if let Some(media) = &model.state.media {
-        now_playing(ui, media, language);
-    }
+    now_playing(ui, model, language, actions);
 }
 
 fn pending(model: &DeviceModel, control: ControlId) -> bool {
@@ -602,7 +601,11 @@ fn channel_level_rows(
     }
 }
 
-fn now_playing(ui: &mut Ui, media: &NowPlaying, language: Language) {
+/// Shown while HEOS reports a title or playback; after stop HEOS may report no title while the
+/// play button is still needed.
+fn now_playing(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+    let empty = NowPlaying::default();
+    let media = model.state.media.as_ref().unwrap_or(&empty);
     let rows = [
         (Text::Song, &media.song),
         (Text::Artist, &media.artist),
@@ -610,7 +613,7 @@ fn now_playing(ui: &mut Ui, media: &NowPlaying, language: Language) {
         (Text::Station, &media.station),
     ];
     let present = rows.iter().any(|(_, value)| value.is_some());
-    if !present {
+    if !present && model.state.playback.is_none() {
         return;
     }
     ui.add_space(CARD_GAP);
@@ -627,6 +630,7 @@ fn now_playing(ui: &mut Ui, media: &NowPlaying, language: Language) {
         if let Some(source) = source {
             value_row(ui, tr(language, Text::MusicSource), &source);
         }
+        playback::show(ui, model, media, language, actions);
     });
 }
 

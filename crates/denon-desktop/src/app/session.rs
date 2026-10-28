@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use denon_core::{Command, KnownSoundModeCategory};
+use denon_core::{Command, KnownSoundModeCategory, PlaybackCommand};
 
 use crate::bridge::{Bridge, BridgeMessage};
 use crate::model::action::{Action, Outcome};
@@ -155,6 +155,9 @@ impl Session {
                     name,
                     request,
                 } => select_entry(&self.bridge, model, request, category, name),
+                Outcome::Playback { command, request } => {
+                    control_playback(&self.bridge, model, request, command);
+                }
                 Outcome::Deferred | Outcome::Dropped | Outcome::Refused => {}
             }
         }
@@ -197,6 +200,18 @@ fn select_entry(
 ) {
     if let Err(error) = bridge.select_sound_mode_entry(&model.name, request, category, name) {
         tracing::warn!(device = %model.name, ?error, "menu selection not handed to the bridge");
+        model.not_sent(request);
+    }
+}
+
+fn control_playback(
+    bridge: &Bridge,
+    model: &mut DeviceModel,
+    request: RequestId,
+    command: PlaybackCommand,
+) {
+    if let Err(error) = bridge.control_playback(&model.name, request, command) {
+        tracing::warn!(device = %model.name, ?error, "playback command not handed to the bridge");
         model.not_sent(request);
     }
 }

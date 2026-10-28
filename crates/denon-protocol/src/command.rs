@@ -48,9 +48,10 @@ pub enum Command {
     /// 2026-10-24); the receiver answers nothing only when that default is already active. The
     /// pure category's selector is `MSDIRECT`, the same line as the Direct mode set.
     SelectSoundModeCategory(KnownSoundModeCategory),
-    /// The next or previous mode of the receiver's own cycle (`MSRIGHT`/`MSLEFT`); the only way to
-    /// reach the upmixer and decoder modes, whose `MS` tokens the receiver ignores. The cycle
-    /// crosses categories and does not follow the menu list.
+    /// The next or previous mode of the receiver's own cycle (`MSRIGHT`/`MSLEFT`); the Telnet way
+    /// to the upmixer and decoder modes, whose `MS` tokens the receiver ignores. Web Control sets
+    /// them directly and is tried first; stepping is the fallback. The cycle crosses categories
+    /// and does not follow the menu list.
     StepSoundMode {
         forward: bool,
     },

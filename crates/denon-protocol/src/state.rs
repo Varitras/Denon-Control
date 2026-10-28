@@ -14,7 +14,7 @@ use crate::speaker_setup::SpeakerSetup;
 use crate::zone2_setting::{
     Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
 };
-use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume, VolumeDisplay};
+use crate::{ChannelLevel, HeosPlayback, NowPlaying, SpeakerMap, Volume, VolumeDisplay};
 
 pub const UNRECOGNISED_LINE_CAPACITY: usize = 200;
 const WIRED_MAC_INTERFACE: &str = "MAC";
@@ -177,6 +177,9 @@ pub struct ReceiverState {
     pub sources: BTreeMap<String, SourceInfo>,
     /// HEOS now playing, kept only while the main zone plays a HEOS source.
     pub media: Option<NowPlaying>,
+    /// HEOS play state, mode, progress and queue, kept while the main zone plays a HEOS source;
+    /// HEOS may report no title (`media` `None`) while this is known, for example after stop.
+    pub playback: Option<HeosPlayback>,
     /// Input signal and active speakers as the receiver's info screen shows them; read over
     /// Web Control, so `None` until the first read after synchronisation succeeded.
     pub speaker_map: Option<SpeakerMap>,
@@ -398,7 +401,17 @@ impl ReceiverState {
         Some(Changed::Media(media))
     }
 
-    /// The speaker map comes from Web Control, not from a Telnet line.
+    /// Playback comes from the same HEOS session as `media`.
+    pub fn set_playback(&mut self, playback: Option<HeosPlayback>) -> Option<Changed> {
+        if self.playback == playback {
+            return None;
+        }
+        self.playback.clone_from(&playback);
+        Some(Changed::Playback(playback))
+    }
+
+    /// Whether Audyssey is calibrated comes from the Web Control audio page, not from a Telnet
+    /// line.
     pub fn set_audyssey_calibrated(&mut self, calibrated: bool) -> Option<Changed> {
         update(&mut self.audio.audyssey_calibrated, calibrated)
             .then_some(Changed::AudysseyCalibrated(calibrated))

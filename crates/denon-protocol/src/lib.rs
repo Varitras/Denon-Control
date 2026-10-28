@@ -8,6 +8,7 @@ mod device_services;
 mod dirac;
 mod error;
 mod heos;
+mod heos_playback;
 mod level;
 mod sound_detail;
 mod sound_detail_availability;
@@ -39,6 +40,14 @@ pub use heos::{
     HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying,
     PLAYER_ID_KEY, REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_music_sources, heos_now_playing,
     heos_players, parse_heos_line,
+};
+pub use heos_playback::{
+    GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_QUEUE_COMMAND, HeosPlayback, MediaKind,
+    PLAY_NEXT_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_STATE_CHANGED_EVENT, PROGRESS_EVENT, PlayMode,
+    PlayState, PlaybackCommand, PlaybackEvent, Progress, QUEUE_CHANGED_EVENT, QUEUE_DISPLAY_LIMIT,
+    QueueEntry, REPEAT_MODE_CHANGED_EVENT, Repeat, SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND,
+    SHUFFLE_MODE_CHANGED_EVENT, heos_play_mode, heos_play_state, heos_queue, playback_event,
+    queue_request,
 };
 pub use sound_detail::{
     AUDIO_DELAY_MILLISECONDS, AuroMaticMode, AuroMaticPreset, BASS_SYNC_LEVELS,

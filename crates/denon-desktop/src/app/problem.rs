@@ -8,7 +8,8 @@ use crate::ui::problem::ProblemView;
 pub enum StartupProblem {
     /// Without the program's folder there is nowhere to read or write settings.
     FolderUnknown,
-    /// `config.toml` cannot be read or is invalid, or a configured device could not connect.
+    /// `config.toml` cannot be read or is invalid, or the connection of a configured device
+    /// could not be started; an unreachable receiver is retried in its tab instead.
     SettingsUnusable,
 }
 

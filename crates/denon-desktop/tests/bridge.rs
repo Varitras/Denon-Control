@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use denon_core::{
     Changed, Command, Configuration, ConnectionState, DeviceConfiguration, EVENT_CHANNEL_CAPACITY,
-    Error, Event, KnownSoundModeCategory, SimulatedReceiver, SimulatorProfile, Volume, Zone,
+    Error, Event, KnownSoundModeCategory, PlaybackCommand, SimulatedReceiver, SimulatorProfile,
+    Volume, Zone,
 };
 use denon_desktop::bridge::{Bridge, BridgeMessage, SHUTDOWN_DEADLINE, SubmitError};
 use denon_desktop::model::action::ControlId;
@@ -221,6 +222,38 @@ async fn a_sound_mode_menu_entry_is_selected_through_the_core() {
     assert!(result.1.is_ok(), "{:?}", result.1);
     // The core sets this upmixer entry over Web Control (one request, no steps).
     assert_eq!(harness.simulator.web_sound_mode_sets(), 1);
+}
+
+#[tokio::test]
+async fn bridge_returns_the_playback_result() {
+    let mut harness = Harness::started_online().await;
+    harness.simulator.inject_line("SINET");
+    let request = harness.request();
+    harness
+        .bridge
+        .control_playback(DEVICE, request, PlaybackCommand::Pause)
+        .expect("accepted");
+    harness
+        .wait_for(|message| matches!(message, BridgeMessage::Result { .. }))
+        .await;
+    let result = harness
+        .log
+        .iter()
+        .find_map(|message| match message {
+            BridgeMessage::Result {
+                request: answered,
+                result,
+                ..
+            } => Some((*answered, result)),
+            _ => None,
+        })
+        .expect("a result");
+    assert_eq!(result.0, request);
+    assert!(result.1.is_ok(), "{:?}", result.1);
+    assert_eq!(
+        harness.simulator.heos_playback_requests(),
+        ["player/set_play_state?pid=1&state=pause"]
+    );
 }
 
 #[tokio::test]

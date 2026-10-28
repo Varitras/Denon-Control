@@ -7,7 +7,7 @@ use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
 use crate::speaker_setup::{SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::Zone2Setting;
-use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume};
+use crate::{ChannelLevel, HeosPlayback, NowPlaying, SpeakerMap, Volume};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Zone {
@@ -549,6 +549,7 @@ pub enum Changed {
     SerialNumber(DeviceIdentifier),
     /// HEOS now playing; `None` when nothing plays or the main zone left the HEOS source.
     Media(Option<NowPlaying>),
+    Playback(Option<HeosPlayback>),
     /// The info page's channel grids, read after synchronisation and whenever `OPINFINS` or
     /// `OPINFASP` change.
     SpeakerMap(SpeakerMap),

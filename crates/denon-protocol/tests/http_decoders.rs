@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use denon_protocol::{
-    DeviceIdentifier, HeosMessage, HeosResult, NowPlaying, ProtocolError, VolumeDisplay,
+    DeviceIdentifier, HeosMessage, HeosResult, MediaKind, NowPlaying, ProtocolError, VolumeDisplay,
     app_command_0300_request, app_command_request, heos_music_sources, heos_now_playing,
     heos_players, parse_app_command_response, parse_audyssey_setup, parse_device_info,
     parse_dirac_slots, parse_heos_line, parse_status_lite, parse_xml_tree,
@@ -277,6 +277,8 @@ fn heos_now_playing_read_from_fixture() {
             station: Some("STATION_NAME".to_owned()),
             source_id: Some(3),
             source_name: None,
+            kind: Some(MediaKind::Station),
+            queue_id: Some(1),
         }))
     );
 }

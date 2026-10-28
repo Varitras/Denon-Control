@@ -119,6 +119,20 @@ texts! {
     Artist => ("Interpret", "Artist"),
     Album => ("Album", "Album"),
     Station => ("Sender", "Station"),
+    Previous => ("Zurück", "Previous"),
+    Play => ("Wiedergabe", "Play"),
+    Pause => ("Pause", "Pause"),
+    Stop => ("Stopp", "Stop"),
+    Next => ("Weiter", "Next"),
+    Repeat => ("Wiederholen", "Repeat"),
+    RepeatOff => ("aus", "off"),
+    RepeatAll => ("alle", "all"),
+    RepeatOne => ("eins", "one"),
+    Shuffle => ("Zufall", "Shuffle"),
+    Position => ("Position", "Position"),
+    Queue => ("Warteschlange", "Queue"),
+    QueueMore => ("weitere", "more"),
+    NotForStation => ("Weiter und Zurück sind beim Sender nicht möglich", "Next and previous are not possible for a station"),
     NoticeAboveQuiet => ("Über 0 dB nur mit „Laut erlauben“", "Above 0 dB only with “Allow loud”"),
     NoticeUnknownVolume => ("Lautstärke noch unbekannt – lauter gesperrt", "Volume not known yet – louder blocked"),
     NoticeOutOfRange => ("Wert außerhalb des Bereichs des Receivers", "Value outside the receiver's range"),
@@ -294,7 +308,8 @@ pub fn tr(language: Language, text: Text) -> &'static str {
     }
 }
 
-/// One decimal place with the language's separator; the only place numbers are formatted.
+/// Decibels with one decimal place and the language's separator; other units have their own
+/// formatters below.
 pub fn decibels(language: Language, value: f32) -> String {
     let formatted = format!("{value:.1}");
     let number = if formatted == "-0.0" {

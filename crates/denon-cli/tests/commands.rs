@@ -1060,3 +1060,68 @@ async fn read_snapshot_text_lists_device_details() {
         );
     }
 }
+
+/// HEOS runs over a real loopback socket, so these tests use the real clock.
+#[tokio::test]
+async fn pause_sends_one_heos_command() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["pause"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        receivers[0].heos_playback_requests(),
+        ["player/set_play_state?pid=1&state=pause"]
+    );
+    assert_eq!(result.stdout, "HEOS playback: pause (confirmed)\n");
+}
+
+#[tokio::test]
+async fn next_on_a_station_exits_refused() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["next"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(
+        result.stderr.contains("Reached skip limit"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[tokio::test]
+async fn repeat_all_sends_on_all() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["repeat", "all", "--json"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        receivers[0].heos_playback_requests(),
+        ["player/set_play_mode?pid=1&repeat=on_all"]
+    );
+    assert_eq!(
+        result.stdout,
+        "{\"device\":\"X3800h\",\"command\":\"repeat all\",\"result\":\"confirmed\"}\n"
+    );
+}
+
+#[tokio::test]
+async fn shuffle_on_sends_shuffle_on() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["shuffle", "on"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        receivers[0].heos_playback_requests(),
+        ["player/set_play_mode?pid=1&shuffle=on"]
+    );
+}
+
+/// The receiver plays no HEOS source; the HEOS module answers anyway.
+#[tokio::test]
+async fn playback_command_without_heos_session_uses_a_one_shot_link() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["play"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(receivers[0].heos_connections_opened(), 1);
+}
