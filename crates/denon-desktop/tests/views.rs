@@ -1817,3 +1817,12 @@ fn position_shows_minutes_and_seconds() {
     let on_station = harness(vec![device(LIVING_ROOM, 2, true, station)], WIDE);
     assert!(on_station.query_by_label("3:18").is_some());
 }
+
+/// HEOS may report no title (after stop) while playback is known.
+#[test]
+fn playback_row_shows_without_now_playing_fields() {
+    let mut state = playback_state(PlayState::Stop, MediaKind::Track);
+    state.media = None;
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(harness.query_by_label(english(Text::Play)).is_some());
+}

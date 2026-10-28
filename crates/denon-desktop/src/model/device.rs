@@ -853,6 +853,23 @@ mod tests {
         assert_eq!(paused.next_deadline(), None);
     }
 
+    /// No event comes while paused, so resuming must not count the pause.
+    #[test]
+    fn resume_after_pause_does_not_jump_ahead() {
+        let mut model = playing_model(PlayState::Play);
+        model.tick(10.0, false);
+        if let Some(playback) = model.state.playback.as_mut() {
+            playback.state = PlayState::Pause;
+        }
+        model.tick(11.0, false);
+        if let Some(playback) = model.state.playback.as_mut() {
+            playback.state = PlayState::Play;
+        }
+        model.tick(130.0, false);
+        let shown = model.shown_progress(130.5).expect("progress");
+        assert_eq!(shown.position, std::time::Duration::from_millis(198_500));
+    }
+
     #[test]
     fn shown_progress_counts_from_the_first_tick_after_the_event() {
         let mut model = playing_model(PlayState::Play);

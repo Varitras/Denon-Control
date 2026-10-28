@@ -5,8 +5,9 @@
 use std::time::Duration;
 
 use denon_protocol::{
-    HeosMessage, MediaKind, PlayMode, PlayState, PlaybackCommand, PlaybackEvent, Progress, Repeat,
-    heos_now_playing, heos_play_mode, heos_play_state, heos_queue, parse_heos_line, playback_event,
+    HeosMessage, MediaKind, PlayMode, PlayState, PlaybackCommand, PlaybackEvent, Progress,
+    QUEUE_DISPLAY_LIMIT, Repeat, heos_now_playing, heos_play_mode, heos_play_state, heos_queue,
+    parse_heos_line, playback_event,
 };
 
 const OWN_PLAYER: i64 = 1;
@@ -141,4 +142,34 @@ fn now_playing_carries_kind_and_queue_id() {
         .expect("something plays");
     assert_eq!(playing.kind, Some(MediaKind::Station));
     assert_eq!(playing.queue_id, Some(1));
+}
+
+/// The display limit holds whatever the peer sends.
+#[test]
+fn queue_reply_keeps_at_most_the_display_limit() {
+    let entries: Vec<String> = (1..=60)
+        .map(|index| format!(r#"{{"song": "SONG_{index}", "qid": {index}}}"#))
+        .collect();
+    let reply = message(&format!(
+        r#"{{"heos": {{"command": "player/get_queue", "result": "success", "message": "pid=1&range=0,49&returned=60&count=60"}}, "payload": [{}]}}"#,
+        entries.join(",")
+    ));
+    let (queue, count) = heos_queue(&reply).expect("queue");
+    assert_eq!(queue.len(), QUEUE_DISPLAY_LIMIT);
+    assert_eq!(count, 60);
+}
+
+/// One formatter for the CLI and the app.
+#[test]
+fn progress_reads_as_minutes_and_seconds() {
+    let track = Progress {
+        position: Duration::from_secs(198),
+        duration: Some(Duration::from_secs(245)),
+    };
+    assert_eq!(track.clock_text(), "3:18 / 4:05");
+    let station = Progress {
+        position: Duration::from_secs(198),
+        duration: None,
+    };
+    assert_eq!(station.clock_text(), "3:18");
 }

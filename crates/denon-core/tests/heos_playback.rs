@@ -28,6 +28,9 @@ const IN_FLIGHT: Duration = Duration::from_millis(300);
 /// Long enough for an event to have been applied if it wrongly were.
 const SETTLE: Duration = Duration::from_millis(500);
 const DELAYED_REPLY: Duration = Duration::from_millis(800);
+const BURST: usize = 5;
+/// More events than the link buffers while it waits for one reply.
+const FLOOD: u64 = 2_000;
 
 fn device(receiver: &SimulatedReceiver) -> DeviceConfiguration {
     DeviceConfiguration {
@@ -267,4 +270,95 @@ async fn playback_without_session_uses_a_one_shot_link() {
         receiver.heos_playback_requests(),
         ["player/set_play_state?pid=1&state=play"]
     );
+}
+
+/// A new title must not show the old title's position.
+#[tokio::test]
+async fn title_change_clears_the_old_progress() {
+    let (receiver, _handle, mut events) = start_playing().await;
+    receiver.inject_heos_progress(238_000, 245_000);
+    wait_for(&mut events, |event| {
+        playback_where(event, |playback| playback.progress.is_some())
+    })
+    .await;
+    receiver.set_now_playing_song("NEXT_SONG");
+    receiver.inject_heos_event(NOW_PLAYING_CHANGED);
+    wait_for(&mut events, |event| {
+        playback_where(event, |playback| playback.progress.is_none())
+    })
+    .await;
+}
+
+/// A burst of the same event while a reply is awaited reads once.
+#[tokio::test]
+async fn identical_events_during_a_reply_cause_one_read() {
+    let (receiver, handle, _events) = start_playing().await;
+    let reads_before = receiver.heos_command_count("player/get_queue");
+    receiver.set_heos_reply_delay(DELAYED_REPLY);
+    let command = tokio::spawn({
+        let handle = handle.clone();
+        async move { handle.control_playback(PlaybackCommand::Play).await }
+    });
+    tokio::time::sleep(IN_FLIGHT).await;
+    for _ in 0..BURST {
+        receiver.inject_heos_event(QUEUE_CHANGED);
+    }
+    assert_eq!(command.await.expect("task"), Ok(()));
+    receiver.set_heos_reply_delay(Duration::ZERO);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(
+        receiver.heos_command_count("player/get_queue"),
+        reads_before + 1
+    );
+}
+
+/// A peer that floods events while a reply is awaited ends the session
+/// instead of growing the buffer.
+#[tokio::test]
+async fn event_flood_during_a_reply_ends_the_session() {
+    let (receiver, handle, _events) = start_playing().await;
+    let opened = receiver.heos_connections_opened();
+    receiver.set_heos_reply_delay(DELAYED_REPLY);
+    let command = tokio::spawn({
+        let handle = handle.clone();
+        async move { handle.control_playback(PlaybackCommand::Play).await }
+    });
+    tokio::time::sleep(IN_FLIGHT).await;
+    for position in 0..FLOOD {
+        receiver.inject_heos_progress(position, 0);
+    }
+    assert!(command.await.expect("task").is_err());
+    receiver.set_heos_reply_delay(Duration::ZERO);
+    let reconnected = async {
+        while receiver.heos_connections_opened() == opened {
+            tokio::time::sleep(SETTLE).await;
+        }
+    };
+    tokio::time::timeout(DEADLINE, reconnected)
+        .await
+        .expect("the session reconnects after the flood");
+}
+
+/// A source that refuses the playback reads keeps its now playing.
+#[tokio::test]
+async fn refused_playback_reads_keep_now_playing() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.fail_heos_command("player/get_queue", "Not supported");
+    receiver.fail_heos_command("player/get_play_mode", "Not supported");
+    let handle = Receiver::spawn_with_ports(device(&receiver), receiver.device_ports());
+    let mut events = handle.subscribe();
+    wait_for(&mut events, |event| {
+        *event == Event::Connection(ConnectionState::Online)
+    })
+    .await;
+    receiver.inject_line("SINET");
+    wait_for(&mut events, |event| {
+        playback_where(event, |playback| {
+            playback.mode.is_none() && playback.queue.is_empty()
+        })
+    })
+    .await;
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(receiver.heos_connections_opened(), 1);
+    assert!(handle.snapshot().state.media.is_some());
 }
