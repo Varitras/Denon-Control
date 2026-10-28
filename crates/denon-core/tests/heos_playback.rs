@@ -362,3 +362,84 @@ async fn refused_playback_reads_keep_now_playing() {
     assert_eq!(receiver.heos_connections_opened(), 1);
     assert!(handle.snapshot().state.media.is_some());
 }
+
+fn state_event(state: &str) -> String {
+    format!(
+        r#"{{"heos":{{"command":"event/player_state_changed","message":"pid=1&state={state}"}}}}"#
+    )
+}
+
+/// Only a repeat of the last waiting event is dropped, so the order of
+/// different events survives.
+#[tokio::test]
+async fn equal_events_apart_keep_their_order() {
+    let (receiver, handle, mut events) = start_playing().await;
+    receiver.set_heos_reply_delay(DELAYED_REPLY);
+    let command = tokio::spawn({
+        let handle = handle.clone();
+        async move {
+            handle
+                .control_playback(PlaybackCommand::SetShuffle(true))
+                .await
+        }
+    });
+    // Shuffle answers with no state event of its own that could hide a lost one.
+    tokio::time::sleep(IN_FLIGHT).await;
+    for state in ["play", "pause", "play"] {
+        receiver.inject_heos_event(&state_event(state));
+    }
+    assert_eq!(command.await.expect("task"), Ok(()));
+    wait_for(&mut events, |event| {
+        playback_where(event, |playback| playback.state == PlayState::Pause)
+    })
+    .await;
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(
+        handle.snapshot().state.playback.expect("playback").state,
+        PlayState::Play
+    );
+}
+
+/// HEOS refusing now playing leaves the title unknown, not the session.
+#[tokio::test]
+async fn refused_now_playing_keeps_the_session() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.fail_heos_command("player/get_now_playing_media", "Not playing");
+    let handle = Receiver::spawn_with_ports(device(&receiver), receiver.device_ports());
+    let mut events = handle.subscribe();
+    wait_for(&mut events, |event| {
+        *event == Event::Connection(ConnectionState::Online)
+    })
+    .await;
+    receiver.inject_line("SINET");
+    wait_for(&mut events, |event| {
+        playback_where(event, |playback| playback.mode.is_some())
+    })
+    .await;
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(receiver.heos_connections_opened(), 1);
+    assert_eq!(handle.snapshot().state.media, None);
+}
+
+/// A refused re-read keeps the queue already known.
+#[tokio::test]
+async fn refused_queue_reread_keeps_the_known_queue() {
+    let (receiver, handle, mut events) = start_playing().await;
+    receiver.set_heos_queue(&["A", "B"]);
+    wait_for(&mut events, |event| {
+        playback_where(event, |playback| playback.queue_count == 2)
+    })
+    .await;
+    receiver.fail_heos_command("player/get_queue", "Busy");
+    receiver.inject_heos_event(QUEUE_CHANGED);
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(
+        handle
+            .snapshot()
+            .state
+            .playback
+            .expect("playback")
+            .queue_count,
+        2
+    );
+}

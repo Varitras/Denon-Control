@@ -173,3 +173,16 @@ fn progress_reads_as_minutes_and_seconds() {
     };
     assert_eq!(station.clock_text(), "3:18");
 }
+
+/// Entries without `qid` do not use up the display limit.
+#[test]
+fn entries_without_queue_id_do_not_count_against_the_limit() {
+    let mut entries: Vec<String> = (1..=5).map(|_| r#"{"song": "NO_ID"}"#.to_owned()).collect();
+    entries.extend((1..=50).map(|index| format!(r#"{{"song": "SONG_{index}", "qid": {index}}}"#)));
+    let reply = message(&format!(
+        r#"{{"heos": {{"command": "player/get_queue", "result": "success", "message": "pid=1&range=0,49&returned=55&count=55"}}, "payload": [{}]}}"#,
+        entries.join(",")
+    ));
+    let (queue, _) = heos_queue(&reply).expect("queue");
+    assert_eq!(queue.len(), QUEUE_DISPLAY_LIMIT);
+}
