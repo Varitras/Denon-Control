@@ -320,6 +320,13 @@ impl DeviceModel {
         if let Action::SoundModeEntry { category, name } = action {
             return self.submit_menu_entry(*category, name, now);
         }
+        if let Action::Playback(command) = action {
+            let request = self.pending.register(ControlId::Playback, now);
+            return Outcome::Playback {
+                command: *command,
+                request,
+            };
+        }
         let command = match to_command(action, self, loud) {
             Ok(command) => command,
             Err(refusal) => {
@@ -601,8 +608,8 @@ mod tests {
     use denon_core::{
         Capabilities, Changed, ConnectionState, Error, Event, KnownSoundMode,
         KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, PlaybackCommand, QuietRefusal, ReceiverState,
-        Snapshot,
-        SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, SourceInfo, Volume, Zone,
+        Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, SourceInfo,
+        Volume, Zone,
     };
     use tokio::time::Instant;
 
