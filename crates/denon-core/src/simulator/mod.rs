@@ -385,6 +385,38 @@ impl SimulatedReceiver {
         self.heos.set_now_playing_song(song);
     }
 
+    /// The now-playing `type`: `station` (the fixture's) or `song` for a track source.
+    pub fn set_heos_media_kind(&self, kind: &str) {
+        self.heos.set_media_kind(kind);
+    }
+
+    /// Plays the first of `songs` and lists them all as the queue.
+    pub fn set_heos_queue(&self, songs: &[&str]) {
+        self.heos.set_queue(songs);
+    }
+
+    /// Sends a progress event for the receiver's player to registered clients.
+    pub fn inject_heos_progress(&self, position_milliseconds: u64, duration_milliseconds: u64) {
+        self.heos
+            .inject_progress(position_milliseconds, duration_milliseconds);
+    }
+
+    /// Every playback command line received (set_play_state, play_next, play_previous,
+    /// set_play_mode), in order.
+    pub fn heos_playback_requests(&self) -> Vec<String> {
+        self.heos.playback_requests()
+    }
+
+    /// Every later HEOS answer, with the events it causes, waits `delay`.
+    pub fn set_heos_reply_delay(&self, delay: Duration) {
+        self.heos.set_reply_delay(delay);
+    }
+
+    /// The next request of `command` answers `fail` with `text`.
+    pub fn fail_heos_command(&self, command: &str, text: &str) {
+        self.heos.fail_command(command, text);
+    }
+
     pub fn heos_connections(&self) -> usize {
         self.heos.connections.count()
     }
