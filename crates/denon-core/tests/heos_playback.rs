@@ -9,12 +9,14 @@ use denon_core::{
     SimulatedReceiver, SimulatorProfile, Startup,
 };
 use denon_protocol::{
-    Changed, HeosPlayback, PlayMode, PlayState, PlaybackCommand, Progress, Repeat,
+    Changed, HeosPlayback, MediaKind, PlayMode, PlayState, PlaybackCommand, Progress, Repeat,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
 const DEADLINE: Duration = Duration::from_secs(30);
+const NOW_PLAYING_CHANGED: &str =
+    r#"{"heos":{"command":"event/player_now_playing_changed","message":"pid=1"}}"#;
 const QUEUE_CHANGED: &str =
     r#"{"heos":{"command":"event/player_queue_changed","message":"pid=1"}}"#;
 const FOREIGN_STOP: &str =
@@ -97,7 +99,10 @@ async fn playback_state_follows_the_session_start() {
 #[tokio::test]
 async fn pause_is_confirmed_by_the_heos_reply() {
     let (receiver, handle, mut events) = start_playing().await;
-    assert_eq!(handle.control_playback(PlaybackCommand::Pause).await, Ok(()));
+    assert_eq!(
+        handle.control_playback(PlaybackCommand::Pause).await,
+        Ok(())
+    );
     wait_for(&mut events, |event| {
         playback_where(event, |playback| playback.state == PlayState::Stop)
     })
@@ -110,8 +115,16 @@ async fn pause_is_confirmed_by_the_heos_reply() {
 
 #[tokio::test]
 async fn failed_command_carries_the_heos_text() {
-    let (receiver, handle, _events) = start_playing().await;
+    let (receiver, handle, mut events) = start_playing().await;
     receiver.set_heos_media_kind("song");
+    receiver.inject_heos_event(NOW_PLAYING_CHANGED);
+    wait_for(&mut events, |event| {
+        matches!(
+            event,
+            Event::Changed(Changed::Media(Some(media))) if media.kind == Some(MediaKind::Track)
+        )
+    })
+    .await;
     receiver.fail_heos_command("player/play_next", "Skip limit");
     match handle.control_playback(PlaybackCommand::Next).await {
         Err(Error::DeviceReported(text)) => assert!(text.contains("Skip limit"), "{text}"),

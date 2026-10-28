@@ -1,7 +1,9 @@
 use std::io::{self, Write};
 
 use chrono::{DateTime, Local, SecondsFormat};
-use denon_core::{Changed, Event, SleepTimer, SoundDetailKind, SoundModeMenu, Zone};
+use denon_core::{Changed, Event, HeosPlayback, SleepTimer, SoundDetailKind, SoundModeMenu, Zone};
+
+use super::media::{playback_mode_text, playback_state_name, progress_text};
 use serde::Serialize;
 
 use super::device_detail::{device_detail_text, device_services_list};
@@ -139,6 +141,15 @@ fn menu_text(menu: &SoundModeMenu) -> String {
         .find(|entry| entry.active)
         .map_or(UNKNOWN, |entry| entry.name.as_str());
     format!("{active} ({} entries)", menu.entries.len())
+}
+
+/// State, mode, position and queue length, the parts HEOS reported.
+fn playback_text(playback: &HeosPlayback) -> String {
+    let mut parts = vec![playback_state_name(&playback.state).to_owned()];
+    parts.extend(playback.mode.map(playback_mode_text));
+    parts.extend(playback.progress.map(progress_text));
+    parts.push(format!("queue {}", playback.queue_count));
+    parts.join(", ")
 }
 
 fn used_text(used: bool) -> &'static str {
@@ -302,6 +313,13 @@ pub fn describe_change(change: &Changed) -> WatchLine {
                 text.unwrap_or_else(|| NOTHING_PLAYING.to_owned()),
             )
         }
+        Changed::Playback(playback) => WatchLine::new(
+            "playback",
+            None,
+            playback
+                .as_ref()
+                .map_or_else(|| NOTHING_PLAYING.to_owned(), playback_text),
+        ),
         Changed::SpeakerMap(map) => WatchLine::new(
             "speaker_map",
             None,
@@ -319,13 +337,14 @@ mod tests {
     use super::*;
 
     use std::collections::BTreeMap;
+    use std::time::Duration;
 
     use chrono::TimeZone;
     use denon_core::{
         Availability, ChannelLevel, ConnectionState, CrossoverGroup, DeviceDetail, DeviceServices,
-        KnownSoundModeCategory, SoundDetail, SoundDetailKind, SoundModeCategory, SoundModeMenu,
-        SoundModeMenuEntry, Source, SpeakerPreset, SpeakerSetupLine, Volume, Zone2Channel,
-        Zone2HdmiAudio, Zone2Setting,
+        KnownSoundModeCategory, PlayMode, PlayState, Progress, Repeat, SoundDetail,
+        SoundDetailKind, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
+        SpeakerPreset, SpeakerSetupLine, Volume, Zone2Channel, Zone2HdmiAudio, Zone2Setting,
     };
 
     #[test]
@@ -488,6 +507,31 @@ mod tests {
         });
         assert_eq!(line.value, "30 min");
         let line = describe_change(&Changed::Media(None));
+        assert_eq!(line.value, "nothing playing");
+    }
+
+    #[test]
+    fn playback_change_names_state_mode_position_and_queue() {
+        let playback = HeosPlayback {
+            state: PlayState::Play,
+            mode: Some(PlayMode {
+                repeat: Repeat::All,
+                shuffle: false,
+            }),
+            progress: Some(Progress {
+                position: Duration::from_secs(198),
+                duration: Some(Duration::from_secs(245)),
+            }),
+            queue: Vec::new(),
+            queue_count: 3,
+        };
+        let line = describe_change(&Changed::Playback(Some(playback)));
+        assert_eq!(line.event, "playback");
+        assert_eq!(
+            line.value,
+            "play, repeat all, shuffle off, 3:18 / 4:05, queue 3"
+        );
+        let line = describe_change(&Changed::Playback(None));
         assert_eq!(line.value, "nothing playing");
     }
 

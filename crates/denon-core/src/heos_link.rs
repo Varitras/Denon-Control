@@ -1,15 +1,16 @@
 //! A HEOS CLI connection (port 1255), used for now playing only: HEOS volume and mute describe
 //! the streaming module, not the receiver.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::time::Duration;
 
 use denon_protocol::{
-    ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND,
-    HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying,
-    PLAYER_ID_KEY, REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_music_sources, heos_now_playing,
-    heos_players, parse_heos_line,
+    ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND,
+    GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND, HEOS_SCHEME, HeosMessage,
+    HeosPlayer, HeosResult, NowPlaying, PLAYER_ID_KEY, PlayMode, PlayState, PlaybackCommand,
+    QueueEntry, REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_music_sources, heos_now_playing,
+    heos_play_mode, heos_play_state, heos_players, heos_queue, parse_heos_line, queue_request,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -33,8 +34,12 @@ const ERROR_TEXT_KEY: &str = "text";
 pub(crate) struct HeosLink {
     reader: BufReader<OwnedReadHalf>,
     writer: OwnedWriteHalf,
-    /// A now-playing change event for `player_id` arrived while waiting for a reply.
-    change_pending: bool,
+    /// Events that arrived while a reply was awaited, oldest first; `next_event` hands them
+    /// out before reading on.
+    pending_events: VecDeque<HeosMessage>,
+    /// The bytes of a line not complete yet, kept here so a read cancelled by `select!` loses
+    /// nothing.
+    partial_line: Vec<u8>,
     player_id: Option<i64>,
     /// Read once per connection when something first plays; empty when the read failed, so a
     /// receiver without the command is not asked again.
@@ -51,7 +56,8 @@ impl HeosLink {
         Ok(Self {
             reader: BufReader::new(reader),
             writer,
-            change_pending: false,
+            pending_events: VecDeque::new(),
+            partial_line: Vec::new(),
             player_id: None,
             music_sources: None,
         })
@@ -128,15 +134,55 @@ impl HeosLink {
         self.music_sources.get_or_insert_default()
     }
 
-    /// Returns at once when a change arrived while a reply was awaited; otherwise waits
-    /// without a deadline, because HEOS sends nothing while nothing changes.
-    pub(crate) async fn wait_for_now_playing_change(&mut self) -> Result<(), Error> {
-        while !self.change_pending {
-            let message = self.next_message().await?;
-            self.note_event(&message);
+    pub(crate) async fn play_state(&mut self) -> Result<PlayState, Error> {
+        let player_id = self.own_player_id()?;
+        let reply = self
+            .request(&format!(
+                "{GET_PLAY_STATE_COMMAND}?{PLAYER_ID_KEY}={player_id}"
+            ))
+            .await?;
+        Ok(heos_play_state(&reply)?)
+    }
+
+    pub(crate) async fn play_mode(&mut self) -> Result<PlayMode, Error> {
+        let player_id = self.own_player_id()?;
+        let reply = self
+            .request(&format!(
+                "{GET_PLAY_MODE_COMMAND}?{PLAYER_ID_KEY}={player_id}"
+            ))
+            .await?;
+        Ok(heos_play_mode(&reply)?)
+    }
+
+    /// The first entries the app shows and the queue's total length.
+    pub(crate) async fn queue(&mut self) -> Result<(Vec<QueueEntry>, usize), Error> {
+        let reply = self.request(&queue_request(self.own_player_id()?)).await?;
+        Ok(heos_queue(&reply)?)
+    }
+
+    /// HEOS confirms a playback command with its reply; a `fail` becomes
+    /// `Error::DeviceReported` with the HEOS text.
+    pub(crate) async fn send_playback(&mut self, command: PlaybackCommand) -> Result<(), Error> {
+        let request = command.request(self.own_player_id()?);
+        self.request(&request).await.map(drop)
+    }
+
+    /// The next event: one that arrived during a reply first, then the connection's next line.
+    /// Cancel-safe, so it can wait in `select!` beside the command channel.
+    pub(crate) async fn next_event(&mut self) -> Result<HeosMessage, Error> {
+        if let Some(event) = self.pending_events.pop_front() {
+            return Ok(event);
         }
-        self.change_pending = false;
-        Ok(())
+        loop {
+            let message = self.next_message().await?;
+            if matches!(message, HeosMessage::Event { .. }) {
+                return Ok(message);
+            }
+        }
+    }
+
+    pub(crate) fn player_id(&self) -> Result<i64, Error> {
+        self.own_player_id()
     }
 
     fn own_player_id(&self) -> Result<i64, Error> {
@@ -168,7 +214,10 @@ impl HeosLink {
     async fn reply_to(&mut self, name: &str) -> Result<HeosMessage, Error> {
         loop {
             let message = self.next_message().await?;
-            self.note_event(&message);
+            if matches!(message, HeosMessage::Event { .. }) {
+                self.pending_events.push_back(message);
+                continue;
+            }
             let HeosMessage::Reply {
                 command,
                 result,
@@ -189,26 +238,15 @@ impl HeosLink {
         }
     }
 
-    fn note_event(&mut self, message: &HeosMessage) {
-        let HeosMessage::Event { event, message } = message else {
-            return;
-        };
-        let names_own_player = self
-            .player_id
-            .is_some_and(|player_id| message.get(PLAYER_ID_KEY) == Some(&player_id.to_string()));
-        if event == NOW_PLAYING_CHANGED_EVENT && names_own_player {
-            self.change_pending = true;
-        }
-    }
-
     async fn next_message(&mut self) -> Result<HeosMessage, Error> {
-        let mut bytes = Vec::new();
+        let room = MAXIMUM_LINE_LENGTH.saturating_sub(self.partial_line.len() as u64);
         let count = (&mut self.reader)
-            .take(MAXIMUM_LINE_LENGTH)
-            .read_until(LINE_END, &mut bytes)
+            .take(room)
+            .read_until(LINE_END, &mut self.partial_line)
             .await
             .map_err(|error| Error::Connection(format!("HEOS read: {error}")))?;
-        if count == 0 {
+        let bytes = std::mem::take(&mut self.partial_line);
+        if count == 0 && bytes.is_empty() {
             return Err(Error::Connection("HEOS connection closed".to_owned()));
         }
         if bytes.last() != Some(&LINE_END) {

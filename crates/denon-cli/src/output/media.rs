@@ -1,6 +1,8 @@
 use std::io::{self, Write};
 
-use denon_core::NowPlaying;
+use std::time::Duration;
+
+use denon_core::{NowPlaying, PlayMode, PlayState, Progress, Repeat};
 use serde::Serialize;
 
 use super::layout::{Rows, or_unknown, row, write_json, write_rows};
@@ -57,5 +59,47 @@ pub fn write_now_playing(
     match report {
         Some(report) => write_rows(stdout, &report.rows()),
         None => writeln!(stdout, "Nothing playing"),
+    }
+}
+
+const SECONDS_PER_MINUTE: u64 = 60;
+
+pub(super) fn playback_state_name(state: &PlayState) -> &str {
+    match state {
+        PlayState::Play => "play",
+        PlayState::Pause => "pause",
+        PlayState::Stop => "stop",
+        PlayState::Unknown(raw) => raw,
+    }
+}
+
+pub(super) fn repeat_name(repeat: Repeat) -> &'static str {
+    match repeat {
+        Repeat::Off => "off",
+        Repeat::All => "all",
+        Repeat::One => "one",
+    }
+}
+
+pub(super) fn playback_mode_text(mode: PlayMode) -> String {
+    let shuffle = if mode.shuffle { "on" } else { "off" };
+    format!("repeat {}, shuffle {shuffle}", repeat_name(mode.repeat))
+}
+
+fn minutes_and_seconds(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    format!(
+        "{}:{:02}",
+        seconds / SECONDS_PER_MINUTE,
+        seconds % SECONDS_PER_MINUTE
+    )
+}
+
+/// `m:ss / m:ss`, or `m:ss` alone when HEOS reports no duration (a station).
+pub(super) fn progress_text(progress: Progress) -> String {
+    let position = minutes_and_seconds(progress.position);
+    match progress.duration {
+        Some(duration) => format!("{position} / {}", minutes_and_seconds(duration)),
+        None => position,
     }
 }

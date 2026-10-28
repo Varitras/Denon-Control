@@ -14,7 +14,7 @@ use crate::speaker_setup::SpeakerSetup;
 use crate::zone2_setting::{
     Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
 };
-use crate::{ChannelLevel, NowPlaying, SpeakerMap, Volume, VolumeDisplay};
+use crate::{ChannelLevel, HeosPlayback, NowPlaying, SpeakerMap, Volume, VolumeDisplay};
 
 pub const UNRECOGNISED_LINE_CAPACITY: usize = 200;
 const WIRED_MAC_INTERFACE: &str = "MAC";
@@ -177,6 +177,8 @@ pub struct ReceiverState {
     pub sources: BTreeMap<String, SourceInfo>,
     /// HEOS now playing, kept only while the main zone plays a HEOS source.
     pub media: Option<NowPlaying>,
+    /// HEOS play state, mode, progress and queue; kept exactly as long as `media`.
+    pub playback: Option<HeosPlayback>,
     /// Input signal and active speakers as the receiver's info screen shows them; read over
     /// Web Control, so `None` until the first read after synchronisation succeeded.
     pub speaker_map: Option<SpeakerMap>,
@@ -396,6 +398,15 @@ impl ReceiverState {
         }
         self.media.clone_from(&media);
         Some(Changed::Media(media))
+    }
+
+    /// Playback comes from the same HEOS session as `media`.
+    pub fn set_playback(&mut self, playback: Option<HeosPlayback>) -> Option<Changed> {
+        if self.playback == playback {
+            return None;
+        }
+        self.playback.clone_from(&playback);
+        Some(Changed::Playback(playback))
     }
 
     /// The speaker map comes from Web Control, not from a Telnet line.
