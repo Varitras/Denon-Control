@@ -6,7 +6,7 @@ use denon_core::files::open_log;
 
 use tracing_subscriber::filter::LevelFilter;
 
-/// Routes tracing output to the bounded log file.
+/// Routes tracing output to the log file, rolled at start (see `open_log`).
 pub fn init(log_path: &Path, verbose: bool) -> io::Result<()> {
     let file = open_log(log_path)?;
     let level = if verbose {

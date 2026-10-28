@@ -308,7 +308,8 @@ pub fn tr(language: Language, text: Text) -> &'static str {
     }
 }
 
-/// One decimal place with the language's separator; the only place numbers are formatted.
+/// Decibels with one decimal place and the language's separator; other units have their own
+/// formatters below.
 pub fn decibels(language: Language, value: f32) -> String {
     let formatted = format!("{value:.1}");
     let number = if formatted == "-0.0" {

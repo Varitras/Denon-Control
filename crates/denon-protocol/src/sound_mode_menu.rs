@@ -1,8 +1,8 @@
 //! Display names of the receiver's sound mode menu (`OPSMLALL`) mapped to `MS` tokens. Only
 //! observed pairs, from the X3800H captures //! and the TrueHD and DD+ reads of 2026-10-24: a name is listed when the receiver reported its token
 //! while the name was the active entry, and `direct` only when an `MS<token>` set was echoed.
-//! The upmixer and decoder tokens are reported but ignored as sets; they are reached by
-//! stepping (`Command::StepSoundMode`).
+//! The upmixer and decoder tokens are reported but ignored as sets; the core selects those
+//! entries over Web Control and falls back to stepping (`Command::StepSoundMode`).
 
 use crate::change::KnownSoundMode;
 
@@ -82,8 +82,8 @@ pub const MENU_NAMES: &[(&str, MenuMode)] = &[
     ("Dolby Atmos/DSurr", reported(KnownSoundMode::DolbyAtmos)),
 ];
 
-/// Exact match only: a name in another firmware language stays unmapped and is reached by
-/// stepping.
+/// Exact match only: a name in another firmware language stays unmapped and is selected over
+/// Web Control or, failing that, by stepping.
 pub fn menu_sound_mode(name: &str) -> Option<MenuMode> {
     MENU_NAMES
         .iter()

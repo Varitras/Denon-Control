@@ -28,7 +28,7 @@ const PROGRESS_STEP_SECONDS: f64 = 1.0;
 pub enum DeviceStatus {
     /// Online and controllable.
     Online,
-    /// Online, the whole receiver in standby: only the power switches act.
+    /// Online with the whole receiver in standby; the controls stay usable.
     Standby,
     /// Opening the connection: not yet controllable.
     Connecting,

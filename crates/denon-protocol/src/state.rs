@@ -410,7 +410,8 @@ impl ReceiverState {
         Some(Changed::Playback(playback))
     }
 
-    /// The speaker map comes from Web Control, not from a Telnet line.
+    /// Whether Audyssey is calibrated comes from the Web Control audio page, not from a Telnet
+    /// line.
     pub fn set_audyssey_calibrated(&mut self, calibrated: bool) -> Option<Changed> {
         update(&mut self.audio.audyssey_calibrated, calibrated)
             .then_some(Changed::AudysseyCalibrated(calibrated))

@@ -317,7 +317,8 @@ struct CapabilitiesReport {
     has_audyssey: bool,
 }
 
-/// Everything the receiver state holds; the status fields come first and stay flat.
+/// The receiver state the snapshot shows (not every field: the speaker setup and HEOS
+/// playback, among others, have their own reads); the status fields come first and stay flat.
 #[derive(Debug, Serialize)]
 pub struct SnapshotReport {
     #[serde(flatten)]

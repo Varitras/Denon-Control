@@ -192,7 +192,8 @@ the highest of all devices.
 
 ### Log file
 
-`denon.log` is appended to; above 1 MB it is rolled once to `denon.log.1`.
+`denon.log` is appended to. When the program starts, a log above 1 MB is first rolled to
+`denon.log.1`; during a run the file keeps growing.
 
 ## Desktop app
 
@@ -211,7 +212,7 @@ and keeps its files next to the executable:
 | --- | --- |
 | `config.toml` | The receivers, in the format shown above. Read at start; written by the setup screen and by the device menu (see below). |
 | `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every change the app makes to it and by **Set up again**. Never overwritten or deleted by the app. |
-| `denon-desktop.log` | Log, rolled once to `denon-desktop.log.1` above 1 MB. |
+| `denon-desktop.log` | Log; when the app starts, a file above 1 MB is first rolled to `denon-desktop.log.1`. |
 | `denon-desktop.state.toml` | The chosen language. |
 
 The app needs no file editing, and the setup and message screens have the **DE | EN** switch
@@ -222,9 +223,10 @@ offers **Search again**, reminds you to allow the firewall request Windows may h
 has a collapsed section **Enter address yourself**; an address typed there is checked like a
 found receiver.
 
-If `config.toml` is unreadable or invalid (including duplicate device names), or a configured
-device cannot be connected at start, the window says that the saved settings could not be read;
-the reason is written to the log only. **Set up again** moves the old file aside as a
+If `config.toml` is unreadable or invalid (including duplicate device names), or the connection
+of a configured device cannot even be started, the window says that the saved settings could not
+be read; the reason is written to the log only. A receiver that is merely unreachable is shown in
+its tab as connecting or waiting, and the app keeps trying. **Set up again** moves the old file aside as a
 `config.toml.<seconds>.bak` backup and opens the setup screen.
 
 A tab shows three columns (stacked in a narrow window):
