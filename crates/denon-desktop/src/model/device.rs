@@ -606,10 +606,10 @@ mod tests {
     use std::collections::BTreeSet;
 
     use denon_core::{
-        Capabilities, Changed, ConnectionState, Error, Event, KnownSoundMode,
-        KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, PlaybackCommand, QuietRefusal, ReceiverState,
-        Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, SourceInfo,
-        Volume, Zone,
+        Capabilities, Changed, ConnectionState, Error, Event, HeosPlayback, KnownSoundMode,
+        KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, PlayState, PlaybackCommand, QuietRefusal,
+        ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
+        SourceInfo, Volume, Zone,
     };
     use tokio::time::Instant;
 
@@ -769,6 +769,39 @@ mod tests {
         let menu = model.state.audio.sound_mode_menu.as_ref().unwrap();
         let expected = 10.0 + denon_core::selection_deadline(menu).as_secs_f64();
         assert!(model.pending().next_deadline().unwrap() > expected);
+    }
+
+    fn playing_model(state: PlayState) -> DeviceModel {
+        let mut model = online_model();
+        model.state.playback = Some(HeosPlayback {
+            state,
+            progress: Some(denon_core::Progress {
+                position: std::time::Duration::from_secs(198),
+                duration: Some(std::time::Duration::from_secs(245)),
+            }),
+            ..HeosPlayback::default()
+        });
+        model
+    }
+
+    #[test]
+    fn progress_repaints_each_second_while_playing() {
+        let mut model = playing_model(PlayState::Play);
+        model.tick(10.0, false);
+        assert_eq!(model.next_deadline(), Some(11.0));
+        let mut paused = playing_model(PlayState::Pause);
+        paused.tick(10.0, false);
+        assert_eq!(paused.next_deadline(), None);
+    }
+
+    #[test]
+    fn shown_progress_counts_from_the_first_tick_after_the_event() {
+        let mut model = playing_model(PlayState::Play);
+        model.tick(10.0, false);
+        model.tick(11.0, false);
+        let shown = model.shown_progress(12.5).expect("progress");
+        assert_eq!(shown.position, std::time::Duration::from_millis(200_500));
+        assert_eq!(shown.duration, Some(std::time::Duration::from_secs(245)));
     }
 
     #[test]

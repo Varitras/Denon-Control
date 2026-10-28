@@ -3,18 +3,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::time::Duration;
 
 use denon_core::{
     AutoStandby, Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
     ConnectionState, CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind, DimmerLevel,
     DiracChannel, DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel,
-    EcoMode, HdmiAudioOutput, Identity, Intensity, KnownAutoStandby, KnownChannel,
+    EcoMode, HdmiAudioOutput, HeosPlayback, Identity, Intensity, KnownAutoStandby, KnownChannel,
     KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
-    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MultEqMode,
-    NowPlaying, ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode,
-    SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout,
-    SpeakerMap, SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels,
-    Zone2HdmiAudio, Zone2Setting,
+    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MediaKind,
+    MultEqMode, NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, QueueEntry,
+    ReceiverState, Repeat, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
+    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
+    SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio,
+    Zone2Setting,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
@@ -1644,4 +1646,172 @@ fn zone2_level_stepper_stops_at_the_range_end() {
         buttons,
         [("+".to_owned(), true), ("\u{2212}".to_owned(), false)]
     );
+}
+
+fn playback_state(state: PlayState, kind: MediaKind) -> ReceiverState {
+    let mut receiver = playing_state();
+    receiver.media = Some(NowPlaying {
+        song: Some("SONG_TITLE".to_owned()),
+        kind: Some(kind),
+        queue_id: Some(2),
+        ..NowPlaying::default()
+    });
+    receiver.playback = Some(HeosPlayback {
+        state,
+        mode: Some(PlayMode {
+            repeat: Repeat::Off,
+            shuffle: false,
+        }),
+        progress: Some(Progress {
+            position: Duration::from_secs(198),
+            duration: Some(Duration::from_secs(245)),
+        }),
+        ..HeosPlayback::default()
+    });
+    receiver
+}
+
+fn button_disabled(harness: &Harness<'_, Fixture>, label: &str) -> bool {
+    harness
+        .get_all_by_role_and_label(Role::Button, label)
+        .next()
+        .expect("button")
+        .accesskit_node()
+        .is_disabled()
+}
+
+fn repeat_label(value: Text) -> String {
+    format!("{}: {}", english(Text::Repeat), english(value))
+}
+
+#[test]
+fn playback_row_sends_pause_while_playing() {
+    let state = playback_state(PlayState::Play, MediaKind::Track);
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(harness.query_by_label(english(Text::Play)).is_none());
+    harness.get_by_label(english(Text::Pause)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state().actions.last(),
+        Some(&(
+            LIVING_ROOM.to_owned(),
+            Action::Playback(PlaybackCommand::Pause)
+        ))
+    );
+}
+
+/// HEOS passes through `unknown` between pause and play.
+#[test]
+fn unknown_state_shows_play() {
+    let state = playback_state(PlayState::Unknown("unknown".to_owned()), MediaKind::Track);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(harness.query_by_label(english(Text::Play)).is_some());
+    assert!(harness.query_by_label(english(Text::Pause)).is_none());
+    assert!(!button_disabled(&harness, english(Text::Play)));
+}
+
+#[test]
+fn next_and_previous_are_disabled_for_a_station() {
+    let state = playback_state(PlayState::Play, MediaKind::Station);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(button_disabled(&harness, english(Text::Next)));
+    assert!(button_disabled(&harness, english(Text::Previous)));
+    assert!(!button_disabled(&harness, english(Text::Stop)));
+    assert!(
+        harness
+            .query_by_label(english(Text::NotForStation))
+            .is_some()
+    );
+}
+
+#[test]
+fn repeat_cycles_off_all_one() {
+    let steps = [
+        (Repeat::Off, Text::RepeatOff, Repeat::All),
+        (Repeat::All, Text::RepeatAll, Repeat::One),
+        (Repeat::One, Text::RepeatOne, Repeat::Off),
+    ];
+    for (current, shown, next) in steps {
+        let mut state = playback_state(PlayState::Play, MediaKind::Track);
+        if let Some(playback) = state.playback.as_mut() {
+            playback.mode = Some(PlayMode {
+                repeat: current,
+                shuffle: false,
+            });
+        }
+        let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+        harness.get_by_label(&repeat_label(shown)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(
+            harness.state().actions.last(),
+            Some(&(
+                LIVING_ROOM.to_owned(),
+                Action::Playback(PlaybackCommand::SetRepeat(next))
+            )),
+            "{current:?}"
+        );
+    }
+}
+
+#[test]
+fn row_is_locked_while_a_command_is_pending() {
+    let state = playback_state(PlayState::Play, MediaKind::Track);
+    let mut model = device(LIVING_ROOM, 2, true, state);
+    model.submit(&Action::Playback(PlaybackCommand::Stop), 0.0, false);
+    let harness = harness(vec![model], WIDE);
+    assert!(button_disabled(&harness, english(Text::Pause)));
+    assert!(button_disabled(&harness, english(Text::Next)));
+}
+
+#[test]
+fn queue_expands_with_more_line() {
+    let mut state = playback_state(PlayState::Play, MediaKind::Track);
+    if let Some(playback) = state.playback.as_mut() {
+        playback.queue = (1..=50)
+            .map(|index| QueueEntry {
+                queue_id: index,
+                song: Some(format!("SONG_{index}")),
+                artist: Some("ARTIST_NAME".to_owned()),
+                album: None,
+            })
+            .collect();
+        playback.queue_count = 55;
+    }
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let header = format!("{} (55)", english(Text::Queue));
+    harness.get_by_label(&header).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label_contains("SONG_50").is_some());
+    assert!(
+        harness
+            .query_by_label(&format!("+ 5 {}", english(Text::QueueMore)))
+            .is_some()
+    );
+}
+
+#[test]
+fn no_queue_section_when_the_queue_is_empty() {
+    let state = playback_state(PlayState::Play, MediaKind::Station);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(
+        harness
+            .query_by_label_contains(english(Text::Queue))
+            .is_none()
+    );
+}
+
+#[test]
+fn position_shows_minutes_and_seconds() {
+    let state = playback_state(PlayState::Pause, MediaKind::Track);
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(harness.query_by_label("3:18 / 4:05").is_some());
+    let mut station = playback_state(PlayState::Pause, MediaKind::Station);
+    if let Some(playback) = station.playback.as_mut() {
+        playback.progress = Some(Progress {
+            position: Duration::from_secs(198),
+            duration: None,
+        });
+    }
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, station)], WIDE);
+    assert!(harness.query_by_label("3:18").is_some());
 }
