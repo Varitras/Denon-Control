@@ -241,10 +241,11 @@ impl HeosLink {
         }
     }
 
-    /// An event equal to one already waiting adds nothing: HEOS announces one change several
-    /// times in a row (probe 2026-10-28), and each would cause the same read.
+    /// A repeat of the last waiting event adds nothing: HEOS announces one change several times
+    /// in a row (probe 2026-10-28), and each would cause the same read. An equal event after a
+    /// different one is kept, or play, pause, play would end on pause.
     fn keep_event(&mut self, event: HeosMessage) -> Result<(), Error> {
-        if self.pending_events.contains(&event) {
+        if self.pending_events.back() == Some(&event) {
             return Ok(());
         }
         if self.pending_events.len() >= MAXIMUM_PENDING_EVENTS {

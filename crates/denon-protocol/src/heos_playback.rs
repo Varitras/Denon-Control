@@ -285,7 +285,6 @@ pub fn heos_queue(message: &HeosMessage) -> Result<(Vec<QueueEntry>, usize), Pro
     };
     let queue = entries
         .iter()
-        .take(QUEUE_DISPLAY_LIMIT)
         .filter_map(|entry| {
             Some(QueueEntry {
                 queue_id: entry.get("qid")?.as_i64()?,
@@ -294,6 +293,7 @@ pub fn heos_queue(message: &HeosMessage) -> Result<(Vec<QueueEntry>, usize), Pro
                 album: text(entry, "album"),
             })
         })
+        .take(QUEUE_DISPLAY_LIMIT)
         .collect();
     Ok((queue, count))
 }

@@ -105,7 +105,7 @@ impl Auxiliary {
             let _turn = self.take_turn().await?;
             link.register_for_events().await?;
             link.find_own_player(&self.host).await?;
-            let media = link.now_playing().await?;
+            let media = unless_refused(link.now_playing().await)?.flatten();
             if updates.send(HeosUpdate::Media(media)).await.is_err() {
                 return Ok(());
             }
@@ -193,15 +193,17 @@ impl Auxiliary {
             PlaybackEvent::Progress(progress) => playback.progress = Some(progress),
             PlaybackEvent::QueueChanged => {
                 let _turn = self.take_turn().await?;
-                (playback.queue, playback.queue_count) =
-                    unless_refused(link.queue().await)?.unwrap_or_default();
+                // A refused re-read says nothing new about the queue already shown.
+                if let Some(queue) = unless_refused(link.queue().await)? {
+                    (playback.queue, playback.queue_count) = queue;
+                }
             }
             // The position belongs to the title before; the next progress event names the new
             // one's.
             PlaybackEvent::NowPlayingChanged => {
                 let media = {
                     let _turn = self.take_turn().await?;
-                    link.now_playing().await?
+                    unless_refused(link.now_playing().await)?.flatten()
                 };
                 playback.progress = None;
                 return Ok(vec![
@@ -214,8 +216,8 @@ impl Auxiliary {
     }
 }
 
-/// A playback read HEOS refuses or answers unreadably leaves that part unknown, so now playing
-/// stays; only a broken connection ends the session.
+/// A read HEOS refuses or answers unreadably leaves that part unknown and the rest of the
+/// session running; only a broken connection ends it.
 fn unless_refused<T>(result: Result<T, Error>) -> Result<Option<T>, Error> {
     match result {
         Ok(value) => Ok(Some(value)),
