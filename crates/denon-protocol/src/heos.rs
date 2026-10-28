@@ -5,6 +5,7 @@ use serde_json::Value;
 use serde_json::error::Category;
 
 use crate::error::ProtocolError;
+use crate::heos_playback::MediaKind;
 
 const EVENT_PREFIX: &str = "event/";
 /// Every HEOS CLI line starts with this scheme, followed by the command.
@@ -63,6 +64,10 @@ pub struct NowPlaying {
     /// The name the receiver lists for `source_id` (`browse/get_music_sources`); the now
     /// playing reply itself carries only the id.
     pub source_name: Option<String>,
+    /// The now-playing `type`; a station cannot skip (probe 2026-10-28).
+    pub kind: Option<MediaKind>,
+    /// The playing entry of the queue (`qid`).
+    pub queue_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -80,7 +85,7 @@ struct Header {
     message: String,
 }
 
-fn malformed(reason: impl Into<String>) -> ProtocolError {
+pub(crate) fn malformed(reason: impl Into<String>) -> ProtocolError {
     ProtocolError::Malformed {
         reason: reason.into(),
     }
@@ -227,6 +232,11 @@ pub fn heos_now_playing(message: &HeosMessage) -> Result<Option<NowPlaying>, Pro
         station: text("station"),
         source_id: fields.get("sid").and_then(Value::as_i64),
         source_name: None,
+        kind: fields
+            .get("type")
+            .and_then(Value::as_str)
+            .map(MediaKind::from_type),
+        queue_id: fields.get("qid").and_then(Value::as_i64),
     };
     let is_empty = playing.song.is_none()
         && playing.artist.is_none()
@@ -235,7 +245,7 @@ pub fn heos_now_playing(message: &HeosMessage) -> Result<Option<NowPlaying>, Pro
     Ok((!is_empty).then_some(playing))
 }
 
-fn reported_error(message: &BTreeMap<String, String>) -> ProtocolError {
+pub(crate) fn reported_error(message: &BTreeMap<String, String>) -> ProtocolError {
     match message.get(ERROR_ID_KEY).and_then(|id| id.parse().ok()) {
         Some(code) => ProtocolError::DeviceReported { code },
         None => malformed("failed HEOS reply without error id"),

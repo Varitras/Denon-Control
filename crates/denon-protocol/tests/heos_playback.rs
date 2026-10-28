@@ -6,8 +6,7 @@ use std::time::Duration;
 
 use denon_protocol::{
     HeosMessage, MediaKind, PlayMode, PlayState, PlaybackCommand, PlaybackEvent, Progress, Repeat,
-    heos_now_playing, heos_play_mode, heos_play_state, heos_queue, parse_heos_line,
-    playback_event,
+    heos_now_playing, heos_play_mode, heos_play_state, heos_queue, parse_heos_line, playback_event,
 };
 
 const OWN_PLAYER: i64 = 1;
