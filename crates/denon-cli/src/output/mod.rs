@@ -23,7 +23,7 @@ pub use devices::{DeviceLine, DevicesReport};
 pub use dirac::write_dirac_slots;
 pub use discovery::{FoundReceiverReport, write_found_receivers};
 pub use layout::write_json;
-pub use media::{NowPlayingReport, write_now_playing};
+pub use media::{NowPlayingReport, write_now_playing, write_playback_result};
 pub use players::{PlayerReport, write_players};
 pub use snapshot::SnapshotReport;
 pub use speaker::{SpeakerMapReport, write_speaker_map};

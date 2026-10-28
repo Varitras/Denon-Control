@@ -1072,7 +1072,7 @@ async fn pause_sends_one_heos_command() {
         receivers[0].heos_playback_requests(),
         ["player/set_play_state?pid=1&state=pause"]
     );
-    assert_eq!(result.stdout, "X3800h  HEOS playback: pause (confirmed)\n");
+    assert_eq!(result.stdout, "HEOS playback: pause (confirmed)\n");
 }
 
 #[tokio::test]

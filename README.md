@@ -126,6 +126,9 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `dirac <slot>\|off` | Select a Dirac filter slot. |
 | `quick <n>` | Recall a quick select slot; storing a slot is not possible. |
 | `sleep <minutes>\|off [-z 2]` | Sleep timer. |
+| `play`, `pause`, `stop` | Control what HEOS plays (network audio, source `NET`, such as a streaming service or a station); HEOS confirms each command. HEOS stops a station when asked to pause. |
+| `next`, `previous` | Skip within the HEOS source; a station cannot skip (the receiver refuses next). |
+| `repeat off\|all\|one`, `shuffle on\|off` | Play mode of the HEOS source. |
 | `status` | Overview: power, volume, mute, source, sound mode, input signal, Dirac slot, zone 2. |
 | `watch [--unrecognised]` | Stream changes until Ctrl+C. |
 | `read setup <area> <type>` | Read a setup page. |

@@ -2,7 +2,7 @@ use std::io::{self, Write};
 
 use std::time::Duration;
 
-use denon_core::{NowPlaying, PlayMode, PlayState, Progress, Repeat};
+use denon_core::{NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, Repeat};
 use serde::Serialize;
 
 use super::layout::{Rows, or_unknown, row, write_json, write_rows};
@@ -63,6 +63,45 @@ pub fn write_now_playing(
 }
 
 const SECONDS_PER_MINUTE: u64 = 60;
+/// HEOS confirmed the command with its reply.
+const CONFIRMED: &str = "confirmed";
+
+#[derive(Serialize)]
+struct PlaybackResultJson<'a> {
+    device: &'a str,
+    command: &'a str,
+    result: &'a str,
+}
+
+fn playback_command_text(command: PlaybackCommand) -> String {
+    match command {
+        PlaybackCommand::Play => "play".to_owned(),
+        PlaybackCommand::Pause => "pause".to_owned(),
+        PlaybackCommand::Stop => "stop".to_owned(),
+        PlaybackCommand::Next => "next".to_owned(),
+        PlaybackCommand::Previous => "previous".to_owned(),
+        PlaybackCommand::SetRepeat(repeat) => format!("repeat {}", repeat_name(repeat)),
+        PlaybackCommand::SetShuffle(on) => format!("shuffle {}", if on { "on" } else { "off" }),
+    }
+}
+
+pub fn write_playback_result(
+    stdout: &mut impl Write,
+    device: &str,
+    command: PlaybackCommand,
+    json: bool,
+) -> io::Result<()> {
+    let command = playback_command_text(command);
+    if json {
+        let entry = PlaybackResultJson {
+            device,
+            command: &command,
+            result: CONFIRMED,
+        };
+        return write_json(stdout, &entry);
+    }
+    writeln!(stdout, "HEOS playback: {command} ({CONFIRMED})")
+}
 
 pub(super) fn playback_state_name(state: &PlayState) -> &str {
     match state {

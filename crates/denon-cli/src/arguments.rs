@@ -42,6 +42,14 @@ impl OnOff {
     }
 }
 
+/// HEOS repeat of `repeat`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum RepeatArgument {
+    Off,
+    All,
+    One,
+}
+
 /// Zone selector of `--zone`: `main` (default) or `2`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub enum ZoneArgument {
@@ -199,6 +207,26 @@ pub enum Action {
         minutes: MinutesOrOff,
         #[arg(short = 'z', long, value_enum, default_value_t)]
         zone: ZoneArgument,
+    },
+    /// Play the HEOS source (network audio)
+    Play,
+    /// Pause the HEOS source; HEOS stops a station instead
+    Pause,
+    /// Stop the HEOS source
+    Stop,
+    /// Skip to the next title of the HEOS source
+    Next,
+    /// Go back to the previous title of the HEOS source
+    Previous,
+    /// Set the repeat mode of the HEOS source
+    Repeat {
+        #[arg(value_enum)]
+        mode: RepeatArgument,
+    },
+    /// Switch shuffle of the HEOS source on or off
+    Shuffle {
+        #[arg(value_enum)]
+        state: OnOff,
     },
     /// Show an overview of power, volume, source and signal; `read snapshot` has everything
     Status,

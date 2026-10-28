@@ -2,7 +2,7 @@
 
 use std::io::Write;
 
-use denon_core::{DeviceConfiguration, ReceiverHandle, Startup};
+use denon_core::{DeviceConfiguration, PlaybackCommand, ReceiverHandle, Startup};
 
 use crate::arguments::ReadAction;
 use crate::connector::Connector;
@@ -46,6 +46,26 @@ pub async fn command(
         return Err(error);
     }
     Ok(written?)
+}
+
+/// HEOS playback is not a Telnet command: the core sends it over HEOS and HEOS confirms it.
+pub async fn playback(
+    connector: &Connector,
+    device: &DeviceConfiguration,
+    command: PlaybackCommand,
+    json: bool,
+    stdout: &mut impl Write,
+) -> Result<(), CliError> {
+    let handle = connector.connect(device, Startup::Commands).await?;
+    let result = handle.control_playback(command).await;
+    handle.shutdown().await;
+    result?;
+    Ok(output::write_playback_result(
+        stdout,
+        &device.name,
+        command,
+        json,
+    )?)
 }
 
 /// Connects every selected device at once, so the run waits one deadline for all of them. A

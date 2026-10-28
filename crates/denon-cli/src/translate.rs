@@ -1,10 +1,12 @@
 //! Pure translation of parsed arguments into receiver commands.
 
 use crate::CliError;
-use crate::arguments::{Action, MinutesOrOff, SlotOrOff, VolumeSetting, ZoneArgument};
+use crate::arguments::{
+    Action, MinutesOrOff, RepeatArgument, SlotOrOff, VolumeSetting, ZoneArgument,
+};
 use denon_core::{
-    ChannelLevel, Command, KnownSource, MAXIMUM_QUIET_DECIBELS, QuietRefusal, ReceiverState,
-    SoundMode, Source, Volume, Zone, check_step, check_volume,
+    ChannelLevel, Command, KnownSource, MAXIMUM_QUIET_DECIBELS, PlaybackCommand, QuietRefusal,
+    ReceiverState, Repeat, SoundMode, Source, Volume, Zone, check_step, check_volume,
 };
 
 /// The commands of one action, and whether `--loud` lets them raise a zone above
@@ -90,7 +92,14 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
         | Action::Watch { .. }
         | Action::Read(_)
         | Action::Devices
-        | Action::Discover { .. } => return Err(usage("not a receiver command")),
+        | Action::Discover { .. }
+        | Action::Play
+        | Action::Pause
+        | Action::Stop
+        | Action::Next
+        | Action::Previous
+        | Action::Repeat { .. }
+        | Action::Shuffle { .. } => return Err(usage("not a receiver command")),
     };
     Ok(Request {
         commands: vec![command],
@@ -99,6 +108,29 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
 }
 
 /// Applies the core guard before each send and words its refusal for the command line.
+/// The HEOS playback command of a playback action; `None` for every other action.
+pub fn playback_command(action: &Action) -> Option<PlaybackCommand> {
+    let command = match action {
+        Action::Play => PlaybackCommand::Play,
+        Action::Pause => PlaybackCommand::Pause,
+        Action::Stop => PlaybackCommand::Stop,
+        Action::Next => PlaybackCommand::Next,
+        Action::Previous => PlaybackCommand::Previous,
+        Action::Repeat { mode } => PlaybackCommand::SetRepeat(repeat(*mode)),
+        Action::Shuffle { state } => PlaybackCommand::SetShuffle(state.is_on()),
+        _ => return None,
+    };
+    Some(command)
+}
+
+fn repeat(mode: RepeatArgument) -> Repeat {
+    match mode {
+        RepeatArgument::Off => Repeat::Off,
+        RepeatArgument::All => Repeat::All,
+        RepeatArgument::One => Repeat::One,
+    }
+}
+
 pub fn check_quiet(command: &Command, loud: bool, state: &ReceiverState) -> Result<(), CliError> {
     check_step(command, loud, state).map_err(refusal)
 }
