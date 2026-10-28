@@ -53,6 +53,7 @@ const DEVICES_KEY: &str = "devices";
 const NAME_KEY: &str = "name";
 const HOST_KEY: &str = "host";
 const MAC_KEY: &str = "mac";
+const WEB_CONTROL_URL_KEY: &str = "web_control_url";
 const BACKUP_SUFFIX: &str = ".bak";
 const TEMPORARY_SUFFIX: &str = ".tmp";
 
@@ -343,6 +344,21 @@ fn device_table(receiver: &FoundReceiver) -> Table {
     table
 }
 
+/// `url` with its host replaced by `host`; scheme, port, path and query stay.
+fn retarget_url(url: &str, host: &str) -> Result<String, ConfigurationEditError> {
+    let mut parsed =
+        reqwest::Url::parse(url).map_err(|_| invalid("has an unreadable web_control_url"))?;
+    let url_host = if host.parse::<std::net::Ipv6Addr>().is_ok() {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    parsed
+        .set_host(Some(&url_host))
+        .map_err(|_| invalid(&format!("{host:?} cannot be put into web_control_url")))?;
+    Ok(parsed.into())
+}
+
 fn update_host(
     devices: &mut ArrayOfTables,
     name: &str,
@@ -372,6 +388,16 @@ fn update_host(
     *old.decor_mut() = decor;
     if let (Some(mac), false) = (mac, table.contains_key(MAC_KEY)) {
         table.insert(MAC_KEY, value(mac.as_str()));
+    }
+    // The override must name the same host as `host`, so it moves with it.
+    let url = table
+        .get_mut(WEB_CONTROL_URL_KEY)
+        .and_then(Item::as_value_mut);
+    if let Some(url) = url {
+        let retargeted = retarget_url(url.as_str().unwrap_or_default(), new_host)?;
+        let decor = url.decor().clone();
+        *url = Value::from(retargeted);
+        *url.decor_mut() = decor;
     }
     Ok(())
 }

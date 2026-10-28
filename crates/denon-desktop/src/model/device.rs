@@ -2,7 +2,6 @@
 //! confirmation. Time is passed in as plain seconds so nothing here depends on a window.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
@@ -14,7 +13,7 @@ use denon_core::{
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
-use super::progress::shown_position;
+use super::progress::ProgressAnchor;
 use super::throttle::VolumeThrottle;
 use crate::text::Text;
 
@@ -102,9 +101,7 @@ pub struct DeviceModel {
     pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
     notice: Option<Notice>,
-    /// The progress and play state last reported by HEOS and the first tick that saw them; a
-    /// resume brings no progress event, so the state is part of the key.
-    progress_anchor: Option<(Progress, PlayState, f64)>,
+    progress_anchor: Option<ProgressAnchor>,
     last_tick: Option<f64>,
 }
 
@@ -321,16 +318,13 @@ impl DeviceModel {
     pub fn shown_progress(&self, now: f64) -> Option<Progress> {
         let playback = self.state.playback.as_ref()?;
         let progress = playback.progress?;
-        let since_event = self
+        let position = self
             .progress_anchor
             .as_ref()
-            .filter(|(anchored, state, _)| *anchored == progress && *state == playback.state)
-            .map_or(Duration::ZERO, |(_, _, seen_at)| {
-                Duration::from_secs_f64((now - seen_at).max(0.0))
-            });
-        let playing = playback.state == PlayState::Play;
+            .filter(|anchor| anchor.describes(&progress, &playback.state))
+            .map_or(progress.position, |anchor| anchor.shown(now));
         Some(Progress {
-            position: shown_position(&progress, since_event, playing),
+            position,
             duration: progress.duration,
         })
     }
@@ -353,15 +347,12 @@ impl DeviceModel {
             self.progress_anchor = None;
             return;
         };
-        let is_new = self
-            .progress_anchor
-            .as_ref()
-            .is_none_or(|(anchored, anchored_state, _)| {
-                *anchored != progress || *anchored_state != state
-            });
-        if is_new {
-            self.progress_anchor = Some((progress, state, now));
-        }
+        self.progress_anchor = Some(ProgressAnchor::follow(
+            self.progress_anchor.as_ref(),
+            progress,
+            state,
+            now,
+        ));
     }
 
     pub fn pending(&self) -> &PendingRequests {
@@ -871,8 +862,10 @@ mod tests {
             playback.state = PlayState::Play;
         }
         model.tick(130.0, false);
+        // One second played before the pause, half a second after it (the
+        // pause keeps the shown position instead of falling back to the report).
         let shown = model.shown_progress(130.5).expect("progress");
-        assert_eq!(shown.position, std::time::Duration::from_millis(198_500));
+        assert_eq!(shown.position, std::time::Duration::from_millis(199_500));
     }
 
     /// Pausing keeps the position already shown, resuming adds only the

@@ -2031,3 +2031,23 @@ async fn recovered_device_info_reads_the_zone2_settings() {
     })
     .await;
 }
+
+/// Every read made after going online that needs HTTP is made
+/// again once HTTP is back, not only the zone 2 settings.
+#[tokio::test(start_paused = true)]
+async fn recovered_http_repeats_every_read_after_going_online() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    receiver.set_http_available(true);
+    wait_for_snapshot(&handle, |snapshot| {
+        let state = &snapshot.state;
+        state.zone2_settings.channels.is_some()
+            && state.speaker_map.is_some()
+            && state.audio.audyssey_calibrated.is_some()
+            && state.device.services.airplay.is_some()
+            && !state.audio.sound_detail_availability.is_empty()
+    })
+    .await;
+}

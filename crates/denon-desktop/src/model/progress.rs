@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use denon_core::Progress;
+use denon_core::{PlayState, Progress};
 
 /// The reported position plus the time since it was reported while playing, never past the
 /// duration.
@@ -12,6 +12,54 @@ pub fn shown_position(progress: &Progress, since_event: Duration, playing: bool)
     progress
         .duration
         .map_or(position, |duration| position.min(duration))
+}
+
+/// Where the shown position counts from. Progress events carry no time and HEOS reports no
+/// position on pause or resume, so a state change continues from the position shown at that
+/// moment instead of the last report.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProgressAnchor {
+    reported: Progress,
+    state: PlayState,
+    seen_at: f64,
+    base: Duration,
+}
+
+impl ProgressAnchor {
+    /// The anchor after a tick at `now`: kept while report and state stay, restarted at the
+    /// report when a new one arrived, continued from the shown position on a state change.
+    pub fn follow(previous: Option<&Self>, reported: Progress, state: PlayState, now: f64) -> Self {
+        let restarted = Self {
+            reported,
+            state: state.clone(),
+            seen_at: now,
+            base: reported.position,
+        };
+        let Some(previous) = previous.filter(|previous| previous.reported == reported) else {
+            return restarted;
+        };
+        if previous.state == state {
+            return previous.clone();
+        }
+        Self {
+            base: previous.shown(now),
+            ..restarted
+        }
+    }
+
+    /// The anchor still describes this report and state.
+    pub fn describes(&self, reported: &Progress, state: &PlayState) -> bool {
+        self.reported == *reported && self.state == *state
+    }
+
+    pub fn shown(&self, now: f64) -> Duration {
+        let since_anchor = Duration::from_secs_f64((now - self.seen_at).max(0.0));
+        let from_base = Progress {
+            position: self.base,
+            duration: self.reported.duration,
+        };
+        shown_position(&from_base, since_anchor, self.state == PlayState::Play)
+    }
 }
 
 #[cfg(test)]

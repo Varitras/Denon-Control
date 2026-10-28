@@ -713,8 +713,10 @@ impl Actor {
             return;
         }
         if learned {
-            // Queries for gated families were skipped while capabilities were unknown.
+            // Queries for gated families were skipped while capabilities were unknown, and the
+            // reads over HTTP failed while it was down.
             self.enqueue_queries();
+            self.read_after_online(now);
             return;
         }
         self.schedule_device_info_retry(now);
@@ -1316,15 +1318,21 @@ impl Actor {
             return;
         }
         self.publish_connection();
+        self.read_after_online(now);
+        if self.capabilities.is_none() {
+            self.schedule_device_info_retry(now);
+        }
+    }
+
+    /// Everything read once the receiver is online; run again when device info recovers, since
+    /// the HTTP reads among them fail without retry while HTTP is down.
+    fn read_after_online(&mut self, now: Instant) {
         self.refresh_speaker_map();
         self.read_audyssey();
         self.read_sound_mode_menu();
         self.read_details_after_online();
         self.schedule_availability_read(now);
         self.read_device_services();
-        if self.capabilities.is_none() {
-            self.schedule_device_info_retry(now);
-        }
     }
 
     /// Every error of the link — I/O, end of stream, an over-long line, a missed deadline —

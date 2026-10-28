@@ -233,11 +233,18 @@ impl HeosLink {
             if command != name || fields.contains_key(UNDER_PROCESS) {
                 continue;
             }
-            if *result == HeosResult::Failure {
-                let reason = fields.get(ERROR_TEXT_KEY).cloned().unwrap_or_default();
-                return Err(Error::DeviceReported(format!("HEOS {name}: {reason}")));
-            }
-            return Ok(message);
+            // A matching name alone proves nothing: a reply without a result, or with one this
+            // program does not know, confirms no command.
+            return match result {
+                HeosResult::Success => Ok(message),
+                HeosResult::Failure => {
+                    let reason = fields.get(ERROR_TEXT_KEY).cloned().unwrap_or_default();
+                    Err(Error::DeviceReported(format!("HEOS {name}: {reason}")))
+                }
+                HeosResult::Unknown(_) => Err(Error::Malformed(format!(
+                    "HEOS {name}: reply without a success result"
+                ))),
+            };
         }
     }
 
