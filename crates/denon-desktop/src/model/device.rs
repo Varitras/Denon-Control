@@ -600,7 +600,8 @@ mod tests {
 
     use denon_core::{
         Capabilities, Changed, ConnectionState, Error, Event, KnownSoundMode,
-        KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, QuietRefusal, ReceiverState, Snapshot,
+        KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, PlaybackCommand, QuietRefusal, ReceiverState,
+        Snapshot,
         SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, SourceInfo, Volume, Zone,
     };
     use tokio::time::Instant;
@@ -761,6 +762,27 @@ mod tests {
         let menu = model.state.audio.sound_mode_menu.as_ref().unwrap();
         let expected = 10.0 + denon_core::selection_deadline(menu).as_secs_f64();
         assert!(model.pending().next_deadline().unwrap() > expected);
+    }
+
+    #[test]
+    fn playback_action_is_submitted_with_a_request_id() {
+        let mut model = online_model();
+        let outcome = model.submit(&Action::Playback(PlaybackCommand::Pause), 0.0, false);
+        let Outcome::Playback { command, .. } = outcome else {
+            panic!("a playback command, got {outcome:?}");
+        };
+        assert_eq!(command, PlaybackCommand::Pause);
+        assert!(model.pending().is_pending(ControlId::Playback));
+    }
+
+    #[test]
+    fn playback_is_dropped_while_pending() {
+        let mut model = online_model();
+        model.submit(&Action::Playback(PlaybackCommand::Pause), 0.0, false);
+        assert_eq!(
+            model.submit(&Action::Playback(PlaybackCommand::Play), 0.1, false),
+            Outcome::Dropped
+        );
     }
 
     #[test]
