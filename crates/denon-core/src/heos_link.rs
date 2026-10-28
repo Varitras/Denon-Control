@@ -279,3 +279,61 @@ impl HeosLink {
             .map_err(|error| Error::Connection(format!("HEOS sent an unreadable line: {error}")))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use denon_protocol::PlaybackCommand;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    const PLAYERS: &str = r#"{"heos":{"command":"player/get_players","result":"success","message":""},"payload":[{"name":"PLAYER","pid":1,"model":"M","ip":"127.0.0.1","version":"1"}]}"#;
+
+    /// A peer that answers the player list and then every command with `reply_without_result`.
+    async fn peer(reply_to_command: &'static str) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let (reader, mut writer) = stream.into_split();
+            let mut lines = BufReader::new(reader).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let answer = if line.contains(GET_PLAYERS_COMMAND) {
+                    PLAYERS
+                } else {
+                    reply_to_command
+                };
+                let _ = writer.write_all(format!("{answer}\r\n").as_bytes()).await;
+            }
+        });
+        port
+    }
+
+    /// Only an explicit success confirms a command.
+    #[tokio::test]
+    async fn reply_without_result_does_not_confirm_a_command() {
+        let without_result =
+            r#"{"heos":{"command":"player/set_play_state","message":"pid=1&state=pause"}}"#;
+        let unknown_result = r#"{"heos":{"command":"player/set_play_state","result":"maybe","message":"pid=1&state=pause"}}"#;
+        for reply in [without_result, unknown_result] {
+            let port = peer(reply).await;
+            let mut link = HeosLink::connect("127.0.0.1", port).await.expect("connect");
+            link.find_own_player("127.0.0.1").await.expect("own player");
+            let result = link.send_playback(PlaybackCommand::Pause).await;
+            assert!(
+                matches!(result, Err(Error::Malformed(_))),
+                "{reply}: {result:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn reply_with_success_confirms_a_command() {
+        let success = r#"{"heos":{"command":"player/set_play_state","result":"success","message":"pid=1&state=pause"}}"#;
+        let port = peer(success).await;
+        let mut link = HeosLink::connect("127.0.0.1", port).await.expect("connect");
+        link.find_own_player("127.0.0.1").await.expect("own player");
+        assert_eq!(link.send_playback(PlaybackCommand::Pause).await, Ok(()));
+    }
+}

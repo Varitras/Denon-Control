@@ -875,6 +875,35 @@ mod tests {
         assert_eq!(shown.position, std::time::Duration::from_millis(198_500));
     }
 
+    /// Pausing keeps the position already shown, resuming adds only the
+    /// time played after it.
+    #[test]
+    fn pausing_between_progress_events_keeps_the_shown_position() {
+        let mut model = playing_model(PlayState::Play);
+        model.tick(10.0, false);
+        model.tick(13.0, false);
+        let seconds = |model: &DeviceModel, now: f64| {
+            model
+                .shown_progress(now)
+                .expect("progress")
+                .position
+                .as_secs_f64()
+        };
+        assert_eq!(seconds(&model, 13.0), 201.0);
+        if let Some(playback) = model.state.playback.as_mut() {
+            playback.state = PlayState::Pause;
+        }
+        model.tick(13.0, false);
+        assert_eq!(seconds(&model, 13.0), 201.0);
+        model.tick(60.0, false);
+        assert_eq!(seconds(&model, 60.0), 201.0);
+        if let Some(playback) = model.state.playback.as_mut() {
+            playback.state = PlayState::Play;
+        }
+        model.tick(60.0, false);
+        assert_eq!(seconds(&model, 61.0), 202.0);
+    }
+
     #[test]
     fn shown_progress_counts_from_the_first_tick_after_the_event() {
         let mut model = playing_model(PlayState::Play);

@@ -573,6 +573,57 @@ mod tests {
         assert_eq!(written.devices.len(), 3);
     }
 
+    /// The Web Control override names the same host and moves with it.
+    #[test]
+    fn moved_receiver_with_web_control_url_is_updated() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(
+            &path,
+            "[[devices]]\nname = \"Living room\"\nhost = \"192.0.2.10\"\nweb_control_url = \"https://192.0.2.10:10443/index.html?x=1\"\n",
+        )
+        .unwrap();
+        let change = DeviceChange::UpdateHost {
+            name: "Living room".to_owned(),
+            old_host: "192.0.2.10".to_owned(),
+            new_host: "192.0.2.52".to_owned(),
+            mac: None,
+        };
+
+        let written = apply_changes(&path, &[change]).unwrap();
+
+        let device = &written.devices[0];
+        assert_eq!(device.host, "192.0.2.52");
+        assert_eq!(
+            device.web_control_url.as_deref(),
+            Some("https://192.0.2.52:10443/index.html?x=1")
+        );
+    }
+
+    #[test]
+    fn moved_receiver_with_ipv6_web_control_url_is_updated() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(
+            &path,
+            "[[devices]]\nname = \"Living room\"\nhost = \"2001:db8::10\"\nweb_control_url = \"http://[2001:db8::10]:11080\"\n",
+        )
+        .unwrap();
+        let change = DeviceChange::UpdateHost {
+            name: "Living room".to_owned(),
+            old_host: "2001:db8::10".to_owned(),
+            new_host: "2001:db8::52".to_owned(),
+            mac: None,
+        };
+
+        let written = apply_changes(&path, &[change]).unwrap();
+
+        assert_eq!(
+            written.devices[0].web_control_url.as_deref(),
+            Some("http://[2001:db8::52]:11080/")
+        );
+    }
+
     #[test]
     fn updating_host_keeps_comments() {
         let folder = tempfile::tempdir().unwrap();

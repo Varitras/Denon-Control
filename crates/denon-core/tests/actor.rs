@@ -2017,3 +2017,17 @@ async fn quick_setup_changes_keep_the_real_volume_limit() {
     .await;
     assert!(!saw_volume_limit(&mut events, volume("98")));
 }
+
+/// Detail queries gated by capabilities are read once Deviceinfo recovers.
+#[tokio::test(start_paused = true)]
+async fn recovered_device_info_reads_the_zone2_settings() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    receiver.set_http_available(true);
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.zone2_settings.channels.is_some()
+    })
+    .await;
+}
