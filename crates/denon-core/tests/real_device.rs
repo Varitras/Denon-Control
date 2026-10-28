@@ -11,8 +11,8 @@ use denon_core::{
     SoundModeMenu, Zone2Channels, Zone2Setting, menu_sound_mode,
 };
 use denon_core::{
-    Command, ConnectionState, DeviceConfiguration, Event, QueryTarget, Receiver, ReceiverHandle,
-    Zone2Channel,
+    Changed, Command, ConnectionState, DeviceConfiguration, Event, HeosPlayback, PlayState,
+    PlaybackCommand, QueryTarget, Receiver, ReceiverHandle, Repeat, Zone2Channel,
 };
 use tokio::sync::broadcast;
 
@@ -27,6 +27,10 @@ const STEPS_FROM_FLAT: [i8; 2] = [1, -1];
 const ONLINE_DEADLINE: Duration = Duration::from_secs(10);
 /// Every Telnet query ends with it; a set command never does.
 const QUERY_MARK: char = '?';
+/// HEOS answers in milliseconds; the state events follow within a second (probe 2026-10-28).
+const PLAYBACK_SETTLE: Duration = Duration::from_secs(3);
+/// The session reads now playing, state, mode and queue right after the source is known.
+const PLAYBACK_DEADLINE: Duration = Duration::from_secs(15);
 
 fn host() -> Option<String> {
     let host = std::env::var(HOST_VARIABLE)
@@ -397,4 +401,72 @@ fn active_entry(menu: &SoundModeMenu) -> Option<(SoundModeCategory, String)> {
         .iter()
         .find(|entry| entry.active)
         .map(|entry| (entry.category.clone(), entry.name.clone()))
+}
+
+/// While the main zone plays a HEOS source: pause and play, repeat one step and back, shuffle
+/// and back, ending as it started. Skips when no HEOS source
+/// plays.
+#[tokio::test]
+#[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
+async fn real_receiver_controls_heos_playback() {
+    let Some(host) = host() else { return };
+    if !writes_allowed() {
+        return;
+    }
+    let (handle, mut events) = connect(host).await;
+    wait_until_online(&mut events).await;
+    let Some(start) = wait_for_playback(&mut events).await else {
+        handle.shutdown().await;
+        println!("SKIPPED: the main zone plays no HEOS source");
+        return;
+    };
+    if start.state != PlayState::Play {
+        handle.shutdown().await;
+        println!("SKIPPED: the HEOS source is not playing");
+        return;
+    }
+    let mode = start.mode.expect("play mode");
+    let other_repeat = match mode.repeat {
+        Repeat::Off => Repeat::All,
+        Repeat::All | Repeat::One => Repeat::Off,
+    };
+    let steps = [
+        PlaybackCommand::Pause,
+        PlaybackCommand::Play,
+        PlaybackCommand::SetRepeat(other_repeat),
+        PlaybackCommand::SetRepeat(mode.repeat),
+        PlaybackCommand::SetShuffle(!mode.shuffle),
+        PlaybackCommand::SetShuffle(mode.shuffle),
+    ];
+    let mut failures = Vec::new();
+    for command in steps {
+        if let Err(error) = handle.control_playback(command).await {
+            failures.push(format!("{command:?}: {error}"));
+        }
+        tokio::time::sleep(PLAYBACK_SETTLE).await;
+    }
+    let end = handle.snapshot().state.playback;
+    handle.shutdown().await;
+    assert!(failures.is_empty(), "{failures:?}");
+    let end = end.expect("playback");
+    assert_eq!(end.mode, Some(mode));
+    assert_eq!(end.state, PlayState::Play);
+}
+
+/// The session publishes playback once it has read the play mode.
+async fn wait_for_playback(events: &mut broadcast::Receiver<Event>) -> Option<HeosPlayback> {
+    let first = async {
+        loop {
+            match events.recv().await {
+                Ok(Event::Changed(Changed::Playback(Some(playback))))
+                    if playback.mode.is_some() =>
+                {
+                    return playback;
+                }
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => panic!("event channel closed"),
+            }
+        }
+    };
+    tokio::time::timeout(PLAYBACK_DEADLINE, first).await.ok()
 }
