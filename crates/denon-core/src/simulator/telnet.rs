@@ -174,7 +174,8 @@ impl TelnetSide {
         let too_soon = inner
             .last_arrival
             .insert(client, arrival)
-            .is_some_and(|previous| arrival.since(&previous) < TELNET_COMMAND_INTERVAL);
+            .and_then(|previous| arrival.since(&previous))
+            .is_some_and(|gap| gap < TELNET_COMMAND_INTERVAL);
         if too_soon {
             inner.lost_commands += 1;
             return;
@@ -929,6 +930,13 @@ mod tests {
             .expect("connect to simulator")
     }
 
+    /// As in a session, the first command follows the accepted connection: a command waiting
+    /// before the simulator reads has no known arrival and is not judged.
+    async fn served(receiver: &SimulatedReceiver) {
+        receiver.wait_for_telnet_clients(1).await;
+        tokio::time::sleep(PACED_GAP).await;
+    }
+
     async fn line(reader: &mut TelnetReader) -> String {
         let bytes = tokio::time::timeout(TEST_DEADLINE, reader.next_line())
             .await
@@ -1192,6 +1200,7 @@ mod tests {
     async fn simulator_drops_fast_commands() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let (mut reader, mut writer) = connect(receiver.telnet_address()).await;
+        served(&receiver).await;
         writer.send("MV50").await.expect("send");
         tokio::time::sleep(FAST_GAP).await;
         writer.send("MV51").await.expect("send");
@@ -1310,6 +1319,7 @@ mod tests {
     async fn dropped_commands_restart_the_interval() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let (mut reader, mut writer) = connect(receiver.telnet_address()).await;
+        served(&receiver).await;
         writer.send("MV50").await.expect("send");
         for volume in ["MV51", "MV52", "MV53"] {
             tokio::time::sleep(TELNET_COMMAND_INTERVAL * 6 / 10).await;

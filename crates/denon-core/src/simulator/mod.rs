@@ -591,27 +591,28 @@ impl Clients {
 
 /// Runs one line-based client connection until either side closes it. Every complete line
 /// goes to `handle_line` together with the sender for direct replies.
-/// When a line arrived, by the runtime's clock (virtual in paused tests) and by the wall clock.
+/// When a line arrived, by the runtime's clock (virtual in paused tests) and by the wall clock;
+/// the wall stamp is `None` when the line was already waiting before the reader looked.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Arrival {
     pub(super) runtime: Instant,
-    wall: std::time::Instant,
+    wall: Option<std::time::Instant>,
 }
 
 impl Arrival {
     fn now() -> Self {
         Self {
             runtime: Instant::now(),
-            wall: std::time::Instant::now(),
+            wall: Some(std::time::Instant::now()),
         }
     }
 
     /// The larger of both gaps: in paused tests only the runtime clock moves, on the real clock
-    /// only the wall stamp taken on arrival is exact (the runtime may read late).
-    pub(super) fn since(&self, earlier: &Self) -> Duration {
-        let runtime = self.runtime.duration_since(earlier.runtime);
-        let wall = self.wall.duration_since(earlier.wall);
-        runtime.max(wall)
+    /// only the wall stamp taken on arrival is exact (the runtime may read late). `None` when
+    /// either arrival is unknown: such a gap is not judged.
+    pub(super) fn since(&self, earlier: &Self) -> Option<Duration> {
+        let wall = self.wall?.duration_since(earlier.wall?);
+        Some(self.runtime.duration_since(earlier.runtime).max(wall))
     }
 }
 
@@ -760,18 +761,25 @@ impl Drop for ShutdownOnDrop {
     }
 }
 
+/// A read that returns sooner than this found its bytes already waiting: they came while the
+/// thread was not watching (late start, descheduled), so their arrival time is unknown.
+const WAITED_READ: Duration = Duration::from_millis(1);
+
 fn read_lines(
     mut socket: std::net::TcpStream,
-    lines: &UnboundedSender<(Vec<u8>, std::time::Instant)>,
+    lines: &UnboundedSender<(Vec<u8>, Option<std::time::Instant>)>,
 ) {
     let mut buffer = LineBuffer::default();
     let mut chunk = [0_u8; READ_CHUNK_LENGTH];
     loop {
+        let watching_since = std::time::Instant::now();
         let count = match socket.read(&mut chunk) {
             Ok(0) | Err(_) => return,
             Ok(count) => count,
         };
-        let wall = std::time::Instant::now();
+        let read_at = std::time::Instant::now();
+        let waited = read_at.duration_since(watching_since) >= WAITED_READ;
+        let wall = waited.then_some(read_at);
         buffer.extend(&chunk[..count]);
         loop {
             match buffer.next_line() {
