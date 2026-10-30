@@ -11,8 +11,8 @@ pub use ssdp::SsdpAnswer;
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr};
+use std::io::ErrorKind;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -20,7 +20,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
@@ -591,28 +591,21 @@ impl Clients {
 
 /// Runs one line-based client connection until either side closes it. Every complete line
 /// goes to `handle_line` together with the sender for direct replies.
-/// When a line arrived, by the runtime's clock (virtual in paused tests) and by the wall clock;
-/// the wall stamp is `None` when the line was already waiting before the reader looked.
+/// When a line was read, and whether that is its arrival. On the real clock a read that finds
+/// bytes already waiting, or brings several lines at once, came late: the runtime was busy, so
+/// the arrival times of those lines are unknown (measured 2026-10-30: two commands 18-85 ms apart at
+/// the simulator had left the core 120 ms apart). Paused tests have no such delay.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Arrival {
-    pub(super) runtime: Instant,
-    wall: Option<std::time::Instant>,
+    pub(super) at: Instant,
+    known: bool,
 }
 
 impl Arrival {
-    fn now() -> Self {
-        Self {
-            runtime: Instant::now(),
-            wall: Some(std::time::Instant::now()),
-        }
-    }
-
-    /// The larger of both gaps: in paused tests only the runtime clock moves, on the real clock
-    /// only the wall stamp taken on arrival is exact (the runtime may read late). `None` when
-    /// either arrival is unknown: such a gap is not judged.
+    /// `None` when either arrival is unknown: such a gap is not judged.
     pub(super) fn since(&self, earlier: &Self) -> Option<Duration> {
-        let wall = self.wall?.duration_since(earlier.wall?);
-        Some(self.runtime.duration_since(earlier.runtime).max(wall))
+        let both_known = self.known && earlier.known;
+        both_known.then(|| self.at.duration_since(earlier.at))
     }
 }
 
@@ -627,55 +620,16 @@ fn runtime_clock_is_real() -> bool {
 async fn serve_lines<Handle>(
     stream: TcpStream,
     clients: &Clients,
-    split_reads: Option<Arc<AtomicBool>>,
+    split_reads: Option<&AtomicBool>,
     real_clock: bool,
-    handle_line: Handle,
+    mut handle_line: Handle,
 ) where
     Handle: FnMut(ClientId, &UnboundedSender<Outgoing>, Vec<u8>, Arrival),
 {
     // Losing Nagle only delays echoes; the simulator still works.
     let _ = stream.set_nodelay(true);
-    let (sender, outgoing) = unbounded_channel();
+    let (sender, mut outgoing) = unbounded_channel();
     let id = clients.add(sender.clone());
-    let connection = Connection {
-        id,
-        sender: &sender,
-        outgoing,
-        split_reads,
-    };
-    if real_clock {
-        serve_on_threads(stream, connection, handle_line).await;
-    } else {
-        serve_on_runtime(stream, connection, handle_line).await;
-    }
-    clients.remove(id);
-}
-
-struct Connection<'a> {
-    id: ClientId,
-    sender: &'a UnboundedSender<Outgoing>,
-    outgoing: UnboundedReceiver<Outgoing>,
-    split_reads: Option<Arc<AtomicBool>>,
-}
-
-fn splits(split_reads: Option<&Arc<AtomicBool>>) -> bool {
-    split_reads.is_some_and(|flag| flag.load(Ordering::SeqCst))
-}
-
-/// Paused tests: everything on the runtime, so its clock cannot run ahead of a read.
-async fn serve_on_runtime<Handle>(
-    stream: TcpStream,
-    connection: Connection<'_>,
-    mut handle_line: Handle,
-) where
-    Handle: FnMut(ClientId, &UnboundedSender<Outgoing>, Vec<u8>, Arrival),
-{
-    let Connection {
-        id,
-        sender,
-        mut outgoing,
-        split_reads,
-    } = connection;
     let (mut read_half, mut write_half) = stream.into_split();
     // Reading and writing run side by side: a command is stamped when it arrives, not after a
     // long answer has been written (otherwise commands 120 ms apart looked simultaneous).
@@ -683,24 +637,47 @@ async fn serve_on_runtime<Handle>(
         let mut buffer = LineBuffer::default();
         let mut chunk = [0_u8; READ_CHUNK_LENGTH];
         loop {
-            let count = match read_half.read(&mut chunk).await {
-                Ok(0) | Err(_) => return,
-                Ok(count) => count,
+            let (count, waited) = match read_half.try_read(&mut chunk) {
+                Ok(0) => return,
+                Ok(count) => (count, false),
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    match read_half.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(count) => (count, true),
+                    }
+                }
+                Err(_) => return,
             };
             buffer.extend(&chunk[..count]);
+            let mut lines = Vec::new();
             loop {
                 match buffer.next_line() {
-                    Ok(Some(line)) => handle_line(id, sender, line, Arrival::now()),
+                    Ok(Some(line)) => lines.push(line),
                     Ok(None) => break,
                     // A client that never ends its line is cut off, as the reader does.
                     Err(LineTooLong) => return,
                 }
             }
+            let known = !real_clock || (waited && lines.len() == 1);
+            let at = Instant::now();
+            for line in lines {
+                handle_line(id, &sender, line, Arrival { at, known });
+            }
         }
     };
     let writing = async {
-        while let Some((bytes, closing)) = next_bytes(outgoing.recv().await, &mut outgoing) {
-            let split = splits(split_reads.as_ref());
+        while let Some(Outgoing::Bytes(mut bytes)) = outgoing.recv().await {
+            let mut closing = false;
+            while let Ok(next) = outgoing.try_recv() {
+                match next {
+                    Outgoing::Bytes(more) => bytes.extend_from_slice(&more),
+                    Outgoing::Close => {
+                        closing = true;
+                        break;
+                    }
+                }
+            }
+            let split = split_reads.is_some_and(|flag| flag.load(Ordering::SeqCst));
             if write(&mut write_half, &bytes, split).await.is_err() || closing {
                 return;
             }
@@ -710,137 +687,7 @@ async fn serve_on_runtime<Handle>(
         () = reading => {}
         () = writing => {}
     }
-}
-
-/// Real clock: a thread per direction, so a command is stamped when its bytes arrive even while
-/// the runtime is starved of CPU (measured 2026-10-30: two commands 150 ms apart were read at once
-/// and counted as too soon). Blocking mode belongs to the socket, not to one handle, so the
-/// writer moves to a thread too.
-async fn serve_on_threads<Handle>(
-    stream: TcpStream,
-    connection: Connection<'_>,
-    mut handle_line: Handle,
-) where
-    Handle: FnMut(ClientId, &UnboundedSender<Outgoing>, Vec<u8>, Arrival),
-{
-    let Connection {
-        id,
-        sender,
-        outgoing,
-        split_reads,
-    } = connection;
-    let Ok(socket) = stream.into_std() else {
-        return;
-    };
-    let clones = socket
-        .set_nonblocking(false)
-        .and_then(|()| Ok((socket.try_clone()?, socket.try_clone()?)));
-    let Ok((reading, writing)) = clones else {
-        return;
-    };
-    // Ends both threads when this task ends or is aborted with the simulator.
-    let _closer = ShutdownOnDrop(socket);
-    let (lines, mut arrived) = unbounded_channel();
-    std::thread::spawn(move || read_lines(reading, &lines));
-    std::thread::spawn(move || write_lines(writing, outgoing, split_reads.as_ref()));
-    while let Some((line, wall)) = arrived.recv().await {
-        let arrival = Arrival {
-            runtime: Instant::now(),
-            wall,
-        };
-        handle_line(id, sender, line, arrival);
-    }
-}
-
-struct ShutdownOnDrop(std::net::TcpStream);
-
-impl Drop for ShutdownOnDrop {
-    fn drop(&mut self) {
-        // The peer may already be gone.
-        let _ = self.0.shutdown(Shutdown::Both);
-    }
-}
-
-/// A read that returns sooner than this found its bytes already waiting: they came while the
-/// thread was not watching (late start, descheduled), so their arrival time is unknown.
-const WAITED_READ: Duration = Duration::from_millis(1);
-
-fn read_lines(
-    mut socket: std::net::TcpStream,
-    lines: &UnboundedSender<(Vec<u8>, Option<std::time::Instant>)>,
-) {
-    let mut buffer = LineBuffer::default();
-    let mut chunk = [0_u8; READ_CHUNK_LENGTH];
-    loop {
-        let watching_since = std::time::Instant::now();
-        let count = match socket.read(&mut chunk) {
-            Ok(0) | Err(_) => return,
-            Ok(count) => count,
-        };
-        let read_at = std::time::Instant::now();
-        let waited = read_at.duration_since(watching_since) >= WAITED_READ;
-        let wall = waited.then_some(read_at);
-        buffer.extend(&chunk[..count]);
-        loop {
-            match buffer.next_line() {
-                Ok(Some(line)) => {
-                    if lines.send((line, wall)).is_err() {
-                        return;
-                    }
-                }
-                Ok(None) => break,
-                // A client that never ends its line is cut off, as the reader does.
-                Err(LineTooLong) => {
-                    let _ = socket.shutdown(Shutdown::Both);
-                    return;
-                }
-            }
-        }
-    }
-}
-
-fn write_lines(
-    mut socket: std::net::TcpStream,
-    mut outgoing: UnboundedReceiver<Outgoing>,
-    split_reads: Option<&Arc<AtomicBool>>,
-) {
-    while let Some((bytes, closing)) = next_bytes(outgoing.blocking_recv(), &mut outgoing) {
-        let split = splits(split_reads);
-        let written = if split {
-            bytes
-                .chunks(SPLIT_FRAGMENT_LENGTH)
-                .try_for_each(|fragment| {
-                    socket.write_all(fragment)?;
-                    std::thread::sleep(SPLIT_FRAGMENT_PAUSE);
-                    Ok::<(), std::io::Error>(())
-                })
-        } else {
-            socket.write_all(&bytes)
-        };
-        if written.is_err() || closing {
-            break;
-        }
-    }
-    // The peer may already be gone.
-    let _ = socket.shutdown(Shutdown::Both);
-}
-
-/// The bytes of `first` plus everything already queued, and whether a close came with them;
-/// `None` once the connection is to end.
-fn next_bytes(
-    first: Option<Outgoing>,
-    outgoing: &mut UnboundedReceiver<Outgoing>,
-) -> Option<(Vec<u8>, bool)> {
-    let Some(Outgoing::Bytes(mut bytes)) = first else {
-        return None;
-    };
-    while let Ok(next) = outgoing.try_recv() {
-        match next {
-            Outgoing::Bytes(more) => bytes.extend_from_slice(&more),
-            Outgoing::Close => return Some((bytes, true)),
-        }
-    }
-    Some((bytes, false))
+    clients.remove(id);
 }
 
 async fn write(write_half: &mut OwnedWriteHalf, bytes: &[u8], split: bool) -> std::io::Result<()> {

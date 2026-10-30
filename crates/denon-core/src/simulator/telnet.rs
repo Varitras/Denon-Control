@@ -120,7 +120,7 @@ const ZONE_2: ZoneTokens = ZoneTokens {
 pub(super) struct TelnetSide {
     inner: Mutex<TelnetInner>,
     pub(super) clients: Clients,
-    pub(super) split_reads: Arc<AtomicBool>,
+    pub(super) split_reads: AtomicBool,
     pub(super) answering: AtomicBool,
 }
 
@@ -128,6 +128,8 @@ struct TelnetInner {
     state: TelnetState,
     sent_lines: Vec<(Instant, String)>,
     last_arrival: HashMap<ClientId, Arrival>,
+    /// Every line's arrival as the 100 ms rule saw it, for tests that recompute the rule.
+    arrivals: Vec<Arrival>,
     lost_commands: usize,
 }
 
@@ -156,10 +158,11 @@ impl TelnetSide {
                 state,
                 sent_lines: Vec::new(),
                 last_arrival: HashMap::new(),
+                arrivals: Vec::new(),
                 lost_commands: 0,
             }),
             clients: Clients::default(),
-            split_reads: Arc::new(AtomicBool::new(false)),
+            split_reads: AtomicBool::new(false),
             answering: AtomicBool::new(true),
         }
     }
@@ -170,7 +173,8 @@ impl TelnetSide {
     fn handle_line(self: &Arc<Self>, client: ClientId, raw: &[u8], arrival: Arrival) {
         let line = String::from_utf8_lossy(raw).into_owned();
         let mut inner = lock(&self.inner);
-        inner.sent_lines.push((arrival.runtime, line.clone()));
+        inner.sent_lines.push((arrival.at, line.clone()));
+        inner.arrivals.push(arrival);
         let too_soon = inner
             .last_arrival
             .insert(client, arrival)
@@ -273,6 +277,11 @@ impl TelnetSide {
         lock(&self.inner).sent_lines.clone()
     }
 
+    #[cfg(test)]
+    fn arrivals(&self) -> Vec<Arrival> {
+        lock(&self.inner).arrivals.clone()
+    }
+
     pub(super) fn lost_commands(&self) -> usize {
         lock(&self.inner).lost_commands
     }
@@ -282,7 +291,7 @@ pub(super) async fn serve(stream: TcpStream, side: Arc<TelnetSide>, real_clock: 
     serve_lines(
         stream,
         &side.clients,
-        Some(Arc::clone(&side.split_reads)),
+        Some(&side.split_reads),
         real_clock,
         |client, _, line, arrival| TelnetSide::handle_line(&side, client, &line, arrival),
     )
@@ -932,8 +941,8 @@ mod tests {
 
     /// As in a session, the first command follows the accepted connection: a command waiting
     /// before the simulator reads has no known arrival and is not judged.
-    async fn served(receiver: &SimulatedReceiver) {
-        receiver.wait_for_telnet_clients(1).await;
+    async fn served(receiver: &SimulatedReceiver, connections: usize) {
+        receiver.wait_for_telnet_clients(connections).await;
         tokio::time::sleep(PACED_GAP).await;
     }
 
@@ -1180,14 +1189,17 @@ mod tests {
         lines
     }
 
-    /// The commands the 100 ms rule accepts, recomputed from the recorded arrival times so
-    /// the expectation holds whatever delay the scheduler added between the sends.
+    /// The commands the 100 ms rule accepts, recomputed from the recorded arrivals so the
+    /// expectation holds whatever delay the scheduler added between the sends; a gap with an
+    /// unknown arrival is not judged, as in the simulator.
     fn accepted_commands(receiver: &SimulatedReceiver) -> Vec<String> {
-        let mut previous: Option<Instant> = None;
+        let arrivals = receiver.telnet.arrivals();
+        let mut previous: Option<Arrival> = None;
         let mut accepted = Vec::new();
-        for (arrival, line) in receiver.sent_lines() {
+        for (arrival, (_, line)) in arrivals.into_iter().zip(receiver.sent_lines()) {
             let too_soon = previous
-                .is_some_and(|earlier| arrival.duration_since(earlier) < TELNET_COMMAND_INTERVAL);
+                .and_then(|earlier| arrival.since(&earlier))
+                .is_some_and(|gap| gap < TELNET_COMMAND_INTERVAL);
             previous = Some(arrival);
             if !too_soon {
                 accepted.push(line);
@@ -1200,7 +1212,7 @@ mod tests {
     async fn simulator_drops_fast_commands() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let (mut reader, mut writer) = connect(receiver.telnet_address()).await;
-        served(&receiver).await;
+        served(&receiver, 1).await;
         writer.send("MV50").await.expect("send");
         tokio::time::sleep(FAST_GAP).await;
         writer.send("MV51").await.expect("send");
@@ -1238,9 +1250,9 @@ mod tests {
 
     /// Under a full CPU the simulator's task ran late and read two commands
     /// sent 150 ms apart at once, so the second counted as too soon. A blocked runtime stands in
-    /// for that: the stamp must be the arrival, not the moment the task gets to read.
+    /// for that: lines read late together have no known arrival and are not judged.
     #[tokio::test(flavor = "current_thread")]
-    async fn commands_are_stamped_on_arrival_while_the_runtime_is_busy() {
+    async fn commands_read_late_together_are_not_judged() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let address = receiver.telnet_address();
         let (go, wait_for_go) = std::sync::mpsc::channel::<()>();
@@ -1307,6 +1319,7 @@ mod tests {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let (mut reader, mut first) = connect(receiver.telnet_address()).await;
         let (_second_reader, mut second) = connect(receiver.telnet_address()).await;
+        served(&receiver, 2).await;
         first.send("MV50").await.expect("send");
         tokio::time::sleep(FAST_GAP).await;
         second.send("MV51").await.expect("send");
@@ -1319,7 +1332,7 @@ mod tests {
     async fn dropped_commands_restart_the_interval() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let (mut reader, mut writer) = connect(receiver.telnet_address()).await;
-        served(&receiver).await;
+        served(&receiver, 1).await;
         writer.send("MV50").await.expect("send");
         for volume in ["MV51", "MV52", "MV53"] {
             tokio::time::sleep(TELNET_COMMAND_INTERVAL * 6 / 10).await;
