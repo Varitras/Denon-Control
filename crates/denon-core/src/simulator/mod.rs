@@ -40,6 +40,8 @@ const SIMULATOR_HOST: &str = "127.0.0.1";
 const SPLIT_FRAGMENT_LENGTH: usize = 3;
 /// Without a pause the fragments would coalesce again in the socket buffers.
 const SPLIT_FRAGMENT_PAUSE: Duration = Duration::from_millis(5);
+/// Long enough for a real clock to move, short enough not to slow a test's start.
+const CLOCK_PROBE: Duration = Duration::from_millis(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimulatorProfile {
@@ -169,6 +171,7 @@ impl SimulatedReceiver {
     /// Binds Telnet, HTTP, HTTPS and HEOS to free ports on 127.0.0.1; call inside a tokio
     /// runtime.
     pub async fn start(profile: SimulatorProfile) -> Self {
+        let real_clock = runtime_clock_is_real();
         let fixtures = profile.fixtures();
         let telnet = Arc::new(telnet::TelnetSide::new(
             fixtures.telnet,
@@ -204,7 +207,7 @@ impl SimulatedReceiver {
         let heos_side = Arc::clone(&heos);
         let acceptors = vec![
             tokio::spawn(accept_loop(telnet_listener, move |stream| {
-                telnet::serve(stream, Arc::clone(&telnet_side))
+                telnet::serve(stream, Arc::clone(&telnet_side), real_clock)
             })),
             tokio::spawn(accept_loop(http_listener, move |stream| {
                 http::serve(stream, Arc::clone(&http_side))
@@ -216,7 +219,7 @@ impl SimulatedReceiver {
                 drop(stream);
             })),
             tokio::spawn(accept_loop(heos_listener, move |stream| {
-                heos::serve(stream, Arc::clone(&heos_side))
+                heos::serve(stream, Arc::clone(&heos_side), real_clock)
             })),
             tokio::spawn(ssdp::serve(
                 ssdp_socket,
@@ -587,13 +590,40 @@ impl Clients {
 
 /// Runs one line-based client connection until either side closes it. Every complete line
 /// goes to `handle_line` together with the sender for direct replies.
+/// When a line was read, and whether that is its arrival. Only the paused clock gives exact
+/// gaps: on the real clock a busy machine delays the simulator's reads by tens of milliseconds,
+/// so commands that left the core 120 ms apart looked 18-99 ms apart (measured 2026-10-30), and the
+/// 100 ms rule is not judged there.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Arrival {
+    pub(super) at: Instant,
+    known: bool,
+}
+
+impl Arrival {
+    /// `None` when either arrival is unknown: such a gap is not judged.
+    pub(super) fn since(&self, earlier: &Self) -> Option<Duration> {
+        let both_known = self.known && earlier.known;
+        both_known.then(|| self.at.duration_since(earlier.at))
+    }
+}
+
+/// A paused test clock stands still while the runtime does not park, a real one moves with a
+/// sleep of the thread.
+fn runtime_clock_is_real() -> bool {
+    let before = Instant::now();
+    std::thread::sleep(CLOCK_PROBE);
+    Instant::now() > before
+}
+
 async fn serve_lines<Handle>(
     stream: TcpStream,
     clients: &Clients,
     split_reads: Option<&AtomicBool>,
+    real_clock: bool,
     mut handle_line: Handle,
 ) where
-    Handle: FnMut(ClientId, &UnboundedSender<Outgoing>, Vec<u8>),
+    Handle: FnMut(ClientId, &UnboundedSender<Outgoing>, Vec<u8>, Arrival),
 {
     // Losing Nagle only delays echoes; the simulator still works.
     let _ = stream.set_nodelay(true);
@@ -613,7 +643,13 @@ async fn serve_lines<Handle>(
             buffer.extend(&chunk[..count]);
             loop {
                 match buffer.next_line() {
-                    Ok(Some(line)) => handle_line(id, &sender, line),
+                    Ok(Some(line)) => {
+                        let arrival = Arrival {
+                            at: Instant::now(),
+                            known: !real_clock,
+                        };
+                        handle_line(id, &sender, line, arrival);
+                    }
                     Ok(None) => break,
                     // A client that never ends its line is cut off, as the reader does.
                     Err(LineTooLong) => return,

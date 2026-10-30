@@ -418,10 +418,14 @@ fn query_fields(query: &str) -> BTreeMap<&str, &str> {
         .collect()
 }
 
-pub(super) async fn serve(stream: TcpStream, side: Arc<HeosSide>) {
-    serve_lines(stream, &side.connections, None, |id, sender, line| {
-        side.handle_line(id, sender, &line)
-    })
+pub(super) async fn serve(stream: TcpStream, side: Arc<HeosSide>, real_clock: bool) {
+    serve_lines(
+        stream,
+        &side.connections,
+        None,
+        real_clock,
+        |id, sender, line, _| side.handle_line(id, sender, &line),
+    )
     .await;
 }
 
