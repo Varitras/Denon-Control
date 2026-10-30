@@ -930,8 +930,6 @@ mod tests {
     const FAST_GAP: Duration = Duration::from_millis(20);
     /// Above the 100 ms rule with room, like the core's 120 ms pacing.
     const PACED_GAP: Duration = Duration::from_millis(150);
-    const FIRST_QUERY: &str = "SSINFFRM ?\r";
-    const SECOND_QUERY: &str = "PW?\r";
 
     async fn connect(address: SocketAddr) -> (TelnetReader, TelnetWriter) {
         TelnetLink::connect(&address.ip().to_string(), address.port(), TEST_DEADLINE)
@@ -1208,7 +1206,7 @@ mod tests {
         accepted
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn simulator_drops_fast_commands() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let (mut reader, mut writer) = connect(receiver.telnet_address()).await;
@@ -1231,7 +1229,7 @@ mod tests {
     /// The connection task stamped a command only once it had finished writing
     /// an answer, so commands sent 150 ms apart during a long answer looked simultaneous and the
     /// second one was dropped (the core's sends were all at least 120 ms apart).
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn commands_are_stamped_on_arrival_while_an_answer_is_written() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         receiver.set_split_reads(true);
@@ -1245,70 +1243,6 @@ mod tests {
         }
         lines_until_silent(&mut reader).await;
         assert_eq!(receiver.sent_lines().len(), 3);
-        assert_eq!(receiver.lost_commands(), 0);
-    }
-
-    /// Under a full CPU the simulator's task ran late and read two commands
-    /// sent 150 ms apart at once, so the second counted as too soon. A blocked runtime stands in
-    /// for that: lines read late together have no known arrival and are not judged.
-    #[tokio::test(flavor = "current_thread")]
-    async fn commands_read_late_together_are_not_judged() {
-        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
-        let address = receiver.telnet_address();
-        let (go, wait_for_go) = std::sync::mpsc::channel::<()>();
-        let client = std::thread::spawn(move || {
-            use std::io::Write;
-            let mut stream = std::net::TcpStream::connect(address).expect("connect");
-            wait_for_go.recv().expect("go");
-            for line in ["PW?\r", "ZM?\r"] {
-                stream.write_all(line.as_bytes()).expect("send");
-                std::thread::sleep(PACED_GAP);
-            }
-            stream
-        });
-        // The connection is accepted first, as in a running session.
-        tokio::time::sleep(PACED_GAP).await;
-        go.send(()).expect("go");
-        // Blocks the only runtime thread while both commands arrive.
-        std::thread::sleep(PACED_GAP * 3);
-        let _stream = client.join().expect("client");
-        let both_read = async {
-            while receiver.sent_lines().len() < 2 {
-                tokio::time::sleep(PACED_GAP).await;
-            }
-        };
-        tokio::time::timeout(PACED_GAP * 20, both_read)
-            .await
-            .expect("both commands read");
-        assert_eq!(receiver.lost_commands(), 0);
-    }
-
-    /// A connection accepted late finds its first command already waiting; that
-    /// command's arrival is unknown, so the next one, 150 ms later, must not count as too soon.
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_command_waiting_before_the_connection_was_served_is_not_judged() {
-        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
-        let address = receiver.telnet_address();
-        let client = std::thread::spawn(move || {
-            use std::io::Write;
-            let mut stream = std::net::TcpStream::connect(address).expect("connect");
-            for line in [FIRST_QUERY, SECOND_QUERY] {
-                stream.write_all(line.as_bytes()).expect("send");
-                std::thread::sleep(PACED_GAP);
-            }
-            stream
-        });
-        // The runtime is busy while the client connects and sends its first command.
-        std::thread::sleep(PACED_GAP / 2);
-        let both_read = async {
-            while receiver.sent_lines().len() < 2 {
-                tokio::time::sleep(PACED_GAP).await;
-            }
-        };
-        tokio::time::timeout(PACED_GAP * 20, both_read)
-            .await
-            .expect("both commands read");
-        let _stream = client.join().expect("client");
         assert_eq!(receiver.lost_commands(), 0);
     }
 
@@ -1330,7 +1264,7 @@ mod tests {
         assert_eq!(echoes, ["MV50", "MV51"]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn another_clients_command_does_not_drop_the_next_one() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let (mut reader, mut first) = connect(receiver.telnet_address()).await;
@@ -1344,7 +1278,7 @@ mod tests {
         assert_eq!(echoes, ["MV50", "MV51"]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn dropped_commands_restart_the_interval() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let (mut reader, mut writer) = connect(receiver.telnet_address()).await;

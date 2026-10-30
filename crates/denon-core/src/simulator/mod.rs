@@ -11,7 +11,6 @@ pub use ssdp::SsdpAnswer;
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -591,10 +590,10 @@ impl Clients {
 
 /// Runs one line-based client connection until either side closes it. Every complete line
 /// goes to `handle_line` together with the sender for direct replies.
-/// When a line was read, and whether that is its arrival. On the real clock a read that finds
-/// bytes already waiting, or brings several lines at once, came late: the runtime was busy, so
-/// the arrival times of those lines are unknown (measured 2026-10-30: two commands 18-85 ms apart at
-/// the simulator had left the core 120 ms apart). Paused tests have no such delay.
+/// When a line was read, and whether that is its arrival. Only the paused clock gives exact
+/// gaps: on the real clock a busy machine delays the simulator's reads by tens of milliseconds,
+/// so commands that left the core 120 ms apart looked 18-99 ms apart (measured 2026-10-30), and the
+/// 100 ms rule is not judged there.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Arrival {
     pub(super) at: Instant,
@@ -637,31 +636,24 @@ async fn serve_lines<Handle>(
         let mut buffer = LineBuffer::default();
         let mut chunk = [0_u8; READ_CHUNK_LENGTH];
         loop {
-            let (count, waited) = match read_half.try_read(&mut chunk) {
-                Ok(0) => return,
-                Ok(count) => (count, false),
-                Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                    match read_half.read(&mut chunk).await {
-                        Ok(0) | Err(_) => return,
-                        Ok(count) => (count, true),
-                    }
-                }
-                Err(_) => return,
+            let count = match read_half.read(&mut chunk).await {
+                Ok(0) | Err(_) => return,
+                Ok(count) => count,
             };
             buffer.extend(&chunk[..count]);
-            let mut lines = Vec::new();
             loop {
                 match buffer.next_line() {
-                    Ok(Some(line)) => lines.push(line),
+                    Ok(Some(line)) => {
+                        let arrival = Arrival {
+                            at: Instant::now(),
+                            known: !real_clock,
+                        };
+                        handle_line(id, &sender, line, arrival);
+                    }
                     Ok(None) => break,
                     // A client that never ends its line is cut off, as the reader does.
                     Err(LineTooLong) => return,
                 }
-            }
-            let known = !real_clock || (waited && lines.len() == 1);
-            let at = Instant::now();
-            for line in lines {
-                handle_line(id, &sender, line, Arrival { at, known });
             }
         }
     };

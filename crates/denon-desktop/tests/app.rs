@@ -688,26 +688,15 @@ impl Editing {
     fn receiver(&self, device: &str) -> &SimulatedReceiver {
         &self.receivers[device]
     }
-
-    fn lost_commands(&self) -> usize {
-        let configured: usize = self
-            .receivers
-            .values()
-            .map(SimulatedReceiver::lost_commands)
-            .sum();
-        configured + self.simulator.lost_commands()
-    }
 }
 
-/// A lost power query fails the synchronisation, and the reconnect costs about ten seconds;
-/// two devices coming online at once must lose no command (the simulator once dropped commands
-/// across clients, which made these tests slow at random and let some run into `WAIT_DEADLINE`).
+/// Two devices on one host come online together (the simulator once dropped commands across
+/// clients, which made these tests slow at random and let some run into `WAIT_DEADLINE`). The
+/// 100 ms rule itself is checked with the paused clock in the simulator's tests.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn two_devices_lose_no_command_while_coming_online() {
+async fn two_devices_come_online_together() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
-    let editing = Editing::online(&devices).await;
-
-    assert_eq!(editing.lost_commands(), 0);
+    Editing::online(&devices).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1135,10 +1124,11 @@ async fn the_setup_screen_switches_the_language() {
 }
 
 /// On a single-thread test runtime the simulator was not polled while the test
-/// drew a frame, stamped the commands that had piled up as simultaneous and dropped some, though
-/// the core sent them 120 ms apart; missing speaker setup answers then failed the setup tests.
+/// drew a frame, so the speaker setup read stalled. Since 2026-10-30 the simulator no longer
+/// judges the 100 ms rule on the real clock; this test keeps that the read finishes while frames
+/// are drawn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn drawing_frames_loses_no_simulator_command() {
+async fn drawing_frames_does_not_hold_up_the_speaker_setup_read() {
     let mut running = Running::online().await;
     running
         .harness
@@ -1152,7 +1142,6 @@ async fn drawing_frames_loses_no_simulator_command() {
     running
         .step_until(|harness| harness.query_by_label("4.0 ms").is_some())
         .await;
-    assert_eq!(running.simulator.lost_commands(), 0);
 }
 
 /// The device menu reads the speaker setup through the bridge and the dialog shows it.
