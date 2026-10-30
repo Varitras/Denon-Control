@@ -12,7 +12,7 @@ use tokio::net::TcpStream;
 use tokio::time::Instant;
 
 use super::sound_mode_menu::{MenuModel, WebSoundModeSet};
-use super::{ClientId, Clients, lock, serve_lines};
+use super::{Arrival, ClientId, Clients, lock, serve_lines};
 use crate::telnet_io::TELNET_COMMAND_INTERVAL;
 
 const LINE_TERMINATOR: u8 = b'\r';
@@ -120,14 +120,14 @@ const ZONE_2: ZoneTokens = ZoneTokens {
 pub(super) struct TelnetSide {
     inner: Mutex<TelnetInner>,
     pub(super) clients: Clients,
-    pub(super) split_reads: AtomicBool,
+    pub(super) split_reads: Arc<AtomicBool>,
     pub(super) answering: AtomicBool,
 }
 
 struct TelnetInner {
     state: TelnetState,
     sent_lines: Vec<(Instant, String)>,
-    last_arrival: HashMap<ClientId, Instant>,
+    last_arrival: HashMap<ClientId, Arrival>,
     lost_commands: usize,
 }
 
@@ -159,7 +159,7 @@ impl TelnetSide {
                 lost_commands: 0,
             }),
             clients: Clients::default(),
-            split_reads: AtomicBool::new(false),
+            split_reads: Arc::new(AtomicBool::new(false)),
             answering: AtomicBool::new(true),
         }
     }
@@ -167,15 +167,14 @@ impl TelnetSide {
     /// The device loses a command that follows the previous one of the same connection too
     /// closely (another client's command does not count, probe 2026-10-24), and a lost command
     /// still counts as the previous one.
-    fn handle_line(self: &Arc<Self>, client: ClientId, raw: &[u8]) {
+    fn handle_line(self: &Arc<Self>, client: ClientId, raw: &[u8], arrival: Arrival) {
         let line = String::from_utf8_lossy(raw).into_owned();
-        let now = Instant::now();
         let mut inner = lock(&self.inner);
-        inner.sent_lines.push((now, line.clone()));
+        inner.sent_lines.push((arrival.runtime, line.clone()));
         let too_soon = inner
             .last_arrival
-            .insert(client, now)
-            .is_some_and(|previous| now.duration_since(previous) < TELNET_COMMAND_INTERVAL);
+            .insert(client, arrival)
+            .is_some_and(|previous| arrival.since(&previous) < TELNET_COMMAND_INTERVAL);
         if too_soon {
             inner.lost_commands += 1;
             return;
@@ -278,12 +277,13 @@ impl TelnetSide {
     }
 }
 
-pub(super) async fn serve(stream: TcpStream, side: Arc<TelnetSide>) {
+pub(super) async fn serve(stream: TcpStream, side: Arc<TelnetSide>, real_clock: bool) {
     serve_lines(
         stream,
         &side.clients,
-        Some(&side.split_reads),
-        |client, _, line| TelnetSide::handle_line(&side, client, &line),
+        Some(Arc::clone(&side.split_reads)),
+        real_clock,
+        |client, _, line, arrival| TelnetSide::handle_line(&side, client, &line, arrival),
     )
     .await;
 }
@@ -920,6 +920,8 @@ mod tests {
     const FAST_GAP: Duration = Duration::from_millis(20);
     /// Above the 100 ms rule with room, like the core's 120 ms pacing.
     const PACED_GAP: Duration = Duration::from_millis(150);
+    const FIRST_QUERY: &str = "SSINFFRM ?\r";
+    const SECOND_QUERY: &str = "PW?\r";
 
     async fn connect(address: SocketAddr) -> (TelnetReader, TelnetWriter) {
         TelnetLink::connect(&address.ip().to_string(), address.port(), TEST_DEADLINE)
@@ -1232,15 +1234,20 @@ mod tests {
     async fn commands_are_stamped_on_arrival_while_the_runtime_is_busy() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let address = receiver.telnet_address();
+        let (go, wait_for_go) = std::sync::mpsc::channel::<()>();
         let client = std::thread::spawn(move || {
             use std::io::Write;
             let mut stream = std::net::TcpStream::connect(address).expect("connect");
+            wait_for_go.recv().expect("go");
             for line in ["PW?\r", "ZM?\r"] {
                 stream.write_all(line.as_bytes()).expect("send");
                 std::thread::sleep(PACED_GAP);
             }
             stream
         });
+        // The connection is accepted first, as in a running session.
+        tokio::time::sleep(PACED_GAP).await;
+        go.send(()).expect("go");
         // Blocks the only runtime thread while both commands arrive.
         std::thread::sleep(PACED_GAP * 3);
         let _stream = client.join().expect("client");
@@ -1252,6 +1259,35 @@ mod tests {
         tokio::time::timeout(PACED_GAP * 20, both_read)
             .await
             .expect("both commands read");
+        assert_eq!(receiver.lost_commands(), 0);
+    }
+
+    /// A connection accepted late finds its first command already waiting; that
+    /// command's arrival is unknown, so the next one, 150 ms later, must not count as too soon.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_command_waiting_before_the_connection_was_served_is_not_judged() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let address = receiver.telnet_address();
+        let client = std::thread::spawn(move || {
+            use std::io::Write;
+            let mut stream = std::net::TcpStream::connect(address).expect("connect");
+            for line in [FIRST_QUERY, SECOND_QUERY] {
+                stream.write_all(line.as_bytes()).expect("send");
+                std::thread::sleep(PACED_GAP);
+            }
+            stream
+        });
+        // The runtime is busy while the client connects and sends its first command.
+        std::thread::sleep(PACED_GAP / 2);
+        let both_read = async {
+            while receiver.sent_lines().len() < 2 {
+                tokio::time::sleep(PACED_GAP).await;
+            }
+        };
+        tokio::time::timeout(PACED_GAP * 20, both_read)
+            .await
+            .expect("both commands read");
+        let _stream = client.join().expect("client");
         assert_eq!(receiver.lost_commands(), 0);
     }
 
