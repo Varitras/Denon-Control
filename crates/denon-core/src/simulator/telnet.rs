@@ -1225,6 +1225,36 @@ mod tests {
         assert_eq!(receiver.lost_commands(), 0);
     }
 
+    /// Under a full CPU the simulator's task ran late and read two commands
+    /// sent 150 ms apart at once, so the second counted as too soon. A blocked runtime stands in
+    /// for that: the stamp must be the arrival, not the moment the task gets to read.
+    #[tokio::test(flavor = "current_thread")]
+    async fn commands_are_stamped_on_arrival_while_the_runtime_is_busy() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let address = receiver.telnet_address();
+        let client = std::thread::spawn(move || {
+            use std::io::Write;
+            let mut stream = std::net::TcpStream::connect(address).expect("connect");
+            for line in ["PW?\r", "ZM?\r"] {
+                stream.write_all(line.as_bytes()).expect("send");
+                std::thread::sleep(PACED_GAP);
+            }
+            stream
+        });
+        // Blocks the only runtime thread while both commands arrive.
+        std::thread::sleep(PACED_GAP * 3);
+        let _stream = client.join().expect("client");
+        let both_read = async {
+            while receiver.sent_lines().len() < 2 {
+                tokio::time::sleep(PACED_GAP).await;
+            }
+        };
+        tokio::time::timeout(PACED_GAP * 20, both_read)
+            .await
+            .expect("both commands read");
+        assert_eq!(receiver.lost_commands(), 0);
+    }
+
     /// Probe 2026-10-24 (X3800H): a query 30 ms after another client's query was answered every
     /// time; the 100 ms rule holds per connection only.
     #[tokio::test]
