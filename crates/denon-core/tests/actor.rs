@@ -2048,10 +2048,13 @@ async fn recovered_http_repeats_every_read_after_going_online() {
                 .iter()
                 .filter(|path| path.contains("AppCommand0300"))
                 .count();
-            let pages_refused = ["/ajax/info/", "/ajax/audio/"]
+            // Speaker map and Audyssey fail at Web Control detection already; services and
+            // availability each send one AppCommand0300 request.
+            let web_control = refused
                 .iter()
-                .all(|page| refused.iter().any(|path| path.starts_with(page)));
-            if pages_refused && app_commands >= 2 {
+                .filter(|path| path.starts_with("/ajax/"))
+                .count();
+            if web_control >= 2 && app_commands >= 2 {
                 return;
             }
             tokio::time::sleep(CONFIRM_DEADLINE).await;

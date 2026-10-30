@@ -138,6 +138,12 @@ impl DeviceModel {
         if let Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(_))) = event {
             self.note_preset_switch();
         }
+        if ends_connection(event) {
+            self.forget_unsent();
+        }
+        if ends_playback_continuity(event) {
+            self.progress_anchor = None;
+        }
         match event {
             Event::Changed(_) | Event::StateReset => self.resync(snapshot()),
             Event::Connection(connection) => self.set_connection(*connection),
@@ -145,7 +151,19 @@ impl DeviceModel {
         }
     }
 
+    /// The events of a batch are applied before the next tick, so a slider target from before a
+    /// lost connection is dropped here, not in `tick`, or it would reach the new connection.
+    fn forget_unsent(&mut self) {
+        for throttle in self.throttles.values_mut() {
+            throttle.discard_waiting();
+        }
+        self.progress_anchor = None;
+    }
+
     fn set_connection(&mut self, connection: ConnectionState) {
+        if connection != ConnectionState::Online {
+            self.forget_unsent();
+        }
         let was_offline = self.connection != ConnectionState::Online;
         let back_online = was_offline && connection == ConnectionState::Online;
         if back_online && self.speaker_setup_details.is_some() {
@@ -656,6 +674,26 @@ fn is_reported(settings: &Zone2Settings, setting: Zone2Setting) -> bool {
     }
 }
 
+/// A lost connection or a state reset: nothing queued before it may be sent after it.
+fn ends_connection(event: &Event) -> bool {
+    match event {
+        Event::StateReset => true,
+        Event::Connection(connection) => *connection != ConnectionState::Online,
+        Event::Changed(_) | Event::UnrecognisedLine(_) => false,
+    }
+}
+
+/// A new title or playback without a position: time counted before belongs to what played before.
+fn ends_playback_continuity(event: &Event) -> bool {
+    match event {
+        Event::Changed(Changed::Media(_)) => true,
+        Event::Changed(Changed::Playback(playback)) => playback
+            .as_ref()
+            .is_none_or(|playback| playback.progress.is_none()),
+        _ => ends_connection(event),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -721,6 +759,26 @@ mod tests {
             });
             assert!(model.tick(1.0, false).is_empty(), "{zone:?}");
         }
+    }
+
+    /// A title change is no connection boundary: a slider target waiting meanwhile is sent.
+    #[test]
+    fn title_change_keeps_the_waiting_slider_target() {
+        let mut model = online_model();
+        let first = Action::SetVolume {
+            zone: Zone::Main,
+            decibels: -40.0,
+        };
+        model.submit(&first, 0.0, false);
+        let waiting = Action::SetVolume {
+            zone: Zone::Main,
+            decibels: -39.0,
+        };
+        assert_eq!(model.submit(&waiting, 0.05, false), Outcome::Deferred);
+        model.apply(&Event::Changed(Changed::Media(None)), || {
+            snapshot(ConnectionState::Online, 2)
+        });
+        assert_eq!(model.tick(1.0, false).len(), 1);
     }
 
     /// A title change starts a new progress history even when the new

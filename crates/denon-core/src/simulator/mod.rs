@@ -370,6 +370,11 @@ impl SimulatedReceiver {
         self.http.app_command_reads(name)
     }
 
+    /// The request targets (path and query) answered with 503, in order.
+    pub fn http_refused_paths(&self) -> Vec<String> {
+        self.http.refused_targets()
+    }
+
     /// While `false`, every HTTP request is answered with 503.
     pub fn set_http_available(&self, available: bool) {
         self.http.set_available(available);
