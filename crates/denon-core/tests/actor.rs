@@ -2040,6 +2040,29 @@ async fn recovered_http_repeats_every_read_after_going_online() {
     receiver.set_http_available(false);
     let (handle, mut events) = spawn(&receiver);
     wait_for_connection(&mut events, ConnectionState::Online).await;
+    // The reads must have failed first, or recovery proves nothing.
+    let refused_first = async {
+        loop {
+            let refused = receiver.http_refused_paths();
+            let app_commands = refused
+                .iter()
+                .filter(|path| path.contains("AppCommand0300"))
+                .count();
+            // Speaker map and Audyssey fail at Web Control detection already; services and
+            // availability each send one AppCommand0300 request.
+            let web_control = refused
+                .iter()
+                .filter(|path| path.starts_with("/ajax/"))
+                .count();
+            if web_control >= 2 && app_commands >= 2 {
+                return;
+            }
+            tokio::time::sleep(CONFIRM_DEADLINE).await;
+        }
+    };
+    tokio::time::timeout(EVENT_DEADLINE, refused_first)
+        .await
+        .expect("the HTTP reads after going online were tried and refused");
     receiver.set_http_available(true);
     wait_for_snapshot(&handle, |snapshot| {
         let state = &snapshot.state;

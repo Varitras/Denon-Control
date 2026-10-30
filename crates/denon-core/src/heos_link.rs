@@ -1,5 +1,6 @@
-//! A HEOS CLI connection (port 1255), used for now playing only: HEOS volume and mute describe
-//! the streaming module, not the receiver.
+//! A HEOS CLI connection (port 1255): now playing and playback reads, playback control and
+//! player discovery. Never for volume or mute: those describe the streaming module, not the
+//! receiver.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::net::IpAddr;

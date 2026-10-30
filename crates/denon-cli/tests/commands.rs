@@ -1125,3 +1125,25 @@ async fn playback_command_without_heos_session_uses_a_one_shot_link() {
     assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
     assert_eq!(receivers[0].heos_connections_opened(), 1);
 }
+
+/// The snapshot keeps what the state derives (Center Spread follows the
+/// sound mode; the simulator plays MULTI CH IN, so it does not apply).
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_keeps_center_spread_derived_from_the_sound_mode() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let snapshot: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    let details = snapshot["audio"]["sound_details"]
+        .as_array()
+        .expect("sound details");
+    let center_spread = details
+        .iter()
+        .find(|detail| detail["name"] == "center_spread")
+        .expect("center spread reported");
+    assert_eq!(
+        center_spread["availability"], "not_available",
+        "{center_spread}"
+    );
+}

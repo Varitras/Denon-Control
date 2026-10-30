@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use denon_protocol::{HeosMessage, HeosPlayback, NowPlaying, PlaybackCommand, PlaybackEvent};
+use denon_protocol::{
+    HeosMessage, HeosPlayback, NowPlaying, PlayMode, PlaybackCommand, PlaybackEvent,
+};
 use tokio::sync::{mpsc, oneshot};
 
 use super::Auxiliary;
@@ -180,16 +182,14 @@ impl Auxiliary {
         };
         match event {
             PlaybackEvent::State(state) => playback.state = state,
-            PlaybackEvent::Repeat(repeat) => {
-                if let Some(mode) = playback.mode.as_mut() {
-                    mode.repeat = repeat;
-                }
-            }
-            PlaybackEvent::Shuffle(shuffle) => {
-                if let Some(mode) = playback.mode.as_mut() {
-                    mode.shuffle = shuffle;
-                }
-            }
+            PlaybackEvent::Repeat(repeat) => match playback.mode.as_mut() {
+                Some(mode) => mode.repeat = repeat,
+                None => playback.mode = self.read_mode(link).await?,
+            },
+            PlaybackEvent::Shuffle(shuffle) => match playback.mode.as_mut() {
+                Some(mode) => mode.shuffle = shuffle,
+                None => playback.mode = self.read_mode(link).await?,
+            },
             PlaybackEvent::Progress(progress) => playback.progress = Some(progress),
             PlaybackEvent::QueueChanged => {
                 let _turn = self.take_turn().await?;
@@ -213,6 +213,15 @@ impl Auxiliary {
             }
         }
         Ok(vec![HeosUpdate::Playback(playback.clone())])
+    }
+}
+
+impl Auxiliary {
+    /// A change event names one half of the mode; with the whole unknown (the first read was
+    /// refused) it is read again rather than guessed.
+    async fn read_mode(&self, link: &mut HeosLink) -> Result<Option<PlayMode>, Error> {
+        let _turn = self.take_turn().await?;
+        unless_refused(link.play_mode().await)
     }
 }
 

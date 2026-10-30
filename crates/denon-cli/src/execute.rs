@@ -196,12 +196,14 @@ async fn read_from(
                 handle.read_zone2_settings(),
             )?;
             let mut snapshot = handle.snapshot();
+            // Through the state's own setters: availability adds what it derives from the sound
+            // mode (Center Spread), which a raw assignment would drop.
             if let Ok(services) = handle.read_device_services().await {
-                snapshot.state.device.services = services;
+                snapshot.state.set_device_services(services);
             }
             // Optional like the other HTTP reads: without it the availability stays unknown.
             if let Ok(availability) = handle.read_sound_detail_availability().await {
-                snapshot.state.audio.sound_detail_availability = availability;
+                snapshot.state.set_sound_detail_availability(availability);
             }
             let report = SnapshotReport::from_snapshot(&device.name, &snapshot);
             report.write(stdout, json)?;

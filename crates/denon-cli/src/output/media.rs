@@ -44,8 +44,8 @@ impl NowPlayingReport {
     }
 }
 
-/// `None` is the main zone playing no HEOS source, or HEOS reporting no title: JSON `null`, text
-/// a plain statement.
+/// `None` means no usable now-playing data: the main zone plays no HEOS source, HEOS reports no
+/// title, or HEOS refused the read. JSON `null`, text a plain statement.
 pub fn write_now_playing(
     stdout: &mut impl Write,
     playing: Option<&NowPlaying>,

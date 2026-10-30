@@ -131,6 +131,8 @@ pub(super) struct HttpSide {
     app_command_reads: Mutex<HashMap<String, usize>>,
     /// `Deviceinfo.xml` a test replaced, served instead of the fixture.
     replaced_device_info: Mutex<Option<String>>,
+    /// Targets answered 503 while HTTP was unavailable, in order.
+    refused_targets: Mutex<Vec<String>>,
 }
 
 impl HttpSide {
@@ -146,6 +148,7 @@ impl HttpSide {
             replaced_app_commands: Mutex::new(HashMap::new()),
             app_command_reads: Mutex::new(HashMap::new()),
             replaced_device_info: Mutex::new(None),
+            refused_targets: Mutex::new(Vec::new()),
         }
     }
 
@@ -179,6 +182,10 @@ impl HttpSide {
             .get(name)
             .copied()
             .unwrap_or(0)
+    }
+
+    pub(super) fn refused_targets(&self) -> Vec<String> {
+        lock(&self.refused_targets).clone()
     }
 
     pub(super) fn set_available(&self, available: bool) {
@@ -285,7 +292,10 @@ where
     let available = side.available.load(Ordering::SeqCst);
     let response = match request {
         None => Response::empty(Status::BadRequest),
-        Some(_) if !available => Response::empty(Status::ServiceUnavailable),
+        Some(request) if !available => {
+            lock(&side.refused_targets).push(request.target.clone());
+            Response::empty(Status::ServiceUnavailable)
+        }
         Some(request) => route(&side, &request),
     };
     // The client may already be gone; there is nobody left to tell.
