@@ -1,10 +1,10 @@
-//! Selecting one entry of the receiver's sound mode menu. Only the 11 basic modes take a direct
-//! `MS` set; every other entry is reached by stepping (`MSRIGHT`/`MSLEFT`), and the steps follow
-//! the receiver's own cycle across categories (probe 2026-10-24). So each decision is made again
-//! from the fresh menu after the previous command was confirmed, steps go forward from a direct
-//! entry inside the category, and a state seen before ends the selection: a step back can leave
-//! the category, and its selector then lands on the category's default again. Web Control sets
-//! every entry directly (probe 2026-10-27), so it is tried first; stepping stays the fallback.
+//! Selecting one entry of the receiver's sound mode menu. Only the basic modes marked `direct`
+//! in `MENU_NAMES` take a direct `MS` set. Web Control sets every entry directly (probe
+//! 2026-10-27), so it is tried first; the fallback is stepping (`MSRIGHT`/`MSLEFT`), and the
+//! steps follow the receiver's own cycle across categories (probe 2026-10-24). So each decision
+//! is made again from the fresh menu after the previous command was confirmed, steps go forward
+//! from a direct entry inside the category, and a state seen before ends the selection: a step
+//! back can leave the category, and its selector then lands on the category's default again.
 
 use std::collections::BTreeSet;
 use std::fmt;

@@ -122,7 +122,8 @@ impl Default for DevicePorts {
 /// How much state the actor reads after connecting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Startup {
-    /// Reads the whole state (30 queries) and the speaker map; for long-running applications.
+    /// Reads the whole state (the synchronisation round, filtered by the capabilities) and then
+    /// the speaker map and the other reads after going online; for long-running applications.
     Full,
     /// Reads only power and the volume of each zone and never the speaker map, so a one-shot
     /// command goes out after a few round trips instead of the full synchronisation. The

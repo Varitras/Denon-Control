@@ -1,5 +1,5 @@
 //! Portable file rules shared by the applications: configuration loading with distinct
-//! failure kinds, and the bounded append-only log file.
+//! failure kinds, and the append-only log file, rolled at start above a threshold.
 
 use std::ffi::OsString;
 use std::fmt;
