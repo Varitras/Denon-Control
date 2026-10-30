@@ -443,3 +443,37 @@ async fn refused_queue_reread_keeps_the_known_queue() {
         2
     );
 }
+
+/// A mode change while the mode is unknown reads the mode again.
+#[tokio::test]
+async fn mode_change_recovers_a_refused_initial_mode_read() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.fail_heos_command("player/get_play_mode", "Busy");
+    let handle = Receiver::spawn_with_ports(device(&receiver), receiver.device_ports());
+    let mut events = handle.subscribe();
+    wait_for(&mut events, |event| {
+        *event == Event::Connection(ConnectionState::Online)
+    })
+    .await;
+    receiver.inject_line("SINET");
+    wait_for(&mut events, |event| {
+        playback_where(event, |playback| playback.mode.is_none())
+    })
+    .await;
+    assert_eq!(
+        handle
+            .control_playback(PlaybackCommand::SetRepeat(Repeat::All))
+            .await,
+        Ok(())
+    );
+    wait_for(&mut events, |event| {
+        playback_where(event, |playback| {
+            playback.mode
+                == Some(PlayMode {
+                    repeat: Repeat::All,
+                    shuffle: false,
+                })
+        })
+    })
+    .await;
+}

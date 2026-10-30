@@ -693,6 +693,59 @@ mod tests {
         }
     }
 
+    /// A slider target from before a lost connection must not be sent
+    /// after it, even when the loss and the reconnect arrive before the next tick.
+    #[test]
+    fn batched_reconnect_discards_the_waiting_slider_target() {
+        for zone in [Zone::Main, Zone::Zone2] {
+            let mut model = online_model();
+            let first = Action::SetVolume {
+                zone,
+                decibels: -40.0,
+            };
+            assert!(matches!(
+                model.submit(&first, 0.0, false),
+                Outcome::Send(..)
+            ));
+            let waiting = Action::SetVolume {
+                zone,
+                decibels: -39.0,
+            };
+            assert_eq!(model.submit(&waiting, 0.05, false), Outcome::Deferred);
+            model.apply(&Event::Connection(ConnectionState::Disconnected), || {
+                snapshot(ConnectionState::Disconnected, 2)
+            });
+            model.apply(&Event::StateReset, || snapshot(ConnectionState::Online, 2));
+            model.apply(&Event::Connection(ConnectionState::Online), || {
+                snapshot(ConnectionState::Online, 2)
+            });
+            assert!(model.tick(1.0, false).is_empty(), "{zone:?}");
+        }
+    }
+
+    /// A title change starts a new progress history even when the new
+    /// report has the old values and arrives before the next tick.
+    #[test]
+    fn title_change_starts_a_fresh_progress_history() {
+        for boundary in [Event::Changed(Changed::Media(None)), Event::StateReset] {
+            let mut model = playing_model(PlayState::Play);
+            model.tick(10.0, false);
+            model.tick(13.0, false);
+            let state = model.state.clone();
+            model.apply(&boundary, || Snapshot {
+                connection: ConnectionState::Online,
+                state: state.clone(),
+                capabilities: Some(capabilities(2)),
+            });
+            let shown = model.shown_progress(13.0).expect("progress");
+            assert_eq!(
+                shown.position,
+                std::time::Duration::from_secs(198),
+                "{boundary:?}"
+            );
+        }
+    }
+
     /// A reconnect empties the state; the model asks for a new speaker
     /// setup read once it is online again, also while the window is minimised (no `ui()` then).
     #[test]

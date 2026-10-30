@@ -2040,6 +2040,26 @@ async fn recovered_http_repeats_every_read_after_going_online() {
     receiver.set_http_available(false);
     let (handle, mut events) = spawn(&receiver);
     wait_for_connection(&mut events, ConnectionState::Online).await;
+    // The reads must have failed first, or recovery proves nothing.
+    let refused_first = async {
+        loop {
+            let refused = receiver.http_refused_paths();
+            let app_commands = refused
+                .iter()
+                .filter(|path| path.contains("AppCommand0300"))
+                .count();
+            let pages_refused = ["/ajax/info/", "/ajax/audio/"]
+                .iter()
+                .all(|page| refused.iter().any(|path| path.starts_with(page)));
+            if pages_refused && app_commands >= 2 {
+                return;
+            }
+            tokio::time::sleep(CONFIRM_DEADLINE).await;
+        }
+    };
+    tokio::time::timeout(EVENT_DEADLINE, refused_first)
+        .await
+        .expect("the HTTP reads after going online were tried and refused");
     receiver.set_http_available(true);
     wait_for_snapshot(&handle, |snapshot| {
         let state = &snapshot.state;
