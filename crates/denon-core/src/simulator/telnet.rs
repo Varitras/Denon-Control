@@ -1314,6 +1314,22 @@ mod tests {
 
     /// Probe 2026-10-24 (X3800H): a query 30 ms after another client's query was answered every
     /// time; the 100 ms rule holds per connection only.
+    /// On the real clock a busy test machine delays the simulator's reads by
+    /// tens of milliseconds, so it cannot tell a 30 ms gap from a 120 ms one. The 100 ms rule
+    /// is judged with the paused clock only, where the gaps are exact.
+    #[tokio::test]
+    async fn real_clock_does_not_judge_the_interval() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let (mut reader, mut writer) = connect(receiver.telnet_address()).await;
+        served(&receiver, 1).await;
+        writer.send("MV50").await.expect("send");
+        tokio::time::sleep(FAST_GAP).await;
+        writer.send("MV51").await.expect("send");
+        let echoes = lines_until_silent(&mut reader).await;
+        assert_eq!(receiver.lost_commands(), 0);
+        assert_eq!(echoes, ["MV50", "MV51"]);
+    }
+
     #[tokio::test]
     async fn another_clients_command_does_not_drop_the_next_one() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
