@@ -35,6 +35,9 @@ const SETTLE_FRAMES: usize = 6;
 /// Generous: the first synchronisation of a simulated receiver takes a few seconds.
 const WAIT_DEADLINE: Duration = Duration::from_secs(30);
 const WAIT_SLICE: Duration = Duration::from_millis(50);
+/// No bridge wake for this long counts as idle; the liveness probe comes only after 30 s of
+/// silence.
+const QUIET: Duration = Duration::from_secs(1);
 /// `MV45` is -35 dB.
 const INJECTED_VOLUME_LINE: &str = "MV45";
 const INJECTED_VOLUME_TEXT: &str = "-35.0 dB";
@@ -176,6 +179,22 @@ impl Running {
         running
     }
 
+    /// Steps frames until the bridge has been silent for `QUIET`: the reads after going online
+    /// end at a pace that depends on the machine's load, not after a number of frames.
+    async fn step_until_quiet(&mut self) {
+        let deadline = Instant::now() + WAIT_DEADLINE;
+        loop {
+            self.harness.step();
+            if tokio::time::timeout(QUIET, self.wakes.recv())
+                .await
+                .is_err()
+            {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the bridge never went quiet");
+        }
+    }
+
     /// Steps frames until `done` holds, waiting for the bridge in between.
     async fn step_until(&mut self, done: impl Fn(&Harness<'_, DenonApp>) -> bool) {
         let deadline = Instant::now() + WAIT_DEADLINE;
@@ -226,7 +245,10 @@ async fn app_drains_bridge_messages_into_model() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_repaint_requested_when_idle() {
     let mut running = Running::online().await;
-    running.harness.run_steps(SETTLE_FRAMES * 2);
+    // A fixed number of frames did not outlast the reads
+    // after going online, whose answers rightly ask for a repaint.
+    running.step_until_quiet().await;
+    running.harness.run_steps(SETTLE_FRAMES);
     let requests = Arc::new(Mutex::new(Vec::new()));
     let recorder = Arc::clone(&requests);
     running
