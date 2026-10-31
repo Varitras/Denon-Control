@@ -8,7 +8,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value, value};
 
@@ -57,6 +57,8 @@ const MAC_KEY: &str = "mac";
 const WEB_CONTROL_URL_KEY: &str = "web_control_url";
 const BACKUP_SUFFIX: &str = ".bak";
 const TEMPORARY_SUFFIX: &str = ".tmp";
+/// Longer than a local name lookup takes, short against the search wait it follows.
+const RESOLVE_DEADLINE: Duration = Duration::from_secs(2);
 
 /// The addresses each configured host name resolves to. Discovery reports receivers by
 /// address, so an entry configured by name is matched through these (a
@@ -65,22 +67,33 @@ const TEMPORARY_SUFFIX: &str = ".tmp";
 pub struct HostAddresses(BTreeMap<String, Vec<IpAddr>>);
 
 impl HostAddresses {
-    /// Resolves every configured host that is a name; a name that does not resolve has no
+    /// Resolves every configured host that is a name, all at once and within
+    /// `RESOLVE_DEADLINE` (one after another, each unresolvable name added
+    /// the resolver's own timeout to the search). A name that does not resolve in time has no
     /// addresses and is matched by its text only.
     pub async fn resolve(configuration: &Configuration) -> Self {
-        let mut addresses = BTreeMap::new();
+        let mut lookups = tokio::task::JoinSet::new();
         let names = configuration
             .devices
             .iter()
-            .map(|device| device.host.as_str())
+            .map(|device| device.host.to_ascii_lowercase())
             .filter(|host| host.parse::<IpAddr>().is_err());
         for name in names {
-            let resolved = match tokio::net::lookup_host((name, 0)).await {
-                Ok(found) => found.map(|address| address.ip()).collect(),
-                Err(_) => Vec::new(),
-            };
-            addresses.insert(name.to_ascii_lowercase(), resolved);
+            lookups.spawn(async move {
+                let resolved = match tokio::net::lookup_host((name.as_str(), 0)).await {
+                    Ok(found) => found.map(|address| address.ip()).collect(),
+                    Err(_) => Vec::new(),
+                };
+                (name, resolved)
+            });
         }
+        let mut addresses = BTreeMap::new();
+        let collect = async {
+            while let Some(Ok((name, resolved))) = lookups.join_next().await {
+                addresses.insert(name, resolved);
+            }
+        };
+        let _ = tokio::time::timeout(RESOLVE_DEADLINE, collect).await;
         Self(addresses)
     }
 
@@ -512,6 +525,25 @@ mod tests {
         let mut addresses = HostAddresses::default();
         addresses.insert(NAMED_HOST, vec![NAMED_HOST_ADDRESS.parse().unwrap()]);
         addresses
+    }
+
+    #[tokio::test]
+    async fn configured_names_resolve_and_addresses_are_left_alone() {
+        let current = configuration(
+            "[[devices]]
+name = \"Den\"
+host = \"LocalHost\"
+
+[[devices]]
+name = \"Hall\"
+host = \"192.0.2.10\"
+",
+        );
+        let addresses = HostAddresses::resolve(&current).await;
+        let loopback: IpAddr = "127.0.0.1".parse().unwrap();
+        assert!(addresses.same_receiver("localhost", "127.0.0.1"));
+        assert_eq!(addresses.0.len(), 1);
+        assert!(addresses.0["localhost"].contains(&loopback));
     }
 
     /// The search finds a receiver by address; configured by a name that
