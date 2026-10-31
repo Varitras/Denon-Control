@@ -14,9 +14,9 @@ use std::time::Duration;
 use denon_protocol::{
     Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetail, DeviceDetailKind,
     DeviceServices, DiracSlot, HeosPlayback, Identity, KnownSoundModeCategory, MAXIMUM_SET_VOLUME,
-    MediaKind, NowPlaying, PlaybackCommand, QueryTarget, ReceiverState, SoundDetailKind,
-    SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone,
-    Zone2SettingKind, encode, parse_line, parse_speaker_layout,
+    NowPlaying, PlaybackCommand, QueryTarget, ReceiverState, SoundDetailKind, SpeakerLayout,
+    SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind,
+    encode, parse_line, parse_speaker_layout,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -447,21 +447,23 @@ impl ReceiverHandle {
     }
 
     /// Plays, pauses, stops, skips or sets the play mode of the HEOS source; confirmed by the
-    /// HEOS reply. A station cannot skip (probe 2026-10-28: next fails, previous does nothing),
-    /// so next and previous are refused for one before anything is sent.
+    /// HEOS reply. Refused while the main zone plays another source, because HEOS controls its
+    /// streaming module, not what the receiver plays; the command startup has not read the
+    /// source, so it is read first.
     pub async fn control_playback(&self, command: PlaybackCommand) -> Result<(), Error> {
-        let skips = matches!(command, PlaybackCommand::Next | PlaybackCommand::Previous);
-        let on_station = self
-            .snapshot()
-            .state
-            .media
-            .is_some_and(|media| media.kind == Some(MediaKind::Station));
-        if skips && on_station {
+        if !self.plays_heos_source().await? {
             return Err(Error::Unsupported(
-                "next and previous are not available for a station".to_owned(),
+                "the main zone does not play the HEOS source".to_owned(),
             ));
         }
         self.auxiliary.control_playback(command).await
+    }
+
+    async fn plays_heos_source(&self) -> Result<bool, Error> {
+        if self.snapshot().state.main.source.is_none() {
+            self.send(Command::Query(QueryTarget::MainSource)).await?;
+        }
+        Ok(is_heos_source(self.snapshot().state.main.source.as_ref()))
     }
 
     /// The info screen's input signal and active speakers, read now over Web Control; the

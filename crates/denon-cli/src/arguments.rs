@@ -214,9 +214,9 @@ pub enum Action {
     Pause,
     /// Stop the HEOS source
     Stop,
-    /// Skip to the next title of the HEOS source
+    /// Skip to the next title of the HEOS source (not for a station)
     Next,
-    /// Go back to the previous title of the HEOS source
+    /// Go back to the previous title of the HEOS source (not for a station)
     Previous,
     /// Set the repeat mode of the HEOS source
     Repeat {

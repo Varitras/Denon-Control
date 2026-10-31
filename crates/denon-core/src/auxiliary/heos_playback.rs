@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use denon_protocol::{
-    HeosMessage, HeosPlayback, NowPlaying, PlayMode, PlaybackCommand, PlaybackEvent,
+    HeosMessage, HeosPlayback, MediaKind, NowPlaying, PlayMode, PlaybackCommand, PlaybackEvent,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -62,6 +62,22 @@ impl Drop for HeosSession {
     }
 }
 
+/// A station cannot skip (probe 2026-10-28: next fails, previous answers success and does
+/// nothing), so the kind is read on the same link right before a skip, on the session and on a
+/// one-shot link alike (the one-shot path once reported success).
+async fn send_playback(link: &mut HeosLink, command: PlaybackCommand) -> Result<(), Error> {
+    let skips = matches!(command, PlaybackCommand::Next | PlaybackCommand::Previous);
+    if skips {
+        let media = unless_refused(link.now_playing().await)?.flatten();
+        if media.is_some_and(|media| media.kind == Some(MediaKind::Station)) {
+            return Err(Error::Unsupported(
+                "next and previous are not available for a station".to_owned(),
+            ));
+        }
+    }
+    link.send_playback(command).await
+}
+
 fn ended() -> Error {
     Error::Connection("the HEOS source ended".to_owned())
 }
@@ -87,7 +103,7 @@ impl Auxiliary {
             let _turn = self.take_turn().await?;
             let mut link = HeosLink::connect(&self.host, self.ports.heos).await?;
             link.find_own_player(&self.host).await?;
-            return link.send_playback(command).await;
+            return send_playback(&mut link, command).await;
         };
         let (reply, answer) = oneshot::channel();
         session
@@ -158,7 +174,7 @@ impl Auxiliary {
     ) -> Result<(), Error> {
         let result = {
             let _turn = self.take_turn().await?;
-            link.send_playback(request.command).await
+            send_playback(link, request.command).await
         };
         let broken = match &result {
             Err(Error::Connection(reason)) => Some(Error::Connection(reason.clone())),
