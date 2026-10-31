@@ -87,6 +87,19 @@ impl HostAddresses {
     pub fn insert(&mut self, name: &str, addresses: Vec<IpAddr>) {
         self.0.insert(name.to_ascii_lowercase(), addresses);
     }
+
+    /// Whether the receiver found at `found` is the one configured as `configured`.
+    fn same_receiver(&self, configured: &str, found: &str) -> bool {
+        if same_host(configured, found) {
+            return true;
+        }
+        let Ok(found) = found.parse::<IpAddr>() else {
+            return false;
+        };
+        self.0
+            .get(&configured.to_ascii_lowercase())
+            .is_some_and(|addresses| addresses.contains(&found))
+    }
 }
 
 /// Compares the configuration with the found receivers. A configured host is skipped. Otherwise
@@ -99,7 +112,7 @@ impl HostAddresses {
 pub fn plan_changes(
     configuration: &Configuration,
     found: &[FoundReceiver],
-    _addresses: &HostAddresses,
+    addresses: &HostAddresses,
 ) -> Vec<DeviceChange> {
     let mut taken: BTreeSet<String> = configuration
         .devices
@@ -109,14 +122,14 @@ pub fn plan_changes(
     taken.insert(RESERVED_NAME.to_owned());
     let recognised: Vec<Option<&DeviceConfiguration>> = found
         .iter()
-        .map(|receiver| recognise(configuration, found, receiver))
+        .map(|receiver| recognise(configuration, found, receiver, addresses))
         .collect();
     let mut changes = Vec::new();
     for (receiver, device) in found.iter().zip(&recognised) {
         let configured_host = configuration
             .devices
             .iter()
-            .any(|device| same_host(&device.host, &receiver.host));
+            .any(|device| addresses.same_receiver(&device.host, &receiver.host));
         if configured_host {
             continue;
         }
@@ -150,6 +163,7 @@ fn recognise<'a>(
     configuration: &'a Configuration,
     found: &[FoundReceiver],
     receiver: &FoundReceiver,
+    addresses: &HostAddresses,
 ) -> Option<&'a DeviceConfiguration> {
     let devices = &configuration.devices;
     let same_mac =
@@ -171,7 +185,7 @@ fn recognise<'a>(
     let host_is_gone = |device: &&DeviceConfiguration| {
         !found
             .iter()
-            .any(|other| same_host(&other.host, &device.host))
+            .any(|other| addresses.same_receiver(&device.host, &other.host))
     };
     let mut orphans = devices
         .iter()

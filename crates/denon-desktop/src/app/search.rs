@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
+use denon_core::files::HostAddresses;
 use denon_core::{Configuration, FoundReceiver, confirm_receiver, discover_receivers};
 
 use crate::bridge::Bridge;
@@ -19,6 +20,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 pub trait Discoverer: Send + Sync {
     fn search(&self) -> BoxFuture<'_, Vec<FoundReceiver>>;
     fn confirm(&self, host: String) -> BoxFuture<'_, Option<FoundReceiver>>;
+    /// The addresses of the configured host names, to recognise a receiver configured by name.
+    fn resolve(&self, configuration: Configuration) -> BoxFuture<'_, HostAddresses>;
 }
 
 pub struct NetworkDiscoverer;
@@ -30,6 +33,10 @@ impl Discoverer for NetworkDiscoverer {
 
     fn confirm(&self, host: String) -> BoxFuture<'_, Option<FoundReceiver>> {
         Box::pin(async move { confirm_receiver(&host).await })
+    }
+
+    fn resolve(&self, configuration: Configuration) -> BoxFuture<'_, HostAddresses> {
+        Box::pin(async move { HostAddresses::resolve(&configuration).await })
     }
 }
 
@@ -56,12 +63,16 @@ impl Services {
 }
 
 pub enum Lookup {
-    Search,
+    /// Every receiver on the network, compared with the configuration if there is one.
+    Search(Option<Configuration>),
     Confirm(String),
 }
 
 pub enum LookupResult {
-    Found(Vec<FoundReceiver>),
+    Found {
+        found: Vec<FoundReceiver>,
+        addresses: HostAddresses,
+    },
     Confirmed {
         host: String,
         receiver: Option<FoundReceiver>,
@@ -120,7 +131,14 @@ fn run(discoverer: &dyn Discoverer, lookup: Lookup) -> LookupResult {
         }
     };
     let result = match lookup {
-        Lookup::Search => LookupResult::Found(runtime.block_on(discoverer.search())),
+        Lookup::Search(configuration) => {
+            let found = runtime.block_on(discoverer.search());
+            let addresses = match configuration {
+                Some(configuration) => runtime.block_on(discoverer.resolve(configuration)),
+                None => HostAddresses::default(),
+            };
+            LookupResult::Found { found, addresses }
+        }
         Lookup::Confirm(host) => {
             let receiver = runtime.block_on(discoverer.confirm(host.clone()));
             LookupResult::Confirmed { host, receiver }
@@ -133,7 +151,10 @@ fn run(discoverer: &dyn Discoverer, lookup: Lookup) -> LookupResult {
 
 fn empty_result(lookup: &Lookup) -> LookupResult {
     match lookup {
-        Lookup::Search => LookupResult::Found(Vec::new()),
+        Lookup::Search(_) => LookupResult::Found {
+            found: Vec::new(),
+            addresses: HostAddresses::default(),
+        },
         Lookup::Confirm(host) => LookupResult::Confirmed {
             host: host.clone(),
             receiver: None,
@@ -165,11 +186,15 @@ mod tests {
         fn confirm(&self, _host: String) -> BoxFuture<'_, Option<FoundReceiver>> {
             Box::pin(async { None })
         }
+
+        fn resolve(&self, _configuration: Configuration) -> BoxFuture<'_, HostAddresses> {
+            Box::pin(async { HostAddresses::default() })
+        }
     }
 
     #[test]
     fn a_lingering_blocking_task_does_not_delay_the_result() {
-        let mut job = SearchJob::spawn(Arc::new(Lingering), Lookup::Search, || {});
+        let mut job = SearchJob::spawn(Arc::new(Lingering), Lookup::Search(None), || {});
         let started = Instant::now();
 
         while job.poll().is_none() {

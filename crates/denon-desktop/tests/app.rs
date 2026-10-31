@@ -10,7 +10,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use denon_core::files::{CONFIGURATION_EXAMPLE, CONFIGURATION_FILE, load_configuration};
+use denon_core::files::{
+    CONFIGURATION_EXAMPLE, CONFIGURATION_FILE, HostAddresses, load_configuration,
+};
 use denon_core::{
     Configuration, DeviceConfiguration, DevicePorts, FoundReceiver, SimulatedReceiver,
     SimulatorProfile, confirm_receiver_with, discover_receivers_with,
@@ -354,6 +356,11 @@ impl Discoverer for SimulatorDiscoverer {
     fn confirm(&self, host: String) -> BoxFuture<'_, Option<FoundReceiver>> {
         Box::pin(async move { confirm_receiver_with(&host, self.ports).await })
     }
+
+    /// Resolves no name, so `ALIAS_HOST` stays another host than the one the search finds.
+    fn resolve(&self, _configuration: Configuration) -> BoxFuture<'_, HostAddresses> {
+        Box::pin(async { HostAddresses::default() })
+    }
 }
 
 /// Searches and connects to the simulator, whatever the configuration says about hosts.
@@ -564,7 +571,8 @@ async fn existing_file_is_not_overwritten() {
 }
 
 /// The simulator answers on the loopback address; a configuration that names it `localhost`
-/// does not list it by that address, so the search sees it as new or moved.
+/// does not list it by that address, and the test discoverer resolves no names, so the search
+/// sees it as new or moved.
 const ALIAS_HOST: &str = "localhost";
 const SECOND_DEVICE: &str = "Bedroom";
 const COMMENT: &str = "# my receivers\n";

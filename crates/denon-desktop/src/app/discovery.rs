@@ -144,8 +144,10 @@ impl DiscoveryState {
         true
     }
 
-    pub fn finish_search(&mut self, found: Vec<FoundReceiver>) {
+    /// `addresses` are what the configured host names resolved to during the search.
+    pub fn finish_search(&mut self, found: Vec<FoundReceiver>, addresses: HostAddresses) {
         self.found = found;
+        self.addresses = addresses;
         self.phase = if self.found.is_empty() {
             Phase::NothingFound
         } else {
@@ -312,7 +314,10 @@ mod tests {
     fn listed(hosts: &[&str]) -> DiscoveryState {
         let mut state = DiscoveryState::new();
         assert!(state.begin_search());
-        state.finish_search(hosts.iter().map(|host| receiver(host)).collect());
+        state.finish_search(
+            hosts.iter().map(|host| receiver(host)).collect(),
+            HostAddresses::default(),
+        );
         state
     }
 
@@ -502,12 +507,30 @@ mod tests {
         };
         let mut state = DiscoveryState::editing(configuration);
         assert!(state.begin_search());
-        state.finish_search(vec![
-            named_receiver("Alpha", "192.0.2.11"),
-            named_receiver("Gamma", "192.0.2.30"),
-            named_receiver("Beta", "192.0.2.20"),
-        ]);
+        state.finish_search(
+            vec![
+                named_receiver("Alpha", "192.0.2.11"),
+                named_receiver("Gamma", "192.0.2.30"),
+                named_receiver("Beta", "192.0.2.20"),
+            ],
+            HostAddresses::default(),
+        );
         state
+    }
+
+    /// Found by address, configured by a name that resolves to it.
+    #[test]
+    fn a_receiver_configured_by_host_name_is_listed_as_configured() {
+        let configuration = Configuration {
+            devices: vec![configured("Den", "avr.example")],
+        };
+        let mut addresses = HostAddresses::default();
+        addresses.insert("avr.example", vec!["192.0.2.10".parse().unwrap()]);
+        let mut state = DiscoveryState::editing(configuration);
+        assert!(state.begin_search());
+        state.finish_search(vec![named_receiver("Den", "192.0.2.10")], addresses);
+        assert_eq!(candidates(&state)[0].change, None);
+        assert!(!state.can_apply());
     }
 
     fn candidates(state: &DiscoveryState) -> &[Candidate] {
@@ -571,7 +594,10 @@ mod tests {
         let mut state = DiscoveryState::editing(configuration);
         assert!(state.begin_search());
 
-        state.finish_search(vec![named_receiver("Beta", "192.0.2.20")]);
+        state.finish_search(
+            vec![named_receiver("Beta", "192.0.2.20")],
+            HostAddresses::default(),
+        );
 
         assert!(!state.can_apply());
         assert!(state.checked_changes().is_empty());
