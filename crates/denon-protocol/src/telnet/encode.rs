@@ -420,6 +420,9 @@ fn encode_line(
             Ok(format!("{TACTILE_LOW_PASS}{hertz:03}"))
         }
         Command::SetSoundDetail(detail) => {
+            if !detail.is_in_set_range() {
+                return Err(unsupported(VALUE_NOT_IN_SHEET));
+            }
             let is_settable = SETTABLE_SOUND_DETAILS.contains(&detail.kind());
             answer_form(is_settable, StateChange::SoundDetail(*detail), || {
                 detail.to_telnet()

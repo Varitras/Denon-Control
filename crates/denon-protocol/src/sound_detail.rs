@@ -12,8 +12,10 @@ pub const AUDIO_DELAY_MILLISECONDS: RangeInclusive<u16> = 0..=500;
 pub const BASS_SYNC_LEVELS: RangeInclusive<u8> = 0..=16;
 const CONTAINMENT_AMOUNT: RangeInclusive<u8> = 1..=7;
 const DIALOG_CONTROL: RangeInclusive<u8> = 0..=6;
-/// The sheet says 1-15 dB, but the X3800H answered `PSEFF 00` in Multi Ch In (probe 2026-10-24).
-pub const EFFECT_LEVEL_DECIBELS: RangeInclusive<u8> = 0..=15;
+/// The settable range of the sheet.
+pub const EFFECT_LEVEL_DECIBELS: RangeInclusive<u8> = 1..=15;
+/// The X3800H answered `PSEFF 00` in Multi Ch In (probe 2026-10-24), so 0 is read but never sent.
+const EFFECT_LEVEL_READ_DECIBELS: RangeInclusive<u8> = 0..=15;
 pub const DELAY_TIME_MILLISECONDS: RangeInclusive<u16> = 0..=300;
 const AURO_MATIC_STRENGTH: RangeInclusive<u8> = 1..=16;
 pub const IMAX_HIGH_PASS_HERTZ: [u16; 11] = [40, 60, 80, 90, 100, 110, 120, 150, 180, 200, 250];
@@ -209,7 +211,7 @@ impl SoundDetailKind {
                 SoundDetail::ImaxSubwooferOutput(ImaxSubwooferOutput::from_token(value)?)
             }
             Self::EffectLevel => {
-                SoundDetail::EffectLevel(number(value, TWO_DIGITS, &EFFECT_LEVEL_DECIBELS)?)
+                SoundDetail::EffectLevel(number(value, TWO_DIGITS, &EFFECT_LEVEL_READ_DECIBELS)?)
             }
             Self::DelayTime => {
                 SoundDetail::DelayTime(number(value, THREE_DIGITS, &DELAY_TIME_MILLISECONDS)?)
@@ -278,6 +280,15 @@ impl SoundDetail {
             Self::AuroMaticPreset(_) => SoundDetailKind::AuroMaticPreset,
             Self::AuroMaticStrength(_) => SoundDetailKind::AuroMaticStrength,
             Self::AuroMaticMode(_) => SoundDetailKind::AuroMaticMode,
+        }
+    }
+
+    /// Whether the value lies in the sheet's set range. Every answer form the parser reads back
+    /// is one, except an Effect Level of 0, which the receiver reports but the sheet never sets.
+    pub fn is_in_set_range(&self) -> bool {
+        match *self {
+            Self::EffectLevel(decibels) => EFFECT_LEVEL_DECIBELS.contains(&decibels),
+            _ => true,
         }
     }
 
