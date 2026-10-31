@@ -7,6 +7,7 @@ use crate::arguments::{
 use denon_core::{
     ChannelLevel, Command, KnownSource, MAXIMUM_QUIET_DECIBELS, PlaybackCommand, QuietRefusal,
     ReceiverState, Repeat, SoundMode, Source, Volume, Zone, check_step, check_volume,
+    is_directly_settable,
 };
 
 /// The commands of one action, and whether `--loud` lets them raise a zone above
@@ -186,6 +187,10 @@ fn source(token: &str) -> Result<Source, CliError> {
 fn sound_mode(token: &str) -> Result<SoundMode, CliError> {
     match SoundMode::from_token(&token.to_uppercase()) {
         SoundMode::Unknown(unknown) => Err(usage(format!("unknown sound mode `{unknown}`"))),
+        SoundMode::Known(known) if !is_directly_settable(known) => Err(usage(format!(
+            "the receiver does not take `{}` as a direct set; pick it in the desktop app",
+            known.token()
+        ))),
         known => Ok(known),
     }
 }

@@ -16,7 +16,7 @@ use super::widgets::{
     limited_stepper_row, section_label, step_row, stepper_row, toggle_row, value_row,
 };
 use crate::model::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
-use crate::model::device::{DeviceModel, sound_mode_groups, sound_mode_menu_view};
+use crate::model::device::{DeviceModel, settable_sound_mode_groups, sound_mode_menu_view};
 use crate::model::sound_details::{SoundDetailText, Unit, sound_detail_rows as detail_rows};
 use crate::text::{Language, Text, decibels, tr};
 
@@ -64,7 +64,8 @@ fn on_off(language: Language, value: Option<bool>) -> &'static str {
     }
 }
 
-/// The receiver's menu when it sent one; older models get the fixed list of the sheet's modes.
+/// The receiver's menu when it sent one; older models get the fixed list of the modes it takes as
+/// a direct set.
 fn sound_mode_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
     let menu = model
         .state
@@ -212,11 +213,11 @@ fn fixed_sound_mode_row(
         pending(model, ControlId::SoundMode),
         |ui| {
             let mut chosen = None;
-            for (group, modes) in sound_mode_groups() {
-                section_label(ui, tr(language, *group));
-                for mode in *modes {
-                    if sound_mode_choice(ui, current, *mode) {
-                        chosen = Some(*mode);
+            for (group, modes) in settable_sound_mode_groups() {
+                section_label(ui, tr(language, group));
+                for mode in modes {
+                    if sound_mode_choice(ui, current, mode) {
+                        chosen = Some(mode);
                     }
                 }
             }

@@ -90,3 +90,11 @@ pub fn menu_sound_mode(name: &str) -> Option<MenuMode> {
         .find(|(listed, _)| *listed == name)
         .map(|(_, mode)| *mode)
 }
+
+/// Whether an `MS<token>` set of `mode` was echoed; the encoder sends no other mode, since the
+/// receiver ignores those sets or lands on another mode.
+pub fn is_directly_settable(mode: KnownSoundMode) -> bool {
+    MENU_NAMES
+        .iter()
+        .any(|(_, listed)| listed.direct && listed.mode == mode)
+}

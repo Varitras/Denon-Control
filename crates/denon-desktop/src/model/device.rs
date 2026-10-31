@@ -8,7 +8,7 @@ use denon_core::{
     Error, Event, KnownSoundMode, KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS,
     MAXIMUM_SET_DECIBELS, PlayState, Progress, QuietRefusal, ReceiverState, Snapshot, SoundMode,
     SoundModeCategory, SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting,
-    Zone2Settings, menu_sound_mode, selection_deadline,
+    Zone2Settings, is_directly_settable, menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
@@ -652,6 +652,23 @@ pub fn sound_mode_menu_view(
 /// one group.
 pub fn sound_mode_groups() -> &'static [(Text, &'static [KnownSoundMode])] {
     SOUND_MODE_GROUPS
+}
+
+/// The picker's list without the receiver's menu: only the modes it takes as a direct set, since
+/// it ignores the others or lands on another mode. Empty groups are left out.
+pub fn settable_sound_mode_groups() -> Vec<(Text, Vec<KnownSoundMode>)> {
+    SOUND_MODE_GROUPS
+        .iter()
+        .map(|(group, modes)| {
+            let settable = modes
+                .iter()
+                .copied()
+                .filter(|mode| is_directly_settable(*mode))
+                .collect::<Vec<_>>();
+            (*group, settable)
+        })
+        .filter(|(_, modes)| !modes.is_empty())
+        .collect()
 }
 
 /// Whether `setting` is the value zone 2 last reported.

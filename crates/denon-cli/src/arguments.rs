@@ -170,7 +170,7 @@ pub enum Action {
     },
     /// Select the input source of the main zone, for example `SAT/CBL`
     Source { token: String },
-    /// Select the sound mode, for example `MULTI CH IN`
+    /// Select one of the sound modes the receiver takes as a direct set, for example `MCH STEREO`
     SoundMode { token: String },
     /// Switch the tone control on or off
     Tone {

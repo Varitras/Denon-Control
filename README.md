@@ -119,7 +119,7 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `volume up\|down [count]` | Step the volume (main zone 0.5 dB, zone 2 1 dB per step); `count` is at least 1 (default 1). Without `--loud`, stepping up stops before the step that would pass 0 dB (exit code 2), and is refused while the zone's volume is unknown. |
 | `mute on\|off [-z 2]` | Mute or unmute a zone. |
 | `source <token>` | Select the input of the main zone, for example `bd`, `tv`, `sat/cbl` (case-insensitive). |
-| `sound-mode <token>` | Select a sound mode (case-insensitive). |
+| `sound-mode <token>` | Select a sound mode the receiver takes as a direct set (case-insensitive): `stereo`, `mch stereo`, `direct`, `pure direct`, `auro2dsurr`, `mono movie`, `rock arena`, `jazz club`, `matrix`, `video game`. The receiver ignores the other modes as a set or lands on another one; the desktop app selects those from the receiver's menu. |
 | `tone on\|off` | Tone control. |
 | `bass <dB>`, `treble <dB>` | Tone levels in whole dB. |
 | `subwoofer <1-4> <dB>` | Level of one subwoofer. |
