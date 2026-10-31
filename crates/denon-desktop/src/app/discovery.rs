@@ -458,6 +458,20 @@ mod tests {
         assert!(state.can_apply());
     }
 
+    /// A receiver entered by hand is usually one the search does not find, so
+    /// searching again must not drop it.
+    #[test]
+    fn a_confirmed_receiver_stays_listed_after_another_search() {
+        let mut state = listed(&[]);
+        state.begin_confirm("192.0.2.10");
+        state.finish_confirm("192.0.2.10", Some(receiver("192.0.2.10")));
+
+        assert!(state.begin_search());
+        state.finish_search(vec![receiver("192.0.2.11")], HostAddresses::default());
+
+        assert_eq!(checked_hosts(&state), ["192.0.2.11", "192.0.2.10"]);
+    }
+
     #[test]
     fn a_confirmed_receiver_already_listed_is_not_doubled() {
         let mut state = listed(&["192.0.2.10", "192.0.2.11"]);
