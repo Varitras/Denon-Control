@@ -153,6 +153,26 @@ fn volume_above_sheet_range_refused_while_maximum_unknown() {
     assert!(is_out_of_range(zone2, &dirac_model()));
 }
 
+/// The refusal named the absolute scale ("85 outside 0..=84") while the user
+/// entered decibels.
+#[test]
+fn volume_above_the_limit_is_reported_in_decibels() {
+    let mut limited = dirac_model();
+    limited.maximum_volume = Some(volume("84"));
+    let main = Command::SetVolume {
+        zone: Zone::Main,
+        volume: volume("85"),
+    };
+    assert_eq!(
+        encode(&main, Some(&limited)),
+        Err(ProtocolError::OutOfRange {
+            value: "5".to_owned(),
+            minimum: "-80".to_owned(),
+            maximum: "4".to_owned(),
+        })
+    );
+}
+
 #[test]
 fn main_zone_maximum_does_not_limit_zone2() {
     let mut limited = dirac_model();
