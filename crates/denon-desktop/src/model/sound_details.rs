@@ -408,6 +408,23 @@ mod tests {
 
     /// Write probe 2026-10-26: both are taken in the modes where AppCommand0300 offers them;
     /// elsewhere the row stays greyed.
+    /// 0 is read in Multi Ch In, but only 1-15 can be set.
+    #[test]
+    fn effect_level_does_not_step_below_one() {
+        let rows = |decibels| {
+            let mut audio = audio_with(&[SoundDetail::EffectLevel(decibels)]);
+            audio
+                .sound_detail_availability
+                .insert(SoundDetailKind::EffectLevel, Availability::Available);
+            sound_detail_rows(&audio)[0].step.clone()
+        };
+        assert_eq!(rows(1).and_then(|step| step.down), None);
+        assert_eq!(
+            rows(0).and_then(|step| step.up),
+            Some(Action::SetSoundDetail(SoundDetail::EffectLevel(1)))
+        );
+    }
+
     #[test]
     fn effect_level_and_delay_time_step() {
         let mut audio = audio_with(&[SoundDetail::EffectLevel(10), SoundDetail::DelayTime(300)]);
