@@ -293,6 +293,17 @@ async fn next_and_previous_are_refused_for_a_station_without_a_session() {
     assert!(receiver.heos_playback_requests().is_empty());
 }
 
+/// The command startup is one-shot: knowing the source (the playback gate reads it) must not
+/// start a HEOS session, or every CLI playback command would open a second connection and read
+/// the whole playback state for nothing.
+#[tokio::test]
+async fn command_startup_opens_no_heos_session() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let _handle = online_for_commands_on_heos(&receiver).await;
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(receiver.heos_connections_opened(), 0);
+}
+
 /// The station check before a skip resolved the music source names
 /// too, so a slow or broken source list failed the skip; only the media kind is needed.
 #[tokio::test]
