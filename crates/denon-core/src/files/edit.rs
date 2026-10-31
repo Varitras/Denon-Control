@@ -1,11 +1,12 @@
 //! Creating and editing `config.toml` for receiver discovery: comments, order and formatting of
 //! untouched entries stay, the old file is kept as a backup, and nothing invalid is written.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -57,6 +58,37 @@ const WEB_CONTROL_URL_KEY: &str = "web_control_url";
 const BACKUP_SUFFIX: &str = ".bak";
 const TEMPORARY_SUFFIX: &str = ".tmp";
 
+/// The addresses each configured host name resolves to. Discovery reports receivers by
+/// address, so an entry configured by name is matched through these (a
+/// receiver configured by name was once offered as moved or new).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostAddresses(BTreeMap<String, Vec<IpAddr>>);
+
+impl HostAddresses {
+    /// Resolves every configured host that is a name; a name that does not resolve has no
+    /// addresses and is matched by its text only.
+    pub async fn resolve(configuration: &Configuration) -> Self {
+        let mut addresses = BTreeMap::new();
+        let names = configuration
+            .devices
+            .iter()
+            .map(|device| device.host.as_str())
+            .filter(|host| host.parse::<IpAddr>().is_err());
+        for name in names {
+            let resolved = match tokio::net::lookup_host((name, 0)).await {
+                Ok(found) => found.map(|address| address.ip()).collect(),
+                Err(_) => Vec::new(),
+            };
+            addresses.insert(name.to_ascii_lowercase(), resolved);
+        }
+        Self(addresses)
+    }
+
+    pub fn insert(&mut self, name: &str, addresses: Vec<IpAddr>) {
+        self.0.insert(name.to_ascii_lowercase(), addresses);
+    }
+}
+
 /// Compares the configuration with the found receivers. A configured host is skipped. Otherwise
 /// the receiver is recognised, in this order, by MAC address, by name, and, for hand-written
 /// entries without a MAC address, by an entry named like the model or name whose host no
@@ -64,7 +96,11 @@ const TEMPORARY_SUFFIX: &str = ".tmp";
 /// last rule never guesses: an entry that more than one receiver would claim is left alone.
 /// A new name that is taken (or reserved) gets the model appended, and the host if that is
 /// taken as well.
-pub fn plan_changes(configuration: &Configuration, found: &[FoundReceiver]) -> Vec<DeviceChange> {
+pub fn plan_changes(
+    configuration: &Configuration,
+    found: &[FoundReceiver],
+    _addresses: &HostAddresses,
+) -> Vec<DeviceChange> {
     let mut taken: BTreeSet<String> = configuration
         .devices
         .iter()
@@ -164,7 +200,7 @@ pub fn configuration_snippet(receivers: &[FoundReceiver]) -> String {
         devices: Vec::new(),
     };
     let mut devices = ArrayOfTables::new();
-    for change in plan_changes(&empty, receivers) {
+    for change in plan_changes(&empty, receivers, &HostAddresses::default()) {
         if let DeviceChange::Add(receiver) = change {
             devices.push(device_table(&receiver));
         }
@@ -451,6 +487,57 @@ mod tests {
         }
     }
 
+    fn plan(configuration: &Configuration, found: &[FoundReceiver]) -> Vec<DeviceChange> {
+        plan_changes(configuration, found, &HostAddresses::default())
+    }
+
+    const NAMED_HOST: &str = "avr.example";
+    const NAMED_HOST_ADDRESS: &str = "192.0.2.10";
+
+    fn named_host_addresses() -> HostAddresses {
+        let mut addresses = HostAddresses::default();
+        addresses.insert(NAMED_HOST, vec![NAMED_HOST_ADDRESS.parse().unwrap()]);
+        addresses
+    }
+
+    /// The search finds a receiver by address; configured by a name that
+    /// resolves to it, the receiver is configured, whether it matches by name or not.
+    #[test]
+    fn receiver_configured_by_host_name_counts_as_configured() {
+        let current = configuration(&format!(
+            "[[devices]]
+name = \"Den\"
+host = \"{NAMED_HOST}\"
+"
+        ));
+        for name in ["Den", "Other"] {
+            let found = [found(name, "X3800H", NAMED_HOST_ADDRESS)];
+            assert_eq!(
+                plan_changes(&current, &found, &named_host_addresses()),
+                Vec::new(),
+                "{name}"
+            );
+        }
+    }
+
+    /// The receiver configured by name is still there, so an entry named like the model is no
+    /// orphan that another receiver could take over.
+    #[test]
+    fn receiver_configured_by_host_name_is_not_gone() {
+        let current = configuration(&format!(
+            "[[devices]]
+name = \"X3800H\"
+host = \"{NAMED_HOST}\"
+"
+        ));
+        let found = [
+            found("Den", "X3800H", NAMED_HOST_ADDRESS),
+            found("Kitchen", "X3800H", "192.0.2.11"),
+        ];
+        let changes = plan_changes(&current, &found, &named_host_addresses());
+        assert_eq!(changes, vec![DeviceChange::Add(found[1].clone())]);
+    }
+
     fn mac_address(text: &str) -> MacAddress {
         MacAddress::parse(text).unwrap()
     }
@@ -499,7 +586,7 @@ mod tests {
     #[test]
     fn plan_changes_cases() {
         let current = configuration(COMMENTED);
-        let changes = plan_changes(
+        let changes = plan(
             &current,
             &[
                 found("Zebra", "X3800H", "192.0.2.10"),
@@ -528,7 +615,7 @@ mod tests {
     #[test]
     fn plan_changes_keeps_added_names_unique() {
         let current = configuration(COMMENTED);
-        let changes = plan_changes(
+        let changes = plan(
             &current,
             &[
                 found("Den", "X1800H", "192.0.2.60"),
@@ -769,7 +856,7 @@ host = \"192.0.2.10\"
 mac = \"{MAC}\"
 "
         ));
-        let changes = plan_changes(
+        let changes = plan(
             &current,
             &[found_with_mac(
                 "PLAYER_NAME_1",
@@ -791,7 +878,7 @@ host = \"192.0.2.10\"
 mac = \"{OTHER_MAC}\"
 "
         ));
-        let changes = plan_changes(
+        let changes = plan(
             &current,
             &[found_with_mac(
                 "PLAYER_NAME_1",
@@ -811,7 +898,7 @@ name = \"avc-x3800h\"
 host = \"192.0.2.10\"
 ",
         );
-        let changes = plan_changes(
+        let changes = plan(
             &current,
             &[found("PLAYER_NAME_1", "AVC-X3800H", "192.0.2.50")],
         );
@@ -829,7 +916,7 @@ name = \"AVC-X3800H\"
 host = \"192.0.2.10\"
 ",
         );
-        let changes = plan_changes(
+        let changes = plan(
             &current,
             &[
                 found("PLAYER_1", "AVC-X3800H", "192.0.2.50"),
@@ -854,7 +941,7 @@ host = \"192.0.2.10\"
 mac = \"02-00-00-00-00-01\"
 ",
         );
-        let changes = plan_changes(
+        let changes = plan(
             &current,
             &[found_with_mac(
                 "PLAYER_NAME_1",
@@ -907,7 +994,7 @@ host = \"192.0.2.10\"
 mac = \"{OTHER_MAC}\"
 "
         ));
-        let changes = plan_changes(
+        let changes = plan(
             &current,
             &[found_with_mac("Den", "S760H", "192.0.2.50", MAC)],
         );

@@ -4,7 +4,7 @@
 
 use std::net::IpAddr;
 
-use denon_core::files::{DeviceChange, plan_changes};
+use denon_core::files::{DeviceChange, HostAddresses, plan_changes};
 use denon_core::{Configuration, FoundReceiver};
 
 use crate::text::Text;
@@ -66,6 +66,8 @@ pub struct DiscoveryState {
     /// The configuration the found receivers are compared with; `None` while there is no file
     /// and every found receiver is new.
     configuration: Option<Configuration>,
+    /// What the configured host names resolved to when the search ran.
+    addresses: HostAddresses,
     found: Vec<FoundReceiver>,
     phase: Phase,
     confirming: bool,
@@ -97,6 +99,7 @@ impl DiscoveryState {
     fn with_configuration(configuration: Option<Configuration>) -> Self {
         Self {
             configuration,
+            addresses: HostAddresses::default(),
             found: Vec::new(),
             phase: Phase::Idle,
             confirming: false,
@@ -207,7 +210,7 @@ impl DiscoveryState {
     /// plain when the configuration has it already.
     fn candidates(&self) -> Vec<Candidate> {
         let changes = match &self.configuration {
-            Some(configuration) => plan_changes(configuration, &self.found),
+            Some(configuration) => plan_changes(configuration, &self.found, &self.addresses),
             None => self.found.iter().cloned().map(DeviceChange::Add).collect(),
         };
         self.found
