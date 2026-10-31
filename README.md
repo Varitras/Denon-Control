@@ -322,9 +322,10 @@ It needs a Rust toolchain with `rustfmt` and `clippy`, plus `cargo-audit` and `c
 
 `crates/denon-core/tests/real_device.rs` and `crates/denon-cli/tests/real_device.rs` talk to a
 physical receiver. They are ignored by default and skip themselves while `DENON_TEST_HOST` is
-unset. Most only read: they send queries, or set a value the receiver already has. The checks that
-change values also need `DENON_TEST_ALLOW_WRITES=1`; each returns every value it changes to the
-value it read at the start, also after a failed step:
+unset. Most only read: they send queries. The checks that send a set (the CLI latency check sets
+the volume the receiver already has) also need `DENON_TEST_ALLOW_WRITES=1` and run only against an
+AVC-X3800H, the model they check the receiver reports before the first write. Each returns every
+value it changes to the value it read at the start, also after a failed step:
 
 ```powershell
 $env:DENON_TEST_HOST = "<receiver address>"
