@@ -527,6 +527,43 @@ mod tests {
         assert_eq!(candidates(&state).len(), 1);
     }
 
+    fn with_mac(host: &str) -> FoundReceiver {
+        FoundReceiver {
+            mac: Some(MacAddress::parse("AA:BB:CC:DD:EE:FF").unwrap()),
+            ..receiver(host)
+        }
+    }
+
+    /// Unchecked by its name, found again by its address; the same
+    /// receiver stays unchecked.
+    #[test]
+    fn an_uncheck_follows_the_receiver_to_its_address() {
+        let mut state = listed(&[]);
+        state.begin_confirm("avr.example");
+        state.finish_confirm("avr.example", Some(with_mac("avr.example")));
+        state.toggle("avr.example");
+
+        assert!(state.begin_search());
+        state.finish_search(vec![with_mac("192.0.2.10")], HostAddresses::default());
+
+        assert_eq!(checked_hosts(&state), Vec::<String>::new());
+    }
+
+    /// Unchecked at its address, then confirmed by its name; confirming
+    /// asks for the receiver.
+    #[test]
+    fn confirming_by_name_checks_the_receiver_unchecked_at_its_address() {
+        let mut state = listed(&[]);
+        state.begin_confirm("192.0.2.10");
+        state.finish_confirm("192.0.2.10", Some(with_mac("192.0.2.10")));
+        state.toggle("192.0.2.10");
+
+        state.begin_confirm("avr.example");
+        state.finish_confirm("avr.example", Some(with_mac("avr.example")));
+
+        assert_eq!(checked_hosts(&state), ["192.0.2.10"]);
+    }
+
     /// Another search kept the receivers but checked them all again.
     #[test]
     fn another_search_keeps_what_the_user_unchecked() {
