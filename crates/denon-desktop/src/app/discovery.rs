@@ -2,7 +2,6 @@
 //! message window's search section and the device menu's search. No window types, so every
 //! transition is testable.
 
-use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 use denon_core::files::{DeviceChange, HostAddresses, plan_changes};
@@ -75,8 +74,9 @@ pub struct DiscoveryState {
     found: Vec<FoundReceiver>,
     /// Receivers confirmed by hand: usually ones the search does not find, so they outlive it.
     confirmed: Vec<FoundReceiver>,
-    /// Hosts the user unchecked; they stay unchecked through another search.
-    unchecked: BTreeSet<String>,
+    /// Receivers the user unchecked; they stay unchecked through another search, also when it
+    /// finds them at another host with the same MAC address.
+    unchecked: Vec<FoundReceiver>,
     phase: Phase,
     confirming: bool,
     notice: Option<Notice>,
@@ -110,7 +110,7 @@ impl DiscoveryState {
             addresses: HostAddresses::default(),
             found: Vec::new(),
             confirmed: Vec::new(),
-            unchecked: BTreeSet::new(),
+            unchecked: Vec::new(),
             phase: Phase::Idle,
             confirming: false,
             notice: None,
@@ -183,10 +183,11 @@ impl DiscoveryState {
         };
         for candidate in candidates.iter_mut().filter(has_check_box) {
             candidate.checked = !candidate.checked;
-            if candidate.checked {
-                self.unchecked.remove(host);
-            } else {
-                self.unchecked.insert(host.to_owned());
+            let receiver = &candidate.receiver;
+            self.unchecked
+                .retain(|known| !same_receiver(known, receiver));
+            if !candidate.checked {
+                self.unchecked.push(receiver.clone());
             }
         }
     }
@@ -214,7 +215,8 @@ impl DiscoveryState {
             return;
         };
         // Confirming a receiver by hand asks for it, even if it was unchecked before.
-        self.unchecked.remove(&receiver.host);
+        self.unchecked
+            .retain(|known| !same_receiver(known, &receiver));
         if !self
             .confirmed
             .iter()
@@ -249,7 +251,11 @@ impl DiscoveryState {
                     Some(DeviceChange::Add(planned)) => planned.clone(),
                     Some(DeviceChange::UpdateHost { .. }) | None => receiver.clone(),
                 };
-                let checked = change.is_some() && !self.unchecked.contains(&receiver.host);
+                let unchecked = self
+                    .unchecked
+                    .iter()
+                    .any(|known| same_receiver(known, &receiver));
+                let checked = change.is_some() && !unchecked;
                 Candidate {
                     receiver,
                     checked,
@@ -290,7 +296,6 @@ impl DiscoveryState {
     }
 }
 
-/// The address the change is about, which is the address of the receiver that caused it.
 /// The same address, or the same MAC address: a receiver confirmed by its name and found again
 /// by its address is one receiver.
 fn same_receiver(first: &FoundReceiver, second: &FoundReceiver) -> bool {
@@ -298,6 +303,7 @@ fn same_receiver(first: &FoundReceiver, second: &FoundReceiver) -> bool {
     first.host == second.host || same_mac
 }
 
+/// The address the change is about, which is the address of the receiver that caused it.
 fn change_host(change: &DeviceChange) -> &str {
     match change {
         DeviceChange::Add(receiver) => &receiver.host,
