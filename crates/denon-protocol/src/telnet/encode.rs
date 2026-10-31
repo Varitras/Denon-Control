@@ -9,7 +9,7 @@ use crate::level::LEVEL_ZERO;
 use crate::sound_detail::SETTABLE_SOUND_DETAILS;
 use crate::sound_mode_menu::is_directly_settable;
 use crate::speaker_setup::{CROSSOVER_HERTZ, MAXIMUM_DISTANCE_RAW, TACTILE_LEVEL_DECIBELS};
-use crate::volume::MAXIMUM_SET_VOLUME;
+use crate::volume::{DECIBEL_OFFSET, MAXIMUM_SET_VOLUME};
 use crate::zone2_setting::{
     SETTABLE_ZONE2_SETTINGS, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone2Setting,
 };
@@ -489,7 +489,12 @@ fn set_volume(
         return Err(unsupported(ZONE2_WHOLE_DECIBELS));
     }
     if volume.absolute() > maximum {
-        return Err(out_of_range(volume.absolute(), 0, maximum));
+        // In decibels, like every other range error: the user enters decibels.
+        return Err(out_of_range(
+            volume.decibels(),
+            -DECIBEL_OFFSET,
+            maximum - DECIBEL_OFFSET,
+        ));
     }
     Ok(format!("{}{}", volume_prefix(zone), volume.to_telnet()))
 }
