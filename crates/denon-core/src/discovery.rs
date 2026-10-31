@@ -352,6 +352,25 @@ mod tests {
         }
     }
 
+    /// The HEOS player name becomes the name of a config entry, so a
+    /// control character from the receiver must not reach it.
+    #[test]
+    fn a_player_name_with_control_characters_is_flattened() {
+        let player = HeosPlayer {
+            pid: 1,
+            name: "Living\nroom\u{1b}".to_owned(),
+            model: "Model".to_owned(),
+            ip: "192.0.2.10".to_owned(),
+            version: "1".to_owned(),
+        };
+        let confirmed = Confirmed {
+            model: "Model".to_owned(),
+            mac: None,
+        };
+        let found = receiver_named_by(&[player], "192.0.2.10".to_owned(), confirmed);
+        assert_eq!(found.name, "Living room");
+    }
+
     #[test]
     fn receivers_sort_by_address_numerically() {
         let mut found = [
