@@ -597,6 +597,24 @@ async fn now_playing_names_its_music_source() {
     assert!(result.stdout.contains("TuneIn"), "{}", result.stdout);
 }
 
+/// Text from the receiver reached the terminal raw, so a control sequence in
+/// a title could clear the screen or recolour it.
+#[tokio::test(start_paused = true)]
+async fn control_characters_from_the_receiver_do_not_reach_the_terminal() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
+    receivers[0].set_now_playing_song("SONG\u{1b}[2J\u{7}");
+    let result = run_in(environment, &["read", "now-playing"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(result.stdout.contains("SONG"), "{}", result.stdout);
+    assert!(
+        !result.stdout.contains(['\u{1b}', '\u{7}']),
+        "{:?}",
+        result.stdout
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn read_now_playing_without_heos_source_says_so() {
     let (_receivers, environment, _workspace) =
