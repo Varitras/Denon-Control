@@ -303,7 +303,7 @@ mod tests {
 
     const PLAYERS: &str = r#"{"heos":{"command":"player/get_players","result":"success","message":""},"payload":[{"name":"PLAYER","pid":1,"model":"M","ip":"127.0.0.1","version":"1"}]}"#;
 
-    /// A peer that answers the player list and then every command with `reply_without_result`.
+    /// A peer that answers the player list and then every command with `reply_to_command`.
     async fn peer(reply_to_command: &'static str) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().expect("address").port();

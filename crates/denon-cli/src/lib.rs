@@ -203,7 +203,7 @@ async fn execute(
 }
 
 /// The configuration file, its devices and the `--device` selection; every action except
-/// HEOS discovery needs them.
+/// `discover` needs them.
 fn configured(
     cli: &Cli,
     environment: &Environment,

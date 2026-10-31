@@ -234,8 +234,9 @@ pub struct ReceiverHandle {
 
 impl ReceiverHandle {
     /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
-    /// passed (1 s; 3 s for the slow zone 2 and sound mode commands). Fails at once while the
-    /// receiver is not online.
+    /// passed (1 s; 3 s for zone 2 power-on, source and quick select, sound mode commands,
+    /// speaker setup lists and the speaker preset). Fails at once while the receiver is not
+    /// online.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
         let (reply, answer) = oneshot::channel();
@@ -603,7 +604,8 @@ impl Actor {
         }
     }
 
-    /// Clamped to `now`: a past instant would make the timer fire on every loop turn.
+    /// The earliest due instant, possibly past; the loop does not spin on it because `on_timer`
+    /// consumes every item that is due.
     fn next_wake_at(&self, now: Instant) -> Option<Instant> {
         let queue = self
             .writer

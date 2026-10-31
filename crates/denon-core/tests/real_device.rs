@@ -1,7 +1,7 @@
 //! Checks against a physical receiver. They run only with `DENON_TEST_HOST=<address>` and
-//! `--ignored`; the address never enters the repository. The one check that writes also needs
-//! `DENON_TEST_ALLOW_WRITES=1`; it returns every value it changes to flat, also after a failed
-//! step.
+//! `--ignored`; the address never enters the repository. The checks that write (zone 2, speaker
+//! setup, set values, upmixer selection, HEOS playback) also need `DENON_TEST_ALLOW_WRITES=1`;
+//! each returns every value it changes to the value it read at the start.
 
 use std::time::Duration;
 

@@ -12,7 +12,8 @@ use super::Auxiliary;
 use crate::error::Error;
 use crate::heos_link::HeosLink;
 
-/// Updates wait for the actor rather than pile up; the newest state is re-read on each event.
+/// Updates wait for the actor rather than pile up; each carries the session's whole current
+/// playback state, so a later one supersedes an earlier one.
 const UPDATE_CAPACITY: usize = 1;
 /// One command at a time: the row of the app is locked while one is pending.
 const COMMAND_CAPACITY: usize = 1;

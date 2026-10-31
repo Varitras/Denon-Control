@@ -50,8 +50,9 @@ A Rust library for reading and controlling Denon AV receivers over the local net
 - Sends typed commands and waits for the receiver's confirming line; a command the receiver
   ignores (for example volume while the zone is in standby) fails with an error after one second,
   or after three seconds for zone 2 power-on, source and quick select, which the receiver
-  confirms only after about two seconds, and for a speaker preset switch, confirmed after up to
-  two seconds.
+  confirms only after about two seconds, for a speaker preset switch, confirmed after up to
+  two seconds, for sound mode commands (echo after about 1.1 s) and for the speaker setup
+  lists.
 - Reads auxiliary data over HTTP (device information, Web Control setup pages, the Dirac slot
   list, the input signal and speaker map) and over the HEOS CLI on TCP port 1255 (now playing,
   playback control and player discovery).
@@ -96,6 +97,12 @@ be unique; a device may not be named `all`.
 
 An entry may also carry `mac = "AA:BB:CC:DD:EE:FF"` (optional). Receiver discovery writes it so a
 receiver that got a new address is recognised and updated instead of being added a second time.
+
+An entry may also carry `web_control_url`, for example `"https://192.0.2.10:10443"`
+(optional). Without it the program finds Web Control by itself: `http://<host>:11080` on the
+2022 models, `https://<host>:10443` on older ones. The URL must name the same host as `host`
+and carry no path, query or fragment; receiver discovery moves it along when the address
+changes.
 
 ### Usage
 

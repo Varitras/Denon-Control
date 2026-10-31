@@ -823,7 +823,6 @@ fn replace_same_kind(lines: &mut Vec<String>, change: &StateChange, line: &str) 
     }
 }
 
-/// First word of a line, the family a static query answers by prefix.
 /// How late the device echoes a set; `None` for an answer at once.
 fn echo_delay(line: &str) -> Option<Duration> {
     if line == SOUND_MODE_MENU_QUERY {
@@ -867,6 +866,7 @@ fn volume_limit_pair(line: &str) -> Option<VolumeLimitPair> {
     }
 }
 
+/// First word of a line, the family a static query answers by prefix.
 fn family_token(line: &str) -> &str {
     line.split(' ').next().unwrap_or(line)
 }
@@ -928,8 +928,7 @@ mod tests {
             .expect("connect to simulator")
     }
 
-    /// As in a session, the first command follows the accepted connection: a command waiting
-    /// before the simulator reads has no known arrival and is not judged.
+    /// As in a session, the first command follows the accepted connection by a paced gap.
     async fn served(receiver: &SimulatedReceiver, connections: usize) {
         receiver.wait_for_telnet_clients(connections).await;
         tokio::time::sleep(PACED_GAP).await;
@@ -1219,8 +1218,6 @@ mod tests {
         assert_eq!(receiver.lost_commands(), 0);
     }
 
-    /// Probe 2026-10-24 (X3800H): a query 30 ms after another client's query was answered every
-    /// time; the 100 ms rule holds per connection only.
     /// On the real clock a busy test machine delays the simulator's reads by
     /// tens of milliseconds, so it cannot tell a 30 ms gap from a 120 ms one. The 100 ms rule
     /// is judged with the paused clock only, where the gaps are exact.
@@ -1237,6 +1234,8 @@ mod tests {
         assert_eq!(echoes, ["MV50", "MV51"]);
     }
 
+    /// Probe 2026-10-24 (X3800H): a query 30 ms after another client's query was answered every
+    /// time; the 100 ms rule holds per connection only.
     #[tokio::test(start_paused = true)]
     async fn another_clients_command_does_not_drop_the_next_one() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
