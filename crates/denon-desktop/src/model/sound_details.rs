@@ -406,8 +406,6 @@ mod tests {
         assert_eq!(controls, SETTABLE_SOUND_DETAILS.len());
     }
 
-    /// Write probe 2026-10-26: both are taken in the modes where AppCommand0300 offers them;
-    /// elsewhere the row stays greyed.
     /// 0 is read in Multi Ch In, but only 1-15 can be set.
     #[test]
     fn effect_level_does_not_step_below_one() {
@@ -425,6 +423,8 @@ mod tests {
         );
     }
 
+    /// Write probe 2026-10-26: both are taken in the modes where AppCommand0300 offers them;
+    /// elsewhere the row stays greyed.
     #[test]
     fn effect_level_and_delay_time_step() {
         let mut audio = audio_with(&[SoundDetail::EffectLevel(10), SoundDetail::DelayTime(300)]);

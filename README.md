@@ -258,7 +258,7 @@ A tab shows three columns (stacked in a narrow window):
   not reachable or the receiver does not confirm, by stepping through the receiver's modes from
   the nearest basic mode before it, which takes a few seconds (when the receiver's own step
   order does not lead to the entry, the app says so) —
-  otherwise a fixed list of the protocol's modes —, Dirac slot (with the active slot's filter), tone control, subwoofer
+  otherwise a fixed list of the basic modes the receiver takes as a direct set —, Dirac slot (with the active slot's filter), tone control, subwoofer
   levels, LFE and the channel levels the receiver has reported (in steps within its range), and,
   shown only because the receiver does not accept them over the network, Dynamic EQ, Dynamic
   Volume, MultEQ, reference level, Cinema EQ, dynamic compression and loudness management (greyed

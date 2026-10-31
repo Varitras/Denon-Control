@@ -652,8 +652,8 @@ pub fn sound_mode_menu_view(
     groups
 }
 
-/// The sound modes the dashboard offers, grouped for the picker. Every known mode is in exactly
-/// one group.
+/// Every known sound mode in its picker group, exactly once; the menu view sorts the receiver's
+/// entries by it.
 pub fn sound_mode_groups() -> &'static [(Text, &'static [KnownSoundMode])] {
     SOUND_MODE_GROUPS
 }
