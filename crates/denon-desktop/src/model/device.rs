@@ -169,6 +169,10 @@ impl DeviceModel {
         if back_online && self.speaker_setup_details.is_some() {
             self.speaker_setup_reread = true;
         }
+        // A notice answers a request of the lost connection; the controls are live again.
+        if back_online {
+            self.notice = None;
+        }
         self.connection = connection;
     }
 
