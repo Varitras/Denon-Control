@@ -110,7 +110,9 @@ pub async fn run(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Outcome {
-    match execute(&cli, &environment, stop, stdout, stderr).await {
+    let mut stdout = output::Printable(stdout);
+    let mut stderr = output::Printable(stderr);
+    match execute(&cli, &environment, stop, &mut stdout, &mut stderr).await {
         Ok(outcome) => outcome,
         Err(error) => {
             // A closed stderr leaves nowhere to report to; the exit code still tells.
@@ -201,7 +203,7 @@ async fn execute(
 }
 
 /// The configuration file, its devices and the `--device` selection; every action except
-/// HEOS discovery needs them.
+/// `discover` needs them.
 fn configured(
     cli: &Cli,
     environment: &Environment,

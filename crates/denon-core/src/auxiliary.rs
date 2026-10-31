@@ -1,5 +1,6 @@
-//! Reads that complement the Telnet state: device info on 8080, Web Control `/ajax`,
-//! AppCommand, Dirac Live and HEOS now playing and playback.
+//! Everything besides Telnet: reads of device info on 8080, Web Control `/ajax`, AppCommand,
+//! Dirac Live and HEOS now playing and playback, and two kinds of writes, the Web Control sound
+//! mode selection (`set_config`) and the HEOS playback commands.
 
 mod heos_playback;
 
@@ -68,7 +69,7 @@ pub(crate) struct Auxiliary {
     http: Result<DeviceHttp, Error>,
     configured_web_control: Option<String>,
     web_control: OnceCell<String>,
-    /// Serialises the auxiliary reads of this receiver.
+    /// Serialises the auxiliary reads and writes of this receiver.
     turn: Mutex<()>,
     queue_idle: watch::Receiver<bool>,
     capabilities: watch::Receiver<Option<Capabilities>>,

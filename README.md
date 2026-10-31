@@ -50,8 +50,9 @@ A Rust library for reading and controlling Denon AV receivers over the local net
 - Sends typed commands and waits for the receiver's confirming line; a command the receiver
   ignores (for example volume while the zone is in standby) fails with an error after one second,
   or after three seconds for zone 2 power-on, source and quick select, which the receiver
-  confirms only after about two seconds, and for a speaker preset switch, confirmed after up to
-  two seconds.
+  confirms only after about two seconds, for a speaker preset switch, confirmed after up to
+  two seconds, for sound mode commands (echo after about 1.1 s) and for the speaker setup
+  lists.
 - Reads auxiliary data over HTTP (device information, Web Control setup pages, the Dirac slot
   list, the input signal and speaker map) and over the HEOS CLI on TCP port 1255 (now playing,
   playback control and player discovery).
@@ -62,7 +63,7 @@ A Rust library for reading and controlling Denon AV receivers over the local net
 | Crate | Purpose |
 | --- | --- |
 | `denon-protocol` | Pure protocol logic: parsing and encoding of Telnet lines, XML and JSON replies, typed state. No I/O. |
-| `denon-core` | Connection handling, receiver state and events, auxiliary reads, configuration. Applications depend on this crate only. `Receiver::spawn_with(device, Startup::Commands)` skips the full state synchronisation (it reads only power and the volume of each zone) for one-shot commands. |
+| `denon-core` | Connection handling, receiver state and events, auxiliary reads, configuration. Applications depend on this crate only. `Receiver::spawn_with(device, Startup::Commands)` skips the full state synchronisation (it reads only power and the volume of each zone) and never follows HEOS, for one-shot commands. |
 | `denon-cli` | The `denon` command-line program. Depends on `denon-core` only. |
 | `denon-desktop` | The `denon-desktop` window program. Depends on `denon-core` only. |
 
@@ -97,6 +98,12 @@ be unique; a device may not be named `all`.
 An entry may also carry `mac = "AA:BB:CC:DD:EE:FF"` (optional). Receiver discovery writes it so a
 receiver that got a new address is recognised and updated instead of being added a second time.
 
+An entry may also carry `web_control_url`, for example `"https://192.0.2.10:10443"`
+(optional). Without it the program finds Web Control by itself: `http://<host>:11080` on the
+2022 models, `https://<host>:10443` on older ones. The URL must name the same host as `host`
+and carry no path, query or fragment; receiver discovery moves it along when the address
+changes.
+
 ### Usage
 
 ```text
@@ -119,7 +126,7 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `volume up\|down [count]` | Step the volume (main zone 0.5 dB, zone 2 1 dB per step); `count` is at least 1 (default 1). Without `--loud`, stepping up stops before the step that would pass 0 dB (exit code 2), and is refused while the zone's volume is unknown. |
 | `mute on\|off [-z 2]` | Mute or unmute a zone. |
 | `source <token>` | Select the input of the main zone, for example `bd`, `tv`, `sat/cbl` (case-insensitive). |
-| `sound-mode <token>` | Select a sound mode (case-insensitive). |
+| `sound-mode <token>` | Select a sound mode the receiver takes as a direct set (case-insensitive): `stereo`, `mch stereo`, `direct`, `pure direct`, `auro2dsurr`, `mono movie`, `rock arena`, `jazz club`, `matrix`, `video game`. The receiver ignores the other modes as a set or lands on another one; the desktop app selects those from the receiver's menu. |
 | `tone on\|off` | Tone control. |
 | `bass <dB>`, `treble <dB>` | Tone levels in whole dB. |
 | `subwoofer <1-4> <dB>` | Level of one subwoofer. |
@@ -127,8 +134,8 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `dirac <slot>\|off` | Select a Dirac filter slot. |
 | `quick <n>` | Recall a quick select slot; storing a slot is not possible. |
 | `sleep <minutes>\|off [-z 2]` | Sleep timer. |
-| `play`, `pause`, `stop` | Control what HEOS plays (network audio, source `NET`, such as a streaming service or a station); HEOS confirms each command. HEOS stops a station when asked to pause. |
-| `next`, `previous` | Skip within the HEOS source; a station cannot skip (the receiver refuses next). |
+| `play`, `pause`, `stop` | Control what HEOS plays (network audio, source `NET`, such as a streaming service or a station); HEOS confirms each command. Refused while the main zone plays another source. HEOS stops a station when asked to pause. |
+| `next`, `previous` | Skip within the HEOS source; refused for a station, which cannot skip. |
 | `repeat off\|all\|one`, `shuffle on\|off` | Play mode of the HEOS source. |
 | `status` | Overview: power, volume, mute, source, sound mode, input signal, Dirac slot, zone 2. |
 | `watch [--unrecognised]` | Stream changes until Ctrl+C. |
@@ -251,7 +258,7 @@ A tab shows three columns (stacked in a narrow window):
   not reachable or the receiver does not confirm, by stepping through the receiver's modes from
   the nearest basic mode before it, which takes a few seconds (when the receiver's own step
   order does not lead to the entry, the app says so) —
-  otherwise a fixed list of the protocol's modes —, Dirac slot (with the active slot's filter), tone control, subwoofer
+  otherwise a fixed list of the basic modes the receiver takes as a direct set —, Dirac slot (with the active slot's filter), tone control, subwoofer
   levels, LFE and the channel levels the receiver has reported (in steps within its range), and,
   shown only because the receiver does not accept them over the network, Dynamic EQ, Dynamic
   Volume, MultEQ, reference level, Cinema EQ, dynamic compression and loudness management (greyed

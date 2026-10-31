@@ -4,7 +4,7 @@
 
 use std::net::IpAddr;
 
-use denon_core::files::{DeviceChange, plan_changes};
+use denon_core::files::{DeviceChange, HostAddresses, plan_changes};
 use denon_core::{Configuration, FoundReceiver};
 
 use crate::text::Text;
@@ -44,6 +44,8 @@ pub enum Notice {
     ConfigurationUnreadable,
     /// `config.toml` differs from what the found receivers were compared with.
     ConfigurationChanged,
+    /// `config.toml` differs from what the rename or remove dialog was opened against.
+    DialogConfigurationChanged,
 }
 
 impl Notice {
@@ -57,6 +59,7 @@ impl Notice {
             Self::EditFailed => (Text::NoticeEditFailed, None),
             Self::ConfigurationUnreadable => (Text::NoticeConfigurationUnreadable, None),
             Self::ConfigurationChanged => (Text::NoticeConfigurationChanged, None),
+            Self::DialogConfigurationChanged => (Text::NoticeDialogConfigurationChanged, None),
         }
     }
 }
@@ -66,7 +69,14 @@ pub struct DiscoveryState {
     /// The configuration the found receivers are compared with; `None` while there is no file
     /// and every found receiver is new.
     configuration: Option<Configuration>,
+    /// What the configured host names resolved to when the search ran.
+    addresses: HostAddresses,
     found: Vec<FoundReceiver>,
+    /// Receivers confirmed by hand: usually ones the search does not find, so they outlive it.
+    confirmed: Vec<FoundReceiver>,
+    /// Receivers the user unchecked; they stay unchecked through another search, also when it
+    /// finds them at another host with the same MAC address.
+    unchecked: Vec<FoundReceiver>,
     phase: Phase,
     confirming: bool,
     notice: Option<Notice>,
@@ -97,7 +107,10 @@ impl DiscoveryState {
     fn with_configuration(configuration: Option<Configuration>) -> Self {
         Self {
             configuration,
+            addresses: HostAddresses::default(),
             found: Vec::new(),
+            confirmed: Vec::new(),
+            unchecked: Vec::new(),
             phase: Phase::Idle,
             confirming: false,
             notice: None,
@@ -141,8 +154,19 @@ impl DiscoveryState {
         true
     }
 
-    pub fn finish_search(&mut self, found: Vec<FoundReceiver>) {
+    /// `addresses` are what the configured host names resolved to during the search.
+    pub fn finish_search(&mut self, found: Vec<FoundReceiver>, addresses: HostAddresses) {
         self.found = found;
+        for receiver in &self.confirmed {
+            if !self
+                .found
+                .iter()
+                .any(|known| same_receiver(known, receiver))
+            {
+                self.found.push(receiver.clone());
+            }
+        }
+        self.addresses = addresses;
         self.phase = if self.found.is_empty() {
             Phase::NothingFound
         } else {
@@ -159,6 +183,12 @@ impl DiscoveryState {
         };
         for candidate in candidates.iter_mut().filter(has_check_box) {
             candidate.checked = !candidate.checked;
+            let receiver = &candidate.receiver;
+            self.unchecked
+                .retain(|known| !same_receiver(known, receiver));
+            if !candidate.checked {
+                self.unchecked.push(receiver.clone());
+            }
         }
     }
 
@@ -184,30 +214,31 @@ impl DiscoveryState {
             self.notice = Some(Notice::NotAReceiver(host.to_owned()));
             return;
         };
-        let previous = match std::mem::replace(&mut self.phase, Phase::Idle) {
-            Phase::Listed(candidates) => candidates,
-            Phase::Idle | Phase::Searching | Phase::NothingFound => Vec::new(),
-        };
-        let host = receiver.host.clone();
-        if !self.found.iter().any(|known| known.host == host) {
+        // Confirming a receiver by hand asks for it, even if it was unchecked before.
+        self.unchecked
+            .retain(|known| !same_receiver(known, &receiver));
+        if !self
+            .confirmed
+            .iter()
+            .any(|known| same_receiver(known, &receiver))
+        {
+            self.confirmed.push(receiver.clone());
+        }
+        if !self
+            .found
+            .iter()
+            .any(|known| same_receiver(known, &receiver))
+        {
             self.found.push(receiver);
         }
-        let mut candidates = self.candidates();
-        for candidate in &mut candidates {
-            let was_unchecked = previous.iter().any(|earlier| {
-                earlier.receiver.host == candidate.receiver.host && !earlier.checked
-            });
-            let confirmed = candidate.receiver.host == host;
-            candidate.checked = candidate.change.is_some() && (confirmed || !was_unchecked);
-        }
-        self.phase = Phase::Listed(candidates);
+        self.phase = Phase::Listed(self.candidates());
     }
 
     /// One candidate per found receiver, in the order found: checked when it brings a change,
     /// plain when the configuration has it already.
     fn candidates(&self) -> Vec<Candidate> {
         let changes = match &self.configuration {
-            Some(configuration) => plan_changes(configuration, &self.found),
+            Some(configuration) => plan_changes(configuration, &self.found, &self.addresses),
             None => self.found.iter().cloned().map(DeviceChange::Add).collect(),
         };
         self.found
@@ -220,9 +251,14 @@ impl DiscoveryState {
                     Some(DeviceChange::Add(planned)) => planned.clone(),
                     Some(DeviceChange::UpdateHost { .. }) | None => receiver.clone(),
                 };
+                let unchecked = self
+                    .unchecked
+                    .iter()
+                    .any(|known| same_receiver(known, &receiver));
+                let checked = change.is_some() && !unchecked;
                 Candidate {
                     receiver,
-                    checked: change.is_some(),
+                    checked,
                     change: change.cloned(),
                 }
             })
@@ -260,6 +296,13 @@ impl DiscoveryState {
     }
 }
 
+/// The same address, or the same MAC address: a receiver confirmed by its name and found again
+/// by its address is one receiver.
+fn same_receiver(first: &FoundReceiver, second: &FoundReceiver) -> bool {
+    let same_mac = first.mac.is_some() && first.mac == second.mac;
+    first.host == second.host || same_mac
+}
+
 /// The address the change is about, which is the address of the receiver that caused it.
 fn change_host(change: &DeviceChange) -> &str {
     match change {
@@ -293,7 +336,7 @@ fn is_host_label(label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use denon_core::files::DeviceChange;
-    use denon_core::{Configuration, DeviceConfiguration, FoundReceiver};
+    use denon_core::{Configuration, DeviceConfiguration, FoundReceiver, MacAddress};
 
     use super::*;
 
@@ -309,7 +352,10 @@ mod tests {
     fn listed(hosts: &[&str]) -> DiscoveryState {
         let mut state = DiscoveryState::new();
         assert!(state.begin_search());
-        state.finish_search(hosts.iter().map(|host| receiver(host)).collect());
+        state.finish_search(
+            hosts.iter().map(|host| receiver(host)).collect(),
+            HostAddresses::default(),
+        );
         state
     }
 
@@ -450,6 +496,95 @@ mod tests {
         assert!(state.can_apply());
     }
 
+    /// A receiver entered by hand is usually one the search does not find, so
+    /// searching again must not drop it.
+    #[test]
+    fn a_confirmed_receiver_stays_listed_after_another_search() {
+        let mut state = listed(&[]);
+        state.begin_confirm("192.0.2.10");
+        state.finish_confirm("192.0.2.10", Some(receiver("192.0.2.10")));
+
+        assert!(state.begin_search());
+        state.finish_search(vec![receiver("192.0.2.11")], HostAddresses::default());
+
+        assert_eq!(checked_hosts(&state), ["192.0.2.11", "192.0.2.10"]);
+    }
+
+    /// Confirmed by its name, found again by its address; the MAC
+    /// address says it is one receiver, which must not be offered twice.
+    #[test]
+    fn a_receiver_confirmed_by_name_and_found_by_address_is_listed_once() {
+        let mac = Some(MacAddress::parse("AA:BB:CC:DD:EE:FF").unwrap());
+        let by_name = FoundReceiver {
+            mac: mac.clone(),
+            ..receiver("avr.example")
+        };
+        let by_address = FoundReceiver {
+            mac,
+            ..receiver("192.0.2.10")
+        };
+        let mut state = listed(&[]);
+        state.begin_confirm("avr.example");
+        state.finish_confirm("avr.example", Some(by_name));
+
+        assert!(state.begin_search());
+        state.finish_search(vec![by_address], HostAddresses::default());
+
+        assert_eq!(candidates(&state).len(), 1);
+    }
+
+    fn with_mac(host: &str) -> FoundReceiver {
+        FoundReceiver {
+            mac: Some(MacAddress::parse("AA:BB:CC:DD:EE:FF").unwrap()),
+            ..receiver(host)
+        }
+    }
+
+    /// Unchecked by its name, found again by its address; the same
+    /// receiver stays unchecked.
+    #[test]
+    fn an_uncheck_follows_the_receiver_to_its_address() {
+        let mut state = listed(&[]);
+        state.begin_confirm("avr.example");
+        state.finish_confirm("avr.example", Some(with_mac("avr.example")));
+        state.toggle("avr.example");
+
+        assert!(state.begin_search());
+        state.finish_search(vec![with_mac("192.0.2.10")], HostAddresses::default());
+
+        assert_eq!(checked_hosts(&state), Vec::<String>::new());
+    }
+
+    /// Unchecked at its address, then confirmed by its name; confirming
+    /// asks for the receiver.
+    #[test]
+    fn confirming_by_name_checks_the_receiver_unchecked_at_its_address() {
+        let mut state = listed(&[]);
+        state.begin_confirm("192.0.2.10");
+        state.finish_confirm("192.0.2.10", Some(with_mac("192.0.2.10")));
+        state.toggle("192.0.2.10");
+
+        state.begin_confirm("avr.example");
+        state.finish_confirm("avr.example", Some(with_mac("avr.example")));
+
+        assert_eq!(checked_hosts(&state), ["192.0.2.10"]);
+    }
+
+    /// Another search kept the receivers but checked them all again.
+    #[test]
+    fn another_search_keeps_what_the_user_unchecked() {
+        let mut state = listed(&["192.0.2.10", "192.0.2.11"]);
+        state.toggle("192.0.2.10");
+
+        assert!(state.begin_search());
+        state.finish_search(
+            vec![receiver("192.0.2.10"), receiver("192.0.2.11")],
+            HostAddresses::default(),
+        );
+
+        assert_eq!(checked_hosts(&state), ["192.0.2.11"]);
+    }
+
     #[test]
     fn a_confirmed_receiver_already_listed_is_not_doubled() {
         let mut state = listed(&["192.0.2.10", "192.0.2.11"]);
@@ -499,12 +634,30 @@ mod tests {
         };
         let mut state = DiscoveryState::editing(configuration);
         assert!(state.begin_search());
-        state.finish_search(vec![
-            named_receiver("Alpha", "192.0.2.11"),
-            named_receiver("Gamma", "192.0.2.30"),
-            named_receiver("Beta", "192.0.2.20"),
-        ]);
+        state.finish_search(
+            vec![
+                named_receiver("Alpha", "192.0.2.11"),
+                named_receiver("Gamma", "192.0.2.30"),
+                named_receiver("Beta", "192.0.2.20"),
+            ],
+            HostAddresses::default(),
+        );
         state
+    }
+
+    /// Found by address, configured by a name that resolves to it.
+    #[test]
+    fn a_receiver_configured_by_host_name_is_listed_as_configured() {
+        let configuration = Configuration {
+            devices: vec![configured("Den", "avr.example")],
+        };
+        let mut addresses = HostAddresses::default();
+        addresses.insert("avr.example", vec!["192.0.2.10".parse().unwrap()]);
+        let mut state = DiscoveryState::editing(configuration);
+        assert!(state.begin_search());
+        state.finish_search(vec![named_receiver("Den", "192.0.2.10")], addresses);
+        assert_eq!(candidates(&state)[0].change, None);
+        assert!(!state.can_apply());
     }
 
     fn candidates(state: &DiscoveryState) -> &[Candidate] {
@@ -568,7 +721,10 @@ mod tests {
         let mut state = DiscoveryState::editing(configuration);
         assert!(state.begin_search());
 
-        state.finish_search(vec![named_receiver("Beta", "192.0.2.20")]);
+        state.finish_search(
+            vec![named_receiver("Beta", "192.0.2.20")],
+            HostAddresses::default(),
+        );
 
         assert!(!state.can_apply());
         assert!(state.checked_changes().is_empty());

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use denon_protocol::{
-    HeosMessage, HeosPlayback, NowPlaying, PlayMode, PlaybackCommand, PlaybackEvent,
+    HeosMessage, HeosPlayback, MediaKind, NowPlaying, PlayMode, PlaybackCommand, PlaybackEvent,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -12,7 +12,8 @@ use super::Auxiliary;
 use crate::error::Error;
 use crate::heos_link::HeosLink;
 
-/// Updates wait for the actor rather than pile up; the newest state is re-read on each event.
+/// Updates wait for the actor rather than pile up; each carries the session's whole current
+/// playback state, so a later one supersedes an earlier one.
 const UPDATE_CAPACITY: usize = 1;
 /// One command at a time: the row of the app is locked while one is pending.
 const COMMAND_CAPACITY: usize = 1;
@@ -62,6 +63,22 @@ impl Drop for HeosSession {
     }
 }
 
+/// A station cannot skip (probe 2026-10-28: next fails, previous answers success and does
+/// nothing), so the kind is read on the same link right before a skip, on the session and on a
+/// one-shot link alike (the one-shot path once reported success).
+async fn send_playback(link: &mut HeosLink, command: PlaybackCommand) -> Result<(), Error> {
+    let skips = matches!(command, PlaybackCommand::Next | PlaybackCommand::Previous);
+    if skips {
+        let media = unless_refused(link.now_playing_media().await)?.flatten();
+        if media.is_some_and(|media| media.kind == Some(MediaKind::Station)) {
+            return Err(Error::Unsupported(
+                "next and previous are not available for a station".to_owned(),
+            ));
+        }
+    }
+    link.send_playback(command).await
+}
+
 fn ended() -> Error {
     Error::Connection("the HEOS source ended".to_owned())
 }
@@ -80,14 +97,14 @@ impl Auxiliary {
     }
 
     /// Sends the command over the actor's session when one runs, else over a connection of
-    /// its own: a one-shot command startup never reads the source and so never opens one.
+    /// its own: a one-shot command startup never opens a session.
     pub(crate) async fn control_playback(&self, command: PlaybackCommand) -> Result<(), Error> {
         let session = self.playback_commands();
         let Some(session) = session else {
             let _turn = self.take_turn().await?;
             let mut link = HeosLink::connect(&self.host, self.ports.heos).await?;
             link.find_own_player(&self.host).await?;
-            return link.send_playback(command).await;
+            return send_playback(&mut link, command).await;
         };
         let (reply, answer) = oneshot::channel();
         session
@@ -158,7 +175,7 @@ impl Auxiliary {
     ) -> Result<(), Error> {
         let result = {
             let _turn = self.take_turn().await?;
-            link.send_playback(request.command).await
+            send_playback(link, request.command).await
         };
         let broken = match &result {
             Err(Error::Connection(reason)) => Some(Error::Connection(reason.clone())),

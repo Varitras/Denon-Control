@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use denon_core::{
     Changed, Command, Configuration, ConnectionState, DeviceConfiguration, EVENT_CHANNEL_CAPACITY,
-    Error, Event, KnownSoundModeCategory, PlaybackCommand, SimulatedReceiver, SimulatorProfile,
-    Volume, Zone,
+    Error, Event, KnownSoundModeCategory, KnownSource, PlaybackCommand, SimulatedReceiver,
+    SimulatorProfile, Source, Volume, Zone,
 };
 use denon_desktop::bridge::{Bridge, BridgeMessage, SHUTDOWN_DEADLINE, SubmitError};
 use denon_desktop::model::action::ControlId;
@@ -228,6 +228,21 @@ async fn a_sound_mode_menu_entry_is_selected_through_the_core() {
 async fn bridge_returns_the_playback_result() {
     let mut harness = Harness::started_online().await;
     harness.simulator.inject_line("SINET");
+    // The core refuses playback until it knows the main zone plays the HEOS source.
+    harness
+        .wait_for(|message| {
+            matches!(
+                message,
+                BridgeMessage::Event {
+                    event: Event::Changed(Changed::ZoneSource {
+                        zone: Zone::Main,
+                        source: Source::Known(KnownSource::Network),
+                    }),
+                    ..
+                }
+            )
+        })
+        .await;
     let request = harness.request();
     harness
         .bridge

@@ -1,12 +1,12 @@
+/// Families seen only in the burst after `SPPR <n>` (write probe 2026-10-25).
+const PRESET_SWITCH_SETUP: &str =
+    "speaker setup value sent after a speaker preset switch; meaning undocumented, not modelled";
+
 /// Telnet line families that carry no part of the state model: exact family token (with the
 /// separator where the device sends one) and the reason. Matching lines parse to
 /// `StateChange::Ignored` without their payload, because several of these families carry
 /// addresses or user-given names (`NSET`, `NSFRN`, `R1`, `R2`, `SSQS`). A parse rule with a
 /// longer matching prefix wins over an entry here.
-/// Families seen only in the burst after `SPPR <n>` (write probe 2026-10-25).
-const PRESET_SWITCH_SETUP: &str =
-    "speaker setup value sent after a speaker preset switch; meaning undocumented, not modelled";
-
 pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("CVEND", "end marker of the CV channel volume list"),
     (

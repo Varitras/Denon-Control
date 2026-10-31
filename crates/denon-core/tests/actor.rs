@@ -13,9 +13,10 @@ use denon_protocol::{
     DistanceUnit, DynamicCompression, DynamicVolumeLevel, EcoMode, HdmiAudioOutput, Intensity,
     KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
     KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
-    KnownSource, MultEqMode, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
-    SoundModeMenu, Source, SpeakerPreset, Volume, VolumeDisplay, Zone, Zone2AutoStandby,
-    Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings,
+    KnownSource, MultEqMode, ReceiverState, SoundDetail, SoundDetailKind, SoundMode,
+    SoundModeCategory, SoundModeMenu, Source, SpeakerPreset, Volume, VolumeDisplay, Zone,
+    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
+    Zone2Settings,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -152,6 +153,16 @@ fn spawn_send(
 }
 
 /// Polls the snapshot, so a test can wait for the actor without consuming events.
+/// The sound mode alone already adds Center Spread to the availability map, so only another
+/// entry shows that the AppCommand0300 read came back.
+fn availability_was_read(state: &ReceiverState) -> bool {
+    state
+        .audio
+        .sound_detail_availability
+        .keys()
+        .any(|kind| *kind != SoundDetailKind::CenterSpread)
+}
+
 async fn wait_for_snapshot(
     handle: &ReceiverHandle,
     wanted: impl Fn(&denon_core::Snapshot) -> bool,
@@ -1488,10 +1499,7 @@ async fn sound_detail_availability_is_read_after_going_online() {
 #[tokio::test(start_paused = true)]
 async fn sound_detail_availability_is_read_again_after_a_sound_mode_change() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
-    wait_for_snapshot(&handle, |snapshot| {
-        !snapshot.state.audio.sound_detail_availability.is_empty()
-    })
-    .await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
     receiver.replace_app_command(AVAILABILITY_COMMAND, DIALOGUE_ENHANCER_AVAILABLE.to_owned());
     receiver.inject_line("MSSTEREO");
     wait_for_snapshot(&handle, |snapshot| {
@@ -1505,6 +1513,29 @@ async fn sound_detail_availability_is_read_again_after_a_sound_mode_change() {
     .await;
 }
 
+/// Center Spread availability follows the sound mode at once; that change is
+/// published too, not only stored, or `watch` never reports it.
+#[tokio::test(start_paused = true)]
+async fn center_spread_availability_from_the_sound_mode_is_published() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
+    receiver.inject_line("MSDOLBY AUDIO-DSUR");
+    let event = wait_for(&mut events, |event| {
+        matches!(
+            event,
+            Event::Changed(Changed::SoundDetailAvailability(availability))
+                if availability.get(&SoundDetailKind::CenterSpread)
+                    == Some(&Availability::Available)
+        )
+    });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), event)
+            .await
+            .is_ok(),
+        "no availability event before the debounced 0300 read"
+    );
+}
+
 /// Which IMAX values apply may depend on the IMAX mode, so a changed
 /// sound detail reads the availability again.
 #[tokio::test(start_paused = true)]
@@ -1512,7 +1543,7 @@ async fn sound_detail_availability_is_read_again_after_a_sound_detail_change() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     wait_for_snapshot(&handle, |snapshot| {
         snapshot.state.audio.sound_details.len() == SoundDetailKind::ALL.len()
-            && !snapshot.state.audio.sound_detail_availability.is_empty()
+            && availability_was_read(&snapshot.state)
     })
     .await;
     receiver.replace_app_command(AVAILABILITY_COMMAND, DIALOGUE_ENHANCER_AVAILABLE.to_owned());
@@ -1544,10 +1575,7 @@ async fn first_sound_detail_reports_read_availability_once() {
 #[tokio::test(start_paused = true)]
 async fn stepping_through_sound_modes_reads_availability_once() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
-    wait_for_snapshot(&handle, |snapshot| {
-        !snapshot.state.audio.sound_detail_availability.is_empty()
-    })
-    .await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
     let before = receiver.app_command_reads(AVAILABILITY_COMMAND);
     for mode in ["MSSTEREO", "MSDIRECT", "MSMCH STEREO"] {
         receiver.inject_line(mode);
@@ -1579,10 +1607,7 @@ async fn failed_availability_read_leaves_it_unknown() {
 #[tokio::test(start_paused = true)]
 async fn a_stepped_menu_selection_reads_availability_once() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
-    wait_for_snapshot(&handle, |snapshot| {
-        !snapshot.state.audio.sound_detail_availability.is_empty()
-    })
-    .await;
+    wait_for_snapshot(&handle, |snapshot| availability_was_read(&snapshot.state)).await;
     let before = receiver.app_command_reads(AVAILABILITY_COMMAND);
     for mode in ["MSSTEREO", "MSDIRECT", "MSMCH STEREO"] {
         receiver.inject_line(mode);
@@ -2070,7 +2095,7 @@ async fn recovered_http_repeats_every_read_after_going_online() {
             && state.speaker_map.is_some()
             && state.audio.audyssey_calibrated.is_some()
             && state.device.services.airplay.is_some()
-            && !state.audio.sound_detail_availability.is_empty()
+            && availability_was_read(state)
     })
     .await;
 }

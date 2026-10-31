@@ -597,6 +597,43 @@ async fn now_playing_names_its_music_source() {
     assert!(result.stdout.contains("TuneIn"), "{}", result.stdout);
 }
 
+/// Text from the receiver reached the terminal raw, so a control sequence in
+/// a title could clear the screen or recolour it.
+#[tokio::test(start_paused = true)]
+async fn control_characters_from_the_receiver_do_not_reach_the_terminal() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
+    receivers[0].set_now_playing_song("SONG\u{1b}[2J\u{7}");
+    let result = run_in(environment, &["read", "now-playing"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(result.stdout.contains("SONG"), "{}", result.stdout);
+    assert!(
+        !result.stdout.contains(['\u{1b}', '\u{7}']),
+        "{:?}",
+        result.stdout
+    );
+}
+
+/// A line break in a title split the row, and an 8-bit control
+/// (CSI) passed.
+#[tokio::test(start_paused = true)]
+async fn a_title_with_a_line_break_stays_one_row() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
+    receivers[0].set_now_playing_song("FIRST\nSECOND\u{9b}2J");
+    let result = run_in(environment, &["read", "now-playing"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let song = result
+        .stdout
+        .lines()
+        .find(|line| line.contains("Song"))
+        .expect("song row");
+    assert!(song.contains("FIRST SECOND"), "{:?}", result.stdout);
+    assert!(!result.stdout.contains('\u{9b}'), "{:?}", result.stdout);
+}
+
 #[tokio::test(start_paused = true)]
 async fn read_now_playing_without_heos_source_says_so() {
     let (_receivers, environment, _workspace) =
@@ -1066,6 +1103,7 @@ async fn read_snapshot_text_lists_device_details() {
 async fn pause_sends_one_heos_command() {
     let (receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
     let result = run_in(environment, &["pause"]).await;
     assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
     assert_eq!(
@@ -1075,23 +1113,43 @@ async fn pause_sends_one_heos_command() {
     assert_eq!(result.stdout, "HEOS playback: pause (confirmed)\n");
 }
 
+/// `previous` on a station reported success although HEOS did nothing.
 #[tokio::test]
-async fn next_on_a_station_exits_refused() {
-    let (_receivers, environment, _workspace) =
+async fn next_and_previous_on_a_station_exit_refused() {
+    for skip in ["next", "previous"] {
+        let (receivers, environment, _workspace) =
+            simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+        receivers[0].inject_line("SINET");
+        let result = run_in(environment, &[skip]).await;
+        assert_eq!(
+            result.outcome,
+            Outcome::Refused,
+            "{skip}: {}",
+            result.stdout
+        );
+        assert!(
+            result.stderr.contains("not available for a station"),
+            "{skip}: {}",
+            result.stderr
+        );
+        assert!(receivers[0].heos_playback_requests().is_empty(), "{skip}");
+    }
+}
+
+#[tokio::test]
+async fn playback_on_another_source_exits_refused() {
+    let (receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
-    let result = run_in(environment, &["next"]).await;
+    let result = run_in(environment, &["play"]).await;
     assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
-    assert!(
-        result.stderr.contains("Reached skip limit"),
-        "{}",
-        result.stderr
-    );
+    assert_eq!(receivers[0].heos_connections_opened(), 0);
 }
 
 #[tokio::test]
 async fn repeat_all_sends_on_all() {
     let (receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
     let result = run_in(environment, &["repeat", "all", "--json"]).await;
     assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
     assert_eq!(
@@ -1108,6 +1166,7 @@ async fn repeat_all_sends_on_all() {
 async fn shuffle_on_sends_shuffle_on() {
     let (receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
     let result = run_in(environment, &["shuffle", "on"]).await;
     assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
     assert_eq!(
@@ -1121,6 +1180,7 @@ async fn shuffle_on_sends_shuffle_on() {
 async fn playback_command_without_heos_session_uses_a_one_shot_link() {
     let (receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
     let result = run_in(environment, &["play"]).await;
     assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
     assert_eq!(receivers[0].heos_connections_opened(), 1);

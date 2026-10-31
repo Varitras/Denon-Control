@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::device_detail::{device_detail_text, device_services_list};
 use super::layout::{
-    UNKNOWN, decibels, dirac_slot, joined, on_off, on_standby, or_unknown, sleep_minutes,
+    UNKNOWN, decibels, dirac_slot, joined, on_off, on_standby, one_line, or_unknown, sleep_minutes,
     write_json,
 };
 use super::sound_detail::{availability_name, sound_detail_text};
@@ -97,7 +97,8 @@ impl WatchLine {
         writeln!(
             stdout,
             "{SEPARATOR}{}{SEPARATOR}{zone}{SEPARATOR}{}",
-            self.event, self.value
+            self.event,
+            one_line(&self.value)
         )?;
         stdout.flush()
     }

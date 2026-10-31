@@ -10,7 +10,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use denon_core::files::{CONFIGURATION_EXAMPLE, CONFIGURATION_FILE, load_configuration};
+use denon_core::files::{
+    CONFIGURATION_EXAMPLE, CONFIGURATION_FILE, HostAddresses, load_configuration,
+};
 use denon_core::{
     Configuration, DeviceConfiguration, DevicePorts, FoundReceiver, SimulatedReceiver,
     SimulatorProfile, confirm_receiver_with, discover_receivers_with,
@@ -43,9 +45,9 @@ const INJECTED_VOLUME_LINE: &str = "MV45";
 const INJECTED_VOLUME_TEXT: &str = "-35.0 dB";
 /// `MV80` is 0 dB, the loudest the main zone may go without "Allow loud".
 const ZERO_DECIBEL_LINE: &str = "MV80";
-/// The lines a step up from 0 dB would put on the wire: +0.5 dB, with and without the
-/// half-step digit.
-const LOUD_STEP_PREFIXES: [&str; 2] = ["MV805", "MV81"];
+/// A step goes out as a relative command, not as the value it would reach (the
+/// test once looked for `MV805`, which a step never sends).
+const STEP_UP_LINE: &str = "MVUP";
 const STEP_UP_LABEL: &str = "+";
 
 fn english(text: Text) -> &'static str {
@@ -293,13 +295,13 @@ async fn a_volume_step_past_zero_needs_allow_loud() {
     running
         .harness
         .get_by_label(english(Text::NoticeAboveQuiet));
+    // Long enough for a step the model wrongly let through to reach the simulator.
+    tokio::time::sleep(QUIET).await;
     let sent = running.simulator.sent_lines();
-    let loud_step = sent.iter().find(|(_, line)| {
-        LOUD_STEP_PREFIXES
-            .iter()
-            .any(|prefix| line.starts_with(prefix))
-    });
-    assert_eq!(loud_step, None);
+    assert!(
+        !sent.iter().any(|(_, line)| line == STEP_UP_LINE),
+        "{sent:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -353,6 +355,11 @@ impl Discoverer for SimulatorDiscoverer {
 
     fn confirm(&self, host: String) -> BoxFuture<'_, Option<FoundReceiver>> {
         Box::pin(async move { confirm_receiver_with(&host, self.ports).await })
+    }
+
+    /// Resolves no name, so `ALIAS_HOST` stays another host than the one the search finds.
+    fn resolve(&self, _configuration: Configuration) -> BoxFuture<'_, HostAddresses> {
+        Box::pin(async { HostAddresses::default() })
     }
 }
 
@@ -564,7 +571,8 @@ async fn existing_file_is_not_overwritten() {
 }
 
 /// The simulator answers on the loopback address; a configuration that names it `localhost`
-/// does not list it by that address, so the search sees it as new or moved.
+/// does not list it by that address, and the test discoverer resolves no names, so the search
+/// sees it as new or moved.
 const ALIAS_HOST: &str = "localhost";
 const SECOND_DEVICE: &str = "Bedroom";
 const COMMENT: &str = "# my receivers\n";
@@ -981,6 +989,7 @@ async fn removing_the_last_device_opens_the_setup() {
     );
 }
 
+/// The dialog said "search again", though no search had run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_file_changed_meanwhile_refuses_rename_and_remove() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
@@ -997,7 +1006,7 @@ async fn a_file_changed_meanwhile_refuses_rename_and_remove() {
 
     editing
         .harness
-        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+        .get_by_label_contains(english(Text::NoticeDialogConfigurationChanged));
     let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
     assert_eq!(content, changed);
     assert_eq!(editing.backups(), 0);
@@ -1008,7 +1017,7 @@ async fn a_file_changed_meanwhile_refuses_rename_and_remove() {
 
     editing
         .harness
-        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+        .get_by_label_contains(english(Text::NoticeDialogConfigurationChanged));
     let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
     assert_eq!(content, changed);
     assert_eq!(editing.backups(), 0);
@@ -1067,7 +1076,7 @@ async fn a_host_edited_meanwhile_refuses_rename() {
 
     editing
         .harness
-        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+        .get_by_label_contains(english(Text::NoticeDialogConfigurationChanged));
     let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
     assert_eq!(content, edited);
     assert_eq!(editing.backups(), 0);

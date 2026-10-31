@@ -170,7 +170,7 @@ pub enum Action {
     },
     /// Select the input source of the main zone, for example `SAT/CBL`
     Source { token: String },
-    /// Select the sound mode, for example `MULTI CH IN`
+    /// Select one of the sound modes the receiver takes as a direct set, for example `MCH STEREO`
     SoundMode { token: String },
     /// Switch the tone control on or off
     Tone {
@@ -214,9 +214,9 @@ pub enum Action {
     Pause,
     /// Stop the HEOS source
     Stop,
-    /// Skip to the next title of the HEOS source
+    /// Skip to the next title of the HEOS source (not for a station)
     Next,
-    /// Go back to the previous title of the HEOS source
+    /// Go back to the previous title of the HEOS source (not for a station)
     Previous,
     /// Set the repeat mode of the HEOS source
     Repeat {

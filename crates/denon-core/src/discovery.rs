@@ -131,13 +131,23 @@ fn receiver_named_by(players: &[HeosPlayer], host: String, confirmed: Confirmed)
     let name = players
         .iter()
         .find(|player| same_host(&player.ip, &host))
-        .map_or_else(|| model.clone(), |player| player.name.clone());
+        .map_or_else(|| model.clone(), |player| flattened(&player.name));
     FoundReceiver {
         name,
         model,
         host,
         mac,
     }
+}
+
+/// The player name becomes the name of a config entry: control characters from the receiver
+/// (a line break, an escape) are turned into single spaces.
+fn flattened(name: &str) -> String {
+    let words: Vec<&str> = name
+        .split(char::is_control)
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.join(" ")
 }
 
 /// HEOS reports IP addresses; a player whose `ip` is anything else is not looked up, so no
@@ -350,6 +360,25 @@ mod tests {
             host: host.to_owned(),
             mac: None,
         }
+    }
+
+    /// The HEOS player name becomes the name of a config entry, so a
+    /// control character from the receiver must not reach it.
+    #[test]
+    fn a_player_name_with_control_characters_is_flattened() {
+        let player = HeosPlayer {
+            pid: 1,
+            name: "Living\nroom\u{1b}".to_owned(),
+            model: "Model".to_owned(),
+            ip: "192.0.2.10".to_owned(),
+            version: "1".to_owned(),
+        };
+        let confirmed = Confirmed {
+            model: "Model".to_owned(),
+            mac: None,
+        };
+        let found = receiver_named_by(&[player], "192.0.2.10".to_owned(), confirmed);
+        assert_eq!(found.name, "Living room");
     }
 
     #[test]

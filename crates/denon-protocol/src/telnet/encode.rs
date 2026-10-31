@@ -7,8 +7,9 @@ use crate::command::{Command, QueryTarget};
 use crate::device_detail::SETTABLE_DEVICE_DETAILS;
 use crate::level::LEVEL_ZERO;
 use crate::sound_detail::SETTABLE_SOUND_DETAILS;
+use crate::sound_mode_menu::is_directly_settable;
 use crate::speaker_setup::{CROSSOVER_HERTZ, MAXIMUM_DISTANCE_RAW, TACTILE_LEVEL_DECIBELS};
-use crate::volume::MAXIMUM_SET_VOLUME;
+use crate::volume::{DECIBEL_OFFSET, MAXIMUM_SET_VOLUME};
 use crate::zone2_setting::{
     SETTABLE_ZONE2_SETTINGS, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone2Setting,
 };
@@ -21,6 +22,8 @@ const FOLLOW_MAIN_ZONE: &str = "following the main zone is a zone 2 source";
 const SOURCE_NOT_IN_SHEET: &str = "source token is not in the protocol sheet";
 const NO_TV_IN_ZONE2: &str = "zone 2 does not offer the TV input";
 const SOUND_MODE_NOT_IN_SHEET: &str = "sound mode token is not in the protocol sheet";
+const SOUND_MODE_NOT_SETTABLE: &str =
+    "the receiver ignores this sound mode as a direct set; select it from its menu";
 const ZONE2_WHOLE_DECIBELS: &str = "zone 2 accepts whole dB only";
 const FORBIDDEN_LINE: &str = "line contains a forbidden fragment";
 const NOT_SETTABLE: &str = "this value is not settable through this command";
@@ -417,6 +420,9 @@ fn encode_line(
             Ok(format!("{TACTILE_LOW_PASS}{hertz:03}"))
         }
         Command::SetSoundDetail(detail) => {
+            if !detail.is_in_set_range() {
+                return Err(unsupported(VALUE_NOT_IN_SHEET));
+            }
             let is_settable = SETTABLE_SOUND_DETAILS.contains(&detail.kind());
             answer_form(is_settable, StateChange::SoundDetail(*detail), || {
                 detail.to_telnet()
@@ -483,7 +489,12 @@ fn set_volume(
         return Err(unsupported(ZONE2_WHOLE_DECIBELS));
     }
     if volume.absolute() > maximum {
-        return Err(out_of_range(volume.absolute(), 0, maximum));
+        // In decibels, like every other range error: the user enters decibels.
+        return Err(out_of_range(
+            volume.decibels(),
+            -DECIBEL_OFFSET,
+            maximum - DECIBEL_OFFSET,
+        ));
     }
     Ok(format!("{}{}", volume_prefix(zone), volume.to_telnet()))
 }
@@ -502,7 +513,10 @@ fn select_source(zone: Zone, source: &Source) -> Result<String, ProtocolError> {
 
 fn select_sound_mode(mode: &SoundMode) -> Result<String, ProtocolError> {
     match mode {
-        SoundMode::Known(known) => Ok(format!("{SOUND_MODE}{}", known.token())),
+        SoundMode::Known(known) if is_directly_settable(*known) => {
+            Ok(format!("{SOUND_MODE}{}", known.token()))
+        }
+        SoundMode::Known(_) => Err(unsupported(SOUND_MODE_NOT_SETTABLE)),
         SoundMode::Unknown(_) => Err(unsupported(SOUND_MODE_NOT_IN_SHEET)),
     }
 }

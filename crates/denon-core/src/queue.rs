@@ -49,7 +49,8 @@ impl CommandQueue {
     /// queries never share a coalescing key, so merging across lanes would gain nothing.
     ///
     /// The replacement takes the older item's queue position: a volume drag must not jump
-    /// behind commands that were queued after its first move.
+    /// behind commands that were queued after its first move. A step of the same value queued
+    /// after the older item stops that, since the newest set must stay the last word.
     pub fn push(&mut self, item: QueuedCommand, priority: Priority) -> Option<QueuedCommand> {
         let lane = match priority {
             Priority::Application => &mut self.application,
@@ -60,11 +61,18 @@ impl CommandQueue {
             return None;
         };
         let existing = lane
-            .iter_mut()
-            .find(|queued| queued.command.coalescing_key() == Some(key));
+            .iter()
+            .rposition(|queued| queued.command.coalescing_key() == Some(key));
+        let moved_after = |position: usize| {
+            lane.iter()
+                .skip(position + 1)
+                .any(|queued| key.is_moved_by(&queued.command))
+        };
         match existing {
-            Some(queued) => Some(std::mem::replace(queued, item)),
-            None => {
+            Some(position) if !moved_after(position) => {
+                Some(std::mem::replace(&mut lane[position], item))
+            }
+            _ => {
                 lane.push_back(item);
                 None
             }
@@ -195,6 +203,35 @@ mod tests {
             .map(|(_, popped)| popped.ticket)
             .collect();
         assert_eq!(order, vec![2, 3, 1]);
+    }
+
+    /// Replacing the first set in place moved the newest set ahead of the
+    /// step, so the receiver ended one step away from the last requested volume.
+    #[test]
+    fn a_volume_step_between_two_sets_keeps_the_last_set_last() {
+        let start = Instant::now();
+        let mut queue = CommandQueue::new(start);
+        let step = Command::StepVolume {
+            zone: Zone::Main,
+            up: true,
+        };
+        queue.push(item(set_volume(Zone::Main, "40"), 1), Priority::Application);
+        queue.push(item(step.clone(), 2), Priority::Application);
+        queue.push(item(set_volume(Zone::Main, "60"), 3), Priority::Application);
+        let replaced = queue.push(item(set_volume(Zone::Main, "70"), 4), Priority::Application);
+        assert_eq!(replaced.map(|older| older.ticket), Some(3));
+        let sent: Vec<Command> = drain(&mut queue, start)
+            .into_iter()
+            .map(|(_, popped)| popped.command)
+            .collect();
+        assert_eq!(
+            sent,
+            vec![
+                set_volume(Zone::Main, "40"),
+                step,
+                set_volume(Zone::Main, "70"),
+            ]
+        );
     }
 
     #[test]

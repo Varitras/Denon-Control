@@ -247,6 +247,22 @@ fn effect_level_and_delay_time_are_settable() {
     assert!(encode(&too_high, Some(&capabilities(2))).is_err());
 }
 
+/// The receiver reports `PSEFF 00` in Multi Ch In, but the sheet sets 1-15: the value read is no
+/// value to send.
+#[test]
+fn effect_level_zero_is_read_but_not_sent() {
+    assert_eq!(
+        parse_line(b"PSEFF 00"),
+        StateChange::SoundDetail(SoundDetail::EffectLevel(0))
+    );
+    assert_eq!(
+        encoded(Command::SetSoundDetail(SoundDetail::EffectLevel(1))),
+        "PSEFF 01"
+    );
+    let zero = Command::SetSoundDetail(SoundDetail::EffectLevel(0));
+    assert!(encode(&zero, Some(&capabilities(2))).is_err());
+}
+
 /// Write probe 2026-10-27: Restorer is echoed in the upmixer modes (where AppCommand0300 offers
 /// it), Center Spread in Dolby Surround.
 #[test]

@@ -49,7 +49,7 @@ pub use denon_protocol::{
     UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume, VolumeDisplay, XmlElement,
     ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2AutoStandby, Zone2Channel,
     Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState,
-    menu_sound_mode,
+    is_directly_settable, menu_sound_mode,
 };
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;

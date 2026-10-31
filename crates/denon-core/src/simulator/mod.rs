@@ -346,8 +346,8 @@ impl SimulatedReceiver {
         self.telnet.sent_lines()
     }
 
-    /// How many Telnet commands were dropped for following the previous one, of any client,
-    /// too closely.
+    /// How many Telnet commands, of all clients, were dropped for following that client's
+    /// previous command too closely.
     pub fn lost_commands(&self) -> usize {
         self.telnet.lost_commands()
     }
@@ -588,8 +588,6 @@ impl Clients {
     }
 }
 
-/// Runs one line-based client connection until either side closes it. Every complete line
-/// goes to `handle_line` together with the sender for direct replies.
 /// When a line was read, and whether that is its arrival. Only the paused clock gives exact
 /// gaps: on the real clock a busy machine delays the simulator's reads by tens of milliseconds,
 /// so commands that left the core 120 ms apart looked 18-99 ms apart (measured 2026-10-30), and the
@@ -616,6 +614,8 @@ fn runtime_clock_is_real() -> bool {
     Instant::now() > before
 }
 
+/// Runs one line-based client connection until either side closes it. Every complete line
+/// goes to `handle_line` together with the sender for direct replies.
 async fn serve_lines<Handle>(
     stream: TcpStream,
     clients: &Clients,

@@ -45,8 +45,9 @@ pub(crate) struct HeosLink {
     /// nothing.
     partial_line: Vec<u8>,
     player_id: Option<i64>,
-    /// Read once per connection when something first plays; empty when the read failed, so a
-    /// receiver without the command is not asked again.
+    /// Read once per connection when something first plays; empty when the receiver refused
+    /// the read, so a receiver without the command is not asked again. A broken connection is
+    /// no refusal: it ends the link like every other read.
     music_sources: Option<BTreeMap<i64, String>>,
 }
 
@@ -108,34 +109,44 @@ impl HeosLink {
     }
 
     pub(crate) async fn now_playing(&mut self) -> Result<Option<NowPlaying>, Error> {
+        let Some(mut playing) = self.now_playing_media().await? else {
+            return Ok(None);
+        };
+        if let Some(source_id) = playing.source_id {
+            playing.source_name = self.music_sources().await?.get(&source_id).cloned();
+        }
+        Ok(Some(playing))
+    }
+
+    /// Now playing without the source name, which needs a second request (a
+    /// skip only needs the media kind).
+    pub(crate) async fn now_playing_media(&mut self) -> Result<Option<NowPlaying>, Error> {
         let player_id = self.own_player_id()?;
         let reply = self
             .request(&format!(
                 "{GET_NOW_PLAYING_COMMAND}?{PLAYER_ID_KEY}={player_id}"
             ))
             .await?;
-        let Some(mut playing) = heos_now_playing(&reply)? else {
-            return Ok(None);
-        };
-        if let Some(source_id) = playing.source_id {
-            playing.source_name = self.music_sources().await.get(&source_id).cloned();
-        }
-        Ok(Some(playing))
+        Ok(heos_now_playing(&reply)?)
     }
 
-    async fn music_sources(&mut self) -> &BTreeMap<i64, String> {
+    async fn music_sources(&mut self) -> Result<&BTreeMap<i64, String>, Error> {
         if self.music_sources.is_none() {
             let read = match self.request(GET_MUSIC_SOURCES_COMMAND).await {
                 Ok(reply) => heos_music_sources(&reply).map_err(Error::from),
                 Err(error) => Err(error),
             };
-            let sources = read.unwrap_or_else(|error| {
-                tracing::debug!(%error, "HEOS music sources unavailable");
-                BTreeMap::new()
-            });
+            let sources = match read {
+                Ok(sources) => sources,
+                Err(error @ (Error::Connection(_) | Error::Shutdown)) => return Err(error),
+                Err(error) => {
+                    tracing::debug!(%error, "HEOS music sources unavailable");
+                    BTreeMap::new()
+                }
+            };
             self.music_sources = Some(sources);
         }
-        self.music_sources.get_or_insert_default()
+        Ok(self.music_sources.get_or_insert_default())
     }
 
     pub(crate) async fn play_state(&mut self) -> Result<PlayState, Error> {
@@ -298,7 +309,7 @@ mod tests {
 
     const PLAYERS: &str = r#"{"heos":{"command":"player/get_players","result":"success","message":""},"payload":[{"name":"PLAYER","pid":1,"model":"M","ip":"127.0.0.1","version":"1"}]}"#;
 
-    /// A peer that answers the player list and then every command with `reply_without_result`.
+    /// A peer that answers the player list and then every command with `reply_to_command`.
     async fn peer(reply_to_command: &'static str) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().expect("address").port();
@@ -334,6 +345,43 @@ mod tests {
                 "{reply}: {result:?}"
             );
         }
+    }
+
+    /// A broken music source read was kept as "no sources" for the rest of
+    /// the connection instead of ending it, so source names stayed missing until a reconnect.
+    #[tokio::test]
+    async fn broken_music_source_read_ends_the_link_instead_of_being_kept() {
+        const PLAYING: &str = r#"{"heos":{"command":"player/get_now_playing_media","result":"success","message":"pid=1"},"payload":{"type":"song","song":"SONG","sid":3}}"#;
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let (reader, mut writer) = stream.into_split();
+            let mut lines = BufReader::new(reader).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let answer = if line.contains(GET_PLAYERS_COMMAND) {
+                    PLAYERS
+                } else if line.contains(GET_NOW_PLAYING_COMMAND) {
+                    PLAYING
+                } else {
+                    "not json"
+                };
+                let _ = writer
+                    .write_all(
+                        format!(
+                            "{answer}
+"
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            }
+        });
+        let mut link = HeosLink::connect("127.0.0.1", port).await.expect("connect");
+        link.find_own_player("127.0.0.1").await.expect("own player");
+        let read = link.now_playing().await;
+        assert!(matches!(read, Err(Error::Connection(_))), "{read:?}");
+        assert_eq!(link.music_sources, None);
     }
 
     #[tokio::test]

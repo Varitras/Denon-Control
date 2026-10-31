@@ -14,9 +14,9 @@ use std::time::Duration;
 use denon_protocol::{
     Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetail, DeviceDetailKind,
     DeviceServices, DiracSlot, HeosPlayback, Identity, KnownSoundModeCategory, MAXIMUM_SET_VOLUME,
-    MediaKind, NowPlaying, PlaybackCommand, QueryTarget, ReceiverState, SoundDetailKind,
-    SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone,
-    Zone2SettingKind, encode, parse_line, parse_speaker_layout,
+    NowPlaying, PlaybackCommand, QueryTarget, ReceiverState, SoundDetailKind, SpeakerLayout,
+    SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind,
+    encode, parse_line, parse_speaker_layout,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -127,7 +127,9 @@ pub enum Startup {
     Full,
     /// Reads only power and the volume of each zone and never the speaker map, so a one-shot
     /// command goes out after a few round trips instead of the full synchronisation. The
-    /// snapshot stays sparse: a command whose value is unknown is sent rather than skipped.
+    /// snapshot stays sparse: a command whose value is unknown is sent rather than skipped. It
+    /// never follows HEOS, so media and playback stay empty even on the HEOS source; playback
+    /// commands use a HEOS connection of their own.
     Commands,
 }
 
@@ -234,8 +236,9 @@ pub struct ReceiverHandle {
 
 impl ReceiverHandle {
     /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
-    /// passed (1 s; 3 s for the slow zone 2 and sound mode commands). Fails at once while the
-    /// receiver is not online.
+    /// passed (1 s; 3 s for zone 2 power-on, source and quick select, sound mode commands,
+    /// speaker setup lists and the speaker preset). Fails at once while the receiver is not
+    /// online.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
         let (reply, answer) = oneshot::channel();
@@ -447,21 +450,23 @@ impl ReceiverHandle {
     }
 
     /// Plays, pauses, stops, skips or sets the play mode of the HEOS source; confirmed by the
-    /// HEOS reply. A station cannot skip (probe 2026-10-28: next fails, previous does nothing),
-    /// so next and previous are refused for one before anything is sent.
+    /// HEOS reply. Refused while the main zone plays another source, because HEOS controls its
+    /// streaming module, not what the receiver plays; the command startup has not read the
+    /// source, so it is read first.
     pub async fn control_playback(&self, command: PlaybackCommand) -> Result<(), Error> {
-        let skips = matches!(command, PlaybackCommand::Next | PlaybackCommand::Previous);
-        let on_station = self
-            .snapshot()
-            .state
-            .media
-            .is_some_and(|media| media.kind == Some(MediaKind::Station));
-        if skips && on_station {
+        if !self.plays_heos_source().await? {
             return Err(Error::Unsupported(
-                "next and previous are not available for a station".to_owned(),
+                "the main zone does not play the HEOS source".to_owned(),
             ));
         }
         self.auxiliary.control_playback(command).await
+    }
+
+    async fn plays_heos_source(&self) -> Result<bool, Error> {
+        if self.snapshot().state.main.source.is_none() {
+            self.send(Command::Query(QueryTarget::MainSource)).await?;
+        }
+        Ok(is_heos_source(self.snapshot().state.main.source.as_ref()))
     }
 
     /// The info screen's input signal and active speakers, read now over Web Control; the
@@ -601,7 +606,8 @@ impl Actor {
         }
     }
 
-    /// Clamped to `now`: a past instant would make the timer fire on every loop turn.
+    /// The earliest due instant, possibly past; the loop does not spin on it because `on_timer`
+    /// consumes every item that is due.
     fn next_wake_at(&self, now: Instant) -> Option<Instant> {
         let queue = self
             .writer
@@ -815,13 +821,21 @@ impl Actor {
     /// snapshot on an event already sees the new value.
     fn apply(&mut self, change: StateChange) {
         let mut changed = None;
+        let mut derived_availability = None;
         let mut preset_switched = false;
         self.snapshot.send_if_modified(|snapshot| {
             if let StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) = change {
                 let details = &snapshot.state.device.details;
                 preset_switched = details.contains_key(&DeviceDetailKind::SpeakerPreset);
             }
+            let availability_before = snapshot.state.audio.sound_detail_availability.clone();
             changed = snapshot.state.apply(change);
+            // The sound mode decides Center Spread on its own; that change is published like
+            // one the availability read finds.
+            let availability = &snapshot.state.audio.sound_detail_availability;
+            if *availability != availability_before {
+                derived_availability = Some(availability.clone());
+            }
             changed.is_some()
         });
         let Some(changed) = changed else {
@@ -853,6 +867,11 @@ impl Actor {
                 | Changed::SoundDetail(_)
         );
         self.publish(Event::Changed(changed));
+        if let Some(availability) = derived_availability {
+            self.publish(Event::Changed(Changed::SoundDetailAvailability(
+                availability,
+            )));
+        }
         if main_source_changed {
             self.follow_heos_source();
         }
@@ -1059,6 +1078,11 @@ impl Actor {
     /// HEOS describes its streaming module, so its media is only the receiver's while the main
     /// zone plays a HEOS source; the HEOS connection with its change events lives that long.
     fn follow_heos_source(&mut self) {
+        // One-shot: the playback gate reads the source, and a session would only open a second
+        // HEOS connection the command then closes.
+        if self.startup == Startup::Commands {
+            return;
+        }
         if !self.heos_source_active() {
             self.clear_heos();
             self.set_playback(None);

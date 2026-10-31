@@ -147,7 +147,8 @@ impl Search {
         match action {
             DiscoveryAction::Search => {
                 if self.state.begin_search() {
-                    self.start(Arc::clone(discoverer), Lookup::Search, repaint_waker(ctx));
+                    let lookup = Lookup::Search(self.state.configuration().cloned());
+                    self.start(Arc::clone(discoverer), lookup, repaint_waker(ctx));
                 }
             }
             DiscoveryAction::Toggle(host) => self.state.toggle(&host),
@@ -175,7 +176,9 @@ impl Search {
         };
         self.job = None;
         match result {
-            LookupResult::Found(found) => self.state.finish_search(found),
+            LookupResult::Found { found, addresses } => {
+                self.state.finish_search(found, addresses);
+            }
             LookupResult::Confirmed { host, receiver } => {
                 self.state.finish_confirm(&host, receiver);
             }

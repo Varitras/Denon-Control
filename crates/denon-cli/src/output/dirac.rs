@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use denon_core::DiracSlot;
 use serde::Serialize;
 
-use super::layout::{INDENT, decibels, write_json};
+use super::layout::{INDENT, decibels, one_line, write_json};
 
 #[derive(Debug, Serialize)]
 struct DiracChannelReport {
@@ -52,7 +52,9 @@ pub fn write_dirac_slots(
         writeln!(
             stdout,
             "Slot {}: {} ({})",
-            slot.index, slot.name, slot.filter_type
+            slot.index,
+            one_line(&slot.name),
+            one_line(&slot.filter_type)
         )?;
         for channel in &slot.channels {
             writeln!(

@@ -8,7 +8,7 @@ use denon_core::{
     Error, Event, KnownSoundMode, KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS,
     MAXIMUM_SET_DECIBELS, PlayState, Progress, QuietRefusal, ReceiverState, Snapshot, SoundMode,
     SoundModeCategory, SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting,
-    Zone2Settings, menu_sound_mode, selection_deadline,
+    Zone2Settings, is_directly_settable, menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
@@ -168,6 +168,10 @@ impl DeviceModel {
         let back_online = was_offline && connection == ConnectionState::Online;
         if back_online && self.speaker_setup_details.is_some() {
             self.speaker_setup_reread = true;
+        }
+        // A notice answers a request of the lost connection; the controls are live again.
+        if back_online {
+            self.notice = None;
         }
         self.connection = connection;
     }
@@ -648,10 +652,27 @@ pub fn sound_mode_menu_view(
     groups
 }
 
-/// The sound modes the dashboard offers, grouped for the picker. Every known mode is in exactly
-/// one group.
+/// Every known sound mode in its picker group, exactly once; the menu view sorts the receiver's
+/// entries by it.
 pub fn sound_mode_groups() -> &'static [(Text, &'static [KnownSoundMode])] {
     SOUND_MODE_GROUPS
+}
+
+/// The picker's list without the receiver's menu: only the modes it takes as a direct set, since
+/// it ignores the others or lands on another mode. Empty groups are left out.
+pub fn settable_sound_mode_groups() -> Vec<(Text, Vec<KnownSoundMode>)> {
+    SOUND_MODE_GROUPS
+        .iter()
+        .map(|(group, modes)| {
+            let settable = modes
+                .iter()
+                .copied()
+                .filter(|mode| is_directly_settable(*mode))
+                .collect::<Vec<_>>();
+            (*group, settable)
+        })
+        .filter(|(_, modes)| !modes.is_empty())
+        .collect()
 }
 
 /// Whether `setting` is the value zone 2 last reported.
@@ -865,6 +886,28 @@ mod tests {
             snapshot_with(Some(SpeakerPreset::Two))
         });
         assert!(!never_read.take_speaker_setup_reread());
+    }
+
+    /// "Not reachable" stayed above the controls of a receiver back online.
+    #[test]
+    fn a_notice_of_the_lost_connection_ends_when_the_receiver_is_back() {
+        let mut model = online_model();
+        let action = Action::ZonePower {
+            zone: Zone::Main,
+            on: true,
+        };
+        let Outcome::Send(_, request_id) = model.submit(&action, 0.0, false) else {
+            panic!("the action is sent");
+        };
+        model.on_result(request_id, Err(Error::Connection("down".to_owned())));
+        let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        assert_eq!(model.notice(), Some(&Notice::Unreachable));
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert_eq!(model.notice(), None);
     }
 
     #[test]

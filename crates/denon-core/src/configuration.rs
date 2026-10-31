@@ -84,6 +84,12 @@ impl DeviceConfiguration {
         if !same_host(url_host.trim_matches(IPV6_BRACKETS), &self.host) {
             return invalid("has a web_control_url for another host than `host`");
         }
+        // Requests append `/ajax/...` to this base.
+        let is_origin =
+            parsed.path() == "/" && parsed.query().is_none() && parsed.fragment().is_none();
+        if !is_origin {
+            return invalid("has a web_control_url with a path, query or fragment");
+        }
         Ok(())
     }
 }
@@ -174,6 +180,42 @@ host = \"Receiver.Local\"
 web_control_url = \"http://receiver.local:11080\"
 ";
         assert!(Configuration::from_toml(spelling).is_ok());
+    }
+
+    /// Web Control requests append `/ajax/...` to this base, so a path,
+    /// query or fragment would send every read to a page that does not exist.
+    #[test]
+    fn web_control_url_is_an_origin_only() {
+        for url in [
+            "https://h:10443/index.html",
+            "https://h:10443/?x=1",
+            "https://h:10443/#top",
+        ] {
+            let text = format!(
+                "[[devices]]
+name = \"a\"
+host = \"h\"
+web_control_url = \"{url}\"
+"
+            );
+            assert!(
+                matches!(
+                    Configuration::from_toml(&text),
+                    Err(Error::Configuration(_))
+                ),
+                "{url}"
+            );
+        }
+        for url in ["https://h:10443", "https://h:10443/"] {
+            let text = format!(
+                "[[devices]]
+name = \"a\"
+host = \"h\"
+web_control_url = \"{url}\"
+"
+            );
+            assert!(Configuration::from_toml(&text).is_ok(), "{url}");
+        }
     }
 
     #[test]

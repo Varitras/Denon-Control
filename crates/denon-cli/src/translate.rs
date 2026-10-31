@@ -7,6 +7,7 @@ use crate::arguments::{
 use denon_core::{
     ChannelLevel, Command, KnownSource, MAXIMUM_QUIET_DECIBELS, PlaybackCommand, QuietRefusal,
     ReceiverState, Repeat, SoundMode, Source, Volume, Zone, check_step, check_volume,
+    is_directly_settable,
 };
 
 /// The commands of one action, and whether `--loud` lets them raise a zone above
@@ -186,6 +187,10 @@ fn source(token: &str) -> Result<Source, CliError> {
 fn sound_mode(token: &str) -> Result<SoundMode, CliError> {
     match SoundMode::from_token(&token.to_uppercase()) {
         SoundMode::Unknown(unknown) => Err(usage(format!("unknown sound mode `{unknown}`"))),
+        SoundMode::Known(known) if !is_directly_settable(known) => Err(usage(format!(
+            "the receiver does not take `{}` as a direct set; pick it in the desktop app",
+            known.token()
+        ))),
         known => Ok(known),
     }
 }
@@ -401,12 +406,21 @@ mod tests {
     #[test]
     fn sound_mode_tokens_are_case_insensitive() {
         assert_eq!(
-            translated(&["sound-mode", "multi ch in"]).unwrap(),
+            translated(&["sound-mode", "mch stereo"]).unwrap(),
             vec![Command::SelectSoundMode(SoundMode::Known(
-                KnownSoundMode::MultiChIn
+                KnownSoundMode::MultiChannelStereo
             ))]
         );
         assert_usage(&["sound-mode", "movie"]);
+    }
+
+    /// The receiver ignores these as a set or lands on another mode (`MULTI CH IN` recalls the
+    /// variant used last); refused before connecting.
+    #[test]
+    fn sound_modes_the_receiver_cannot_set_directly_are_refused() {
+        assert_usage(&["sound-mode", "multi ch in"]);
+        assert_usage(&["sound-mode", "neural:x"]);
+        assert_usage(&["sound-mode", "dolby audio-dd"]);
     }
 
     #[test]

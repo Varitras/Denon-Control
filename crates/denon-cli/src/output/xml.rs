@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use denon_core::XmlElement;
 use serde::Serialize;
 
-use super::layout::{INDENT, write_json};
+use super::layout::{INDENT, one_line, write_json};
 
 #[derive(Debug, Serialize)]
 pub struct XmlReport {
@@ -29,10 +29,10 @@ fn write_xml_text(stdout: &mut impl Write, element: &XmlElement, depth: usize) -
     let indent = INDENT.repeat(depth);
     write!(stdout, "{indent}{}", element.name)?;
     for (name, value) in &element.attributes {
-        write!(stdout, " {name}=\"{value}\"")?;
+        write!(stdout, " {}=\"{}\"", one_line(name), one_line(value))?;
     }
     if let Some(text) = &element.text {
-        write!(stdout, ": {text}")?;
+        write!(stdout, ": {}", one_line(text))?;
     }
     writeln!(stdout)?;
     for child in &element.children {
