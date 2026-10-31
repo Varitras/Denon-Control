@@ -615,6 +615,25 @@ async fn control_characters_from_the_receiver_do_not_reach_the_terminal() {
     );
 }
 
+/// A line break in a title split the row, and an 8-bit control
+/// (CSI) passed.
+#[tokio::test(start_paused = true)]
+async fn a_title_with_a_line_break_stays_one_row() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
+    receivers[0].set_now_playing_song("FIRST\nSECOND\u{9b}2J");
+    let result = run_in(environment, &["read", "now-playing"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let song = result
+        .stdout
+        .lines()
+        .find(|line| line.contains("Song"))
+        .expect("song row");
+    assert!(song.contains("FIRST SECOND"), "{:?}", result.stdout);
+    assert!(!result.stdout.contains('\u{9b}'), "{:?}", result.stdout);
+}
+
 #[tokio::test(start_paused = true)]
 async fn read_now_playing_without_heos_source_says_so() {
     let (_receivers, environment, _workspace) =
