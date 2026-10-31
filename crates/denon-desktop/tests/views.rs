@@ -1451,6 +1451,17 @@ fn fallback_list_without_menu() {
     assert!(harness.query_by_label("ROCK ARENA").is_some());
 }
 
+/// Without the receiver's menu only the modes it takes as a direct set are offered: the others
+/// are ignored or land on another mode.
+#[test]
+fn fallback_list_offers_only_directly_settable_modes() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_sound_mode_picker(&mut harness);
+    assert!(harness.query_by_label("MCH STEREO").is_some());
+    assert!(harness.query_by_label("MULTI CH IN").is_none());
+    assert!(harness.query_by_label("NEURAL:X").is_none());
+}
+
 fn speaker_layout() -> SpeakerLayout {
     SpeakerLayout {
         unit: DistanceUnit::Milliseconds,

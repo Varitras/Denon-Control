@@ -3,9 +3,9 @@ use std::collections::BTreeSet;
 use denon_protocol::{
     CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, CrossoverGroup,
     DeviceDetail, DeviceDetailKind, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, ProtocolError, QueryTarget, SoundDetail,
-    SoundDetailKind, SoundMode, Source, SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel,
-    Zone2Setting, Zone2SettingKind, encode, parse_line,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, MENU_NAMES, ProtocolError, QueryTarget,
+    SoundDetail, SoundDetailKind, SoundMode, Source, SpeakerSetupKind, StateChange, Volume, Zone,
+    Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -257,17 +257,28 @@ fn sound_mode_selection_uses_sheet_tokens() {
     let select = |known| Command::SelectSoundMode(SoundMode::Known(known));
     assert_eq!(encoded(select(KnownSoundMode::Stereo)), "MSSTEREO");
     assert_eq!(
-        encoded(select(KnownSoundMode::DtsHdWithNeuralX)),
-        "MSDTS HD+NEURAL:X"
-    );
-    assert_eq!(
-        encoded(select(
-            KnownSoundMode::DolbyAudioDolbyDigitalPlusWithDolbySurround
-        )),
-        "MSDOLBY AUDIO-DD+ +DSUR"
+        encoded(select(KnownSoundMode::MultiChannelStereo)),
+        "MSMCH STEREO"
     );
     let injected = Command::SelectSoundMode(SoundMode::Unknown("STEREO\rPWSTANDBY".to_owned()));
     assert!(is_unsupported(injected, Some(&dirac_model())));
+}
+
+/// Only the modes whose `MS` set the receiver echoed are sent directly; every other token is
+/// ignored as a set or lands on another mode (`MULTI CH IN` recalls the variant used last).
+#[test]
+fn sound_modes_without_an_echoed_set_are_not_encodable() {
+    for &mode in KnownSoundMode::ALL {
+        let command = Command::SelectSoundMode(SoundMode::Known(mode));
+        let echoed = MENU_NAMES
+            .iter()
+            .any(|(_, listed)| listed.direct && listed.mode == mode);
+        assert_eq!(
+            !is_unsupported(command, Some(&dirac_model())),
+            echoed,
+            "{mode:?}"
+        );
+    }
 }
 
 #[test]
@@ -950,15 +961,11 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
                 });
             main.chain(zone2).collect()
         }
-        Command::SelectSoundMode(_) => [
-            KnownSoundMode::Stereo,
-            KnownSoundMode::MultiChIn,
-            KnownSoundMode::DolbyAudioDolbySurround,
-            KnownSoundMode::PureDirect,
-            KnownSoundMode::ImaxDtsXWithVirtualX,
-        ]
-        .map(|known| Command::SelectSoundMode(SoundMode::Known(known)))
-        .to_vec(),
+        Command::SelectSoundMode(_) => MENU_NAMES
+            .iter()
+            .filter(|(_, listed)| listed.direct)
+            .map(|(_, listed)| Command::SelectSoundMode(SoundMode::Known(listed.mode)))
+            .collect(),
         Command::ToneControl(_) => SWITCH_STATES.map(Command::ToneControl).to_vec(),
         Command::Bass(_) => [-6, 0, 6].map(Command::Bass).to_vec(),
         Command::Treble(_) => [-6, 0, 6].map(Command::Treble).to_vec(),

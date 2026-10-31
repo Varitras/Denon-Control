@@ -401,12 +401,21 @@ mod tests {
     #[test]
     fn sound_mode_tokens_are_case_insensitive() {
         assert_eq!(
-            translated(&["sound-mode", "multi ch in"]).unwrap(),
+            translated(&["sound-mode", "mch stereo"]).unwrap(),
             vec![Command::SelectSoundMode(SoundMode::Known(
-                KnownSoundMode::MultiChIn
+                KnownSoundMode::MultiChannelStereo
             ))]
         );
         assert_usage(&["sound-mode", "movie"]);
+    }
+
+    /// The receiver ignores these as a set or lands on another mode (`MULTI CH IN` recalls the
+    /// variant used last); refused before connecting.
+    #[test]
+    fn sound_modes_the_receiver_cannot_set_directly_are_refused() {
+        assert_usage(&["sound-mode", "multi ch in"]);
+        assert_usage(&["sound-mode", "neural:x"]);
+        assert_usage(&["sound-mode", "dolby audio-dd"]);
     }
 
     #[test]
