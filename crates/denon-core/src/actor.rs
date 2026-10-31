@@ -817,13 +817,21 @@ impl Actor {
     /// snapshot on an event already sees the new value.
     fn apply(&mut self, change: StateChange) {
         let mut changed = None;
+        let mut derived_availability = None;
         let mut preset_switched = false;
         self.snapshot.send_if_modified(|snapshot| {
             if let StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) = change {
                 let details = &snapshot.state.device.details;
                 preset_switched = details.contains_key(&DeviceDetailKind::SpeakerPreset);
             }
+            let availability_before = snapshot.state.audio.sound_detail_availability.clone();
             changed = snapshot.state.apply(change);
+            // The sound mode decides Center Spread on its own; that change is published like
+            // one the availability read finds.
+            let availability = &snapshot.state.audio.sound_detail_availability;
+            if *availability != availability_before {
+                derived_availability = Some(availability.clone());
+            }
             changed.is_some()
         });
         let Some(changed) = changed else {
@@ -855,6 +863,11 @@ impl Actor {
                 | Changed::SoundDetail(_)
         );
         self.publish(Event::Changed(changed));
+        if let Some(availability) = derived_availability {
+            self.publish(Event::Changed(Changed::SoundDetailAvailability(
+                availability,
+            )));
+        }
         if main_source_changed {
             self.follow_heos_source();
         }
