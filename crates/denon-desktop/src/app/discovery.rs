@@ -44,6 +44,8 @@ pub enum Notice {
     ConfigurationUnreadable,
     /// `config.toml` differs from what the found receivers were compared with.
     ConfigurationChanged,
+    /// `config.toml` differs from what the rename or remove dialog was opened against.
+    DialogConfigurationChanged,
 }
 
 impl Notice {
@@ -57,6 +59,7 @@ impl Notice {
             Self::EditFailed => (Text::NoticeEditFailed, None),
             Self::ConfigurationUnreadable => (Text::NoticeConfigurationUnreadable, None),
             Self::ConfigurationChanged => (Text::NoticeConfigurationChanged, None),
+            Self::DialogConfigurationChanged => (Text::NoticeDialogConfigurationChanged, None),
         }
     }
 }

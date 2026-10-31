@@ -145,7 +145,7 @@ impl DenonApp {
                 return;
             }
             Ok(current) if Some(&current) != loaded.as_ref() || device_names(&current) != names => {
-                self.dialog_failed(Notice::ConfigurationChanged);
+                self.dialog_failed(Notice::DialogConfigurationChanged);
                 return;
             }
             Ok(_) => {}
