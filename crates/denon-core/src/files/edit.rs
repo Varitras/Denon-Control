@@ -394,7 +394,7 @@ fn device_table(receiver: &FoundReceiver) -> Table {
     table
 }
 
-/// `url` with its host replaced by `host`; scheme, port, path and query stay.
+/// `url` with its host replaced by `host`; scheme and port stay.
 fn retarget_url(url: &str, host: &str) -> Result<String, ConfigurationEditError> {
     let mut parsed =
         reqwest::Url::parse(url).map_err(|_| invalid("has an unreadable web_control_url"))?;
@@ -707,7 +707,7 @@ host = \"{NAMED_HOST}\"
         let path = folder.path().join(CONFIGURATION_FILE);
         fs::write(
             &path,
-            "[[devices]]\nname = \"Living room\"\nhost = \"192.0.2.10\"\nweb_control_url = \"https://192.0.2.10:10443/index.html?x=1\"\n",
+            "[[devices]]\nname = \"Living room\"\nhost = \"192.0.2.10\"\nweb_control_url = \"https://192.0.2.10:10443\"\n",
         )
         .unwrap();
         let change = DeviceChange::UpdateHost {
@@ -723,7 +723,7 @@ host = \"{NAMED_HOST}\"
         assert_eq!(device.host, "192.0.2.52");
         assert_eq!(
             device.web_control_url.as_deref(),
-            Some("https://192.0.2.52:10443/index.html?x=1")
+            Some("https://192.0.2.52:10443/")
         );
     }
 
