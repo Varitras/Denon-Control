@@ -312,7 +312,7 @@ fn is_host_label(label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use denon_core::files::DeviceChange;
-    use denon_core::{Configuration, DeviceConfiguration, FoundReceiver};
+    use denon_core::{Configuration, DeviceConfiguration, FoundReceiver, MacAddress};
 
     use super::*;
 
@@ -484,6 +484,44 @@ mod tests {
         state.finish_search(vec![receiver("192.0.2.11")], HostAddresses::default());
 
         assert_eq!(checked_hosts(&state), ["192.0.2.11", "192.0.2.10"]);
+    }
+
+    /// Confirmed by its name, found again by its address; the MAC
+    /// address says it is one receiver, which must not be offered twice.
+    #[test]
+    fn a_receiver_confirmed_by_name_and_found_by_address_is_listed_once() {
+        let mac = Some(MacAddress::parse("AA:BB:CC:DD:EE:FF").unwrap());
+        let by_name = FoundReceiver {
+            mac: mac.clone(),
+            ..receiver("avr.example")
+        };
+        let by_address = FoundReceiver {
+            mac,
+            ..receiver("192.0.2.10")
+        };
+        let mut state = listed(&[]);
+        state.begin_confirm("avr.example");
+        state.finish_confirm("avr.example", Some(by_name));
+
+        assert!(state.begin_search());
+        state.finish_search(vec![by_address], HostAddresses::default());
+
+        assert_eq!(candidates(&state).len(), 1);
+    }
+
+    /// Another search kept the receivers but checked them all again.
+    #[test]
+    fn another_search_keeps_what_the_user_unchecked() {
+        let mut state = listed(&["192.0.2.10", "192.0.2.11"]);
+        state.toggle("192.0.2.10");
+
+        assert!(state.begin_search());
+        state.finish_search(
+            vec![receiver("192.0.2.10"), receiver("192.0.2.11")],
+            HostAddresses::default(),
+        );
+
+        assert_eq!(checked_hosts(&state), ["192.0.2.11"]);
     }
 
     #[test]
