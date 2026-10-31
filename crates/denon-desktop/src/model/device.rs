@@ -884,6 +884,28 @@ mod tests {
         assert!(!never_read.take_speaker_setup_reread());
     }
 
+    /// "Not reachable" stayed above the controls of a receiver back online.
+    #[test]
+    fn a_notice_of_the_lost_connection_ends_when_the_receiver_is_back() {
+        let mut model = online_model();
+        let action = Action::ZonePower {
+            zone: Zone::Main,
+            on: true,
+        };
+        let Outcome::Send(_, request_id) = model.submit(&action, 0.0, false) else {
+            panic!("the action is sent");
+        };
+        model.on_result(request_id, Err(Error::Connection("down".to_owned())));
+        let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        assert_eq!(model.notice(), Some(&Notice::Unreachable));
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert_eq!(model.notice(), None);
+    }
+
     #[test]
     fn speaker_setup_never_read_is_not_read_after_a_reconnect() {
         let mut model = online_model();
