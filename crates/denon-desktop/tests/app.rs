@@ -45,9 +45,9 @@ const INJECTED_VOLUME_LINE: &str = "MV45";
 const INJECTED_VOLUME_TEXT: &str = "-35.0 dB";
 /// `MV80` is 0 dB, the loudest the main zone may go without "Allow loud".
 const ZERO_DECIBEL_LINE: &str = "MV80";
-/// The lines a step up from 0 dB would put on the wire: +0.5 dB, with and without the
-/// half-step digit.
-const LOUD_STEP_PREFIXES: [&str; 2] = ["MV805", "MV81"];
+/// A step goes out as a relative command, not as the value it would reach (the
+/// test once looked for `MV805`, which a step never sends).
+const STEP_UP_LINE: &str = "MVUP";
 const STEP_UP_LABEL: &str = "+";
 
 fn english(text: Text) -> &'static str {
@@ -295,13 +295,13 @@ async fn a_volume_step_past_zero_needs_allow_loud() {
     running
         .harness
         .get_by_label(english(Text::NoticeAboveQuiet));
+    // Long enough for a step the model wrongly let through to reach the simulator.
+    tokio::time::sleep(QUIET).await;
     let sent = running.simulator.sent_lines();
-    let loud_step = sent.iter().find(|(_, line)| {
-        LOUD_STEP_PREFIXES
-            .iter()
-            .any(|prefix| line.starts_with(prefix))
-    });
-    assert_eq!(loud_step, None);
+    assert!(
+        !sent.iter().any(|(_, line)| line == STEP_UP_LINE),
+        "{sent:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
