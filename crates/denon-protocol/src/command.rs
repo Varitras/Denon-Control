@@ -325,6 +325,17 @@ pub enum CoalescingKey {
     Volume(Zone),
 }
 
+impl CoalescingKey {
+    /// Whether `command` moves the value this key sets. A newer set must not take an older
+    /// set's place in front of such a command, or it would no longer be the last word.
+    pub fn is_moved_by(self, command: &Command) -> bool {
+        match (self, command) {
+            (Self::Volume(zone), Command::StepVolume { zone: moved, .. }) => zone == *moved,
+            (Self::Volume(_), _) => false,
+        }
+    }
+}
+
 impl QueryTarget {
     fn family(self) -> ChangeFamily {
         match self {
