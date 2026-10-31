@@ -4,20 +4,27 @@
 use std::io::{self, Write};
 
 /// Shown in place of a control character.
-const REPLACEMENT: u8 = b'?';
-const DELETE: u8 = 0x7f;
+const REPLACEMENT: char = '?';
 
-/// Writes through to `W` with every ASCII control character except line feed and tab replaced.
-/// JSON output is unchanged: serialisation escapes control characters already.
+/// Writes through to `W` with every control character (C0, DEL and the 8-bit C1 set) except
+/// line feed and tab replaced. JSON output is unchanged: serialisation escapes control
+/// characters already. Formatting hands over whole strings, so no character is split across
+/// two writes.
 pub struct Printable<W>(pub W);
 
 impl<W: Write> Write for Printable<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let cleaned: Vec<u8> = bytes
-            .iter()
-            .map(|&byte| if is_control(byte) { REPLACEMENT } else { byte })
+        let cleaned: String = String::from_utf8_lossy(bytes)
+            .chars()
+            .map(|character| {
+                if is_control(character) {
+                    REPLACEMENT
+                } else {
+                    character
+                }
+            })
             .collect();
-        self.0.write_all(&cleaned)?;
+        self.0.write_all(cleaned.as_bytes())?;
         Ok(bytes.len())
     }
 
@@ -26,9 +33,9 @@ impl<W: Write> Write for Printable<W> {
     }
 }
 
-fn is_control(byte: u8) -> bool {
-    let kept = byte == b'\n' || byte == b'\t';
-    (byte.is_ascii_control() || byte == DELETE) && !kept
+fn is_control(character: char) -> bool {
+    let kept = character == '\n' || character == '\t';
+    character.is_control() && !kept
 }
 
 #[cfg(test)]
@@ -39,8 +46,8 @@ mod tests {
     fn keeps_text_line_breaks_and_tabs() {
         let mut written = Vec::new();
         Printable(&mut written)
-            .write_all("Ä\tb\n\u{1b}[2J\r\u{7f}".as_bytes())
+            .write_all("Ä\tb\n\u{1b}[2J\r\u{7f}\u{9b}".as_bytes())
             .unwrap();
-        assert_eq!(String::from_utf8(written).unwrap(), "Ä\tb\n?[2J??");
+        assert_eq!(String::from_utf8(written).unwrap(), "Ä\tb\n?[2J???");
     }
 }

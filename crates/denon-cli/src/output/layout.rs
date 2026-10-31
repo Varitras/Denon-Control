@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io::{self, Write};
 
 use serde::Serialize;
@@ -20,10 +21,22 @@ pub(super) fn or_unknown(value: Option<String>) -> String {
 pub(super) fn write_rows(stdout: &mut impl Write, rows: &[(String, String)]) -> io::Result<()> {
     let width = rows.iter().map(|(label, _)| label.len()).max().unwrap_or(0);
     for (label, value) in rows {
+        let value = one_line(value);
         writeln!(stdout, "{INDENT}{label:<width$}{LABEL_GAP}{value}")?;
     }
     Ok(())
 }
+
+/// A row or a watch line is one line: a line break inside a value from the receiver (a title,
+/// a name) would split it.
+pub(super) fn one_line(value: &str) -> Cow<'_, str> {
+    if value.contains(LINE_BREAK) {
+        return Cow::Owned(value.replace(LINE_BREAK, " "));
+    }
+    Cow::Borrowed(value)
+}
+
+const LINE_BREAK: char = '\n';
 
 pub(super) fn on_off(on: bool) -> String {
     if on { "on" } else { "off" }.to_owned()
