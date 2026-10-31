@@ -152,6 +152,7 @@ texts! {
     NoticeEditFailed => ("Die Konfiguration konnte nicht geändert werden.", "The configuration could not be changed."),
     NoticeConfigurationUnreadable => ("Die Konfiguration konnte nicht gelesen werden.", "The configuration could not be read."),
     NoticeConfigurationChanged => ("Die Konfiguration hat sich seit der Suche geändert – bitte erneut suchen.", "The configuration changed since the search – search again."),
+    NoticeDialogConfigurationChanged => ("Die Konfiguration hat sich geändert, seit der Dialog offen ist – bitte schließen und neu öffnen.", "The configuration changed while this dialog was open – close it and open it again."),
     DiscoverySearching => ("Suche läuft…", "Searching…"),
     DiscoveryFound => ("Gefundene Receiver", "Found receivers"),
     DiscoveryNothingFound => ("Es wurde kein Receiver gefunden. Du kannst die Adresse selbst eingeben.", "No receiver was found. You can enter its address yourself."),

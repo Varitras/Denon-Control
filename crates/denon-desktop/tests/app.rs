@@ -989,6 +989,7 @@ async fn removing_the_last_device_opens_the_setup() {
     );
 }
 
+/// The dialog said "search again", though no search had run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_file_changed_meanwhile_refuses_rename_and_remove() {
     let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
@@ -1005,7 +1006,7 @@ async fn a_file_changed_meanwhile_refuses_rename_and_remove() {
 
     editing
         .harness
-        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+        .get_by_label_contains(english(Text::NoticeDialogConfigurationChanged));
     let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
     assert_eq!(content, changed);
     assert_eq!(editing.backups(), 0);
@@ -1016,7 +1017,7 @@ async fn a_file_changed_meanwhile_refuses_rename_and_remove() {
 
     editing
         .harness
-        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+        .get_by_label_contains(english(Text::NoticeDialogConfigurationChanged));
     let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
     assert_eq!(content, changed);
     assert_eq!(editing.backups(), 0);
@@ -1075,7 +1076,7 @@ async fn a_host_edited_meanwhile_refuses_rename() {
 
     editing
         .harness
-        .get_by_label_contains(english(Text::NoticeConfigurationChanged));
+        .get_by_label_contains(english(Text::NoticeDialogConfigurationChanged));
     let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
     assert_eq!(content, edited);
     assert_eq!(editing.backups(), 0);
