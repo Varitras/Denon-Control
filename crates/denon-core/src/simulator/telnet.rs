@@ -128,8 +128,6 @@ struct TelnetInner {
     state: TelnetState,
     sent_lines: Vec<(Instant, String)>,
     last_arrival: HashMap<ClientId, Arrival>,
-    /// Every line's arrival as the 100 ms rule saw it, for tests that recompute the rule.
-    arrivals: Vec<Arrival>,
     lost_commands: usize,
 }
 
@@ -158,7 +156,6 @@ impl TelnetSide {
                 state,
                 sent_lines: Vec::new(),
                 last_arrival: HashMap::new(),
-                arrivals: Vec::new(),
                 lost_commands: 0,
             }),
             clients: Clients::default(),
@@ -174,7 +171,6 @@ impl TelnetSide {
         let line = String::from_utf8_lossy(raw).into_owned();
         let mut inner = lock(&self.inner);
         inner.sent_lines.push((arrival.at, line.clone()));
-        inner.arrivals.push(arrival);
         let too_soon = inner
             .last_arrival
             .insert(client, arrival)
@@ -275,11 +271,6 @@ impl TelnetSide {
 
     pub(super) fn sent_lines(&self) -> Vec<(Instant, String)> {
         lock(&self.inner).sent_lines.clone()
-    }
-
-    #[cfg(test)]
-    fn arrivals(&self) -> Vec<Arrival> {
-        lock(&self.inner).arrivals.clone()
     }
 
     pub(super) fn lost_commands(&self) -> usize {
@@ -1187,25 +1178,6 @@ mod tests {
         lines
     }
 
-    /// The commands the 100 ms rule accepts, recomputed from the recorded arrivals so the
-    /// expectation holds whatever delay the scheduler added between the sends; a gap with an
-    /// unknown arrival is not judged, as in the simulator.
-    fn accepted_commands(receiver: &SimulatedReceiver) -> Vec<String> {
-        let arrivals = receiver.telnet.arrivals();
-        let mut previous: Option<Arrival> = None;
-        let mut accepted = Vec::new();
-        for (arrival, (_, line)) in arrivals.into_iter().zip(receiver.sent_lines()) {
-            let too_soon = previous
-                .and_then(|earlier| arrival.since(&earlier))
-                .is_some_and(|gap| gap < TELNET_COMMAND_INTERVAL);
-            previous = Some(arrival);
-            if !too_soon {
-                accepted.push(line);
-            }
-        }
-        accepted
-    }
-
     #[tokio::test(start_paused = true)]
     async fn simulator_drops_fast_commands() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
@@ -1221,9 +1193,10 @@ mod tests {
             .map(|(_, line)| line)
             .collect();
         assert_eq!(sent, ["MV50", "MV51"]);
-        let accepted = accepted_commands(&receiver);
-        assert_eq!(receiver.lost_commands(), sent.len() - accepted.len());
-        assert_eq!(echoes, accepted);
+        // Absolute on the paused clock, where gaps are exact: an expectation recomputed from the
+        // simulator's own arrivals would hold even if it judged nothing.
+        assert_eq!(receiver.lost_commands(), 1);
+        assert_eq!(echoes, ["MV50"]);
     }
 
     /// The connection task stamped a command only once it had finished writing
@@ -1290,9 +1263,9 @@ mod tests {
         }
         let echoes = lines_until_silent(&mut reader).await;
         assert_eq!(receiver.sent_lines().len(), 4);
-        let accepted = accepted_commands(&receiver);
-        assert_eq!(receiver.lost_commands(), 4 - accepted.len());
-        assert_eq!(echoes, accepted);
+        // Each drop restarts the interval, so every later command is still too soon.
+        assert_eq!(receiver.lost_commands(), 3);
+        assert_eq!(echoes, ["MV50"]);
     }
 
     #[tokio::test]
