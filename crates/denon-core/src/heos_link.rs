@@ -45,8 +45,9 @@ pub(crate) struct HeosLink {
     /// nothing.
     partial_line: Vec<u8>,
     player_id: Option<i64>,
-    /// Read once per connection when something first plays; empty when the read failed, so a
-    /// receiver without the command is not asked again.
+    /// Read once per connection when something first plays; empty when the receiver refused
+    /// the read, so a receiver without the command is not asked again. A broken connection is
+    /// no refusal: it ends the link like every other read.
     music_sources: Option<BTreeMap<i64, String>>,
 }
 
@@ -118,24 +119,28 @@ impl HeosLink {
             return Ok(None);
         };
         if let Some(source_id) = playing.source_id {
-            playing.source_name = self.music_sources().await.get(&source_id).cloned();
+            playing.source_name = self.music_sources().await?.get(&source_id).cloned();
         }
         Ok(Some(playing))
     }
 
-    async fn music_sources(&mut self) -> &BTreeMap<i64, String> {
+    async fn music_sources(&mut self) -> Result<&BTreeMap<i64, String>, Error> {
         if self.music_sources.is_none() {
             let read = match self.request(GET_MUSIC_SOURCES_COMMAND).await {
                 Ok(reply) => heos_music_sources(&reply).map_err(Error::from),
                 Err(error) => Err(error),
             };
-            let sources = read.unwrap_or_else(|error| {
-                tracing::debug!(%error, "HEOS music sources unavailable");
-                BTreeMap::new()
-            });
+            let sources = match read {
+                Ok(sources) => sources,
+                Err(error @ (Error::Connection(_) | Error::Shutdown)) => return Err(error),
+                Err(error) => {
+                    tracing::debug!(%error, "HEOS music sources unavailable");
+                    BTreeMap::new()
+                }
+            };
             self.music_sources = Some(sources);
         }
-        self.music_sources.get_or_insert_default()
+        Ok(self.music_sources.get_or_insert_default())
     }
 
     pub(crate) async fn play_state(&mut self) -> Result<PlayState, Error> {
