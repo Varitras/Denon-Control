@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use denon_core::{
-    ConnectionState, DeviceConfiguration, Error, Event, Receiver, ReceiverHandle,
-    SimulatedReceiver, SimulatorProfile, Startup,
+    ConnectionState, DeviceConfiguration, Error, Event, KnownSource, Receiver, ReceiverHandle,
+    SimulatedReceiver, SimulatorProfile, Source, Startup,
 };
 use denon_protocol::{
     Changed, HeosPlayback, MediaKind, PlayMode, PlayState, PlaybackCommand, Progress, Repeat,
@@ -250,11 +250,10 @@ async fn source_leaving_net_ends_a_pending_command() {
 }
 
 /// The command startup reads no source, so no session exists.
-#[tokio::test]
-async fn playback_without_session_uses_a_one_shot_link() {
-    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+/// Online with the command startup (the CLI's), which reads neither the source nor HEOS.
+async fn online_for_commands(receiver: &SimulatedReceiver) -> ReceiverHandle {
     let handle = Receiver::spawn_with_ports_and_startup(
-        device(&receiver),
+        device(receiver),
         receiver.device_ports(),
         Startup::Commands,
     );
@@ -263,6 +262,54 @@ async fn playback_without_session_uses_a_one_shot_link() {
         *event == Event::Connection(ConnectionState::Online)
     })
     .await;
+    handle
+}
+
+/// The command startup with the main zone on the HEOS source, still without a session.
+async fn online_for_commands_on_heos(receiver: &SimulatedReceiver) -> ReceiverHandle {
+    let handle = online_for_commands(receiver).await;
+    let mut events = handle.subscribe();
+    receiver.inject_line("SINET");
+    let network = Some(Source::Known(KnownSource::Network));
+    let on_heos = |handle: &ReceiverHandle| handle.snapshot().state.main.source == network;
+    while !on_heos(&handle) {
+        wait_for(&mut events, |_| true).await;
+    }
+    handle
+}
+
+/// The CLI's one-shot path skipped the station refusal, so `previous` reported
+/// success while HEOS did nothing.
+#[tokio::test]
+async fn next_and_previous_are_refused_for_a_station_without_a_session() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let handle = online_for_commands_on_heos(&receiver).await;
+    for command in [PlaybackCommand::Next, PlaybackCommand::Previous] {
+        assert!(matches!(
+            handle.control_playback(command).await,
+            Err(Error::Unsupported(_))
+        ));
+    }
+    assert!(receiver.heos_playback_requests().is_empty());
+}
+
+/// HEOS describes the streaming module, not what the receiver plays, so no
+/// playback command goes out while the main zone plays another source (here the TV input).
+#[tokio::test]
+async fn playback_is_refused_while_the_main_zone_plays_another_source() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let handle = online_for_commands(&receiver).await;
+    assert!(matches!(
+        handle.control_playback(PlaybackCommand::Play).await,
+        Err(Error::Unsupported(_))
+    ));
+    assert_eq!(receiver.heos_connections_opened(), 0);
+}
+
+#[tokio::test]
+async fn playback_without_session_uses_a_one_shot_link() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let handle = online_for_commands_on_heos(&receiver).await;
     assert_eq!(receiver.heos_connections_opened(), 0);
     assert_eq!(handle.control_playback(PlaybackCommand::Play).await, Ok(()));
     assert_eq!(receiver.heos_connections_opened(), 1);
