@@ -109,19 +109,25 @@ impl HeosLink {
     }
 
     pub(crate) async fn now_playing(&mut self) -> Result<Option<NowPlaying>, Error> {
-        let player_id = self.own_player_id()?;
-        let reply = self
-            .request(&format!(
-                "{GET_NOW_PLAYING_COMMAND}?{PLAYER_ID_KEY}={player_id}"
-            ))
-            .await?;
-        let Some(mut playing) = heos_now_playing(&reply)? else {
+        let Some(mut playing) = self.now_playing_media().await? else {
             return Ok(None);
         };
         if let Some(source_id) = playing.source_id {
             playing.source_name = self.music_sources().await?.get(&source_id).cloned();
         }
         Ok(Some(playing))
+    }
+
+    /// Now playing without the source name, which needs a second request (a
+    /// skip only needs the media kind).
+    pub(crate) async fn now_playing_media(&mut self) -> Result<Option<NowPlaying>, Error> {
+        let player_id = self.own_player_id()?;
+        let reply = self
+            .request(&format!(
+                "{GET_NOW_PLAYING_COMMAND}?{PLAYER_ID_KEY}={player_id}"
+            ))
+            .await?;
+        Ok(heos_now_playing(&reply)?)
     }
 
     async fn music_sources(&mut self) -> Result<&BTreeMap<i64, String>, Error> {

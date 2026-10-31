@@ -69,7 +69,7 @@ impl Drop for HeosSession {
 async fn send_playback(link: &mut HeosLink, command: PlaybackCommand) -> Result<(), Error> {
     let skips = matches!(command, PlaybackCommand::Next | PlaybackCommand::Previous);
     if skips {
-        let media = unless_refused(link.now_playing().await)?.flatten();
+        let media = unless_refused(link.now_playing_media().await)?.flatten();
         if media.is_some_and(|media| media.kind == Some(MediaKind::Station)) {
             return Err(Error::Unsupported(
                 "next and previous are not available for a station".to_owned(),
@@ -97,7 +97,7 @@ impl Auxiliary {
     }
 
     /// Sends the command over the actor's session when one runs, else over a connection of
-    /// its own: a one-shot command startup never reads the source and so never opens one.
+    /// its own: a one-shot command startup never opens a session.
     pub(crate) async fn control_playback(&self, command: PlaybackCommand) -> Result<(), Error> {
         let session = self.playback_commands();
         let Some(session) = session else {
