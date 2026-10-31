@@ -131,13 +131,23 @@ fn receiver_named_by(players: &[HeosPlayer], host: String, confirmed: Confirmed)
     let name = players
         .iter()
         .find(|player| same_host(&player.ip, &host))
-        .map_or_else(|| model.clone(), |player| player.name.clone());
+        .map_or_else(|| model.clone(), |player| flattened(&player.name));
     FoundReceiver {
         name,
         model,
         host,
         mac,
     }
+}
+
+/// The player name becomes the name of a config entry: control characters from the receiver
+/// (a line break, an escape) are turned into single spaces.
+fn flattened(name: &str) -> String {
+    let words: Vec<&str> = name
+        .split(char::is_control)
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.join(" ")
 }
 
 /// HEOS reports IP addresses; a player whose `ip` is anything else is not looked up, so no

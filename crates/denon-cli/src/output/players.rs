@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use denon_core::HeosPlayer;
 use serde::Serialize;
 
-use super::layout::{LABEL_GAP, write_json};
+use super::layout::{LABEL_GAP, one_line, write_json};
 
 #[derive(Debug, Serialize)]
 pub struct PlayerReport {
@@ -42,7 +42,9 @@ pub fn write_players(
         writeln!(
             stdout,
             "{}{LABEL_GAP}{}{LABEL_GAP}{}",
-            player.name, player.model, player.ip
+            one_line(&player.name),
+            one_line(&player.model),
+            one_line(&player.ip)
         )?;
     }
     Ok(())

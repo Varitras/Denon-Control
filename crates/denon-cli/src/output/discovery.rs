@@ -4,7 +4,7 @@ use denon_core::FoundReceiver;
 use denon_core::files::configuration_snippet;
 use serde::Serialize;
 
-use super::layout::{LABEL_GAP, write_json};
+use super::layout::{LABEL_GAP, one_line, write_json};
 
 /// No MAC address: it identifies a device on the network and belongs only in the
 /// `config.toml` text the user asked for.
@@ -42,7 +42,9 @@ pub fn write_found_receivers(
         writeln!(
             stdout,
             "{}{LABEL_GAP}{}{LABEL_GAP}{}",
-            receiver.name, receiver.model, receiver.host
+            one_line(&receiver.name),
+            one_line(&receiver.model),
+            one_line(&receiver.host)
         )?;
     }
     writeln!(
