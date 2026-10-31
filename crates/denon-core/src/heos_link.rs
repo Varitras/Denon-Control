@@ -336,6 +336,43 @@ mod tests {
         }
     }
 
+    /// A broken music source read was kept as "no sources" for the rest of
+    /// the connection instead of ending it, so source names stayed missing until a reconnect.
+    #[tokio::test]
+    async fn broken_music_source_read_ends_the_link_instead_of_being_kept() {
+        const PLAYING: &str = r#"{"heos":{"command":"player/get_now_playing_media","result":"success","message":"pid=1"},"payload":{"type":"song","song":"SONG","sid":3}}"#;
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let (reader, mut writer) = stream.into_split();
+            let mut lines = BufReader::new(reader).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let answer = if line.contains(GET_PLAYERS_COMMAND) {
+                    PLAYERS
+                } else if line.contains(GET_NOW_PLAYING_COMMAND) {
+                    PLAYING
+                } else {
+                    "not json"
+                };
+                let _ = writer
+                    .write_all(
+                        format!(
+                            "{answer}
+"
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            }
+        });
+        let mut link = HeosLink::connect("127.0.0.1", port).await.expect("connect");
+        link.find_own_player("127.0.0.1").await.expect("own player");
+        let read = link.now_playing().await;
+        assert!(matches!(read, Err(Error::Connection(_))), "{read:?}");
+        assert_eq!(link.music_sources, None);
+    }
+
     #[tokio::test]
     async fn reply_with_success_confirms_a_command() {
         let success = r#"{"heos":{"command":"player/set_play_state","result":"success","message":"pid=1&state=pause"}}"#;
