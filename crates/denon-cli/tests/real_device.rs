@@ -1,5 +1,7 @@
-//! Read-only checks of the command-line program against a physical receiver. They run only with
-//! `DENON_TEST_HOST=<address>` and `--ignored`; the address never enters the repository.
+//! Checks of the command-line program against a physical receiver. They run only with
+//! `DENON_TEST_HOST=<address>` and `--ignored`; the address never enters the repository. The
+//! latency check sends a volume set and also needs `DENON_TEST_ALLOW_WRITES=1`; it runs against
+//! the AVC-X3800H only.
 
 mod common;
 
@@ -9,9 +11,15 @@ use std::time::Instant;
 use common::{SharedBuffer, Workspace};
 use denon_cli::connector::Connector;
 use denon_cli::{Environment, Outcome, arguments, run};
-use denon_core::{DeviceConfiguration, Receiver};
+use denon_core::{ConnectionState, DeviceConfiguration, Receiver};
 
 const HOST_VARIABLE: &str = "DENON_TEST_HOST";
+const WRITES_VARIABLE: &str = "DENON_TEST_ALLOW_WRITES";
+const WRITES_ALLOWED: &str = "1";
+/// The only model a check may send a set to: the other receiver in the network is read-only for
+/// every tool and test. Checked against the model the receiver reports;
+/// the core's write checks hold the same rule.
+const WRITABLE_MODEL: &str = "AVC-X3800H";
 const DEVICE_NAME: &str = "Real receiver";
 
 struct Run {
@@ -28,6 +36,14 @@ fn host() -> Option<String> {
         println!("SKIPPED: {HOST_VARIABLE} is not set");
     }
     host
+}
+
+fn writes_allowed() -> bool {
+    let allowed = std::env::var(WRITES_VARIABLE).as_deref() == Ok(WRITES_ALLOWED);
+    if !allowed {
+        println!("SKIPPED: this check writes; set {WRITES_VARIABLE}={WRITES_ALLOWED}");
+    }
+    allowed
 }
 
 fn real_environment(workspace: &Workspace, host: &str) -> Environment {
@@ -62,7 +78,9 @@ async fn run_against(host: &str, arguments_after_name: &[&str]) -> Run {
     }
 }
 
-async fn current_main_volume(host: &str) -> f32 {
+/// The main zone volume of a receiver confirmed as `WRITABLE_MODEL`; panics before any write
+/// otherwise.
+async fn writable_main_volume(host: &str) -> f32 {
     let handle = Receiver::spawn(DeviceConfiguration {
         name: DEVICE_NAME.to_owned(),
         host: host.to_owned(),
@@ -70,12 +88,18 @@ async fn current_main_volume(host: &str) -> f32 {
         web_control_url: None,
     });
     let mut events = handle.subscribe();
-    while handle.snapshot().state.main.volume.is_none() {
+    while handle.snapshot().connection != ConnectionState::Online {
         let _ = events.recv().await;
     }
-    let volume = handle.snapshot().state.main.volume.unwrap().decibels();
+    let state = handle.snapshot().state;
     handle.shutdown().await;
-    volume
+    let model = state.identity.map(|identity| identity.model);
+    assert_eq!(
+        model.as_deref(),
+        Some(WRITABLE_MODEL),
+        "the latency check sends a set; it runs against the {WRITABLE_MODEL} only"
+    );
+    state.main.volume.expect("main zone volume").decibels()
 }
 
 #[tokio::test]
@@ -98,13 +122,17 @@ async fn read_speaker_map_against_real_receiver() {
     assert!(!result.stdout.trim().is_empty());
 }
 
-/// Sets the volume the receiver already has, so the core sends nothing and only the quick
-/// start is timed.
+/// Sets the volume the receiver already has, so the core normally sends nothing and only the
+/// quick start is timed. Should the volume change between the two connections, the old value is
+/// sent: that is why the check needs write approval.
 #[tokio::test]
-#[ignore = "needs a physical receiver: set DENON_TEST_HOST and pass --ignored"]
+#[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
 async fn quick_start_latency_is_measured() {
     let Some(host) = host() else { return };
-    let volume = current_main_volume(&host).await;
+    if !writes_allowed() {
+        return;
+    }
+    let volume = writable_main_volume(&host).await;
     let decibels = format!("{volume:.1}");
     let mut arguments = vec!["volume", decibels.as_str()];
     if volume > 0.0 {

@@ -25,6 +25,10 @@ const WRITES_ALLOWED: &str = "1";
 /// One step up and one down from flat, each returned to flat at once.
 const STEPS_FROM_FLAT: [i8; 2] = [1, -1];
 const ONLINE_DEADLINE: Duration = Duration::from_secs(10);
+/// The only model the write checks may change: the other receiver in the network is read-only
+/// for every tool and test. Checked against the model the receiver reports, so a
+/// wrong `DENON_TEST_HOST` cannot reach it.
+const WRITABLE_MODEL: &str = "AVC-X3800H";
 /// Every Telnet query ends with it; a set command never does.
 const QUERY_MARK: char = '?';
 /// HEOS answers in milliseconds; the state events follow within a second (probe 2026-10-28).
@@ -63,6 +67,21 @@ async fn wait_until_online(events: &mut broadcast::Receiver<Event>) {
     tokio::time::timeout(ONLINE_DEADLINE, online)
         .await
         .expect("receiver online before the deadline");
+}
+
+/// Online and confirmed as `WRITABLE_MODEL`; panics before any write otherwise.
+async fn online_for_writes(handle: &ReceiverHandle, events: &mut broadcast::Receiver<Event>) {
+    wait_until_online(events).await;
+    let model = handle
+        .snapshot()
+        .state
+        .identity
+        .map(|identity| identity.model);
+    assert_eq!(
+        model.as_deref(),
+        Some(WRITABLE_MODEL),
+        "write checks run against the {WRITABLE_MODEL} only"
+    );
 }
 
 async fn connect(host: String) -> (ReceiverHandle, broadcast::Receiver<Event>) {
@@ -118,7 +137,7 @@ async fn real_receiver_sets_and_restores_zone2_settings() {
         return;
     }
     let (handle, mut events) = connect(host).await;
-    wait_until_online(&mut events).await;
+    online_for_writes(&handle, &mut events).await;
     handle
         .read_zone2_settings()
         .await
@@ -134,15 +153,18 @@ async fn real_receiver_sets_and_restores_zone2_settings() {
     for (name, value, _) in &values {
         assert_eq!(*value, Some(0), "zone 2 {name} must start flat");
     }
-    // Every step is followed by the return to flat, also after a failure, so a refused or
-    // unconfirmed step leaves no value changed.
+    // Every step is followed by the return to flat, also after a failure. A failed step may
+    // have been applied with its echo lost, while the snapshot still shows flat and the core
+    // would skip the return as already current; the settings are read again first.
     let mut failures = Vec::new();
     for (name, _, command) in values {
         for step in STEPS_FROM_FLAT {
-            for decibels in [step, 0] {
-                if let Err(error) = handle.send(command(decibels)).await {
-                    failures.push(format!("zone 2 {name} {decibels} dB: {error}"));
-                }
+            if let Err(error) = handle.send(command(step)).await {
+                failures.push(format!("zone 2 {name} {step} dB: {error}"));
+                let _ = handle.read_zone2_settings().await;
+            }
+            if let Err(error) = handle.send(command(0)).await {
+                failures.push(format!("zone 2 {name} back to 0 dB: {error}"));
             }
         }
     }
@@ -180,7 +202,7 @@ async fn real_receiver_sets_and_restores_speaker_setup() {
         return;
     }
     let (handle, mut events) = connect(host).await;
-    wait_until_online(&mut events).await;
+    online_for_writes(&handle, &mut events).await;
     handle
         .read_speaker_setup()
         .await
@@ -241,10 +263,13 @@ async fn real_receiver_sets_and_restores_speaker_setup() {
     ];
     let mut failures = Vec::new();
     for (step, restore) in pairs {
-        for command in [step, restore] {
-            if let Err(error) = handle.send(command.clone()).await {
-                failures.push(format!("{command:?}: {error}"));
-            }
+        if let Err(error) = handle.send(step.clone()).await {
+            failures.push(format!("{step:?}: {error}"));
+            // As in the zone 2 check: the restore must not be skipped as already current.
+            let _ = handle.read_speaker_setup().await;
+        }
+        if let Err(error) = handle.send(restore.clone()).await {
+            failures.push(format!("{restore:?}: {error}"));
         }
     }
     handle
@@ -267,7 +292,7 @@ async fn real_receiver_sets_and_restores_read_values() {
         return;
     }
     let (handle, mut events) = connect(host).await;
-    wait_until_online(&mut events).await;
+    online_for_writes(&handle, &mut events).await;
     read_values(&handle).await;
     let start = handle.snapshot().state;
     let delay = match start.audio.sound_details.get(&SoundDetailKind::AudioDelay) {
@@ -304,10 +329,13 @@ async fn real_receiver_sets_and_restores_read_values() {
     ];
     let mut failures = Vec::new();
     for (step, restore) in pairs {
-        for command in [step, restore] {
-            if let Err(error) = handle.send(command.clone()).await {
-                failures.push(format!("{command:?}: {error}"));
-            }
+        if let Err(error) = handle.send(step.clone()).await {
+            failures.push(format!("{step:?}: {error}"));
+            // As in the zone 2 check: the restore must not be skipped as already current.
+            read_values(&handle).await;
+        }
+        if let Err(error) = handle.send(restore.clone()).await {
+            failures.push(format!("{restore:?}: {error}"));
         }
     }
     read_values(&handle).await;
@@ -350,7 +378,7 @@ async fn real_receiver_selects_an_upmixer_over_web_control() {
         return;
     }
     let (handle, mut events) = connect(host).await;
-    wait_until_online(&mut events).await;
+    online_for_writes(&handle, &mut events).await;
     handle.read_sound_mode_menu().await.expect("menu read");
     let menu = handle
         .snapshot()
@@ -414,7 +442,7 @@ async fn real_receiver_controls_heos_playback() {
         return;
     }
     let (handle, mut events) = connect(host).await;
-    wait_until_online(&mut events).await;
+    online_for_writes(&handle, &mut events).await;
     let Some(start) = wait_for_playback(&mut events).await else {
         handle.shutdown().await;
         println!("SKIPPED: the main zone plays no HEOS source");
