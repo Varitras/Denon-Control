@@ -1076,6 +1076,11 @@ impl Actor {
     /// HEOS describes its streaming module, so its media is only the receiver's while the main
     /// zone plays a HEOS source; the HEOS connection with its change events lives that long.
     fn follow_heos_source(&mut self) {
+        // One-shot: the playback gate reads the source, and a session would only open a second
+        // HEOS connection the command then closes.
+        if self.startup == Startup::Commands {
+            return;
+        }
         if !self.heos_source_active() {
             self.clear_heos();
             self.set_playback(None);
