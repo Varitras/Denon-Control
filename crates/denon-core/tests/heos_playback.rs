@@ -293,6 +293,18 @@ async fn next_and_previous_are_refused_for_a_station_without_a_session() {
     assert!(receiver.heos_playback_requests().is_empty());
 }
 
+/// The station check before a skip resolved the music source names
+/// too, so a slow or broken source list failed the skip; only the media kind is needed.
+#[tokio::test]
+async fn a_skip_reads_only_the_media_kind() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_heos_media_kind("song");
+    receiver.set_heos_queue(&["A", "B"]);
+    let handle = online_for_commands_on_heos(&receiver).await;
+    assert_eq!(handle.control_playback(PlaybackCommand::Next).await, Ok(()));
+    assert_eq!(receiver.heos_command_count("browse/get_music_sources"), 0);
+}
+
 /// HEOS describes the streaming module, not what the receiver plays, so no
 /// playback command goes out while the main zone plays another source (here the TV input).
 #[tokio::test]
