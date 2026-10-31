@@ -63,7 +63,7 @@ A Rust library for reading and controlling Denon AV receivers over the local net
 | Crate | Purpose |
 | --- | --- |
 | `denon-protocol` | Pure protocol logic: parsing and encoding of Telnet lines, XML and JSON replies, typed state. No I/O. |
-| `denon-core` | Connection handling, receiver state and events, auxiliary reads, configuration. Applications depend on this crate only. `Receiver::spawn_with(device, Startup::Commands)` skips the full state synchronisation (it reads only power and the volume of each zone) for one-shot commands. |
+| `denon-core` | Connection handling, receiver state and events, auxiliary reads, configuration. Applications depend on this crate only. `Receiver::spawn_with(device, Startup::Commands)` skips the full state synchronisation (it reads only power and the volume of each zone) and never follows HEOS, for one-shot commands. |
 | `denon-cli` | The `denon` command-line program. Depends on `denon-core` only. |
 | `denon-desktop` | The `denon-desktop` window program. Depends on `denon-core` only. |
 

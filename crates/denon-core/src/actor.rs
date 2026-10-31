@@ -127,7 +127,9 @@ pub enum Startup {
     Full,
     /// Reads only power and the volume of each zone and never the speaker map, so a one-shot
     /// command goes out after a few round trips instead of the full synchronisation. The
-    /// snapshot stays sparse: a command whose value is unknown is sent rather than skipped.
+    /// snapshot stays sparse: a command whose value is unknown is sent rather than skipped. It
+    /// never follows HEOS, so media and playback stay empty even on the HEOS source; playback
+    /// commands use a HEOS connection of their own.
     Commands,
 }
 

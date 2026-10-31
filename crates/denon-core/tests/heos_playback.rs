@@ -249,8 +249,8 @@ async fn source_leaving_net_ends_a_pending_command() {
     assert_eq!(state.media, None);
 }
 
-/// The command startup reads no source, so no session exists.
-/// Online with the command startup (the CLI's), which reads neither the source nor HEOS.
+/// Online with the command startup (the CLI's), which reads neither the source nor HEOS and
+/// never opens a HEOS session.
 async fn online_for_commands(receiver: &SimulatedReceiver) -> ReceiverHandle {
     let handle = Receiver::spawn_with_ports_and_startup(
         device(receiver),
