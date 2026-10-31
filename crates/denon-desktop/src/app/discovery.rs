@@ -69,6 +69,8 @@ pub struct DiscoveryState {
     /// What the configured host names resolved to when the search ran.
     addresses: HostAddresses,
     found: Vec<FoundReceiver>,
+    /// Receivers confirmed by hand: usually ones the search does not find, so they outlive it.
+    confirmed: Vec<FoundReceiver>,
     phase: Phase,
     confirming: bool,
     notice: Option<Notice>,
@@ -101,6 +103,7 @@ impl DiscoveryState {
             configuration,
             addresses: HostAddresses::default(),
             found: Vec::new(),
+            confirmed: Vec::new(),
             phase: Phase::Idle,
             confirming: false,
             notice: None,
@@ -147,6 +150,11 @@ impl DiscoveryState {
     /// `addresses` are what the configured host names resolved to during the search.
     pub fn finish_search(&mut self, found: Vec<FoundReceiver>, addresses: HostAddresses) {
         self.found = found;
+        for receiver in &self.confirmed {
+            if !self.found.iter().any(|known| known.host == receiver.host) {
+                self.found.push(receiver.clone());
+            }
+        }
         self.addresses = addresses;
         self.phase = if self.found.is_empty() {
             Phase::NothingFound
@@ -194,6 +202,9 @@ impl DiscoveryState {
             Phase::Idle | Phase::Searching | Phase::NothingFound => Vec::new(),
         };
         let host = receiver.host.clone();
+        if !self.confirmed.iter().any(|known| known.host == host) {
+            self.confirmed.push(receiver.clone());
+        }
         if !self.found.iter().any(|known| known.host == host) {
             self.found.push(receiver);
         }
