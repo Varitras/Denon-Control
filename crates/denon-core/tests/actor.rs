@@ -1505,6 +1505,32 @@ async fn sound_detail_availability_is_read_again_after_a_sound_mode_change() {
     .await;
 }
 
+/// Center Spread availability follows the sound mode at once; that change is
+/// published too, not only stored, or `watch` never reports it.
+#[tokio::test(start_paused = true)]
+async fn center_spread_availability_from_the_sound_mode_is_published() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        !snapshot.state.audio.sound_detail_availability.is_empty()
+    })
+    .await;
+    receiver.inject_line("MSDOLBY AUDIO-DSUR");
+    let event = wait_for(&mut events, |event| {
+        matches!(
+            event,
+            Event::Changed(Changed::SoundDetailAvailability(availability))
+                if availability.get(&SoundDetailKind::CenterSpread)
+                    == Some(&Availability::Available)
+        )
+    });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), event)
+            .await
+            .is_ok(),
+        "no availability event before the debounced 0300 read"
+    );
+}
+
 /// Which IMAX values apply may depend on the IMAX mode, so a changed
 /// sound detail reads the availability again.
 #[tokio::test(start_paused = true)]
