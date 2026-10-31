@@ -197,6 +197,27 @@ mod tests {
         assert_eq!(order, vec![2, 3, 1]);
     }
 
+    /// Replacing the first set in place moved the newest set ahead of the
+    /// step, so the receiver ended one step away from the last requested volume.
+    #[test]
+    fn a_volume_step_between_two_sets_keeps_the_last_set_last() {
+        let start = Instant::now();
+        let mut queue = CommandQueue::new(start);
+        let step = Command::StepVolume {
+            zone: Zone::Main,
+            up: true,
+        };
+        queue.push(item(set_volume(Zone::Main, "40"), 1), Priority::Application);
+        queue.push(item(step.clone(), 2), Priority::Application);
+        queue.push(item(set_volume(Zone::Main, "60"), 3), Priority::Application);
+        let sent: Vec<Command> = drain(&mut queue, start)
+            .into_iter()
+            .map(|(_, popped)| popped.command)
+            .collect();
+        assert_eq!(sent.last(), Some(&set_volume(Zone::Main, "60")));
+        assert!(sent.contains(&step));
+    }
+
     #[test]
     fn volume_commands_coalesce_per_zone() {
         let start = Instant::now();
