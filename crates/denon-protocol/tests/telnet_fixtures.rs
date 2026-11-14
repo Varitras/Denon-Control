@@ -120,12 +120,39 @@ fn source_and_sound_mode_lines() {
     );
 }
 
+/// The receiver writes the rate in three characters (read 2026-11-14): `48K` and `96K`, but
+/// `441` for 44.1 kHz and `192` for 192 kHz, so a 192 kHz stream showed as a bare "192".
+#[test]
+fn sample_rates_read_as_kilohertz() {
+    for (line, text) in [
+        ("SSINFAISFSV 441", "44.1 kHz"),
+        ("SSINFAISFSV 48K", "48 kHz"),
+        ("SSINFAISFSV 96K", "96 kHz"),
+        ("SSINFAISFSV 192", "192 kHz"),
+    ] {
+        assert_eq!(
+            parsed(line),
+            StateChange::SampleRate(text.to_owned()),
+            "{line}"
+        );
+    }
+    // Without a signal the receiver sends `NON`; an unknown code stays as sent.
+    assert_eq!(
+        parsed("SSINFAISFSV NON"),
+        StateChange::SampleRate("NON".to_owned())
+    );
+    assert_eq!(
+        parsed("SSINFAISFSV 882"),
+        StateChange::SampleRate("882".to_owned())
+    );
+}
+
 #[test]
 fn audio_and_signal_lines() {
     assert_eq!(parsed("PSDIRAC 2"), StateChange::DiracActiveSlot(Some(2)));
     assert_eq!(
         parsed("SSINFAISFSV 48K"),
-        StateChange::SampleRate("48K".to_owned())
+        StateChange::SampleRate("48 kHz".to_owned())
     );
     assert_eq!(
         parsed("SSINFAISFOR 3/2/.1"),

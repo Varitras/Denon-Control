@@ -158,7 +158,7 @@ const RULES: &[(&str, Rule)] = &[
         non_empty(value).map(|format| StateChange::InputFormat(format.to_owned()))
     }),
     ("SSINFAISFSV ", |value| {
-        non_empty(value).map(|rate| StateChange::SampleRate(rate.to_owned()))
+        non_empty(value).map(|rate| StateChange::SampleRate(sample_rate(rate)))
     }),
     ("SSINFAISFOR ", |value| {
         non_empty(value).map(|layout| StateChange::ChannelLayout(layout.to_owned()))
@@ -332,6 +332,23 @@ fn longest_match<T>(
         .iter()
         .filter(|(prefix, _)| text.starts_with(prefix))
         .max_by_key(|(prefix, _)| prefix.len())
+}
+
+/// The receiver writes the rate in three characters: `48K`, `96K`, but `441` and `192` (read
+/// 2026-11-14). Codes not seen on a device stay as sent rather than be guessed.
+const SAMPLE_RATE_CODES: [(&str, &str); 4] = [
+    ("441", "44.1 kHz"),
+    ("48K", "48 kHz"),
+    ("96K", "96 kHz"),
+    ("192", "192 kHz"),
+];
+
+fn sample_rate(code: &str) -> String {
+    SAMPLE_RATE_CODES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map_or(code, |(_, text)| text)
+        .to_owned()
 }
 
 fn non_empty(value: &str) -> Option<&str> {
