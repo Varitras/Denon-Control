@@ -226,7 +226,7 @@ mod tests {
         let height_right = &map.active_speakers[0];
         assert_eq!(
             (height_right.label, height_right.row, height_right.column),
-            ("FHR", 1, 1)
+            ("FHR", 0, 4)
         );
         assert_eq!(height_right.presence, ChannelPresence::Inactive);
     }
