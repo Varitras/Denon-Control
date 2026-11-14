@@ -57,6 +57,7 @@ const SOUND_MODE_SLOW_ECHO: Duration = Duration::from_millis(1100);
 const SOUND_MODE_MENU_ANSWER: Duration = Duration::from_millis(1600);
 const SOUND_MODE_MENU_QUERY: &str = "OPSMLALL ?";
 const LFE_PREFIX: &str = "PSLFE ";
+const CHANNEL_LAYOUT_PREFIX: &str = "SSINFAISFOR ";
 const DIMMER_PREFIX: &str = "DIM ";
 const AUTO_STANDBY_PREFIX: &str = "STBY";
 const ZONE2_QUICK_SELECT_PREFIX: &str = "Z2QUICK";
@@ -267,6 +268,13 @@ impl TelnetSide {
         let mut inner = lock(&self.inner);
         inner.state.apply_injected(line);
         self.clients.broadcast(&encode(&[line.to_owned()]));
+    }
+
+    pub(super) fn set_channel_layout(&self, layout: &str) {
+        let line = format!("{CHANNEL_LAYOUT_PREFIX}{layout}");
+        lock(&self.inner)
+            .state
+            .replace_static(CHANNEL_LAYOUT_PREFIX, &line);
     }
 
     pub(super) fn sent_lines(&self) -> Vec<(Instant, String)> {

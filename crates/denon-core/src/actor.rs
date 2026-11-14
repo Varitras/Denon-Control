@@ -867,6 +867,7 @@ impl Actor {
                 ..
             }
         );
+        let input_channels_changed = matches!(changed, Changed::InputChannels(_));
         // A speaker preset switch loads another speaker configuration without an `OPINF` line;
         // the first report after connecting is no switch.
         let signal_channels_changed = preset_switched
@@ -898,6 +899,9 @@ impl Actor {
         // During synchronisation the read that follows it covers the change.
         if signal_channels_changed && online {
             self.refresh_speaker_map();
+        }
+        if input_channels_changed && online {
+            self.read_channel_layout();
         }
         if availability_may_change && online {
             self.schedule_availability_read(Instant::now());
@@ -944,6 +948,17 @@ impl Actor {
         if let Some(changed) = changed {
             self.publish(Event::Changed(changed));
         }
+    }
+
+    /// The receiver reports the channel layout only when asked (413 answers, 1 unsolicited line
+    /// in 66 captures, 2026-11-14), but sends `OPINFINS` on every signal change; asked after that
+    /// line it answers the new layout, asked before it the old one.
+    fn read_channel_layout(&mut self) {
+        if self.startup == Startup::Commands {
+            return;
+        }
+        let command = Command::Query(QueryTarget::ChannelLayout);
+        self.enqueue(command, Priority::Internal, Vec::new());
     }
 
     /// After going online: the list takes ~1.6 s and models without it never answer, so the
