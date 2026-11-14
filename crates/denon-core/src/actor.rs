@@ -16,7 +16,7 @@ use denon_protocol::{
     DeviceServices, DiracSlot, HeosPlayback, Identity, KnownSoundModeCategory, MAXIMUM_SET_VOLUME,
     NowPlaying, PlaybackCommand, QueryTarget, ReceiverState, SoundDetailKind, SpeakerLayout,
     SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind,
-    encode, parse_line, parse_speaker_layout,
+    encode, parse_line, parse_speaker_layout, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -238,9 +238,28 @@ impl ReceiverHandle {
     /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
     /// passed (1 s; 3 s for zone 2 power-on, source and quick select, sound mode commands,
     /// speaker setup lists and the speaker preset). Fails at once while the receiver is not
-    /// online.
+    /// online. A set whose value the receiver has not reported yet (the command startup reads
+    /// only power and volume) reads that value first: the receiver sends no echo for a value
+    /// it already has, so the set could only end unconfirmed.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
+        let unread = unread_value_query(&self.snapshot.borrow().state, &command);
+        if let Some(query) = unread {
+            self.read_before_set(query).await?;
+        }
+        self.request(command).await
+    }
+
+    /// A read the receiver leaves unanswered or the model does not offer leaves the value
+    /// unknown; the set then goes out and its own checks decide.
+    async fn read_before_set(&self, query: QueryTarget) -> Result<(), Error> {
+        match self.request(Command::Query(query)).await {
+            Ok(_) | Err(Error::Unconfirmed { .. } | Error::Unsupported(_)) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn request(&self, command: Command) -> Result<Confirmation, Error> {
         let (reply, answer) = oneshot::channel();
         self.requests
             .send(Request::Command { command, reply })

@@ -4,8 +4,9 @@ use denon_protocol::{
     CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, CrossoverGroup,
     DeviceDetail, DeviceDetailKind, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownSoundMode, KnownSoundModeCategory, KnownSource, MENU_NAMES, ProtocolError, QueryTarget,
-    SoundDetail, SoundDetailKind, SoundMode, Source, SpeakerSetupKind, StateChange, Volume, Zone,
-    Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line,
+    ReceiverState, SoundDetail, SoundDetailKind, SoundMode, Source, SpeakerSetupKind, StateChange,
+    Volume, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line,
+    unread_value_query,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -1189,6 +1190,48 @@ fn every_set_command_is_confirmed_by_its_own_echo() {
             "{command:?} not confirmed by {echo:?}"
         );
     }
+}
+
+/// The receiver sends no echo for a value it already has, so every value set reads an unknown
+/// value first: the query must be the one whose answer carries that value, and once the state
+/// holds it nothing more is read.
+#[test]
+fn every_value_set_reads_an_unknown_value_first() {
+    for command in set_commands() {
+        let echo = parse_line(encoded(command.clone()).as_bytes());
+        let Some(query) = unread_value_query(&ReceiverState::default(), &command) else {
+            let has_no_value = matches!(
+                command,
+                Command::StepVolume { .. }
+                    | Command::StepChannelLevel { .. }
+                    | Command::StepSoundMode { .. }
+                    | Command::SelectSoundModeCategory(_)
+                    | Command::QuickSelectRecall { .. }
+                    | Command::Sleep { .. }
+            );
+            assert!(
+                has_no_value,
+                "{command:?} reads nothing while its value is unknown"
+            );
+            continue;
+        };
+        assert!(
+            reads(query, &echo),
+            "{command:?}: {query:?} does not read {echo:?}"
+        );
+        let mut state = ReceiverState::default();
+        state.apply(echo);
+        assert_eq!(unread_value_query(&state, &command), None, "{command:?}");
+    }
+}
+
+/// A list query is confirmed by its end line, but its lines carry the values.
+fn reads(query: QueryTarget, line: &StateChange) -> bool {
+    let in_list = matches!(
+        (query, line),
+        (QueryTarget::SpeakerSetup(kind), StateChange::SpeakerSetup(listed)) if listed.kind() == kind
+    );
+    in_list || Command::Query(query).confirmation().is_confirmed_by(line)
 }
 
 fn confirms(command: &Command, line: &str) -> bool {

@@ -159,8 +159,8 @@ denon --json status
 denon -d all status
 ```
 
-One-shot commands use a quick start that reads only what is needed to check the command, which is
-much faster than a full synchronisation. `status`, `watch`, `read snapshot` and `read now-playing`
+One-shot commands use a quick start that reads only what is needed to check the command, including
+the current value of what it sets, which is much faster than a full synchronisation. `status`, `watch`, `read snapshot` and `read now-playing`
 synchronise fully. A value the receiver already has is not sent again; the output then says
 `already set`.
 
@@ -325,12 +325,13 @@ physical receiver. They are ignored by default and skip themselves while `DENON_
 unset. Most only read: they send queries. The checks that send a set (the CLI latency check sets
 the volume the receiver already has) also need `DENON_TEST_ALLOW_WRITES=1` and run only against an
 AVC-X3800H, the model they check the receiver reports before the first write. Each returns every
-value it changes to the value it read at the start, also after a failed step:
+value it changes to the value it read at the start, also after a failed step. They share one
+receiver, so they run one at a time (`--test-threads=1`); side by side they fail to read it:
 
 ```powershell
 $env:DENON_TEST_HOST = "<receiver address>"
-cargo test -p denon-core --test real_device -- --ignored --nocapture
-cargo test -p denon-cli --all-features --test real_device -- --ignored --nocapture
+cargo test -p denon-core --test real_device -- --ignored --nocapture --test-threads=1
+cargo test -p denon-cli --all-features --test real_device -- --ignored --nocapture --test-threads=1
 ```
 
 ## Licence

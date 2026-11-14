@@ -18,6 +18,7 @@ mod speaker_setup;
 mod state;
 mod status_lite;
 mod telnet;
+mod unread;
 mod volume;
 mod web_sound_mode;
 mod xml_tree;
@@ -93,4 +94,5 @@ pub use state::{
     UNRECOGNISED_LINE_CAPACITY, Zone2Settings, ZoneState,
 };
 pub use telnet::{LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, encode, parse_line};
+pub use unread::unread_value_query;
 pub use volume::{MAXIMUM_SET_DECIBELS, MAXIMUM_SET_VOLUME, Volume, VolumeDisplay};
