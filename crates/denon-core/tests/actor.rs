@@ -1274,13 +1274,13 @@ async fn quick_start_accepts_dirac_once_capabilities_known() {
     let (handle, mut events) = spawn_quick(&receiver);
     wait_for_connection(&mut events, ConnectionState::Online).await;
     // The simulator does not echo Dirac commands, so the send ends unconfirmed; what matters
-    // is that the capability gate let it through to the wire.
-    let result = handle.send(Command::DiracSlot(Some(2))).await;
+    // is that the capability gate let it through to the wire. Slot 2 is the current one.
+    let result = handle.send(Command::DiracSlot(Some(1))).await;
     assert!(
         matches!(result, Err(Error::Unconfirmed { .. })),
         "{result:?}"
     );
-    wait_for_sent(&receiver, "PSDIRAC 2").await;
+    wait_for_sent(&receiver, "PSDIRAC 1").await;
 }
 
 #[tokio::test(start_paused = true)]

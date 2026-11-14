@@ -1,0 +1,142 @@
+use crate::change::{Channel, Zone};
+use crate::command::{Command, QueryTarget};
+use crate::speaker_setup::SpeakerSetupKind;
+use crate::state::{ReceiverState, Zone2Settings};
+use crate::zone2_setting::{Zone2Channel, Zone2Setting, Zone2SettingKind};
+
+/// The query that reads the value `command` sets, when `state` does not know that value yet.
+/// The receiver sends no echo for a value it already has, so a set compared against an unknown
+/// value can only end unconfirmed; reading it first lets the set resolve as already current.
+/// `None` for steps, selectors, actions and queries, which have no value to compare. For
+/// denon-core's own use.
+#[doc(hidden)]
+pub fn unread_value_query(state: &ReceiverState, command: &Command) -> Option<QueryTarget> {
+    let (known, query) = match command {
+        Command::ZonePower { zone, .. } => (
+            state.zone(*zone).power.is_some(),
+            zone_query(*zone, QueryTarget::MainZonePower),
+        ),
+        Command::SystemPower { .. } => (state.system_power.is_some(), QueryTarget::SystemPower),
+        Command::SetVolume { zone, .. } => (
+            state.zone(*zone).volume.is_some(),
+            zone_query(*zone, QueryTarget::MainVolume),
+        ),
+        Command::Mute { zone, .. } => (state.zone(*zone).muted.is_some(), QueryTarget::Mute(*zone)),
+        Command::SelectSource { zone, .. } => (
+            state.zone(*zone).source.is_some(),
+            zone_query(*zone, QueryTarget::MainSource),
+        ),
+        Command::SelectSoundMode(_) => (state.audio.sound_mode.is_some(), QueryTarget::SoundMode),
+        Command::ToneControl(_) => (state.audio.tone_control.is_some(), QueryTarget::ToneControl),
+        Command::Bass(_) => (state.audio.bass.is_some(), QueryTarget::Bass),
+        Command::Treble(_) => (state.audio.treble.is_some(), QueryTarget::Treble),
+        Command::SubwooferLevel { index, .. } => (
+            state.audio.subwoofer_levels.contains_key(index),
+            QueryTarget::SubwooferLevels,
+        ),
+        Command::SubwooferMode(_) => (
+            state.audio.subwoofer_mode.is_some(),
+            QueryTarget::SubwooferMode,
+        ),
+        Command::DiracSlot(_) => (
+            state.audio.dirac_active_slot.is_some(),
+            QueryTarget::DiracSlot,
+        ),
+        Command::Lfe(_) => (state.audio.lfe.is_some(), QueryTarget::Lfe),
+        Command::Dimmer(_) => (state.device.dimmer.is_some(), QueryTarget::Dimmer),
+        Command::AutoStandby(_) => (
+            state.device.auto_standby.is_some(),
+            QueryTarget::AutoStandby,
+        ),
+        Command::Zone2Bass(_) => zone2(state.zone2_settings.bass.is_some(), Zone2SettingKind::Bass),
+        Command::Zone2Treble(_) => zone2(
+            state.zone2_settings.treble.is_some(),
+            Zone2SettingKind::Treble,
+        ),
+        Command::Zone2ChannelLevel { channel, .. } => zone2(
+            zone2_level(&state.zone2_settings, *channel).is_some(),
+            Zone2SettingKind::ChannelLevels,
+        ),
+        Command::SetZone2Setting(setting) => {
+            zone2(holds(&state.zone2_settings, setting), setting.kind())
+        }
+        Command::SpeakerLevel { channel, .. } => speaker(
+            state
+                .speaker_setup
+                .levels
+                .contains_key(&Channel::Known(*channel)),
+            SpeakerSetupKind::Levels,
+        ),
+        Command::SpeakerDistance { channel, .. } => speaker(
+            state
+                .speaker_setup
+                .distances
+                .contains_key(&Channel::Known(*channel)),
+            SpeakerSetupKind::Distances,
+        ),
+        Command::Crossover { group, .. } => speaker(
+            state.speaker_setup.crossovers.contains_key(group),
+            SpeakerSetupKind::Crossovers,
+        ),
+        Command::TactileTransducerLevel(_) => speaker(
+            state.speaker_setup.tactile_transducer.level.is_some(),
+            SpeakerSetupKind::TactileTransducer,
+        ),
+        Command::TactileTransducerLowPass(_) => speaker(
+            state.speaker_setup.tactile_transducer.low_pass.is_some(),
+            SpeakerSetupKind::TactileTransducer,
+        ),
+        Command::SetSoundDetail(detail) => (
+            state.audio.sound_details.contains_key(&detail.kind()),
+            QueryTarget::SoundDetail(detail.kind()),
+        ),
+        Command::SetDeviceDetail(detail) => (
+            state.device.details.contains_key(&detail.kind()),
+            QueryTarget::DeviceDetail(detail.kind()),
+        ),
+        // Recalling a slot and setting the sleep timer are actions the receiver always takes.
+        Command::StepVolume { .. }
+        | Command::SelectSoundModeCategory(_)
+        | Command::StepSoundMode { .. }
+        | Command::StepChannelLevel { .. }
+        | Command::QuickSelectRecall { .. }
+        | Command::Sleep { .. }
+        | Command::Query(_) => return None,
+    };
+    (!known).then_some(query)
+}
+
+/// Zone 2 reports power, volume and source in one answer to `Z2?`.
+fn zone_query(zone: Zone, main: QueryTarget) -> QueryTarget {
+    match zone {
+        Zone::Main => main,
+        Zone::Zone2 => QueryTarget::Zone2,
+    }
+}
+
+fn zone2(known: bool, kind: Zone2SettingKind) -> (bool, QueryTarget) {
+    (known, QueryTarget::Zone2Setting(kind))
+}
+
+fn speaker(known: bool, kind: SpeakerSetupKind) -> (bool, QueryTarget) {
+    (known, QueryTarget::SpeakerSetup(kind))
+}
+
+fn zone2_level(settings: &Zone2Settings, channel: Zone2Channel) -> Option<i8> {
+    match channel {
+        Zone2Channel::FrontLeft => settings.front_left,
+        Zone2Channel::FrontRight => settings.front_right,
+    }
+}
+
+fn holds(settings: &Zone2Settings, setting: &Zone2Setting) -> bool {
+    match setting {
+        Zone2Setting::Bass(_) => settings.bass.is_some(),
+        Zone2Setting::Treble(_) => settings.treble.is_some(),
+        Zone2Setting::ChannelLevel { channel, .. } => zone2_level(settings, *channel).is_some(),
+        Zone2Setting::Channels(_) => settings.channels.is_some(),
+        Zone2Setting::HighPass(_) => settings.high_pass.is_some(),
+        Zone2Setting::HdmiAudio(_) => settings.hdmi_audio.is_some(),
+        Zone2Setting::AutoStandby(_) => settings.auto_standby.is_some(),
+    }
+}

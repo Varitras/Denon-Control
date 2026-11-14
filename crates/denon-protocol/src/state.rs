@@ -466,6 +466,13 @@ impl ReceiverState {
         Some(Changed::SoundModeMenu(menu.clone()))
     }
 
+    pub(crate) fn zone(&self, zone: Zone) -> &ZoneState {
+        match zone {
+            Zone::Main => &self.main,
+            Zone::Zone2 => &self.zone2,
+        }
+    }
+
     fn zone_mut(&mut self, zone: Zone) -> &mut ZoneState {
         match zone {
             Zone::Main => &mut self.main,
