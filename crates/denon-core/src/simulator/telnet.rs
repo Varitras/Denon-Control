@@ -58,6 +58,8 @@ const SOUND_MODE_MENU_ANSWER: Duration = Duration::from_millis(1600);
 const SOUND_MODE_MENU_QUERY: &str = "OPSMLALL ?";
 const LFE_PREFIX: &str = "PSLFE ";
 const CHANNEL_LAYOUT_PREFIX: &str = "SSINFAISFOR ";
+const INPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES I";
+const OUTPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES O";
 const DIMMER_PREFIX: &str = "DIM ";
 const AUTO_STANDBY_PREFIX: &str = "STBY";
 const ZONE2_QUICK_SELECT_PREFIX: &str = "Z2QUICK";
@@ -275,6 +277,14 @@ impl TelnetSide {
         lock(&self.inner)
             .state
             .replace_static(CHANNEL_LAYOUT_PREFIX, &line);
+    }
+
+    pub(super) fn set_resolution(&self, input: &str, output: &str) {
+        let state = &mut lock(&self.inner).state;
+        let input_line = format!("{INPUT_RESOLUTION_PREFIX}{input}");
+        let output_line = format!("{OUTPUT_RESOLUTION_PREFIX}{output}");
+        state.replace_static(INPUT_RESOLUTION_PREFIX, &input_line);
+        state.replace_static(OUTPUT_RESOLUTION_PREFIX, &output_line);
     }
 
     pub(super) fn sent_lines(&self) -> Vec<(Instant, String)> {
