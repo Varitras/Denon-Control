@@ -8,6 +8,7 @@ mod device_services;
 mod dirac;
 mod error;
 mod heos;
+mod heos_library;
 mod heos_playback;
 mod level;
 mod sound_detail;
@@ -41,6 +42,11 @@ pub use heos::{
     HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying,
     PLAYER_ID_KEY, REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_music_sources, heos_now_playing,
     heos_players, parse_heos_line,
+};
+pub use heos_library::{
+    ADD_TO_QUEUE_COMMAND, BROWSE_COMMAND, HistoryKind, LIBRARY_DISPLAY_LIMIT, LibraryIds,
+    LibraryItem, LibraryItemKind, LibraryPage, LibraryRequest, LibrarySection, MusicSources,
+    PLAY_PRESET_COMMAND, PLAY_STREAM_COMMAND, SET_SERVICE_OPTION_COMMAND, heos_library_page,
 };
 pub use heos_playback::{
     GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_QUEUE_COMMAND, HeosPlayback, MediaKind,

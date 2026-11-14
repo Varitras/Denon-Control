@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::error::ProtocolError;
-use crate::heos::{HeosMessage, HeosResult, PLAYER_ID_KEY, malformed, reported_error};
+use crate::heos::{HeosMessage, PLAYER_ID_KEY, field, malformed, reply_fields};
 
 pub const GET_PLAY_STATE_COMMAND: &str = "player/get_play_state";
 pub const GET_PLAY_MODE_COMMAND: &str = "player/get_play_mode";
@@ -211,35 +211,6 @@ pub enum PlaybackEvent {
 
 fn on_off(on: bool) -> &'static str {
     if on { ON_TOKEN } else { OFF_TOKEN }
-}
-
-fn reply_fields<'a>(
-    message: &'a HeosMessage,
-    expected: &str,
-) -> Result<(&'a BTreeMap<String, String>, &'a Value), ProtocolError> {
-    let HeosMessage::Reply {
-        command,
-        result,
-        message: fields,
-        payload,
-    } = message
-    else {
-        return Err(malformed(format!("not a {expected} reply")));
-    };
-    if command != expected {
-        return Err(malformed(format!("not a {expected} reply")));
-    }
-    if *result == HeosResult::Failure {
-        return Err(reported_error(fields));
-    }
-    Ok((fields, payload))
-}
-
-fn field<'a>(fields: &'a BTreeMap<String, String>, key: &str) -> Result<&'a str, ProtocolError> {
-    fields
-        .get(key)
-        .map(String::as_str)
-        .ok_or_else(|| malformed(format!("HEOS reply without {key}")))
 }
 
 fn shuffle_of(token: &str) -> Result<bool, ProtocolError> {
