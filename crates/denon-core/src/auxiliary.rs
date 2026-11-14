@@ -2,6 +2,7 @@
 //! Dirac Live and HEOS now playing and playback, and two kinds of writes, the Web Control sound
 //! mode selection (`set_config`) and the HEOS playback commands.
 
+mod heos_library;
 mod heos_playback;
 
 use std::collections::BTreeMap;
@@ -24,7 +25,7 @@ use crate::error::Error;
 use crate::heos_link::HeosLink;
 use crate::http::{DeviceHttp, detect_web_control};
 
-use heos_playback::PlaybackRequest;
+use heos_playback::SessionRequest;
 pub(crate) use heos_playback::{HeosSession, HeosUpdate};
 
 pub(crate) const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
@@ -75,8 +76,8 @@ pub(crate) struct Auxiliary {
     capabilities: watch::Receiver<Option<Capabilities>>,
     /// The actor's HEOS session has delivered media and keeps the snapshot current.
     following_media: AtomicBool,
-    /// The command channel of the actor's HEOS session while one runs.
-    playback_commands: std::sync::Mutex<Option<mpsc::Sender<PlaybackRequest>>>,
+    /// The request channel of the actor's HEOS session while one runs.
+    session_requests: std::sync::Mutex<Option<mpsc::Sender<SessionRequest>>>,
 }
 
 impl Auxiliary {
@@ -96,7 +97,7 @@ impl Auxiliary {
             queue_idle,
             capabilities,
             following_media: AtomicBool::new(false),
-            playback_commands: std::sync::Mutex::new(None),
+            session_requests: std::sync::Mutex::new(None),
         }
     }
 
@@ -108,23 +109,23 @@ impl Auxiliary {
         self.following_media.load(Ordering::SeqCst)
     }
 
-    fn set_playback_commands(&self, commands: Option<mpsc::Sender<PlaybackRequest>>) {
-        *lock_commands(&self.playback_commands) = commands;
+    fn set_session_requests(&self, requests: Option<mpsc::Sender<SessionRequest>>) {
+        *lock_commands(&self.session_requests) = requests;
     }
 
-    /// Clears the channel only when it is still `commands`'s own.
-    fn forget_playback_commands(&self, commands: &mpsc::Sender<PlaybackRequest>) {
-        let mut registered = lock_commands(&self.playback_commands);
+    /// Clears the channel only when it is still `requests`'s own.
+    fn forget_session_requests(&self, requests: &mpsc::Sender<SessionRequest>) {
+        let mut registered = lock_commands(&self.session_requests);
         let is_own = registered
             .as_ref()
-            .is_some_and(|current| current.same_channel(commands));
+            .is_some_and(|current| current.same_channel(requests));
         if is_own {
             *registered = None;
         }
     }
 
-    fn playback_commands(&self) -> Option<mpsc::Sender<PlaybackRequest>> {
-        lock_commands(&self.playback_commands).clone()
+    fn session_requests(&self) -> Option<mpsc::Sender<SessionRequest>> {
+        lock_commands(&self.session_requests).clone()
     }
 
     /// Exempt from the turn: synchronisation waits for it, and it is plain HTTP on 8080,

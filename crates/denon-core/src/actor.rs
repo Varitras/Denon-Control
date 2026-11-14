@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use denon_protocol::{
     Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetail, DeviceDetailKind,
-    DeviceServices, DiracSlot, HeosPlayback, Identity, KnownSoundModeCategory, MAXIMUM_SET_VOLUME,
-    NowPlaying, PlaybackCommand, QueryTarget, ReceiverState, SoundDetailKind, SpeakerLayout,
+    DeviceServices, DiracSlot, HeosPlayback, Identity, KnownSoundModeCategory, KnownSource,
+    LibraryItem, LibraryPage, LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, NowPlaying,
+    PlaybackCommand, QueryTarget, ReceiverState, SoundDetailKind, Source, SpeakerLayout,
     SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind,
     encode, parse_line, parse_speaker_layout, unread_value_query,
 };
@@ -58,6 +59,9 @@ const AVAILABILITY_DEBOUNCE: Duration = Duration::from_secs(2);
 /// After a switch to TV the receiver still answered the old resolution 0.5 s after `SITV` and the
 /// new one after 1.5 s (2026-11-14); it never sends the resolution itself.
 const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
+/// HEOS controls its streaming module, not what the receiver plays: off the HEOS source a
+/// command would act unheard.
+const NOT_ON_HEOS_SOURCE: &str = "the main zone does not play the HEOS source";
 
 /// What subscribers receive. A subscriber that mirrors the state from events must drop its
 /// mirror on `StateReset`: values the new connection does not report again (push-only channel
@@ -477,12 +481,53 @@ impl ReceiverHandle {
     /// streaming module, not what the receiver plays; the command startup has not read the
     /// source, so it is read first.
     pub async fn control_playback(&self, command: PlaybackCommand) -> Result<(), Error> {
-        if !self.plays_heos_source().await? {
-            return Err(Error::Unsupported(
-                "the main zone does not play the HEOS source".to_owned(),
-            ));
-        }
+        self.require_heos_source().await?;
         self.auxiliary.control_playback(command).await
+    }
+
+    /// One page of a library section, read when asked: HEOS sends no event when it changes.
+    /// Works on any source.
+    pub async fn read_library(&self, section: LibrarySection) -> Result<LibraryPage, Error> {
+        self.auxiliary.read_library(section).await
+    }
+
+    /// Starts a favourite, history entry or playlist; refused off the HEOS source like
+    /// `control_playback`.
+    pub async fn play_library_item(&self, item: &LibraryItem) -> Result<(), Error> {
+        self.require_heos_source().await?;
+        let request = LibraryRequest::Play(item.clone());
+        self.auxiliary.send_library(request).await
+    }
+
+    /// Switches the main zone to the HEOS source and plays `item` once the receiver confirmed
+    /// the switch; an unconfirmed switch plays nothing.
+    pub async fn select_source_and_play(&self, item: &LibraryItem) -> Result<(), Error> {
+        let switch = Command::SelectSource {
+            zone: Zone::Main,
+            source: Source::Known(KnownSource::Network),
+        };
+        self.send(switch).await?;
+        self.play_library_item(item).await
+    }
+
+    /// Saves the station playing now as a favourite; HEOS knows only what it plays itself.
+    pub async fn add_favourite(&self) -> Result<(), Error> {
+        self.require_heos_source().await?;
+        self.auxiliary
+            .send_library(LibraryRequest::AddFavourite)
+            .await
+    }
+
+    pub async fn remove_favourite(&self, item: &LibraryItem) -> Result<(), Error> {
+        let request = LibraryRequest::RemoveFavourite(item.clone());
+        self.auxiliary.send_library(request).await
+    }
+
+    async fn require_heos_source(&self) -> Result<(), Error> {
+        if self.plays_heos_source().await? {
+            return Ok(());
+        }
+        Err(Error::Unsupported(NOT_ON_HEOS_SOURCE.to_owned()))
     }
 
     async fn plays_heos_source(&self) -> Result<bool, Error> {

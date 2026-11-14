@@ -9,8 +9,9 @@ use std::time::Duration;
 use denon_protocol::{
     ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND,
     GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND, HEOS_SCHEME, HeosMessage,
-    HeosPlayer, HeosResult, NowPlaying, PLAYER_ID_KEY, PlayMode, PlayState, PlaybackCommand,
-    QueueEntry, REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_music_sources, heos_now_playing,
+    HeosPlayer, HeosResult, LibraryPage, LibraryRequest, LibrarySection, MusicSources, NowPlaying,
+    PLAYER_ID_KEY, PlayMode, PlayState, PlaybackCommand, QueueEntry,
+    REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_library_page, heos_music_sources, heos_now_playing,
     heos_play_mode, heos_play_state, heos_players, heos_queue, parse_heos_line, queue_request,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -179,6 +180,24 @@ impl HeosLink {
     /// `Error::DeviceReported` with the HEOS text.
     pub(crate) async fn send_playback(&mut self, command: PlaybackCommand) -> Result<(), Error> {
         let request = command.request(self.own_player_id()?);
+        self.request(&request).await.map(drop)
+    }
+
+    /// One page of `section`; the source ids come from the music source list, never assumed.
+    pub(crate) async fn library_page(
+        &mut self,
+        section: LibrarySection,
+    ) -> Result<LibraryPage, Error> {
+        let sources = MusicSources::from_names(self.music_sources().await?)?;
+        let request = LibraryRequest::browse(&sources, section).request(self.own_player_id()?);
+        let reply = self.request(&request).await?;
+        Ok(heos_library_page(&reply, section, &sources)?)
+    }
+
+    /// Plays an item or changes the favourites; HEOS confirms with its reply, a `fail` becomes
+    /// `Error::DeviceReported` with the HEOS text.
+    pub(crate) async fn send_library(&mut self, request: &LibraryRequest) -> Result<(), Error> {
+        let request = request.request(self.own_player_id()?);
         self.request(&request).await.map(drop)
     }
 
