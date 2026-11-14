@@ -1,0 +1,1 @@
+{"heos": {"command": "browse/browse", "result": "success", "message": "sid=1028&range=0,99&returned=1&count=1"}, "payload": [{"container": "no", "mid": "s100001", "type": "station", "playable": "yes", "name": "Station One", "image_url": "http://images.example/station-one.png"}], "options": [{"browse": [{"id": 20, "name": "Remove from HEOS Favorites"}]}]}
