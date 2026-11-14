@@ -1297,6 +1297,21 @@ async fn quick_start_refuses_volume_above_device_maximum() {
     assert!(matches!(result, Err(Error::OutOfRange(_))), "{result:?}");
 }
 
+/// The receiver sends no `SSINFAISFOR` on a signal change (413 answers, 1 unsolicited line in
+/// 66 captures, 2026-11-14), only `OPINFINS`; the channel layout kept its value from connecting.
+#[tokio::test(start_paused = true)]
+async fn a_channel_change_reads_the_channel_layout_again() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (_handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    receiver.set_channel_layout("3/4/.1");
+    receiver.inject_line("OPINFINS 22222222111111000000");
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Changed(Changed::ChannelLayout(layout)) if layout == "3/4/.1")
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn quick_start_skips_current_volume() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;

@@ -341,6 +341,12 @@ impl SimulatedReceiver {
         self.telnet.inject_line(line);
     }
 
+    /// Changes what `SSINFAISFOR ?` answers without sending it: the receiver reports a new
+    /// layout only when asked (413 answers, 1 unsolicited line in 66 captures, 2026-11-14).
+    pub fn set_channel_layout(&self, layout: &str) {
+        self.telnet.set_channel_layout(layout);
+    }
+
     /// Every line the Telnet clients sent, dropped ones included, with its arrival time.
     pub fn sent_lines(&self) -> Vec<(Instant, String)> {
         self.telnet.sent_lines()
