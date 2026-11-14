@@ -6,7 +6,7 @@ use std::sync::Arc;
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
     Shadow, Stroke, Style, TextStyle, Theme, ThemePreference, Vec2, Visuals,
-    style::{HandleShape, WidgetVisuals},
+    style::{HandleShape, ScrollStyle, WidgetVisuals},
 };
 
 const FONT_REGULAR: &str = "Inter-Regular";
@@ -261,6 +261,8 @@ fn style(tokens: &Tokens) -> Style {
     style.spacing.window_margin = Margin::same(WINDOW_MARGIN);
     style.spacing.menu_margin = Margin::same(MENU_MARGIN);
     style.spacing.tooltip_width = TOOLTIP_WIDTH;
+    // egui's floating bars lay over the content and covered the end of drop-down entries.
+    style.spacing.scroll = ScrollStyle::solid();
     style
 }
 
