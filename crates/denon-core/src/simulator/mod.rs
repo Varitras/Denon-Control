@@ -347,6 +347,12 @@ impl SimulatedReceiver {
         self.telnet.set_channel_layout(layout);
     }
 
+    /// Changes what `SSINFSIGRES ?` answers without sending it: the receiver sent no resolution
+    /// line within 10 s of a source switch, but answered the new one when asked (2026-11-14).
+    pub fn set_resolution(&self, input: &str, output: &str) {
+        self.telnet.set_resolution(input, output);
+    }
+
     /// Every line the Telnet clients sent, dropped ones included, with its arrival time.
     pub fn sent_lines(&self) -> Vec<(Instant, String)> {
         self.telnet.sent_lines()

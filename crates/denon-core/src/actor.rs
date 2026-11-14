@@ -55,6 +55,9 @@ const REQUEST_CHANNEL_CAPACITY: usize = 64;
 /// Longer than the gap between the changes of a stepped menu selection (the next step's echo
 /// comes 1.04-1.21 s after its send), so the read follows the last step only.
 const AVAILABILITY_DEBOUNCE: Duration = Duration::from_secs(2);
+/// After a switch to TV the receiver still answered the old resolution 0.5 s after `SITV` and the
+/// new one after 1.5 s (2026-11-14); it never sends the resolution itself.
+const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
 
 /// What subscribers receive. A subscriber that mirrors the state from events must drop its
 /// mirror on `StateReset`: values the new connection does not report again (push-only channel
@@ -191,6 +194,7 @@ impl Receiver {
             heos_session: None,
             heos_retry_at: None,
             heos_failures: 0,
+            resolution_read_at: None,
             requests: request_receiver,
             events: events.clone(),
             snapshot,
@@ -541,6 +545,8 @@ struct Actor {
     /// Set after a HEOS session failed while the main zone still plays a HEOS source.
     heos_retry_at: Option<Instant>,
     heos_failures: usize,
+    /// Set by a main zone source switch, once the picture has had time to settle.
+    resolution_read_at: Option<Instant>,
     requests: mpsc::Receiver<Request>,
     events: broadcast::Sender<Event>,
     /// The single copy of the state: the actor mutates it in place, handles clone it.
@@ -639,6 +645,7 @@ impl Actor {
             self.machine.next_check_at(),
             self.device_info_retry_at,
             self.heos_retry_at,
+            self.resolution_read_at,
             self.held_volume_limit
                 .as_ref()
                 .map(|(_, taken_at)| *taken_at),
@@ -901,7 +908,11 @@ impl Actor {
             self.refresh_speaker_map();
         }
         if input_channels_changed && online {
-            self.read_channel_layout();
+            self.read_unpushed(QueryTarget::ChannelLayout);
+            self.read_unpushed(QueryTarget::Resolution);
+        }
+        if main_source_changed && online {
+            self.resolution_read_at = Some(Instant::now() + RESOLUTION_SETTLE);
         }
         if availability_may_change && online {
             self.schedule_availability_read(Instant::now());
@@ -950,15 +961,15 @@ impl Actor {
         }
     }
 
-    /// The receiver reports the channel layout only when asked (413 answers, 1 unsolicited line
-    /// in 66 captures, 2026-11-14), but sends `OPINFINS` on every signal change; asked after that
-    /// line it answers the new layout, asked before it the old one.
-    fn read_channel_layout(&mut self) {
+    /// For values the receiver reports only when asked (2026-11-14): the channel layout (413
+    /// answers, 1 unsolicited line in 66 captures) and the resolution (no line within 10 s of a
+    /// source switch). It sends `OPINFINS` on every audio change; asked after that line it answers
+    /// the new layout, asked before it the old one.
+    fn read_unpushed(&mut self, target: QueryTarget) {
         if self.startup == Startup::Commands {
             return;
         }
-        let command = Command::Query(QueryTarget::ChannelLayout);
-        self.enqueue(command, Priority::Internal, Vec::new());
+        self.enqueue(Command::Query(target), Priority::Internal, Vec::new());
     }
 
     /// After going online: the list takes ~1.6 s and models without it never answer, so the
@@ -1282,6 +1293,13 @@ impl Actor {
             self.heos_retry_at = None;
             self.follow_heos_source();
         }
+        if self
+            .resolution_read_at
+            .take_if(|read_at| now >= *read_at)
+            .is_some()
+        {
+            self.read_unpushed(QueryTarget::Resolution);
+        }
         self.send_ready(now).await;
     }
 
@@ -1408,6 +1426,7 @@ impl Actor {
         self.availability_due = None;
         self.services_read = None;
         self.held_volume_limit = None;
+        self.resolution_read_at = None;
         self.synchronisation = None;
         self.device_info_retry_at = None;
         self.device_info_failures = 0;
