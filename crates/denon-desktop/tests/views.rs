@@ -1134,6 +1134,41 @@ fn with_zone2_and_radio() -> DeviceModel {
     device(LIVING_ROOM, 2, true, state)
 }
 
+/// The X3800H reports eleven inputs in use (read 2026-11-14); the drop-down showed seven and cut
+/// off Phono, CBL/SAT, Tuner and TV Audio below a scroll bar that only appears on hover.
+#[test]
+fn the_last_of_eleven_sources_can_be_picked() {
+    let mut state = playing_state();
+    state.sources = [
+        ("AUX1", "AUX1"),
+        ("AUX2", "AUX2"),
+        ("BD", "Blu-ray"),
+        ("CD", "CD"),
+        ("GAME1", "Game"),
+        ("MPLAY", "Media Box"),
+        ("NET", "NET"),
+        ("PHONO", "Phono"),
+        ("SAT/CBL", "CBL/SAT"),
+        ("TUNER", "Tuner"),
+        ("TV", "TV Audio"),
+    ]
+    .into_iter()
+    .map(|(token, name)| {
+        let info = SourceInfo {
+            name: Some(name.to_owned()),
+            used: Some(true),
+        };
+        (token.to_owned(), info)
+    })
+    .collect();
+    let mut harness = harness_for(state);
+    choose_in_nth_row(&mut harness, english(Text::Source), 0, "TV Audio");
+    assert_eq!(
+        harness.state().actions,
+        vec![(LIVING_ROOM.to_owned(), Action::Source("TV".to_owned()))]
+    );
+}
+
 #[test]
 fn zone2_source_and_quick_select_send_actions() {
     let mut harness = harness(vec![with_zone2_and_radio()], WIDE);

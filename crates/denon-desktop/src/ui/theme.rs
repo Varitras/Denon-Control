@@ -6,7 +6,7 @@ use std::sync::Arc;
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
     Shadow, Stroke, Style, TextStyle, Theme, ThemePreference, Vec2, Visuals,
-    style::{HandleShape, WidgetVisuals},
+    style::{HandleShape, ScrollStyle, WidgetVisuals},
 };
 
 const FONT_REGULAR: &str = "Inter-Regular";
@@ -261,6 +261,8 @@ fn style(tokens: &Tokens) -> Style {
     style.spacing.window_margin = Margin::same(WINDOW_MARGIN);
     style.spacing.menu_margin = Margin::same(MENU_MARGIN);
     style.spacing.tooltip_width = TOOLTIP_WIDTH;
+    // egui's floating bars lay over the content and covered the end of drop-down entries.
+    style.spacing.scroll = ScrollStyle::solid();
     style
 }
 
@@ -284,6 +286,17 @@ mod tests {
 
     /// Symbols the widgets draw themselves, outside the translated texts.
     const WIDGET_SYMBOLS: &str = "−+…·°|–";
+
+    /// egui's floating scroll bars lay over the content; in a drop-down the bar covered the
+    /// end of the source names.
+    #[test]
+    fn scroll_bars_take_their_own_space() {
+        let ctx = Context::default();
+        apply(&ctx, true);
+        for theme in [Theme::Light, Theme::Dark] {
+            assert!(!ctx.style_of(theme).spacing.scroll.floating, "{theme:?}");
+        }
+    }
 
     #[test]
     fn theme_survives_os_light_dark_switch() {

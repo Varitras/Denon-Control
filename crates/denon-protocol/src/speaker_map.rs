@@ -17,67 +17,58 @@ const NOT_SHOWN: &str = "0";
 const PRESENT: &str = "1";
 const ACTIVE: &str = "2";
 
-/// One grid position: the device index and label of the channel shown there, `None` for an
-/// empty cell (index 99 in Web Control).
-type GridCell = Option<(u8, &'static str)>;
+/// One grid position: the device index and label of each channel that can be shown there, in
+/// the receiver's order; empty for an empty cell (index 99 in Web Control).
+type GridCell = &'static [(u8, &'static str)];
 
 /// Input-signal grid `ke` of the receiver's Web Control app (`/assets/index.js`).
 const INPUT_SIGNAL_GRID: [GridCell; 19] = [
-    Some((12, "FHL")),
-    Some((3, "LFE")),
-    Some((30, "CH")),
-    Some((35, "EXT")),
-    Some((13, "FHR")),
-    Some((10, "FWL")),
-    Some((0, "FL")),
-    Some((2, "C")),
-    Some((1, "FR")),
-    Some((11, "FWR")),
-    Some((24, "SHL")),
-    Some((5, "SL")),
-    Some((31, "TS")),
-    Some((6, "SR")),
-    Some((25, "SHR")),
-    None,
-    Some((7, "SBL")),
-    Some((9, "SB")),
-    Some((8, "SBR")),
+    &[(12, "FHL")],
+    &[(3, "LFE")],
+    &[(30, "CH")],
+    &[(35, "EXT")],
+    &[(13, "FHR")],
+    &[(10, "FWL")],
+    &[(0, "FL")],
+    &[(2, "C")],
+    &[(1, "FR")],
+    &[(11, "FWR")],
+    &[(24, "SHL")],
+    &[(5, "SL")],
+    &[(31, "TS")],
+    &[(6, "SR")],
+    &[(25, "SHR")],
+    &[],
+    &[(7, "SBL")],
+    &[(9, "SB")],
+    &[(8, "SBR")],
 ];
 
-/// Active-speaker grid `Ke` of the receiver's Web Control app (`/assets/index.js`).
-const ACTIVE_SPEAKER_GRID: [GridCell; 32] = [
-    Some((12, "FHL")),
-    Some((16, "TFL")),
-    Some((14, "FDL")),
-    Some((3, "SW")),
-    Some((30, "CH")),
-    None,
-    Some((13, "FHR")),
-    Some((17, "TFR")),
-    Some((15, "FDR")),
-    Some((10, "FWL")),
-    Some((0, "FL")),
-    Some((2, "C")),
-    Some((1, "FR")),
-    Some((11, "FWR")),
-    Some((24, "SHL")),
-    Some((18, "TML")),
-    Some((20, "SDL")),
-    Some((5, "SL")),
-    Some((31, "TS")),
-    Some((6, "SR")),
-    Some((25, "SHR")),
-    Some((19, "TMR")),
-    Some((21, "SDR")),
-    Some((26, "RHL")),
-    Some((22, "TRL")),
-    Some((28, "BDL")),
-    Some((7, "SBL")),
-    Some((9, "SB")),
-    Some((8, "SBR")),
-    Some((27, "RHR")),
-    Some((23, "TRR")),
-    Some((29, "BDR")),
+/// Active-speaker grid `Ke` of the receiver's Web Control app (`/assets/index.js`). Before laying
+/// it out in five columns the app merges each group of three height alternatives (front height,
+/// top front, front Dolby and their side and rear peers) into one cell showing the first one the
+/// receiver reports; this table holds the merged layout.
+const ACTIVE_SPEAKER_GRID: [GridCell; 20] = [
+    &[(12, "FHL"), (16, "TFL"), (14, "FDL")],
+    &[(3, "SW")],
+    &[(30, "CH")],
+    &[],
+    &[(13, "FHR"), (17, "TFR"), (15, "FDR")],
+    &[(10, "FWL")],
+    &[(0, "FL")],
+    &[(2, "C")],
+    &[(1, "FR")],
+    &[(11, "FWR")],
+    &[(24, "SHL"), (18, "TML"), (20, "SDL")],
+    &[(5, "SL")],
+    &[(31, "TS")],
+    &[(6, "SR")],
+    &[(25, "SHR"), (19, "TMR"), (21, "SDR")],
+    &[(26, "RHL"), (22, "TRL"), (28, "BDL")],
+    &[(7, "SBL")],
+    &[(9, "SB")],
+    &[(8, "SBR")],
+    &[(27, "RHR"), (23, "TRR"), (29, "BDR")],
 ];
 
 /// How the info screen draws a channel box: red when active, grey when present but idle.
@@ -163,9 +154,11 @@ fn decode_grid(
     }
     (0_u8..)
         .zip(grid)
-        .filter_map(|(position, cell)| {
-            let (index, label) = (*cell)?;
-            let presence = (*presence_by_index.get(&index)?)?;
+        .filter_map(|(position, alternatives)| {
+            let (index, label, presence) = alternatives.iter().find_map(|(index, label)| {
+                let presence = (*presence_by_index.get(index)?)?;
+                Some((*index, *label, presence))
+            })?;
             Some(ChannelCell {
                 label,
                 index,
@@ -180,7 +173,11 @@ fn decode_grid(
 /// `None` when the entry cannot be placed; `Some((index, None))` for a channel not shown.
 fn decode_entry(speaker: &XmlElement, grid: &[GridCell]) -> Option<(u8, Option<ChannelPresence>)> {
     let index: u8 = speaker.attributes.get(INDEX_ATTRIBUTE)?.parse().ok()?;
-    let on_grid = grid.iter().flatten().any(|(known, _)| *known == index);
+    let on_grid = grid
+        .iter()
+        .copied()
+        .flatten()
+        .any(|(known, _)| *known == index);
     if !on_grid {
         return None;
     }
@@ -200,7 +197,11 @@ mod tests {
     use super::*;
 
     fn indices(grid: &[GridCell]) -> Vec<u8> {
-        grid.iter().flatten().map(|(index, _)| *index).collect()
+        grid.iter()
+            .copied()
+            .flatten()
+            .map(|(index, _)| *index)
+            .collect()
     }
 
     #[test]
@@ -226,7 +227,7 @@ mod tests {
         let height_right = &map.active_speakers[0];
         assert_eq!(
             (height_right.label, height_right.row, height_right.column),
-            ("FHR", 1, 1)
+            ("FHR", 0, 4)
         );
         assert_eq!(height_right.presence, ChannelPresence::Inactive);
     }

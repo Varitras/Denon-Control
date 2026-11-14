@@ -69,8 +69,30 @@ fn active_speakers_match_info_screen() {
     );
     assert!(labels(cells, ChannelPresence::Inactive).is_empty());
     assert!(cell(cells, "C").is_none(), "centre is reported as 0");
-    assert_eq!(position(cells, "SW"), (0, 3));
-    assert_eq!(position(cells, "FL"), (2, 0));
+    // The receiver's Web Control app lays them out in five columns after merging each group of
+    // three height alternatives into one cell; without that merge FR sat in the middle.
+    assert_eq!(position(cells, "SW"), (0, 1));
+    assert_eq!(position(cells, "FL"), (1, 1));
+    assert_eq!(position(cells, "FR"), (1, 3));
+    assert_eq!(position(cells, "SL"), (2, 1));
+    assert_eq!(position(cells, "SR"), (2, 3));
+}
+
+/// Front height, top front and front Dolby share one cell, like the other height groups; the
+/// cell shows the alternative the receiver reports, the first of the group when it reports
+/// several.
+#[test]
+fn height_alternatives_share_one_cell() {
+    let page = info_page(
+        "",
+        r#"<Speaker index="12">0</Speaker><Speaker index="16">1</Speaker><Speaker index="14">0</Speaker><Speaker index="27">2</Speaker><Speaker index="23">1</Speaker>"#,
+    );
+    let map = parse_speaker_map(&page).expect("decodes");
+    let cells = &map.active_speakers;
+    assert_eq!(position(cells, "TFL"), (0, 0));
+    assert_eq!(position(cells, "RHR"), (3, 4));
+    assert!(cell(cells, "TRR").is_none(), "one cell per group");
+    assert_eq!(cells.len(), 2);
 }
 
 #[test]
