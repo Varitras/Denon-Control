@@ -224,6 +224,18 @@ async fn dirac_refused_on_model_without_dirac() {
     assert!(result.stderr.starts_with("error: "), "{}", result.stderr);
 }
 
+/// `denon mute off` on an unmuted receiver ended "not confirmed" with exit 1: the quick start
+/// had not read the mute, and the receiver sends no echo for a value it already has.
+#[tokio::test(start_paused = true)]
+async fn mute_off_while_unmuted_is_already_set() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["mute", "off"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(result.stdout.contains("already set"), "{}", result.stdout);
+    assert!(!sent_lines(&receivers[0]).contains(&"MUOFF".to_owned()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn json_output_lists_each_command() {
     let (_receivers, environment, _workspace) =

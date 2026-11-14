@@ -1314,19 +1314,37 @@ async fn quick_start_skips_current_volume() {
     assert_eq!(receiver.sent_lines().len(), before);
 }
 
+/// The quick start reads no mute state, and the receiver sends no echo for a value it already
+/// has: `MUOFF` while unmuted was sent and ended unconfirmed, though the receiver was unmuted.
 #[tokio::test(start_paused = true)]
-async fn quick_start_sends_mute_without_known_state() {
+async fn quick_start_set_of_the_current_mute_is_not_unconfirmed() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
     let (handle, mut events) = spawn_quick(&receiver);
     wait_for_connection(&mut events, ConnectionState::Online).await;
-    let result = handle
+    let confirmation = handle
         .send(Command::Mute {
             zone: Zone::Main,
             muted: false,
         })
-        .await;
-    assert!(result.is_ok(), "{result:?}");
-    wait_for_sent(&receiver, "MUOFF").await;
+        .await
+        .expect("the current mute counts as confirmed");
+    assert!(!confirmation.sent);
+    assert!(!sent(&receiver).contains(&"MUOFF".to_owned()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_sends_a_changed_mute() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    let confirmation = handle
+        .send(Command::Mute {
+            zone: Zone::Main,
+            muted: true,
+        })
+        .await
+        .expect("a changed mute is confirmed by its echo");
+    assert!(confirmation.sent);
 }
 
 #[tokio::test(start_paused = true)]

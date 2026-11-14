@@ -502,6 +502,19 @@ impl TelnetState {
         }
         match change {
             StateChange::ZoneVolume { volume, .. } => self.apply_volume(zone, volume),
+            // Measured 2026-11-14: a set of the value the receiver already has gets no echo
+            // (`MU`, `SI`, `ZM`, `PSTONE CTRL`, `PSBAS`).
+            StateChange::ZoneMute { muted, .. } if self.zone(zone).muted == Some(muted) => {
+                Vec::new()
+            }
+            StateChange::ZoneSource { ref source, .. }
+                if self.zone(zone).source.as_ref() == Some(source) =>
+            {
+                Vec::new()
+            }
+            StateChange::SoundMode(ref mode) if self.sound_mode.as_ref() == Some(mode) => {
+                Vec::new()
+            }
             StateChange::ZoneMute { muted, .. } => {
                 self.zone_mut(zone).muted = Some(muted);
                 self.mute_line(zone).into_iter().collect()
@@ -547,7 +560,22 @@ impl TelnetState {
     }
 
     /// Settings the simulator answers by replacing its replayed line; `None` for other lines.
+    /// A set of the value it already holds is answered with nothing, like a main zone set.
     fn apply_setting(&mut self, change: &StateChange, line: &str) -> Option<Vec<String>> {
+        let already_held = [
+            &self.static_lines,
+            &self.sound_details,
+            &self.device_details,
+        ]
+        .iter()
+        .any(|lines| lines.iter().any(|held| held == line));
+        let is_value_set = !matches!(
+            change,
+            StateChange::SpeakerSetup(_) | StateChange::QuickSelect { .. }
+        );
+        if already_held && is_value_set {
+            return Some(Vec::new());
+        }
         if let StateChange::Zone2Setting(setting) = change {
             return self.apply_zone2_setting(*setting, line);
         }
@@ -713,6 +741,9 @@ impl TelnetState {
     }
 
     fn apply_zone_power(&mut self, zone: Zone, on: bool) -> Vec<String> {
+        if self.zone(zone).on == Some(on) {
+            return Vec::new();
+        }
         let system_was_on = self.system_on();
         self.zone_mut(zone).on = Some(on);
         let mut lines = Vec::new();
@@ -1104,7 +1135,15 @@ mod tests {
         let mut state = state(SimulatorProfile::X3800h);
         assert_eq!(answer(&mut state, "ZMOFF"), ["PWSTANDBY", "ZMOFF"]);
         assert_eq!(answer(&mut state, "ZMON"), ["PWON", "ZMON"]);
-        assert_eq!(answer(&mut state, "ZMON"), ["ZMON"]);
+    }
+
+    #[test]
+    fn a_set_of_the_held_value_gets_no_echo() {
+        let mut state = state(SimulatorProfile::X3800h);
+        for query in ["ZM?", "MU?", "SI?", "MS?", "PSLFE ?"] {
+            let held = answer(&mut state, query)[0].clone();
+            assert_eq!(answer(&mut state, &held), Vec::<String>::new(), "{held}");
+        }
     }
 
     #[test]
