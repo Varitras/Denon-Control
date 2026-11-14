@@ -441,13 +441,15 @@ mod tests {
     use std::collections::BTreeMap;
 
     use denon_protocol::{
-        HeosMessage, HeosResult, PlayMode, PlayState, PlaybackEvent, Repeat, heos_now_playing,
-        heos_play_mode, heos_play_state, heos_players, heos_queue, parse_heos_line, playback_event,
+        HeosMessage, HeosResult, LibrarySection, MusicSources, PlayMode, PlayState, PlaybackEvent,
+        Repeat, heos_library_page, heos_music_sources, heos_now_playing, heos_play_mode,
+        heos_play_state, heos_players, heos_queue, parse_heos_line, playback_event,
     };
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpStream;
     use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
+    use super::MUSIC_SOURCES_RESPONSE;
     use crate::simulator::{SimulatedReceiver, SimulatorProfile};
 
     const TEST_DEADLINE: Duration = Duration::from_secs(2);
@@ -700,5 +702,88 @@ mod tests {
             .request("player/set_play_state?pid=1&state=play")
             .await;
         assert_eq!(reply_result(&next), &HeosResult::Success);
+    }
+
+    fn library_page(message: &HeosMessage, section: LibrarySection) -> Vec<String> {
+        let names = heos_music_sources(&parse_heos_line(MUSIC_SOURCES_RESPONSE).expect("line"))
+            .expect("sources");
+        let sources = MusicSources::from_names(&names).expect("library sources");
+        heos_library_page(message, section, &sources)
+            .expect("page")
+            .items
+            .into_iter()
+            .map(|item| item.name)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn browse_answers_the_set_favourites() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_favourites(&["Morning", "Evening"]);
+        let mut client = HeosClient::connect(&receiver).await;
+        let reply = client.request("browse/browse?sid=1028&range=0,99").await;
+        assert_eq!(
+            library_page(&reply, LibrarySection::Favourites),
+            ["Morning", "Evening"]
+        );
+        assert_eq!(
+            receiver.heos_library_requests(),
+            ["browse/browse?sid=1028&range=0,99"]
+        );
+    }
+
+    #[tokio::test]
+    async fn play_preset_plays_that_favourite() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_favourites(&["Morning", "Evening"]);
+        let mut client = HeosClient::connect(&receiver).await;
+        let reply = client.request("browse/play_preset?pid=1&preset=2").await;
+        assert_eq!(reply_result(&reply), &HeosResult::Success);
+        let playing = client.request("player/get_now_playing_media?pid=1").await;
+        let media = heos_now_playing(&playing)
+            .expect("now playing")
+            .expect("media");
+        assert_eq!(media.station.as_deref(), Some("Evening"));
+    }
+
+    #[tokio::test]
+    async fn added_favourite_appears_and_removed_one_goes() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_favourites(&["Morning"]);
+        receiver.set_heos_history(&["Late"], &[]);
+        let mut client = HeosClient::connect(&receiver).await;
+        client
+            .request("browse/play_stream?pid=1&sid=1026&cid=STATIONS&mid=history-1&name=Late")
+            .await;
+        let added = client
+            .request("browse/set_service_option?option=19&pid=1")
+            .await;
+        assert_eq!(reply_result(&added), &HeosResult::Success);
+        let after_add = client.request("browse/browse?sid=1028&range=0,99").await;
+        assert_eq!(
+            library_page(&after_add, LibrarySection::Favourites),
+            ["Morning", "Late"]
+        );
+        client
+            .request("browse/set_service_option?option=20&mid=history-1")
+            .await;
+        let after_remove = client.request("browse/browse?sid=1028&range=0,99").await;
+        assert_eq!(
+            library_page(&after_remove, LibrarySection::Favourites),
+            ["Morning"]
+        );
+    }
+
+    #[tokio::test]
+    async fn signed_out_browse_fails_as_not_logged_in() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_signed_in(false);
+        let mut client = HeosClient::connect(&receiver).await;
+        let reply = client.request("browse/browse?sid=1028&range=0,99").await;
+        assert_eq!(reply_result(&reply), &HeosResult::Failure);
+        assert_eq!(
+            reply_message(&reply).get("eid").map(String::as_str),
+            Some("8")
+        );
     }
 }
