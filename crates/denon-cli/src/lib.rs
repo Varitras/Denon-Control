@@ -185,7 +185,17 @@ async fn execute(
             let request = translate::translate(&cli.action)?;
             execute::command(connector, &device, request, cli.json, stdout).await?;
         }
-        Action::Play
+        Action::Play { item: Some(item) } => {
+            let (_, _, selection) = configured(cli, environment)?;
+            let device = single_device(selection)?;
+            execute::play_library(connector, &device, item, cli.json, stdout).await?;
+        }
+        Action::Favourite(action) => {
+            let (_, _, selection) = configured(cli, environment)?;
+            let device = single_device(selection)?;
+            execute::favourite(connector, &device, action, cli.json, stdout).await?;
+        }
+        Action::Play { item: None }
         | Action::Pause
         | Action::Stop
         | Action::Next
