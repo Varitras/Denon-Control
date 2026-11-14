@@ -85,7 +85,33 @@ fn reported_only_names() {
 fn unknown_or_differently_written_names_are_not_mapped() {
     assert_eq!(mode("Unbekannt"), None);
     assert_eq!(mode("stereo"), None);
-    assert_eq!(mode("DTS Neural:X"), None);
+    // Listed with DTS signals, but the receiver never reported the mode it stands for.
+    assert_eq!(mode("DTS Surround"), None);
+    assert_eq!(mode("DTS-HD + Virtual:X"), None);
+}
+
+/// Each pair was seen together on the device: the `MS` line and the active menu entry (DTS-HD,
+/// DTS:X, DTS 5.1 and DTS 2.0 clips 2026-11-14; DTS Neural:X and DTS Virtual:X set over Web
+/// Control 2026-10-27). None is a direct set.
+#[test]
+fn dts_names_seen_with_their_mode_are_mapped() {
+    for (name, known) in [
+        ("DTS-HD", KnownSoundMode::DtsHd),
+        ("DTS-HD + Neural:X", KnownSoundMode::DtsHdWithNeuralX),
+        ("DTS:X", KnownSoundMode::DtsX),
+        ("DTS + Neural:X", KnownSoundMode::DtsWithNeuralX),
+        ("DTS Neural:X", KnownSoundMode::NeuralX),
+        ("DTS Virtual:X", KnownSoundMode::VirtualX),
+    ] {
+        assert_eq!(
+            mode(name),
+            Some(MenuMode {
+                mode: known,
+                direct: false
+            }),
+            "{name}"
+        );
+    }
 }
 
 #[test]
