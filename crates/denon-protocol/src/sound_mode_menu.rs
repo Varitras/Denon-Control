@@ -80,6 +80,17 @@ pub const MENU_NAMES: &[(&str, MenuMode)] = &[
     // The same name for TrueHD and DD+: the receiver reports DOLBY AUDIO-TRUEHD+DSUR or
     // DOLBY AUDIO-DD+ +DSUR, and DOLBY ATMOS once the stream carries Atmos.
     ("Dolby Atmos/DSurr", reported(KnownSoundMode::DolbyAtmos)),
+    // Seen with their `MS` line: DTS clips 2026-11-14, Web Control sets 2026-10-27. Names only
+    // ever listed (DTS Surround, the + DSurr and + Virtual:X variants) stay out.
+    ("DTS-HD", reported(KnownSoundMode::DtsHd)),
+    (
+        "DTS-HD + Neural:X",
+        reported(KnownSoundMode::DtsHdWithNeuralX),
+    ),
+    ("DTS:X", reported(KnownSoundMode::DtsX)),
+    ("DTS + Neural:X", reported(KnownSoundMode::DtsWithNeuralX)),
+    ("DTS Neural:X", reported(KnownSoundMode::NeuralX)),
+    ("DTS Virtual:X", reported(KnownSoundMode::VirtualX)),
 ];
 
 /// Exact match only: a name in another firmware language stays unmapped and is selected over
