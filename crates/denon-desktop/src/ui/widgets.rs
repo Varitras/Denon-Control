@@ -161,9 +161,12 @@ pub fn combo_row_with<R>(
                 pending_marker(ui);
             }
             ui.add_enabled_ui(!pending, |ui| {
+                // egui's default height (about 200 points) hid the last of eleven sources below
+                // a scroll bar shown only on hover; the window height lets a list show whole.
                 let combo = ComboBox::from_id_salt(id_salt)
                     .close_behavior(close)
                     .width(COMBO_WIDTH)
+                    .height(ui.ctx().content_rect().height())
                     .selected_text(selected_text)
                     .show_ui(ui, add_choices);
                 combo.response.labelled_by(label_response.id);
