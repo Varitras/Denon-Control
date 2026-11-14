@@ -285,6 +285,17 @@ mod tests {
     /// Symbols the widgets draw themselves, outside the translated texts.
     const WIDGET_SYMBOLS: &str = "−+…·°|–";
 
+    /// egui's floating scroll bars lay over the content; in a drop-down the bar covered the
+    /// end of the source names.
+    #[test]
+    fn scroll_bars_take_their_own_space() {
+        let ctx = Context::default();
+        apply(&ctx, true);
+        for theme in [Theme::Light, Theme::Dark] {
+            assert!(!ctx.style_of(theme).spacing.scroll.floating, "{theme:?}");
+        }
+    }
+
     #[test]
     fn theme_survives_os_light_dark_switch() {
         let ctx = Context::default();
