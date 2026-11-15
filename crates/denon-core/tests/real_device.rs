@@ -486,6 +486,25 @@ async fn real_receiver_controls_heos_playback() {
     assert_eq!(end.state, PlayState::Play);
 }
 
+/// The station HEOS reports as now playing; `None` if none arrives before the deadline.
+async fn wait_for_station(events: &mut broadcast::Receiver<Event>) -> Option<String> {
+    let first = async {
+        loop {
+            match events.recv().await {
+                Ok(Event::Changed(Changed::Media(Some(media)))) if media.station.is_some() => {
+                    return media.station;
+                }
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => panic!("event channel closed"),
+            }
+        }
+    };
+    tokio::time::timeout(PLAYBACK_DEADLINE, first)
+        .await
+        .ok()
+        .flatten()
+}
+
 /// The session publishes playback once it has read the play mode.
 async fn wait_for_playback(events: &mut broadcast::Receiver<Event>) -> Option<HeosPlayback> {
     let first = async {
@@ -646,12 +665,12 @@ async fn real_receiver_plays_a_station_found_by_search() {
     {
         failures.push(format!("play {}: {error}", station.name));
     }
-    tokio::time::sleep(PLAYBACK_SETTLE).await;
-    let playing = handle
-        .snapshot()
-        .state
-        .media
-        .and_then(|media| media.station);
+    let playing = wait_for_station(&mut events).await;
+    // Restoring the source while the station still played left the main zone on NET
+    // (2026-11-15); the probe that stopped first kept the restored source.
+    if let Err(error) = handle.control_playback(PlaybackCommand::Stop).await {
+        failures.push(format!("stop: {error}"));
+    }
     let restore = Command::SelectSource {
         zone: Zone::Main,
         source: start_source.clone(),
@@ -659,6 +678,7 @@ async fn real_receiver_plays_a_station_found_by_search() {
     if let Err(error) = handle.send(restore).await {
         failures.push(format!("restore source: {error}"));
     }
+    tokio::time::sleep(PLAYBACK_SETTLE).await;
     let end_source = handle.snapshot().state.main.source;
     handle.shutdown().await;
     assert!(failures.is_empty(), "{failures:?}");
