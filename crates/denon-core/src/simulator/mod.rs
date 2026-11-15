@@ -2,6 +2,7 @@
 //! on the real devices, fed from the sanitised fixtures of `denon-protocol`.
 
 mod heos;
+mod heos_library;
 mod http;
 mod sound_mode_menu;
 mod ssdp;
@@ -393,6 +394,31 @@ impl SimulatedReceiver {
     /// While `false`, every HTTP request is answered with 503.
     pub fn set_http_available(&self, available: bool) {
         self.http.set_available(available);
+    }
+
+    /// Replaces the HEOS favourites; entries get the ids `favourite-1`, `favourite-2`, ...
+    pub fn set_heos_favourites(&self, names: &[&str]) {
+        self.heos.set_favourites(names);
+    }
+
+    /// Replaces the HEOS history; ids `history-n` for stations, `track-n` for tracks.
+    pub fn set_heos_history(&self, stations: &[&str], tracks: &[&str]) {
+        self.heos.set_history(stations, tracks);
+    }
+
+    /// Replaces the HEOS playlists; ids (`cid`) `playlist-1`, `playlist-2`, ...
+    pub fn set_heos_playlists(&self, names: &[&str]) {
+        self.heos.set_playlists(names);
+    }
+
+    /// While `false`, every library request fails as not logged in.
+    pub fn set_heos_signed_in(&self, signed_in: bool) {
+        self.heos.set_signed_in(signed_in);
+    }
+
+    /// Every `browse/…` request except the music source list, in order.
+    pub fn heos_library_requests(&self) -> Vec<String> {
+        self.heos.library_requests()
     }
 
     /// Sends a raw HEOS event line to the clients registered for change events.

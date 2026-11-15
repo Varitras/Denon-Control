@@ -1219,3 +1219,192 @@ async fn read_snapshot_keeps_center_spread_derived_from_the_sound_mode() {
         "{center_spread}"
     );
 }
+
+/// The HEOS library; HEOS runs over a real loopback socket, so these use the
+/// real clock.
+fn played_from_library(receiver: &denon_core::SimulatedReceiver) -> Vec<String> {
+    receiver
+        .heos_library_requests()
+        .into_iter()
+        .filter(|request| request.starts_with("browse/play") || request.contains("add_to_queue"))
+        .collect()
+}
+
+#[tokio::test]
+async fn read_favourites_lists_numbered_entries() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_favourites(&["Morning", "Evening"]);
+    let result = run_in(environment, &["read", "favourites"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(result.stdout, "1  Morning\n2  Evening\n");
+}
+
+#[tokio::test]
+async fn read_favourites_as_json_carries_number_kind_and_total() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_favourites(&["Morning"]);
+    let result = run_in(environment, &["--json", "read", "favourites"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        "{\"items\":[{\"number\":1,\"name\":\"Morning\",\"kind\":\"station\"}],\"total\":1}\n"
+    );
+}
+
+#[tokio::test]
+async fn read_history_tracks_lists_the_tracks() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_history(&["Late"], &["First Song"]);
+    let result = run_in(environment, &["read", "history", "tracks"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(result.stdout, "1  First Song\n");
+}
+
+#[tokio::test]
+async fn a_name_with_a_line_break_stays_on_its_line() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_favourites(&["Two\nLines"]);
+    let result = run_in(environment, &["read", "favourites"]).await;
+    assert_eq!(result.stdout, "1  Two Lines\n", "{}", result.stderr);
+}
+
+#[tokio::test]
+async fn play_favourite_off_net_is_refused_and_names_the_switch() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["play", "favourite", "1"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(
+        result.stderr.contains("--switch-to-net"),
+        "{}",
+        result.stderr
+    );
+    assert!(played_from_library(&receivers[0]).is_empty());
+}
+
+#[tokio::test]
+async fn play_favourite_with_switch_to_net_starts_it() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_favourites(&["Morning", "Evening"]);
+    let result = run_in(environment, &["play", "favourite", "2", "--switch-to-net"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        played_from_library(&receivers[0]),
+        ["browse/play_preset?pid=1&preset=2"]
+    );
+    assert_eq!(result.stdout, "HEOS library: play Evening (confirmed)\n");
+}
+
+#[tokio::test]
+async fn play_history_track_adds_it_to_the_queue() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_history(&[], &["First Song"]);
+    receivers[0].inject_line("SINET");
+    let result = run_in(environment, &["play", "history", "tracks", "1"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        played_from_library(&receivers[0]),
+        ["browse/add_to_queue?pid=1&sid=1026&cid=TRACKS&mid=track-1&aid=1"]
+    );
+}
+
+#[tokio::test]
+async fn play_history_without_a_kind_plays_a_station() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_history(&["Late"], &[]);
+    receivers[0].inject_line("SINET");
+    let result = run_in(environment, &["play", "history", "1"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        played_from_library(&receivers[0]),
+        ["browse/play_stream?pid=1&sid=1026&cid=STATIONS&mid=history-1&name=Late"]
+    );
+}
+
+#[tokio::test]
+async fn a_number_outside_the_list_is_refused_before_sending() {
+    for number in ["0", "3"] {
+        let (receivers, environment, _workspace) =
+            simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+        receivers[0].set_heos_favourites(&["Morning", "Evening"]);
+        receivers[0].inject_line("SINET");
+        let result = run_in(environment, &["play", "favourite", number]).await;
+        assert_eq!(
+            result.outcome,
+            Outcome::Refused,
+            "{number}: {}",
+            result.stdout
+        );
+        assert!(
+            result.stderr.contains("2 entries"),
+            "{number}: {}",
+            result.stderr
+        );
+        assert!(played_from_library(&receivers[0]).is_empty(), "{number}");
+    }
+}
+
+#[tokio::test]
+async fn plain_play_still_resumes_playback() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
+    let result = run_in(environment, &["play"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        receivers[0].heos_playback_requests(),
+        ["player/set_play_state?pid=1&state=play"]
+    );
+    assert!(played_from_library(&receivers[0]).is_empty());
+}
+
+#[tokio::test]
+async fn favourite_add_saves_what_plays() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
+    let result = run_in(environment, &["favourite", "add"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(
+        receivers[0]
+            .heos_library_requests()
+            .contains(&"browse/set_service_option?option=19&pid=1".to_owned())
+    );
+    assert_eq!(result.stdout, "HEOS library: add favourite (confirmed)\n");
+}
+
+#[tokio::test]
+async fn favourite_add_without_heos_playback_is_refused() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["favourite", "add"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(
+        !receivers[0]
+            .heos_library_requests()
+            .iter()
+            .any(|request| request.contains("set_service_option"))
+    );
+}
+
+#[tokio::test]
+async fn favourite_remove_takes_the_list_number() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_favourites(&["Morning", "Evening"]);
+    let result = run_in(environment, &["favourite", "remove", "2"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(
+        receivers[0]
+            .heos_library_requests()
+            .contains(&"browse/set_service_option?option=20&mid=favourite-2".to_owned())
+    );
+    assert_eq!(result.stdout, "HEOS library: remove Evening (confirmed)\n");
+}

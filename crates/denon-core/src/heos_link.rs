@@ -9,8 +9,9 @@ use std::time::Duration;
 use denon_protocol::{
     ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND,
     GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND, HEOS_SCHEME, HeosMessage,
-    HeosPlayer, HeosResult, NowPlaying, PLAYER_ID_KEY, PlayMode, PlayState, PlaybackCommand,
-    QueueEntry, REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_music_sources, heos_now_playing,
+    HeosPlayer, HeosResult, LibraryPage, LibraryRequest, LibrarySection, MusicSources, NowPlaying,
+    PLAYER_ID_KEY, PlayMode, PlayState, PlaybackCommand, QueueEntry,
+    REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_library_page, heos_music_sources, heos_now_playing,
     heos_play_mode, heos_play_state, heos_players, heos_queue, parse_heos_line, queue_request,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -23,7 +24,7 @@ use crate::tcp_connect::connect_first;
 pub(crate) const HEOS_PORT: u16 = 1255;
 /// Measured answers take about 1 ms; a silent peer or resolver must not hold the auxiliary
 /// turn forever.
-const HEOS_REPLY_DEADLINE: Duration = Duration::from_secs(3);
+pub const HEOS_REPLY_DEADLINE: Duration = Duration::from_secs(3);
 /// `player/get_players` lists every HEOS device of the network; a line beyond this size is a
 /// broken peer, not a large household.
 const MAXIMUM_LINE_LENGTH: u64 = 256 * 1024;
@@ -34,6 +35,10 @@ const MAXIMUM_PENDING_EVENTS: usize = 64;
 /// HEOS CLI specification: a slow command first answers with this message, then for real.
 const UNDER_PROCESS: &str = "command under process";
 const ERROR_TEXT_KEY: &str = "text";
+const ERROR_ID_KEY: &str = "eid";
+/// HEOS CLI specification, error id 8 "User not logged in"; not measured (the account was
+/// signed in during the device probe).
+const SIGNED_OUT_ERROR_ID: &str = "8";
 
 pub(crate) struct HeosLink {
     reader: BufReader<OwnedReadHalf>,
@@ -113,7 +118,15 @@ impl HeosLink {
             return Ok(None);
         };
         if let Some(source_id) = playing.source_id {
-            playing.source_name = self.music_sources().await?.get(&source_id).cloned();
+            // The name is a label only: a refused source list leaves it unknown.
+            playing.source_name = match self.music_sources().await {
+                Ok(names) => names.get(&source_id).cloned(),
+                Err(error @ (Error::Connection(_) | Error::Shutdown)) => return Err(error),
+                Err(error) => {
+                    tracing::debug!(%error, "HEOS music sources unavailable");
+                    None
+                }
+            };
         }
         Ok(Some(playing))
     }
@@ -130,21 +143,12 @@ impl HeosLink {
         Ok(heos_now_playing(&reply)?)
     }
 
+    /// Read once per connection. A refused read is not kept: an empty list held for the
+    /// connection's lifetime made every later library read fail.
     async fn music_sources(&mut self) -> Result<&BTreeMap<i64, String>, Error> {
         if self.music_sources.is_none() {
-            let read = match self.request(GET_MUSIC_SOURCES_COMMAND).await {
-                Ok(reply) => heos_music_sources(&reply).map_err(Error::from),
-                Err(error) => Err(error),
-            };
-            let sources = match read {
-                Ok(sources) => sources,
-                Err(error @ (Error::Connection(_) | Error::Shutdown)) => return Err(error),
-                Err(error) => {
-                    tracing::debug!(%error, "HEOS music sources unavailable");
-                    BTreeMap::new()
-                }
-            };
-            self.music_sources = Some(sources);
+            let reply = self.request(GET_MUSIC_SOURCES_COMMAND).await?;
+            self.music_sources = Some(heos_music_sources(&reply)?);
         }
         Ok(self.music_sources.get_or_insert_default())
     }
@@ -179,6 +183,24 @@ impl HeosLink {
     /// `Error::DeviceReported` with the HEOS text.
     pub(crate) async fn send_playback(&mut self, command: PlaybackCommand) -> Result<(), Error> {
         let request = command.request(self.own_player_id()?);
+        self.request(&request).await.map(drop)
+    }
+
+    /// One page of `section`; the source ids come from the music source list, never assumed.
+    pub(crate) async fn library_page(
+        &mut self,
+        section: LibrarySection,
+    ) -> Result<LibraryPage, Error> {
+        let sources = MusicSources::from_names(self.music_sources().await?)?;
+        let request = LibraryRequest::browse(&sources, section).request(self.own_player_id()?);
+        let reply = self.request(&request).await?;
+        Ok(heos_library_page(&reply, section, &sources)?)
+    }
+
+    /// Plays an item or changes the favourites; HEOS confirms with its reply, a `fail` becomes
+    /// `Error::DeviceReported` with the HEOS text.
+    pub(crate) async fn send_library(&mut self, request: &LibraryRequest) -> Result<(), Error> {
+        let request = request.request(self.own_player_id()?);
         self.request(&request).await.map(drop)
     }
 
@@ -251,7 +273,13 @@ impl HeosLink {
                 HeosResult::Success => Ok(message),
                 HeosResult::Failure => {
                     let reason = fields.get(ERROR_TEXT_KEY).cloned().unwrap_or_default();
-                    Err(Error::DeviceReported(format!("HEOS {name}: {reason}")))
+                    let reason = format!("HEOS {name}: {reason}");
+                    let signed_out =
+                        fields.get(ERROR_ID_KEY).map(String::as_str) == Some(SIGNED_OUT_ERROR_ID);
+                    if signed_out {
+                        return Err(Error::HeosSignedOut(reason));
+                    }
+                    Err(Error::DeviceReported(reason))
                 }
                 HeosResult::Unknown(_) => Err(Error::Malformed(format!(
                     "HEOS {name}: reply without a success result"

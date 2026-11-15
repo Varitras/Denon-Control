@@ -5,13 +5,15 @@ use std::collections::BTreeMap;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
-    Error, Event, KnownSoundMode, KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS,
-    MAXIMUM_SET_DECIBELS, PlayState, Progress, QuietRefusal, ReceiverState, Snapshot, SoundMode,
-    SoundModeCategory, SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting,
-    Zone2Settings, is_directly_settable, menu_sound_mode, selection_deadline,
+    Error, Event, HEOS_REPLY_DEADLINE, KnownSoundMode, KnownSoundModeCategory, KnownSource,
+    LibrarySection, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress,
+    QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source,
+    SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_directly_settable,
+    menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
+use super::library::LibraryView;
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
 use super::throttle::VolumeThrottle;
@@ -19,6 +21,13 @@ use crate::text::Text;
 
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
+/// A HEOS request on a one-shot link waits for up to three HEOS replies (the player list, now
+/// playing before a skip, the command), each bounded by the core's reply deadline. A library
+/// request may first wait for the source switch's confirmation, which `PENDING_TIMEOUT_SECONDS`
+/// covers.
+const HEOS_REPLIES_PER_REQUEST: f64 = 3.0;
+const HEOS_TIMEOUT_SECONDS: f64 =
+    PENDING_TIMEOUT_SECONDS + HEOS_REPLIES_PER_REQUEST * HEOS_REPLY_DEADLINE.as_secs_f64();
 /// How often the shown HEOS position moves on while playing.
 const PROGRESS_STEP_SECONDS: f64 = 1.0;
 
@@ -60,6 +69,7 @@ impl Notice {
             Self::Refused(Refusal::OutOfRange) => Text::NoticeOutOfRange,
             Self::Refused(Refusal::DeviceReported) => Text::NoticeDeviceReported,
             Self::Refused(Refusal::Unsupported) => Text::NoticeUnsupported,
+            Self::Refused(Refusal::SignedOut) => Text::SignInHeos,
             Self::Refused(Refusal::Other) => Text::NoticeFailed,
             Self::Unconfirmed => Text::ReceiverDidNotConfirm,
             Self::Unreachable => Text::NoticeUnreachable,
@@ -94,6 +104,11 @@ pub struct DeviceModel {
     pub speaker_setup_details: Option<SpeakerSetupDetails>,
     /// A reconnect emptied a speaker setup that was read; see `take_speaker_setup_reread`.
     speaker_setup_reread: bool,
+    /// Read on demand only; `None` while the library dialog is closed.
+    pub library: Option<LibraryView>,
+    /// The pending request that changes the favourites; its success re-reads a shown list.
+    favourites_change: Option<RequestId>,
+    library_reread: bool,
     pub connection: ConnectionState,
     /// Always the receiver's own report; a control shows this, never what was clicked.
     pub state: ReceiverState,
@@ -112,6 +127,9 @@ impl DeviceModel {
             dirac_details: None,
             speaker_setup_details: None,
             speaker_setup_reread: false,
+            library: None,
+            favourites_change: None,
+            library_reread: false,
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,
@@ -194,6 +212,15 @@ impl DeviceModel {
     /// the state or the speaker preset was switched. Answered once; seen while handling events, so also with the window minimised.
     pub fn take_speaker_setup_reread(&mut self) -> bool {
         std::mem::take(&mut self.speaker_setup_reread)
+    }
+
+    /// The section of the shown library to read again after the favourites changed; answered
+    /// once.
+    pub fn take_library_reread(&mut self) -> Option<LibrarySection> {
+        if !std::mem::take(&mut self.library_reread) {
+            return None;
+        }
+        self.library.as_ref().map(LibraryView::section)
     }
 
     pub fn status(&self) -> DeviceStatus {
@@ -397,8 +424,19 @@ impl DeviceModel {
         if let Action::SoundModeEntry { category, name } = action {
             return self.submit_menu_entry(*category, name, now);
         }
+        if let Some(change) = action.library_change() {
+            let request =
+                self.pending
+                    .register_with_timeout(ControlId::Library, now, HEOS_TIMEOUT_SECONDS);
+            if change.changes_favourites() {
+                self.favourites_change = Some(request);
+            }
+            return Outcome::Library { change, request };
+        }
         if let Action::Playback(command) = action {
-            let request = self.pending.register(ControlId::Playback, now);
+            let request =
+                self.pending
+                    .register_with_timeout(ControlId::Playback, now, HEOS_TIMEOUT_SECONDS);
             return Outcome::Playback {
                 command: *command,
                 request,
@@ -525,6 +563,12 @@ impl DeviceModel {
     /// Answers one request. The control shows `state` again either way: the receiver's value is
     /// the only truth. A result for a request that already timed out changes nothing.
     pub fn on_result(&mut self, request_id: RequestId, result: Result<(), Error>) {
+        // Also after the lock was given up: the favourites changed all the same.
+        let changed_favourites = self.favourites_change == Some(request_id);
+        if changed_favourites {
+            self.favourites_change = None;
+            self.library_reread = result.is_ok();
+        }
         if !self.pending.answer(request_id) {
             return;
         }
@@ -725,6 +769,7 @@ mod tests {
         ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
         SourceInfo, Volume, Zone,
     };
+    use denon_core::{LibraryIds, LibraryItem, LibraryItemKind, LibraryPage};
     use tokio::time::Instant;
 
     use super::*;
@@ -920,6 +965,78 @@ mod tests {
         );
         model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
         assert!(!model.take_speaker_setup_reread());
+    }
+
+    /// Later than a confirmed source switch plus two HEOS replies, sooner than the core gives
+    /// up on a one-shot link (player list, now playing before a skip, the command).
+    const HEOS_STILL_ANSWERING: f64 = 12.0;
+
+    fn favourite() -> LibraryItem {
+        LibraryItem {
+            name: "Morning".to_owned(),
+            kind: LibraryItemKind::Station,
+            ids: LibraryIds {
+                source_id: 1028,
+                container_id: None,
+                media_id: Some("s1".to_owned()),
+                preset: Some(1),
+            },
+        }
+    }
+
+    #[test]
+    fn a_library_request_stays_locked_while_heos_may_still_answer() {
+        let mut model = online_model();
+        let action = Action::PlayLibraryItem {
+            item: favourite(),
+            switch_to_net: true,
+        };
+        model.submit(&action, 0.0, false);
+        model.tick(HEOS_STILL_ANSWERING, false);
+        assert!(model.pending().is_pending(ControlId::Library));
+    }
+
+    #[test]
+    fn a_playback_command_stays_locked_while_heos_may_still_answer() {
+        let mut model = online_model();
+        model.submit(&Action::Playback(PlaybackCommand::Next), 0.0, false);
+        model.tick(HEOS_STILL_ANSWERING, false);
+        assert!(model.pending().is_pending(ControlId::Playback));
+    }
+
+    /// A removal confirmed after its lock was given up left the removed favourite listed.
+    #[test]
+    fn a_late_confirmed_removal_still_reads_the_list_again() {
+        let mut model = online_model();
+        model.library = Some(LibraryView::Read(
+            LibrarySection::Favourites,
+            LibraryPage::default(),
+        ));
+        let Outcome::Library { request, .. } =
+            model.submit(&Action::RemoveFavourite(favourite()), 0.0, false)
+        else {
+            panic!("a library request");
+        };
+        model.tick(1000.0, false);
+        model.on_result(request, Ok(()));
+        assert_eq!(
+            model.take_library_reread(),
+            Some(LibrarySection::Favourites)
+        );
+    }
+
+    #[test]
+    fn a_signed_out_command_tells_to_sign_in() {
+        let mut model = online_model();
+        let Outcome::Library { request, .. } = model.submit(&Action::AddFavourite, 0.0, false)
+        else {
+            panic!("a library request");
+        };
+        model.on_result(
+            request,
+            Err(Error::HeosSignedOut("HEOS: not logged in".to_owned())),
+        );
+        assert_eq!(model.notice().map(Notice::text), Some(Text::SignInHeos));
     }
 
     fn online_model() -> DeviceModel {

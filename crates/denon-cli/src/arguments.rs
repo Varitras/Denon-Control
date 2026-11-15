@@ -208,8 +208,11 @@ pub enum Action {
         #[arg(short = 'z', long, value_enum, default_value_t)]
         zone: ZoneArgument,
     },
-    /// Play the HEOS source (network audio)
-    Play,
+    /// Play the HEOS source (network audio), or an entry of the HEOS library
+    Play {
+        #[command(subcommand)]
+        item: Option<PlayItem>,
+    },
     /// Pause the HEOS source; HEOS stops a station instead
     Pause,
     /// Stop the HEOS source
@@ -236,6 +239,9 @@ pub enum Action {
         #[arg(long)]
         unrecognised: bool,
     },
+    /// Save the playing station as a HEOS favourite, or remove one
+    #[command(subcommand)]
+    Favourite(FavouriteAction),
     /// Read-only queries
     #[command(subcommand)]
     Read(ReadAction),
@@ -264,6 +270,59 @@ pub enum ReadAction {
     SpeakerSetup,
     /// Complete state and capabilities
     Snapshot,
+    /// The HEOS favourites, numbered for `play favourite`
+    Favourites,
+    /// The recently played HEOS stations or tracks, numbered for `play history`
+    History {
+        #[arg(value_enum)]
+        kind: Option<HistoryArgument>,
+    },
+    /// The HEOS playlists, numbered for `play playlist`
+    Playlists,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum HistoryArgument {
+    Stations,
+    Tracks,
+}
+
+/// The numbers are those `read favourites`, `read history` and `read playlists` print. Without
+/// `--switch-to-net` the main zone must already play the HEOS source.
+#[derive(Debug, Subcommand)]
+pub enum PlayItem {
+    /// Play favourite <NUMBER>
+    Favourite {
+        number: usize,
+        /// Switch the main zone to NET first
+        #[arg(long)]
+        switch_to_net: bool,
+    },
+    /// Play entry <NUMBER> of the station history, or of the track history with `tracks`
+    #[command(allow_missing_positional = true)]
+    History {
+        #[arg(value_enum)]
+        kind: Option<HistoryArgument>,
+        number: usize,
+        /// Switch the main zone to NET first
+        #[arg(long)]
+        switch_to_net: bool,
+    },
+    /// Play playlist <NUMBER>
+    Playlist {
+        number: usize,
+        /// Switch the main zone to NET first
+        #[arg(long)]
+        switch_to_net: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FavouriteAction {
+    /// Save the station playing now as a favourite
+    Add,
+    /// Remove favourite <NUMBER> of `read favourites`
+    Remove { number: usize },
 }
 
 impl ReadAction {
@@ -277,7 +336,10 @@ impl ReadAction {
             | Self::DiracSlots
             | Self::AppCommand { .. }
             | Self::SpeakerMap
-            | Self::SpeakerSetup => false,
+            | Self::SpeakerSetup
+            | Self::Favourites
+            | Self::History { .. }
+            | Self::Playlists => false,
         }
     }
 }

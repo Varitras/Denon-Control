@@ -2,12 +2,13 @@
 
 use crate::CliError;
 use crate::arguments::{
-    Action, MinutesOrOff, RepeatArgument, SlotOrOff, VolumeSetting, ZoneArgument,
+    Action, HistoryArgument, MinutesOrOff, PlayItem, RepeatArgument, SlotOrOff, VolumeSetting,
+    ZoneArgument,
 };
 use denon_core::{
-    ChannelLevel, Command, KnownSource, MAXIMUM_QUIET_DECIBELS, PlaybackCommand, QuietRefusal,
-    ReceiverState, Repeat, SoundMode, Source, Volume, Zone, check_step, check_volume,
-    is_directly_settable,
+    ChannelLevel, Command, HistoryKind, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
+    PlaybackCommand, QuietRefusal, ReceiverState, Repeat, SoundMode, Source, Volume, Zone,
+    check_step, check_volume, is_directly_settable,
 };
 
 /// The commands of one action, and whether `--loud` lets them raise a zone above
@@ -94,7 +95,8 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
         | Action::Read(_)
         | Action::Devices
         | Action::Discover { .. }
-        | Action::Play
+        | Action::Favourite(_)
+        | Action::Play { .. }
         | Action::Pause
         | Action::Stop
         | Action::Next
@@ -111,7 +113,7 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
 /// The HEOS playback command of a playback action; `None` for every other action.
 pub fn playback_command(action: &Action) -> Option<PlaybackCommand> {
     let command = match action {
-        Action::Play => PlaybackCommand::Play,
+        Action::Play { item: None } => PlaybackCommand::Play,
         Action::Pause => PlaybackCommand::Pause,
         Action::Stop => PlaybackCommand::Stop,
         Action::Next => PlaybackCommand::Next,
@@ -121,6 +123,37 @@ pub fn playback_command(action: &Action) -> Option<PlaybackCommand> {
         _ => return None,
     };
     Some(command)
+}
+
+/// Stations unless the tracks are named, as in the HEOS app.
+pub fn history_kind(kind: Option<HistoryArgument>) -> HistoryKind {
+    match kind {
+        Some(HistoryArgument::Tracks) => HistoryKind::Tracks,
+        Some(HistoryArgument::Stations) | None => HistoryKind::Stations,
+    }
+}
+
+/// The library list an item is numbered in, its 1-based number and whether to switch to NET.
+pub fn play_target(item: &PlayItem) -> (LibrarySection, usize, bool) {
+    match item {
+        PlayItem::Favourite {
+            number,
+            switch_to_net,
+        } => (LibrarySection::Favourites, *number, *switch_to_net),
+        PlayItem::History {
+            kind,
+            number,
+            switch_to_net,
+        } => (
+            LibrarySection::History(history_kind(*kind)),
+            *number,
+            *switch_to_net,
+        ),
+        PlayItem::Playlist {
+            number,
+            switch_to_net,
+        } => (LibrarySection::Playlists, *number, *switch_to_net),
+    }
 }
 
 fn repeat(mode: RepeatArgument) -> Repeat {

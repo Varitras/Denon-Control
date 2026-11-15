@@ -2,9 +2,12 @@
 
 use std::io::Write;
 
-use denon_core::{DeviceConfiguration, PlaybackCommand, ReceiverHandle, Startup};
+use denon_core::{
+    DeviceConfiguration, Error, LibraryItem, LibrarySection, PlaybackCommand, ReceiverHandle,
+    Startup,
+};
 
-use crate::arguments::ReadAction;
+use crate::arguments::{FavouriteAction, PlayItem, ReadAction};
 use crate::connector::Connector;
 use crate::output::{self, CommandResult, SnapshotReport, StatusReport};
 use crate::settings::Selection;
@@ -66,6 +69,101 @@ pub async fn playback(
         command,
         json,
     )?)
+}
+
+/// Reads the list the number belongs to, then plays that entry: the numbers are those of the
+/// list as HEOS has it now.
+pub async fn play_library(
+    connector: &Connector,
+    device: &DeviceConfiguration,
+    item: &PlayItem,
+    json: bool,
+    stdout: &mut impl Write,
+) -> Result<(), CliError> {
+    let handle = connector.connect(device, Startup::Commands).await?;
+    let result = play_from(&handle, item).await;
+    handle.shutdown().await;
+    let entry = result?;
+    let done = format!("play {}", entry.name);
+    Ok(output::write_library_result(
+        stdout,
+        &device.name,
+        &done,
+        json,
+    )?)
+}
+
+/// A CLI cannot ask before switching the source, so it switches only when told to.
+async fn play_from(handle: &ReceiverHandle, item: &PlayItem) -> Result<LibraryItem, CliError> {
+    let (section, number, switch_to_net) = translate::play_target(item);
+    let entry = numbered(handle, section, number).await?;
+    if switch_to_net {
+        handle.select_source_and_play(&entry).await?;
+        return Ok(entry);
+    }
+    match handle.play_library_item(&entry).await {
+        Ok(()) => Ok(entry),
+        Err(Error::Unsupported(reason)) => Err(CliError::Refused(format!(
+            "{reason}; add --switch-to-net to switch to NET and play"
+        ))),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub async fn favourite(
+    connector: &Connector,
+    device: &DeviceConfiguration,
+    action: &FavouriteAction,
+    json: bool,
+    stdout: &mut impl Write,
+) -> Result<(), CliError> {
+    let handle = connector.connect(device, Startup::Commands).await?;
+    let result = change_favourites(&handle, action).await;
+    handle.shutdown().await;
+    let done = result?;
+    Ok(output::write_library_result(
+        stdout,
+        &device.name,
+        &done,
+        json,
+    )?)
+}
+
+async fn change_favourites(
+    handle: &ReceiverHandle,
+    action: &FavouriteAction,
+) -> Result<String, CliError> {
+    match action {
+        FavouriteAction::Add => {
+            handle.add_favourite().await?;
+            Ok("add favourite".to_owned())
+        }
+        FavouriteAction::Remove { number } => {
+            let entry = numbered(handle, LibrarySection::Favourites, *number).await?;
+            handle.remove_favourite(&entry).await?;
+            Ok(format!("remove {}", entry.name))
+        }
+    }
+}
+
+/// Entry `number` (1-based) of the list; a number the list does not have is refused before
+/// anything is sent.
+async fn numbered(
+    handle: &ReceiverHandle,
+    section: LibrarySection,
+    number: usize,
+) -> Result<LibraryItem, CliError> {
+    let page = handle.read_library(section).await?;
+    let count = page.items.len();
+    let entry = number
+        .checked_sub(1)
+        .and_then(|index| page.items.into_iter().nth(index));
+    entry.ok_or_else(|| {
+        let entries = if count == 1 { "entry" } else { "entries" };
+        CliError::Refused(format!(
+            "there is no entry {number}: the list has {count} {entries}"
+        ))
+    })
 }
 
 /// Connects every selected device at once, so the run waits one deadline for all of them. A
@@ -170,6 +268,19 @@ async fn read_from(
         ReadAction::NowPlaying => {
             let playing = handle.read_now_playing().await?;
             output::write_now_playing(stdout, playing.as_ref(), json)?;
+        }
+        ReadAction::Favourites => {
+            let page = handle.read_library(LibrarySection::Favourites).await?;
+            output::write_library_page(stdout, &page, json)?;
+        }
+        ReadAction::History { kind } => {
+            let section = LibrarySection::History(translate::history_kind(*kind));
+            let page = handle.read_library(section).await?;
+            output::write_library_page(stdout, &page, json)?;
+        }
+        ReadAction::Playlists => {
+            let page = handle.read_library(LibrarySection::Playlists).await?;
+            output::write_library_page(stdout, &page, json)?;
         }
         ReadAction::SpeakerMap => {
             let map = handle.read_speaker_map().await?;

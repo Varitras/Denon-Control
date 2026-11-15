@@ -1,6 +1,7 @@
 //! Checks against a physical receiver. They run only with `DENON_TEST_HOST=<address>` and
 //! `--ignored`; the address never enters the repository. The checks that write (zone 2, speaker
-//! setup, set values, upmixer selection, HEOS playback) also need `DENON_TEST_ALLOW_WRITES=1`;
+//! setup, set values, upmixer selection, HEOS playback and library) also need
+//! `DENON_TEST_ALLOW_WRITES=1`;
 //! each returns every value it changes to the value it read at the start.
 
 use std::time::Duration;
@@ -11,8 +12,9 @@ use denon_core::{
     SoundModeMenu, Zone2Channels, Zone2Setting, menu_sound_mode,
 };
 use denon_core::{
-    Changed, Command, ConnectionState, DeviceConfiguration, Event, HeosPlayback, PlayState,
-    PlaybackCommand, QueryTarget, Receiver, ReceiverHandle, Repeat, Zone2Channel,
+    Changed, Command, ConnectionState, DeviceConfiguration, Event, HeosPlayback, HistoryKind,
+    LibraryItem, LibraryPage, LibrarySection, PlayState, PlaybackCommand, QueryTarget, Receiver,
+    ReceiverHandle, Repeat, Zone, Zone2Channel,
 };
 use tokio::sync::broadcast;
 
@@ -497,4 +499,110 @@ async fn wait_for_playback(events: &mut broadcast::Receiver<Event>) -> Option<He
         }
     };
     tokio::time::timeout(PLAYBACK_DEADLINE, first).await.ok()
+}
+
+fn names(page: &LibraryPage) -> Vec<String> {
+    page.items.iter().map(|item| item.name.clone()).collect()
+}
+
+/// HEOS lists one station under several names (`Station Two`, `Station Two (Alt)`, probe 2026-11-14), so a
+/// station is found by its media id, never by its name.
+fn is_listed(page: &LibraryPage, station: &LibraryItem) -> bool {
+    page.items
+        .iter()
+        .any(|item| item.ids.media_id == station.ids.media_id)
+}
+
+async fn save_station(
+    handle: &ReceiverHandle,
+    station: &LibraryItem,
+) -> Result<LibraryPage, denon_core::Error> {
+    handle.play_library_item(station).await?;
+    tokio::time::sleep(PLAYBACK_SETTLE).await;
+    handle.add_favourite().await?;
+    handle.read_library(LibrarySection::Favourites).await
+}
+
+/// Removes a favourite with the station's media id, whatever happened before.
+async fn remove_station(
+    handle: &ReceiverHandle,
+    station: &LibraryItem,
+) -> Result<LibraryPage, denon_core::Error> {
+    let favourites = handle.read_library(LibrarySection::Favourites).await?;
+    let saved = favourites
+        .items
+        .into_iter()
+        .find(|item| item.ids.media_id == station.ids.media_id);
+    if let Some(saved) = saved {
+        handle.remove_favourite(&saved).await?;
+    }
+    handle.read_library(LibrarySection::Favourites).await
+}
+
+/// Plays favourite 1 after switching to NET; then saves a history station that is not a
+/// favourite and removes it again, as the device probe of 2026-11-14 did: saving favourite 1
+/// itself and removing it would delete a real favourite. Ends with the favourites and the main
+/// zone's source as they started.
+#[tokio::test]
+#[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
+async fn real_receiver_plays_and_saves_a_favourite() {
+    let Some(host) = host() else { return };
+    if !writes_allowed() {
+        return;
+    }
+    let (handle, mut events) = connect(host).await;
+    online_for_writes(&handle, &mut events).await;
+    let start_source = handle.snapshot().state.main.source.expect("main source");
+    let start = handle
+        .read_library(LibrarySection::Favourites)
+        .await
+        .expect("favourites");
+    let Some(first) = start.items.first().cloned() else {
+        handle.shutdown().await;
+        println!("SKIPPED: the HEOS account has no favourites");
+        return;
+    };
+    let mut failures = Vec::new();
+    if let Err(error) = handle.select_source_and_play(&first).await {
+        failures.push(format!("play favourite 1: {error}"));
+    }
+    tokio::time::sleep(PLAYBACK_SETTLE).await;
+    let history = handle
+        .read_library(LibrarySection::History(HistoryKind::Stations))
+        .await
+        .expect("history");
+    let not_saved = history
+        .items
+        .into_iter()
+        .find(|item| !is_listed(&start, item));
+    let mut checked = None;
+    if let Some(station) = not_saved {
+        let added = save_station(&handle, &station).await;
+        let removed = remove_station(&handle, &station).await;
+        match (added, removed) {
+            (Ok(added), Ok(removed)) => checked = Some((station, added, removed)),
+            (added, removed) => failures.push(format!(
+                "save and remove: {:?} / {:?}",
+                added.err(),
+                removed.err()
+            )),
+        }
+    } else {
+        println!("SKIPPED part: every history station already is a favourite");
+    }
+    let restore = Command::SelectSource {
+        zone: Zone::Main,
+        source: start_source.clone(),
+    };
+    if let Err(error) = handle.send(restore).await {
+        failures.push(format!("restore source: {error}"));
+    }
+    let end_source = handle.snapshot().state.main.source;
+    handle.shutdown().await;
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(end_source, Some(start_source));
+    if let Some((station, added, removed)) = checked {
+        assert!(is_listed(&added, &station), "{:?}", names(&added));
+        assert_eq!(names(&removed), names(&start));
+    }
 }

@@ -251,3 +251,35 @@ pub(crate) fn reported_error(message: &BTreeMap<String, String>) -> ProtocolErro
         None => malformed("failed HEOS reply without error id"),
     }
 }
+
+pub(crate) fn reply_fields<'a>(
+    message: &'a HeosMessage,
+    expected: &str,
+) -> Result<(&'a BTreeMap<String, String>, &'a Value), ProtocolError> {
+    let HeosMessage::Reply {
+        command,
+        result,
+        message: fields,
+        payload,
+    } = message
+    else {
+        return Err(malformed(format!("not a {expected} reply")));
+    };
+    if command != expected {
+        return Err(malformed(format!("not a {expected} reply")));
+    }
+    if *result == HeosResult::Failure {
+        return Err(reported_error(fields));
+    }
+    Ok((fields, payload))
+}
+
+pub(crate) fn field<'a>(
+    fields: &'a BTreeMap<String, String>,
+    key: &str,
+) -> Result<&'a str, ProtocolError> {
+    fields
+        .get(key)
+        .map(String::as_str)
+        .ok_or_else(|| malformed(format!("HEOS reply without {key}")))
+}

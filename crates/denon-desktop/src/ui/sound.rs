@@ -602,8 +602,9 @@ fn channel_level_rows(
     }
 }
 
-/// Shown while HEOS reports a title or playback; after stop HEOS may report no title while the
-/// play button is still needed.
+/// Always shown: the library opens also off the HEOS source. Rows and playback appear while HEOS
+/// reports a title or playback; after stop HEOS may report no title while the play button is
+/// still needed.
 fn now_playing(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
     let empty = NowPlaying::default();
     let media = model.state.media.as_ref().unwrap_or(&empty);
@@ -613,10 +614,6 @@ fn now_playing(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &m
         (Text::Album, &media.album),
         (Text::Station, &media.station),
     ];
-    let present = rows.iter().any(|(_, value)| value.is_some());
-    if !present && model.state.playback.is_none() {
-        return;
-    }
     ui.add_space(CARD_GAP);
     card(ui, tr(language, Text::NowPlaying), |ui| {
         for (label, value) in rows {
@@ -632,6 +629,7 @@ fn now_playing(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &m
             value_row(ui, tr(language, Text::MusicSource), &source);
         }
         playback::show(ui, model, media, language, actions);
+        playback::library_row(ui, model, media, language, actions);
     });
 }
 

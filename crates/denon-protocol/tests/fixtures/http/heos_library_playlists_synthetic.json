@@ -1,0 +1,1 @@
+{"heos": {"command": "browse/browse", "result": "success", "message": "sid=1025&range=0,99&returned=2&count=2"}, "payload": [{"container": "yes", "type": "playlist", "cid": "101", "playable": "yes", "name": "Evening"}, {"container": "yes", "type": "playlist", "cid": "102", "playable": "no", "name": "Broken"}]}

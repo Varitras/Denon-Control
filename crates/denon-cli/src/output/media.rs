@@ -62,13 +62,13 @@ pub fn write_now_playing(
 }
 
 /// HEOS confirmed the command with its reply.
-const CONFIRMED: &str = "confirmed";
+pub(super) const CONFIRMED: &str = "confirmed";
 
 #[derive(Serialize)]
-struct PlaybackResultJson<'a> {
-    device: &'a str,
-    command: &'a str,
-    result: &'a str,
+pub(super) struct PlaybackResultJson<'a> {
+    pub(super) device: &'a str,
+    pub(super) command: &'a str,
+    pub(super) result: &'a str,
 }
 
 fn playback_command_text(command: PlaybackCommand) -> String {

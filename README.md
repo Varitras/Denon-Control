@@ -45,7 +45,8 @@ A Rust library for reading and controlling Denon AV receivers over the local net
 
   Channel volumes arrive only when the receiver reports them; HEOS now playing and playback
   (play state, repeat and shuffle, position, queue) are kept while the main zone plays a HEOS
-  source. The snapshot also carries the receiver's capabilities
+  source. The HEOS library (favourites, recently played stations and tracks, playlists) is read
+  when asked, played, and favourites saved or removed. The snapshot also carries the receiver's capabilities
   (zone count, Dirac Live, Audyssey) so applications can hide controls the model lacks.
 - Sends typed commands and waits for the receiver's confirming line; a command the receiver
   ignores (for example volume while the zone is in standby) fails with an error after one second,
@@ -55,7 +56,7 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   lists.
 - Reads auxiliary data over HTTP (device information, Web Control setup pages, the Dirac slot
   list, the input signal and speaker map) and over the HEOS CLI on TCP port 1255 (now playing,
-  playback control and player discovery).
+  playback control, the HEOS library and player discovery).
 - Ships a receiver simulator (feature `test-support`) for tests without hardware.
 
 ## Crates
@@ -137,12 +138,15 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `play`, `pause`, `stop` | Control what HEOS plays (network audio, source `NET`, such as a streaming service or a station); HEOS confirms each command. Refused while the main zone plays another source. HEOS stops a station when asked to pause. |
 | `next`, `previous` | Skip within the HEOS source; refused for a station, which cannot skip. |
 | `repeat off\|all\|one`, `shuffle on\|off` | Play mode of the HEOS source. |
+| `play favourite <n>`, `play history [stations\|tracks] <n>`, `play playlist <n>` | Play entry `<n>` of the list that `read favourites`, `read history` or `read playlists` prints. Refused while the main zone plays another source; with `--switch-to-net` the main zone switches to `NET` first. |
+| `favourite add`, `favourite remove <n>` | Save the station playing now as a HEOS favourite, or remove favourite `<n>`. This changes your HEOS account. |
 | `status` | Overview: power, volume, mute, source, sound mode, input signal, Dirac slot, zone 2. |
 | `watch [--unrecognised]` | Stream changes until Ctrl+C. |
 | `read setup <area> <type>` | Read a setup page. |
 | `read dirac-slots` | Names and filter details of all Dirac slots. |
 | `read app-command <command>...` | Read-only AppCommand queries; only `Get…` names are accepted. |
 | `read now-playing` | What the receiver is playing, with the HEOS music source by name. |
+| `read favourites`, `read history [stations\|tracks]`, `read playlists` | Your HEOS favourites, recently played stations (or tracks) and playlists, numbered; up to 100 are listed and the rest counted. The receiver must be signed in to a HEOS account (in the HEOS app). |
 | `read speaker-map` | The speaker configuration. |
 | `read speaker-setup` | The speaker setup: configuration, level and distance per speaker (with the unit of the receiver's Web Control setting), crossovers (in Hz, or `full_band`) and the tactile transducer. |
 | `read snapshot` | Complete state and capabilities, including MAC address, firmware versions, the sound details with their availability, the device details and services, the zone 2 settings, and the serial number (known only once the receiver has sent it on its own). |
@@ -267,7 +271,12 @@ A tab shows three columns (stacked in a narrow window):
   Virtualizer, the IMAX settings, Effect Level, Delay Time, Restorer and Center Spread changeable
   and the others shown only; what is playing, with the HEOS music source, and while HEOS plays:
   previous, play/pause, stop and next (previous and next not for a station), repeat (off, all,
-  one) and shuffle, the position and the queue.
+  one) and shuffle, the position and the queue. **Library…** there, also while another source
+  plays, opens your HEOS favourites, recently played stations and tracks, and playlists: clicking
+  an entry plays it, and while the main zone plays another source the app first asks whether to
+  switch to NET. A favourite is removed there after a confirmation. **Save as favourite** appears
+  while a station plays on NET. The receiver must be signed in to a HEOS account (in the HEOS
+  app).
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter

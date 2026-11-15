@@ -3,11 +3,12 @@
 
 use std::time::Duration;
 
-use denon_core::{Command, KnownSoundModeCategory, PlaybackCommand};
+use denon_core::{Command, KnownSoundModeCategory, LibrarySection, PlaybackCommand};
 
 use crate::bridge::{Bridge, BridgeMessage};
 use crate::model::action::{Action, Outcome};
 use crate::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
+use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
 
 pub struct Session {
@@ -75,9 +76,35 @@ impl Session {
                 request,
                 result,
             } => {
-                if let Some(model) = model_named(&mut self.models, &device) {
-                    model.on_result(request, result);
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                model.on_result(request, result);
+                if let Some(section) = model.take_library_reread() {
+                    self.read_library(&device, section);
                 }
+            }
+            BridgeMessage::Library {
+                device,
+                section,
+                result,
+            } => {
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                // An answer for a tab left meanwhile, or a closed dialog, shows nothing.
+                let shown = model.library.as_ref().map(LibraryView::section);
+                if shown != Some(section) {
+                    return;
+                }
+                let view = match result {
+                    Ok(page) => LibraryView::Read(section, page),
+                    Err(error) => {
+                        tracing::warn!(%device, %error, "HEOS library unavailable");
+                        LibraryView::Failed(section, LibraryFailure::from(&error))
+                    }
+                };
+                model.library = Some(view);
             }
             BridgeMessage::DiracSlots { device, result } => {
                 let Some(model) = model_named(&mut self.models, &device) else {
@@ -132,6 +159,25 @@ impl Session {
         }
     }
 
+    /// Starts a read of one library section; the model shows it as reading meanwhile.
+    pub fn read_library(&mut self, device: &str, section: LibrarySection) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        model.library = Some(LibraryView::Reading(section));
+        if let Err(error) = self.bridge.read_library(device, section) {
+            tracing::warn!(%device, ?error, "library read not handed to the bridge");
+            model.library = Some(LibraryView::Failed(section, LibraryFailure::Other));
+        }
+    }
+
+    /// The dialog closed: a late answer is dropped and the favourites are not read again.
+    pub fn close_library(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.library = None;
+        }
+    }
+
     /// Lets the models expire stale requests and send volumes whose throttle interval is over.
     pub fn tick(&mut self, now: f64, loud: bool) {
         for model in &mut self.models {
@@ -157,6 +203,9 @@ impl Session {
                 } => select_entry(&self.bridge, model, request, category, name),
                 Outcome::Playback { command, request } => {
                     control_playback(&self.bridge, model, request, command);
+                }
+                Outcome::Library { change, request } => {
+                    change_library(&self.bridge, model, request, change);
                 }
                 Outcome::Deferred | Outcome::Dropped | Outcome::Refused => {}
             }
@@ -216,20 +265,34 @@ fn control_playback(
     }
 }
 
+fn change_library(
+    bridge: &Bridge,
+    model: &mut DeviceModel,
+    request: RequestId,
+    change: LibraryChange,
+) {
+    if let Err(error) = bridge.change_library(&model.name, request, change) {
+        tracing::warn!(device = %model.name, ?error, "library request not handed to the bridge");
+        model.not_sent(request);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::time::Instant;
 
     use denon_core::{
-        Capabilities, Configuration, ConnectionState, DeviceConfiguration, QuietRefusal,
-        ReceiverState, SimulatedReceiver, SimulatorProfile, Snapshot, Zone,
+        Capabilities, Configuration, ConnectionState, DeviceConfiguration, KnownSource,
+        LibraryPage, LibrarySection, QuietRefusal, ReceiverState, SimulatedReceiver,
+        SimulatorProfile, Snapshot, Source, Zone,
     };
     use tokio::sync::mpsc;
 
     use super::*;
     use crate::model::action::{ControlId, Refusal};
     use crate::model::device::Notice;
+    use crate::model::library::{LibraryFailure, LibraryView};
     use crate::model::pending::PENDING_TIMEOUT_SECONDS;
 
     const DEVICE: &str = "Living room";
@@ -388,6 +451,130 @@ mod tests {
         assert_eq!(fixture.session.repaint_delay(FIRST_SEND), Some(timeout));
         let overdue = FIRST_SEND + PENDING_TIMEOUT_SECONDS + 1.0;
         assert_eq!(fixture.session.repaint_delay(overdue), Some(Duration::ZERO));
+    }
+
+    fn library(fixture: &Fixture) -> Option<&LibraryView> {
+        fixture.session.models()[0].library.as_ref()
+    }
+
+    fn is_read(session: &Session) -> bool {
+        matches!(session.models()[0].library, Some(LibraryView::Read(..)))
+    }
+
+    async fn read_favourites(fixture: &mut Fixture) -> LibraryPage {
+        fixture
+            .session
+            .read_library(DEVICE, LibrarySection::Favourites);
+        fixture.receive_until(is_read).await;
+        let Some(LibraryView::Read(_, page)) = library(fixture) else {
+            unreachable!("the condition held");
+        };
+        page.clone()
+    }
+
+    fn names(page: &LibraryPage) -> Vec<&str> {
+        page.items.iter().map(|item| item.name.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn opening_the_library_reads_favourites() {
+        let mut fixture = Fixture::online().await;
+        fixture
+            .simulator
+            .set_heos_favourites(&["Morning", "Evening"]);
+
+        fixture
+            .session
+            .read_library(DEVICE, LibrarySection::Favourites);
+
+        assert_eq!(
+            library(&fixture),
+            Some(&LibraryView::Reading(LibrarySection::Favourites))
+        );
+        fixture.receive_until(is_read).await;
+        let Some(LibraryView::Read(section, page)) = library(&fixture) else {
+            unreachable!("the condition held");
+        };
+        assert_eq!(*section, LibrarySection::Favourites);
+        assert_eq!(names(page), ["Morning", "Evening"]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_library_read_shows_as_failed() {
+        let mut fixture = Fixture::online().await;
+        fixture.simulator.set_heos_signed_in(false);
+
+        fixture
+            .session
+            .read_library(DEVICE, LibrarySection::Favourites);
+        fixture
+            .receive_until(|session| {
+                matches!(session.models()[0].library, Some(LibraryView::Failed(..)))
+            })
+            .await;
+
+        assert_eq!(
+            library(&fixture),
+            Some(&LibraryView::Failed(
+                LibrarySection::Favourites,
+                LibraryFailure::SignedOut
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn playing_off_net_switches_first() {
+        let mut fixture = Fixture::online().await;
+        fixture.simulator.set_heos_favourites(&["Morning"]);
+        let page = read_favourites(&mut fixture).await;
+        let action = Action::PlayLibraryItem {
+            item: page.items[0].clone(),
+            switch_to_net: true,
+        };
+
+        fixture
+            .session
+            .dispatch(vec![(DEVICE.to_owned(), action)], FIRST_SEND, false);
+
+        let is_pending =
+            |session: &Session| session.models()[0].pending().is_pending(ControlId::Library);
+        assert!(is_pending(&fixture.session));
+        fixture.receive_until(|session| !is_pending(session)).await;
+        assert_eq!(fixture.notice(), None);
+        assert!(
+            fixture
+                .simulator
+                .heos_library_requests()
+                .contains(&"browse/play_preset?pid=1&preset=1".to_owned())
+        );
+        fixture
+            .receive_until(|session| {
+                session.models()[0].state.main.source == Some(Source::Known(KnownSource::Network))
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn removing_a_favourite_reads_the_list_again() {
+        let mut fixture = Fixture::online().await;
+        fixture
+            .simulator
+            .set_heos_favourites(&["Morning", "Evening"]);
+        let page = read_favourites(&mut fixture).await;
+        let action = Action::RemoveFavourite(page.items[1].clone());
+
+        fixture
+            .session
+            .dispatch(vec![(DEVICE.to_owned(), action)], FIRST_SEND, false);
+
+        fixture
+            .receive_until(|session| {
+                matches!(
+                    &session.models()[0].library,
+                    Some(LibraryView::Read(_, page)) if names(page) == ["Morning"]
+                )
+            })
+            .await;
     }
 
     #[test]

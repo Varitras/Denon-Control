@@ -3,17 +3,22 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_protocol::{
-    ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND,
-    GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND, GET_QUEUE_COMMAND,
-    HEOS_SCHEME, NOW_PLAYING_CHANGED_EVENT, PLAY_NEXT_COMMAND, PLAY_PREVIOUS_COMMAND,
-    PLAY_STATE_CHANGED_EVENT, PLAYER_ID_KEY, PROGRESS_EVENT, QUEUE_CHANGED_EVENT,
-    QUEUE_DISPLAY_LIMIT, REGISTER_FOR_CHANGE_EVENTS_COMMAND, REPEAT_MODE_CHANGED_EVENT,
-    SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND, SHUFFLE_MODE_CHANGED_EVENT,
+    ADD_TO_QUEUE_COMMAND, BROWSE_COMMAND, ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND,
+    GET_NOW_PLAYING_COMMAND, GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND,
+    GET_QUEUE_COMMAND, HEOS_SCHEME, NOW_PLAYING_CHANGED_EVENT, PLAY_NEXT_COMMAND,
+    PLAY_PRESET_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_STATE_CHANGED_EVENT, PLAY_STREAM_COMMAND,
+    PLAYER_ID_KEY, PROGRESS_EVENT, QUEUE_CHANGED_EVENT, QUEUE_DISPLAY_LIMIT,
+    REGISTER_FOR_CHANGE_EVENTS_COMMAND, REPEAT_MODE_CHANGED_EVENT, SET_PLAY_MODE_COMMAND,
+    SET_PLAY_STATE_COMMAND, SET_SERVICE_OPTION_COMMAND, SHUFFLE_MODE_CHANGED_EVENT,
 };
 use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::heos_library::{
+    HISTORY_SOURCE, INVALID_ARGUMENT, LibraryEntry, LibraryModel, NOT_LOGGED_IN, PLAYLISTS_SOURCE,
+    named,
+};
 use super::{ClientId, Clients, Outgoing, fixture, lock, serve_lines};
 
 const PLAYERS_RESPONSE: &str = fixture!("http/heos_get_players.json");
@@ -39,6 +44,9 @@ const STOP: &str = "stop";
 const REPEAT_OFF: &str = "off";
 const SHUFFLE_OFF: &str = "off";
 const QUEUE_ARTIST: &str = "ARTIST_NAME";
+const SONG_TYPE: &str = "song";
+const ADD_FAVOURITE_OPTION: &str = "19";
+const REMOVE_FAVOURITE_OPTION: &str = "20";
 
 /// The receiver's HEOS player as the 2026-10-28 probes showed it on a station; a track source
 /// (`song`) follows the HEOS CLI specification.
@@ -55,6 +63,8 @@ struct PlayerModel {
     playback_requests: Vec<String>,
     /// Requests per command name, for tests that count reads.
     command_counts: BTreeMap<String, usize>,
+    library: LibraryModel,
+    library_requests: Vec<String>,
 }
 
 impl PlayerModel {
@@ -70,6 +80,8 @@ impl PlayerModel {
             reply_delay: Duration::ZERO,
             playback_requests: Vec::new(),
             command_counts: BTreeMap::new(),
+            library: LibraryModel::default(),
+            library_requests: Vec::new(),
         }
     }
 
@@ -81,6 +93,20 @@ impl PlayerModel {
 
     fn is_station(&self) -> bool {
         self.now_playing["payload"]["type"] == STATION_TYPE
+    }
+
+    fn play_station(&mut self, entry: &LibraryEntry) {
+        let payload = self.payload_mut();
+        payload.insert("type".to_owned(), Value::from(STATION_TYPE));
+        payload.insert("station".to_owned(), Value::from(entry.name.clone()));
+        payload.insert("album_id".to_owned(), Value::from(entry.id.clone()));
+        payload.insert("song".to_owned(), Value::from(""));
+    }
+
+    fn play_song(&mut self, name: &str) {
+        let payload = self.payload_mut();
+        payload.insert("type".to_owned(), Value::from(SONG_TYPE));
+        payload.insert("song".to_owned(), Value::from(name));
     }
 
     fn play_queue_entry(&mut self, position: usize) {
@@ -188,6 +214,28 @@ impl HeosSide {
         lock(&self.player).playback_requests.clone()
     }
 
+    pub(super) fn set_favourites(&self, names: &[&str]) {
+        lock(&self.player).library.favourites = named(names, "favourite-");
+    }
+
+    pub(super) fn set_history(&self, stations: &[&str], tracks: &[&str]) {
+        let library = &mut lock(&self.player).library;
+        library.history_stations = named(stations, "history-");
+        library.history_tracks = named(tracks, "track-");
+    }
+
+    pub(super) fn set_playlists(&self, names: &[&str]) {
+        lock(&self.player).library.playlists = named(names, "playlist-");
+    }
+
+    pub(super) fn set_signed_in(&self, signed_in: bool) {
+        lock(&self.player).library.signed_in = signed_in;
+    }
+
+    pub(super) fn library_requests(&self) -> Vec<String> {
+        lock(&self.player).library_requests.clone()
+    }
+
     fn handle_line(self: &Arc<Self>, id: ClientId, sender: &UnboundedSender<Outgoing>, raw: &[u8]) {
         let line = String::from_utf8_lossy(raw);
         let request = line.strip_prefix(HEOS_SCHEME).unwrap_or(&line);
@@ -246,6 +294,11 @@ impl HeosSide {
         if is_playback_command {
             player.playback_requests.push(request.to_owned());
         }
+        let is_library_request =
+            command.starts_with("browse/") && command != GET_MUSIC_SOURCES_COMMAND;
+        if is_library_request {
+            player.library_requests.push(request.to_owned());
+        }
         if let Some(text) = player.failures.remove(command) {
             let fields = format!("{FORCED_FAILURE_ID}&text={text}");
             return Answer::reply(status_line(command, FAILURE, &fields));
@@ -279,6 +332,14 @@ impl HeosSide {
             PLAY_NEXT_COMMAND => self.skip(player, query, true),
             PLAY_PREVIOUS_COMMAND => self.skip(player, query, false),
             SET_PLAY_MODE_COMMAND => self.set_play_mode(player, query, &fields),
+            BROWSE_COMMAND => match player.library.browse(&fields) {
+                Ok(reply) => Answer::reply(reply),
+                Err(failure) => Answer::reply(status_line(command, FAILURE, failure)),
+            },
+            PLAY_PRESET_COMMAND
+            | PLAY_STREAM_COMMAND
+            | ADD_TO_QUEUE_COMMAND
+            | SET_SERVICE_OPTION_COMMAND => self.library_command(player, command, query, &fields),
             _ => Answer::reply(status_line(command, FAILURE, UNRECOGNISED_COMMAND)),
         }
     }
@@ -369,6 +430,72 @@ impl HeosSide {
         }
     }
 
+    /// Starting an item or changing the favourites; HEOS announces what plays next.
+    fn library_command(
+        &self,
+        player: &mut PlayerModel,
+        command: &str,
+        query: &str,
+        fields: &BTreeMap<&str, &str>,
+    ) -> Answer {
+        let outcome = if player.library.signed_in {
+            Self::change_library(player, command, fields)
+        } else {
+            Err(NOT_LOGGED_IN)
+        };
+        match outcome {
+            Ok(()) => Answer {
+                reply: status_line(command, SUCCESS, query),
+                events: vec![self.event(NOW_PLAYING_CHANGED_EVENT, "")],
+            },
+            Err(failure) => Answer::reply(status_line(command, FAILURE, failure)),
+        }
+    }
+
+    fn change_library(
+        player: &mut PlayerModel,
+        command: &str,
+        fields: &BTreeMap<&str, &str>,
+    ) -> Result<(), &'static str> {
+        let field = |key: &str| fields.get(key).copied().unwrap_or_default();
+        let find =
+            |list: &[LibraryEntry], id: &str| list.iter().find(|entry| entry.id == id).cloned();
+        match command {
+            PLAY_PRESET_COMMAND => {
+                let place: usize = field("preset").parse().map_err(|_| INVALID_ARGUMENT)?;
+                let entry = place
+                    .checked_sub(1)
+                    .and_then(|index| player.library.favourites.get(index).cloned())
+                    .ok_or(INVALID_ARGUMENT)?;
+                player.play_station(&entry);
+            }
+            PLAY_STREAM_COMMAND => player.play_station(&LibraryEntry {
+                name: unescape(field("name")),
+                id: field("mid").to_owned(),
+            }),
+            ADD_TO_QUEUE_COMMAND => {
+                let entry = match field("sid") {
+                    HISTORY_SOURCE => find(&player.library.history_tracks, field("mid")),
+                    PLAYLISTS_SOURCE => find(&player.library.playlists, field("cid")),
+                    _ => None,
+                }
+                .ok_or(INVALID_ARGUMENT)?;
+                player.play_song(&entry.name);
+            }
+            _ => match field("option") {
+                ADD_FAVOURITE_OPTION => {
+                    let payload = &player.now_playing["payload"];
+                    let name = payload["station"].as_str().unwrap_or_default().to_owned();
+                    let id = payload["album_id"].as_str().unwrap_or_default().to_owned();
+                    player.library.add_favourite(&name, &id);
+                }
+                REMOVE_FAVOURITE_OPTION => player.library.remove_favourite(field("mid")),
+                _ => return Err(INVALID_ARGUMENT),
+            },
+        }
+        Ok(())
+    }
+
     fn queue_reply(&self, player: &PlayerModel, player_field: &str) -> String {
         let entries: Vec<Value> = player
             .queue
@@ -411,6 +538,14 @@ impl HeosSide {
     }
 }
 
+/// Reverses the request escaping of `%`, `&` and `=` in a value.
+fn unescape(value: &str) -> String {
+    value
+        .replace("%26", "&")
+        .replace("%3D", "=")
+        .replace("%25", "%")
+}
+
 fn query_fields(query: &str) -> BTreeMap<&str, &str> {
     query
         .split('&')
@@ -441,13 +576,15 @@ mod tests {
     use std::collections::BTreeMap;
 
     use denon_protocol::{
-        HeosMessage, HeosResult, PlayMode, PlayState, PlaybackEvent, Repeat, heos_now_playing,
-        heos_play_mode, heos_play_state, heos_players, heos_queue, parse_heos_line, playback_event,
+        HeosMessage, HeosResult, LibrarySection, MusicSources, PlayMode, PlayState, PlaybackEvent,
+        Repeat, heos_library_page, heos_music_sources, heos_now_playing, heos_play_mode,
+        heos_play_state, heos_players, heos_queue, parse_heos_line, playback_event,
     };
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpStream;
     use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
+    use super::MUSIC_SOURCES_RESPONSE;
     use crate::simulator::{SimulatedReceiver, SimulatorProfile};
 
     const TEST_DEADLINE: Duration = Duration::from_secs(2);
@@ -700,5 +837,88 @@ mod tests {
             .request("player/set_play_state?pid=1&state=play")
             .await;
         assert_eq!(reply_result(&next), &HeosResult::Success);
+    }
+
+    fn library_page(message: &HeosMessage, section: LibrarySection) -> Vec<String> {
+        let names = heos_music_sources(&parse_heos_line(MUSIC_SOURCES_RESPONSE).expect("line"))
+            .expect("sources");
+        let sources = MusicSources::from_names(&names).expect("library sources");
+        heos_library_page(message, section, &sources)
+            .expect("page")
+            .items
+            .into_iter()
+            .map(|item| item.name)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn browse_answers_the_set_favourites() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_favourites(&["Morning", "Evening"]);
+        let mut client = HeosClient::connect(&receiver).await;
+        let reply = client.request("browse/browse?sid=1028&range=0,99").await;
+        assert_eq!(
+            library_page(&reply, LibrarySection::Favourites),
+            ["Morning", "Evening"]
+        );
+        assert_eq!(
+            receiver.heos_library_requests(),
+            ["browse/browse?sid=1028&range=0,99"]
+        );
+    }
+
+    #[tokio::test]
+    async fn play_preset_plays_that_favourite() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_favourites(&["Morning", "Evening"]);
+        let mut client = HeosClient::connect(&receiver).await;
+        let reply = client.request("browse/play_preset?pid=1&preset=2").await;
+        assert_eq!(reply_result(&reply), &HeosResult::Success);
+        let playing = client.request("player/get_now_playing_media?pid=1").await;
+        let media = heos_now_playing(&playing)
+            .expect("now playing")
+            .expect("media");
+        assert_eq!(media.station.as_deref(), Some("Evening"));
+    }
+
+    #[tokio::test]
+    async fn added_favourite_appears_and_removed_one_goes() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_favourites(&["Morning"]);
+        receiver.set_heos_history(&["Late"], &[]);
+        let mut client = HeosClient::connect(&receiver).await;
+        client
+            .request("browse/play_stream?pid=1&sid=1026&cid=STATIONS&mid=history-1&name=Late")
+            .await;
+        let added = client
+            .request("browse/set_service_option?option=19&pid=1")
+            .await;
+        assert_eq!(reply_result(&added), &HeosResult::Success);
+        let after_add = client.request("browse/browse?sid=1028&range=0,99").await;
+        assert_eq!(
+            library_page(&after_add, LibrarySection::Favourites),
+            ["Morning", "Late"]
+        );
+        client
+            .request("browse/set_service_option?option=20&mid=history-1")
+            .await;
+        let after_remove = client.request("browse/browse?sid=1028&range=0,99").await;
+        assert_eq!(
+            library_page(&after_remove, LibrarySection::Favourites),
+            ["Morning"]
+        );
+    }
+
+    #[tokio::test]
+    async fn signed_out_browse_fails_as_not_logged_in() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_signed_in(false);
+        let mut client = HeosClient::connect(&receiver).await;
+        let reply = client.request("browse/browse?sid=1028&range=0,99").await;
+        assert_eq!(reply_result(&reply), &HeosResult::Failure);
+        assert_eq!(
+            reply_message(&reply).get("eid").map(String::as_str),
+            Some("8")
+        );
     }
 }

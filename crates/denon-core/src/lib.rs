@@ -22,6 +22,7 @@ pub use actor::{
     Confirmation, EVENT_CHANNEL_CAPACITY, Event, LONGEST_CONFIRM_DEADLINE, Receiver,
     ReceiverHandle, Snapshot, Startup, selection_deadline,
 };
+pub use auxiliary::is_heos_source;
 pub use configuration::{Configuration, DeviceConfiguration};
 pub use connection::ConnectionState;
 /// Applications depend on denon-core only, so every protocol type the documented surface names
@@ -35,13 +36,14 @@ pub use denon_protocol::{
     DELAY_TIME_MILLISECONDS, DeviceDetail, DeviceDetailKind, DeviceIdentifier, DeviceServices,
     DeviceSettings, DimmerLevel, DiracChannel, DiracSlot, DiracSlotState, DistanceUnit,
     DynamicCompression, DynamicVolumeLevel, EFFECT_LEVEL_DECIBELS, EcoMode, FrontSpeakers,
-    HdmiAudioOutput, HdmiMonitor, HeosPlayback, HeosPlayer, IMAX_HIGH_PASS_HERTZ,
+    HdmiAudioOutput, HdmiMonitor, HeosPlayback, HeosPlayer, HistoryKind, IMAX_HIGH_PASS_HERTZ,
     IMAX_LOW_PASS_HERTZ, Identity, ImaxAudio, ImaxMode, ImaxSubwooferOutput, InputMode, Intensity,
     KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
     KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
-    KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MAXIMUM_DISTANCE_RAW, MAXIMUM_SET_DECIBELS,
-    MediaKind, MenuMode, MultEqMode, NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress,
-    ProtocolError, QueryTarget, QueueEntry, ReceiverState, Repeat, SETTABLE_DEVICE_DETAILS,
+    KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, LibraryIds, LibraryItem, LibraryItemKind,
+    LibraryPage, LibrarySection, MAXIMUM_DISTANCE_RAW, MAXIMUM_SET_DECIBELS, MediaKind, MenuMode,
+    MultEqMode, NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, ProtocolError,
+    QueryTarget, QueueEntry, ReceiverState, Repeat, SETTABLE_DEVICE_DETAILS,
     SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SignalState, SleepTimer, SoundDetail,
     SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
     SourceInfo, SpeakerLayout, SpeakerMap, SpeakerPreset, SpeakerSelection, SpeakerSetup,
@@ -58,6 +60,7 @@ pub use discovery::{FoundReceiver, confirm_receiver, discover_receivers};
 #[cfg(feature = "test-support")]
 pub use discovery::{confirm_receiver_with, discover_receivers_with};
 pub use error::Error;
+pub use heos_link::HEOS_REPLY_DEADLINE;
 pub use mac::MacAddress;
 #[cfg(feature = "test-support")]
 pub use simulator::{SimulatedReceiver, SimulatorProfile, SsdpAnswer};

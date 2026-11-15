@@ -13,6 +13,9 @@ pub enum Error {
     Unconfirmed { command: String },
     #[error("device reported error {0}")]
     DeviceReported(String),
+    /// HEOS needs a signed-in account for this request; the text is HEOS's own.
+    #[error("HEOS account not signed in: {0}")]
+    HeosSignedOut(String),
     #[error("unreadable value: {raw:?}")]
     Unreadable { raw: String },
     #[error("malformed payload: {0}")]

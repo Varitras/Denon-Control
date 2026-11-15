@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use denon_core::{
     CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
     DeviceDetailKind, Error, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
-    KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MAXIMUM_DISTANCE_RAW,
+    KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW,
     PlaybackCommand, ProtocolError, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
     SETTABLE_ZONE2_SETTINGS, SoundDetail, SoundDetailKind, SoundMode, Source,
     TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,
@@ -13,6 +13,7 @@ use denon_core::{
 };
 
 use super::device::DeviceModel;
+use super::library::LibraryChange;
 use super::pending::RequestId;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -100,6 +101,17 @@ pub enum Action {
     SetDeviceDetail(DeviceDetail),
     /// Controls the HEOS source; the core sends it over HEOS, never as a Telnet command.
     Playback(PlaybackCommand),
+    /// Plays a library entry; with `switch_to_net` the main zone switches to NET first, which
+    /// the dialog asks the user about.
+    PlayLibraryItem {
+        item: LibraryItem,
+        switch_to_net: bool,
+    },
+    /// Saves the station playing now as a HEOS favourite.
+    AddFavourite,
+    RemoveFavourite(LibraryItem),
+    /// Opens the library dialog; the dashboard takes it, it never reaches a device.
+    OpenLibrary,
 }
 
 /// One `CV<ch> UP`/`DOWN` step.
@@ -142,9 +154,28 @@ pub enum ControlId {
     DeviceDetail(DeviceDetailKind),
     /// The whole playback row: one HEOS command at a time.
     Playback,
+    /// The library dialog and the save-as-favourite button: one library request at a time.
+    Library,
 }
 
 impl Action {
+    /// The HEOS library request of a library action; `None` for every other action.
+    pub fn library_change(&self) -> Option<LibraryChange> {
+        let change = match self {
+            Self::PlayLibraryItem {
+                item,
+                switch_to_net,
+            } => LibraryChange::Play {
+                item: item.clone(),
+                switch_to_net: *switch_to_net,
+            },
+            Self::AddFavourite => LibraryChange::AddFavourite,
+            Self::RemoveFavourite(item) => LibraryChange::RemoveFavourite(item.clone()),
+            _ => return None,
+        };
+        Some(change)
+    }
+
     pub fn control(&self) -> ControlId {
         match self {
             Self::ZonePower { zone, .. } => ControlId::ZonePower(*zone),
@@ -181,6 +212,10 @@ impl Action {
             Self::SetZone2Setting(setting) => ControlId::Zone2Setting(setting.kind()),
             Self::SetDeviceDetail(detail) => ControlId::DeviceDetail(detail.kind()),
             Self::Playback(_) => ControlId::Playback,
+            Self::PlayLibraryItem { .. }
+            | Self::AddFavourite
+            | Self::RemoveFavourite(_)
+            | Self::OpenLibrary => ControlId::Library,
         }
     }
 
@@ -214,6 +249,11 @@ pub enum Outcome {
         command: PlaybackCommand,
         request: RequestId,
     },
+    /// A HEOS library request; the id comes back with the HEOS reply.
+    Library {
+        change: LibraryChange,
+        request: RequestId,
+    },
     /// A volume that came too soon after the previous one; `DeviceModel::tick` hands it out later.
     Deferred,
     /// The device cannot be controlled right now, or the control still awaits its confirmation.
@@ -230,6 +270,8 @@ pub enum Refusal {
     OutOfRange,
     DeviceReported,
     Unsupported,
+    /// HEOS needs a signed-in account; the user signs in in the HEOS app.
+    SignedOut,
     Other,
 }
 
@@ -245,6 +287,7 @@ impl From<&Error> for Refusal {
             Error::OutOfRange(_) => Self::OutOfRange,
             Error::DeviceReported(_) => Self::DeviceReported,
             Error::Unsupported(_) => Self::Unsupported,
+            Error::HeosSignedOut(_) => Self::SignedOut,
             _ => Self::Other,
         }
     }
@@ -328,7 +371,12 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         },
         Action::SoundMode(mode) => Command::SelectSoundMode(SoundMode::Known(*mode)),
         // `DeviceModel::submit` hands a menu entry to the core's selection, never as one command.
-        Action::SoundModeEntry { .. } | Action::Playback(_) => return Err(Refusal::Unsupported),
+        Action::SoundModeEntry { .. }
+        | Action::Playback(_)
+        | Action::PlayLibraryItem { .. }
+        | Action::AddFavourite
+        | Action::RemoveFavourite(_)
+        | Action::OpenLibrary => return Err(Refusal::Unsupported),
         Action::ToneControl(on) => Command::ToneControl(*on),
         Action::Bass(decibels) => Command::Bass(*decibels),
         Action::Treble(decibels) => Command::Treble(*decibels),

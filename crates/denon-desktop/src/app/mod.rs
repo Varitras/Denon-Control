@@ -314,6 +314,11 @@ impl DenonApp {
                 if let Some(device) = dashboard.take_speaker_setup_read_request() {
                     session.read_speaker_setup(&device);
                 }
+                match dashboard.take_library_request() {
+                    Some((device, Some(section))) => session.read_library(&device, section),
+                    Some((device, None)) => session.close_library(&device),
+                    None => {}
+                }
                 request_repaint_at_deadline(ui.ctx(), session, now);
             }
             Content::Setup(search) => {
