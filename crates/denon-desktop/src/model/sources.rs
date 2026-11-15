@@ -495,8 +495,36 @@ mod tests {
                 .map(|name| entry(name, BrowseEntryKind::Station, false, true))
                 .collect(),
             start,
+            next: start + names.len(),
             total,
         }
+    }
+
+    /// One entry of the first page was left out: the next page starts after it, at 3.
+    #[test]
+    fn load_more_starts_where_heos_left_off() {
+        let read = SourcesRead::Level {
+            location: tunein(),
+            start: 0,
+        };
+        let mut view = Some(SourcesView::reading(&read));
+        let mut first = level_page(&["A", "B"], 0, 4);
+        first.next = 3;
+        apply_answer(&mut view, &read, Ok(SourcesAnswer::Page(first)));
+        let more = view.as_ref().and_then(SourcesView::more);
+        let expected = SourcesRead::Level {
+            location: tunein(),
+            start: 3,
+        };
+        assert_eq!(more.as_ref(), Some(&expected));
+        let second = level_page(&["D"], 3, 4);
+        apply_answer(&mut view, &expected, Ok(SourcesAnswer::Page(second)));
+        let Some(SourcesView::Level { entries, .. }) = &view else {
+            panic!("a level: {view:?}");
+        };
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["A", "B", "D"]);
+        assert_eq!(view.as_ref().and_then(SourcesView::more), None);
     }
 
     #[test]

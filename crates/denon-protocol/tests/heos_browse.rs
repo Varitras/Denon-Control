@@ -227,3 +227,88 @@ fn entries_reuse_the_library_ids() {
     assert_eq!(page.entries[0].ids.source_id, ids.source_id);
     assert_eq!(page.entries[0].ids.preset, None);
 }
+
+fn reply(json: &str) -> HeosMessage {
+    parse_heos_line(json).expect("HEOS line")
+}
+
+/// An entry that neither opens nor plays is left out, but HEOS still counts it: the next page
+/// must start after it, or its neighbours would be listed twice.
+#[test]
+fn load_more_after_left_out_entries_starts_where_heos_left_off() {
+    let page = heos_browse_page(
+        &reply(
+            r#"{"heos": {"command": "browse/browse", "result": "success", "message": "sid=3&range=0,99&returned=3&count=5"}, "payload": [{"container": "no", "type": "station", "mid": "s1", "playable": "yes", "name": "One"}, {"container": "no", "type": "link", "playable": "no", "name": "Text only"}, {"container": "no", "type": "station", "mid": "s3", "playable": "yes", "name": "Three"}]}"#,
+        ),
+        &top(TUNEIN, "TuneIn"),
+    )
+    .expect("page");
+    assert_eq!(page.entries.len(), 2);
+    assert_eq!((page.next, page.remaining()), (3, 2));
+}
+
+/// A reply that lists nothing cannot move on, however much HEOS counts.
+#[test]
+fn a_page_that_lists_nothing_offers_no_more() {
+    let page = heos_browse_page(
+        &reply(
+            r#"{"heos": {"command": "browse/browse", "result": "success", "message": "sid=3&range=10,109&returned=0&count=40"}, "payload": []}"#,
+        ),
+        &top(TUNEIN, "TuneIn"),
+    )
+    .expect("page");
+    assert_eq!(page.remaining(), 0);
+}
+
+/// HEOS sends `&` in names as `%26` (TuneIn "News %26 Talk", measured 2026-11-15).
+#[test]
+fn browse_names_arrive_unescaped() {
+    let page = heos_browse_page(
+        &fixture("heos_browse_tunein_top.json"),
+        &top(TUNEIN, "TuneIn"),
+    )
+    .expect("top");
+    let names: Vec<&str> = page
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert!(names.contains(&"News & Talk"), "{names:?}");
+    let hits = heos_search_page(&fixture("heos_browse_search_page2.json"), TUNEIN).expect("hits");
+    assert!(hits.entries.iter().all(|entry| !entry.name.contains("%26")));
+}
+
+/// The library lists share HEOS's escaping of names (unmeasured there; the rule is the browse one).
+#[test]
+fn library_names_arrive_unescaped() {
+    let names = heos_music_sources(&fixture("heos_get_music_sources.json")).expect("sources");
+    let sources = MusicSources::from_names(&names).expect("library sources");
+    let page = heos_library_page(
+        &reply(
+            r#"{"heos": {"command": "browse/browse", "result": "success", "message": "sid=1025&range=0,99&returned=1&count=1"}, "payload": [{"container": "yes", "type": "playlist", "cid": "101", "playable": "yes", "name": "Rock %26 Roll"}]}"#,
+        ),
+        LibrarySection::Playlists,
+        &sources,
+    )
+    .expect("page");
+    assert_eq!(page.items[0].name, "Rock & Roll");
+}
+
+/// `add_to_queue` needs the container a track was listed in; a search has none, so such a hit
+/// cannot be played (from the HEOS CLI specification; TuneIn search returned stations only).
+#[test]
+fn a_search_hit_without_a_container_plays_only_as_a_station() {
+    let hits = heos_search_page(
+        &reply(
+            r#"{"heos": {"command": "browse/search", "result": "success", "message": "sid=-1000&search=song&scid=1&range=0,99&returned=2&count=2"}, "payload": [{"container": "no", "type": "song", "mid": "t-1", "playable": "yes", "name": "Song 1"}, {"container": "no", "type": "station", "mid": "s1", "playable": "yes", "name": "Station 1"}]}"#,
+        ),
+        USB_SERVER,
+    )
+    .expect("hits");
+    let names: Vec<&str> = hits
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(names, ["Station 1"]);
+}

@@ -1466,6 +1466,21 @@ async fn search_lists_numbered_hits() {
     assert_eq!(result.stdout, "1  Jazz FM\n2  Smooth Jazz\n");
 }
 
+/// A search without hits says "No hits"; "No entries" is the library's.
+#[tokio::test]
+async fn an_empty_search_says_no_hits() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_search_results(3, &["Talk"]);
+    let result = run_in(environment, &["search", "tunein", "jazz"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        "No hits
+"
+    );
+}
+
 #[tokio::test]
 async fn search_as_json_carries_kind_and_total() {
     let (receivers, environment, _workspace) =
