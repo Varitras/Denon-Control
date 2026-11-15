@@ -50,9 +50,8 @@ pub(crate) struct HeosLink {
     /// nothing.
     partial_line: Vec<u8>,
     player_id: Option<i64>,
-    /// Read once per connection when something first plays; empty when the receiver refused
-    /// the read, so a receiver without the command is not asked again. A broken connection is
-    /// no refusal: it ends the link like every other read.
+    /// Kept for the connection once read; a refused read keeps nothing, so the next caller
+    /// asks again.
     music_sources: Option<BTreeMap<i64, String>>,
 }
 

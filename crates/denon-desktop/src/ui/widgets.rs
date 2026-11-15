@@ -8,8 +8,9 @@ use eframe::egui::{
 
 use super::theme::{FAMILY_MEDIUM, RADIUS_WINDOW, Tokens};
 use crate::model::action::Action;
-use crate::model::device::DeviceStatus;
+use crate::model::device::{DeviceStatus, Notice};
 use crate::model::setting_control::{Choice, Step};
+use crate::text::{Language, tr};
 
 const CARD_MARGIN: i8 = 12;
 const CARD_TITLE_GAP: f32 = 6.0;
@@ -366,6 +367,19 @@ pub fn labelled_row<R>(ui: &mut Ui, label: &str, add_control: impl FnOnce(&mut U
 pub fn pending_marker(ui: &mut Ui) {
     let tokens = Tokens::get(ui.ctx());
     ui.label(RichText::new(PENDING_MARKER).color(tokens.accent));
+}
+
+/// Space above a notice inside a dialog.
+const DIALOG_NOTICE_GAP: f32 = 12.0;
+
+/// A dialog's dimmed backdrop hides the dashboard's notice line, so a dialog that sends
+/// commands shows the device's notice itself.
+pub fn dialog_notice(ui: &mut Ui, language: Language, notice: Option<&Notice>) {
+    let Some(notice) = notice else {
+        return;
+    };
+    ui.add_space(DIALOG_NOTICE_GAP);
+    notice_line(ui, tr(language, notice.text()));
 }
 
 pub fn notice_line(ui: &mut Ui, text: &str) {

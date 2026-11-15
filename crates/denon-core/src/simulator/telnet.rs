@@ -492,7 +492,8 @@ impl TelnetState {
             .collect()
     }
 
-    /// Probe 2026-11-15: the receiver takes Graphic EQ only while no room correction runs.
+    /// Probe 2026-11-15: Graphic EQ was taken with Dirac and MultEQ off and ignored with a
+    /// Dirac slot active. That MultEQ on blocks it too is from the manual, not measured.
     fn is_offered(&self, kind: SoundDetailKind) -> bool {
         kind != SoundDetailKind::GraphicEq || !self.room_correction_active()
     }
