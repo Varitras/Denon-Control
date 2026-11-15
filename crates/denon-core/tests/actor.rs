@@ -2195,3 +2195,45 @@ async fn graphic_eq_is_taken_only_without_room_correction() {
         Some(&Availability::Available)
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn receiver_names_are_read_once_after_going_online() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.device.names.main_zone.is_some()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let names = handle.snapshot().state.device.names;
+    assert_eq!(names.zone(Zone::Main), Some("MAIN ZONE"));
+    assert_eq!(names.quick_selects[&2].source.as_deref(), Some("Blu-ray"));
+    assert_eq!(receiver.app_command_reads("GetZoneName"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_renamed_zone_reaches_the_snapshot() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.replace_app_command(
+        "GetZoneName",
+        "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n<rx>\n<cmd>\n<zone1>Living room </zone1>\n<zone2>Kitchen   </zone2>\n</cmd>\n</rx>\n".to_owned(),
+    );
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.device.names.main_zone.is_some()
+    })
+    .await;
+    let names = handle.snapshot().state.device.names;
+    assert_eq!(names.custom_zone(Zone::Main), Some("Living room"));
+    assert_eq!(names.custom_zone(Zone::Zone2), Some("Kitchen"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_reads_no_receiver_names() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(receiver.app_command_reads("GetZoneName"), 0);
+    drop(handle);
+}
