@@ -19,11 +19,7 @@ fn fixture(name: &str) -> HeosMessage {
 }
 
 fn top(source_id: i64, source_name: &str) -> BrowseLocation {
-    BrowseLocation {
-        source_id,
-        source_name: source_name.to_owned(),
-        containers: Vec::new(),
-    }
+    BrowseLocation::source(source_id, source_name)
 }
 
 fn usb_level(id: &str, name: &str) -> BrowseLocation {
@@ -80,7 +76,7 @@ fn a_level_parses_containers_and_playable_entries() {
     let folders = heos_browse_page(
         &fixture("heos_browse_usb_folders.json"),
         &usb_level(
-            "m-00000000-0000-0000-0000-000000000000/fol",
+            "m-usb1/fol",
             "Browse Folders",
         ),
     )
@@ -89,7 +85,7 @@ fn a_level_parses_containers_and_playable_entries() {
     assert!(folder.container && folder.playable, "{folder:?}");
     assert_eq!(
         folder.ids.container_id.as_deref(),
-        Some("m-00000000-0000-0000-0000-000000000000/fol/Folder 1")
+        Some("m-usb1/fol/Folder 1")
     );
 }
 
@@ -152,7 +148,7 @@ fn a_search_asks_with_the_criterion_and_range() {
 fn each_queue_mode_sends_its_add_to_queue_action() {
     let songs = heos_browse_page(
         &fixture("heos_browse_usb_songs.json"),
-        &usb_level("m-00000000-0000-0000-0000-000000000000/all", "All"),
+        &usb_level("m-usb1/all", "All"),
     )
     .expect("songs");
     let song = songs.entries[0].clone();
@@ -171,7 +167,7 @@ fn each_queue_mode_sends_its_add_to_queue_action() {
         assert_eq!(
             request,
             format!(
-                "browse/add_to_queue?pid=1&sid=-1000&cid=m-00000000-0000-0000-0000-000000000000/all&mid={media}&aid={action}"
+                "browse/add_to_queue?pid=1&sid=-1000&cid=m-usb1/all&mid={media}&aid={action}"
             )
         );
     }
