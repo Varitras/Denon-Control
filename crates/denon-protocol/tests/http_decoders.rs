@@ -369,3 +369,12 @@ fn audyssey_setup_tells_whether_audyssey_is_calibrated() {
     assert!(parse_audyssey_setup("<Audyssey><Setup>7</Setup></Audyssey>").is_err());
     assert!(parse_audyssey_setup("<Audyssey/>").is_err());
 }
+
+/// The protocol sheet lists `MSQUICK1`-`5` for the model family; the receiver itself names 4.
+#[test]
+fn device_info_names_the_quick_select_slots() {
+    for model in ["deviceinfo_x3800h.xml", "deviceinfo_x3600h.xml"] {
+        let capabilities = parse_device_info(&fixture(model)).expect(model);
+        assert_eq!(capabilities.quick_select_slots, Some(4), "{model}");
+    }
+}

@@ -21,6 +21,7 @@ fn capabilities(has_dirac: bool, zones: u8) -> Capabilities {
         maximum_volume: None,
         supported_commands: BTreeSet::new(),
         sources: Vec::new(),
+        quick_select_slots: None,
     }
 }
 

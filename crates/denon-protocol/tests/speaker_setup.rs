@@ -231,6 +231,7 @@ fn capabilities() -> Capabilities {
         maximum_volume: None,
         supported_commands: BTreeSet::new(),
         sources: Vec::new(),
+        quick_select_slots: None,
     }
 }
 

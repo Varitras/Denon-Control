@@ -17,7 +17,9 @@ A Rust library for reading and controlling Denon AV receivers over the local net
     level, Dynamic EQ, Dynamic Volume, MultEQ, reference level, Cinema EQ, loudness management,
     and on Dirac models the active Dirac slot and the slot list;
   - ECO mode, display dimmer and auto standby;
-  - input format, sample rate, channel layout, input and output resolution, and afterwards the
+  - input format, sample rate, channel layout, input and output resolution (the receiver does
+    not report a picture change by itself, so the resolution is read again after a source or
+    channel change and every 10 seconds while the main zone is on), and afterwards the
     speaker map (read again when the input channels or active speakers change, or the speaker
     preset is switched);
   - source names and usage, model, MAC address and firmware versions; afterwards, from Web
@@ -134,7 +136,7 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `subwoofer <1-4> <dB>` | Level of one subwoofer. |
 | `subwoofer-mode on\|off` | Subwoofer output in the 2-channel modes. |
 | `dirac <slot>\|off` | Select a Dirac filter slot. |
-| `quick <n>` | Recall a quick select slot; storing a slot is not possible. |
+| `quick <n>` | Recall a quick select slot (the X3800H and X3600H have 4; a higher slot is refused); storing a slot is not possible. |
 | `sleep <minutes>\|off [-z 2]` | Sleep timer. |
 | `play`, `pause`, `stop` | Control what HEOS plays (network audio, source `NET`, such as a streaming service or a station); HEOS confirms each command. Refused while the main zone plays another source. HEOS stops a station when asked to pause. |
 | `next`, `previous` | Skip within the HEOS source; refused for a station, which cannot skip. |
