@@ -66,6 +66,8 @@ const RESOLUTION_POLL: Duration = Duration::from_secs(10);
 /// HEOS controls its streaming module, not what the receiver plays: off the HEOS source a
 /// command would act unheard.
 pub const NOT_ON_HEOS_SOURCE: &str = "the main zone does not play the HEOS source";
+/// An artist or folder that only opens: HEOS has no play request for it.
+const ENTRY_ONLY_OPENS: &str = "this entry only opens, it cannot be played";
 
 fn page_of(answer: BrowseAnswer) -> Result<BrowsePage, Error> {
     match answer {
@@ -600,6 +602,7 @@ impl ReceiverHandle {
 
     /// Plays or queues an entry; refused off the HEOS source like `control_playback`.
     pub async fn play_entry(&self, entry: &BrowseEntry, mode: QueueMode) -> Result<(), Error> {
+        require_playable(entry)?;
         self.require_heos_source().await?;
         let request = BrowseRequest::Play {
             entry: entry.clone(),
@@ -614,6 +617,7 @@ impl ReceiverHandle {
         entry: &BrowseEntry,
         mode: QueueMode,
     ) -> Result<(), Error> {
+        require_playable(entry)?;
         let switch = Command::SelectSource {
             zone: Zone::Main,
             source: Source::Known(KnownSource::Network),
@@ -1716,4 +1720,12 @@ fn is_wrong_volume_limit(change: &StateChange) -> bool {
         change,
         StateChange::MaximumVolume(limit) if limit.absolute() == MAXIMUM_SET_VOLUME
     )
+}
+
+/// Checked before the first request: the switch to NET would change the source for nothing.
+fn require_playable(entry: &BrowseEntry) -> Result<(), Error> {
+    if entry.playable {
+        return Ok(());
+    }
+    Err(Error::Unsupported(ENTRY_ONLY_OPENS.to_owned()))
 }
