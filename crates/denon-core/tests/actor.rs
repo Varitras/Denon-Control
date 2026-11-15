@@ -2163,3 +2163,39 @@ async fn recovered_http_repeats_every_read_after_going_online() {
     })
     .await;
 }
+
+/// Probe 2026-11-15: the receiver takes Graphic EQ only without room correction. With a Dirac
+/// slot active it ignores the set and AppCommand0300 offers `eqenable` with control 0; with
+/// Dirac off it echoes the set and offers it with control 2.
+#[tokio::test(start_paused = true)]
+async fn graphic_eq_is_taken_only_without_room_correction() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let on = Command::SetSoundDetail(SoundDetail::GraphicEq(true));
+    let ignored = handle.send(on.clone()).await;
+    assert!(
+        matches!(ignored, Err(Error::Unconfirmed { .. })),
+        "{ignored:?}"
+    );
+    let with_dirac = handle
+        .read_sound_detail_availability()
+        .await
+        .expect("availability");
+    assert_eq!(
+        with_dirac.get(&SoundDetailKind::GraphicEq),
+        Some(&Availability::NotAvailable)
+    );
+    handle
+        .send(Command::DiracSlot(None))
+        .await
+        .expect("Dirac off");
+    let taken = handle.send(on).await;
+    assert!(taken.is_ok(), "{taken:?}");
+    let without_dirac = handle
+        .read_sound_detail_availability()
+        .await
+        .expect("availability");
+    assert_eq!(
+        without_dirac.get(&SoundDetailKind::GraphicEq),
+        Some(&Availability::Available)
+    );
+}

@@ -321,6 +321,25 @@ mod tests {
         assert_eq!(enabled, [false, true, false]);
     }
 
+    /// The receiver offers Graphic EQ only without room correction (probe 2026-11-15).
+    #[test]
+    fn graphic_eq_is_switchable_only_while_the_receiver_offers_it() {
+        let mut audio = audio_with(&[SoundDetail::GraphicEq(false)]);
+        audio
+            .sound_detail_availability
+            .insert(SoundDetailKind::GraphicEq, Availability::Available);
+        let row = &sound_detail_rows(&audio)[0];
+        assert_eq!(
+            row.control,
+            Some(ControlId::SoundDetail(SoundDetailKind::GraphicEq))
+        );
+        assert!(row.enabled);
+        audio
+            .sound_detail_availability
+            .insert(SoundDetailKind::GraphicEq, Availability::NotAvailable);
+        assert!(!sound_detail_rows(&audio)[0].enabled);
+    }
+
     #[test]
     fn settable_sound_details_get_controls() {
         let audio = audio_with(&[SoundDetail::DialogueEnhancer(Intensity::Off)]);
