@@ -99,6 +99,11 @@ pub use state::{
     AudioState, DeviceSettings, DiracSlotState, Identity, ReceiverState, SignalState, SourceInfo,
     UNRECOGNISED_LINE_CAPACITY, Zone2Settings, ZoneState,
 };
-pub use telnet::{LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, encode, parse_line};
+pub use telnet::{
+    BASS_TREBLE_DECIBELS, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, QUICK_SELECT_SLOTS, encode,
+    parse_line,
+};
 pub use unread::unread_value_query;
-pub use volume::{MAXIMUM_SET_DECIBELS, MAXIMUM_SET_VOLUME, Volume, VolumeDisplay};
+pub use volume::{
+    MAXIMUM_SET_DECIBELS, MAXIMUM_SET_VOLUME, MINIMUM_VOLUME_DECIBELS, Volume, VolumeDisplay,
+};

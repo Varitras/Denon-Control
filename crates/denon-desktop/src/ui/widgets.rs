@@ -10,6 +10,7 @@ use super::theme::{FAMILY_MEDIUM, RADIUS_WINDOW, Tokens};
 use crate::model::action::Action;
 use crate::model::device::{DeviceStatus, Notice};
 use crate::model::setting_control::{Choice, Step};
+use crate::model::steps::Neighbours;
 use crate::text::{Language, tr};
 
 const CARD_MARGIN: i8 = 12;
@@ -253,6 +254,15 @@ pub fn limited_stepper_row(
 pub struct StepperLimits {
     pub down: bool,
     pub up: bool,
+}
+
+impl<T> From<&Neighbours<T>> for StepperLimits {
+    fn from(neighbours: &Neighbours<T>) -> Self {
+        Self {
+            down: neighbours.down.is_some(),
+            up: neighbours.up.is_some(),
+        }
+    }
 }
 
 /// Minus, value and plus. It only reports clicks; the caller sends and the value shown stays

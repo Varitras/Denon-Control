@@ -1,7 +1,10 @@
 //! Column 1: one card per zone with power, volume, mute, source, quick select and sleep timer;
 //! the zone 2 card adds its tone, levels and output settings.
 
-use denon_core::{KnownSource, SleepTimer, Source, Volume, Zone, ZoneState};
+use denon_core::{
+    KnownSource, MINIMUM_VOLUME_DECIBELS, QUICK_SELECT_SLOTS, SleepTimer, Source, Volume, Zone,
+    ZoneState,
+};
 use eframe::egui::{Align, Button, Layout, RichText, Slider, SliderClamping, Ui};
 
 use super::theme::Tokens;
@@ -15,11 +18,8 @@ use crate::model::device::DeviceModel;
 use crate::model::zone2_settings::{zone2_setting_rows, zone2_steppers};
 use crate::text::{Language, Text, decibels, tr};
 
-/// Bottom of the volume slider; the receiver's scale starts here.
-const VOLUME_MINIMUM_DECIBELS: f32 = -80.0;
 /// Sleep timer choices besides "off".
 const SLEEP_CHOICES_MINUTES: [u16; 4] = [30, 60, 90, 120];
-const QUICK_SELECT_SLOTS: u8 = 5;
 
 pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
     zone_card(ui, model, view, Zone::Main, actions);
@@ -165,10 +165,10 @@ fn volume_rows(
     }
 
     let ceiling = model.volume_ceiling(zone, view.loud);
-    let mut value = current.unwrap_or(VOLUME_MINIMUM_DECIBELS);
+    let mut value = current.unwrap_or(MINIMUM_VOLUME_DECIBELS);
     // `Edits` reports a receiver volume above the ceiling as it is; `Always` would report the
     // ceiling instead of the receiver's real value.
-    let slider = Slider::new(&mut value, VOLUME_MINIMUM_DECIBELS..=ceiling)
+    let slider = Slider::new(&mut value, MINIMUM_VOLUME_DECIBELS..=ceiling)
         .step_by(f64::from(zone.volume_step_decibels()))
         .clamping(SliderClamping::Edits)
         .show_value(false);
@@ -287,7 +287,7 @@ fn quick_select_row(
             pending_marker(ui);
         }
         // The row lays out right to left, so the last slot goes first.
-        for slot in (1..=QUICK_SELECT_SLOTS).rev() {
+        for slot in QUICK_SELECT_SLOTS.rev() {
             let button = Button::selectable(current == Some(slot), slot.to_string());
             if ui.add_enabled(enabled, button).clicked() {
                 let action = match zone {

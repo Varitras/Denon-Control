@@ -3,8 +3,7 @@
 //! and reports actions; the rows come from `model::speaker_setup`.
 
 use denon_core::{
-    CROSSOVER_HERTZ, ChannelLevel, CrossoverSetting, KnownChannel, LEVEL_LIMIT_DECIBELS,
-    SpeakerLayout, SpeakerSetup, TACTILE_LEVEL_DECIBELS,
+    CROSSOVER_HERTZ, ChannelLevel, CrossoverSetting, KnownChannel, SpeakerLayout, SpeakerSetup,
 };
 use eframe::egui::{Context, Id, Modal, ScrollArea, Ui};
 
@@ -12,9 +11,10 @@ use super::widgets::{
     StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice, limited_stepper_row, section_label,
     value_row,
 };
-use crate::model::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
+use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
 use crate::model::speaker_setup::{crossover_groups, dirac_warning, distance_step, speaker_rows};
+use crate::model::steps;
 use crate::text::{Language, Text, decibels, measure, tr};
 
 const MODAL_ID: &str = "speaker-setup";
@@ -22,7 +22,6 @@ const MODAL_MINIMUM_WIDTH: f32 = 460.0;
 /// Up to 34 speakers with two rows each do not fit the window; the list scrolls.
 const LIST_MAXIMUM_HEIGHT: f32 = 520.0;
 const SECTION_GAP: f32 = 12.0;
-const TACTILE_STEP_DECIBELS: i8 = 1;
 
 /// What the dialog reports for one frame.
 pub struct SpeakerSetupResponse {
@@ -142,28 +141,13 @@ fn level_row(
         || UNKNOWN_VALUE.to_owned(),
         |value| decibels(language, value),
     );
-    let can_step = StepperLimits {
-        down: current.is_some_and(|value| value - CHANNEL_STEP_DECIBELS >= -LEVEL_LIMIT_DECIBELS),
-        up: current.is_some_and(|value| value + CHANNEL_STEP_DECIBELS <= LEVEL_LIMIT_DECIBELS),
-    };
+    let neighbours = steps::level(current);
     let pending = model.pending().is_pending(ControlId::SpeakerLevel(channel));
+    let can_step = StepperLimits::from(&neighbours);
     let step = limited_stepper_row(ui, &label, &value_text, pending, can_step);
-    let Some(current) = current else {
-        return;
-    };
-    let requested = step.up || step.down;
-    if !requested {
-        return;
+    if let Some(decibels) = neighbours.chosen(step.up, step.down) {
+        actions.push(Action::SpeakerLevel { channel, decibels });
     }
-    let change = if step.up {
-        CHANNEL_STEP_DECIBELS
-    } else {
-        -CHANNEL_STEP_DECIBELS
-    };
-    actions.push(Action::SpeakerLevel {
-        channel,
-        decibels: current + change,
-    });
 }
 
 /// Without the distances page there is no unit: the raw value is shown only.
@@ -227,30 +211,15 @@ fn tactile_transducer(
         || UNKNOWN_VALUE.to_owned(),
         |level| decibels(language, f32::from(level)),
     );
-    let can_step = StepperLimits {
-        down: tactile
-            .level
-            .is_some_and(|level| level > *TACTILE_LEVEL_DECIBELS.start()),
-        up: tactile
-            .level
-            .is_some_and(|level| level < *TACTILE_LEVEL_DECIBELS.end()),
-    };
+    let neighbours = steps::tactile_level(tactile.level);
+    let can_step = StepperLimits::from(&neighbours);
     let pending = model
         .pending()
         .is_pending(ControlId::TactileTransducerLevel);
     let label = tr(language, Text::SpeakerLevel);
     let step = limited_stepper_row(ui, label, &value_text, pending, can_step);
-    if let Some(level) = tactile.level {
-        if step.up {
-            actions.push(Action::TactileTransducerLevel(
-                level + TACTILE_STEP_DECIBELS,
-            ));
-        }
-        if step.down {
-            actions.push(Action::TactileTransducerLevel(
-                level - TACTILE_STEP_DECIBELS,
-            ));
-        }
+    if let Some(level) = neighbours.chosen(step.up, step.down) {
+        actions.push(Action::TactileTransducerLevel(level));
     }
     let Some(low_pass) = tactile.low_pass else {
         value_row(ui, tr(language, Text::LowPass), UNKNOWN_VALUE);

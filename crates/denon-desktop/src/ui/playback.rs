@@ -11,6 +11,7 @@ use super::theme::Tokens;
 use super::widgets::{toggle_row, value_row};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
+use crate::model::steps;
 use crate::text::{Language, Text, tr};
 
 const QUEUE_ID: &str = "heos-queue";
@@ -115,9 +116,9 @@ fn mode_rows(
         tr(language, repeat_name(mode.repeat))
     );
     if ui.button(repeat_text).clicked() {
-        actions.push(Action::Playback(PlaybackCommand::SetRepeat(next_repeat(
-            mode.repeat,
-        ))));
+        actions.push(Action::Playback(PlaybackCommand::SetRepeat(
+            steps::next_repeat(mode.repeat),
+        )));
     }
     if let Some(shuffle) = toggle_row(ui, tr(language, Text::Shuffle), mode.shuffle, pending) {
         actions.push(Action::Playback(PlaybackCommand::SetShuffle(shuffle)));
@@ -129,14 +130,6 @@ fn repeat_name(repeat: Repeat) -> Text {
         Repeat::Off => Text::RepeatOff,
         Repeat::All => Text::RepeatAll,
         Repeat::One => Text::RepeatOne,
-    }
-}
-
-fn next_repeat(repeat: Repeat) -> Repeat {
-    match repeat {
-        Repeat::Off => Repeat::All,
-        Repeat::All => Repeat::One,
-        Repeat::One => Repeat::Off,
     }
 }
 

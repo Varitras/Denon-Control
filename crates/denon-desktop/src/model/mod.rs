@@ -10,5 +10,6 @@ pub mod progress;
 pub mod setting_control;
 pub mod sound_details;
 pub mod speaker_setup;
+pub mod steps;
 pub mod throttle;
 pub mod zone2_settings;
