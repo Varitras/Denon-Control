@@ -49,7 +49,10 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   Channel volumes arrive only when the receiver reports them; HEOS now playing and playback
   (play state, repeat and shuffle, position, queue) are kept while the main zone plays a HEOS
   source. The HEOS library (favourites, recently played stations and tracks, playlists) is read
-  when asked, played, and favourites saved or removed. The snapshot also carries the receiver's capabilities
+  when asked, played, and favourites saved or removed. The HEOS music sources (TuneIn, Local
+  Music such as a USB stick or media server, and streaming services) are browsed and searched
+  when asked, and an entry is played now, next, at the end of the queue or in place of the
+  queue. The snapshot also carries the receiver's capabilities
   (zone count, Dirac Live, Audyssey) so applications can hide controls the model lacks.
 - Sends typed commands and waits for the receiver's confirming line; a command the receiver
   ignores (for example volume while the zone is in standby) fails with an error after one second,
@@ -59,7 +62,8 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   lists.
 - Reads auxiliary data over HTTP (device information, Web Control setup pages, the Dirac slot
   list, the input signal and speaker map) and over the HEOS CLI on TCP port 1255 (now playing,
-  playback control, the HEOS library and player discovery).
+  playback control, the HEOS library, browsing and searching music sources, and player
+  discovery).
 - Ships a receiver simulator (feature `test-support`) for tests without hardware.
 
 ## Crates
@@ -142,6 +146,8 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `next`, `previous` | Skip within the HEOS source; refused for a station, which cannot skip. |
 | `repeat off\|all\|one`, `shuffle on\|off` | Play mode of the HEOS source. |
 | `play favourite <n>`, `play history [stations\|tracks] <n>`, `play playlist <n>` | Play entry `<n>` of the list that `read favourites`, `read history` or `read playlists` prints. Refused while the main zone plays another source; with `--switch-to-net` the main zone switches to `NET` first. |
+| `play search <source> <text> <n> [--criterion <name>] [--next\|--end\|--replace]` | Search the source again and play hit `<n>` of the list that `search` prints: at once, or with `--next` after the current title, `--end` at the end of the queue, `--replace` in place of the queue. A station always plays at once. Refused while the main zone plays another source; with `--switch-to-net` the main zone switches to `NET` first. |
+| `search <source> <text> [--criterion <name>]` | Search a HEOS music source by its name as the receiver lists it, without case and spaces (`tunein`, `local music`), and print the hits numbered; up to 100 are listed and the rest counted. A source that offers no search, or a streaming service not signed in in the HEOS app, is refused with a plain sentence. |
 | `favourite add`, `favourite remove <n>` | Save the station playing now as a HEOS favourite, or remove favourite `<n>`. This changes your HEOS account. |
 | `status` | Overview: power, volume, mute, source, sound mode, input signal, Dirac slot, zone 2. |
 | `watch [--unrecognised]` | Stream changes until Ctrl+C. |
@@ -278,7 +284,12 @@ A tab shows three columns (stacked in a narrow window):
   one) and shuffle, the position and the queue. **Library…** there, also while another source
   plays, opens your HEOS favourites, recently played stations and tracks, and playlists: clicking
   an entry plays it, and while the main zone plays another source the app first asks whether to
-  switch to NET. A favourite is removed there after a confirmation. **Save as favourite** appears
+  switch to NET. A favourite is removed there after a confirmation. Its **Sources** tab lists
+  the HEOS music sources: a source or folder opens on click, **Back** returns one level, **Load
+  more** reads the next 100 entries, and a source that offers search gets a search field.
+  Clicking an entry plays it; the **…** button next to an entry that is not a station also
+  offers **Play next**, **Add to queue** and **Replace queue**. A streaming service needs a
+  sign-in in the HEOS app; until then the tab says so. **Save as favourite** appears
   while a station plays on NET. The receiver must be signed in to a HEOS account (in the HEOS
   app).
 

@@ -12,9 +12,9 @@ use denon_core::{
     SoundModeMenu, Zone2Channels, Zone2Setting, menu_sound_mode,
 };
 use denon_core::{
-    Changed, Command, ConnectionState, DeviceConfiguration, Event, HeosPlayback, HistoryKind,
-    LibraryItem, LibraryPage, LibrarySection, PlayState, PlaybackCommand, QueryTarget, Receiver,
-    ReceiverHandle, Repeat, Zone, Zone2Channel,
+    BrowseEntryKind, Changed, Command, ConnectionState, DeviceConfiguration, Event, HeosPlayback,
+    HistoryKind, LibraryItem, LibraryPage, LibrarySection, PlayState, PlaybackCommand, QueryTarget,
+    QueueMode, Receiver, ReceiverHandle, Repeat, Zone, Zone2Channel,
 };
 use tokio::sync::broadcast;
 
@@ -35,6 +35,9 @@ const WRITABLE_MODEL: &str = "AVC-X3800H";
 const QUERY_MARK: char = '?';
 /// HEOS answers in milliseconds; the state events follow within a second (probe 2026-10-28).
 const PLAYBACK_SETTLE: Duration = Duration::from_secs(3);
+/// Searched in the device probe of 2026-11-15; TuneIn found 86 stations for it.
+const STATION_SEARCH: &str = "Jazz";
+const TUNEIN_NAME: &str = "TuneIn";
 /// The session reads now playing, state, mode and queue right after the source is known.
 const PLAYBACK_DEADLINE: Duration = Duration::from_secs(15);
 
@@ -605,4 +608,65 @@ async fn real_receiver_plays_and_saves_a_favourite() {
         assert!(is_listed(&added, &station), "{:?}", names(&added));
         assert_eq!(names(&removed), names(&start));
     }
+}
+
+/// Searches TuneIn, plays the first station found and restores the main zone's source, as the
+/// device probe of 2026-11-15 did.
+#[tokio::test]
+#[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
+async fn real_receiver_plays_a_station_found_by_search() {
+    let Some(host) = host() else { return };
+    if !writes_allowed() {
+        return;
+    }
+    let (handle, mut events) = connect(host).await;
+    online_for_writes(&handle, &mut events).await;
+    let start_source = handle.snapshot().state.main.source.expect("main source");
+    let sources = handle.music_sources().await.expect("music sources");
+    let tunein = sources
+        .iter()
+        .find(|source| source.name == TUNEIN_NAME)
+        .expect("TuneIn");
+    let criteria = handle.search_criteria(tunein.id).await.expect("criteria");
+    let criterion = criteria.first().expect("a search criterion");
+    let hits = handle
+        .search(tunein.id, criterion.id, STATION_SEARCH, 0)
+        .await
+        .expect("search");
+    let station = hits
+        .entries
+        .iter()
+        .find(|entry| entry.kind == BrowseEntryKind::Station)
+        .cloned()
+        .expect("a station among the hits");
+    let mut failures = Vec::new();
+    if let Err(error) = handle
+        .select_source_and_play_entry(&station, QueueMode::PlayNow)
+        .await
+    {
+        failures.push(format!("play {}: {error}", station.name));
+    }
+    tokio::time::sleep(PLAYBACK_SETTLE).await;
+    let playing = handle
+        .snapshot()
+        .state
+        .media
+        .and_then(|media| media.station);
+    let restore = Command::SelectSource {
+        zone: Zone::Main,
+        source: start_source.clone(),
+    };
+    if let Err(error) = handle.send(restore).await {
+        failures.push(format!("restore source: {error}"));
+    }
+    let end_source = handle.snapshot().state.main.source;
+    handle.shutdown().await;
+    assert!(failures.is_empty(), "{failures:?}");
+    println!("played {} -> now playing {playing:?}", station.name);
+    assert!(
+        playing.is_some(),
+        "no station playing after {}",
+        station.name
+    );
+    assert_eq!(end_source, Some(start_source));
 }
