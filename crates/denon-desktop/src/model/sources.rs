@@ -202,7 +202,8 @@ impl SourcesView {
         Some(read)
     }
 
-    /// The next page once the shown one is read and HEOS reported more.
+    /// The next page once no read runs and HEOS reported more; after a failed next page it
+    /// asks for that page again, the entries shown stay.
     pub fn more(&self) -> Option<SourcesRead> {
         let (next, remaining) = match self {
             Self::Sources { .. } => return None,
@@ -213,7 +214,7 @@ impl SourcesView {
                 next, remaining, ..
             } => (*next, *remaining),
         };
-        if self.state() != ReadState::Read || remaining == 0 {
+        if self.state() == ReadState::Reading || remaining == 0 {
             return None;
         }
         Some(self.again().starting_at(next))
