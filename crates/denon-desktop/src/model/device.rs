@@ -762,6 +762,7 @@ mod tests {
         ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
         SourceInfo, Volume, Zone,
     };
+    use denon_core::{LibraryIds, LibraryItem, LibraryItemKind, LibraryPage};
     use tokio::time::Instant;
 
     use super::*;
@@ -957,6 +958,78 @@ mod tests {
         );
         model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
         assert!(!model.take_speaker_setup_reread());
+    }
+
+    /// Later than a confirmed source switch plus two HEOS replies, sooner than the core gives
+    /// up on a one-shot link (player list, now playing before a skip, the command).
+    const HEOS_STILL_ANSWERING: f64 = 12.0;
+
+    fn favourite() -> LibraryItem {
+        LibraryItem {
+            name: "Morning".to_owned(),
+            kind: LibraryItemKind::Station,
+            ids: LibraryIds {
+                source_id: 1028,
+                container_id: None,
+                media_id: Some("s1".to_owned()),
+                preset: Some(1),
+            },
+        }
+    }
+
+    #[test]
+    fn a_library_request_stays_locked_while_heos_may_still_answer() {
+        let mut model = online_model();
+        let action = Action::PlayLibraryItem {
+            item: favourite(),
+            switch_to_net: true,
+        };
+        model.submit(&action, 0.0, false);
+        model.tick(HEOS_STILL_ANSWERING, false);
+        assert!(model.pending().is_pending(ControlId::Library));
+    }
+
+    #[test]
+    fn a_playback_command_stays_locked_while_heos_may_still_answer() {
+        let mut model = online_model();
+        model.submit(&Action::Playback(PlaybackCommand::Next), 0.0, false);
+        model.tick(HEOS_STILL_ANSWERING, false);
+        assert!(model.pending().is_pending(ControlId::Playback));
+    }
+
+    /// A removal confirmed after its lock was given up left the removed favourite listed.
+    #[test]
+    fn a_late_confirmed_removal_still_reads_the_list_again() {
+        let mut model = online_model();
+        model.library = Some(LibraryView::Read(
+            LibrarySection::Favourites,
+            LibraryPage::default(),
+        ));
+        let Outcome::Library { request, .. } =
+            model.submit(&Action::RemoveFavourite(favourite()), 0.0, false)
+        else {
+            panic!("a library request");
+        };
+        model.tick(1000.0, false);
+        model.on_result(request, Ok(()));
+        assert_eq!(
+            model.take_library_reread(),
+            Some(LibrarySection::Favourites)
+        );
+    }
+
+    #[test]
+    fn a_signed_out_command_tells_to_sign_in() {
+        let mut model = online_model();
+        let Outcome::Library { request, .. } = model.submit(&Action::AddFavourite, 0.0, false)
+        else {
+            panic!("a library request");
+        };
+        model.on_result(
+            request,
+            Err(Error::HeosSignedOut("HEOS: not logged in".to_owned())),
+        );
+        assert_eq!(model.notice().map(Notice::text), Some(Text::SignInHeos));
     }
 
     fn online_model() -> DeviceModel {

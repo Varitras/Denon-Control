@@ -178,3 +178,22 @@ fn browse_requests_read_one_page_up_to_the_limit() {
         "browse/browse?sid=1026&cid=TRACKS&range=0,99"
     );
 }
+
+/// HEOS ends a command at a line break: a station name holding one would send the rest of the
+/// name as a second command.
+#[test]
+fn a_station_name_with_a_line_break_stays_one_heos_command() {
+    let item = LibraryItem {
+        name: "Two\r\nLines\u{7}".to_owned(),
+        kind: LibraryItemKind::Station,
+        ids: denon_protocol::LibraryIds {
+            source_id: 1026,
+            container_id: Some("STATIONS".to_owned()),
+            media_id: Some("s1".to_owned()),
+            preset: None,
+        },
+    };
+    let request = LibraryRequest::Play(item).request(OWN_PLAYER);
+    assert!(!request.chars().any(char::is_control), "{request:?}");
+    assert!(request.ends_with("&name=Two  Lines "), "{request}");
+}

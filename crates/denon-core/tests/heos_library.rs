@@ -290,3 +290,18 @@ async fn a_command_reports_when_the_source_leaves_net() {
     receiver.inject_line("SITV");
     assert!(command.await.expect("task").is_err());
 }
+
+/// A music source list HEOS refused once while the session started stayed empty for the whole
+/// connection, and every later library read failed.
+#[tokio::test]
+async fn a_refused_music_source_list_does_not_block_later_library_reads() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_heos_favourites(&["Morning"]);
+    receiver.fail_heos_command("browse/get_music_sources", "Busy");
+    let handle = playing(&receiver).await;
+    let page = handle
+        .read_library(LibrarySection::Favourites)
+        .await
+        .expect("favourites");
+    assert_eq!(page.items[0].name, "Morning");
+}

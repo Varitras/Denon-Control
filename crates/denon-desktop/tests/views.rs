@@ -19,7 +19,7 @@ use denon_core::{
     VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
 };
 use denon_desktop::Dashboard;
-use denon_desktop::model::action::Action;
+use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::settings::load_state;
@@ -2139,4 +2139,26 @@ fn library_texts_exist_in_german() {
     ] {
         assert_ne!(tr(Language::German, text), english(text), "{text:?}");
     }
+}
+
+/// A failed play, save or remove showed its notice only behind the dimmed dialog.
+#[test]
+fn a_failed_library_command_is_shown_in_the_dialog() {
+    let mut harness = library_harness(on_net(playing_state()), read_favourites(&["Morning"]));
+    let model = &mut harness.state_mut().devices[0];
+    let outcome = model.submit(&Action::AddFavourite, 0.0, false);
+    let Outcome::Library { request, .. } = outcome else {
+        panic!("a library request");
+    };
+    model.on_result(
+        request,
+        Err(denon_core::Error::Unconfirmed {
+            command: "SINET".to_owned(),
+        }),
+    );
+    harness.run_steps(SETTLE_FRAMES);
+    let shown = harness
+        .get_all_by_label(english(Text::ReceiverDidNotConfirm))
+        .count();
+    assert_eq!(shown, 2, "behind the dialog and in it");
 }
