@@ -11,10 +11,8 @@ use denon_core::{
 use crate::model::action::{Action, ControlId};
 use crate::model::device_details::DetailRow;
 use crate::model::setting_control::{SWITCH_STATES, choices};
+use crate::model::steps::{Neighbours, whole_decibels};
 use crate::text::Text;
-
-/// Zone 2 accepts whole dB only.
-const STEP_DECIBELS: i8 = 1;
 
 /// What a zone 2 stepper sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +48,7 @@ pub struct Zone2Stepper {
     pub decibels: Option<i8>,
     pub can_step_down: bool,
     pub can_step_up: bool,
+    neighbours: Neighbours<i8>,
 }
 
 impl Zone2Stepper {
@@ -59,19 +58,20 @@ impl Zone2Stepper {
         decibels: Option<i8>,
         range: &RangeInclusive<i8>,
     ) -> Self {
+        let neighbours = whole_decibels(decibels, range);
         Self {
             target,
             label,
             decibels,
-            can_step_down: decibels.is_some_and(|level| level > *range.start()),
-            can_step_up: decibels.is_some_and(|level| level < *range.end()),
+            can_step_down: neighbours.down.is_some(),
+            can_step_up: neighbours.up.is_some(),
+            neighbours,
         }
     }
 
     /// The action for one step from the reported value; `None` while it is unknown.
     pub fn step(&self, up: bool) -> Option<Action> {
-        let step = if up { STEP_DECIBELS } else { -STEP_DECIBELS };
-        let decibels = self.decibels? + step;
+        let decibels = self.neighbours.chosen(up, !up)?;
         Some(self.target.action(decibels))
     }
 }

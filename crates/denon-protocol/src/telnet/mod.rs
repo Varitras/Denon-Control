@@ -2,7 +2,9 @@ mod encode;
 mod ignored;
 mod parse;
 
-pub use encode::{LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, encode};
+pub use encode::{
+    BASS_TREBLE_DECIBELS, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, QUICK_SELECT_SLOTS, encode,
+};
 pub use parse::parse_line;
 pub(crate) use {
     encode::switch_token,

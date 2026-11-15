@@ -1,12 +1,88 @@
 //! The receiver's step rules for stepped controls: the neighbouring values a stepper offers and
 //! the repeat cycle. The UI draws what these return.
 
+use std::ops::RangeInclusive;
+
+use denon_core::{
+    BASS_TREBLE_DECIBELS, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, Repeat, TACTILE_LEVEL_DECIBELS,
+};
+
+use super::action::CHANNEL_STEP_DECIBELS;
+
+/// Bass, treble, LFE, the tactile transducer and zone 2 tone and levels move in whole decibels.
+const WHOLE_STEP_DECIBELS: i8 = 1;
+
+/// The values one step down and one step up; a side is `None` at the end of its range or while
+/// the receiver has not reported the value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Neighbours<T> {
+    pub down: Option<T>,
+    pub up: Option<T>,
+}
+
+impl<T: Copy> Neighbours<T> {
+    /// The neighbour a stepper click asks for; `None` without a click or at the range end.
+    pub fn chosen(&self, up: bool, down: bool) -> Option<T> {
+        if up {
+            return self.up;
+        }
+        if down {
+            return self.down;
+        }
+        None
+    }
+}
+
+pub fn whole_decibels(current: Option<i8>, range: &RangeInclusive<i8>) -> Neighbours<i8> {
+    let neighbour = |step: i8| {
+        current
+            .and_then(|value| value.checked_add(step))
+            .filter(|next| range.contains(next))
+    };
+    Neighbours {
+        down: neighbour(-WHOLE_STEP_DECIBELS),
+        up: neighbour(WHOLE_STEP_DECIBELS),
+    }
+}
+
+pub fn tone(current: Option<i8>) -> Neighbours<i8> {
+    whole_decibels(current, &BASS_TREBLE_DECIBELS)
+}
+
+/// `up` makes the LFE louder: the receiver stores it as attenuation.
+pub fn lfe(current: Option<i8>) -> Neighbours<i8> {
+    whole_decibels(current, &LFE_DECIBELS)
+}
+
+pub fn tactile_level(current: Option<i8>) -> Neighbours<i8> {
+    whole_decibels(current, &TACTILE_LEVEL_DECIBELS)
+}
+
+/// A subwoofer, channel or setup speaker level: half-decibel steps within the receiver's limit.
+pub fn level(current: Option<f32>) -> Neighbours<f32> {
+    let neighbour = |step: f32| {
+        current
+            .map(|value| value + step)
+            .filter(|next| next.abs() <= LEVEL_LIMIT_DECIBELS)
+    };
+    Neighbours {
+        down: neighbour(-CHANNEL_STEP_DECIBELS),
+        up: neighbour(CHANNEL_STEP_DECIBELS),
+    }
+}
+
+/// The order the HEOS app cycles through.
+pub fn next_repeat(repeat: Repeat) -> Repeat {
+    match repeat {
+        Repeat::Off => Repeat::All,
+        Repeat::All => Repeat::One,
+        Repeat::One => Repeat::Off,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use denon_core::{
-        BASS_TREBLE_DECIBELS, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MINIMUM_VOLUME_DECIBELS,
-        QUICK_SELECT_SLOTS, Repeat, TACTILE_LEVEL_DECIBELS, Volume,
-    };
+    use denon_core::{MINIMUM_VOLUME_DECIBELS, QUICK_SELECT_SLOTS, Volume};
 
     use super::*;
 

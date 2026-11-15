@@ -2,10 +2,9 @@
 //! channel levels, and what HEOS plays.
 
 use denon_core::{
-    Channel, ChannelLevel, DynamicCompression, DynamicVolumeLevel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
-    LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, MultEqMode, NowPlaying, SoundMode, SoundModeCategory,
-    SoundModeMenu,
+    Channel, DynamicCompression, DynamicVolumeLevel, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, MultEqMode,
+    NowPlaying, SoundMode, SoundModeCategory, SoundModeMenu,
 };
 use eframe::egui::{Id, PopupCloseBehavior, Ui};
 
@@ -15,19 +14,11 @@ use super::widgets::{
     CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, choice_row, combo_row, combo_row_with,
     limited_stepper_row, section_label, step_row, stepper_row, toggle_row, value_row,
 };
-use crate::model::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
+use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, settable_sound_mode_groups, sound_mode_menu_view};
 use crate::model::sound_details::{SoundDetailText, Unit, sound_detail_rows as detail_rows};
+use crate::model::steps;
 use crate::text::{Language, Text, decibels, tr};
-
-/// The receiver's range for bass and treble.
-const TONE_MINIMUM_DECIBELS: i8 = -6;
-const TONE_MAXIMUM_DECIBELS: i8 = 6;
-const TONE_STEP_DECIBELS: i8 = 1;
-/// The receiver's range for a subwoofer level relative to its calibration.
-const SUBWOOFER_MINIMUM_DECIBELS: f32 = -12.0;
-const SUBWOOFER_MAXIMUM_DECIBELS: f32 = 12.0;
-const SUBWOOFER_STEP_DECIBELS: f32 = 0.5;
 
 pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
     let language = view.language;
@@ -299,19 +290,6 @@ fn dirac_filter_row(ui: &mut Ui, model: &DeviceModel, language: Language) {
     value_row(ui, tr(language, Text::DiracFilter), &parts.join(", "));
 }
 
-/// The next value one step away, or `None` at the end of the range or while unknown.
-fn tone_step(current: Option<i8>, up: bool) -> Option<i8> {
-    let delta = if up {
-        TONE_STEP_DECIBELS
-    } else {
-        -TONE_STEP_DECIBELS
-    };
-    let next = current?.checked_add(delta)?;
-    (TONE_MINIMUM_DECIBELS..=TONE_MAXIMUM_DECIBELS)
-        .contains(&next)
-        .then_some(next)
-}
-
 fn tone_rows(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
     let audio = &model.state.audio;
     let tone_pending = pending(model, ControlId::ToneControl);
@@ -362,20 +340,7 @@ fn tone_row(
         &value_text,
         pending(model, control),
     );
-    let requested = step.up || step.down;
-    requested.then(|| tone_step(current, step.up)).flatten()
-}
-
-fn subwoofer_step(level: ChannelLevel, up: bool) -> Option<f32> {
-    let delta = if up {
-        SUBWOOFER_STEP_DECIBELS
-    } else {
-        -SUBWOOFER_STEP_DECIBELS
-    };
-    let next = level.decibels() + delta;
-    (SUBWOOFER_MINIMUM_DECIBELS..=SUBWOOFER_MAXIMUM_DECIBELS)
-        .contains(&next)
-        .then_some(next)
+    steps::tone(current).chosen(step.up, step.down)
 }
 
 fn subwoofer_rows(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
@@ -389,8 +354,7 @@ fn subwoofer_rows(ui: &mut Ui, model: &DeviceModel, language: Language, actions:
                 stepper_row(ui, &label, &value_text, pending(model, control))
             })
             .inner;
-        let requested = step.up || step.down;
-        let next = requested.then(|| subwoofer_step(*level, step.up)).flatten();
+        let next = steps::level(Some(level.decibels())).chosen(step.up, step.down);
         if let Some(decibels) = next {
             actions.push(Action::SubwooferLevel {
                 index: *index,
@@ -539,27 +503,18 @@ fn sound_detail_text(language: Language, text: SoundDetailText) -> String {
     }
 }
 
-/// `+` makes the LFE louder: the receiver stores it as attenuation (0 to -10 dB).
 fn lfe_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
     let current = model.state.audio.lfe;
     let value_text = current.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
         |level| decibels(language, f32::from(level)),
     );
-    let can_step = StepperLimits {
-        down: current.is_some_and(|level| level > *LFE_DECIBELS.start()),
-        up: current.is_some_and(|level| level < *LFE_DECIBELS.end()),
-    };
+    let neighbours = steps::lfe(current);
     let pending = pending(model, ControlId::Lfe);
+    let can_step = StepperLimits::from(&neighbours);
     let step = limited_stepper_row(ui, tr(language, Text::Lfe), &value_text, pending, can_step);
-    let Some(level) = current else {
-        return;
-    };
-    if step.up {
-        actions.push(Action::Lfe(level + 1));
-    }
-    if step.down {
-        actions.push(Action::Lfe(level - 1));
+    if let Some(level) = neighbours.chosen(step.up, step.down) {
+        actions.push(Action::Lfe(level));
     }
 }
 
@@ -582,10 +537,7 @@ fn channel_level_rows(
             value_row(ui, &channel.to_string(), &value_text);
             continue;
         };
-        let can_step = StepperLimits {
-            down: level.decibels() - CHANNEL_STEP_DECIBELS >= -LEVEL_LIMIT_DECIBELS,
-            up: level.decibels() + CHANNEL_STEP_DECIBELS <= LEVEL_LIMIT_DECIBELS,
-        };
+        let can_step = StepperLimits::from(&steps::level(Some(level.decibels())));
         let pending = pending(model, ControlId::ChannelLevel(*known));
         let step = ui
             .push_id(("channel-level", known.token()), |ui| {
@@ -631,33 +583,4 @@ fn now_playing(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &m
         playback::show(ui, model, media, language, actions);
         playback::library_row(ui, model, media, language, actions);
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tone_steps_stay_within_the_receiver_range() {
-        assert_eq!(tone_step(Some(0), true), Some(1));
-        assert_eq!(tone_step(Some(0), false), Some(-1));
-        assert_eq!(tone_step(Some(TONE_MAXIMUM_DECIBELS), true), None);
-        assert_eq!(tone_step(Some(TONE_MINIMUM_DECIBELS), false), None);
-        assert_eq!(tone_step(None, true), None);
-    }
-
-    #[test]
-    fn subwoofer_steps_move_half_a_decibel_within_range() {
-        let level = |decibels| ChannelLevel::from_decibels(decibels).expect("level");
-        assert_eq!(subwoofer_step(level(-2.5), true), Some(-2.0));
-        assert_eq!(subwoofer_step(level(-2.5), false), Some(-3.0));
-        assert_eq!(
-            subwoofer_step(level(SUBWOOFER_MAXIMUM_DECIBELS), true),
-            None
-        );
-        assert_eq!(
-            subwoofer_step(level(SUBWOOFER_MINIMUM_DECIBELS), false),
-            None
-        );
-    }
 }
