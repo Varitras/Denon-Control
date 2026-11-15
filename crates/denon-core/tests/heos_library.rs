@@ -14,6 +14,8 @@ use tokio::sync::broadcast::error::RecvError;
 const DEADLINE: Duration = Duration::from_secs(30);
 const UNANSWERED: Duration = Duration::from_secs(4);
 const IN_FLIGHT: Duration = Duration::from_millis(300);
+/// Slower than `IN_FLIGHT`, within the core's three-second reply deadline.
+const SLOW_REPLY: Duration = Duration::from_millis(1500);
 const NET: Source = Source::Known(KnownSource::Network);
 
 fn device(receiver: &SimulatedReceiver) -> DeviceConfiguration {
@@ -303,5 +305,55 @@ async fn a_refused_music_source_list_does_not_block_later_library_reads() {
         .read_library(LibrarySection::Favourites)
         .await
         .expect("favourites");
+    assert_eq!(page.items[0].name, "Morning");
+}
+
+/// HEOS saves only the station it plays; with a track playing nothing savable plays.
+#[tokio::test]
+async fn saving_a_favourite_while_a_track_plays_is_refused() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let handle = playing(&receiver).await;
+    receiver.set_heos_media_kind("song");
+    let result = handle.add_favourite().await;
+    assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+    assert!(
+        !receiver
+            .heos_library_requests()
+            .iter()
+            .any(|request| request.contains("set_service_option"))
+    );
+}
+
+/// Without a media id the removal would name no favourite (`mid=`).
+#[tokio::test]
+async fn a_favourite_without_media_id_is_not_removed() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let handle = online(&receiver, Startup::Commands).await;
+    let mut item = favourite(&handle, 1).await;
+    item.ids.media_id = None;
+    let result = handle.remove_favourite(&item).await;
+    assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+    assert!(
+        !receiver
+            .heos_library_requests()
+            .iter()
+            .any(|request| request.contains("set_service_option"))
+    );
+}
+
+/// Reading needs no HEOS source: a session that ends while it reads must not fail the read.
+#[tokio::test]
+async fn a_library_read_survives_the_source_leaving_net() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_heos_favourites(&["Morning"]);
+    let handle = playing(&receiver).await;
+    receiver.set_heos_reply_delay(SLOW_REPLY);
+    let read = tokio::spawn({
+        let handle = handle.clone();
+        async move { handle.read_library(LibrarySection::Favourites).await }
+    });
+    tokio::time::sleep(IN_FLIGHT).await;
+    receiver.inject_line("SITV");
+    let page = read.await.expect("task").expect("favourites");
     assert_eq!(page.items[0].name, "Morning");
 }

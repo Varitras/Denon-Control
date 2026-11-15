@@ -2189,3 +2189,16 @@ fn a_failed_speaker_setup_change_is_shown_in_the_dialog() {
         .count();
     assert_eq!(shown, 2, "behind the dialog and in it");
 }
+
+/// A favourite HEOS sent without a media id cannot be named in a removal.
+#[test]
+fn a_favourite_without_media_id_offers_no_removal() {
+    let mut page = favourites_page(&["Morning"], 1);
+    page.items[0].ids.media_id = None;
+    let view = LibraryView::Read(LibrarySection::Favourites, page);
+    let harness = library_harness(playing_state(), view);
+    let removals = harness
+        .get_all_by_label(english(Text::RemoveFavourite))
+        .count();
+    assert_eq!(removals, 0);
+}

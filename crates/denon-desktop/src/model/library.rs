@@ -51,3 +51,41 @@ impl LibraryChange {
         matches!(self, Self::AddFavourite | Self::RemoveFavourite(_))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use denon_core::{LibraryIds, LibraryItemKind};
+
+    use super::*;
+    use crate::model::action::Action;
+
+    fn morning() -> LibraryItem {
+        LibraryItem {
+            name: "Morning".to_owned(),
+            kind: LibraryItemKind::Station,
+            ids: LibraryIds {
+                source_id: 1028,
+                container_id: None,
+                media_id: Some("s1".to_owned()),
+                preset: Some(1),
+            },
+        }
+    }
+
+    #[test]
+    fn an_entry_off_net_asks_before_playing() {
+        assert_eq!(
+            LibraryClick::of(&morning(), false),
+            LibraryClick::Ask(LibraryQuestion::SwitchAndPlay(morning()))
+        );
+    }
+
+    #[test]
+    fn an_entry_on_net_plays_at_once() {
+        let play = Action::PlayLibraryItem {
+            item: morning(),
+            switch_to_net: false,
+        };
+        assert_eq!(LibraryClick::of(&morning(), true), LibraryClick::Play(play));
+    }
+}

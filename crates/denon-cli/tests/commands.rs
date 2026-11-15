@@ -1408,3 +1408,36 @@ async fn favourite_remove_takes_the_list_number() {
     );
     assert_eq!(result.stdout, "HEOS library: remove Evening (confirmed)\n");
 }
+
+/// Off the HEOS source the refusal came only after reading the whole list over HEOS.
+#[tokio::test]
+async fn play_off_net_is_refused_before_any_heos_request() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["play", "favourite", "1"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(
+        result.stderr.contains("--switch-to-net"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(receivers[0].heos_connections_opened(), 0);
+}
+
+/// Beyond the first 100 entries the CLI said "the list has 100 entries" while `read` printed
+/// "+ n more".
+#[tokio::test]
+async fn a_number_beyond_the_listed_entries_names_the_limit() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let names: Vec<String> = (1..=105)
+        .map(|number| format!("Station {number}"))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    receivers[0].set_heos_favourites(&names);
+    receivers[0].inject_line("SINET");
+    let result = run_in(environment, &["play", "favourite", "101"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(result.stderr.contains("first 100"), "{}", result.stderr);
+    assert!(played_from_library(&receivers[0]).is_empty());
+}

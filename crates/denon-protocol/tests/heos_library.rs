@@ -197,3 +197,11 @@ fn a_station_name_with_a_line_break_stays_one_heos_command() {
     assert!(!request.chars().any(char::is_control), "{request:?}");
     assert!(request.ends_with("&name=Two  Lines "), "{request}");
 }
+
+/// "+ n more" counted entries HEOS marks as not playable, which never appear in the list.
+#[test]
+fn unplayable_entries_are_not_counted_as_more() {
+    let message = fixture("heos_library_playlists_synthetic.json");
+    let page = heos_library_page(&message, LibrarySection::Playlists, &sources()).expect("page");
+    assert_eq!(page.total, page.items.len());
+}
