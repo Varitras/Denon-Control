@@ -35,6 +35,10 @@ const MAXIMUM_PENDING_EVENTS: usize = 64;
 /// HEOS CLI specification: a slow command first answers with this message, then for real.
 const UNDER_PROCESS: &str = "command under process";
 const ERROR_TEXT_KEY: &str = "text";
+const ERROR_ID_KEY: &str = "eid";
+/// HEOS CLI specification, error id 8 "User not logged in"; not measured (the account was
+/// signed in during the device probe).
+const SIGNED_OUT_ERROR_ID: &str = "8";
 
 pub(crate) struct HeosLink {
     reader: BufReader<OwnedReadHalf>,
@@ -270,7 +274,13 @@ impl HeosLink {
                 HeosResult::Success => Ok(message),
                 HeosResult::Failure => {
                     let reason = fields.get(ERROR_TEXT_KEY).cloned().unwrap_or_default();
-                    Err(Error::DeviceReported(format!("HEOS {name}: {reason}")))
+                    let reason = format!("HEOS {name}: {reason}");
+                    let signed_out =
+                        fields.get(ERROR_ID_KEY).map(String::as_str) == Some(SIGNED_OUT_ERROR_ID);
+                    if signed_out {
+                        return Err(Error::HeosSignedOut(reason));
+                    }
+                    Err(Error::DeviceReported(reason))
                 }
                 HeosResult::Unknown(_) => Err(Error::Malformed(format!(
                     "HEOS {name}: reply without a success result"
