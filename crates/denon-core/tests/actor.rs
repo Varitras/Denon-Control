@@ -32,6 +32,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const SIMULATOR_INTERVAL: Duration = Duration::from_millis(100);
 /// Black-box mirror of `COMMAND_CONFIRM_DEADLINE`, which is crate-private.
 const CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
+/// Past the reads after going online and the source settle time.
+const PICTURE_SETTLE: Duration = Duration::from_secs(5);
 /// Real time for the smoke test that runs without the paused clock.
 const REAL_CLOCK_DEADLINE: Duration = Duration::from_secs(30);
 const LIVENESS_TOTAL: Duration = Duration::from_secs(33);
@@ -2236,4 +2238,48 @@ async fn quick_start_reads_no_receiver_names() {
     tokio::time::sleep(Duration::from_secs(10)).await;
     assert_eq!(receiver.app_command_reads("GetZoneName"), 0);
     drop(handle);
+}
+
+/// A picture change within one source sends nothing and changes no channel (probe 2026-11-15:
+/// 4K60 to 1080p60 on the player, no line in 180 s): only asking again finds it.
+#[tokio::test(start_paused = true)]
+async fn a_picture_change_alone_is_found_by_asking_again() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (_handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    tokio::time::sleep(PICTURE_SETTLE).await;
+    receiver.set_resolution("1080p60", "1080p60");
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Changed(Changed::InputResolution(resolution)) if resolution == "1080p60")
+    })
+    .await;
+}
+
+fn resolution_queries(receiver: &SimulatedReceiver) -> usize {
+    receiver
+        .sent_lines()
+        .iter()
+        .filter(|(_, line)| line == "SSINFSIGRES ?")
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_resolution_is_not_asked_while_the_main_zone_is_off() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (_handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    receiver.inject_line("ZMOFF");
+    tokio::time::sleep(PICTURE_SETTLE).await;
+    let before = resolution_queries(&receiver);
+    tokio::time::sleep(PICTURE_SETTLE * 6).await;
+    assert_eq!(resolution_queries(&receiver), before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn quick_start_never_asks_for_the_resolution() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (_handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    tokio::time::sleep(PICTURE_SETTLE * 6).await;
+    assert_eq!(resolution_queries(&receiver), 0);
 }

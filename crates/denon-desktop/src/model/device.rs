@@ -797,6 +797,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_receivers_quick_select_slots_are_offered() {
+        let mut snapshot = snapshot(ConnectionState::Online, 2);
+        if let Some(capabilities) = snapshot.capabilities.as_mut() {
+            capabilities.quick_select_slots = Some(4);
+        }
+        let model = DeviceModel::from_snapshot("Living room", snapshot);
+        assert_eq!(model.quick_select_slots(), 1..=4);
+        let unknown = online_model();
+        assert_eq!(unknown.quick_select_slots(), QUICK_SELECT_SLOTS);
+    }
+
     /// A slider target from before a lost connection must not be sent
     /// after it, even when the loss and the reconnect arrive before the next tick.
     #[test]

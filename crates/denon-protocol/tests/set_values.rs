@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use denon_protocol::{
     Capabilities, Command, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput,
     Intensity, ProtocolError, SoundDetail, SoundDetailKind, SpeakerPreset, StateChange,
-    VideoProcessing, Zone2Channel, Zone2HdmiAudio, Zone2Setting, encode, parse_line,
+    VideoProcessing, Zone, Zone2Channel, Zone2HdmiAudio, Zone2Setting, encode, parse_line,
 };
 
 fn capabilities(zones: u8) -> Capabilities {
@@ -276,5 +276,24 @@ fn restorer_and_center_spread_are_settable() {
     assert_eq!(
         encoded(Command::SetSoundDetail(SoundDetail::CenterSpread(true))),
         "PSCES ON"
+    );
+}
+
+/// The receiver ignores a slot it does not have, so the recall could only end unconfirmed.
+#[test]
+fn a_quick_select_slot_beyond_the_receivers_is_refused() {
+    let mut four_slots = capabilities(2);
+    four_slots.quick_select_slots = Some(4);
+    let recall = |slot| Command::QuickSelectRecall {
+        zone: Zone::Main,
+        slot,
+    };
+    assert!(matches!(
+        encode(&recall(5), Some(&four_slots)),
+        Err(ProtocolError::Unsupported { .. })
+    ));
+    assert_eq!(
+        encode(&recall(4), Some(&four_slots)).expect("slot 4"),
+        "MSQUICK4"
     );
 }
