@@ -365,6 +365,21 @@ async fn a_main_zone_source_is_confirmed_after_its_slow_echo() {
     assert_eq!(handle.snapshot().state.main.source, Some(source));
 }
 
+/// The probe of 2026-11-15 measured the main zone quick select echo at 1.97 s, above the
+/// one-second deadline it had.
+#[tokio::test(start_paused = true)]
+async fn a_main_zone_quick_select_is_confirmed_after_its_slow_echo() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let confirmation = handle
+        .send(Command::QuickSelectRecall {
+            zone: Zone::Main,
+            slot: 3,
+        })
+        .await;
+    assert!(confirmation.is_ok(), "{confirmation:?}");
+    assert_eq!(handle.snapshot().state.main.quick_select, Some(3));
+}
+
 #[tokio::test(start_paused = true)]
 async fn sound_mode_is_confirmed_after_its_slow_echo() {
     let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;

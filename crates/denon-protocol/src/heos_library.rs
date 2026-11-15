@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::error::ProtocolError;
-use crate::heos::{HeosMessage, PLAYER_ID_KEY, field, malformed, reply_fields, unescape};
+use crate::heos::{
+    HeosMessage, PLAYER_ID_KEY, field, listed_name, malformed, reply_fields, without_control,
+};
 
 pub const BROWSE_COMMAND: &str = "browse/browse";
 pub const PLAY_PRESET_COMMAND: &str = "browse/play_preset";
@@ -199,13 +201,6 @@ pub(crate) fn escape(value: &str) -> String {
         .replace('=', "%3D")
 }
 
-fn without_control(character: char) -> char {
-    if character.is_control() {
-        return ' ';
-    }
-    character
-}
-
 /// The playable entries of a `browse/browse` reply for `section`, at most
 /// `LIBRARY_DISPLAY_LIMIT`, and the total HEOS reports.
 pub fn heos_library_page(
@@ -268,7 +263,7 @@ fn item(
     if text("playable") != Some(PLAYABLE) {
         return None;
     }
-    let name = unescape(text("name")?);
+    let name = listed_name(text("name")?);
     let (kind, container_id, preset) = match section {
         LibrarySection::Favourites => (LibraryItemKind::Station, None, Some(place + 1)),
         LibrarySection::History(HistoryKind::Stations) => {

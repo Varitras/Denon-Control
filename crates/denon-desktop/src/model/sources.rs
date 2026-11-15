@@ -202,7 +202,8 @@ impl SourcesView {
         Some(read)
     }
 
-    /// The next page once the shown one is read and HEOS reported more.
+    /// The next page once no read runs and HEOS reported more; after a failed next page it
+    /// asks for that page again, the entries shown stay.
     pub fn more(&self) -> Option<SourcesRead> {
         let (next, remaining) = match self {
             Self::Sources { .. } => return None,
@@ -213,7 +214,7 @@ impl SourcesView {
                 next, remaining, ..
             } => (*next, *remaining),
         };
-        if self.state() != ReadState::Read || remaining == 0 {
+        if self.state() == ReadState::Reading || remaining == 0 {
             return None;
         }
         Some(self.again().starting_at(next))
@@ -519,6 +520,34 @@ mod tests {
             next: start + names.len(),
             total,
         }
+    }
+
+    /// A next page that failed kept the entries shown, but Load more was gone until Refresh,
+    /// which read everything again from the first page.
+    #[test]
+    fn a_failed_next_page_can_be_asked_again() {
+        let read = SourcesRead::Level {
+            location: tunein(),
+            start: 0,
+        };
+        let mut view = Some(SourcesView::reading(&read));
+        apply_answer(
+            &mut view,
+            &read,
+            Ok(SourcesAnswer::Page(level_page(&["A", "B"], 0, 3))),
+        );
+        let next = view
+            .as_ref()
+            .and_then(SourcesView::more)
+            .expect("load more");
+        begin_read(&mut view, &next);
+        let timeout = denon_core::Error::Connection("no reply".to_owned());
+        apply_answer(&mut view, &next, Err(timeout));
+        assert_eq!(view.as_ref().and_then(SourcesView::more), Some(next));
+        let Some(SourcesView::Level { entries, .. }) = &view else {
+            panic!("a level: {view:?}");
+        };
+        assert_eq!(entries.len(), 2);
     }
 
     /// One entry of the first page was left out: the next page starts after it, at 3.

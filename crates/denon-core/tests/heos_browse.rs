@@ -284,3 +284,27 @@ async fn a_browse_survives_the_source_leaving_net() {
     let top = read.await.expect("task").expect("top");
     assert!(top.entries.iter().any(|entry| entry.name == "Trending"));
 }
+
+/// An artist hit only opens; playing it sent `add_to_queue` and returned the device's raw error.
+/// It is refused before anything is sent, the switch to NET included.
+#[tokio::test]
+async fn an_entry_that_only_opens_is_refused_before_sending() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let handle = online(&receiver, Startup::Full).await;
+    let local = BrowseLocation::source(LOCAL_MUSIC, "Local Music");
+    let servers = handle.browse(&local, 0).await.expect("servers");
+    let server = local.entered(&servers.entries[0]).expect("server");
+    let top = handle.browse(&server, 0).await.expect("server top");
+    let folder = top.entries[0].clone();
+    assert!(!folder.playable, "{folder:?}");
+    let start = handle.snapshot().state.main.source;
+    let refused = handle
+        .select_source_and_play_entry(&folder, QueueMode::PlayNow)
+        .await;
+    assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+    assert_eq!(handle.snapshot().state.main.source, start);
+    let playing = playing(&receiver).await;
+    let refused = playing.play_entry(&folder, QueueMode::PlayNow).await;
+    assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+    assert!(played(&receiver).is_empty(), "{:?}", played(&receiver));
+}

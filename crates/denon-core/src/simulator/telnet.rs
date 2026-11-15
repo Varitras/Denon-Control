@@ -52,6 +52,9 @@ const ZONE2_SLOW_ECHO: Duration = Duration::from_millis(2100);
 /// Measured 2026-11-15 on the X3800H: a main zone source set answered after 0.07-1.2 s
 /// (`SIMPLAY` 1.07 s and 1.2 s, `SINET` up to 1.1 s); the slow end is modelled.
 const MAIN_SOURCE_SLOW_ECHO: Duration = Duration::from_millis(1200);
+/// Write probe 2026-11-15 on the X3800H: `MSQUICK3` answered `SIMPLAY` after 1.82 s and
+/// `MSQUICK3` after 1.97 s.
+const MAIN_QUICK_SELECT_SLOW_ECHO: Duration = Duration::from_millis(1970);
 /// Write probe 2026-10-25 on the X3800H: `SPPR <n>` answers after 0.97-1.94 s.
 const SPEAKER_PRESET_ECHO: Duration = Duration::from_millis(1900);
 /// Measured 2026-10-23 on the X3800H: a sound mode set answers after 1.04-1.21 s.
@@ -70,6 +73,7 @@ const OUTPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES O";
 const DIMMER_PREFIX: &str = "DIM ";
 const AUTO_STANDBY_PREFIX: &str = "STBY";
 const ZONE2_QUICK_SELECT_PREFIX: &str = "Z2QUICK";
+const MAIN_QUICK_SELECT_PREFIX: &str = "MSQUICK";
 const CHANNEL_LEVEL_PREFIX: &str = "CV";
 const CHANNEL_LIST_END: &str = "CVEND";
 const ZONE2_BASS_PREFIX: &str = "Z2PSBAS ";
@@ -650,6 +654,10 @@ impl TelnetState {
             StateChange::QuickSelect {
                 zone: Zone::Zone2, ..
             } => return Some(Vec::new()),
+            // The slot's source, volume and sound mode that follow (2026-11-15) are left out.
+            StateChange::QuickSelect {
+                zone: Zone::Main, ..
+            } => MAIN_QUICK_SELECT_PREFIX,
             _ => return None,
         };
         self.replace_static(prefix, line);
@@ -925,6 +933,9 @@ fn echo_delay(line: &str) -> Option<Duration> {
         StateChange::ZoneSource {
             zone: Zone::Main, ..
         } => Some(MAIN_SOURCE_SLOW_ECHO),
+        StateChange::QuickSelect {
+            zone: Zone::Main, ..
+        } => Some(MAIN_QUICK_SELECT_SLOW_ECHO),
         StateChange::SoundMode(_) => Some(SOUND_MODE_SLOW_ECHO),
         StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) => Some(SPEAKER_PRESET_ECHO),
         _ => None,
