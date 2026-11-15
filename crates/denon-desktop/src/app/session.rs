@@ -655,6 +655,20 @@ mod tests {
         assert_eq!(criteria.len(), 1, "the source's search criteria");
     }
 
+    /// The dialog draws the Sources tab only while no library section is kept, and back.
+    #[tokio::test]
+    async fn only_the_tab_last_asked_for_is_kept() {
+        let mut fixture = Fixture::online().await;
+        read_favourites(&mut fixture).await;
+        fixture.session.read_sources(DEVICE, SourcesRead::List);
+        assert!(library(&fixture).is_none());
+        assert!(sources_view(&fixture).is_some());
+        fixture
+            .session
+            .read_library(DEVICE, LibrarySection::Favourites);
+        assert!(sources_view(&fixture).is_none());
+    }
+
     #[tokio::test]
     async fn queue_modes_reach_the_bridge() {
         let mut fixture = Fixture::online().await;
