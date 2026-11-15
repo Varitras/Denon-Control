@@ -14,6 +14,7 @@ pub use app::DenonApp;
 
 use std::path::PathBuf;
 
+use denon_core::LibrarySection;
 use eframe::egui::{Context, Theme, Ui};
 
 use crate::model::action::Action;
@@ -22,6 +23,7 @@ use crate::settings::{DesktopState, save_state};
 use crate::text::Language;
 use crate::ui::device_dialog::DialogKind;
 use crate::ui::header::{self, Answer, HeaderRequest};
+use crate::ui::library::LibraryQuestion;
 use crate::ui::{ViewState, layout, theme};
 
 /// What the window remembers while it is open: the device shown, the view settings and an
@@ -46,6 +48,12 @@ pub struct Dashboard {
     showing_speaker_setup: Option<String>,
     /// The device menu asked for a speaker setup read; the app answers it.
     speaker_setup_read_requested: Option<String>,
+    /// The device whose library dialog is open.
+    showing_library: Option<String>,
+    /// A library section to read, or `None` once the dialog closed; the app answers it.
+    library_request: Option<(String, Option<LibrarySection>)>,
+    /// A library request held back until the user answers, with its device.
+    confirming_library: Option<(String, LibraryQuestion)>,
     /// The device menu asked for the search for receivers; the app answers it.
     search_requested: bool,
     /// The device menu asked to rename or remove the shown device; the app answers it.
@@ -70,6 +78,9 @@ impl Dashboard {
             dirac_read_requested: None,
             showing_speaker_setup: None,
             speaker_setup_read_requested: None,
+            showing_library: None,
+            library_request: None,
+            confirming_library: None,
             search_requested: false,
             dialog_requested: None,
             theme_applied: false,
@@ -90,6 +101,11 @@ impl Dashboard {
         };
         let mut actions = Vec::new();
         layout::show(ui, model, &self.view, &mut actions);
+        if actions.contains(&Action::OpenLibrary) {
+            self.showing_library = Some(model.name.clone());
+            self.library_request = Some((model.name.clone(), Some(LibrarySection::Favourites)));
+        }
+        actions.retain(|action| *action != Action::OpenLibrary);
         let (held, actions): (Vec<Action>, Vec<Action>) =
             actions.into_iter().partition(Action::needs_confirmation);
         if let Some(action) = held.into_iter().last() {
@@ -104,7 +120,50 @@ impl Dashboard {
         self.device_info(ui.ctx(), devices);
         self.dirac_details(ui.ctx(), devices);
         requests.extend(self.speaker_setup(ui.ctx(), devices));
+        requests.extend(self.library(ui.ctx(), devices));
+        requests.extend(self.library_confirmation(ui.ctx()));
         requests
+    }
+
+    /// The library section to read for which device since the last call; `None` as the
+    /// section once the dialog closed.
+    pub fn take_library_request(&mut self) -> Option<(String, Option<LibrarySection>)> {
+        self.library_request.take()
+    }
+
+    /// The dialog's requests go to its device, whichever tab is shown.
+    fn library(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<(String, Action)> {
+        let Some(name) = &self.showing_library else {
+            return Vec::new();
+        };
+        let Some(model) = devices.iter().find(|model| &model.name == name) else {
+            self.showing_library = None;
+            return Vec::new();
+        };
+        let name = model.name.clone();
+        let response = ui::library::show(ctx, self.view.language, model);
+        if let Some(section) = response.read {
+            self.library_request = Some((name.clone(), Some(section)));
+        }
+        if let Some(question) = response.question {
+            self.confirming_library = Some((name.clone(), question));
+        }
+        if response.closed {
+            self.showing_library = None;
+            self.library_request = Some((name.clone(), None));
+        }
+        response
+            .actions
+            .into_iter()
+            .map(|action| (name.clone(), action))
+            .collect()
+    }
+
+    fn library_confirmation(&mut self, ctx: &Context) -> Option<(String, Action)> {
+        let (_, question) = self.confirming_library.as_ref()?;
+        let answer = ui::library::confirm(ctx, self.view.language, question)?;
+        let (device, question) = self.confirming_library.take()?;
+        (answer == Answer::Confirmed).then(|| (device, question.action()))
     }
 
     /// Whether the user asked for the search for receivers since the last call.

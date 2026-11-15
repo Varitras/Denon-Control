@@ -1938,6 +1938,12 @@ fn library_button_shows_without_net() {
 fn star_shows_only_while_heos_plays() {
     let station = on_net(playback_state(PlayState::Play, MediaKind::Station));
     let mut harness = harness(vec![device(LIVING_ROOM, 2, true, station)], WIDE);
+    // The last row of a playing station's card lies below the window, where a click hits
+    // nothing.
+    harness
+        .get_by_label(english(Text::SaveFavourite))
+        .scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::SaveFavourite)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(

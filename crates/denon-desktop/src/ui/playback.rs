@@ -3,6 +3,7 @@
 
 use denon_core::{
     HeosPlayback, MediaKind, NowPlaying, PlayState, PlaybackCommand, QueueEntry, Repeat,
+    is_heos_source,
 };
 use eframe::egui::{Align, CollapsingHeader, Layout, RichText, Ui};
 
@@ -39,6 +40,32 @@ pub fn show(
         value_row(ui, tr(language, Text::Position), &progress.clock_text());
     }
     queue(ui, playback, media.queue_id, language);
+}
+
+/// "Library…" also off the HEOS source; "Save as favourite" only while a station plays on it,
+/// because HEOS saves only the station it plays. No star glyph: the app's fonts have none.
+pub fn library_row(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    media: &NowPlaying,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
+    let on_heos = is_heos_source(model.state.main.source.as_ref());
+    let savable = on_heos && media.kind == Some(MediaKind::Station);
+    let pending = model.pending().is_pending(ControlId::Library);
+    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+        if ui.button(tr(language, Text::Library)).clicked() {
+            actions.push(Action::OpenLibrary);
+        }
+        if !savable {
+            return;
+        }
+        let save = eframe::egui::Button::new(tr(language, Text::SaveFavourite));
+        if ui.add_enabled(!pending, save).clicked() {
+            actions.push(Action::AddFavourite);
+        }
+    });
 }
 
 fn transport_row(

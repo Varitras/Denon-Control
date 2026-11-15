@@ -171,6 +171,13 @@ impl Session {
         }
     }
 
+    /// The dialog closed: a late answer is dropped and the favourites are not read again.
+    pub fn close_library(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.library = None;
+        }
+    }
+
     /// Lets the models expire stale requests and send volumes whose throttle interval is over.
     pub fn tick(&mut self, now: f64, loud: bool) {
         for model in &mut self.models {

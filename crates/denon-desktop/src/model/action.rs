@@ -110,6 +110,8 @@ pub enum Action {
     /// Saves the station playing now as a HEOS favourite.
     AddFavourite,
     RemoveFavourite(LibraryItem),
+    /// Opens the library dialog; the dashboard takes it, it never reaches a device.
+    OpenLibrary,
 }
 
 /// One `CV<ch> UP`/`DOWN` step.
@@ -210,9 +212,10 @@ impl Action {
             Self::SetZone2Setting(setting) => ControlId::Zone2Setting(setting.kind()),
             Self::SetDeviceDetail(detail) => ControlId::DeviceDetail(detail.kind()),
             Self::Playback(_) => ControlId::Playback,
-            Self::PlayLibraryItem { .. } | Self::AddFavourite | Self::RemoveFavourite(_) => {
-                ControlId::Library
-            }
+            Self::PlayLibraryItem { .. }
+            | Self::AddFavourite
+            | Self::RemoveFavourite(_)
+            | Self::OpenLibrary => ControlId::Library,
         }
     }
 
@@ -369,7 +372,8 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         | Action::Playback(_)
         | Action::PlayLibraryItem { .. }
         | Action::AddFavourite
-        | Action::RemoveFavourite(_) => return Err(Refusal::Unsupported),
+        | Action::RemoveFavourite(_)
+        | Action::OpenLibrary => return Err(Refusal::Unsupported),
         Action::ToneControl(on) => Command::ToneControl(*on),
         Action::Bass(decibels) => Command::Bass(*decibels),
         Action::Treble(decibels) => Command::Treble(*decibels),

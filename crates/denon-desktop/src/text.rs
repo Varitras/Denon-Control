@@ -300,6 +300,23 @@ texts! {
     DiracDetailsUnavailable => ("Die Dirac-Daten konnten nicht gelesen werden.", "The Dirac data could not be read."),
     DiracChannel => ("Kanal", "Channel"),
     AudysseyNotCalibrated => ("Audyssey ist nicht eingemessen – diese Werte sind nur Anzeige.", "Audyssey is not calibrated – these values are shown only."),
+    Library => ("Bibliothek…", "Library…"),
+    SaveFavourite => ("Als Favorit speichern", "Save as favourite"),
+    LibraryFavourites => ("Favoriten", "Favourites"),
+    LibraryHistory => ("Verlauf", "History"),
+    LibraryStations => ("Sender", "Stations"),
+    LibraryTracks => ("Titel", "Tracks"),
+    LibraryPlaylists => ("Playlists", "Playlists"),
+    LibraryRefresh => ("Aktualisieren", "Refresh"),
+    LibraryReading => ("Die Liste wird gelesen…", "Reading the list…"),
+    LibraryEmpty => ("Keine Einträge in deinem HEOS-Konto.", "No entries in your HEOS account."),
+    LibraryFailed => ("Die Liste konnte nicht gelesen werden.", "The list could not be read."),
+    SignInHeos => ("Melde dich in der HEOS-App an.", "Sign in in the HEOS app."),
+    SwitchToNetAndPlay => ("Auf NET umschalten und abspielen?", "Switch to NET and play?"),
+    SwitchAndPlay => ("Umschalten und abspielen", "Switch and play"),
+    RemoveFavourite => ("Entfernen", "Remove"),
+    RemoveFavouriteQuestion => ("Diesen Favoriten aus deinem HEOS-Konto entfernen?", "Remove this favourite from your HEOS account?"),
+    RemoveFavouriteConfirm => ("Favorit entfernen", "Remove favourite"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {

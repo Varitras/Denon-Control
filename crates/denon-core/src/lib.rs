@@ -22,6 +22,7 @@ pub use actor::{
     Confirmation, EVENT_CHANNEL_CAPACITY, Event, LONGEST_CONFIRM_DEADLINE, Receiver,
     ReceiverHandle, Snapshot, Startup, selection_deadline,
 };
+pub use auxiliary::is_heos_source;
 pub use configuration::{Configuration, DeviceConfiguration};
 pub use connection::ConnectionState;
 /// Applications depend on denon-core only, so every protocol type the documented surface names

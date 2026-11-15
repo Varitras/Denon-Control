@@ -203,14 +203,14 @@ pub fn confirm_speaker_preset(ctx: &Context, language: Language) -> Option<Answe
     confirm(ctx, language, &question)
 }
 
-struct Question {
-    id: &'static str,
-    text: Text,
-    confirm: Text,
+pub(crate) struct Question {
+    pub(crate) id: &'static str,
+    pub(crate) text: Text,
+    pub(crate) confirm: Text,
 }
 
 /// A yes/cancel modal; closing it counts as cancelled, `None` while it stays open.
-fn confirm(ctx: &Context, language: Language, question: &Question) -> Option<Answer> {
+pub(crate) fn confirm(ctx: &Context, language: Language, question: &Question) -> Option<Answer> {
     let modal = Modal::new(Id::unique(question.id)).show(ctx, |ui| {
         ui.set_min_width(CONFIRMATION_MINIMUM_WIDTH);
         ui.label(tr(language, question.text));
