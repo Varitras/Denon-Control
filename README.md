@@ -37,7 +37,8 @@ A Rust library for reading and controlling Denon AV receivers over the local net
 
   Of these values the receiver accepts sets for Dialogue Enhancer, Audio Delay, Bass Sync,
   Speaker Virtualizer, the IMAX settings, Effect Level, Delay Time and Restorer (these three
-  only in the modes that offer them), Center Spread (only in Dolby Surround), the zone 2
+  only in the modes that offer them), Center Spread (only in Dolby Surround), Graphic EQ (only
+  while the receiver offers it: measured with Dirac off, ignored with Dirac on), the zone 2
   settings, the upscaler, HDMI output, HDMI audio output, Bluetooth transmitter and speaker
   preset; a set of any other is refused
   before sending (the receiver ignored the others tried; the input mode and the Bluetooth output
@@ -268,7 +269,8 @@ A tab shows three columns (stacked in a narrow window):
   Volume, MultEQ, reference level, Cinema EQ, dynamic compression and loudness management (greyed
   with a note when Audyssey is not calibrated); the sound details, greyed when the receiver says
   they do not apply in the current mode, with Dialogue Enhancer, Audio Delay, Bass Sync, Speaker
-  Virtualizer, the IMAX settings, Effect Level, Delay Time, Restorer and Center Spread changeable
+  Virtualizer, the IMAX settings, Effect Level, Delay Time, Restorer, Center Spread and Graphic
+  EQ (while the receiver offers it) changeable
   and the others shown only; what is playing, with the HEOS music source, and while HEOS plays:
   previous, play/pause, stop and next (previous and next not for a station), repeat (off, all,
   one) and shuffle, the position and the queue. **Library…** there, also while another source

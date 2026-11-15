@@ -77,6 +77,7 @@ fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
         }
         SoundDetail::Restorer(_) => Intensity::ALL.map(SoundDetail::Restorer).to_vec(),
         SoundDetail::CenterSpread(_) => SWITCH_STATES.map(SoundDetail::CenterSpread).to_vec(),
+        SoundDetail::GraphicEq(_) => SWITCH_STATES.map(SoundDetail::GraphicEq).to_vec(),
         SoundDetail::SpeakerVirtualizer(_) => {
             SWITCH_STATES.map(SoundDetail::SpeakerVirtualizer).to_vec()
         }
@@ -92,7 +93,6 @@ fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
         // Stepped instead, or shown only: the receiver takes no set for them.
         SoundDetail::AudioDelay(_)
         | SoundDetail::BassSync(_)
-        | SoundDetail::GraphicEq(_)
         | SoundDetail::HeadphoneEq(_)
         | SoundDetail::AudysseyLfc(_)
         | SoundDetail::ContainmentAmount(_)
@@ -494,7 +494,7 @@ mod tests {
 
     #[test]
     fn shown_only_sound_details_get_no_control() {
-        let audio = audio_with(&[SoundDetail::GraphicEq(false), SoundDetail::NeuralX(true)]);
+        let audio = audio_with(&[SoundDetail::HeadphoneEq(false), SoundDetail::NeuralX(true)]);
         for row in sound_detail_rows(&audio) {
             assert_eq!(row.control, None);
             assert!(row.choices.is_empty());

@@ -1273,13 +1273,9 @@ async fn quick_start_accepts_dirac_once_capabilities_known() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
     let (handle, mut events) = spawn_quick(&receiver);
     wait_for_connection(&mut events, ConnectionState::Online).await;
-    // The simulator does not echo Dirac commands, so the send ends unconfirmed; what matters
-    // is that the capability gate let it through to the wire. Slot 2 is the current one.
+    // Slot 2 is the current one; the capability gate must let slot 1 through to the wire.
     let result = handle.send(Command::DiracSlot(Some(1))).await;
-    assert!(
-        matches!(result, Err(Error::Unconfirmed { .. })),
-        "{result:?}"
-    );
+    assert!(result.is_ok(), "{result:?}");
     wait_for_sent(&receiver, "PSDIRAC 1").await;
 }
 

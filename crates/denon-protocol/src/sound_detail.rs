@@ -27,12 +27,14 @@ const THREE_DIGITS: usize = 3;
 /// The kinds the X3800H echoed a set for in the write probes of 2026-10-25 (STEREO) and
 /// 2026-10-26 (seven basic modes): Effect Level and Delay Time only in the modes where
 /// AppCommand0300 offers them. The probe of 2026-10-27 (upmixers set over Web Control) added
-/// Restorer, offered there, and Center Spread in Dolby Surround. The others got no echo in any mode
-/// and kept their value.
-pub const SETTABLE_SOUND_DETAILS: [SoundDetailKind; 13] = [
+/// Restorer, offered there, and Center Spread in Dolby Surround. Graphic EQ only without room
+/// correction (probe 2026-11-15: echoed with Dirac and MultEQ off, ignored with a Dirac slot
+/// active). The others got no echo in any mode and kept their value.
+pub const SETTABLE_SOUND_DETAILS: [SoundDetailKind; 14] = [
     SoundDetailKind::DialogueEnhancer,
     SoundDetailKind::AudioDelay,
     SoundDetailKind::BassSync,
+    SoundDetailKind::GraphicEq,
     SoundDetailKind::SpeakerVirtualizer,
     SoundDetailKind::Imax,
     SoundDetailKind::ImaxAudio,

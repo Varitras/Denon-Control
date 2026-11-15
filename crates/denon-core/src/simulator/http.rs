@@ -28,6 +28,9 @@ const EMPTY_APP_COMMAND_RESPONSE: &str =
 const APP_COMMAND_ERROR: &str = fixture!("http/appcommand_error.xml");
 /// The answer to more than `MAXIMUM_APP_COMMANDS_PER_REQUEST` commands in one body.
 const APP_COMMAND_TOO_MANY: &str = fixture!("http/appcommand_error_too_many.xml");
+const EQ_SETTING: &str = "GetEQSetting";
+/// The X3800H with Dirac off (probe 2026-11-14/15): `eqenable` offered with control 2.
+const EQ_SETTING_OFFERED: &str = fixture!("http/appcommand0300_GetEQSetting_offered.xml");
 const APP_COMMAND_FIXTURES: &[(&str, &str)] = &[
     (
         "GetAllZonePowerStatus",
@@ -69,10 +72,7 @@ const APP_COMMAND_FIXTURES: &[(&str, &str)] = &[
         "GetBassSync",
         fixture!("http/appcommand0300_GetBassSync.xml"),
     ),
-    (
-        "GetEQSetting",
-        fixture!("http/appcommand0300_GetEQSetting.xml"),
-    ),
+    (EQ_SETTING, fixture!("http/appcommand0300_GetEQSetting.xml")),
     (
         "GetSurroundParameter",
         fixture!("http/appcommand0300_GetSurroundParameter.xml"),
@@ -524,7 +524,11 @@ fn app_command_response(side: &HttpSide, body: &str) -> String {
         *lock(&side.app_command_reads)
             .entry(name.to_owned())
             .or_default() += 1;
+        let offered_eq = name == EQ_SETTING && !side.telnet.room_correction_active();
         let fixture = replaced.get(name).map(String::as_str).or_else(|| {
+            if offered_eq {
+                return Some(EQ_SETTING_OFFERED);
+            }
             APP_COMMAND_FIXTURES
                 .iter()
                 .find(|(known, _)| *known == name)
