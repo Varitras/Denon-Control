@@ -5,16 +5,18 @@ use std::time::Duration;
 use denon_protocol::{
     ADD_TO_QUEUE_COMMAND, BROWSE_COMMAND, ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND,
     GET_NOW_PLAYING_COMMAND, GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND,
-    GET_QUEUE_COMMAND, HEOS_SCHEME, NOW_PLAYING_CHANGED_EVENT, PLAY_NEXT_COMMAND,
-    PLAY_PRESET_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_STATE_CHANGED_EVENT, PLAY_STREAM_COMMAND,
-    PLAYER_ID_KEY, PROGRESS_EVENT, QUEUE_CHANGED_EVENT, QUEUE_DISPLAY_LIMIT,
-    REGISTER_FOR_CHANGE_EVENTS_COMMAND, REPEAT_MODE_CHANGED_EVENT, SET_PLAY_MODE_COMMAND,
-    SET_PLAY_STATE_COMMAND, SET_SERVICE_OPTION_COMMAND, SHUFFLE_MODE_CHANGED_EVENT,
+    GET_QUEUE_COMMAND, GET_SEARCH_CRITERIA_COMMAND, HEOS_SCHEME, NOW_PLAYING_CHANGED_EVENT,
+    PLAY_NEXT_COMMAND, PLAY_PRESET_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_STATE_CHANGED_EVENT,
+    PLAY_STREAM_COMMAND, PLAYER_ID_KEY, PROGRESS_EVENT, QUEUE_CHANGED_EVENT, QUEUE_DISPLAY_LIMIT,
+    REGISTER_FOR_CHANGE_EVENTS_COMMAND, REPEAT_MODE_CHANGED_EVENT, SEARCH_COMMAND,
+    SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND, SET_SERVICE_OPTION_COMMAND,
+    SHUFFLE_MODE_CHANGED_EVENT,
 };
 use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::heos_browse::BrowseModel;
 use super::heos_library::{
     HISTORY_SOURCE, INVALID_ARGUMENT, LibraryEntry, LibraryModel, NOT_LOGGED_IN, PLAYLISTS_SOURCE,
     named,
@@ -46,6 +48,10 @@ const SHUFFLE_OFF: &str = "off";
 const QUEUE_ARTIST: &str = "ARTIST_NAME";
 const SONG_TYPE: &str = "song";
 const ADD_FAVOURITE_OPTION: &str = "19";
+const PLAY_NOW_ACTION: &str = "1";
+const PLAY_NEXT_ACTION: &str = "2";
+const ADD_TO_END_ACTION: &str = "3";
+const REPLACE_AND_PLAY_ACTION: &str = "4";
 const REMOVE_FAVOURITE_OPTION: &str = "20";
 
 /// The receiver's HEOS player as the 2026-10-28 probes showed it on a station; a track source
@@ -64,6 +70,7 @@ struct PlayerModel {
     /// Requests per command name, for tests that count reads.
     command_counts: BTreeMap<String, usize>,
     library: LibraryModel,
+    browse: BrowseModel,
     library_requests: Vec<String>,
 }
 
@@ -81,6 +88,7 @@ impl PlayerModel {
             playback_requests: Vec::new(),
             command_counts: BTreeMap::new(),
             library: LibraryModel::default(),
+            browse: BrowseModel::default(),
             library_requests: Vec::new(),
         }
     }
@@ -109,10 +117,34 @@ impl PlayerModel {
         payload.insert("song".to_owned(), Value::from(name));
     }
 
+    /// `add_to_queue` actions: 1 plays now and 3 appends (measured 2026-11-15); 2 plays next and
+    /// 4 replaces the queue (HEOS CLI specification).
+    fn queue_songs(&mut self, songs: Vec<String>, action: &str) -> Result<(), &'static str> {
+        let after_current = (self.position + 1).min(self.queue.len());
+        match action {
+            PLAY_NOW_ACTION => {
+                self.queue.splice(after_current..after_current, songs);
+                let first = after_current.min(self.queue.len().saturating_sub(1));
+                self.play_queue_entry(first);
+            }
+            PLAY_NEXT_ACTION => {
+                self.queue.splice(after_current..after_current, songs);
+            }
+            ADD_TO_END_ACTION => self.queue.extend(songs),
+            REPLACE_AND_PLAY_ACTION => {
+                self.queue = songs;
+                self.play_queue_entry(0);
+            }
+            _ => return Err(INVALID_ARGUMENT),
+        }
+        Ok(())
+    }
+
     fn play_queue_entry(&mut self, position: usize) {
         self.position = position;
         let song = self.queue[position].clone();
         let payload = self.payload_mut();
+        payload.insert("type".to_owned(), Value::from(SONG_TYPE));
         payload.insert("song".to_owned(), Value::from(song));
         payload.insert("qid".to_owned(), Value::from(position + 1));
     }
@@ -232,6 +264,14 @@ impl HeosSide {
         lock(&self.player).library.signed_in = signed_in;
     }
 
+    pub(super) fn set_search_results(&self, source: i64, names: &[&str]) {
+        lock(&self.player).browse.set_search_results(source, names);
+    }
+
+    pub(super) fn set_service_refusing(&self, source: i64, refusing: bool) {
+        lock(&self.player).browse.set_refusing(source, refusing);
+    }
+
     pub(super) fn library_requests(&self) -> Vec<String> {
         lock(&self.player).library_requests.clone()
     }
@@ -332,10 +372,36 @@ impl HeosSide {
             PLAY_NEXT_COMMAND => self.skip(player, query, true),
             PLAY_PREVIOUS_COMMAND => self.skip(player, query, false),
             SET_PLAY_MODE_COMMAND => self.set_play_mode(player, query, &fields),
-            BROWSE_COMMAND => match player.library.browse(&fields) {
-                Ok(reply) => Answer::reply(reply),
-                Err(failure) => Answer::reply(status_line(command, FAILURE, failure)),
-            },
+            BROWSE_COMMAND if player.browse.knows(field(&fields, "sid")) => {
+                let container = fields.get("cid").map(|id| unescape(id));
+                let answer = player.browse.browse(
+                    field(&fields, "sid"),
+                    container.as_deref(),
+                    range_start(&fields),
+                );
+                reply_or_failure(command, answer)
+            }
+            BROWSE_COMMAND => reply_or_failure(command, player.library.browse(&fields)),
+            GET_SEARCH_CRITERIA_COMMAND => {
+                let source = field(&fields, "sid");
+                let criteria = player.browse.search_criteria(source);
+                Answer::reply(
+                    serde_json::json!({
+                        "heos": { "command": command, "result": SUCCESS, "message": format!("sid={source}") },
+                        "payload": criteria
+                    })
+                    .to_string(),
+                )
+            }
+            SEARCH_COMMAND => {
+                let answer = player.browse.search(
+                    field(&fields, "sid"),
+                    &unescape(field(&fields, "search")),
+                    field(&fields, "scid"),
+                    range_start(&fields),
+                );
+                reply_or_failure(command, answer)
+            }
             PLAY_PRESET_COMMAND
             | PLAY_STREAM_COMMAND
             | ADD_TO_QUEUE_COMMAND
@@ -473,6 +539,18 @@ impl HeosSide {
                 name: unescape(field("name")),
                 id: field("mid").to_owned(),
             }),
+            ADD_TO_QUEUE_COMMAND if player.browse.knows(field("sid")) => {
+                let container = fields.get("cid").map(|id| unescape(id));
+                let media = fields.get("mid").map(|id| unescape(id));
+                let songs =
+                    player
+                        .browse
+                        .songs(field("sid"), container.as_deref(), media.as_deref());
+                if songs.is_empty() {
+                    return Err(INVALID_ARGUMENT);
+                }
+                player.queue_songs(songs, field("aid"))?;
+            }
             ADD_TO_QUEUE_COMMAND => {
                 let entry = match field("sid") {
                     HISTORY_SOURCE => find(&player.library.history_tracks, field("mid")),
@@ -544,6 +622,26 @@ fn unescape(value: &str) -> String {
         .replace("%26", "&")
         .replace("%3D", "=")
         .replace("%25", "%")
+}
+
+fn field<'a>(fields: &BTreeMap<&str, &'a str>, key: &str) -> &'a str {
+    fields.get(key).copied().unwrap_or_default()
+}
+
+/// `range=100,199` starts at 100; without a range the list starts at its top.
+fn range_start(fields: &BTreeMap<&str, &str>) -> usize {
+    field(fields, "range")
+        .split(',')
+        .next()
+        .and_then(|start| start.parse().ok())
+        .unwrap_or_default()
+}
+
+fn reply_or_failure(command: &str, answer: Result<String, &'static str>) -> Answer {
+    match answer {
+        Ok(reply) => Answer::reply(reply),
+        Err(failure) => Answer::reply(status_line(command, FAILURE, failure)),
+    }
 }
 
 fn query_fields(query: &str) -> BTreeMap<&str, &str> {
