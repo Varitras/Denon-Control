@@ -11,6 +11,7 @@ mod heos;
 mod heos_library;
 mod heos_playback;
 mod level;
+mod receiver_names;
 mod sound_detail;
 mod sound_detail_availability;
 mod sound_mode_menu;
@@ -55,6 +56,9 @@ pub use heos_playback::{
     QueueEntry, REPEAT_MODE_CHANGED_EVENT, Repeat, SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND,
     SHUFFLE_MODE_CHANGED_EVENT, heos_play_mode, heos_play_state, heos_queue, playback_event,
     queue_request,
+};
+pub use receiver_names::{
+    QuickSelectName, ReceiverNames, parse_receiver_names, receiver_names_request,
 };
 pub use sound_detail::{
     AUDIO_DELAY_MILLISECONDS, AuroMaticMode, AuroMaticPreset, BASS_SYNC_LEVELS,
