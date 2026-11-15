@@ -851,6 +851,111 @@ mod tests {
             .collect()
     }
 
+    fn names_of(page: &denon_protocol::BrowsePage) -> Vec<&str> {
+        page.entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn browse_answers_the_tree_level_by_level() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let mut client = HeosClient::connect(&receiver).await;
+        let local = denon_protocol::BrowseLocation::source(1024, "Local Music");
+        let reply = client.request("browse/browse?sid=1024&range=0,99").await;
+        let servers = denon_protocol::heos_browse_page(&reply, &local).expect("servers");
+        let server = local.entered(&servers.entries[0]).expect("a server");
+        let reply = client
+            .request(&format!(
+                "browse/browse?sid={}&range=0,99",
+                server.source_id
+            ))
+            .await;
+        let top = denon_protocol::heos_browse_page(&reply, &server).expect("top");
+        assert!(names_of(&top).contains(&"All"), "{top:?}");
+        let all = server.entered(&top.entries[0]).expect("All");
+        let request = denon_protocol::BrowseRequest::Browse {
+            location: all.clone(),
+            start: 0,
+        }
+        .request(1);
+        let songs =
+            denon_protocol::heos_browse_page(&client.request(&request).await, &all).expect("songs");
+        assert!(
+            songs.entries.iter().all(|entry| entry.playable),
+            "{songs:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn search_answers_in_pages() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let names: Vec<String> = (1..=120).map(|number| format!("Jazz {number}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        receiver.set_heos_search_results(3, &names);
+        let mut client = HeosClient::connect(&receiver).await;
+        let criteria = client.request("browse/get_search_criteria?sid=3").await;
+        let criteria = denon_protocol::heos_search_criteria(&criteria).expect("criteria");
+        assert_eq!(criteria[0].id, 4);
+        let second = client
+            .request("browse/search?sid=3&search=Jazz&scid=4&range=100,199")
+            .await;
+        let page = denon_protocol::heos_search_page(&second, 3).expect("page");
+        assert_eq!((page.start, page.total, page.entries.len()), (100, 120, 20));
+    }
+
+    /// Amazon without a sign-in, measured 2026-11-15.
+    #[tokio::test]
+    async fn a_refusing_service_answers_with_its_error() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let mut client = HeosClient::connect(&receiver).await;
+        let reply = client.request("browse/browse?sid=13&range=0,99").await;
+        assert_eq!(reply_result(&reply), &HeosResult::Failure);
+        receiver.set_heos_service_refusing(13, false);
+        let reply = client.request("browse/browse?sid=13&range=0,99").await;
+        assert_eq!(reply_result(&reply), &HeosResult::Success);
+    }
+
+    #[tokio::test]
+    async fn add_to_queue_starts_the_track_and_fills_the_queue() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let mut client = HeosClient::connect(&receiver).await;
+        let play_now = "browse/add_to_queue?pid=1&sid=-1000&cid=usb1/all&mid=usb1/all/t-1&aid=1";
+        assert_eq!(
+            reply_result(&client.request(play_now).await),
+            &HeosResult::Success
+        );
+        let add_to_end = "browse/add_to_queue?pid=1&sid=-1000&cid=usb1/all&mid=usb1/all/t-2&aid=3";
+        assert_eq!(
+            reply_result(&client.request(add_to_end).await),
+            &HeosResult::Success
+        );
+        let playing = client.request("player/get_now_playing_media?pid=1").await;
+        let media = heos_now_playing(&playing)
+            .expect("now playing")
+            .expect("media");
+        assert_eq!(media.song.as_deref(), Some("Song 1"));
+        let queue = client.request("player/get_queue?pid=1&range=0,49").await;
+        assert_eq!(heos_queue(&queue).expect("queue").1, 2);
+    }
+
+    #[tokio::test]
+    async fn play_stream_from_a_level_changes_now_playing() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let mut client = HeosClient::connect(&receiver).await;
+        let request = "browse/play_stream?pid=1&sid=3&cid=tunein-trending&mid=s110052&name=CNBC";
+        assert_eq!(
+            reply_result(&client.request(request).await),
+            &HeosResult::Success
+        );
+        let playing = client.request("player/get_now_playing_media?pid=1").await;
+        let media = heos_now_playing(&playing)
+            .expect("now playing")
+            .expect("media");
+        assert_eq!(media.station.as_deref(), Some("CNBC"));
+    }
+
     #[tokio::test]
     async fn browse_answers_the_set_favourites() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
