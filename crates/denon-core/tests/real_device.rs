@@ -1,6 +1,7 @@
 //! Checks against a physical receiver. They run only with `DENON_TEST_HOST=<address>` and
 //! `--ignored`; the address never enters the repository. The checks that write (zone 2, speaker
-//! setup, set values, upmixer selection, HEOS playback) also need `DENON_TEST_ALLOW_WRITES=1`;
+//! setup, set values, upmixer selection, HEOS playback and library) also need
+//! `DENON_TEST_ALLOW_WRITES=1`;
 //! each returns every value it changes to the value it read at the start.
 
 use std::time::Duration;
@@ -11,8 +12,9 @@ use denon_core::{
     SoundModeMenu, Zone2Channels, Zone2Setting, menu_sound_mode,
 };
 use denon_core::{
-    Changed, Command, ConnectionState, DeviceConfiguration, Event, HeosPlayback, PlayState,
-    PlaybackCommand, QueryTarget, Receiver, ReceiverHandle, Repeat, Zone2Channel,
+    Changed, Command, ConnectionState, DeviceConfiguration, Event, HeosPlayback, HistoryKind,
+    LibraryPage, LibrarySection, PlayState, PlaybackCommand, QueryTarget, Receiver, ReceiverHandle,
+    Repeat, Zone, Zone2Channel,
 };
 use tokio::sync::broadcast;
 
@@ -497,4 +499,88 @@ async fn wait_for_playback(events: &mut broadcast::Receiver<Event>) -> Option<He
         }
     };
     tokio::time::timeout(PLAYBACK_DEADLINE, first).await.ok()
+}
+
+fn names(page: &LibraryPage) -> Vec<String> {
+    page.items.iter().map(|item| item.name.clone()).collect()
+}
+
+/// Plays favourite 1 after switching to NET; then saves a history station that is not a
+/// favourite and removes it again, as the device probe of 2026-11-14 did: saving favourite 1
+/// itself and removing it would delete a real favourite. Ends with the favourites and the main
+/// zone's source as they started.
+#[tokio::test]
+#[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
+async fn real_receiver_plays_and_saves_a_favourite() {
+    let Some(host) = host() else { return };
+    if !writes_allowed() {
+        return;
+    }
+    let (handle, mut events) = connect(host).await;
+    online_for_writes(&handle, &mut events).await;
+    let start_source = handle.snapshot().state.main.source.expect("main source");
+    let start = handle
+        .read_library(LibrarySection::Favourites)
+        .await
+        .expect("favourites");
+    let Some(first) = start.items.first().cloned() else {
+        handle.shutdown().await;
+        println!("SKIPPED: the HEOS account has no favourites");
+        return;
+    };
+    let mut failures = Vec::new();
+    if let Err(error) = handle.select_source_and_play(&first).await {
+        failures.push(format!("play favourite 1: {error}"));
+    }
+    tokio::time::sleep(PLAYBACK_SETTLE).await;
+    let history = handle
+        .read_library(LibrarySection::History(HistoryKind::Stations))
+        .await
+        .expect("history");
+    let not_saved = history
+        .items
+        .into_iter()
+        .find(|item| !names(&start).contains(&item.name));
+    let mut after_add = None;
+    let mut after_remove = None;
+    if let Some(station) = not_saved {
+        let changes = async {
+            handle.play_library_item(&station).await?;
+            tokio::time::sleep(PLAYBACK_SETTLE).await;
+            handle.add_favourite().await?;
+            let added = handle.read_library(LibrarySection::Favourites).await?;
+            let saved = added
+                .items
+                .iter()
+                .find(|item| item.name == station.name)
+                .cloned();
+            after_add = Some(names(&added));
+            if let Some(saved) = saved {
+                handle.remove_favourite(&saved).await?;
+            }
+            after_remove = Some(handle.read_library(LibrarySection::Favourites).await?);
+            Ok::<_, denon_core::Error>(())
+        };
+        if let Err(error) = changes.await {
+            failures.push(format!("save and remove: {error}"));
+        }
+    } else {
+        println!("SKIPPED part: every history station already is a favourite");
+    }
+    let restore = Command::SelectSource {
+        zone: Zone::Main,
+        source: start_source.clone(),
+    };
+    if let Err(error) = handle.send(restore).await {
+        failures.push(format!("restore source: {error}"));
+    }
+    let end_source = handle.snapshot().state.main.source;
+    handle.shutdown().await;
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(end_source, Some(start_source));
+    if let Some(after_remove) = after_remove {
+        let added = after_add.expect("read after adding");
+        assert_eq!(added.len(), start.items.len() + 1, "{added:?}");
+        assert_eq!(names(&after_remove), names(&start));
+    }
 }
