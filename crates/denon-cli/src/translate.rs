@@ -7,8 +7,8 @@ use crate::arguments::{
 };
 use denon_core::{
     ChannelLevel, Command, HistoryKind, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
-    PlaybackCommand, QuietRefusal, ReceiverState, Repeat, SoundMode, Source, Volume, Zone,
-    check_step, check_volume, is_directly_settable,
+    PlaybackCommand, QueueMode, QuietRefusal, ReceiverState, Repeat, SoundMode, Source, Volume,
+    Zone, check_step, check_volume, is_directly_settable,
 };
 
 /// The commands of one action, and whether `--loud` lets them raise a zone above
@@ -96,6 +96,7 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
         | Action::Devices
         | Action::Discover { .. }
         | Action::Favourite(_)
+        | Action::Search { .. }
         | Action::Play { .. }
         | Action::Pause
         | Action::Stop
@@ -133,9 +134,51 @@ pub fn history_kind(kind: Option<HistoryArgument>) -> HistoryKind {
     }
 }
 
-/// The library list an item is numbered in, its 1-based number and whether to switch to NET.
-pub fn play_target(item: &PlayItem) -> (LibrarySection, usize, bool) {
-    match item {
+/// A search hit to play: the search is run again, so the CLI keeps nothing between runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchPlay<'a> {
+    pub source: &'a str,
+    pub text: &'a str,
+    pub criterion: Option<&'a str>,
+    pub number: usize,
+    pub switch_to_net: bool,
+    pub mode: QueueMode,
+}
+
+pub fn search_play_target(item: &PlayItem) -> Option<SearchPlay<'_>> {
+    let PlayItem::Search {
+        source,
+        text,
+        number,
+        criterion,
+        switch_to_net,
+        next,
+        end,
+        replace,
+    } = item
+    else {
+        return None;
+    };
+    let mode = match (*next, *end, *replace) {
+        (true, _, _) => QueueMode::PlayNext,
+        (_, true, _) => QueueMode::AddToEnd,
+        (_, _, true) => QueueMode::ReplaceAndPlay,
+        _ => QueueMode::PlayNow,
+    };
+    Some(SearchPlay {
+        source,
+        text,
+        criterion: criterion.as_deref(),
+        number: *number,
+        switch_to_net: *switch_to_net,
+        mode,
+    })
+}
+
+/// The library list an item is numbered in, its 1-based number and whether to switch to NET;
+/// `None` for a search hit (`search_play_target`).
+pub fn play_target(item: &PlayItem) -> Option<(LibrarySection, usize, bool)> {
+    let target = match item {
         PlayItem::Favourite {
             number,
             switch_to_net,
@@ -153,7 +196,9 @@ pub fn play_target(item: &PlayItem) -> (LibrarySection, usize, bool) {
             number,
             switch_to_net,
         } => (LibrarySection::Playlists, *number, *switch_to_net),
-    }
+        PlayItem::Search { .. } => return None,
+    };
+    Some(target)
 }
 
 fn repeat(mode: RepeatArgument) -> Repeat {
