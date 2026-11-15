@@ -9,18 +9,19 @@ use denon_core::{
     AutoStandby, Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
     ConnectionState, CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind, DimmerLevel,
     DiracChannel, DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel,
-    EcoMode, HdmiAudioOutput, HeosPlayback, Identity, Intensity, KnownAutoStandby, KnownChannel,
-    KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
-    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MediaKind,
-    MultEqMode, NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, QueueEntry,
-    ReceiverState, Repeat, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
-    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
-    SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio,
-    Zone2Setting,
+    EcoMode, HdmiAudioOutput, HeosPlayback, HistoryKind, Identity, Intensity, KnownAutoStandby,
+    KnownChannel, KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
+    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibraryIds, LibraryItem,
+    LibraryItemKind, LibraryPage, LibrarySection, MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode,
+    NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, QueueEntry, ReceiverState, Repeat,
+    Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu,
+    SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap, SpeakerPreset,
+    VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::Action;
 use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
+use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::settings::load_state;
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
@@ -1871,4 +1872,265 @@ fn playback_row_shows_without_now_playing_fields() {
     state.media = None;
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
     assert!(harness.query_by_label(english(Text::Play)).is_some());
+}
+
+fn favourite_item(name: &str, place: usize) -> LibraryItem {
+    LibraryItem {
+        name: name.to_owned(),
+        kind: LibraryItemKind::Station,
+        ids: LibraryIds {
+            source_id: 1028,
+            container_id: None,
+            media_id: Some(format!("s{place}")),
+            preset: Some(place),
+        },
+    }
+}
+
+fn favourites_page(names: &[&str], total: usize) -> LibraryPage {
+    let items = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| favourite_item(name, index + 1))
+        .collect();
+    LibraryPage { items, total }
+}
+
+fn on_net(mut state: ReceiverState) -> ReceiverState {
+    state.main.source = Some(Source::Known(KnownSource::Network));
+    state
+}
+
+/// The dashboard with the library dialog open on `view`.
+fn library_harness(state: ReceiverState, view: LibraryView) -> Harness<'static, Fixture> {
+    let mut model = device(LIVING_ROOM, 2, true, state);
+    model.library = Some(view);
+    let mut harness = harness(vec![model], WIDE);
+    harness.get_by_label(english(Text::Library)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+}
+
+fn read_favourites(names: &[&str]) -> LibraryView {
+    LibraryView::Read(
+        LibrarySection::Favourites,
+        favourites_page(names, names.len()),
+    )
+}
+
+#[test]
+fn library_button_shows_without_net() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    harness.get_by_label(english(Text::Library)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state_mut().dashboard.take_library_request(),
+        Some((LIVING_ROOM.to_owned(), Some(LibrarySection::Favourites)))
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::LibraryReading))
+            .is_some()
+    );
+}
+
+#[test]
+fn star_shows_only_while_heos_plays() {
+    let station = on_net(playback_state(PlayState::Play, MediaKind::Station));
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, station)], WIDE);
+    harness.get_by_label(english(Text::SaveFavourite)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state().actions.last(),
+        Some(&(LIVING_ROOM.to_owned(), Action::AddFavourite))
+    );
+
+    let off_net = playback_state(PlayState::Play, MediaKind::Station);
+    let harness = self::harness(vec![device(LIVING_ROOM, 2, true, off_net)], WIDE);
+    assert!(
+        harness
+            .query_by_label(english(Text::SaveFavourite))
+            .is_none()
+    );
+    let track = on_net(playback_state(PlayState::Play, MediaKind::Track));
+    let harness = self::harness(vec![device(LIVING_ROOM, 2, true, track)], WIDE);
+    assert!(
+        harness
+            .query_by_label(english(Text::SaveFavourite))
+            .is_none()
+    );
+}
+
+#[test]
+fn dialog_tabs_read_their_section() {
+    let mut harness = library_harness(playing_state(), read_favourites(&["Morning"]));
+    harness.state_mut().dashboard.take_library_request();
+    for (tab, section) in [
+        (Text::LibraryPlaylists, LibrarySection::Playlists),
+        (
+            Text::LibraryHistory,
+            LibrarySection::History(HistoryKind::Stations),
+        ),
+        (Text::LibraryFavourites, LibrarySection::Favourites),
+    ] {
+        harness.get_by_label(english(tab)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(
+            harness.state_mut().dashboard.take_library_request(),
+            Some((LIVING_ROOM.to_owned(), Some(section))),
+            "{tab:?}"
+        );
+    }
+    harness.state_mut().devices[0].library = Some(LibraryView::Read(
+        LibrarySection::History(HistoryKind::Stations),
+        LibraryPage::default(),
+    ));
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::LibraryTracks)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state_mut().dashboard.take_library_request(),
+        Some((
+            LIVING_ROOM.to_owned(),
+            Some(LibrarySection::History(HistoryKind::Tracks))
+        ))
+    );
+    harness.get_by_label(english(Text::LibraryRefresh)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state_mut().dashboard.take_library_request(),
+        Some((
+            LIVING_ROOM.to_owned(),
+            Some(LibrarySection::History(HistoryKind::Stations))
+        ))
+    );
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state_mut().dashboard.take_library_request(),
+        Some((LIVING_ROOM.to_owned(), None))
+    );
+}
+
+#[test]
+fn clicking_an_entry_off_net_asks_first() {
+    let mut harness = library_harness(playing_state(), read_favourites(&["Morning"]));
+    harness.get_by_label("Morning").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().actions.is_empty());
+    assert!(
+        harness
+            .query_by_label(english(Text::SwitchToNetAndPlay))
+            .is_some()
+    );
+    harness.get_by_label(english(Text::SwitchAndPlay)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let expected = Action::PlayLibraryItem {
+        item: favourite_item("Morning", 1),
+        switch_to_net: true,
+    };
+    assert_eq!(
+        harness.state().actions,
+        vec![(LIVING_ROOM.to_owned(), expected)]
+    );
+}
+
+#[test]
+fn clicking_an_entry_on_net_plays_it() {
+    let mut harness = library_harness(on_net(playing_state()), read_favourites(&["Morning"]));
+    harness.get_by_label("Morning").click();
+    harness.run_steps(SETTLE_FRAMES);
+    let expected = Action::PlayLibraryItem {
+        item: favourite_item("Morning", 1),
+        switch_to_net: false,
+    };
+    assert_eq!(
+        harness.state().actions,
+        vec![(LIVING_ROOM.to_owned(), expected)]
+    );
+}
+
+#[test]
+fn remove_asks_before_sending() {
+    let mut harness = library_harness(playing_state(), read_favourites(&["Morning", "Evening"]));
+    harness
+        .get_all_by_label(english(Text::RemoveFavourite))
+        .nth(1)
+        .expect("second remove button")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().actions.is_empty());
+    assert!(
+        harness
+            .query_by_label(english(Text::RemoveFavouriteQuestion))
+            .is_some()
+    );
+    harness
+        .get_by_label(english(Text::RemoveFavouriteConfirm))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::RemoveFavourite(favourite_item("Evening", 2))
+        )]
+    );
+}
+
+#[test]
+fn an_entry_waiting_for_its_reply_is_locked() {
+    let mut harness = library_harness(on_net(playing_state()), read_favourites(&["Morning"]));
+    harness.state_mut().devices[0].submit(&Action::AddFavourite, 0.0, false);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(button_disabled(&harness, "Morning"));
+}
+
+#[test]
+fn an_empty_list_shows_one_sentence() {
+    let view = LibraryView::Read(LibrarySection::Playlists, LibraryPage::default());
+    let harness = library_harness(playing_state(), view);
+    assert!(
+        harness
+            .query_by_label(english(Text::LibraryEmpty))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_signed_out_read_shows_the_sign_in_notice() {
+    let view = LibraryView::Failed(LibrarySection::Favourites, LibraryFailure::SignedOut);
+    let harness = library_harness(playing_state(), view);
+    assert!(harness.query_by_label(english(Text::SignInHeos)).is_some());
+    let view = LibraryView::Failed(LibrarySection::Favourites, LibraryFailure::Other);
+    let harness = library_harness(playing_state(), view);
+    assert!(
+        harness
+            .query_by_label(english(Text::LibraryFailed))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_long_list_ends_with_more_entries() {
+    let view = LibraryView::Read(
+        LibrarySection::Favourites,
+        favourites_page(&["Morning", "Evening"], 150),
+    );
+    let harness = library_harness(playing_state(), view);
+    let more = format!("+ 148 {}", english(Text::QueueMore));
+    assert!(harness.query_by_label(&more).is_some());
+}
+
+#[test]
+fn library_texts_exist_in_german() {
+    for text in [
+        Text::Library,
+        Text::SaveFavourite,
+        Text::LibraryEmpty,
+        Text::SignInHeos,
+        Text::SwitchToNetAndPlay,
+    ] {
+        assert_ne!(tr(Language::German, text), english(text), "{text:?}");
+    }
 }
