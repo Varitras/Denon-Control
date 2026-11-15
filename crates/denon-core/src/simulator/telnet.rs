@@ -73,6 +73,7 @@ const OUTPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES O";
 const DIMMER_PREFIX: &str = "DIM ";
 const AUTO_STANDBY_PREFIX: &str = "STBY";
 const ZONE2_QUICK_SELECT_PREFIX: &str = "Z2QUICK";
+const MAIN_QUICK_SELECT_PREFIX: &str = "MSQUICK";
 const CHANNEL_LEVEL_PREFIX: &str = "CV";
 const CHANNEL_LIST_END: &str = "CVEND";
 const ZONE2_BASS_PREFIX: &str = "Z2PSBAS ";
@@ -653,6 +654,10 @@ impl TelnetState {
             StateChange::QuickSelect {
                 zone: Zone::Zone2, ..
             } => return Some(Vec::new()),
+            // The slot's source, volume and sound mode that follow (2026-11-15) are left out.
+            StateChange::QuickSelect {
+                zone: Zone::Main, ..
+            } => MAIN_QUICK_SELECT_PREFIX,
             _ => return None,
         };
         self.replace_static(prefix, line);
