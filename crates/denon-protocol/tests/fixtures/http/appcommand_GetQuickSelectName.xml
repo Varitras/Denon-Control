@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<rx>
+<cmd>
+<Name1>Quick Select 1  </Name1>
+<Name2>Quick Select 2  </Name2>
+<Name3>Quick Select 3  </Name3>
+<Name4>Quick Select 4  </Name4>
+<Source1>CBL/SAT         </Source1>
+<Source2>Blu-ray         </Source2>
+<Source3>Media Player    </Source3>
+<Source4>HEOS Music</Source4>
+</cmd>
+</rx>
