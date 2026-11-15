@@ -178,6 +178,8 @@ impl Session {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
+        // The dialog shows the tab whose view is kept; the Sources tab gives way.
+        model.sources = None;
         model.library = Some(LibraryView::Reading(section));
         if let Err(error) = self.bridge.read_library(device, section) {
             tracing::warn!(%device, ?error, "library read not handed to the bridge");
@@ -190,6 +192,7 @@ impl Session {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
+        model.library = None;
         sources::begin_read(&mut model.sources, &read);
         if let Err(error) = self.bridge.read_sources(device, read.clone()) {
             tracing::warn!(%device, ?error, "sources read not handed to the bridge");
