@@ -44,14 +44,15 @@ pub use denon_protocol::{
     LibraryIds, LibraryItem, LibraryItemKind, LibraryPage, LibrarySection, MAXIMUM_DISTANCE_RAW,
     MAXIMUM_SET_DECIBELS, MINIMUM_VOLUME_DECIBELS, MediaKind, MenuMode, MultEqMode, NowPlaying,
     PlayMode, PlayState, PlaybackCommand, Progress, ProtocolError, QUICK_SELECT_SLOTS, QueryTarget,
-    QueueEntry, ReceiverState, Repeat, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
-    SETTABLE_ZONE2_SETTINGS, SignalState, SleepTimer, SoundDetail, SoundDetailKind, SoundMode,
-    SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout,
-    SpeakerMap, SpeakerPreset, SpeakerSelection, SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine,
-    TACTILE_LEVEL_DECIBELS, TactileTransducer, UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume,
-    VolumeDisplay, XmlElement, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,
-    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
-    Zone2Settings, ZoneState, is_directly_settable, menu_sound_mode,
+    QueueEntry, QuickSelectName, ReceiverNames, ReceiverState, Repeat, SETTABLE_DEVICE_DETAILS,
+    SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SignalState, SleepTimer, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
+    SourceInfo, SpeakerLayout, SpeakerMap, SpeakerPreset, SpeakerSelection, SpeakerSetup,
+    SpeakerSetupKind, SpeakerSetupLine, TACTILE_LEVEL_DECIBELS, TactileTransducer,
+    UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume, VolumeDisplay, XmlElement,
+    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2AutoStandby, Zone2Channel,
+    Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState,
+    is_directly_settable, menu_sound_mode,
 };
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;

@@ -3,6 +3,7 @@ use std::fmt;
 
 use crate::device_detail::DeviceDetail;
 use crate::device_services::DeviceServices;
+use crate::receiver_names::ReceiverNames;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
 use crate::speaker_setup::{SpeakerSetupKind, SpeakerSetupLine};
@@ -506,6 +507,7 @@ pub enum Changed {
     SoundDetail(SoundDetail),
     DeviceDetail(DeviceDetail),
     DeviceServices(DeviceServices),
+    ReceiverNames(ReceiverNames),
     Zone2Setting(Zone2Setting),
     SpeakerSetup(SpeakerSetupLine),
     /// The whole new map; a kind missing from it is unknown.

@@ -11,6 +11,7 @@ use super::layout::{
     UNKNOWN, decibels, dirac_slot, joined, on_off, on_standby, one_line, or_unknown, sleep_minutes,
     write_json,
 };
+use super::receiver_names::receiver_names_text;
 use super::sound_detail::{availability_name, sound_detail_text};
 use super::speaker_setup::speaker_setup_text;
 use super::status::{StatusReport, connection_name};
@@ -243,6 +244,9 @@ pub fn describe_change(change: &Changed) -> WatchLine {
                 .collect();
             WatchLine::new("device_services", None, listed.join(", "))
         }
+        Changed::ReceiverNames(names) => {
+            WatchLine::new("receiver_names", None, receiver_names_text(names))
+        }
         Changed::SoundDetailAvailability(availability) => {
             let listed: Vec<String> = SoundDetailKind::ALL
                 .iter()
@@ -449,6 +453,27 @@ mod tests {
         assert_eq!(
             line.value,
             "airplay off, spotify on, setup_lock unknown, menu_lock off"
+        );
+    }
+
+    #[test]
+    fn receiver_names_print_zones_then_slots_with_source() {
+        let mut names = denon_core::ReceiverNames {
+            main_zone: Some("Living room".to_owned()),
+            ..Default::default()
+        };
+        names.quick_selects.insert(
+            1,
+            denon_core::QuickSelectName {
+                name: "Film".to_owned(),
+                source: Some("Blu-ray".to_owned()),
+            },
+        );
+        let line = describe_change(&Changed::ReceiverNames(names));
+        assert_eq!(line.event, "receiver_names");
+        assert_eq!(
+            line.value,
+            "main_zone Living room, zone2 -, quick_select_1 Film (Blu-ray)"
         );
     }
 

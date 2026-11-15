@@ -15,9 +15,9 @@ use denon_protocol::{
     Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetail, DeviceDetailKind,
     DeviceServices, DiracSlot, HeosPlayback, Identity, KnownSoundModeCategory, KnownSource,
     LibraryItem, LibraryPage, LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, NowPlaying,
-    PlaybackCommand, QueryTarget, ReceiverState, SoundDetailKind, Source, SpeakerLayout,
-    SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind,
-    encode, parse_line, parse_speaker_layout, unread_value_query,
+    PlaybackCommand, QueryTarget, ReceiverNames, ReceiverState, SoundDetailKind, Source,
+    SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone,
+    Zone2SettingKind, encode, parse_line, parse_speaker_layout, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -219,6 +219,7 @@ impl Receiver {
             audyssey_read: None,
             availability_read: None,
             services_read: None,
+            names_read: None,
             held_volume_limit: None,
             availability_due: None,
             speaker_map_outdated: false,
@@ -441,6 +442,11 @@ impl ReceiverHandle {
         self.auxiliary.read_device_services().await
     }
 
+    /// Zone and quick select names, read now over AppCommand; the snapshot keeps its own copy.
+    pub async fn read_receiver_names(&self) -> Result<ReceiverNames, Error> {
+        self.auxiliary.read_receiver_names().await
+    }
+
     /// Whether each sound detail applies in the current mode, read now. After going online it
     /// is read in the background once the detail queries of `read_details_after_online` have
     /// left the queue. A kind missing from the map is unknown.
@@ -572,6 +578,7 @@ type DeviceInfoRead = Pin<Box<dyn Future<Output = DeviceInfo> + Send>>;
 type SpeakerMapRead = Pin<Box<dyn Future<Output = Result<SpeakerMap, Error>> + Send>>;
 type AudysseyRead = Pin<Box<dyn Future<Output = Result<bool, Error>> + Send>>;
 type ServicesRead = Pin<Box<dyn Future<Output = Result<DeviceServices, Error>> + Send>>;
+type NamesRead = Pin<Box<dyn Future<Output = Result<ReceiverNames, Error>> + Send>>;
 type AvailabilityRead =
     Pin<Box<dyn Future<Output = Result<BTreeMap<SoundDetailKind, Availability>, Error>> + Send>>;
 
@@ -625,6 +632,8 @@ struct Actor {
     availability_read: Option<AvailabilityRead>,
     /// Read once per connection after going online; these settings rarely change.
     services_read: Option<ServicesRead>,
+    /// Read once per connection after going online; the user renames rarely.
+    names_read: Option<NamesRead>,
     /// A `MVMAX 98` and when it is taken, see `WRONG_VOLUME_LIMIT_HOLD`.
     held_volume_limit: Option<(StateChange, Instant)>,
     /// When the next sound detail availability read starts; pushed back by every trigger, so
@@ -672,6 +681,10 @@ impl Actor {
                 services = completion(&mut self.services_read) => {
                     self.services_read = None;
                     self.on_device_services(services);
+                }
+                names = completion(&mut self.names_read) => {
+                    self.names_read = None;
+                    self.on_receiver_names(names);
                 }
                 availability = completion(&mut self.availability_read) => {
                     self.availability_read = None;
@@ -1107,6 +1120,35 @@ impl Actor {
         }
     }
 
+    fn read_receiver_names(&mut self) {
+        if self.startup == Startup::Commands {
+            return;
+        }
+        let auxiliary = Arc::clone(&self.auxiliary);
+        self.names_read = Some(Box::pin(
+            async move { auxiliary.read_receiver_names().await },
+        ));
+    }
+
+    /// A failed read leaves the names unknown; the app then shows its own labels.
+    fn on_receiver_names(&mut self, result: Result<ReceiverNames, Error>) {
+        let names = match result {
+            Ok(names) => names,
+            Err(error) => {
+                tracing::debug!(%error, "receiver names unavailable");
+                return;
+            }
+        };
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_receiver_names(names);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
+        }
+    }
+
     fn schedule_availability_read(&mut self, now: Instant) {
         if self.startup == Startup::Commands {
             return;
@@ -1463,6 +1505,7 @@ impl Actor {
         self.read_details_after_online();
         self.schedule_availability_read(now);
         self.read_device_services();
+        self.read_receiver_names();
     }
 
     /// Every error of the link — I/O, end of stream, an over-long line, a missed deadline —
@@ -1478,6 +1521,7 @@ impl Actor {
         self.availability_read = None;
         self.availability_due = None;
         self.services_read = None;
+        self.names_read = None;
         self.held_volume_limit = None;
         self.resolution_read_at = None;
         self.synchronisation = None;

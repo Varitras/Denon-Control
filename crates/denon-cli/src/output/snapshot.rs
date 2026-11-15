@@ -10,6 +10,7 @@ use serde::Serialize;
 use super::device_detail::device_detail_text;
 use super::layout::{Rows, decibels, joined, on_off, or_unknown, row, write_json, write_rows};
 use super::media::NowPlayingReport;
+use super::receiver_names::ReceiverNamesReport;
 use super::sound_detail::{availability_name, sound_detail_text};
 use super::speaker::SpeakerMapReport;
 use super::status::StatusReport;
@@ -54,6 +55,7 @@ struct DeviceSettingsReport {
     auto_standby: Option<String>,
     details: Vec<NamedValueReport>,
     services: DeviceServicesReport,
+    names: ReceiverNamesReport,
 }
 
 /// One reported value by its stable name; used for the device details and zone 2 settings.
@@ -94,6 +96,7 @@ impl From<&DeviceSettings> for DeviceSettingsReport {
                 setup_lock: settings.services.setup_lock,
                 menu_lock: settings.services.menu_lock,
             },
+            names: ReceiverNamesReport::from(&settings.names),
         }
     }
 }
@@ -121,6 +124,7 @@ impl DeviceSettingsReport {
                 .into_iter()
                 .map(|(label, state)| row(label, or_unknown(state.map(on_off)))),
         );
+        rows.extend(self.names.rows());
         rows
     }
 }

@@ -11,6 +11,7 @@ mod library;
 mod media;
 mod players;
 mod printable;
+mod receiver_names;
 mod snapshot;
 mod sound_detail;
 mod speaker;
