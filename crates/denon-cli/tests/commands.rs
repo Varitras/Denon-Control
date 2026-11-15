@@ -1454,3 +1454,106 @@ async fn read_snapshot_names_zones_and_quick_selects() {
     assert_eq!(names["quick_selects"][0]["slot"], 1, "{names}");
     assert_eq!(names["quick_selects"][0]["source"], "CBL/SAT", "{names}");
 }
+
+/// Searching HEOS music sources; real clock, as HEOS runs over loopback.
+#[tokio::test]
+async fn search_lists_numbered_hits() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_search_results(3, &["Jazz FM", "Smooth Jazz", "Talk"]);
+    let result = run_in(environment, &["search", "tunein", "jazz"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(result.stdout, "1  Jazz FM\n2  Smooth Jazz\n");
+}
+
+#[tokio::test]
+async fn search_as_json_carries_kind_and_total() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_search_results(3, &["Jazz FM"]);
+    let result = run_in(environment, &["--json", "search", "TuneIn", "Jazz"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        "{\"items\":[{\"number\":1,\"name\":\"Jazz FM\",\"kind\":\"station\"}],\"total\":1}\n"
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_source_is_refused_with_the_known_names() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["search", "radio", "jazz"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(result.stderr.contains("TuneIn"), "{}", result.stderr);
+}
+
+#[tokio::test]
+async fn play_search_plays_hit_n_on_net() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_search_results(3, &["Jazz FM", "Smooth Jazz"]);
+    receivers[0].inject_line("SINET");
+    let result = run_in(environment, &["play", "search", "tunein", "jazz", "2"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        "HEOS library: play Smooth Jazz (confirmed)\n"
+    );
+    assert!(
+        played_from_library(&receivers[0])
+            .iter()
+            .any(|request| request.contains("name=Smooth Jazz"))
+    );
+}
+
+#[tokio::test]
+async fn play_search_off_net_names_the_switch() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["play", "search", "tunein", "jazz", "1"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(
+        result.stderr.contains("--switch-to-net"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(receivers[0].heos_connections_opened(), 0);
+}
+
+#[tokio::test]
+async fn play_search_in_a_source_without_search_is_refused() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_search_results(13, &["Song One"]);
+    receivers[0].set_heos_service_refusing(13, false);
+    receivers[0].inject_line("SINET");
+    let result = run_in(
+        environment,
+        &["play", "search", "amazon", "song", "1", "--next"],
+    )
+    .await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(result.stderr.contains("no search"), "{}", result.stderr);
+}
+
+#[tokio::test]
+async fn a_hit_number_outside_is_refused_before_sending() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].set_heos_search_results(3, &["Jazz FM"]);
+    receivers[0].inject_line("SINET");
+    let result = run_in(environment, &["play", "search", "tunein", "jazz", "2"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(played_from_library(&receivers[0]).is_empty());
+}
+
+/// Amazon offered no search criteria without a sign-in (2026-11-15).
+#[tokio::test]
+async fn a_refusing_service_names_the_reason() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["search", "amazon", "song"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(result.stderr.contains("HEOS app"), "{}", result.stderr);
+}

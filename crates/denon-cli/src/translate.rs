@@ -337,6 +337,27 @@ mod tests {
         assert!(!requested(&["volume", "up"]).unwrap().loud);
     }
 
+    fn search_mode(flags: &[&str]) -> QueueMode {
+        let mut arguments = vec!["denon", "play", "search", "tunein", "jazz", "1"];
+        arguments.extend_from_slice(flags);
+        let cli = crate::arguments::parse(arguments.into_iter().map(Into::into)).expect("parse");
+        let Action::Play {
+            item: Some(item), ..
+        } = cli.action
+        else {
+            panic!("a play");
+        };
+        search_play_target(&item).expect("a search").mode
+    }
+
+    #[test]
+    fn queue_flags_choose_the_add_to_queue_mode() {
+        assert_eq!(search_mode(&[]), QueueMode::PlayNow);
+        assert_eq!(search_mode(&["--next"]), QueueMode::PlayNext);
+        assert_eq!(search_mode(&["--end"]), QueueMode::AddToEnd);
+        assert_eq!(search_mode(&["--replace"]), QueueMode::ReplaceAndPlay);
+    }
+
     fn assert_usage(arguments: &[&str]) {
         let result = translated(arguments);
         assert!(
