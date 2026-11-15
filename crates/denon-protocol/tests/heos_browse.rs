@@ -75,10 +75,7 @@ fn a_level_parses_containers_and_playable_entries() {
     assert!(first.playable && !first.container);
     let folders = heos_browse_page(
         &fixture("heos_browse_usb_folders.json"),
-        &usb_level(
-            "m-usb1/fol",
-            "Browse Folders",
-        ),
+        &usb_level("m-usb1/fol", "Browse Folders"),
     )
     .expect("folders");
     let folder = &folders.entries[0];
@@ -166,9 +163,7 @@ fn each_queue_mode_sends_its_add_to_queue_action() {
         let media = song.ids.media_id.as_deref().expect("mid");
         assert_eq!(
             request,
-            format!(
-                "browse/add_to_queue?pid=1&sid=-1000&cid=m-usb1/all&mid={media}&aid={action}"
-            )
+            format!("browse/add_to_queue?pid=1&sid=-1000&cid=m-usb1/all&mid={media}&aid={action}")
         );
     }
 }
