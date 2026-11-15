@@ -308,6 +308,21 @@ pub fn encode(
     encode_line(command, capabilities).and_then(refuse_forbidden)
 }
 
+/// The receiver ignores a slot it does not have (`MaxQuickSelect`), so the recall would only end
+/// unconfirmed.
+fn require_quick_select_slot(
+    slot: u8,
+    capabilities: Option<&Capabilities>,
+) -> Result<(), ProtocolError> {
+    let slots = capabilities.and_then(|capabilities| capabilities.quick_select_slots);
+    match slots {
+        Some(slots) if slot > slots => Err(unsupported(&format!(
+            "this receiver has {slots} quick select slots"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// Last line of defence behind every encoding path: `CVZRL` resets all channel levels,
 /// `MEMORY` overwrites a quick select slot, `formiPhoneApp` pages stall the HTTP server, and a
 /// line break would smuggle in a second command.
@@ -354,6 +369,7 @@ fn encode_line(
         Command::DiracSlot(slot) => dirac_slot(*slot),
         Command::QuickSelectRecall { zone, slot } => {
             require_within(*slot, &QUICK_SELECT_SLOTS)?;
+            require_quick_select_slot(*slot, capabilities)?;
             Ok(format!("{}{slot}", quick_select_prefix(*zone)))
         }
         Command::Lfe(decibels) => {

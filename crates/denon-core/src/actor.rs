@@ -59,6 +59,9 @@ const AVAILABILITY_DEBOUNCE: Duration = Duration::from_secs(2);
 /// After a switch to TV the receiver still answered the old resolution 0.5 s after `SITV` and the
 /// new one after 1.5 s (2026-11-14); it never sends the resolution itself.
 const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
+/// A picture change within one source sends no line and changes no channel (probe 2026-11-15:
+/// none in 180 s while the player switched 4K60 and 1080p60), so the resolution is asked again.
+const RESOLUTION_POLL: Duration = Duration::from_secs(10);
 /// HEOS controls its streaming module, not what the receiver plays: off the HEOS source a
 /// command would act unheard.
 pub const NOT_ON_HEOS_SOURCE: &str = "the main zone does not play the HEOS source";
@@ -1031,6 +1034,13 @@ impl Actor {
     /// answers, 1 unsolicited line in 66 captures) and the resolution (no line within 10 s of a
     /// source switch). It sends `OPINFINS` on every audio change; asked after that line it answers
     /// the new layout, asked before it the old one.
+    fn schedule_resolution_poll(&mut self, now: Instant) {
+        if self.startup == Startup::Commands {
+            return;
+        }
+        self.resolution_read_at = Some(now + RESOLUTION_POLL);
+    }
+
     fn read_unpushed(&mut self, target: QueryTarget) {
         if self.startup == Startup::Commands {
             return;
@@ -1393,7 +1403,12 @@ impl Actor {
             .take_if(|read_at| now >= *read_at)
             .is_some()
         {
-            self.read_unpushed(QueryTarget::Resolution);
+            // In standby the receiver has no picture to report.
+            let main_zone_on = self.snapshot.borrow().state.main.power == Some(true);
+            if main_zone_on {
+                self.read_unpushed(QueryTarget::Resolution);
+            }
+            self.schedule_resolution_poll(now);
         }
         self.send_ready(now).await;
     }
@@ -1506,6 +1521,7 @@ impl Actor {
         self.schedule_availability_read(now);
         self.read_device_services();
         self.read_receiver_names();
+        self.schedule_resolution_poll(now);
     }
 
     /// Every error of the link — I/O, end of stream, an over-long line, a missed deadline —

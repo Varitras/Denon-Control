@@ -2,8 +2,7 @@
 //! the zone 2 card adds its tone, levels and output settings.
 
 use denon_core::{
-    KnownSource, MINIMUM_VOLUME_DECIBELS, QUICK_SELECT_SLOTS, SleepTimer, Source, Volume, Zone,
-    ZoneState,
+    KnownSource, MINIMUM_VOLUME_DECIBELS, SleepTimer, Source, Volume, Zone, ZoneState,
 };
 use eframe::egui::{Align, Button, Layout, RichText, Slider, SliderClamping, Ui};
 
@@ -294,7 +293,7 @@ fn quick_select_row(
             pending_marker(ui);
         }
         // The row lays out right to left, so the last slot goes first.
-        for slot in QUICK_SELECT_SLOTS.rev() {
+        for slot in model.quick_select_slots().rev() {
             let label = quick_select_label(model, zone, slot, view.receiver_names);
             let text = label
                 .custom_name

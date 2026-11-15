@@ -2,14 +2,15 @@
 //! confirmation. Time is passed in as plain seconds so nothing here depends on a window.
 
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
     Error, Event, HEOS_REPLY_DEADLINE, KnownSoundMode, KnownSoundModeCategory, KnownSource,
     LibrarySection, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress,
-    QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source,
-    SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_directly_settable,
-    menu_sound_mode, selection_deadline,
+    QUICK_SELECT_SLOTS, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
+    SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
+    is_directly_settable, menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
@@ -221,6 +222,18 @@ impl DeviceModel {
             return None;
         }
         self.library.as_ref().map(LibraryView::section)
+    }
+
+    /// The receiver's own slot count when its device info names one, else the protocol's range.
+    pub fn quick_select_slots(&self) -> RangeInclusive<u8> {
+        let named = self
+            .capabilities
+            .as_ref()
+            .and_then(|capabilities| capabilities.quick_select_slots);
+        match named {
+            Some(slots) => *QUICK_SELECT_SLOTS.start()..=slots,
+            None => QUICK_SELECT_SLOTS,
+        }
     }
 
     pub fn status(&self) -> DeviceStatus {
@@ -786,6 +799,7 @@ mod tests {
             maximum_volume: None,
             supported_commands: BTreeSet::new(),
             sources: Vec::new(),
+            quick_select_slots: None,
         }
     }
 

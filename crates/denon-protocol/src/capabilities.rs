@@ -22,6 +22,8 @@ pub struct Capabilities {
     pub maximum_volume: Option<Volume>,
     pub supported_commands: BTreeSet<String>,
     pub sources: Vec<String>,
+    /// From `MaxQuickSelect`; `None` when the device info names none.
+    pub quick_select_slots: Option<u8>,
 }
 
 fn required_text<'tree>(root: &'tree XmlElement, name: &str) -> Result<&'tree str, ProtocolError> {
@@ -60,6 +62,9 @@ fn source_names(elements: &[&XmlElement]) -> Vec<String> {
     names
 }
 
+/// Each zone has its own block; the X3800H and X3600H give both the same count (4).
+const MAXIMUM_QUICK_SELECT: &str = "MaxQuickSelect";
+
 pub fn parse_device_info(xml: &str) -> Result<Capabilities, ProtocolError> {
     let root = parse_xml_tree(xml)?;
     let model = required_text(&root, "ModelName")?.to_owned();
@@ -83,5 +88,10 @@ pub fn parse_device_info(xml: &str) -> Result<Capabilities, ProtocolError> {
             .map(|element| element.name.clone())
             .collect(),
         sources: source_names(&elements),
+        quick_select_slots: elements
+            .iter()
+            .find(|element| element.name == MAXIMUM_QUICK_SELECT)
+            .and_then(|element| element.text.as_deref())
+            .and_then(|text| text.trim().parse().ok()),
     })
 }
