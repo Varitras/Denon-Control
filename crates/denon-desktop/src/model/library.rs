@@ -1,7 +1,7 @@
 //! The HEOS library as the library dialog shows it: read when asked, since HEOS sends no
 //! reliable event when it changes.
 
-use denon_core::{Error, LibraryItem, LibraryPage, LibrarySection};
+use denon_core::{BrowseEntry, Error, LibraryItem, LibraryPage, LibrarySection, QueueMode};
 
 use super::action::Action;
 
@@ -41,6 +41,7 @@ impl From<&Error> for LibraryFailure {
 #[derive(Debug, Clone, PartialEq)]
 pub enum LibraryQuestion {
     SwitchAndPlay(LibraryItem),
+    SwitchAndPlayEntry { entry: BrowseEntry, mode: QueueMode },
     Remove(LibraryItem),
 }
 
@@ -49,6 +50,11 @@ impl LibraryQuestion {
         match self {
             Self::SwitchAndPlay(item) => Action::PlayLibraryItem {
                 item,
+                switch_to_net: true,
+            },
+            Self::SwitchAndPlayEntry { entry, mode } => Action::PlayBrowseEntry {
+                entry,
+                mode,
                 switch_to_net: true,
             },
             Self::Remove(item) => Action::RemoveFavourite(item),
@@ -81,6 +87,11 @@ impl LibraryClick {
 pub enum LibraryChange {
     Play {
         item: LibraryItem,
+        switch_to_net: bool,
+    },
+    PlayBrowseEntry {
+        entry: BrowseEntry,
+        mode: QueueMode,
         switch_to_net: bool,
     },
     AddFavourite,

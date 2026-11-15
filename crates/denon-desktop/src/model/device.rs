@@ -17,6 +17,7 @@ use super::action::{Action, ControlId, Outcome, Refusal, to_command};
 use super::library::LibraryView;
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
+use super::sources::SourcesView;
 use super::throttle::VolumeThrottle;
 use crate::text::Text;
 
@@ -107,6 +108,8 @@ pub struct DeviceModel {
     speaker_setup_reread: bool,
     /// Read on demand only; `None` while the library dialog is closed.
     pub library: Option<LibraryView>,
+    /// The library dialog's Sources tab; `None` while it is not shown.
+    pub sources: Option<SourcesView>,
     /// The pending request that changes the favourites; its success re-reads a shown list.
     favourites_change: Option<RequestId>,
     library_reread: bool,
@@ -129,6 +132,7 @@ impl DeviceModel {
             speaker_setup_details: None,
             speaker_setup_reread: false,
             library: None,
+            sources: None,
             favourites_change: None,
             library_reread: false,
             connection: ConnectionState::Disconnected,

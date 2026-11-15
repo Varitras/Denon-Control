@@ -10,6 +10,7 @@ use crate::model::action::{Action, Outcome};
 use crate::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
+use crate::model::sources::{self, SourcesFailure, SourcesRead};
 
 pub struct Session {
     bridge: Bridge,
@@ -106,6 +107,19 @@ impl Session {
                 };
                 model.library = Some(view);
             }
+            BridgeMessage::Sources {
+                device,
+                read,
+                result,
+            } => {
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                if let Err(error) = &result {
+                    tracing::warn!(%device, %error, "HEOS music source unavailable");
+                }
+                sources::apply_answer(&mut model.sources, &read, result);
+            }
             BridgeMessage::DiracSlots { device, result } => {
                 let Some(model) = model_named(&mut self.models, &device) else {
                     return;
@@ -171,10 +185,25 @@ impl Session {
         }
     }
 
+    /// Starts a read for the Sources tab; a next page keeps the entries shown meanwhile.
+    pub fn read_sources(&mut self, device: &str, read: SourcesRead) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        sources::begin_read(&mut model.sources, &read);
+        if let Err(error) = self.bridge.read_sources(device, read.clone()) {
+            tracing::warn!(%device, ?error, "sources read not handed to the bridge");
+            if let Some(shown) = model.sources.as_mut() {
+                shown.fail(SourcesFailure::Other);
+            }
+        }
+    }
+
     /// The dialog closed: a late answer is dropped and the favourites are not read again.
     pub fn close_library(&mut self, device: &str) {
         if let Some(model) = model_named(&mut self.models, device) {
             model.library = None;
+            model.sources = None;
         }
     }
 

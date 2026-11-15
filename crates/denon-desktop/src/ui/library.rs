@@ -71,11 +71,13 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> LibraryRe
 /// The yes/cancel modal for `question`; `None` while it stays open.
 pub fn confirm(ctx: &Context, language: Language, question: &LibraryQuestion) -> Option<Answer> {
     let question = match question {
-        LibraryQuestion::SwitchAndPlay(_) => Question {
-            id: SWITCH_CONFIRMATION_ID,
-            text: Text::SwitchToNetAndPlay,
-            confirm: Text::SwitchAndPlay,
-        },
+        LibraryQuestion::SwitchAndPlay(_) | LibraryQuestion::SwitchAndPlayEntry { .. } => {
+            Question {
+                id: SWITCH_CONFIRMATION_ID,
+                text: Text::SwitchToNetAndPlay,
+                confirm: Text::SwitchAndPlay,
+            }
+        }
         LibraryQuestion::Remove(_) => Question {
             id: REMOVE_CONFIRMATION_ID,
             text: Text::RemoveFavouriteQuestion,
