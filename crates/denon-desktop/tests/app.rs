@@ -28,7 +28,7 @@ use eframe::egui::{Key, Modifiers, Role, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use tokio::net::UdpSocket;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 const DEVICE: &str = "Living room";
 const WINDOW: Vec2 = Vec2::new(1400.0, 900.0);
@@ -345,15 +345,19 @@ const SIMULATED_RECEIVER_HOST: &str = "127.0.0.1";
 struct SimulatorDiscoverer {
     target: SocketAddr,
     ports: DevicePorts,
+    /// Holds the search until released, so a test can see the searching screen: the search
+    /// itself ends after `SEARCH_WAIT`, sooner than six frames under a loaded test run.
+    hold: Option<Arc<Notify>>,
 }
 
 impl Discoverer for SimulatorDiscoverer {
     fn search(&self) -> BoxFuture<'_, Vec<FoundReceiver>> {
-        Box::pin(discover_receivers_with(
-            self.target,
-            self.ports,
-            SEARCH_WAIT,
-        ))
+        Box::pin(async move {
+            if let Some(hold) = &self.hold {
+                hold.notified().await;
+            }
+            discover_receivers_with(self.target, self.ports, SEARCH_WAIT).await
+        })
     }
 
     fn confirm(&self, host: String) -> BoxFuture<'_, Option<FoundReceiver>> {
@@ -378,7 +382,11 @@ fn simulator_services_by_name(
     receivers: BTreeMap<String, DevicePorts>,
 ) -> Services {
     Services {
-        discoverer: Arc::new(SimulatorDiscoverer { target, ports }),
+        discoverer: Arc::new(SimulatorDiscoverer {
+            target,
+            ports,
+            hold: None,
+        }),
         launcher: Box::new(move |configuration| {
             let by_name = configuration
                 .devices
@@ -407,8 +415,19 @@ impl Searching {
         Self::start_with_file(answers, None).await
     }
 
+    /// Like `start`; the first search waits until the returned gate is notified.
+    async fn start_held(answers: bool) -> (Self, Arc<Notify>) {
+        let hold = Arc::new(Notify::new());
+        let searching = Self::start_holding(answers, None, Some(Arc::clone(&hold))).await;
+        (searching, hold)
+    }
+
     /// `file`: the content of a `config.toml` that exists before the app starts.
     async fn start_with_file(answers: bool, file: Option<&str>) -> Self {
+        Self::start_holding(answers, file, None).await
+    }
+
+    async fn start_holding(answers: bool, file: Option<&str>, hold: Option<Arc<Notify>>) -> Self {
         let simulator = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let silent = UdpSocket::bind("127.0.0.1:0").await.expect("silent socket");
         let target = if answers {
@@ -426,7 +445,14 @@ impl Searching {
         if let Some(file) = file {
             std::fs::write(folder.path().join(CONFIGURATION_FILE), file).expect("write");
         }
-        let services = simulator_services(target, ports);
+        let mut services = simulator_services(target, ports);
+        if hold.is_some() {
+            services.discoverer = Arc::new(SimulatorDiscoverer {
+                target,
+                ports,
+                hold,
+            });
+        }
         let app = DenonApp::start_with(folder.path().to_path_buf(), services);
         let mut harness = harness(app);
         harness.run_steps(SETTLE_FRAMES);
@@ -514,11 +540,12 @@ async fn set_up_again_backs_up_the_old_file_and_opens_the_setup() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nothing_found_allows_manual_address() {
-    let mut searching = Searching::start(false).await;
+    let (mut searching, hold) = Searching::start_held(false).await;
 
     searching
         .harness
         .get_by_label(english(Text::SetupSearching));
+    hold.notify_one();
     searching
         .step_until(|harness| {
             harness
