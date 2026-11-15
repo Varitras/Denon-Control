@@ -57,8 +57,8 @@ A Rust library for reading and controlling Denon AV receivers over the local net
 - Sends typed commands and waits for the receiver's confirming line; a command the receiver
   ignores (for example volume while the zone is in standby) fails with an error after one second,
   or after three seconds for zone 2 power-on, source and quick select, which the receiver
-  confirms only after about two seconds, for a speaker preset switch, confirmed after up to
-  two seconds, for sound mode commands (echo after about 1.1 s) and for the speaker setup
+  confirms only after about two seconds, for a main zone source switch, confirmed after up to
+  1.2 seconds, for a speaker preset switch, confirmed after up to two seconds, for sound mode commands (echo after about 1.1 s) and for the speaker setup
   lists.
 - Reads auxiliary data over HTTP (device information, Web Control setup pages, the Dirac slot
   list, the input signal and speaker map) and over the HEOS CLI on TCP port 1255 (now playing,

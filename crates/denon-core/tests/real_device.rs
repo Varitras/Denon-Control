@@ -486,16 +486,25 @@ async fn real_receiver_controls_heos_playback() {
     assert_eq!(end.state, PlayState::Play);
 }
 
-/// The station HEOS reports as now playing; `None` if none arrives before the deadline.
+/// The station HEOS reports once it plays; `None` if that does not happen before the deadline.
+/// Stopping while the stream still started let HEOS switch the main zone back to NET about 4 s
+/// after the source was restored (measured 2026-11-15).
 async fn wait_for_station(events: &mut broadcast::Receiver<Event>) -> Option<String> {
     let first = async {
+        let (mut station, mut playing) = (None, false);
         loop {
             match events.recv().await {
                 Ok(Event::Changed(Changed::Media(Some(media)))) if media.station.is_some() => {
-                    return media.station;
+                    station = media.station;
+                }
+                Ok(Event::Changed(Changed::Playback(Some(playback)))) => {
+                    playing = playback.state == PlayState::Play;
                 }
                 Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => panic!("event channel closed"),
+            }
+            if playing && station.is_some() {
+                return station;
             }
         }
     };
