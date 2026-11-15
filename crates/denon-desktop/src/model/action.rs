@@ -883,6 +883,15 @@ mod tests {
     }
 
     #[test]
+    fn graphic_eq_maps_to_its_command() {
+        let action = Action::SetSoundDetail(SoundDetail::GraphicEq(true));
+        assert_eq!(
+            command(&action, false),
+            Ok(Command::SetSoundDetail(SoundDetail::GraphicEq(true)))
+        );
+    }
+
+    #[test]
     fn not_settable_actions_are_refused() {
         for action in [
             Action::SetSoundDetail(SoundDetail::NeuralX(true)),

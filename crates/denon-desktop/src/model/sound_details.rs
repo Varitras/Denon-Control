@@ -77,6 +77,7 @@ fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
         }
         SoundDetail::Restorer(_) => Intensity::ALL.map(SoundDetail::Restorer).to_vec(),
         SoundDetail::CenterSpread(_) => SWITCH_STATES.map(SoundDetail::CenterSpread).to_vec(),
+        SoundDetail::GraphicEq(_) => SWITCH_STATES.map(SoundDetail::GraphicEq).to_vec(),
         SoundDetail::SpeakerVirtualizer(_) => {
             SWITCH_STATES.map(SoundDetail::SpeakerVirtualizer).to_vec()
         }
@@ -92,7 +93,6 @@ fn sound_choices(detail: SoundDetail) -> Vec<Choice<SoundDetailText>> {
         // Stepped instead, or shown only: the receiver takes no set for them.
         SoundDetail::AudioDelay(_)
         | SoundDetail::BassSync(_)
-        | SoundDetail::GraphicEq(_)
         | SoundDetail::HeadphoneEq(_)
         | SoundDetail::AudysseyLfc(_)
         | SoundDetail::ContainmentAmount(_)
@@ -321,6 +321,25 @@ mod tests {
         assert_eq!(enabled, [false, true, false]);
     }
 
+    /// The receiver offers Graphic EQ only without room correction (probe 2026-11-15).
+    #[test]
+    fn graphic_eq_is_switchable_only_while_the_receiver_offers_it() {
+        let mut audio = audio_with(&[SoundDetail::GraphicEq(false)]);
+        audio
+            .sound_detail_availability
+            .insert(SoundDetailKind::GraphicEq, Availability::Available);
+        let row = &sound_detail_rows(&audio)[0];
+        assert_eq!(
+            row.control,
+            Some(ControlId::SoundDetail(SoundDetailKind::GraphicEq))
+        );
+        assert!(row.enabled);
+        audio
+            .sound_detail_availability
+            .insert(SoundDetailKind::GraphicEq, Availability::NotAvailable);
+        assert!(!sound_detail_rows(&audio)[0].enabled);
+    }
+
     #[test]
     fn settable_sound_details_get_controls() {
         let audio = audio_with(&[SoundDetail::DialogueEnhancer(Intensity::Off)]);
@@ -475,7 +494,7 @@ mod tests {
 
     #[test]
     fn shown_only_sound_details_get_no_control() {
-        let audio = audio_with(&[SoundDetail::GraphicEq(false), SoundDetail::NeuralX(true)]);
+        let audio = audio_with(&[SoundDetail::HeadphoneEq(false), SoundDetail::NeuralX(true)]);
         for row in sound_detail_rows(&audio) {
             assert_eq!(row.control, None);
             assert!(row.choices.is_empty());

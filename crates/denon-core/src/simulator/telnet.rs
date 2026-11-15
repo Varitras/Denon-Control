@@ -57,6 +57,10 @@ const SOUND_MODE_SLOW_ECHO: Duration = Duration::from_millis(1100);
 const SOUND_MODE_MENU_ANSWER: Duration = Duration::from_millis(1600);
 const SOUND_MODE_MENU_QUERY: &str = "OPSMLALL ?";
 const LFE_PREFIX: &str = "PSLFE ";
+const DIRAC_PREFIX: &str = "PSDIRAC ";
+const DIRAC_OFF_LINE: &str = "PSDIRAC OFF";
+const MULTEQ_PREFIX: &str = "PSMULTEQ:";
+const MULTEQ_OFF_LINE: &str = "PSMULTEQ:OFF";
 const CHANNEL_LAYOUT_PREFIX: &str = "SSINFAISFOR ";
 const INPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES I";
 const OUTPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES O";
@@ -258,6 +262,10 @@ impl TelnetSide {
                 side.clients.broadcast(&encode(&[line]));
             }
         });
+    }
+
+    pub(super) fn room_correction_active(&self) -> bool {
+        lock(&self.inner).state.room_correction_active()
     }
 
     pub(super) fn set_standby(&self, standby: bool) {
@@ -484,6 +492,22 @@ impl TelnetState {
             .collect()
     }
 
+    /// Probe 2026-11-15: the receiver takes Graphic EQ only while no room correction runs.
+    fn is_offered(&self, kind: SoundDetailKind) -> bool {
+        kind != SoundDetailKind::GraphicEq || !self.room_correction_active()
+    }
+
+    /// Dirac on a Dirac model, MultEQ (Audyssey) on the others; a model without the line has
+    /// none of that kind.
+    pub(super) fn room_correction_active(&self) -> bool {
+        let is_off = |prefix: &str, off: &str| {
+            self.static_answer(prefix)
+                .iter()
+                .all(|line| line.trim_end() == off)
+        };
+        !(is_off(DIRAC_PREFIX, DIRAC_OFF_LINE) && is_off(MULTEQ_PREFIX, MULTEQ_OFF_LINE))
+    }
+
     fn static_answer(&self, prefix: &str) -> Vec<String> {
         self.static_lines
             .iter()
@@ -601,7 +625,8 @@ impl TelnetState {
             return self.apply_speaker_setup(setup, line);
         }
         if let StateChange::SoundDetail(detail) = change {
-            let is_settable = SETTABLE_SOUND_DETAILS.contains(&detail.kind());
+            let is_settable =
+                SETTABLE_SOUND_DETAILS.contains(&detail.kind()) && self.is_offered(detail.kind());
             return is_settable.then(|| {
                 replace_same_kind(&mut self.sound_details, change, line);
                 vec![line.to_owned()]
@@ -612,6 +637,7 @@ impl TelnetState {
         }
         let prefix = match change {
             StateChange::Lfe(_) => LFE_PREFIX,
+            StateChange::DiracActiveSlot(_) => DIRAC_PREFIX,
             StateChange::Dimmer(_) => DIMMER_PREFIX,
             StateChange::AutoStandby(_) => AUTO_STANDBY_PREFIX,
             StateChange::QuickSelect {
