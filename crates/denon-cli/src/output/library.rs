@@ -4,6 +4,8 @@ use denon_core::{LibraryItemKind, LibraryPage};
 use serde::Serialize;
 
 use super::layout::{LABEL_GAP, one_line, write_json};
+
+const NO_ENTRIES: &str = "No entries";
 use super::media::{CONFIRMED, PlaybackResultJson};
 
 #[derive(Serialize)]
@@ -38,7 +40,7 @@ pub fn write_library_page(
         .iter()
         .map(|item| (item.name.as_str(), kind_name(item.kind)))
         .collect();
-    write_numbered(stdout, &entries, page.total, json)
+    write_numbered(stdout, &entries, page.total, NO_ENTRIES, json)
 }
 
 /// One numbered line per `(name, kind)`; what HEOS has beyond them is counted, not listed.
@@ -46,6 +48,7 @@ pub(super) fn write_numbered(
     stdout: &mut impl Write,
     entries: &[(&str, &'static str)],
     total: usize,
+    empty: &str,
     json: bool,
 ) -> io::Result<()> {
     if json {
@@ -61,7 +64,7 @@ pub(super) fn write_numbered(
         return write_json(stdout, &LibraryPageJson { items, total });
     }
     if entries.is_empty() {
-        return writeln!(stdout, "No entries");
+        return writeln!(stdout, "{empty}");
     }
     let width = entries.len().to_string().len();
     for (index, (name, _)) in entries.iter().enumerate() {

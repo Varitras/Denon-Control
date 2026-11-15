@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::error::ProtocolError;
-use crate::heos::{HeosMessage, PLAYER_ID_KEY, field, malformed, reply_fields};
+use crate::heos::{HeosMessage, PLAYER_ID_KEY, field, malformed, reply_fields, unescape};
 
 pub const BROWSE_COMMAND: &str = "browse/browse";
 pub const PLAY_PRESET_COMMAND: &str = "browse/play_preset";
@@ -268,7 +268,7 @@ fn item(
     if text("playable") != Some(PLAYABLE) {
         return None;
     }
-    let name = text("name")?.to_owned();
+    let name = unescape(text("name")?);
     let (kind, container_id, preset) = match section {
         LibrarySection::Favourites => (LibraryItemKind::Station, None, Some(place + 1)),
         LibrarySection::History(HistoryKind::Stations) => {

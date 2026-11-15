@@ -88,7 +88,10 @@ pub enum SourcesView {
     Level {
         location: BrowseLocation,
         entries: Vec<BrowseEntry>,
-        total: usize,
+        /// HEOS's place for the next page.
+        next: usize,
+        /// Usable entries HEOS has after those shown.
+        remaining: usize,
         /// The source's search criteria, kept on every level of it.
         criteria: Vec<SearchCriterion>,
         state: ReadState,
@@ -98,7 +101,8 @@ pub enum SourcesView {
         criterion: SearchCriterion,
         text: String,
         entries: Vec<BrowseEntry>,
-        total: usize,
+        next: usize,
+        remaining: usize,
         criteria: Vec<SearchCriterion>,
         state: ReadState,
     },
@@ -119,7 +123,8 @@ impl SourcesView {
             SourcesRead::Level { location, .. } => Self::Level {
                 location: location.clone(),
                 entries: Vec::new(),
-                total: 0,
+                next: 0,
+                remaining: 0,
                 criteria,
                 state: ReadState::Reading,
             },
@@ -133,7 +138,8 @@ impl SourcesView {
                 criterion: criterion.clone(),
                 text: text.clone(),
                 entries: Vec::new(),
-                total: 0,
+                next: 0,
+                remaining: 0,
                 criteria,
                 state: ReadState::Reading,
             },
@@ -198,16 +204,19 @@ impl SourcesView {
 
     /// The next page once the shown one is read and HEOS reported more.
     pub fn more(&self) -> Option<SourcesRead> {
-        let (shown, total) = match self {
+        let (next, remaining) = match self {
             Self::Sources { .. } => return None,
-            Self::Level { entries, total, .. } | Self::Search { entries, total, .. } => {
-                (entries.len(), *total)
+            Self::Level {
+                next, remaining, ..
             }
+            | Self::Search {
+                next, remaining, ..
+            } => (*next, *remaining),
         };
-        if self.state() != ReadState::Read || total <= shown {
+        if self.state() != ReadState::Read || remaining == 0 {
             return None;
         }
-        Some(self.again().starting_at(shown))
+        Some(self.again().starting_at(next))
     }
 
     /// The path line: source and levels, and a search's text.
@@ -236,25 +245,23 @@ impl SourcesView {
     }
 
     /// Whether `read` is the read this view waits for: the same place, and for a next page the
-    /// page right after the entries shown.
+    /// page at HEOS's place after the pages shown.
     fn awaits(&self, read: &SourcesRead) -> bool {
         match (self, read) {
             (Self::Sources { .. }, SourcesRead::List) => true,
             (
-                Self::Level {
-                    location, entries, ..
-                },
+                Self::Level { location, next, .. },
                 SourcesRead::Level {
                     location: wanted,
                     start,
                 },
-            ) => location == wanted && entries.len() == *start,
+            ) => location == wanted && next == start,
             (
                 Self::Search {
                     location,
                     criterion,
                     text,
-                    entries,
+                    next,
                     ..
                 },
                 SourcesRead::Search {
@@ -267,16 +274,30 @@ impl SourcesView {
                 location == wanted
                     && criterion == wanted_criterion
                     && text == wanted_text
-                    && entries.len() == *start
+                    && next == start
             }
             _ => false,
         }
     }
 
     fn take_page(&mut self, page: BrowsePage) {
-        if let Self::Level { entries, total, .. } | Self::Search { entries, total, .. } = self {
+        let remaining_after = page.remaining();
+        if let Self::Level {
+            entries,
+            next,
+            remaining,
+            ..
+        }
+        | Self::Search {
+            entries,
+            next,
+            remaining,
+            ..
+        } = self
+        {
             entries.extend(page.entries);
-            *total = page.total;
+            *next = page.next;
+            *remaining = remaining_after;
         }
     }
 }
@@ -548,11 +569,14 @@ mod tests {
             &more,
             Ok(SourcesAnswer::Page(level_page(&["C"], 2, 3))),
         );
-        let Some(SourcesView::Level { entries, total, .. }) = &view else {
+        let Some(SourcesView::Level {
+            entries, remaining, ..
+        }) = &view
+        else {
             panic!("a level: {view:?}");
         };
         let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
-        assert_eq!((names, *total), (vec!["A", "B", "C"], 3));
+        assert_eq!((names, *remaining), (vec!["A", "B", "C"], 0));
     }
 
     #[test]

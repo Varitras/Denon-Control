@@ -2335,8 +2335,9 @@ fn station_criterion() -> SearchCriterion {
 fn read_level(location: BrowseLocation, entries: Vec<BrowseEntry>, total: usize) -> SourcesView {
     SourcesView::Level {
         location,
+        next: entries.len(),
+        remaining: total - entries.len(),
         entries,
-        total,
         criteria: vec![station_criterion()],
         state: ReadState::Read,
     }
@@ -2466,7 +2467,8 @@ fn a_search_shows_its_hits() {
         location: tunein(),
         criterion: station_criterion(),
         text: "Jazz".to_owned(),
-        total: entries.len(),
+        next: entries.len(),
+        remaining: 0,
         entries,
         criteria: vec![station_criterion()],
         state: ReadState::Read,
@@ -2548,7 +2550,8 @@ fn a_refusing_service_shows_one_sentence() {
     let view = SourcesView::Level {
         location: BrowseLocation::source(13, "Amazon"),
         entries: Vec::new(),
-        total: 0,
+        next: 0,
+        remaining: 0,
         criteria: Vec::new(),
         state: ReadState::Failed(SourcesFailure::ServiceRefused),
     };

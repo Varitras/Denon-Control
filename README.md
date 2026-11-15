@@ -287,8 +287,9 @@ A tab shows three columns (stacked in a narrow window):
   switch to NET. A favourite is removed there after a confirmation. Its **Sources** tab lists
   the HEOS music sources: a source or folder opens on click, **Back** returns one level, **Load
   more** reads the next 100 entries, and a source that offers search gets a search field.
-  Clicking an entry plays it; the **…** button next to an entry that is not a station also
-  offers **Play next**, **Add to queue** and **Replace queue**. A streaming service needs a
+  Clicking a station or title plays it; an album or folder opens. The **…** button next to
+  anything playable that is not a station offers **Play next**, **Add to queue** and
+  **Replace queue**. A streaming service needs a
   sign-in in the HEOS app; until then the tab says so. **Save as favourite** appears
   while a station plays on NET. The receiver must be signed in to a HEOS account (in the HEOS
   app).

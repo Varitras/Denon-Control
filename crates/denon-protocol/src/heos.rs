@@ -101,8 +101,9 @@ fn category_name(error: &serde_json::Error) -> &'static str {
     }
 }
 
-/// HEOS escapes `&`, `=` and `%` inside values as `%26`, `%3D` and `%25`.
-fn unescape(value: &str) -> String {
+/// HEOS escapes `&`, `=` and `%` inside values as `%26`, `%3D` and `%25`, in the message and in
+/// the names of listed entries (TuneIn "News %26 Talk", 2026-11-15).
+pub(crate) fn unescape(value: &str) -> String {
     value
         .replace("%26", "&")
         .replace("%3D", "=")

@@ -126,8 +126,12 @@ fn entries(
     language: Language,
     response: &mut LibraryResponse,
 ) {
-    let (SourcesView::Level { entries, total, .. } | SourcesView::Search { entries, total, .. }) =
-        view
+    let (SourcesView::Level {
+        entries, remaining, ..
+    }
+    | SourcesView::Search {
+        entries, remaining, ..
+    }) = view
     else {
         return;
     };
@@ -156,9 +160,8 @@ fn entries(
                     });
                 }
             });
-            let more = total.saturating_sub(entries.len());
-            if more > 0 {
-                ui.label(format!("+ {more} {}", tr(language, Text::QueueMore)));
+            if *remaining > 0 {
+                ui.label(format!("+ {remaining} {}", tr(language, Text::QueueMore)));
             }
             let next = view.more();
             if next.is_some() && ui.button(tr(language, Text::SourcesLoadMore)).clicked() {

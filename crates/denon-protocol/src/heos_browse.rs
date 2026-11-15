@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::error::ProtocolError;
-use crate::heos::{GET_MUSIC_SOURCES_COMMAND, HeosMessage, PLAYER_ID_KEY, malformed, reply_fields};
+use crate::heos::{
+    GET_MUSIC_SOURCES_COMMAND, HeosMessage, PLAYER_ID_KEY, malformed, reply_fields, unescape,
+};
 use crate::heos_library::{
     ADD_TO_QUEUE_COMMAND, BROWSE_COMMAND, LIBRARY_DISPLAY_LIMIT, LibraryIds, PLAY_STREAM_COMMAND,
     escape, page_entries, page_total,
@@ -182,7 +184,19 @@ pub struct BrowsePage {
     pub entries: Vec<BrowseEntry>,
     /// The place of the first entry in the whole list.
     pub start: usize,
+    /// HEOS's place after this page: left-out entries count, so the next page starts here.
+    pub next: usize,
     pub total: usize,
+}
+
+impl BrowsePage {
+    /// Entries HEOS has after this page; none once a reply listed nothing, so paging stops.
+    pub fn remaining(&self) -> usize {
+        if self.next == self.start {
+            return 0;
+        }
+        self.total.saturating_sub(self.start + self.entries.len())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,6 +354,7 @@ fn page(
     Ok(BrowsePage {
         entries,
         start,
+        next: start + listed.len(),
         total,
     })
 }
@@ -358,18 +373,21 @@ fn entry(value: &Value, source_id: i64, parent: Option<&str>) -> Option<BrowseEn
     let kind = entry_kind(kind_text);
     let is_server = kind == BrowseEntryKind::Server;
     let container = is_server || text(value, "container") == Some(YES);
-    let playable = text(value, "playable") == Some(YES);
+    let own_container = text(value, "cid").filter(|_| container);
+    let container_id = own_container.or(parent).map(str::to_owned);
+    // `add_to_queue` needs the container an entry was listed in; a search hit has none, and
+    // only a station plays without one (`play_stream`).
+    let can_queue = kind == BrowseEntryKind::Station || container_id.is_some();
+    let playable = text(value, "playable") == Some(YES) && can_queue;
     if !container && !playable {
         return None;
     }
-    let own_container = text(value, "cid").filter(|_| container);
-    let container_id = own_container.or(parent).map(str::to_owned);
     let entry_source = value
         .get("sid")
         .and_then(Value::as_i64)
         .filter(|_| is_server);
     Some(BrowseEntry {
-        name: text(value, "name")?.to_owned(),
+        name: unescape(text(value, "name")?),
         kind,
         ids: LibraryIds {
             source_id: entry_source.unwrap_or(source_id),
