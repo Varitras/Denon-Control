@@ -5,6 +5,7 @@ use denon_core::{HistoryKind, LibraryItem, LibraryPage, LibrarySection, is_heos_
 use eframe::egui::{Context, Id, Modal, ScrollArea, Ui};
 
 use super::header::{Answer, Question, confirm as ask};
+use super::widgets::dialog_notice;
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::library::{LibraryFailure, LibraryView};
@@ -73,11 +74,7 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> LibraryRe
         tabs(ui, shown, language, &mut response);
         ui.add_space(SECTION_GAP);
         content(ui, model, language, &mut response);
-        // The dashboard's notice line lies behind the dimmed backdrop.
-        if let Some(notice) = model.notice() {
-            ui.add_space(SECTION_GAP);
-            ui.label(tr(language, notice.text()));
-        }
+        dialog_notice(ui, language, model.notice());
         ui.add_space(SECTION_GAP);
         ui.horizontal(|ui| {
             if ui.button(tr(language, Text::LibraryRefresh)).clicked() {

@@ -9,7 +9,8 @@ use denon_core::{
 use eframe::egui::{Context, Id, Modal, ScrollArea, Ui};
 
 use super::widgets::{
-    StepperLimits, UNKNOWN_VALUE, combo_row, limited_stepper_row, section_label, value_row,
+    StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice, limited_stepper_row, section_label,
+    value_row,
 };
 use crate::model::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
@@ -51,6 +52,7 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> SpeakerSe
                     });
             }
         }
+        dialog_notice(ui, language, model.notice());
         ui.add_space(SECTION_GAP);
         ui.button(tr(language, Text::Close)).clicked()
     });

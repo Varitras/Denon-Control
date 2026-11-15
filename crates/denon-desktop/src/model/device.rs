@@ -967,8 +967,8 @@ mod tests {
         assert!(!model.take_speaker_setup_reread());
     }
 
-    /// Later than a confirmed source switch plus two HEOS replies, sooner than the core gives
-    /// up on a one-shot link (player list, now playing before a skip, the command).
+    /// Later than a confirmed source switch plus two HEOS replies, within the lock's three
+    /// (player list, now playing before a skip, the command).
     const HEOS_STILL_ANSWERING: f64 = 12.0;
 
     fn favourite() -> LibraryItem {
