@@ -1,14 +1,14 @@
 //! The library dialog: favourites, history and playlists of the HEOS account, read when shown
 //! or refreshed. Draws the model and reports what the user asked, never sends.
 
-use denon_core::{HistoryKind, LibraryItem, LibraryPage, LibrarySection, is_heos_source};
+use denon_core::{HistoryKind, LibraryPage, LibrarySection, is_heos_source};
 use eframe::egui::{Context, Id, Modal, ScrollArea, Ui};
 
 use super::header::{Answer, Question, confirm as ask};
 use super::widgets::dialog_notice;
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
-use crate::model::library::{LibraryFailure, LibraryView};
+use crate::model::library::{LibraryClick, LibraryFailure, LibraryQuestion, LibraryView};
 use crate::text::{Language, Text, tr};
 
 const MODAL_ID: &str = "heos-library";
@@ -31,26 +31,6 @@ const HISTORY_TABS: [(Text, HistoryKind); 2] = [
     (Text::LibraryStations, HistoryKind::Stations),
     (Text::LibraryTracks, HistoryKind::Tracks),
 ];
-
-/// Asked before the request goes out: switching the source and removing a favourite change
-/// more than the dialog shows.
-#[derive(Debug, Clone, PartialEq)]
-pub enum LibraryQuestion {
-    SwitchAndPlay(LibraryItem),
-    Remove(LibraryItem),
-}
-
-impl LibraryQuestion {
-    pub fn action(self) -> Action {
-        match self {
-            Self::SwitchAndPlay(item) => Action::PlayLibraryItem {
-                item,
-                switch_to_net: true,
-            },
-            Self::Remove(item) => Action::RemoveFavourite(item),
-        }
-    }
-}
 
 #[derive(Debug, Default)]
 pub struct LibraryResponse {
@@ -177,9 +157,16 @@ fn list(
                     ui.push_id(index, |ui| {
                         ui.horizontal(|ui| {
                             if ui.button(&item.name).clicked() {
-                                response.question = play(item, on_heos, &mut response.actions);
+                                match LibraryClick::of(item, on_heos) {
+                                    LibraryClick::Play(action) => response.actions.push(action),
+                                    LibraryClick::Ask(question) => {
+                                        response.question = Some(question);
+                                    }
+                                }
                             }
+                            // HEOS removes a favourite by its media id.
                             let remove = removable
+                                && item.ids.media_id.is_some()
                                 && ui.button(tr(language, Text::RemoveFavourite)).clicked();
                             if remove {
                                 response.question = Some(LibraryQuestion::Remove(item.clone()));
@@ -193,16 +180,4 @@ fn list(
                 ui.label(format!("+ {more} {}", tr(language, Text::QueueMore)));
             }
         });
-}
-
-/// Plays on the HEOS source at once; otherwise the user is asked to switch first.
-fn play(item: &LibraryItem, on_heos: bool, actions: &mut Vec<Action>) -> Option<LibraryQuestion> {
-    if !on_heos {
-        return Some(LibraryQuestion::SwitchAndPlay(item.clone()));
-    }
-    actions.push(Action::PlayLibraryItem {
-        item: item.clone(),
-        switch_to_net: false,
-    });
-    None
 }

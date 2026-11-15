@@ -3,6 +3,8 @@
 
 use denon_core::{Error, LibraryItem, LibraryPage, LibrarySection};
 
+use super::action::Action;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum LibraryView {
     Reading(LibrarySection),
@@ -34,6 +36,46 @@ impl From<&Error> for LibraryFailure {
     }
 }
 
+/// Asked before the request goes out: switching the source and removing a favourite change
+/// more than the dialog shows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LibraryQuestion {
+    SwitchAndPlay(LibraryItem),
+    Remove(LibraryItem),
+}
+
+impl LibraryQuestion {
+    pub fn action(self) -> Action {
+        match self {
+            Self::SwitchAndPlay(item) => Action::PlayLibraryItem {
+                item,
+                switch_to_net: true,
+            },
+            Self::Remove(item) => Action::RemoveFavourite(item),
+        }
+    }
+}
+
+/// What clicking an entry does: on the HEOS source it plays, otherwise the user is asked to
+/// switch first.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LibraryClick {
+    Play(Action),
+    Ask(LibraryQuestion),
+}
+
+impl LibraryClick {
+    pub fn of(item: &LibraryItem, on_heos: bool) -> Self {
+        if !on_heos {
+            return Self::Ask(LibraryQuestion::SwitchAndPlay(item.clone()));
+        }
+        Self::Play(Action::PlayLibraryItem {
+            item: item.clone(),
+            switch_to_net: false,
+        })
+    }
+}
+
 /// What a library action asks of HEOS; the bridge makes the matching handle call.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LibraryChange {
@@ -49,5 +91,42 @@ impl LibraryChange {
     /// The favourites list differs afterwards, so a shown list is read again.
     pub fn changes_favourites(&self) -> bool {
         matches!(self, Self::AddFavourite | Self::RemoveFavourite(_))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use denon_core::{LibraryIds, LibraryItemKind};
+
+    use super::*;
+
+    fn morning() -> LibraryItem {
+        LibraryItem {
+            name: "Morning".to_owned(),
+            kind: LibraryItemKind::Station,
+            ids: LibraryIds {
+                source_id: 1028,
+                container_id: None,
+                media_id: Some("s1".to_owned()),
+                preset: Some(1),
+            },
+        }
+    }
+
+    #[test]
+    fn an_entry_off_net_asks_before_playing() {
+        assert_eq!(
+            LibraryClick::of(&morning(), false),
+            LibraryClick::Ask(LibraryQuestion::SwitchAndPlay(morning()))
+        );
+    }
+
+    #[test]
+    fn an_entry_on_net_plays_at_once() {
+        let play = Action::PlayLibraryItem {
+            item: morning(),
+            switch_to_net: false,
+        };
+        assert_eq!(LibraryClick::of(&morning(), true), LibraryClick::Play(play));
     }
 }
