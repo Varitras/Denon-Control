@@ -15,6 +15,7 @@ use super::widgets::{
 use super::{ViewState, detail_rows, device_settings};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
+use crate::model::names::{custom_zone_name, quick_select_label};
 use crate::model::zone2_settings::{zone2_setting_rows, zone2_steppers};
 use crate::text::{Language, Text, decibels, tr};
 
@@ -56,7 +57,12 @@ fn zone_card(
     let pending = |control| model.pending().is_pending(control);
     let state = zone_state(model, zone);
     ui.push_id((model.name.as_str(), format!("{zone:?}")), |ui| {
-        card(ui, tr(language, zone_title(zone)), |ui| {
+        let label = tr(language, zone_title(zone));
+        let title = match custom_zone_name(model, zone, view.receiver_names) {
+            Some(name) => format!("{name} ({label})"),
+            None => label.to_owned(),
+        };
+        card(ui, &title, |ui| {
             let power = state.power.unwrap_or(false);
             let power_pending = pending(ControlId::ZonePower(zone));
             if let Some(on) = toggle_row(ui, tr(language, Text::Power), power, power_pending) {
@@ -78,7 +84,7 @@ fn zone_card(
                 } else {
                     zone2_source_row(ui, model, language, actions);
                 }
-                quick_select_row(ui, model, language, zone, actions);
+                quick_select_row(ui, model, view, zone, actions);
                 sleep_row(ui, model, language, zone, actions);
             });
             if zone == Zone::Zone2 {
@@ -271,10 +277,11 @@ fn zone2_source_row(
 fn quick_select_row(
     ui: &mut Ui,
     model: &DeviceModel,
-    language: Language,
+    view: &ViewState,
     zone: Zone,
     actions: &mut Vec<Action>,
 ) {
+    let language = view.language;
     let control = match zone {
         Zone::Main => ControlId::QuickSelect,
         Zone::Zone2 => ControlId::Zone2QuickSelect,
@@ -288,8 +295,16 @@ fn quick_select_row(
         }
         // The row lays out right to left, so the last slot goes first.
         for slot in QUICK_SELECT_SLOTS.rev() {
-            let button = Button::selectable(current == Some(slot), slot.to_string());
-            if ui.add_enabled(enabled, button).clicked() {
+            let label = quick_select_label(model, zone, slot, view.receiver_names);
+            let text = label
+                .custom_name
+                .map_or_else(|| slot.to_string(), str::to_owned);
+            let button = Button::selectable(current == Some(slot), text);
+            let mut response = ui.add_enabled(enabled, button);
+            if let Some(details) = &label.details {
+                response = response.on_hover_text(details);
+            }
+            if response.clicked() {
                 let action = match zone {
                     Zone::Main => Action::QuickSelect(slot),
                     Zone::Zone2 => Action::Zone2QuickSelect(slot),

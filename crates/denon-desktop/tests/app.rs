@@ -74,6 +74,7 @@ fn harness(app: DenonApp) -> Harness<'static, DenonApp> {
 fn problem_harness(folder: &Path) -> Harness<'static, DenonApp> {
     let state = DesktopState {
         language: Some(Language::English),
+        receiver_names: None,
     };
     save_state(folder, &state).expect("state");
     let mut harness = harness(DenonApp::start(Ok(folder.to_path_buf()), || {}));
@@ -145,6 +146,7 @@ impl Running {
         let folder = tempfile::tempdir().expect("temporary folder");
         let state = DesktopState {
             language: Some(Language::English),
+            receiver_names: None,
         };
         save_state(folder.path(), &state).expect("state");
         let configuration = Configuration {
@@ -320,6 +322,7 @@ fn a_bridge_without_all_devices_shows_a_plain_message() {
     let folder = tempfile::tempdir().expect("temporary folder");
     let state = DesktopState {
         language: Some(Language::English),
+        receiver_names: None,
     };
     save_state(folder.path(), &state).expect("state");
     let bridge = Bridge::start(Configuration { devices: vec![] }, || {});
@@ -417,6 +420,7 @@ impl Searching {
         let folder = tempfile::tempdir().expect("temporary folder");
         let state = DesktopState {
             language: Some(Language::English),
+            receiver_names: None,
         };
         save_state(folder.path(), &state).expect("state");
         if let Some(file) = file {
@@ -602,6 +606,7 @@ impl Editing {
         let folder = tempfile::tempdir().expect("temporary folder");
         let state = DesktopState {
             language: Some(Language::English),
+            receiver_names: None,
         };
         save_state(folder.path(), &state).expect("state");
         let text: String = devices

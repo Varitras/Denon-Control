@@ -7,12 +7,16 @@ use serde::{Deserialize, Serialize};
 use crate::text::Language;
 
 pub const STATE_FILE: &str = "denon-desktop.state.toml";
+/// Shown unless switched off: factory names keep the app's own labels anyway.
+pub const RECEIVER_NAMES_BY_DEFAULT: bool = true;
 const TEMPORARY_SUFFIX: &str = ".tmp";
 
 /// Choices the window remembers between runs; the user's `config.toml` is never rewritten.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopState {
     pub language: Option<Language>,
+    /// Whether zone and quick select names from the receiver are shown; `None` until chosen.
+    pub receiver_names: Option<bool>,
 }
 
 /// A missing or unreadable state file is not an error: the window starts with defaults.
@@ -50,6 +54,7 @@ mod tests {
         let folder = tempfile::tempdir().expect("temporary folder");
         let state = DesktopState {
             language: Some(Language::German),
+            receiver_names: Some(false),
         };
         save_state(folder.path(), &state).expect("save");
         assert_eq!(load_state(folder.path()), state);

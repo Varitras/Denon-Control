@@ -150,7 +150,7 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `read favourites`, `read history [stations\|tracks]`, `read playlists` | Your HEOS favourites, recently played stations (or tracks) and playlists, numbered; up to 100 are listed and the rest counted. The receiver must be signed in to a HEOS account (in the HEOS app). |
 | `read speaker-map` | The speaker configuration. |
 | `read speaker-setup` | The speaker setup: configuration, level and distance per speaker (with the unit of the receiver's Web Control setting), crossovers (in Hz, or `full_band`) and the tactile transducer. |
-| `read snapshot` | Complete state and capabilities, including MAC address, firmware versions, the sound details with their availability, the device details and services, the zone 2 settings, and the serial number (known only once the receiver has sent it on its own). |
+| `read snapshot` | Complete state and capabilities, including MAC address, firmware versions, the sound details with their availability, the device details and services, the zone and quick select names with each slot's source, the zone 2 settings, and the serial number (known only once the receiver has sent it on its own). |
 | `devices` | List the configured devices and the file they came from. |
 | `discover [host]` | Without a host, search the local network for receivers (sent from every active IPv4 network interface) and print a `config.toml` snippet (MAC address included when the receiver reports one). With a host, find further receivers through HEOS, starting from that known host. |
 
@@ -225,7 +225,7 @@ and keeps its files next to the executable:
 | `config.toml` | The receivers, in the format shown above. Read at start; written by the setup screen and by the device menu (see below). |
 | `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every change the app makes to it and by **Set up again**. Never overwritten or deleted by the app. |
 | `denon-desktop.log` | Log; when the app starts, a file above 1 MB is first rolled to `denon-desktop.log.1`. |
-| `denon-desktop.state.toml` | The chosen language. |
+| `denon-desktop.state.toml` | The chosen language and whether names from the receiver are shown. |
 
 The app needs no file editing, and the setup and message screens have the **DE | EN** switch
 too. Without a `config.toml` it opens the setup screen, which searches the local network by
@@ -310,7 +310,11 @@ visible but dimmed with the note "Reconnecting…", and nothing is sent until th
 
 Volume above 0 dB is refused unless **Allow loud** is on. The switch applies to the open window
 only and is never stored. The language switch **DE | EN** in the header changes the language at
-once and remembers it; the first start follows the Windows display language. Dragging the volume
+once and remembers it; the first start follows the Windows display language. **Settings** →
+**Show names from the receiver** (on unless switched off, remembered like the language) shows
+the names given on the receiver: a renamed zone titles its card ("Living room (Main zone)"), a
+renamed main zone quick select slot labels its button, and hovering a slot shows its name and
+source. Factory names keep the app's own labels. Dragging the volume
 slider sends at most one command per 100 ms and ends on the value where it was released.
 
 If the folder is not writable, no log file is written and the app runs without one. Closing the

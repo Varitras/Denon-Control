@@ -31,6 +31,8 @@ pub struct ViewState {
     pub loud: bool,
     /// Whether the dark theme is applied.
     pub dark: bool,
+    /// Whether zone and quick select names from the receiver are shown.
+    pub receiver_names: bool,
 }
 
 #[cfg(any(test, feature = "test-support"))]

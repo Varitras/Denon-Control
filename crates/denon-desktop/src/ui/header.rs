@@ -24,6 +24,8 @@ pub enum HeaderRequest {
     Select(usize),
     Language(Language),
     Loud(bool),
+    /// Show or hide zone and quick select names from the receiver.
+    ReceiverNames(bool),
     /// Ask before switching the selected receiver off as a whole.
     AskSystemPowerOff,
     /// Open the search for receivers over the dashboard.
@@ -69,8 +71,9 @@ pub fn show(
             .with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let language = language_switch(ui, view.language).map(HeaderRequest::Language);
                 let loud = loud_switch(ui, view);
+                let settings = settings_menu(ui, view);
                 let menu = device_menu(ui, devices.get(selected), view.language);
-                language.or(loud).or(menu)
+                language.or(loud).or(settings).or(menu)
             })
             .inner;
         tab.or(settings)
@@ -134,6 +137,19 @@ fn loud_switch(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
     let requested = toggle(ui, label, view.loud, true);
     ui.label(label);
     requested.map(HeaderRequest::Loud)
+}
+
+/// Window settings that are stored between runs, apart from the language.
+fn settings_menu(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
+    let mut request = None;
+    ui.menu_button(tr(view.language, Text::Settings), |ui| {
+        let mut shown = view.receiver_names;
+        let label = tr(view.language, Text::ShowReceiverNames);
+        if ui.checkbox(&mut shown, label).changed() {
+            request = Some(HeaderRequest::ReceiverNames(shown));
+        }
+    });
+    request
 }
 
 fn device_menu(
