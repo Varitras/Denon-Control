@@ -324,6 +324,10 @@ async fn read_from(
             if let Ok(services) = handle.read_device_services().await {
                 snapshot.state.set_device_services(services);
             }
+            // Read in the background after going online too; the snapshot must not miss them.
+            if let Ok(names) = handle.read_receiver_names().await {
+                snapshot.state.set_receiver_names(names);
+            }
             // Optional like the other HTTP reads: without it the availability stays unknown.
             if let Ok(availability) = handle.read_sound_detail_availability().await {
                 snapshot.state.set_sound_detail_availability(availability);

@@ -52,6 +52,8 @@ texts! {
     SleepOff => ("Aus", "Off"),
     QuickSelect => ("Schnellwahl", "Quick select"),
     AllowLoud => ("Laut erlauben", "Allow loud"),
+    Settings => ("Einstellungen", "Settings"),
+    ShowReceiverNames => ("Namen vom Receiver anzeigen", "Show names from the receiver"),
     ZoneIsOff => ("Zone ist aus", "Zone is off"),
     Reconnecting => ("Verbindung wird wiederhergestellt…", "Reconnecting…"),
     ReceiverDidNotConfirm => ("Receiver hat nicht bestätigt – Zone im Standby?", "Receiver did not confirm – zone in standby?"),

@@ -8,6 +8,7 @@ use crate::change::{
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::device_services::DeviceServices;
+use crate::receiver_names::ReceiverNames;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::{Availability, center_spread_availability};
 use crate::speaker_setup::SpeakerSetup;
@@ -105,6 +106,8 @@ pub struct DeviceSettings {
     pub details: BTreeMap<DeviceDetailKind, DeviceDetail>,
     /// From AppCommand0300, read once per connection.
     pub services: DeviceServices,
+    /// From AppCommand, read once per connection.
+    pub names: ReceiverNames,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -435,6 +438,14 @@ impl ReceiverState {
         }
         self.device.services = services;
         Some(Changed::DeviceServices(services))
+    }
+
+    pub fn set_receiver_names(&mut self, names: ReceiverNames) -> Option<Changed> {
+        if self.device.names == names {
+            return None;
+        }
+        self.device.names = names.clone();
+        Some(Changed::ReceiverNames(names))
     }
 
     pub fn set_speaker_map(&mut self, map: SpeakerMap) -> Option<Changed> {

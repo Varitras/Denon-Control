@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
+use denon_core::QuickSelectName;
 use denon_core::{
     AutoStandby, Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
     ConnectionState, CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind, DimmerLevel,
@@ -2203,4 +2204,79 @@ fn a_favourite_without_media_id_offers_no_removal() {
             .query_by_label(english(Text::RemoveFavourite))
             .is_none()
     );
+}
+
+fn with_names(main_zone: &str, quick_select: Option<(&str, &str)>) -> DeviceModel {
+    let mut model = living_room();
+    let names = &mut model.state.device.names;
+    names.main_zone = Some(main_zone.to_owned());
+    if let Some((name, source)) = quick_select {
+        names.quick_selects.insert(
+            1,
+            QuickSelectName {
+                name: name.to_owned(),
+                source: Some(source.to_owned()),
+            },
+        );
+    }
+    model
+}
+
+fn custom_title() -> String {
+    format!("Living room ({})", english(Text::MainZone))
+}
+
+#[test]
+fn a_renamed_zone_titles_its_card() {
+    let harness = harness(vec![with_names("Living room", None)], WIDE);
+    assert!(harness.query_by_label(&custom_title()).is_some());
+}
+
+/// The receiver's English factory names would replace the app's own labels in either language.
+#[test]
+fn factory_names_keep_the_apps_labels() {
+    let harness = harness(
+        vec![with_names("MAIN ZONE", Some(("Quick Select 1", "CBL/SAT")))],
+        WIDE,
+    );
+    assert!(harness.query_by_label(english(Text::MainZone)).is_some());
+    assert!(harness.query_by_label("MAIN ZONE").is_none());
+    assert!(harness.query_by_label("Quick Select 1").is_none());
+}
+
+#[test]
+fn a_renamed_quick_select_labels_its_button() {
+    let harness = harness(
+        vec![with_names("MAIN ZONE", Some(("Film", "Blu-ray")))],
+        WIDE,
+    );
+    assert!(harness.query_by_label("Film").is_some());
+}
+
+#[test]
+fn receiver_names_can_be_switched_off_in_the_settings() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let mut harness = harness_in(
+        vec![with_names("Living room", None)],
+        Language::English,
+        WIDE,
+        folder.path(),
+    );
+    assert!(harness.query_by_label(&custom_title()).is_some());
+    harness.get_by_label(english(Text::Settings)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_label(english(Text::ShowReceiverNames))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(&custom_title()).is_none());
+    assert!(harness.query_by_label(english(Text::MainZone)).is_some());
+    assert_eq!(load_state(folder.path()).receiver_names, Some(false));
+}
+
+#[test]
+fn receiver_names_are_shown_by_default() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let dashboard = Dashboard::new(Language::English, folder.path().to_path_buf());
+    assert!(dashboard.view.receiver_names);
 }

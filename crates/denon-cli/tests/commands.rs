@@ -1441,3 +1441,16 @@ async fn a_number_beyond_the_listed_entries_names_the_limit() {
     assert!(result.stderr.contains("first 100"), "{}", result.stderr);
     assert!(played_from_library(&receivers[0]).is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn read_snapshot_names_zones_and_quick_selects() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "snapshot"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let snapshot: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    let names = &snapshot["device_settings"]["names"];
+    assert_eq!(names["main_zone"], "MAIN ZONE", "{names}");
+    assert_eq!(names["quick_selects"][0]["slot"], 1, "{names}");
+    assert_eq!(names["quick_selects"][0]["source"], "CBL/SAT", "{names}");
+}

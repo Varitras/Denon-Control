@@ -40,6 +40,11 @@ const APP_COMMAND_FIXTURES: &[(&str, &str)] = &[
         "GetAllZoneVolume",
         fixture!("http/appcommand_GetAllZoneVolume.xml"),
     ),
+    ("GetZoneName", fixture!("http/appcommand_GetZoneName.xml")),
+    (
+        "GetQuickSelectName",
+        fixture!("http/appcommand_GetQuickSelectName.xml"),
+    ),
     (
         "GetSourceRename",
         fixture!("http/appcommand_GetSourceRename.xml"),

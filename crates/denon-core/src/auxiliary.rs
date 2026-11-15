@@ -10,11 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use denon_protocol::{
     Availability, Capabilities, DeviceServices, DiracSlot, KnownSoundModeCategory, KnownSource,
-    MAXIMUM_APP_COMMANDS_PER_REQUEST, NowPlaying, SOUND_DETAIL_AVAILABILITY, SoundDetailKind,
-    Source, SpeakerMap, VolumeDisplay, WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE, XmlElement,
-    app_command_request, device_services_request, parse_app_command_response, parse_audyssey_setup,
-    parse_device_info, parse_device_services, parse_dirac_slots, parse_sound_detail_availability,
-    parse_speaker_map, parse_status_lite, parse_web_sound_mode_list, parse_xml_tree,
+    MAXIMUM_APP_COMMANDS_PER_REQUEST, NowPlaying, ReceiverNames, SOUND_DETAIL_AVAILABILITY,
+    SoundDetailKind, Source, SpeakerMap, VolumeDisplay, WEB_SOUND_MODE_AREA,
+    WEB_SOUND_MODE_LIST_TYPE, XmlElement, app_command_request, device_services_request,
+    parse_app_command_response, parse_audyssey_setup, parse_device_info, parse_device_services,
+    parse_dirac_slots, parse_receiver_names, parse_sound_detail_availability, parse_speaker_map,
+    parse_status_lite, parse_web_sound_mode_list, parse_xml_tree, receiver_names_request,
     sound_detail_availability_requests, web_sound_mode_category_query, web_sound_mode_entry_query,
 };
 use tokio::sync::{Mutex, MutexGuard, OnceCell, mpsc, watch};
@@ -298,6 +299,14 @@ impl Auxiliary {
         let url = http.url(self.ports.device_info, APP_COMMAND_0300_PATH);
         let body = http.post_xml(&url, device_services_request()).await?;
         Ok(parse_device_services(&parse_app_command_response(&body)?))
+    }
+
+    pub(crate) async fn read_receiver_names(&self) -> Result<ReceiverNames, Error> {
+        let _turn = self.take_turn().await?;
+        let http = self.http()?;
+        let url = http.url(self.ports.device_info, APP_COMMAND_PATH);
+        let body = http.post_xml(&url, receiver_names_request()).await?;
+        Ok(parse_receiver_names(&parse_app_command_response(&body)?))
     }
 
     pub(crate) async fn read_now_playing(&self) -> Result<Option<NowPlaying>, Error> {

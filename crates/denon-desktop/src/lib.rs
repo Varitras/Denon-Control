@@ -20,7 +20,7 @@ use eframe::egui::{Context, Theme, Ui};
 use crate::model::action::Action;
 use crate::model::device::DeviceModel;
 use crate::model::library::LibraryQuestion;
-use crate::settings::{DesktopState, save_state};
+use crate::settings::{DesktopState, RECEIVER_NAMES_BY_DEFAULT, load_state, save_state};
 use crate::text::Language;
 use crate::ui::device_dialog::DialogKind;
 use crate::ui::header::{self, Answer, HeaderRequest};
@@ -63,12 +63,16 @@ pub struct Dashboard {
 
 impl Dashboard {
     pub fn new(language: Language, state_folder: PathBuf) -> Self {
+        let receiver_names = load_state(&state_folder)
+            .receiver_names
+            .unwrap_or(RECEIVER_NAMES_BY_DEFAULT);
         Self {
             selected: 0,
             view: ViewState {
                 language,
                 loud: false,
                 dark: true,
+                receiver_names,
             },
             state_folder,
             confirming_power_off: None,
@@ -194,6 +198,10 @@ impl Dashboard {
         match request {
             HeaderRequest::Select(index) => self.selected = index,
             HeaderRequest::Loud(loud) => self.view.loud = loud,
+            HeaderRequest::ReceiverNames(shown) => {
+                self.view.receiver_names = shown;
+                self.store_state();
+            }
             HeaderRequest::Language(language) => self.change_language(language),
             HeaderRequest::SearchForReceivers => self.search_requested = true,
             HeaderRequest::ShowDeviceInfo => {
@@ -221,11 +229,17 @@ impl Dashboard {
     /// Applies and stores the language chosen on any screen.
     pub fn change_language(&mut self, language: Language) {
         self.view.language = language;
+        self.store_state();
+    }
+
+    /// Every remembered choice at once, so storing one keeps the others.
+    fn store_state(&self) {
         let state = DesktopState {
-            language: Some(language),
+            language: Some(self.view.language),
+            receiver_names: Some(self.view.receiver_names),
         };
         if let Err(error) = save_state(&self.state_folder, &state) {
-            tracing::warn!(%error, "cannot store the language choice");
+            tracing::warn!(%error, "cannot store the window settings");
         }
     }
 
