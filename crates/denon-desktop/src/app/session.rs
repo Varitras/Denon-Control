@@ -294,6 +294,7 @@ mod tests {
     use crate::model::device::Notice;
     use crate::model::library::{LibraryFailure, LibraryView};
     use crate::model::pending::PENDING_TIMEOUT_SECONDS;
+    use crate::model::sources::{ReadState, SourcesRead, SourcesView};
 
     const DEVICE: &str = "Living room";
     const WAIT_DEADLINE: Duration = Duration::from_secs(30);
@@ -575,6 +576,97 @@ mod tests {
                 )
             })
             .await;
+    }
+
+    fn sources_view(fixture: &Fixture) -> Option<&SourcesView> {
+        fixture.session.models()[0].sources.as_ref()
+    }
+
+    fn is_sources_read(view: Option<&SourcesView>) -> bool {
+        let state = match view {
+            Some(SourcesView::Sources { state, .. })
+            | Some(SourcesView::Level { state, .. })
+            | Some(SourcesView::Search { state, .. }) => state,
+            None => return false,
+        };
+        *state != ReadState::Reading
+    }
+
+    #[tokio::test]
+    async fn opening_the_sources_tab_reads_the_sources() {
+        let mut fixture = Fixture::online().await;
+        fixture.session.read_sources(DEVICE, SourcesRead::List);
+        fixture
+            .receive_until(|session| is_sources_read(session.models()[0].sources.as_ref()))
+            .await;
+        let Some(SourcesView::Sources { sources, .. }) = sources_view(&fixture) else {
+            panic!("the sources");
+        };
+        assert!(sources.iter().any(|source| source.name == "TuneIn"));
+        assert!(sources.iter().all(|source| source.name != "Favorites"));
+    }
+
+    #[tokio::test]
+    async fn opening_a_container_reads_its_level() {
+        let mut fixture = Fixture::online().await;
+        let location = denon_core::BrowseLocation::source(3, "TuneIn");
+        fixture
+            .session
+            .read_sources(DEVICE, SourcesRead::Level { location, start: 0 });
+        fixture
+            .receive_until(|session| is_sources_read(session.models()[0].sources.as_ref()))
+            .await;
+        let Some(SourcesView::Level {
+            entries, criteria, ..
+        }) = sources_view(&fixture)
+        else {
+            panic!("a level");
+        };
+        assert!(entries.iter().any(|entry| entry.name == "Trending"));
+        assert_eq!(criteria.len(), 1, "the source's search criteria");
+    }
+
+    #[tokio::test]
+    async fn queue_modes_reach_the_bridge() {
+        let mut fixture = Fixture::online().await;
+        fixture.simulator.inject_line("SINET");
+        fixture
+            .receive_until(|session| {
+                session.models()[0].state.main.source == Some(Source::Known(KnownSource::Network))
+            })
+            .await;
+        let song = denon_core::BrowseEntry {
+            name: "Song 1".to_owned(),
+            kind: denon_core::BrowseEntryKind::Track,
+            ids: denon_core::LibraryIds {
+                source_id: -1000,
+                container_id: Some("usb1/all".to_owned()),
+                media_id: Some("usb1/all/t-1".to_owned()),
+                preset: None,
+            },
+            playable: true,
+            container: false,
+        };
+        let action = Action::PlayBrowseEntry {
+            entry: song,
+            mode: denon_core::QueueMode::AddToEnd,
+            switch_to_net: false,
+        };
+        fixture
+            .session
+            .dispatch(vec![(DEVICE.to_owned(), action)], FIRST_SEND, false);
+        let is_pending =
+            |session: &Session| session.models()[0].pending().is_pending(ControlId::Library);
+        fixture.receive_until(|session| !is_pending(session)).await;
+        assert!(
+            fixture
+                .simulator
+                .heos_library_requests()
+                .iter()
+                .any(|request| request.ends_with("aid=3")),
+            "{:?}",
+            fixture.simulator.heos_library_requests()
+        );
     }
 
     #[test]
