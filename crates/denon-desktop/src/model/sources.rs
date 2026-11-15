@@ -521,6 +521,34 @@ mod tests {
         }
     }
 
+    /// A next page that failed kept the entries shown, but Load more was gone until Refresh,
+    /// which read everything again from the first page.
+    #[test]
+    fn a_failed_next_page_can_be_asked_again() {
+        let read = SourcesRead::Level {
+            location: tunein(),
+            start: 0,
+        };
+        let mut view = Some(SourcesView::reading(&read));
+        apply_answer(
+            &mut view,
+            &read,
+            Ok(SourcesAnswer::Page(level_page(&["A", "B"], 0, 3))),
+        );
+        let next = view
+            .as_ref()
+            .and_then(SourcesView::more)
+            .expect("load more");
+        begin_read(&mut view, &next);
+        let timeout = denon_core::Error::Connection("no reply".to_owned());
+        apply_answer(&mut view, &next, Err(timeout));
+        assert_eq!(view.as_ref().and_then(SourcesView::more), Some(next));
+        let Some(SourcesView::Level { entries, .. }) = &view else {
+            panic!("a level: {view:?}");
+        };
+        assert_eq!(entries.len(), 2);
+    }
+
     /// One entry of the first page was left out: the next page starts after it, at 3.
     #[test]
     fn load_more_starts_where_heos_left_off() {
