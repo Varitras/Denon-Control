@@ -7,12 +7,14 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use denon_protocol::{
-    ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND,
-    GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND, HEOS_SCHEME, HeosMessage,
-    HeosPlayer, HeosResult, LibraryPage, LibraryRequest, LibrarySection, MediaKind, MusicSources,
-    NowPlaying, PLAYER_ID_KEY, PlayMode, PlayState, PlaybackCommand, QueueEntry,
-    REGISTER_FOR_CHANGE_EVENTS_COMMAND, heos_library_page, heos_music_sources, heos_now_playing,
-    heos_play_mode, heos_play_state, heos_players, heos_queue, parse_heos_line, queue_request,
+    BrowsePage, BrowseRequest, ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND,
+    GET_NOW_PLAYING_COMMAND, GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND,
+    HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, LibraryPage, LibraryRequest, LibrarySection,
+    MediaKind, MusicSource, MusicSources, NowPlaying, PLAYER_ID_KEY, PlayMode, PlayState,
+    PlaybackCommand, QueueEntry, REGISTER_FOR_CHANGE_EVENTS_COMMAND, SearchCriterion,
+    heos_browse_page, heos_library_page, heos_music_source_list, heos_music_sources,
+    heos_now_playing, heos_play_mode, heos_play_state, heos_players, heos_queue,
+    heos_search_criteria, heos_search_page, parse_heos_line, queue_request,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -39,6 +41,15 @@ const ERROR_ID_KEY: &str = "eid";
 /// HEOS CLI specification, error id 8 "User not logged in"; not measured (the account was
 /// signed in during the device probe).
 const SIGNED_OUT_ERROR_ID: &str = "8";
+
+/// What a browse request answers, before the handle hands out the part each call needs.
+#[derive(Debug)]
+pub(crate) enum BrowseAnswer {
+    Sources(Vec<MusicSource>),
+    Page(BrowsePage),
+    Criteria(Vec<SearchCriterion>),
+    Done,
+}
 
 pub(crate) struct HeosLink {
     reader: BufReader<OwnedReadHalf>,
@@ -217,6 +228,38 @@ impl HeosLink {
         Err(Error::Unsupported(
             "only a playing station can be saved as a favourite".to_owned(),
         ))
+    }
+
+    /// One browse, search or play; a refused top level of a source is reported as the service
+    /// being unavailable, since a mis-escaped container gave the same `eid=12` (2026-11-15).
+    pub(crate) async fn browse_request(
+        &mut self,
+        request: &BrowseRequest,
+    ) -> Result<BrowseAnswer, Error> {
+        let line = request.request(self.own_player_id()?);
+        let reply = self.request(&line).await;
+        let reply = match (request, reply) {
+            (BrowseRequest::Browse { location, .. }, Err(Error::DeviceReported(text)))
+                if location.containers.is_empty() && location.parent.is_none() =>
+            {
+                return Err(Error::HeosServiceUnavailable(text));
+            }
+            (_, reply) => reply?,
+        };
+        let answer = match request {
+            BrowseRequest::Sources => BrowseAnswer::Sources(heos_music_source_list(&reply)?),
+            BrowseRequest::Browse { location, .. } => {
+                BrowseAnswer::Page(heos_browse_page(&reply, location)?)
+            }
+            BrowseRequest::SearchCriteria { .. } => {
+                BrowseAnswer::Criteria(heos_search_criteria(&reply)?)
+            }
+            BrowseRequest::Search { source_id, .. } => {
+                BrowseAnswer::Page(heos_search_page(&reply, *source_id)?)
+            }
+            BrowseRequest::Play { .. } => BrowseAnswer::Done,
+        };
+        Ok(answer)
     }
 
     /// The next event: one that arrived during a reply first, then the connection's next line.

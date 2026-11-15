@@ -20,6 +20,7 @@ use eframe::egui::{Context, Theme, Ui};
 use crate::model::action::Action;
 use crate::model::device::DeviceModel;
 use crate::model::library::LibraryQuestion;
+use crate::model::sources::SourcesRead;
 use crate::settings::{DesktopState, RECEIVER_NAMES_BY_DEFAULT, load_state, save_state};
 use crate::text::Language;
 use crate::ui::device_dialog::DialogKind;
@@ -52,6 +53,8 @@ pub struct Dashboard {
     showing_library: Option<String>,
     /// A library section to read, or `None` once the dialog closed; the app answers it.
     library_request: Option<(String, Option<LibrarySection>)>,
+    /// A read for the library dialog's Sources tab; the app answers it.
+    sources_request: Option<(String, SourcesRead)>,
     /// A library request held back until the user answers, with its device.
     confirming_library: Option<(String, LibraryQuestion)>,
     /// The device menu asked for the search for receivers; the app answers it.
@@ -84,6 +87,7 @@ impl Dashboard {
             speaker_setup_read_requested: None,
             showing_library: None,
             library_request: None,
+            sources_request: None,
             confirming_library: None,
             search_requested: false,
             dialog_requested: None,
@@ -135,6 +139,11 @@ impl Dashboard {
         self.library_request.take()
     }
 
+    /// The Sources tab's read for which device since the last call.
+    pub fn take_sources_request(&mut self) -> Option<(String, SourcesRead)> {
+        self.sources_request.take()
+    }
+
     /// The dialog's requests go to its device, whichever tab is shown.
     fn library(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<(String, Action)> {
         let Some(name) = &self.showing_library else {
@@ -148,6 +157,9 @@ impl Dashboard {
         let response = ui::library::show(ctx, self.view.language, model);
         if let Some(section) = response.read {
             self.library_request = Some((name.clone(), Some(section)));
+        }
+        if let Some(read) = response.sources {
+            self.sources_request = Some((name.clone(), read));
         }
         if let Some(question) = response.question {
             self.confirming_library = Some((name.clone(), question));

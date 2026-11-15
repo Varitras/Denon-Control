@@ -16,6 +16,10 @@ pub enum Error {
     /// HEOS needs a signed-in account for this request; the text is HEOS's own.
     #[error("HEOS account not signed in: {0}")]
     HeosSignedOut(String),
+    /// A music service refused its top level, as Amazon did without a sign-in (2026-11-15);
+    /// the text is HEOS's own.
+    #[error("HEOS service not available: {0}")]
+    HeosServiceUnavailable(String),
     #[error("unreadable value: {raw:?}")]
     Unreadable { raw: String },
     #[error("malformed payload: {0}")]

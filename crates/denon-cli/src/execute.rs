@@ -3,15 +3,15 @@
 use std::io::Write;
 
 use denon_core::{
-    DeviceConfiguration, LibraryItem, LibrarySection, NOT_ON_HEOS_SOURCE, PlaybackCommand,
-    ReceiverHandle, Startup,
+    BrowsePage, DeviceConfiguration, LibraryItem, LibrarySection, MusicSource, NOT_ON_HEOS_SOURCE,
+    PlaybackCommand, ReceiverHandle, SearchCriterion, Startup,
 };
 
 use crate::arguments::{FavouriteAction, PlayItem, ReadAction};
 use crate::connector::Connector;
 use crate::output::{self, CommandResult, SnapshotReport, StatusReport};
 use crate::settings::Selection;
-use crate::translate::{self, Request};
+use crate::translate::{self, Request, SearchPlay};
 use crate::{CliError, Outcome};
 
 /// Sends the request's commands one after the other and stops at the first failure, or before
@@ -83,8 +83,8 @@ pub async fn play_library(
     let handle = connector.connect(device, Startup::Commands).await?;
     let result = play_from(&handle, item).await;
     handle.shutdown().await;
-    let entry = result?;
-    let done = format!("play {}", entry.name);
+    let name = result?;
+    let done = format!("play {name}");
     Ok(output::write_library_result(
         stdout,
         &device.name,
@@ -96,20 +96,132 @@ pub async fn play_library(
 /// A CLI cannot ask before switching the source, so it switches only when told to.
 /// The source is checked here, before HEOS is asked anything, so the hint names only that
 /// refusal; the core's own refusals pass through as they are.
-async fn play_from(handle: &ReceiverHandle, item: &PlayItem) -> Result<LibraryItem, CliError> {
-    let (section, number, switch_to_net) = translate::play_target(item);
-    if !switch_to_net && !handle.plays_heos_source().await? {
-        return Err(CliError::Refused(format!(
-            "{NOT_ON_HEOS_SOURCE}; add --switch-to-net to switch to NET and play"
-        )));
+async fn play_from(handle: &ReceiverHandle, item: &PlayItem) -> Result<String, CliError> {
+    if let Some(search) = translate::search_play_target(item) {
+        require_net_or_switch(handle, search.switch_to_net).await?;
+        return play_search_hit(handle, &search).await;
     }
+    let Some((section, number, switch_to_net)) = translate::play_target(item) else {
+        return Err(CliError::Usage("nothing to play".to_owned()));
+    };
+    require_net_or_switch(handle, switch_to_net).await?;
     let entry = numbered(handle, section, number).await?;
     if switch_to_net {
         handle.select_source_and_play(&entry).await?;
-        return Ok(entry);
+        return Ok(entry.name);
     }
     handle.play_library_item(&entry).await?;
-    Ok(entry)
+    Ok(entry.name)
+}
+
+async fn require_net_or_switch(
+    handle: &ReceiverHandle,
+    switch_to_net: bool,
+) -> Result<(), CliError> {
+    if switch_to_net || handle.plays_heos_source().await? {
+        return Ok(());
+    }
+    Err(CliError::Refused(format!(
+        "{NOT_ON_HEOS_SOURCE}; add --switch-to-net to switch to NET and play"
+    )))
+}
+
+async fn play_search_hit(
+    handle: &ReceiverHandle,
+    search: &SearchPlay<'_>,
+) -> Result<String, CliError> {
+    let page = search_hits(handle, search.source, search.text, search.criterion).await?;
+    let (count, total) = (page.entries.len(), page.total);
+    let entry = search
+        .number
+        .checked_sub(1)
+        .and_then(|index| page.entries.into_iter().nth(index))
+        .ok_or_else(|| missing_entry(search.number, count, total))?;
+    if search.switch_to_net {
+        handle
+            .select_source_and_play_entry(&entry, search.mode)
+            .await?;
+        return Ok(entry.name);
+    }
+    handle.play_entry(&entry, search.mode).await?;
+    Ok(entry.name)
+}
+
+/// Lists the first page of hits of a search in the source named `source`.
+pub async fn search(
+    connector: &Connector,
+    device: &DeviceConfiguration,
+    source: &str,
+    text: &str,
+    criterion: Option<&str>,
+    json: bool,
+    stdout: &mut impl Write,
+) -> Result<(), CliError> {
+    let handle = connector.connect(device, Startup::Commands).await?;
+    let result = search_hits(&handle, source, text, criterion).await;
+    handle.shutdown().await;
+    Ok(output::write_browse_page(stdout, &result?, json)?)
+}
+
+/// Names are matched without case and spaces (`tunein`, `local music`).
+fn normalised(name: &str) -> String {
+    name.chars()
+        .filter(|character| !character.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+async fn search_hits(
+    handle: &ReceiverHandle,
+    source: &str,
+    text: &str,
+    criterion: Option<&str>,
+) -> Result<BrowsePage, CliError> {
+    let sources: Vec<MusicSource> = handle
+        .music_sources()
+        .await?
+        .into_iter()
+        .filter(MusicSource::is_browsable)
+        .collect();
+    let wanted = normalised(source);
+    let Some(found) = sources
+        .iter()
+        .find(|known| normalised(&known.name) == wanted)
+    else {
+        let known: Vec<&str> = sources.iter().map(|known| known.name.as_str()).collect();
+        return Err(CliError::Refused(format!(
+            "there is no music source {source:?}; known: {}",
+            known.join(", ")
+        )));
+    };
+    let criteria = handle.search_criteria(found.id).await?;
+    let chosen = match criterion {
+        Some(name) => criteria
+            .iter()
+            .find(|offered| normalised(&offered.name) == normalised(name)),
+        None => criteria.first(),
+    };
+    let Some(chosen) = chosen else {
+        return Err(no_search(&found.name, criterion, &criteria));
+    };
+    Ok(handle.search(found.id, chosen.id, text, 0).await?)
+}
+
+/// Amazon offered no criteria without a sign-in (2026-11-15).
+fn no_search(source: &str, asked: Option<&str>, offered: &[SearchCriterion]) -> CliError {
+    if let Some(asked) = asked.filter(|_| !offered.is_empty()) {
+        let names: Vec<&str> = offered
+            .iter()
+            .map(|criterion| criterion.name.as_str())
+            .collect();
+        return CliError::Refused(format!(
+            "{source} has no search criterion {asked:?}; it offers: {}",
+            names.join(", ")
+        ));
+    }
+    CliError::Refused(format!(
+        "{source} offers no search here; a streaming service needs a sign-in in the HEOS app"
+    ))
 }
 
 pub async fn favourite(

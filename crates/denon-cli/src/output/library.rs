@@ -4,19 +4,21 @@ use denon_core::{LibraryItemKind, LibraryPage};
 use serde::Serialize;
 
 use super::layout::{LABEL_GAP, one_line, write_json};
+
+const NO_ENTRIES: &str = "No entries";
 use super::media::{CONFIRMED, PlaybackResultJson};
 
 #[derive(Serialize)]
-struct LibraryEntryJson<'a> {
-    number: usize,
-    name: &'a str,
-    kind: &'static str,
+pub(super) struct LibraryEntryJson<'a> {
+    pub(super) number: usize,
+    pub(super) name: &'a str,
+    pub(super) kind: &'static str,
 }
 
 #[derive(Serialize)]
-struct LibraryPageJson<'a> {
-    items: Vec<LibraryEntryJson<'a>>,
-    total: usize,
+pub(super) struct LibraryPageJson<'a> {
+    pub(super) items: Vec<LibraryEntryJson<'a>>,
+    pub(super) total: usize,
 }
 
 fn kind_name(kind: LibraryItemKind) -> &'static str {
@@ -33,33 +35,44 @@ pub fn write_library_page(
     page: &LibraryPage,
     json: bool,
 ) -> io::Result<()> {
+    let entries: Vec<(&str, &'static str)> = page
+        .items
+        .iter()
+        .map(|item| (item.name.as_str(), kind_name(item.kind)))
+        .collect();
+    write_numbered(stdout, &entries, page.total, NO_ENTRIES, json)
+}
+
+/// One numbered line per `(name, kind)`; what HEOS has beyond them is counted, not listed.
+pub(super) fn write_numbered(
+    stdout: &mut impl Write,
+    entries: &[(&str, &'static str)],
+    total: usize,
+    empty: &str,
+    json: bool,
+) -> io::Result<()> {
     if json {
-        let items = page
-            .items
+        let items = entries
             .iter()
             .enumerate()
-            .map(|(index, item)| LibraryEntryJson {
+            .map(|(index, (name, kind))| LibraryEntryJson {
                 number: index + 1,
-                name: &item.name,
-                kind: kind_name(item.kind),
+                name,
+                kind,
             })
             .collect();
-        let report = LibraryPageJson {
-            items,
-            total: page.total,
-        };
-        return write_json(stdout, &report);
+        return write_json(stdout, &LibraryPageJson { items, total });
     }
-    if page.items.is_empty() {
-        return writeln!(stdout, "No entries");
+    if entries.is_empty() {
+        return writeln!(stdout, "{empty}");
     }
-    let width = page.items.len().to_string().len();
-    for (index, item) in page.items.iter().enumerate() {
+    let width = entries.len().to_string().len();
+    for (index, (name, _)) in entries.iter().enumerate() {
         let number = index + 1;
-        let name = one_line(&item.name);
+        let name = one_line(name);
         writeln!(stdout, "{number:>width$}{LABEL_GAP}{name}")?;
     }
-    let more = page.total.saturating_sub(page.items.len());
+    let more = total.saturating_sub(entries.len());
     if more > 0 {
         writeln!(stdout, "+ {more} more")?;
     }

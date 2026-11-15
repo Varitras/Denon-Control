@@ -12,10 +12,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use denon_protocol::{
-    Availability, Capabilities, Changed, Command, ConfirmationRule, DeviceDetail, DeviceDetailKind,
-    DeviceServices, DiracSlot, HeosPlayback, Identity, KnownSoundModeCategory, KnownSource,
-    LibraryItem, LibraryPage, LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, NowPlaying,
-    PlaybackCommand, QueryTarget, ReceiverNames, ReceiverState, SoundDetailKind, Source,
+    Availability, BrowseEntry, BrowseLocation, BrowsePage, BrowseRequest, Capabilities, Changed,
+    Command, ConfirmationRule, DeviceDetail, DeviceDetailKind, DeviceServices, DiracSlot,
+    HeosPlayback, Identity, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
+    LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, PlaybackCommand,
+    QueryTarget, QueueMode, ReceiverNames, ReceiverState, SearchCriterion, SoundDetailKind, Source,
     SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone,
     Zone2SettingKind, encode, parse_line, parse_speaker_layout, unread_value_query,
 };
@@ -36,7 +37,7 @@ use crate::connection::{
     BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
 };
 use crate::error::Error;
-use crate::heos_link::HEOS_PORT;
+use crate::heos_link::{BrowseAnswer, HEOS_PORT};
 use crate::http::{DEVICE_INFO_PORT, DIRAC_PORT, WEB_CONTROL_HTTP_PORT, WEB_CONTROL_HTTPS_PORT};
 use crate::queue::{CommandQueue, Priority, QueuedCommand};
 use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
@@ -65,6 +66,17 @@ const RESOLUTION_POLL: Duration = Duration::from_secs(10);
 /// HEOS controls its streaming module, not what the receiver plays: off the HEOS source a
 /// command would act unheard.
 pub const NOT_ON_HEOS_SOURCE: &str = "the main zone does not play the HEOS source";
+
+fn page_of(answer: BrowseAnswer) -> Result<BrowsePage, Error> {
+    match answer {
+        BrowseAnswer::Page(page) => Ok(page),
+        other => Err(unexpected(other)),
+    }
+}
+
+fn unexpected(answer: BrowseAnswer) -> Error {
+    Error::Malformed(format!("unexpected HEOS browse answer: {answer:?}"))
+}
 
 /// What subscribers receive. A subscriber that mirrors the state from events must drop its
 /// mirror on `StateReset`: values the new connection does not report again (push-only channel
@@ -536,6 +548,78 @@ impl ReceiverHandle {
         }
         let request = LibraryRequest::RemoveFavourite(item.clone());
         self.auxiliary.send_library(request).await
+    }
+
+    pub async fn music_sources(&self) -> Result<Vec<MusicSource>, Error> {
+        match self
+            .auxiliary
+            .browse_request(BrowseRequest::Sources)
+            .await?
+        {
+            BrowseAnswer::Sources(sources) => Ok(sources),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// One page of a level, from `start` on (0, then what is shown for "Load more").
+    pub async fn browse(
+        &self,
+        location: &BrowseLocation,
+        start: usize,
+    ) -> Result<BrowsePage, Error> {
+        let request = BrowseRequest::Browse {
+            location: location.clone(),
+            start,
+        };
+        page_of(self.auxiliary.browse_request(request).await?)
+    }
+
+    pub async fn search_criteria(&self, source_id: i64) -> Result<Vec<SearchCriterion>, Error> {
+        let request = BrowseRequest::SearchCriteria { source_id };
+        match self.auxiliary.browse_request(request).await? {
+            BrowseAnswer::Criteria(criteria) => Ok(criteria),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub async fn search(
+        &self,
+        source_id: i64,
+        criterion_id: i64,
+        text: &str,
+        start: usize,
+    ) -> Result<BrowsePage, Error> {
+        let request = BrowseRequest::Search {
+            source_id,
+            criterion_id,
+            text: text.to_owned(),
+            start,
+        };
+        page_of(self.auxiliary.browse_request(request).await?)
+    }
+
+    /// Plays or queues an entry; refused off the HEOS source like `control_playback`.
+    pub async fn play_entry(&self, entry: &BrowseEntry, mode: QueueMode) -> Result<(), Error> {
+        self.require_heos_source().await?;
+        let request = BrowseRequest::Play {
+            entry: entry.clone(),
+            mode,
+        };
+        self.auxiliary.browse_request(request).await.map(drop)
+    }
+
+    /// Switches the main zone to the HEOS source and plays `entry` once the switch is confirmed.
+    pub async fn select_source_and_play_entry(
+        &self,
+        entry: &BrowseEntry,
+        mode: QueueMode,
+    ) -> Result<(), Error> {
+        let switch = Command::SelectSource {
+            zone: Zone::Main,
+            source: Source::Known(KnownSource::Network),
+        };
+        self.send(switch).await?;
+        self.play_entry(entry, mode).await
     }
 
     async fn require_heos_source(&self) -> Result<(), Error> {

@@ -190,6 +190,24 @@ async fn execute(
             let device = single_device(selection)?;
             execute::play_library(connector, &device, item, cli.json, stdout).await?;
         }
+        Action::Search {
+            source,
+            text,
+            criterion,
+        } => {
+            let (_, _, selection) = configured(cli, environment)?;
+            let device = single_device(selection)?;
+            execute::search(
+                connector,
+                &device,
+                source,
+                text,
+                criterion.as_deref(),
+                cli.json,
+                stdout,
+            )
+            .await?;
+        }
         Action::Favourite(action) => {
             let (_, _, selection) = configured(cli, environment)?;
             let device = single_device(selection)?;

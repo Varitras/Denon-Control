@@ -1,0 +1,1 @@
+{"heos": {"command": "browse/browse", "result": "success", "message": "sid=1024&range=0,99&returned=1&count=1"}, "payload": [{"name": "Denon AVC-X3800H", "image_uri": "", "image_url": "", "type": "heos_server", "sid": -1000}]}

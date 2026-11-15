@@ -3,13 +3,14 @@
 use std::ops::RangeInclusive;
 
 use denon_core::{
-    CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
+    BrowseEntry, CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
     DeviceDetailKind, Error, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
     KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW,
-    PlaybackCommand, ProtocolError, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
-    SETTABLE_ZONE2_SETTINGS, SoundDetail, SoundDetailKind, SoundMode, Source,
-    TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,
-    Zone2Channel, Zone2Setting, Zone2SettingKind, check_step, check_volume,
+    PlaybackCommand, ProtocolError, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS,
+    SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SoundDetail, SoundDetailKind, SoundMode,
+    Source, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
+    ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
+    check_volume,
 };
 
 use super::device::DeviceModel;
@@ -107,6 +108,12 @@ pub enum Action {
         item: LibraryItem,
         switch_to_net: bool,
     },
+    /// Plays a browsed or found entry in `mode`; `switch_to_net` as for library entries.
+    PlayBrowseEntry {
+        entry: BrowseEntry,
+        mode: QueueMode,
+        switch_to_net: bool,
+    },
     /// Saves the station playing now as a HEOS favourite.
     AddFavourite,
     RemoveFavourite(LibraryItem),
@@ -169,6 +176,15 @@ impl Action {
                 item: item.clone(),
                 switch_to_net: *switch_to_net,
             },
+            Self::PlayBrowseEntry {
+                entry,
+                mode,
+                switch_to_net,
+            } => LibraryChange::PlayBrowseEntry {
+                entry: entry.clone(),
+                mode: *mode,
+                switch_to_net: *switch_to_net,
+            },
             Self::AddFavourite => LibraryChange::AddFavourite,
             Self::RemoveFavourite(item) => LibraryChange::RemoveFavourite(item.clone()),
             _ => return None,
@@ -213,6 +229,7 @@ impl Action {
             Self::SetDeviceDetail(detail) => ControlId::DeviceDetail(detail.kind()),
             Self::Playback(_) => ControlId::Playback,
             Self::PlayLibraryItem { .. }
+            | Self::PlayBrowseEntry { .. }
             | Self::AddFavourite
             | Self::RemoveFavourite(_)
             | Self::OpenLibrary => ControlId::Library,
@@ -374,6 +391,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         Action::SoundModeEntry { .. }
         | Action::Playback(_)
         | Action::PlayLibraryItem { .. }
+        | Action::PlayBrowseEntry { .. }
         | Action::AddFavourite
         | Action::RemoveFavourite(_)
         | Action::OpenLibrary => return Err(Refusal::Unsupported),

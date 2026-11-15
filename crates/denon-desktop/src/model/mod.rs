@@ -10,6 +10,7 @@ pub mod pending;
 pub mod progress;
 pub mod setting_control;
 pub mod sound_details;
+pub mod sources;
 pub mod speaker_setup;
 pub mod steps;
 pub mod throttle;

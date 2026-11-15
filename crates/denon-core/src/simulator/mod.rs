@@ -2,6 +2,7 @@
 //! on the real devices, fed from the sanitised fixtures of `denon-protocol`.
 
 mod heos;
+mod heos_browse;
 mod heos_library;
 mod http;
 mod sound_mode_menu;
@@ -414,6 +415,16 @@ impl SimulatedReceiver {
     /// While `false`, every library request fails as not logged in.
     pub fn set_heos_signed_in(&self, signed_in: bool) {
         self.heos.set_signed_in(signed_in);
+    }
+
+    /// Replaces the stations a search in `source_id` finds (by name, without case).
+    pub fn set_heos_search_results(&self, source_id: i64, names: &[&str]) {
+        self.heos.set_search_results(source_id, names);
+    }
+
+    /// Amazon (13) refuses by default, as measured without a sign-in.
+    pub fn set_heos_service_refusing(&self, source_id: i64, refusing: bool) {
+        self.heos.set_service_refusing(source_id, refusing);
     }
 
     /// Every `browse/…` request except the music source list, in order.

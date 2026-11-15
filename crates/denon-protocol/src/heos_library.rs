@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::error::ProtocolError;
-use crate::heos::{HeosMessage, PLAYER_ID_KEY, field, malformed, reply_fields};
+use crate::heos::{HeosMessage, PLAYER_ID_KEY, field, malformed, reply_fields, unescape};
 
 pub const BROWSE_COMMAND: &str = "browse/browse";
 pub const PLAY_PRESET_COMMAND: &str = "browse/play_preset";
@@ -191,7 +191,7 @@ fn play_request(item: &LibraryItem, player_id: i64) -> String {
 /// The reverse of the reply unescaping: HEOS takes `%`, `&` and `=` in values as `%25`, `%26`
 /// and `%3D`. A control character becomes a space: HEOS ends a command at a line break, so a
 /// name holding one would send its rest as a second command.
-fn escape(value: &str) -> String {
+pub(crate) fn escape(value: &str) -> String {
     let single_line: String = value.chars().map(without_control).collect();
     single_line
         .replace('%', "%25")
@@ -213,26 +213,43 @@ pub fn heos_library_page(
     section: LibrarySection,
     sources: &MusicSources,
 ) -> Result<LibraryPage, ProtocolError> {
-    let (fields, payload) = reply_fields(message, BROWSE_COMMAND)?;
-    let total: usize = field(fields, COUNT_KEY)?
-        .parse()
-        .map_err(|_| malformed("library count is not a number"))?;
-    let entries = payload
-        .as_array()
-        .ok_or_else(|| malformed("library payload is not an array"))?;
+    let (fields, entries) = page_entries(message, BROWSE_COMMAND)?;
     let (source_id, container) = sources.location(section);
-    let shown = entries.len().min(LIBRARY_DISPLAY_LIMIT);
     let items: Vec<LibraryItem> = entries
         .iter()
-        .take(LIBRARY_DISPLAY_LIMIT)
         .enumerate()
         .filter_map(|(place, entry)| item(entry, section, source_id, container, place))
         .collect();
-    let unplayable = shown - items.len();
-    Ok(LibraryPage {
-        items,
-        total: total.saturating_sub(unplayable),
-    })
+    let total = page_total(fields, 0, entries.len(), items.len())?;
+    Ok(LibraryPage { items, total })
+}
+
+/// The reply's fields and at most `LIBRARY_DISPLAY_LIMIT` of its entries.
+pub(crate) fn page_entries<'a>(
+    message: &'a HeosMessage,
+    command: &str,
+) -> Result<(&'a BTreeMap<String, String>, &'a [Value]), ProtocolError> {
+    let (fields, payload) = reply_fields(message, command)?;
+    let entries = payload
+        .as_array()
+        .ok_or_else(|| malformed("list payload is not an array"))?;
+    let shown = entries.len().min(LIBRARY_DISPLAY_LIMIT);
+    Ok((fields, &entries[..shown]))
+}
+
+/// Every entry HEOS has from `start` on, less the `shown - kept` entries of this page that are
+/// left out as unusable. HEOS answered TuneIn's top level with `returned=9&count=0`
+/// (2026-11-15), so the count is never taken below what the page reaches.
+pub(crate) fn page_total(
+    fields: &BTreeMap<String, String>,
+    start: usize,
+    shown: usize,
+    kept: usize,
+) -> Result<usize, ProtocolError> {
+    let count: usize = field(fields, COUNT_KEY)?
+        .parse()
+        .map_err(|_| malformed("list count is not a number"))?;
+    Ok(count.max(start + shown).saturating_sub(shown - kept))
 }
 
 fn item(
@@ -251,7 +268,7 @@ fn item(
     if text("playable") != Some(PLAYABLE) {
         return None;
     }
-    let name = text("name")?.to_owned();
+    let name = unescape(text("name")?);
     let (kind, container_id, preset) = match section {
         LibrarySection::Favourites => (LibraryItemKind::Station, None, Some(place + 1)),
         LibrarySection::History(HistoryKind::Stations) => {

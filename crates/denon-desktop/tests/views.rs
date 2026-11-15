@@ -19,10 +19,15 @@ use denon_core::{
     SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap, SpeakerPreset,
     VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
 };
+use denon_core::{
+    BrowseContainer, BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, MusicSourceKind,
+    QueueMode, SearchCriterion,
+};
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
+use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::load_state;
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
@@ -2280,4 +2285,312 @@ fn receiver_names_are_shown_by_default() {
     let folder = tempfile::tempdir().expect("temporary folder");
     let dashboard = Dashboard::new(Language::English, folder.path().to_path_buf());
     assert!(dashboard.view.receiver_names);
+}
+
+const TUNEIN_SOURCE: i64 = 3;
+
+fn tunein() -> BrowseLocation {
+    BrowseLocation::source(TUNEIN_SOURCE, "TuneIn")
+}
+
+fn trending() -> BrowseLocation {
+    tunein().opened(BrowseContainer {
+        id: "trending".to_owned(),
+        name: "Trending".to_owned(),
+    })
+}
+
+fn browse_entry(name: &str, kind: BrowseEntryKind) -> BrowseEntry {
+    BrowseEntry {
+        name: name.to_owned(),
+        kind,
+        ids: LibraryIds {
+            source_id: TUNEIN_SOURCE,
+            container_id: Some("trending".to_owned()),
+            media_id: Some(format!("m-{name}")),
+            preset: None,
+        },
+        playable: true,
+        container: false,
+    }
+}
+
+fn music_source(id: i64, name: &str, kind: MusicSourceKind) -> MusicSource {
+    MusicSource {
+        id,
+        name: name.to_owned(),
+        available: true,
+        kind,
+    }
+}
+
+fn station_criterion() -> SearchCriterion {
+    SearchCriterion {
+        id: 4,
+        name: "Station".to_owned(),
+        wildcard: false,
+    }
+}
+
+fn read_level(location: BrowseLocation, entries: Vec<BrowseEntry>, total: usize) -> SourcesView {
+    SourcesView::Level {
+        location,
+        next: entries.len(),
+        remaining: total - entries.len(),
+        entries,
+        criteria: vec![station_criterion()],
+        state: ReadState::Read,
+    }
+}
+
+/// The dashboard with the library dialog open on its Sources tab showing `view`.
+fn sources_harness(state: ReceiverState, view: SourcesView) -> Harness<'static, Fixture> {
+    let mut model = device(LIVING_ROOM, 2, true, state);
+    model.sources = Some(view);
+    let mut harness = harness(vec![model], WIDE);
+    harness.get_by_label(english(Text::Library)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.state_mut().dashboard.take_library_request();
+    harness
+}
+
+fn take_sources_read(harness: &mut Harness<'_, Fixture>) -> Option<SourcesRead> {
+    let (device, read) = harness.state_mut().dashboard.take_sources_request()?;
+    assert_eq!(device, LIVING_ROOM);
+    Some(read)
+}
+
+#[test]
+fn the_sources_tab_lists_the_sources() {
+    let mut harness = library_harness(playing_state(), read_favourites(&["Morning"]));
+    harness.get_by_label(english(Text::LibrarySources)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(take_sources_read(&mut harness), Some(SourcesRead::List));
+    let view = SourcesView::Sources {
+        sources: vec![
+            music_source(TUNEIN_SOURCE, "TuneIn", MusicSourceKind::Service),
+            music_source(1024, "Local Music", MusicSourceKind::Server),
+        ],
+        state: ReadState::Read,
+    };
+    let harness = sources_harness(playing_state(), view);
+    assert!(harness.query_by_label("TuneIn").is_some());
+    assert!(harness.query_by_label("Local Music").is_some());
+}
+
+#[test]
+fn a_source_opens_its_top_level_with_a_path_line() {
+    let view = SourcesView::Sources {
+        sources: vec![music_source(
+            TUNEIN_SOURCE,
+            "TuneIn",
+            MusicSourceKind::Service,
+        )],
+        state: ReadState::Read,
+    };
+    let mut harness = sources_harness(playing_state(), view);
+    harness.get_by_label("TuneIn").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        take_sources_read(&mut harness),
+        Some(SourcesRead::Level {
+            location: tunein(),
+            start: 0
+        })
+    );
+    let harness = sources_harness(playing_state(), read_level(trending(), Vec::new(), 0));
+    assert!(harness.query_by_label("TuneIn › Trending").is_some());
+    assert!(
+        harness
+            .query_by_label(english(Text::SourcesNoEntries))
+            .is_some()
+    );
+}
+
+#[test]
+fn back_returns_to_the_level_above() {
+    let mut harness = sources_harness(playing_state(), read_level(trending(), Vec::new(), 0));
+    harness.get_by_label(english(Text::SourcesBack)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        take_sources_read(&mut harness),
+        Some(SourcesRead::Level {
+            location: tunein(),
+            start: 0
+        })
+    );
+    let mut harness = sources_harness(playing_state(), read_level(tunein(), Vec::new(), 0));
+    harness.get_by_label(english(Text::SourcesBack)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(take_sources_read(&mut harness), Some(SourcesRead::List));
+}
+
+#[test]
+fn load_more_is_offered_beyond_the_page() {
+    let entries = vec![
+        browse_entry("CNBC", BrowseEntryKind::Station),
+        browse_entry("Jazz FM", BrowseEntryKind::Station),
+    ];
+    let mut harness = sources_harness(playing_state(), read_level(trending(), entries, 150));
+    let more = format!("+ 148 {}", english(Text::QueueMore));
+    assert!(harness.query_by_label(&more).is_some());
+    harness.get_by_label(english(Text::SourcesLoadMore)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        take_sources_read(&mut harness),
+        Some(SourcesRead::Level {
+            location: trending(),
+            start: 2
+        })
+    );
+}
+
+#[test]
+fn a_search_shows_its_hits() {
+    let mut harness = sources_harness(playing_state(), read_level(tunein(), Vec::new(), 0));
+    harness.get_by_role(Role::TextInput).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_role(Role::TextInput).type_text("Jazz");
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_role_and_label(Role::Button, english(Text::SourcesSearch))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let search = SourcesRead::Search {
+        location: tunein(),
+        criterion: station_criterion(),
+        text: "Jazz".to_owned(),
+        start: 0,
+    };
+    assert_eq!(take_sources_read(&mut harness), Some(search));
+    let hits = |entries: Vec<BrowseEntry>| SourcesView::Search {
+        location: tunein(),
+        criterion: station_criterion(),
+        text: "Jazz".to_owned(),
+        next: entries.len(),
+        remaining: 0,
+        entries,
+        criteria: vec![station_criterion()],
+        state: ReadState::Read,
+    };
+    let harness = sources_harness(
+        playing_state(),
+        hits(vec![browse_entry("Jazz FM", BrowseEntryKind::Station)]),
+    );
+    assert!(harness.query_by_label("Jazz FM").is_some());
+    let harness = sources_harness(playing_state(), hits(Vec::new()));
+    assert!(
+        harness
+            .query_by_label(english(Text::SourcesNoHits))
+            .is_some()
+    );
+}
+
+#[test]
+fn the_more_menu_offers_the_queue_modes() {
+    let song = browse_entry("Song 1", BrowseEntryKind::Track);
+    let view = read_level(trending(), vec![song.clone()], 1);
+    let mut harness = sources_harness(on_net(playing_state()), view);
+    harness.get_by_label(english(Text::MoreActions)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(english(Text::PlayNext)).is_some());
+    assert!(
+        harness
+            .query_by_label(english(Text::ReplaceQueue))
+            .is_some()
+    );
+    harness.get_by_label(english(Text::AddToQueue)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let expected = Action::PlayBrowseEntry {
+        entry: song,
+        mode: QueueMode::AddToEnd,
+        switch_to_net: false,
+    };
+    assert_eq!(
+        harness.state().actions,
+        vec![(LIVING_ROOM.to_owned(), expected)]
+    );
+}
+
+#[test]
+fn a_station_has_no_more_menu() {
+    let view = read_level(
+        trending(),
+        vec![browse_entry("CNBC", BrowseEntryKind::Station)],
+        1,
+    );
+    let harness = sources_harness(on_net(playing_state()), view);
+    assert!(harness.query_by_label("CNBC").is_some());
+    assert!(harness.query_by_label(english(Text::MoreActions)).is_none());
+}
+
+#[test]
+fn an_entry_off_net_asks_first() {
+    let station = browse_entry("CNBC", BrowseEntryKind::Station);
+    let view = read_level(trending(), vec![station.clone()], 1);
+    let mut harness = sources_harness(playing_state(), view);
+    harness.get_by_label("CNBC").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().actions.is_empty());
+    harness.get_by_label(english(Text::SwitchAndPlay)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let expected = Action::PlayBrowseEntry {
+        entry: station,
+        mode: QueueMode::PlayNow,
+        switch_to_net: true,
+    };
+    assert_eq!(
+        harness.state().actions,
+        vec![(LIVING_ROOM.to_owned(), expected)]
+    );
+}
+
+#[test]
+fn a_refusing_service_shows_one_sentence() {
+    let view = SourcesView::Level {
+        location: BrowseLocation::source(13, "Amazon"),
+        entries: Vec::new(),
+        next: 0,
+        remaining: 0,
+        criteria: Vec::new(),
+        state: ReadState::Failed(SourcesFailure::ServiceRefused),
+    };
+    let harness = sources_harness(playing_state(), view);
+    assert!(
+        harness
+            .query_by_label(english(Text::ServiceNotSignedIn))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_long_path_is_shortened_at_the_front() {
+    let deep = (1..=8).fold(tunein(), |location, level| {
+        location.opened(BrowseContainer {
+            id: format!("level-{level}"),
+            name: format!("A rather long level name {level}"),
+        })
+    });
+    let harness = sources_harness(playing_state(), read_level(deep, Vec::new(), 0));
+    // The two innermost names fit; TuneIn and the outer levels give way to "…".
+    let shortened = "… › A rather long level name 7 › A rather long level name 8";
+    assert!(harness.query_by_label(shortened).is_some());
+}
+
+#[test]
+fn sources_texts_exist_in_german() {
+    for text in [
+        Text::LibrarySources,
+        Text::SourcesBack,
+        Text::SourcesLoadMore,
+        Text::SourcesSearch,
+        Text::SourcesNoEntries,
+        Text::SourcesNoHits,
+        Text::ServiceNotSignedIn,
+        Text::PlayNext,
+        Text::AddToQueue,
+        Text::ReplaceQueue,
+    ] {
+        assert_ne!(tr(Language::German, text), english(text), "{text:?}");
+    }
 }

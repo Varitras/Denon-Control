@@ -5,14 +5,14 @@
 use std::sync::Arc;
 
 use denon_protocol::{
-    HeosMessage, HeosPlayback, LibraryPage, LibraryRequest, LibrarySection, MediaKind, NowPlaying,
-    PlayMode, PlaybackCommand, PlaybackEvent,
+    BrowseRequest, HeosMessage, HeosPlayback, LibraryPage, LibraryRequest, LibrarySection,
+    MediaKind, NowPlaying, PlayMode, PlaybackCommand, PlaybackEvent,
 };
 use tokio::sync::{mpsc, oneshot};
 
 use super::Auxiliary;
 use crate::error::Error;
-use crate::heos_link::HeosLink;
+use crate::heos_link::{BrowseAnswer, HeosLink};
 
 /// Updates wait for the actor rather than pile up; each carries the session's whole current
 /// playback state, so a later one supersedes an earlier one.
@@ -32,6 +32,10 @@ pub(crate) enum SessionRequest {
     SendLibrary {
         request: LibraryRequest,
         reply: oneshot::Sender<Result<(), Error>>,
+    },
+    Browse {
+        request: BrowseRequest,
+        reply: oneshot::Sender<Result<BrowseAnswer, Error>>,
     },
 }
 
@@ -227,6 +231,9 @@ impl Auxiliary {
             }
             SessionRequest::SendLibrary { request, reply } => {
                 answer(reply, link.send_library(&request).await)
+            }
+            SessionRequest::Browse { request, reply } => {
+                answer(reply, link.browse_request(&request).await)
             }
         };
         broken.map_or(Ok(()), Err)

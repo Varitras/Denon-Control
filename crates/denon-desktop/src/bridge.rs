@@ -21,6 +21,7 @@ use tokio::sync::mpsc as tokio_mpsc;
 
 use crate::model::library::LibraryChange;
 use crate::model::pending::RequestId;
+use crate::model::sources::{SourcesAnswer, SourcesRead};
 
 /// How long closing the window waits for the receivers' connections to wind down.
 pub const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(5);
@@ -63,6 +64,12 @@ pub enum BridgeMessage {
         section: LibrarySection,
         result: Result<LibraryPage, Error>,
     },
+    /// The answer to `read_sources` for `read`.
+    Sources {
+        device: String,
+        read: SourcesRead,
+        result: Result<SourcesAnswer, Error>,
+    },
 }
 
 /// A command that was not handed to the bridge: no result will arrive, so the caller releases
@@ -100,6 +107,7 @@ enum Work {
         command: PlaybackCommand,
     },
     ReadLibrary(LibrarySection),
+    ReadSources(SourcesRead),
     Library {
         request: RequestId,
         change: LibraryChange,
@@ -252,6 +260,12 @@ impl Bridge {
         self.queue(device, Work::ReadLibrary(section))
     }
 
+    /// Reads music sources, a level or a search page; the answer arrives as
+    /// `BridgeMessage::Sources`.
+    pub fn read_sources(&self, device: &str, read: SourcesRead) -> Result<(), SubmitError> {
+        self.queue(device, Work::ReadSources(read))
+    }
+
     /// Plays a library entry or changes the favourites; the HEOS reply arrives as
     /// `BridgeMessage::Result` carrying `request`.
     pub fn change_library(
@@ -396,6 +410,11 @@ async fn run_job(job: Job, outbox: Outbox) {
             section,
             result: job.handle.read_library(section).await,
         },
+        Work::ReadSources(read) => BridgeMessage::Sources {
+            device: job.device,
+            result: read_sources(&job.handle, &read).await,
+            read,
+        },
         Work::Library { request, change } => BridgeMessage::Result {
             device: job.device,
             request,
@@ -415,7 +434,42 @@ async fn change_library(handle: &ReceiverHandle, change: LibraryChange) -> Resul
             item,
             switch_to_net: false,
         } => handle.play_library_item(&item).await,
+        LibraryChange::PlayBrowseEntry {
+            entry,
+            mode,
+            switch_to_net: true,
+        } => handle.select_source_and_play_entry(&entry, mode).await,
+        LibraryChange::PlayBrowseEntry {
+            entry,
+            mode,
+            switch_to_net: false,
+        } => handle.play_entry(&entry, mode).await,
         LibraryChange::AddFavourite => handle.add_favourite().await,
         LibraryChange::RemoveFavourite(item) => handle.remove_favourite(&item).await,
+    }
+}
+
+async fn read_sources(handle: &ReceiverHandle, read: &SourcesRead) -> Result<SourcesAnswer, Error> {
+    match read {
+        SourcesRead::List => Ok(SourcesAnswer::Sources(handle.music_sources().await?)),
+        SourcesRead::Level { location, start } => {
+            let page = handle.browse(location, *start).await?;
+            if !read.reads_criteria() {
+                return Ok(SourcesAnswer::Page(page));
+            }
+            let criteria = handle.search_criteria(location.source_id).await?;
+            Ok(SourcesAnswer::TopLevel { page, criteria })
+        }
+        SourcesRead::Search {
+            location,
+            criterion,
+            text,
+            start,
+        } => {
+            let page = handle
+                .search(location.source_id, criterion.id, text, *start)
+                .await?;
+            Ok(SourcesAnswer::Page(page))
+        }
     }
 }

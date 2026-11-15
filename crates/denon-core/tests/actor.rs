@@ -349,6 +349,22 @@ async fn zone2_commands_are_confirmed_after_their_slow_echo() {
     assert_eq!(handle.snapshot().state.zone2.quick_select, Some(1));
 }
 
+/// The device test of 2026-11-15 reported `SIMPLAY` as not confirmed although the receiver
+/// echoed it 1.07 s after the command; the main zone source had the one-second deadline.
+#[tokio::test(start_paused = true)]
+async fn a_main_zone_source_is_confirmed_after_its_slow_echo() {
+    let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    let source = Source::Known(KnownSource::MediaPlayer);
+    let confirmation = handle
+        .send(Command::SelectSource {
+            zone: Zone::Main,
+            source: source.clone(),
+        })
+        .await;
+    assert!(confirmation.is_ok(), "{confirmation:?}");
+    assert_eq!(handle.snapshot().state.main.source, Some(source));
+}
+
 #[tokio::test(start_paused = true)]
 async fn sound_mode_is_confirmed_after_its_slow_echo() {
     let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;

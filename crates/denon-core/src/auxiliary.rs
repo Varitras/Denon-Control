@@ -2,6 +2,7 @@
 //! Dirac Live and HEOS now playing and playback, and two kinds of writes, the Web Control sound
 //! mode selection (`set_config`) and the HEOS playback commands.
 
+mod heos_browse;
 mod heos_library;
 mod heos_playback;
 

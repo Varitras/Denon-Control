@@ -239,6 +239,14 @@ pub enum Action {
         #[arg(long)]
         unrecognised: bool,
     },
+    /// Search a HEOS music source by its name, for example `search tunein jazz`
+    Search {
+        source: String,
+        text: String,
+        /// The search criterion by name; the source's first one otherwise
+        #[arg(long)]
+        criterion: Option<String>,
+    },
     /// Save the playing station as a HEOS favourite, or remove one
     #[command(subcommand)]
     Favourite(FavouriteAction),
@@ -314,6 +322,27 @@ pub enum PlayItem {
         /// Switch the main zone to NET first
         #[arg(long)]
         switch_to_net: bool,
+    },
+    /// Search <SOURCE> for <TEXT> again and play hit <NUMBER>
+    Search {
+        source: String,
+        text: String,
+        number: usize,
+        /// The search criterion by name; the source's first one otherwise
+        #[arg(long)]
+        criterion: Option<String>,
+        /// Switch the main zone to NET first
+        #[arg(long)]
+        switch_to_net: bool,
+        /// Play it after the current title
+        #[arg(long, conflicts_with_all = ["end", "replace"])]
+        next: bool,
+        /// Add it to the end of the queue
+        #[arg(long, conflicts_with = "replace")]
+        end: bool,
+        /// Replace the queue with it
+        #[arg(long)]
+        replace: bool,
     },
 }
 

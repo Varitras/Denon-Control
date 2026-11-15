@@ -1,6 +1,7 @@
 //! What the commands print: one file per report family, each mapping core types to a
 //! serialisable report and rendering it as text or JSON.
 
+mod browse;
 mod command;
 mod device_detail;
 mod devices;
@@ -21,6 +22,7 @@ mod watch;
 mod xml;
 mod zone2_setting;
 
+pub use browse::write_browse_page;
 pub use command::{CommandResult, describe, write_command_results};
 pub use devices::{DeviceLine, DevicesReport};
 pub use dirac::write_dirac_slots;

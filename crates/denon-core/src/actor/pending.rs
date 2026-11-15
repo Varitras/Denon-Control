@@ -17,6 +17,9 @@ pub(crate) const ZONE2_SLOW_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// Sound mode sets, steps and category selectors answer after 1.04-1.21 s, the whole menu list
 /// after 1.55-1.7 s (measured on the X3800H, 2026-10-23/24).
 pub(crate) const SOUND_MODE_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// A main zone source set answered after 0.07-1.2 s (`SIMPLAY` 1.07 s and 1.2 s, X3800H,
+/// 2026-11-15); the one-second deadline reported a carried-out switch as not confirmed.
+pub(crate) const MAIN_SOURCE_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// A speaker setup list query is confirmed by its `END` line, 0.03-0.42 s after its first line;
 /// lists queued together are answered one after the other, the last `END` ~0.6 s after its query
 /// (device check 2026-10-25).
@@ -54,6 +57,16 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
     );
     if is_slow_zone2_command {
         return ZONE2_SLOW_CONFIRM_DEADLINE;
+    }
+    let is_main_source = matches!(
+        command,
+        Command::SelectSource {
+            zone: Zone::Main,
+            ..
+        }
+    );
+    if is_main_source {
+        return MAIN_SOURCE_CONFIRM_DEADLINE;
     }
     let is_speaker_setup_list = matches!(
         command,
