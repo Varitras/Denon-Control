@@ -13,8 +13,8 @@ use denon_core::{
 };
 use denon_core::{
     Changed, Command, ConnectionState, DeviceConfiguration, Event, HeosPlayback, HistoryKind,
-    LibraryPage, LibrarySection, PlayState, PlaybackCommand, QueryTarget, Receiver, ReceiverHandle,
-    Repeat, Zone, Zone2Channel,
+    LibraryItem, LibraryPage, LibrarySection, PlayState, PlaybackCommand, QueryTarget, Receiver,
+    ReceiverHandle, Repeat, Zone, Zone2Channel,
 };
 use tokio::sync::broadcast;
 
@@ -505,6 +505,40 @@ fn names(page: &LibraryPage) -> Vec<String> {
     page.items.iter().map(|item| item.name.clone()).collect()
 }
 
+/// HEOS lists one station under several names (`Station Two`, `Station Two (Alt)`, probe 2026-11-14), so a
+/// station is found by its media id, never by its name.
+fn is_listed(page: &LibraryPage, station: &LibraryItem) -> bool {
+    page.items
+        .iter()
+        .any(|item| item.ids.media_id == station.ids.media_id)
+}
+
+async fn save_station(
+    handle: &ReceiverHandle,
+    station: &LibraryItem,
+) -> Result<LibraryPage, denon_core::Error> {
+    handle.play_library_item(station).await?;
+    tokio::time::sleep(PLAYBACK_SETTLE).await;
+    handle.add_favourite().await?;
+    handle.read_library(LibrarySection::Favourites).await
+}
+
+/// Removes a favourite with the station's media id, whatever happened before.
+async fn remove_station(
+    handle: &ReceiverHandle,
+    station: &LibraryItem,
+) -> Result<LibraryPage, denon_core::Error> {
+    let favourites = handle.read_library(LibrarySection::Favourites).await?;
+    let saved = favourites
+        .items
+        .into_iter()
+        .find(|item| item.ids.media_id == station.ids.media_id);
+    if let Some(saved) = saved {
+        handle.remove_favourite(&saved).await?;
+    }
+    handle.read_library(LibrarySection::Favourites).await
+}
+
 /// Plays favourite 1 after switching to NET; then saves a history station that is not a
 /// favourite and removes it again, as the device probe of 2026-11-14 did: saving favourite 1
 /// itself and removing it would delete a real favourite. Ends with the favourites and the main
@@ -540,29 +574,18 @@ async fn real_receiver_plays_and_saves_a_favourite() {
     let not_saved = history
         .items
         .into_iter()
-        .find(|item| !names(&start).contains(&item.name));
-    let mut after_add = None;
-    let mut after_remove = None;
+        .find(|item| !is_listed(&start, item));
+    let mut checked = None;
     if let Some(station) = not_saved {
-        let changes = async {
-            handle.play_library_item(&station).await?;
-            tokio::time::sleep(PLAYBACK_SETTLE).await;
-            handle.add_favourite().await?;
-            let added = handle.read_library(LibrarySection::Favourites).await?;
-            let saved = added
-                .items
-                .iter()
-                .find(|item| item.name == station.name)
-                .cloned();
-            after_add = Some(names(&added));
-            if let Some(saved) = saved {
-                handle.remove_favourite(&saved).await?;
-            }
-            after_remove = Some(handle.read_library(LibrarySection::Favourites).await?);
-            Ok::<_, denon_core::Error>(())
-        };
-        if let Err(error) = changes.await {
-            failures.push(format!("save and remove: {error}"));
+        let added = save_station(&handle, &station).await;
+        let removed = remove_station(&handle, &station).await;
+        match (added, removed) {
+            (Ok(added), Ok(removed)) => checked = Some((station, added, removed)),
+            (added, removed) => failures.push(format!(
+                "save and remove: {:?} / {:?}",
+                added.err(),
+                removed.err()
+            )),
         }
     } else {
         println!("SKIPPED part: every history station already is a favourite");
@@ -578,9 +601,8 @@ async fn real_receiver_plays_and_saves_a_favourite() {
     handle.shutdown().await;
     assert!(failures.is_empty(), "{failures:?}");
     assert_eq!(end_source, Some(start_source));
-    if let Some(after_remove) = after_remove {
-        let added = after_add.expect("read after adding");
-        assert_eq!(added.len(), start.items.len() + 1, "{added:?}");
-        assert_eq!(names(&after_remove), names(&start));
+    if let Some((station, added, removed)) = checked {
+        assert!(is_listed(&added, &station), "{:?}", names(&added));
+        assert_eq!(names(&removed), names(&start));
     }
 }

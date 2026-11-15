@@ -270,6 +270,8 @@ pub enum Refusal {
     OutOfRange,
     DeviceReported,
     Unsupported,
+    /// HEOS needs a signed-in account; the user signs in in the HEOS app.
+    SignedOut,
     Other,
 }
 
@@ -285,6 +287,7 @@ impl From<&Error> for Refusal {
             Error::OutOfRange(_) => Self::OutOfRange,
             Error::DeviceReported(_) => Self::DeviceReported,
             Error::Unsupported(_) => Self::Unsupported,
+            Error::HeosSignedOut(_) => Self::SignedOut,
             _ => Self::Other,
         }
     }

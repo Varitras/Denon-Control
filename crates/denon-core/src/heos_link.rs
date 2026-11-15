@@ -118,7 +118,15 @@ impl HeosLink {
             return Ok(None);
         };
         if let Some(source_id) = playing.source_id {
-            playing.source_name = self.music_sources().await?.get(&source_id).cloned();
+            // The name is a label only: a refused source list leaves it unknown.
+            playing.source_name = match self.music_sources().await {
+                Ok(names) => names.get(&source_id).cloned(),
+                Err(error @ (Error::Connection(_) | Error::Shutdown)) => return Err(error),
+                Err(error) => {
+                    tracing::debug!(%error, "HEOS music sources unavailable");
+                    None
+                }
+            };
         }
         Ok(Some(playing))
     }
@@ -135,21 +143,12 @@ impl HeosLink {
         Ok(heos_now_playing(&reply)?)
     }
 
+    /// Read once per connection. A refused read is not kept: an empty list held for the
+    /// connection's lifetime made every later library read fail.
     async fn music_sources(&mut self) -> Result<&BTreeMap<i64, String>, Error> {
         if self.music_sources.is_none() {
-            let read = match self.request(GET_MUSIC_SOURCES_COMMAND).await {
-                Ok(reply) => heos_music_sources(&reply).map_err(Error::from),
-                Err(error) => Err(error),
-            };
-            let sources = match read {
-                Ok(sources) => sources,
-                Err(error @ (Error::Connection(_) | Error::Shutdown)) => return Err(error),
-                Err(error) => {
-                    tracing::debug!(%error, "HEOS music sources unavailable");
-                    BTreeMap::new()
-                }
-            };
-            self.music_sources = Some(sources);
+            let reply = self.request(GET_MUSIC_SOURCES_COMMAND).await?;
+            self.music_sources = Some(heos_music_sources(&reply)?);
         }
         Ok(self.music_sources.get_or_insert_default())
     }

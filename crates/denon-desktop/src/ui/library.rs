@@ -73,6 +73,11 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> LibraryRe
         tabs(ui, shown, language, &mut response);
         ui.add_space(SECTION_GAP);
         content(ui, model, language, &mut response);
+        // The dashboard's notice line lies behind the dimmed backdrop.
+        if let Some(notice) = model.notice() {
+            ui.add_space(SECTION_GAP);
+            ui.label(tr(language, notice.text()));
+        }
         ui.add_space(SECTION_GAP);
         ui.horizontal(|ui| {
             if ui.button(tr(language, Text::LibraryRefresh)).clicked() {

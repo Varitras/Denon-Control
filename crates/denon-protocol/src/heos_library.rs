@@ -188,12 +188,21 @@ fn play_request(item: &LibraryItem, player_id: i64) -> String {
 }
 
 /// The reverse of the reply unescaping: HEOS takes `%`, `&` and `=` in values as `%25`, `%26`
-/// and `%3D`.
+/// and `%3D`. A control character becomes a space: HEOS ends a command at a line break, so a
+/// name holding one would send its rest as a second command.
 fn escape(value: &str) -> String {
-    value
+    let single_line: String = value.chars().map(without_control).collect();
+    single_line
         .replace('%', "%25")
         .replace('&', "%26")
         .replace('=', "%3D")
+}
+
+fn without_control(character: char) -> char {
+    if character.is_control() {
+        return ' ';
+    }
+    character
 }
 
 /// The playable entries of a `browse/browse` reply for `section`, at most

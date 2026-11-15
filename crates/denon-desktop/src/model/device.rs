@@ -21,8 +21,13 @@ use crate::text::Text;
 
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
-/// A library request may switch the source first, then waits for one HEOS reply.
-const LIBRARY_TIMEOUT_SECONDS: f64 = PENDING_TIMEOUT_SECONDS + HEOS_REPLY_DEADLINE.as_secs_f64();
+/// A HEOS request on a one-shot link waits for up to three HEOS replies (the player list, now
+/// playing before a skip, the command), each bounded by the core's reply deadline. A library
+/// request may first wait for the source switch's confirmation, which `PENDING_TIMEOUT_SECONDS`
+/// covers.
+const HEOS_REPLIES_PER_REQUEST: f64 = 3.0;
+const HEOS_TIMEOUT_SECONDS: f64 =
+    PENDING_TIMEOUT_SECONDS + HEOS_REPLIES_PER_REQUEST * HEOS_REPLY_DEADLINE.as_secs_f64();
 /// How often the shown HEOS position moves on while playing.
 const PROGRESS_STEP_SECONDS: f64 = 1.0;
 
@@ -64,6 +69,7 @@ impl Notice {
             Self::Refused(Refusal::OutOfRange) => Text::NoticeOutOfRange,
             Self::Refused(Refusal::DeviceReported) => Text::NoticeDeviceReported,
             Self::Refused(Refusal::Unsupported) => Text::NoticeUnsupported,
+            Self::Refused(Refusal::SignedOut) => Text::SignInHeos,
             Self::Refused(Refusal::Other) => Text::NoticeFailed,
             Self::Unconfirmed => Text::ReceiverDidNotConfirm,
             Self::Unreachable => Text::NoticeUnreachable,
@@ -419,18 +425,18 @@ impl DeviceModel {
             return self.submit_menu_entry(*category, name, now);
         }
         if let Some(change) = action.library_change() {
-            let request = self.pending.register_with_timeout(
-                ControlId::Library,
-                now,
-                LIBRARY_TIMEOUT_SECONDS,
-            );
+            let request =
+                self.pending
+                    .register_with_timeout(ControlId::Library, now, HEOS_TIMEOUT_SECONDS);
             if change.changes_favourites() {
                 self.favourites_change = Some(request);
             }
             return Outcome::Library { change, request };
         }
         if let Action::Playback(command) = action {
-            let request = self.pending.register(ControlId::Playback, now);
+            let request =
+                self.pending
+                    .register_with_timeout(ControlId::Playback, now, HEOS_TIMEOUT_SECONDS);
             return Outcome::Playback {
                 command: *command,
                 request,
@@ -557,14 +563,15 @@ impl DeviceModel {
     /// Answers one request. The control shows `state` again either way: the receiver's value is
     /// the only truth. A result for a request that already timed out changes nothing.
     pub fn on_result(&mut self, request_id: RequestId, result: Result<(), Error>) {
+        // Also after the lock was given up: the favourites changed all the same.
         let changed_favourites = self.favourites_change == Some(request_id);
         if changed_favourites {
             self.favourites_change = None;
+            self.library_reread = result.is_ok();
         }
         if !self.pending.answer(request_id) {
             return;
         }
-        self.library_reread = changed_favourites && result.is_ok();
         self.notice = match result {
             Ok(_) => None,
             Err(Error::Unconfirmed { .. }) => Some(Notice::Unconfirmed),
