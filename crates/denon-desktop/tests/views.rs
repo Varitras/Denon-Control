@@ -2197,8 +2197,10 @@ fn a_favourite_without_media_id_offers_no_removal() {
     page.items[0].ids.media_id = None;
     let view = LibraryView::Read(LibrarySection::Favourites, page);
     let harness = library_harness(playing_state(), view);
-    let removals = harness
-        .get_all_by_label(english(Text::RemoveFavourite))
-        .count();
-    assert_eq!(removals, 0);
+    assert!(harness.query_by_label("Morning").is_some());
+    assert!(
+        harness
+            .query_by_label(english(Text::RemoveFavourite))
+            .is_none()
+    );
 }

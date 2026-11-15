@@ -73,7 +73,8 @@ pub struct LibraryItem {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LibraryPage {
     pub items: Vec<LibraryItem>,
-    /// Every entry HEOS has, also beyond `LIBRARY_DISPLAY_LIMIT`.
+    /// Every entry HEOS has, also beyond `LIBRARY_DISPLAY_LIMIT`, less the entries of this page
+    /// HEOS marks as not playable; whether those beyond the page play is not known.
     pub total: usize,
 }
 
@@ -213,20 +214,25 @@ pub fn heos_library_page(
     sources: &MusicSources,
 ) -> Result<LibraryPage, ProtocolError> {
     let (fields, payload) = reply_fields(message, BROWSE_COMMAND)?;
-    let total = field(fields, COUNT_KEY)?
+    let total: usize = field(fields, COUNT_KEY)?
         .parse()
         .map_err(|_| malformed("library count is not a number"))?;
     let entries = payload
         .as_array()
         .ok_or_else(|| malformed("library payload is not an array"))?;
     let (source_id, container) = sources.location(section);
-    let items = entries
+    let shown = entries.len().min(LIBRARY_DISPLAY_LIMIT);
+    let items: Vec<LibraryItem> = entries
         .iter()
         .take(LIBRARY_DISPLAY_LIMIT)
         .enumerate()
         .filter_map(|(place, entry)| item(entry, section, source_id, container, place))
         .collect();
-    Ok(LibraryPage { items, total })
+    let unplayable = shown - items.len();
+    Ok(LibraryPage {
+        items,
+        total: total.saturating_sub(unplayable),
+    })
 }
 
 fn item(

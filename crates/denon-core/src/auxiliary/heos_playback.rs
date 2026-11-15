@@ -95,6 +95,11 @@ fn ended() -> Error {
     Error::Connection("the HEOS source ended".to_owned())
 }
 
+/// The session ended under a waiting request: the main zone left the HEOS source.
+pub(super) fn is_session_end(error: &Error) -> bool {
+    *error == ended()
+}
+
 /// Hands `result` to the caller and keeps a broken connection for the session to end on.
 fn answer<T>(reply: oneshot::Sender<Result<T, Error>>, result: Result<T, Error>) -> Option<Error> {
     let broken = match &result {
@@ -137,10 +142,7 @@ impl Auxiliary {
     ) -> Result<T, Error> {
         let session = self.session_requests();
         let Some(session) = session else {
-            let _turn = self.take_turn().await?;
-            let mut link = HeosLink::connect(&self.host, self.ports.heos).await?;
-            link.find_own_player(&self.host).await?;
-            return run(&mut link).await;
+            return self.on_one_shot_link(run).await;
         };
         let (reply, result) = oneshot::channel();
         session
@@ -148,6 +150,16 @@ impl Auxiliary {
             .await
             .map_err(|_| ended())?;
         result.await.map_err(|_| ended())?
+    }
+
+    pub(super) async fn on_one_shot_link<T>(
+        &self,
+        run: impl AsyncFnOnce(&mut HeosLink) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let _turn = self.take_turn().await?;
+        let mut link = HeosLink::connect(&self.host, self.ports.heos).await?;
+        link.find_own_player(&self.host).await?;
+        run(&mut link).await
     }
 
     async fn run_heos(

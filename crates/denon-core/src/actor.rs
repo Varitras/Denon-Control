@@ -61,7 +61,7 @@ const AVAILABILITY_DEBOUNCE: Duration = Duration::from_secs(2);
 const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
 /// HEOS controls its streaming module, not what the receiver plays: off the HEOS source a
 /// command would act unheard.
-const NOT_ON_HEOS_SOURCE: &str = "the main zone does not play the HEOS source";
+pub const NOT_ON_HEOS_SOURCE: &str = "the main zone does not play the HEOS source";
 
 /// What subscribers receive. A subscriber that mirrors the state from events must drop its
 /// mirror on `StateReset`: values the new connection does not report again (push-only channel
@@ -518,7 +518,13 @@ impl ReceiverHandle {
             .await
     }
 
+    /// HEOS removes a favourite by its media id; one without it is refused before sending.
     pub async fn remove_favourite(&self, item: &LibraryItem) -> Result<(), Error> {
+        if item.ids.media_id.is_none() {
+            return Err(Error::Unsupported(
+                "this favourite has no media id to remove it by".to_owned(),
+            ));
+        }
         let request = LibraryRequest::RemoveFavourite(item.clone());
         self.auxiliary.send_library(request).await
     }
@@ -530,7 +536,9 @@ impl ReceiverHandle {
         Err(Error::Unsupported(NOT_ON_HEOS_SOURCE.to_owned()))
     }
 
-    async fn plays_heos_source(&self) -> Result<bool, Error> {
+    /// Whether the main zone plays the HEOS source; the command startup has not read the
+    /// source, so it is read first.
+    pub async fn plays_heos_source(&self) -> Result<bool, Error> {
         if self.snapshot().state.main.source.is_none() {
             self.send(Command::Query(QueryTarget::MainSource)).await?;
         }

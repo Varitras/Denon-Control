@@ -3,8 +3,8 @@
 use std::io::Write;
 
 use denon_core::{
-    DeviceConfiguration, Error, LibraryItem, LibrarySection, PlaybackCommand, ReceiverHandle,
-    Startup,
+    DeviceConfiguration, LibraryItem, LibrarySection, NOT_ON_HEOS_SOURCE, PlaybackCommand,
+    ReceiverHandle, Startup,
 };
 
 use crate::arguments::{FavouriteAction, PlayItem, ReadAction};
@@ -94,20 +94,22 @@ pub async fn play_library(
 }
 
 /// A CLI cannot ask before switching the source, so it switches only when told to.
+/// The source is checked here, before HEOS is asked anything, so the hint names only that
+/// refusal; the core's own refusals pass through as they are.
 async fn play_from(handle: &ReceiverHandle, item: &PlayItem) -> Result<LibraryItem, CliError> {
     let (section, number, switch_to_net) = translate::play_target(item);
+    if !switch_to_net && !handle.plays_heos_source().await? {
+        return Err(CliError::Refused(format!(
+            "{NOT_ON_HEOS_SOURCE}; add --switch-to-net to switch to NET and play"
+        )));
+    }
     let entry = numbered(handle, section, number).await?;
     if switch_to_net {
         handle.select_source_and_play(&entry).await?;
         return Ok(entry);
     }
-    match handle.play_library_item(&entry).await {
-        Ok(()) => Ok(entry),
-        Err(Error::Unsupported(reason)) => Err(CliError::Refused(format!(
-            "{reason}; add --switch-to-net to switch to NET and play"
-        ))),
-        Err(error) => Err(error.into()),
-    }
+    handle.play_library_item(&entry).await?;
+    Ok(entry)
 }
 
 pub async fn favourite(
@@ -154,16 +156,26 @@ async fn numbered(
     number: usize,
 ) -> Result<LibraryItem, CliError> {
     let page = handle.read_library(section).await?;
-    let count = page.items.len();
+    let (count, total) = (page.items.len(), page.total);
     let entry = number
         .checked_sub(1)
         .and_then(|index| page.items.into_iter().nth(index));
-    entry.ok_or_else(|| {
-        let entries = if count == 1 { "entry" } else { "entries" };
-        CliError::Refused(format!(
-            "there is no entry {number}: the list has {count} {entries}"
-        ))
-    })
+    entry.ok_or_else(|| missing_entry(number, count, total))
+}
+
+/// HEOS lists at most `LIBRARY_DISPLAY_LIMIT` entries; a number beyond them exists but cannot
+/// be played from here.
+fn missing_entry(number: usize, count: usize, total: usize) -> CliError {
+    let beyond_listed = number > count && total > count;
+    if beyond_listed {
+        return CliError::Refused(format!(
+            "entry {number} cannot be played: only the first {count} of {total} entries are listed"
+        ));
+    }
+    let entries = if count == 1 { "entry" } else { "entries" };
+    CliError::Refused(format!(
+        "there is no entry {number}: the list has {count} {entries}"
+    ))
 }
 
 /// Connects every selected device at once, so the run waits one deadline for all of them. A

@@ -19,11 +19,11 @@ use eframe::egui::{Context, Theme, Ui};
 
 use crate::model::action::Action;
 use crate::model::device::DeviceModel;
+use crate::model::library::LibraryQuestion;
 use crate::settings::{DesktopState, save_state};
 use crate::text::Language;
 use crate::ui::device_dialog::DialogKind;
 use crate::ui::header::{self, Answer, HeaderRequest};
-use crate::ui::library::LibraryQuestion;
 use crate::ui::{ViewState, layout, theme};
 
 /// What the window remembers while it is open: the device shown, the view settings and an
