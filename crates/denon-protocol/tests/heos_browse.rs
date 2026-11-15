@@ -312,3 +312,27 @@ fn a_search_hit_without_a_container_plays_only_as_a_station() {
         .collect();
     assert_eq!(names, ["Station 1"]);
 }
+
+/// A name with a line break or a tab is shown on one line, in the app as in the CLI.
+#[test]
+fn entry_names_arrive_on_one_line() {
+    let page = heos_browse_page(
+        &reply(
+            r#"{"heos": {"command": "browse/browse", "result": "success", "message": "sid=3&range=0,99&returned=1&count=1"}, "payload": [{"container": "no", "type": "station", "mid": "s1", "playable": "yes", "name": "Jazz\nRadio\tOne"}]}"#,
+        ),
+        &top(TUNEIN, "TuneIn"),
+    )
+    .expect("page");
+    assert_eq!(page.entries[0].name, "Jazz Radio One");
+    let names = heos_music_sources(&fixture("heos_get_music_sources.json")).expect("sources");
+    let sources = MusicSources::from_names(&names).expect("library sources");
+    let playlists = heos_library_page(
+        &reply(
+            r#"{"heos": {"command": "browse/browse", "result": "success", "message": "sid=1025&range=0,99&returned=1&count=1"}, "payload": [{"container": "yes", "type": "playlist", "cid": "101", "playable": "yes", "name": "Rock\r\nRoll"}]}"#,
+        ),
+        LibrarySection::Playlists,
+        &sources,
+    )
+    .expect("page");
+    assert_eq!(playlists.items[0].name, "Rock  Roll");
+}
