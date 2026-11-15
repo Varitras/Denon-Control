@@ -59,6 +59,7 @@ pub use discovery::{FoundReceiver, confirm_receiver, discover_receivers};
 #[cfg(feature = "test-support")]
 pub use discovery::{confirm_receiver_with, discover_receivers_with};
 pub use error::Error;
+pub use heos_link::HEOS_REPLY_DEADLINE;
 pub use mac::MacAddress;
 #[cfg(feature = "test-support")]
 pub use simulator::{SimulatedReceiver, SimulatorProfile, SsdpAnswer};

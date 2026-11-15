@@ -5,13 +5,15 @@ use std::collections::BTreeMap;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
-    Error, Event, KnownSoundMode, KnownSoundModeCategory, KnownSource, MAXIMUM_QUIET_DECIBELS,
-    MAXIMUM_SET_DECIBELS, PlayState, Progress, QuietRefusal, ReceiverState, Snapshot, SoundMode,
-    SoundModeCategory, SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting,
-    Zone2Settings, is_directly_settable, menu_sound_mode, selection_deadline,
+    Error, Event, HEOS_REPLY_DEADLINE, KnownSoundMode, KnownSoundModeCategory, KnownSource,
+    LibrarySection, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress,
+    QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source,
+    SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_directly_settable,
+    menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
+use super::library::LibraryView;
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
 use super::throttle::VolumeThrottle;
@@ -19,6 +21,8 @@ use crate::text::Text;
 
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
+/// A library request may switch the source first, then waits for one HEOS reply.
+const LIBRARY_TIMEOUT_SECONDS: f64 = PENDING_TIMEOUT_SECONDS + HEOS_REPLY_DEADLINE.as_secs_f64();
 /// How often the shown HEOS position moves on while playing.
 const PROGRESS_STEP_SECONDS: f64 = 1.0;
 
@@ -94,6 +98,11 @@ pub struct DeviceModel {
     pub speaker_setup_details: Option<SpeakerSetupDetails>,
     /// A reconnect emptied a speaker setup that was read; see `take_speaker_setup_reread`.
     speaker_setup_reread: bool,
+    /// Read on demand only; `None` while the library dialog is closed.
+    pub library: Option<LibraryView>,
+    /// The pending request that changes the favourites; its success re-reads a shown list.
+    favourites_change: Option<RequestId>,
+    library_reread: bool,
     pub connection: ConnectionState,
     /// Always the receiver's own report; a control shows this, never what was clicked.
     pub state: ReceiverState,
@@ -112,6 +121,9 @@ impl DeviceModel {
             dirac_details: None,
             speaker_setup_details: None,
             speaker_setup_reread: false,
+            library: None,
+            favourites_change: None,
+            library_reread: false,
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,
@@ -194,6 +206,15 @@ impl DeviceModel {
     /// the state or the speaker preset was switched. Answered once; seen while handling events, so also with the window minimised.
     pub fn take_speaker_setup_reread(&mut self) -> bool {
         std::mem::take(&mut self.speaker_setup_reread)
+    }
+
+    /// The section of the shown library to read again after the favourites changed; answered
+    /// once.
+    pub fn take_library_reread(&mut self) -> Option<LibrarySection> {
+        if !std::mem::take(&mut self.library_reread) {
+            return None;
+        }
+        self.library.as_ref().map(LibraryView::section)
     }
 
     pub fn status(&self) -> DeviceStatus {
@@ -397,6 +418,17 @@ impl DeviceModel {
         if let Action::SoundModeEntry { category, name } = action {
             return self.submit_menu_entry(*category, name, now);
         }
+        if let Some(change) = action.library_change() {
+            let request = self.pending.register_with_timeout(
+                ControlId::Library,
+                now,
+                LIBRARY_TIMEOUT_SECONDS,
+            );
+            if change.changes_favourites() {
+                self.favourites_change = Some(request);
+            }
+            return Outcome::Library { change, request };
+        }
         if let Action::Playback(command) = action {
             let request = self.pending.register(ControlId::Playback, now);
             return Outcome::Playback {
@@ -525,9 +557,14 @@ impl DeviceModel {
     /// Answers one request. The control shows `state` again either way: the receiver's value is
     /// the only truth. A result for a request that already timed out changes nothing.
     pub fn on_result(&mut self, request_id: RequestId, result: Result<(), Error>) {
+        let changed_favourites = self.favourites_change == Some(request_id);
+        if changed_favourites {
+            self.favourites_change = None;
+        }
         if !self.pending.answer(request_id) {
             return;
         }
+        self.library_reread = changed_favourites && result.is_ok();
         self.notice = match result {
             Ok(_) => None,
             Err(Error::Unconfirmed { .. }) => Some(Notice::Unconfirmed),

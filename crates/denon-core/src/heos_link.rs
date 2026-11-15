@@ -24,7 +24,7 @@ use crate::tcp_connect::connect_first;
 pub(crate) const HEOS_PORT: u16 = 1255;
 /// Measured answers take about 1 ms; a silent peer or resolver must not hold the auxiliary
 /// turn forever.
-const HEOS_REPLY_DEADLINE: Duration = Duration::from_secs(3);
+pub const HEOS_REPLY_DEADLINE: Duration = Duration::from_secs(3);
 /// `player/get_players` lists every HEOS device of the network; a line beyond this size is a
 /// broken peer, not a large household.
 const MAXIMUM_LINE_LENGTH: u64 = 256 * 1024;

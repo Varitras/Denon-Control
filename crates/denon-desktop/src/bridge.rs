@@ -12,13 +12,14 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use denon_core::{
-    Command, Configuration, Devices, DiracSlot, Error, Event, KnownSoundModeCategory,
-    PlaybackCommand, ReceiverHandle, Snapshot, SpeakerLayout,
+    Command, Configuration, Devices, DiracSlot, Error, Event, KnownSoundModeCategory, LibraryPage,
+    LibrarySection, PlaybackCommand, ReceiverHandle, Snapshot, SpeakerLayout,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc as tokio_mpsc;
 
+use crate::model::library::LibraryChange;
 use crate::model::pending::RequestId;
 
 /// How long closing the window waits for the receivers' connections to wind down.
@@ -56,6 +57,12 @@ pub enum BridgeMessage {
         device: String,
         result: Result<Option<SpeakerLayout>, Error>,
     },
+    /// The answer to `read_library` for `section`.
+    Library {
+        device: String,
+        section: LibrarySection,
+        result: Result<LibraryPage, Error>,
+    },
 }
 
 /// A command that was not handed to the bridge: no result will arrive, so the caller releases
@@ -91,6 +98,11 @@ enum Work {
     Playback {
         request: RequestId,
         command: PlaybackCommand,
+    },
+    ReadLibrary(LibrarySection),
+    Library {
+        request: RequestId,
+        change: LibraryChange,
     },
 }
 
@@ -235,6 +247,22 @@ impl Bridge {
         self.queue(device, Work::ReadSpeakerSetup)
     }
 
+    /// Reads one library section; the page arrives as `BridgeMessage::Library`.
+    pub fn read_library(&self, device: &str, section: LibrarySection) -> Result<(), SubmitError> {
+        self.queue(device, Work::ReadLibrary(section))
+    }
+
+    /// Plays a library entry or changes the favourites; the HEOS reply arrives as
+    /// `BridgeMessage::Result` carrying `request`.
+    pub fn change_library(
+        &self,
+        device: &str,
+        request: RequestId,
+        change: LibraryChange,
+    ) -> Result<(), SubmitError> {
+        self.queue(device, Work::Library { request, change })
+    }
+
     fn queue(&self, device: &str, work: Work) -> Result<(), SubmitError> {
         let handle = self.handles.get(device).ok_or(SubmitError::UnknownDevice)?;
         let job = Job {
@@ -363,6 +391,31 @@ async fn run_job(job: Job, outbox: Outbox) {
             device: job.device,
             result: job.handle.read_speaker_setup().await,
         },
+        Work::ReadLibrary(section) => BridgeMessage::Library {
+            device: job.device,
+            section,
+            result: job.handle.read_library(section).await,
+        },
+        Work::Library { request, change } => BridgeMessage::Result {
+            device: job.device,
+            request,
+            result: change_library(&job.handle, change).await,
+        },
     };
     outbox.post(message);
+}
+
+async fn change_library(handle: &ReceiverHandle, change: LibraryChange) -> Result<(), Error> {
+    match change {
+        LibraryChange::Play {
+            item,
+            switch_to_net: true,
+        } => handle.select_source_and_play(&item).await,
+        LibraryChange::Play {
+            item,
+            switch_to_net: false,
+        } => handle.play_library_item(&item).await,
+        LibraryChange::AddFavourite => handle.add_favourite().await,
+        LibraryChange::RemoveFavourite(item) => handle.remove_favourite(&item).await,
+    }
 }

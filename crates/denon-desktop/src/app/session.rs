@@ -3,11 +3,12 @@
 
 use std::time::Duration;
 
-use denon_core::{Command, KnownSoundModeCategory, PlaybackCommand};
+use denon_core::{Command, KnownSoundModeCategory, LibrarySection, PlaybackCommand};
 
 use crate::bridge::{Bridge, BridgeMessage};
 use crate::model::action::{Action, Outcome};
 use crate::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
+use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
 
 pub struct Session {
@@ -75,9 +76,35 @@ impl Session {
                 request,
                 result,
             } => {
-                if let Some(model) = model_named(&mut self.models, &device) {
-                    model.on_result(request, result);
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                model.on_result(request, result);
+                if let Some(section) = model.take_library_reread() {
+                    self.read_library(&device, section);
                 }
+            }
+            BridgeMessage::Library {
+                device,
+                section,
+                result,
+            } => {
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                // An answer for a tab left meanwhile, or a closed dialog, shows nothing.
+                let shown = model.library.as_ref().map(LibraryView::section);
+                if shown != Some(section) {
+                    return;
+                }
+                let view = match result {
+                    Ok(page) => LibraryView::Read(section, page),
+                    Err(error) => {
+                        tracing::warn!(%device, %error, "HEOS library unavailable");
+                        LibraryView::Failed(section, LibraryFailure::from(&error))
+                    }
+                };
+                model.library = Some(view);
             }
             BridgeMessage::DiracSlots { device, result } => {
                 let Some(model) = model_named(&mut self.models, &device) else {
@@ -132,6 +159,18 @@ impl Session {
         }
     }
 
+    /// Starts a read of one library section; the model shows it as reading meanwhile.
+    pub fn read_library(&mut self, device: &str, section: LibrarySection) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        model.library = Some(LibraryView::Reading(section));
+        if let Err(error) = self.bridge.read_library(device, section) {
+            tracing::warn!(%device, ?error, "library read not handed to the bridge");
+            model.library = Some(LibraryView::Failed(section, LibraryFailure::Other));
+        }
+    }
+
     /// Lets the models expire stale requests and send volumes whose throttle interval is over.
     pub fn tick(&mut self, now: f64, loud: bool) {
         for model in &mut self.models {
@@ -157,6 +196,9 @@ impl Session {
                 } => select_entry(&self.bridge, model, request, category, name),
                 Outcome::Playback { command, request } => {
                     control_playback(&self.bridge, model, request, command);
+                }
+                Outcome::Library { change, request } => {
+                    change_library(&self.bridge, model, request, change);
                 }
                 Outcome::Deferred | Outcome::Dropped | Outcome::Refused => {}
             }
@@ -212,6 +254,18 @@ fn control_playback(
 ) {
     if let Err(error) = bridge.control_playback(&model.name, request, command) {
         tracing::warn!(device = %model.name, ?error, "playback command not handed to the bridge");
+        model.not_sent(request);
+    }
+}
+
+fn change_library(
+    bridge: &Bridge,
+    model: &mut DeviceModel,
+    request: RequestId,
+    change: LibraryChange,
+) {
+    if let Err(error) = bridge.change_library(&model.name, request, change) {
+        tracing::warn!(device = %model.name, ?error, "library request not handed to the bridge");
         model.not_sent(request);
     }
 }
