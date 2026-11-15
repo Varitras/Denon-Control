@@ -207,14 +207,16 @@ async fn a_failed_command_carries_the_heos_text() {
     );
 }
 
+/// The app tells the user to sign in in the HEOS app; it needs to know this failure apart
+/// from any other HEOS refusal.
 #[tokio::test]
-async fn signed_out_read_reports_the_heos_text() {
+async fn signed_out_read_is_reported_as_signed_out_with_the_heos_text() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
     receiver.set_heos_signed_in(false);
     let handle = online(&receiver, Startup::Commands).await;
     let result = handle.read_library(LibrarySection::Favourites).await;
     assert!(
-        matches!(&result, Err(Error::DeviceReported(text)) if text.contains("User not logged in")),
+        matches!(&result, Err(Error::HeosSignedOut(text)) if text.contains("User not logged in")),
         "{result:?}"
     );
 }
