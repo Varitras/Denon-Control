@@ -2162,3 +2162,30 @@ fn a_failed_library_command_is_shown_in_the_dialog() {
         .count();
     assert_eq!(shown, 2, "behind the dialog and in it");
 }
+
+/// A refused or unconfirmed speaker setup change showed its notice only behind the dimmed
+/// dialog, like the library dialog did.
+#[test]
+fn a_failed_speaker_setup_change_is_shown_in_the_dialog() {
+    let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);
+    open_speaker_setup(&mut harness);
+    let model = &mut harness.state_mut().devices[0];
+    let action = Action::SpeakerLevel {
+        channel: KnownChannel::FrontLeft,
+        decibels: 0.5,
+    };
+    let Outcome::Send(_, request) = model.submit(&action, 0.0, false) else {
+        panic!("a sent command");
+    };
+    model.on_result(
+        request,
+        Err(denon_core::Error::Unconfirmed {
+            command: "SSLEVFL 505".to_owned(),
+        }),
+    );
+    harness.run_steps(SETTLE_FRAMES);
+    let shown = harness
+        .get_all_by_label(english(Text::ReceiverDidNotConfirm))
+        .count();
+    assert_eq!(shown, 2, "behind the dialog and in it");
+}
