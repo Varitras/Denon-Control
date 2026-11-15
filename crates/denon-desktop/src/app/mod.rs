@@ -319,6 +319,9 @@ impl DenonApp {
                     Some((device, None)) => session.close_library(&device),
                     None => {}
                 }
+                if let Some((device, read)) = dashboard.take_sources_request() {
+                    session.read_sources(&device, read);
+                }
                 request_repaint_at_deadline(ui.ctx(), session, now);
             }
             Content::Setup(search) => {

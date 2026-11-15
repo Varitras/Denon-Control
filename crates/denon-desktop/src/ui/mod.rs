@@ -16,6 +16,7 @@ pub mod problem;
 pub mod setup;
 pub mod signal;
 pub mod sound;
+pub mod sources;
 pub mod speaker_grid;
 pub mod speaker_setup;
 pub mod theme;

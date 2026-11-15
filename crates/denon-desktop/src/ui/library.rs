@@ -9,6 +9,7 @@ use super::widgets::dialog_notice;
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::library::{LibraryClick, LibraryFailure, LibraryQuestion, LibraryView};
+use crate::model::sources::{SourcesRead, SourcesView};
 use crate::text::{Language, Text, tr};
 
 const MODAL_ID: &str = "heos-library";
@@ -16,7 +17,7 @@ const SWITCH_CONFIRMATION_ID: &str = "heos-library-switch";
 const REMOVE_CONFIRMATION_ID: &str = "heos-library-remove";
 const MODAL_MINIMUM_WIDTH: f32 = 420.0;
 /// Up to 100 entries do not fit the window; the list scrolls.
-const LIST_MAXIMUM_HEIGHT: f32 = 420.0;
+pub(super) const LIST_MAXIMUM_HEIGHT: f32 = 420.0;
 const SECTION_GAP: f32 = 12.0;
 
 const MAIN_TABS: [(Text, LibrarySection); 3] = [
@@ -38,6 +39,8 @@ pub struct LibraryResponse {
     pub question: Option<LibraryQuestion>,
     /// The section to read: a tab or "Refresh" was clicked.
     pub read: Option<LibrarySection>,
+    /// The Sources tab's read: the tab, a source, a level, a page or a search was asked for.
+    pub sources: Option<SourcesRead>,
     pub closed: bool,
 }
 
@@ -48,16 +51,25 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> LibraryRe
         .library
         .as_ref()
         .map_or(LibrarySection::Favourites, LibraryView::section);
+    // The session keeps only the tab last asked for, so the other one is `None`.
+    let sources_shown = model.library.is_none() && model.sources.is_some();
     let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
         ui.set_min_width(MODAL_MINIMUM_WIDTH);
         ui.strong(&model.name);
-        tabs(ui, shown, language, &mut response);
+        tabs(ui, shown, sources_shown, language, &mut response);
         ui.add_space(SECTION_GAP);
-        content(ui, model, language, &mut response);
+        if sources_shown {
+            super::sources::content(ui, model, language, &mut response);
+        } else {
+            content(ui, model, language, &mut response);
+        }
         dialog_notice(ui, language, model.notice());
         ui.add_space(SECTION_GAP);
         ui.horizontal(|ui| {
-            if ui.button(tr(language, Text::LibraryRefresh)).clicked() {
+            let refresh = ui.button(tr(language, Text::LibraryRefresh)).clicked();
+            if refresh && sources_shown {
+                response.sources = model.sources.as_ref().map(SourcesView::again);
+            } else if refresh {
                 response.read = Some(shown);
             }
             ui.button(tr(language, Text::Close)).clicked()
@@ -87,18 +99,31 @@ pub fn confirm(ctx: &Context, language: Language, question: &LibraryQuestion) ->
     ask(ctx, language, &question)
 }
 
-fn tabs(ui: &mut Ui, shown: LibrarySection, language: Language, response: &mut LibraryResponse) {
+fn tabs(
+    ui: &mut Ui,
+    shown: LibrarySection,
+    sources_shown: bool,
+    language: Language,
+    response: &mut LibraryResponse,
+) {
     ui.horizontal(|ui| {
         for (text, section) in MAIN_TABS {
-            let selected = is_same_tab(shown, section);
+            let selected = !sources_shown && is_same_tab(shown, section);
             if ui.selectable_label(selected, tr(language, text)).clicked() {
                 response.read = Some(section);
             }
+        }
+        let sources = ui.selectable_label(sources_shown, tr(language, Text::LibrarySources));
+        if sources.clicked() {
+            response.sources = Some(SourcesRead::List);
         }
     });
     let LibrarySection::History(shown_kind) = shown else {
         return;
     };
+    if sources_shown {
+        return;
+    }
     ui.horizontal(|ui| {
         for (text, kind) in HISTORY_TABS {
             if ui

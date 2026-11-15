@@ -2356,7 +2356,7 @@ fn sources_harness(state: ReceiverState, view: SourcesView) -> Harness<'static, 
 fn take_sources_read(harness: &mut Harness<'_, Fixture>) -> Option<SourcesRead> {
     let (device, read) = harness.state_mut().dashboard.take_sources_request()?;
     assert_eq!(device, LIVING_ROOM);
-    read
+    Some(read)
 }
 
 #[test]
@@ -2569,13 +2569,9 @@ fn a_long_path_is_shortened_at_the_front() {
         })
     });
     let harness = sources_harness(playing_state(), read_level(deep, Vec::new(), 0));
-    let path = harness
-        .get_all_by_role(Role::Label)
-        .filter_map(|node| node.accesskit_node().label())
-        .find(|label| label.ends_with("A rather long level name 8"))
-        .expect("path line");
-    assert!(path.starts_with("… › "), "{path}");
-    assert!(!path.contains("TuneIn"), "{path}");
+    // The two innermost names fit; TuneIn and the outer levels give way to "…".
+    let shortened = "… › A rather long level name 7 › A rather long level name 8";
+    assert!(harness.query_by_label(shortened).is_some());
 }
 
 #[test]

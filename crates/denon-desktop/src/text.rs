@@ -319,6 +319,17 @@ texts! {
     RemoveFavourite => ("Entfernen", "Remove"),
     RemoveFavouriteQuestion => ("Diesen Favoriten aus deinem HEOS-Konto entfernen?", "Remove this favourite from your HEOS account?"),
     RemoveFavouriteConfirm => ("Favorit entfernen", "Remove favourite"),
+    LibrarySources => ("Quellen", "Sources"),
+    SourcesBack => ("Zurück", "Back"),
+    SourcesLoadMore => ("Weitere laden", "Load more"),
+    SourcesSearch => ("Suchen", "Search"),
+    SourcesNoEntries => ("Keine Einträge.", "No entries."),
+    SourcesNoHits => ("Keine Treffer.", "No hits."),
+    ServiceNotSignedIn => ("Dieser Dienst ist in der HEOS-App nicht angemeldet.", "This service is not signed in in the HEOS app."),
+    PlayNext => ("Als Nächstes", "Play next"),
+    AddToQueue => ("Ans Ende der Warteschlange", "Add to queue"),
+    ReplaceQueue => ("Warteschlange ersetzen", "Replace queue"),
+    MoreActions => ("…", "…"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {

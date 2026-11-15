@@ -1,11 +1,17 @@
 //! The Sources tab of the library dialog: HEOS music sources browsed and searched on demand.
 
 use denon_core::{
-    BrowseEntry, BrowseLocation, BrowsePage, Error, MusicSource, QueueMode, SearchCriterion,
+    BrowseEntry, BrowseEntryKind, BrowseLocation, BrowsePage, Error, MusicSource, QueueMode,
+    SearchCriterion,
 };
 
 use super::action::Action;
 use super::library::LibraryQuestion;
+
+/// Longer paths lose their outer names: the innermost level is the one the user looks at.
+const PATH_MAXIMUM_CHARACTERS: usize = 60;
+const PATH_SEPARATOR: &str = " › ";
+const PATH_SHORTENED: &str = "…";
 
 /// One read the tab asks for; its answer only shows while the tab still shows that read.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +31,13 @@ pub enum SourcesRead {
 }
 
 impl SourcesRead {
+    fn starting_at(mut self, first: usize) -> Self {
+        if let Self::Level { start, .. } | Self::Search { start, .. } = &mut self {
+            *start = first;
+        }
+        self
+    }
+
     /// A source's top level also brings its search criteria: search is offered per source.
     pub fn reads_criteria(&self) -> bool {
         matches!(self, Self::Level { location, start: 0 } if location.containers.is_empty())
@@ -147,6 +160,68 @@ impl SourcesView {
         }
     }
 
+    /// The read that shows the same place again from its first entry.
+    pub fn again(&self) -> SourcesRead {
+        match self {
+            Self::Sources { .. } => SourcesRead::List,
+            Self::Level { location, .. } => SourcesRead::Level {
+                location: location.clone(),
+                start: 0,
+            },
+            Self::Search {
+                location,
+                criterion,
+                text,
+                ..
+            } => SourcesRead::Search {
+                location: location.clone(),
+                criterion: criterion.clone(),
+                text: text.clone(),
+                start: 0,
+            },
+        }
+    }
+
+    /// One step out: a search returns to its level, a top level to the list of sources.
+    pub fn back(&self) -> Option<SourcesRead> {
+        let location = match self {
+            Self::Sources { .. } => return None,
+            Self::Search { location, .. } => Some(location.clone()),
+            Self::Level { location, .. } => location.back(),
+        };
+        let read = location.map_or(SourcesRead::List, |location| SourcesRead::Level {
+            location,
+            start: 0,
+        });
+        Some(read)
+    }
+
+    /// The next page once the shown one is read and HEOS reported more.
+    pub fn more(&self) -> Option<SourcesRead> {
+        let (shown, total) = match self {
+            Self::Sources { .. } => return None,
+            Self::Level { entries, total, .. } | Self::Search { entries, total, .. } => {
+                (entries.len(), *total)
+            }
+        };
+        if self.state() != ReadState::Read || total <= shown {
+            return None;
+        }
+        Some(self.again().starting_at(shown))
+    }
+
+    /// The path line: source and levels, and a search's text.
+    pub fn path(&self) -> String {
+        let (location, search) = match self {
+            Self::Sources { .. } => return String::new(),
+            Self::Level { location, .. } => (location, None),
+            Self::Search { location, text, .. } => (location, Some(format!("\"{text}\""))),
+        };
+        let mut names: Vec<&str> = location.names();
+        names.extend(search.as_deref());
+        path_line(&names)
+    }
+
     /// The criteria of the source shown, for a level or search started from here.
     fn criteria_of(&self, source_id: i64) -> Vec<SearchCriterion> {
         match self {
@@ -204,6 +279,34 @@ impl SourcesView {
             *total = page.total;
         }
     }
+}
+
+/// The names joined; a path too long for the dialog drops names at the front.
+pub fn path_line(names: &[&str]) -> String {
+    let whole = names.join(PATH_SEPARATOR);
+    if whole.chars().count() <= PATH_MAXIMUM_CHARACTERS {
+        return whole;
+    }
+    let mut kept = names;
+    while kept.len() > 1 {
+        kept = &kept[1..];
+        let shortened = format!(
+            "{PATH_SHORTENED}{PATH_SEPARATOR}{}",
+            kept.join(PATH_SEPARATOR)
+        );
+        if shortened.chars().count() <= PATH_MAXIMUM_CHARACTERS {
+            return shortened;
+        }
+    }
+    format!(
+        "{PATH_SHORTENED}{PATH_SEPARATOR}{}",
+        kept.join(PATH_SEPARATOR)
+    )
+}
+
+/// A station always plays at once; anything else playable also offers the queue modes.
+pub fn offers_queue_modes(entry: &BrowseEntry) -> bool {
+    entry.playable && entry.kind != BrowseEntryKind::Station
 }
 
 /// Marks `read` as running: a next page keeps the entries shown, anything else starts afresh.
