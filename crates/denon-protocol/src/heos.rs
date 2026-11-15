@@ -110,6 +110,19 @@ pub(crate) fn unescape(value: &str) -> String {
         .replace("%25", "%")
 }
 
+/// A name HEOS lists (source, entry, criterion): unescaped and on one line, since a line break
+/// or tab inside it would split a row in the app and in the CLI.
+pub(crate) fn listed_name(value: &str) -> String {
+    unescape(value).chars().map(without_control).collect()
+}
+
+pub(crate) fn without_control(character: char) -> char {
+    if character.is_control() {
+        return ' ';
+    }
+    character
+}
+
 fn parse_message(message: &str) -> BTreeMap<String, String> {
     message
         .split('&')
@@ -194,7 +207,7 @@ pub fn heos_music_sources(message: &HeosMessage) -> Result<BTreeMap<i64, String>
         .filter_map(|entry| {
             let id = entry.get("sid")?.as_i64()?;
             let name = entry.get("name")?.as_str()?;
-            Some((id, name.to_owned()))
+            Some((id, listed_name(name)))
         })
         .collect())
 }

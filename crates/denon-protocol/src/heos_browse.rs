@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::error::ProtocolError;
 use crate::heos::{
-    GET_MUSIC_SOURCES_COMMAND, HeosMessage, PLAYER_ID_KEY, malformed, reply_fields, unescape,
+    GET_MUSIC_SOURCES_COMMAND, HeosMessage, PLAYER_ID_KEY, listed_name, malformed, reply_fields,
 };
 use crate::heos_library::{
     ADD_TO_QUEUE_COMMAND, BROWSE_COMMAND, LIBRARY_DISPLAY_LIMIT, LibraryIds, PLAY_STREAM_COMMAND,
@@ -71,7 +71,7 @@ fn music_source(source: &Value) -> Option<MusicSource> {
     };
     Some(MusicSource {
         id: source.get("sid")?.as_i64()?,
-        name: text(source, "name")?.to_owned(),
+        name: listed_name(text(source, "name")?),
         available: text(source, "available") == Some("true"),
         kind,
     })
@@ -387,7 +387,7 @@ fn entry(value: &Value, source_id: i64, parent: Option<&str>) -> Option<BrowseEn
         .and_then(Value::as_i64)
         .filter(|_| is_server);
     Some(BrowseEntry {
-        name: unescape(text(value, "name")?),
+        name: listed_name(text(value, "name")?),
         kind,
         ids: LibraryIds {
             source_id: entry_source.unwrap_or(source_id),
@@ -421,7 +421,7 @@ pub fn heos_search_criteria(message: &HeosMessage) -> Result<Vec<SearchCriterion
         .filter_map(|criterion| {
             Some(SearchCriterion {
                 id: criterion.get("scid")?.as_i64()?,
-                name: text(criterion, "name")?.to_owned(),
+                name: listed_name(text(criterion, "name")?),
                 wildcard: text(criterion, "wildcard") == Some(YES),
             })
         })
