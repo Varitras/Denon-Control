@@ -25,6 +25,7 @@ use denon_core::{
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::{Action, Outcome};
+use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
@@ -49,6 +50,9 @@ struct Fixture {
     dashboard: Dashboard,
     devices: Vec<DeviceModel>,
     actions: Vec<(String, Action)>,
+    /// Each test's own state folder: the window remembers its tab there, and a shared folder
+    /// would carry one test's tab into the next.
+    _state_folder: Option<tempfile::TempDir>,
 }
 
 fn english(text: Text) -> &'static str {
@@ -135,6 +139,7 @@ fn harness_in(
         dashboard: Dashboard::new(language, state_folder.to_path_buf()),
         devices,
         actions: Vec::new(),
+        _state_folder: None,
     };
     let mut harness = Harness::builder().with_size(size).build_ui_state(
         |ui, fixture: &mut Fixture| {
@@ -151,8 +156,24 @@ fn harness_in(
 }
 
 fn harness(devices: Vec<DeviceModel>, size: Vec2) -> Harness<'static, Fixture> {
-    let folder = std::env::temp_dir();
-    harness_in(devices, Language::English, size, &folder)
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let mut harness = harness_in(devices, Language::English, size, folder.path());
+    harness.state_mut()._state_folder = Some(folder);
+    harness
+}
+
+/// `harness`, then `tab` chosen.
+fn harness_on(tab: Text, devices: Vec<DeviceModel>, size: Vec2) -> Harness<'static, Fixture> {
+    let mut harness = harness(devices, size);
+    open_tab(&mut harness, tab);
+    harness
+}
+
+fn open_tab(harness: &mut Harness<'_, Fixture>, tab: Text) {
+    harness
+        .get_by_role_and_label(Role::Tab, english(tab))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
 }
 
 fn rect_of(harness: &Harness<'_, Fixture>, label: &str) -> Rect {
@@ -2680,4 +2701,105 @@ fn status_chips_keep_the_columns_inside_the_window() {
         .map(|node| node.rect().right())
         .fold(0.0, f32::max);
     assert!(combo <= WIDE.x, "a drop-down ends at {combo}");
+}
+
+/// The everyday controls first, the rest on tabs.
+#[test]
+fn the_dashboard_opens_on_listen() {
+    let harness = harness_for(playing_state());
+    let listen = harness.get_by_role_and_label(Role::Tab, english(Text::TabListen));
+    assert_eq!(listen.accesskit_node().is_selected(), Some(true));
+    assert!(harness.query_by_role(Role::Slider).is_some(), "volume");
+    assert!(harness.query_by_label(english(Text::SoundMode)).is_some());
+    assert!(harness.query_by_label(english(Text::NowPlaying)).is_some());
+    for elsewhere in [Text::ToneControl, Text::InputSignal, Text::Dimmer] {
+        assert!(
+            harness.query_by_label(english(elsewhere)).is_none(),
+            "{elsewhere:?}"
+        );
+    }
+}
+
+#[test]
+fn each_tab_shows_its_card() {
+    let mut harness = harness_for(playing_state());
+    for (tab, shown) in [
+        (Text::TabSound, Text::ToneControl),
+        (Text::TabSignal, Text::InputFormat),
+        (Text::TabZone2, Text::Zone2),
+        (Text::TabDevice, Text::Dimmer),
+        (Text::TabListen, Text::NowPlaying),
+    ] {
+        open_tab(&mut harness, tab);
+        assert!(harness.query_by_label(english(shown)).is_some(), "{tab:?}");
+    }
+}
+
+#[test]
+fn the_last_tab_is_remembered() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let devices = || vec![device(LIVING_ROOM, 2, true, playing_state())];
+    let mut harness = harness_in(devices(), Language::English, WIDE, folder.path());
+    open_tab(&mut harness, Text::TabSound);
+    assert_eq!(
+        load_state(folder.path()).dashboard_tab,
+        Some(DashboardTab::Sound)
+    );
+    let reopened = harness_in(devices(), Language::English, WIDE, folder.path());
+    let sound = reopened.get_by_role_and_label(Role::Tab, english(Text::TabSound));
+    assert_eq!(sound.accesskit_node().is_selected(), Some(true));
+}
+
+#[test]
+fn the_zone2_tab_needs_a_second_zone() {
+    let single = harness(vec![device(LIVING_ROOM, 1, true, playing_state())], WIDE);
+    assert!(
+        single
+            .query_by_role_and_label(Role::Tab, english(Text::TabZone2))
+            .is_none()
+    );
+    let two = harness_for(playing_state());
+    assert!(
+        two.query_by_role_and_label(Role::Tab, english(Text::TabZone2))
+            .is_some()
+    );
+}
+
+#[test]
+fn listen_shows_the_signal_line() {
+    let mut state = playing_state();
+    state.signal.sample_rate = Some("48 kHz".to_owned());
+    let harness = harness_for(state);
+    assert!(harness.query_by_label("Dolby Atmos · 48 kHz").is_some());
+}
+
+#[test]
+fn the_zone2_line_switches_zone2() {
+    let mut harness = harness_for(playing_state());
+    harness
+        .get_by_role_and_label(Role::Switch, english(Text::Zone2))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::ZonePower {
+                zone: Zone::Zone2,
+                on: false
+            }
+        )]
+    );
+}
+
+#[test]
+fn tab_texts_exist_in_german() {
+    for text in [
+        Text::TabListen,
+        Text::TabSound,
+        Text::TabSignal,
+        Text::TabDevice,
+    ] {
+        assert_ne!(tr(Language::German, text), english(text), "{text:?}");
+    }
 }
