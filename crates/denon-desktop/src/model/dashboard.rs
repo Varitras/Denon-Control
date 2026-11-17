@@ -1,5 +1,25 @@
 //! What the dashboard shows: only the controls that apply now.
 
+use denon_core::{AudioState, Zone};
+
+use super::device::DeviceModel;
+
+/// The receiver ignores bass and treble while tone control is off; unknown keeps them.
+pub fn shows_tone_levels(audio: &AudioState) -> bool {
+    audio.tone_control != Some(false)
+}
+
+/// Without a calibration the Audyssey values cannot change; one sentence says so instead.
+pub fn shows_audyssey_values(audio: &AudioState) -> bool {
+    audio.audyssey_calibrated != Some(false)
+}
+
+/// Volume, mute, source, quick select and timer of zone 2 do not apply while it is off; its
+/// tone and levels do (the receiver takes them, measured 2026-10-25).
+pub fn shows_zone2_controls(model: &DeviceModel) -> bool {
+    model.zone_is_on(Zone::Zone2) != Some(false)
+}
+
 #[cfg(test)]
 mod tests {
     use denon_core::{AudioState, ConnectionState, ReceiverState, Snapshot};

@@ -627,14 +627,13 @@ fn tone_control_off_hides_bass_and_treble() {
     let mut state = playing_state();
     state.audio.tone_control = Some(false);
     let off = harness(vec![device(LIVING_ROOM, 1, true, state)], WIDE);
-    for label in [Text::Bass, Text::Treble, Text::ToneControlIsOff] {
+    for label in [Text::Bass, Text::Treble] {
         assert!(off.query_by_label(english(label)).is_none(), "{label:?}");
     }
 
     let mut state = playing_state();
     state.audio.tone_control = Some(true);
     let on = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
-    assert!(on.query_by_label(english(Text::ToneControlIsOff)).is_none());
     assert_eq!(buttons_in_row(&on, english(Text::Bass)), vec![false, false]);
 }
 
@@ -685,10 +684,13 @@ fn zone2_card_shows_level_steppers_while_zone2_is_off() {
         buttons_in_row(&harness, english(Text::FrontLeft)),
         vec![false, false]
     );
-    // Its volume, mute, source, quick select and timer do not apply while it is off.
+    // Its volume, mute, source, quick select and timer do not apply while it is off: the
+    // labels are those of the main zone alone.
+    let main_zone_only = harness_for_zones(1);
     for label in [Text::Mute, Text::QuickSelect, Text::SleepTimer] {
-        let shown = harness.query_all_by_label(english(label)).count();
-        assert_eq!(shown, 1, "{label:?} of the main zone only");
+        let count =
+            |harness: &Harness<'_, Fixture>| harness.query_all_by_label(english(label)).count();
+        assert_eq!(count(&harness), count(&main_zone_only), "{label:?}");
     }
     assert!(harness.query_by_label(english(Text::FrontRight)).is_none());
 }
@@ -731,8 +733,9 @@ fn sound_shows_lfe_compression_and_loudness_management() {
     );
 }
 
+/// A detail the mode does not offer is left out, no longer greyed.
 #[test]
-fn sound_details_grey_out_what_the_mode_does_not_offer() {
+fn sound_details_hide_what_the_mode_does_not_offer() {
     let mut state = playing_state();
     state.audio.sound_details.insert(
         SoundDetailKind::DialogueEnhancer,
@@ -758,8 +761,11 @@ fn sound_details_grey_out_what_the_mode_does_not_offer() {
             .is_some()
     );
     assert!(harness.query_by_label("40 ms").is_some());
-    let enhancer = harness.get_by_label(english(Text::DialogueEnhancer));
-    assert!(enhancer.accesskit_node().is_disabled());
+    assert!(
+        harness
+            .query_by_label(english(Text::DialogueEnhancer))
+            .is_none()
+    );
     let delay = harness.get_by_label(english(Text::AudioDelay));
     assert!(!delay.accesskit_node().is_disabled());
 }
@@ -1369,6 +1375,13 @@ fn audyssey_values_say_when_audyssey_is_not_calibrated() {
             .query_by_label(english(Text::AudysseyNotCalibrated))
             .is_none()
     );
+}
+
+fn harness_for_zones(zones: u8) -> Harness<'static, Fixture> {
+    harness(
+        vec![device(LIVING_ROOM, zones, true, playing_state())],
+        WIDE,
+    )
 }
 
 fn harness_for(state: ReceiverState) -> Harness<'static, Fixture> {

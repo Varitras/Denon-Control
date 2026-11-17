@@ -13,6 +13,7 @@ use super::widgets::{
 };
 use super::{ViewState, detail_rows, device_settings};
 use crate::model::action::{Action, ControlId};
+use crate::model::dashboard::shows_zone2_controls;
 use crate::model::device::DeviceModel;
 use crate::model::names::{custom_zone_name, quick_select_label};
 use crate::model::zone2_settings::{zone2_setting_rows, zone2_steppers};
@@ -70,6 +71,11 @@ fn zone_card(
             let zone_off = model.zone_is_on(zone) == Some(false);
             if zone_off {
                 ui.label(tr(language, Text::ZoneIsOff));
+            }
+            let hides_zone_controls = zone == Zone::Zone2 && !shows_zone2_controls(model);
+            if hides_zone_controls {
+                zone2_setting_controls(ui, model, language, actions);
+                return;
             }
             ui.add_enabled_ui(!zone_off, |ui| {
                 volume_rows(ui, model, view, zone, actions);

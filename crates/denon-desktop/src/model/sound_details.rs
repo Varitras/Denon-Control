@@ -17,10 +17,8 @@ use crate::text::Text;
 pub struct SoundDetailRow {
     pub label: Text,
     pub value: SoundDetailText,
-    /// False when the receiver reported the detail as not available or not adjustable in the
-    /// current mode; unknown availability keeps it enabled. A disabled row keeps its control.
-    pub enabled: bool,
-    /// `None` for the details the receiver takes no set for.
+    /// `None` for the details the receiver takes no set for, and while the current mode does
+    /// not let it be adjusted.
     pub control: Option<ControlId>,
     pub choices: Vec<Choice<SoundDetailText>>,
     /// The stepped numbers (Audio Delay, Bass Sync) instead of choices.
@@ -42,22 +40,22 @@ pub enum Unit {
     Hertz,
 }
 
-/// In `SoundDetailKind::ALL` order, only the details the receiver reported.
+/// In `SoundDetailKind::ALL` order, only the details the receiver reported and the current mode
+/// offers; unknown availability keeps a detail.
 pub fn sound_detail_rows(audio: &AudioState) -> Vec<SoundDetailRow> {
     SoundDetailKind::ALL
         .iter()
         .filter_map(|kind| {
             let detail = audio.sound_details.get(kind)?;
             let availability = audio.sound_detail_availability.get(kind);
-            let enabled = !matches!(
-                availability,
-                Some(Availability::NotAvailable | Availability::NotAdjustable)
-            );
-            let is_settable = SETTABLE_SOUND_DETAILS.contains(kind);
+            if availability == Some(&Availability::NotAvailable) {
+                return None;
+            }
+            let is_adjustable = availability != Some(&Availability::NotAdjustable);
+            let is_settable = SETTABLE_SOUND_DETAILS.contains(kind) && is_adjustable;
             Some(SoundDetailRow {
                 label: label(*kind),
                 value: value(detail),
-                enabled,
                 control: is_settable.then_some(ControlId::SoundDetail(*kind)),
                 choices: if is_settable {
                     sound_choices(*detail)
