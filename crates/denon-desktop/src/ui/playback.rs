@@ -5,7 +5,7 @@ use denon_core::{
     HeosPlayback, MediaKind, NowPlaying, PlayState, PlaybackCommand, QueueEntry, Repeat,
     is_heos_source,
 };
-use eframe::egui::{Align, CollapsingHeader, Layout, RichText, Ui};
+use eframe::egui::{CollapsingHeader, RichText, Ui};
 
 use super::theme::Tokens;
 use super::widgets::{toggle_row, value_row};
@@ -55,7 +55,7 @@ pub fn library_row(
     let on_heos = is_heos_source(model.state.main.source.as_ref());
     let savable = on_heos && media.kind == Some(MediaKind::Station);
     let pending = model.pending().is_pending(ControlId::Library);
-    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+    ui.horizontal(|ui| {
         if ui.button(tr(language, Text::Library)).clicked() {
             actions.push(Action::OpenLibrary);
         }
@@ -87,8 +87,7 @@ fn transport_row(
         (Text::Stop, PlaybackCommand::Stop, true),
         (Text::Next, PlaybackCommand::Next, !on_station),
     ];
-    // Left to right whatever the card's layout, so the buttons keep the player's order.
-    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+    ui.horizontal(|ui| {
         for (text, command, enabled) in buttons {
             if ui
                 .add_enabled(enabled, eframe::egui::Button::new(tr(language, text)))
