@@ -2868,3 +2868,16 @@ fn tab_texts_exist_in_german() {
         assert_ne!(tr(Language::German, text), english(text), "{text:?}");
     }
 }
+
+/// "Library…" sat in the middle of the column's remaining height (device check 2026-11-17),
+/// stretching the Now playing card down the whole window.
+const NEAR_BELOW: f32 = 80.0;
+
+#[test]
+fn the_library_button_sits_right_under_now_playing() {
+    let harness = harness_for(playing_state());
+    let heading = rect_of(&harness, english(Text::NowPlaying));
+    let library = rect_of(&harness, english(Text::Library));
+    let gap = library.top() - heading.bottom();
+    assert!(gap < NEAR_BELOW, "{gap} px below the heading");
+}
