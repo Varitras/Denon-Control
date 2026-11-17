@@ -621,16 +621,14 @@ fn buttons_in_row(harness: &Harness<'_, Fixture>, label: &str) -> Vec<bool> {
         .collect()
 }
 
+/// Shows only what applies: bass and treble go while tone control is off.
 #[test]
-fn tone_steppers_wait_for_tone_control() {
-    let off = harness(vec![living_room()], WIDE);
-    assert!(
-        off.query_by_label(english(Text::ToneControlIsOff))
-            .is_some()
-    );
-    for label in [Text::Bass, Text::Treble] {
-        let disabled = buttons_in_row(&off, english(label));
-        assert_eq!(disabled, vec![true, true], "{label:?}");
+fn tone_control_off_hides_bass_and_treble() {
+    let mut state = playing_state();
+    state.audio.tone_control = Some(false);
+    let off = harness(vec![device(LIVING_ROOM, 1, true, state)], WIDE);
+    for label in [Text::Bass, Text::Treble, Text::ToneControlIsOff] {
+        assert!(off.query_by_label(english(label)).is_none(), "{label:?}");
     }
 
     let mut state = playing_state();
@@ -687,6 +685,11 @@ fn zone2_card_shows_level_steppers_while_zone2_is_off() {
         buttons_in_row(&harness, english(Text::FrontLeft)),
         vec![false, false]
     );
+    // Its volume, mute, source, quick select and timer do not apply while it is off.
+    for label in [Text::Mute, Text::QuickSelect, Text::SleepTimer] {
+        let shown = harness.query_all_by_label(english(label)).count();
+        assert_eq!(shown, 1, "{label:?} of the main zone only");
+    }
     assert!(harness.query_by_label(english(Text::FrontRight)).is_none());
 }
 
@@ -1347,12 +1350,15 @@ fn dirac_details_are_requested_and_shown() {
 fn audyssey_values_say_when_audyssey_is_not_calibrated() {
     let mut state = playing_state();
     state.audio.audyssey_calibrated = Some(false);
+    state.audio.dynamic_eq = Some(false);
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
     assert!(
         harness
             .query_by_label(english(Text::AudysseyNotCalibrated))
             .is_some()
     );
+    // One sentence instead of seven values nobody can change.
+    assert!(harness.query_by_label(english(Text::DynamicEq)).is_none());
     let calibrated = {
         let mut state = playing_state();
         state.audio.audyssey_calibrated = Some(true);

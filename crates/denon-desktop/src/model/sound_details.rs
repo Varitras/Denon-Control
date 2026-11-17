@@ -297,28 +297,36 @@ mod tests {
         assert_eq!(rows[2].value, SoundDetailText::Number(12));
     }
 
+    /// The dashboard shows only what applies: a detail the current mode does
+    /// not offer is left out instead of greyed.
     #[test]
-    fn not_available_and_not_adjustable_rows_are_disabled() {
+    fn an_unavailable_sound_detail_is_hidden() {
         let mut audio = audio_with(&[
             SoundDetail::DialogueEnhancer(Intensity::Off),
-            SoundDetail::Restorer(Intensity::Off),
             SoundDetail::AudioDelay(0),
         ]);
         audio.sound_detail_availability.insert(
             SoundDetailKind::DialogueEnhancer,
             Availability::NotAvailable,
         );
+        let labels: Vec<Text> = sound_detail_rows(&audio)
+            .iter()
+            .map(|row| row.label)
+            .collect();
+        assert_eq!(labels, [Text::AudioDelay]);
+    }
+
+    /// Not adjustable in this mode: the value stays as information, without a control.
+    #[test]
+    fn a_sound_detail_that_is_not_adjustable_is_only_shown() {
+        let mut audio = audio_with(&[SoundDetail::Restorer(Intensity::Low)]);
         audio
             .sound_detail_availability
             .insert(SoundDetailKind::Restorer, Availability::NotAdjustable);
-        audio
-            .sound_detail_availability
-            .insert(SoundDetailKind::AudioDelay, Availability::Available);
-        let enabled: Vec<bool> = sound_detail_rows(&audio)
-            .iter()
-            .map(|row| row.enabled)
-            .collect();
-        assert_eq!(enabled, [false, true, false]);
+        let row = &sound_detail_rows(&audio)[0];
+        assert_eq!(row.control, None);
+        assert!(row.choices.is_empty());
+        assert_eq!(row.step, None);
     }
 
     /// The receiver offers Graphic EQ only without room correction (probe 2026-11-15).
@@ -333,11 +341,10 @@ mod tests {
             row.control,
             Some(ControlId::SoundDetail(SoundDetailKind::GraphicEq))
         );
-        assert!(row.enabled);
         audio
             .sound_detail_availability
             .insert(SoundDetailKind::GraphicEq, Availability::NotAvailable);
-        assert!(!sound_detail_rows(&audio)[0].enabled);
+        assert!(sound_detail_rows(&audio).is_empty());
     }
 
     #[test]
@@ -443,7 +450,7 @@ mod tests {
     }
 
     /// Write probe 2026-10-26: both are taken in the modes where AppCommand0300 offers them;
-    /// elsewhere the row stays greyed.
+    /// elsewhere the row is left out.
     #[test]
     fn effect_level_and_delay_time_step() {
         let mut audio = audio_with(&[SoundDetail::EffectLevel(10), SoundDetail::DelayTime(300)]);
@@ -461,15 +468,7 @@ mod tests {
                 up: Some(Action::SetSoundDetail(SoundDetail::EffectLevel(11))),
             })
         );
-        assert!(rows[0].enabled);
-        assert_eq!(
-            rows[1].step,
-            Some(Step {
-                down: Some(Action::SetSoundDetail(SoundDetail::DelayTime(299))),
-                up: None,
-            })
-        );
-        assert!(!rows[1].enabled);
+        assert_eq!(rows.len(), 1, "delay time is not offered");
     }
 
     /// Write probe 2026-10-27: Restorer in the upmixers, Center Spread in Dolby Surround.
@@ -503,26 +502,10 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_settable_detail_stays_disabled() {
-        let mut audio = audio_with(&[SoundDetail::Imax(ImaxMode::Auto)]);
-        audio
-            .sound_detail_availability
-            .insert(SoundDetailKind::Imax, Availability::NotAvailable);
-        let row = &sound_detail_rows(&audio)[0];
-        assert!(!row.enabled);
-        assert_eq!(
-            row.control,
-            Some(ControlId::SoundDetail(SoundDetailKind::Imax))
-        );
-        assert_eq!(row.choices.len(), 2);
-    }
-
-    #[test]
-    fn unknown_availability_keeps_the_row_enabled() {
+    fn unknown_availability_keeps_the_row() {
         let audio = audio_with(&[SoundDetail::HeadphoneEq(true)]);
         let rows = sound_detail_rows(&audio);
         assert_eq!(rows.len(), 1);
-        assert!(rows[0].enabled);
         assert_eq!(rows[0].value, SoundDetailText::Fixed(Text::On));
     }
 }
