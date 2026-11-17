@@ -1,5 +1,6 @@
-//! Column 1: one card per zone with power, volume, mute, source, quick select and sleep timer;
-//! the zone 2 card adds its tone, levels and output settings.
+//! The zone cards: power, volume, mute, source, quick select and sleep timer; the zone 2 card
+//! adds its tone, levels and output settings. The main zone card on the Listen tab ends with a
+//! zone 2 line.
 
 use denon_core::{
     KnownSource, MINIMUM_VOLUME_DECIBELS, SleepTimer, Source, Volume, Zone, ZoneState,
@@ -8,10 +9,10 @@ use eframe::egui::{Align, Button, Layout, RichText, Slider, SliderClamping, Ui};
 
 use super::theme::Tokens;
 use super::widgets::{
-    CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, combo_row, labelled_row, limited_stepper_row,
-    pending_marker, section_label, stepper, toggle_row,
+    StepperLimits, UNKNOWN_VALUE, card, combo_row, labelled_row, limited_stepper_row,
+    pending_marker, section_label, status_chips, stepper, toggle_row,
 };
-use super::{ViewState, detail_rows, device_settings};
+use super::{ViewState, detail_rows};
 use crate::model::action::{Action, ControlId};
 use crate::model::dashboard::shows_zone2_controls;
 use crate::model::device::DeviceModel;
@@ -22,14 +23,58 @@ use crate::text::{Language, Text, decibels, tr};
 /// Sleep timer choices besides "off".
 const SLEEP_CHOICES_MINUTES: [u16; 4] = [30, 60, 90, 120];
 
-pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
-    zone_card(ui, model, view, Zone::Main, actions);
-    if model.zone_available(Zone::Zone2) {
-        ui.add_space(CARD_GAP);
-        zone_card(ui, model, view, Zone::Zone2, actions);
+/// The main zone card with the zone 2 line at its end.
+pub fn main_zone(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
+    zone_card(ui, model, view, Zone::Main, actions, zone2_line);
+}
+
+pub fn zone2(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
+    zone_card(ui, model, view, Zone::Zone2, actions, |_, _, _, _| {});
+}
+
+/// Zone 2 at a glance: its switch, and while it plays its source and volume.
+fn zone2_line(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
+    if !model.zone_available(Zone::Zone2) {
+        return;
     }
-    ui.add_space(CARD_GAP);
-    device_settings::show(ui, model, view, actions);
+    let language = view.language;
+    ui.separator();
+    let state = &model.state.zone2;
+    let pending = model
+        .pending()
+        .is_pending(ControlId::ZonePower(Zone::Zone2));
+    let heading = zone_heading(model, view, Zone::Zone2);
+    let on = state.power.unwrap_or(false);
+    if let Some(on) = toggle_row(ui, &heading, on, pending) {
+        actions.push(Action::ZonePower {
+            zone: Zone::Zone2,
+            on,
+        });
+    }
+    if state.power != Some(true) {
+        return;
+    }
+    let source = zone2_source_name(model, language);
+    let volume = state.volume.map_or_else(
+        || UNKNOWN_VALUE.to_owned(),
+        |volume| decibels(language, volume.decibels()),
+    );
+    status_chips(
+        ui,
+        &[
+            (tr(language, Text::Source), source.as_str()),
+            (tr(language, Text::Volume), volume.as_str()),
+        ],
+    );
+}
+
+/// The zone's name, with the receiver's own name in front when shown.
+fn zone_heading(model: &DeviceModel, view: &ViewState, zone: Zone) -> String {
+    let label = tr(view.language, zone_title(zone));
+    match custom_zone_name(model, zone, view.receiver_names) {
+        Some(name) => format!("{name} ({label})"),
+        None => label.to_owned(),
+    }
 }
 
 fn zone_title(zone: Zone) -> Text {
@@ -52,16 +97,13 @@ fn zone_card(
     view: &ViewState,
     zone: Zone,
     actions: &mut Vec<Action>,
+    footer: fn(&mut Ui, &DeviceModel, &ViewState, &mut Vec<Action>),
 ) {
     let language = view.language;
     let pending = |control| model.pending().is_pending(control);
     let state = zone_state(model, zone);
     ui.push_id((model.name.as_str(), format!("{zone:?}")), |ui| {
-        let label = tr(language, zone_title(zone));
-        let title = match custom_zone_name(model, zone, view.receiver_names) {
-            Some(name) => format!("{name} ({label})"),
-            None => label.to_owned(),
-        };
+        let title = zone_heading(model, view, zone);
         card(ui, &title, |ui| {
             let power = state.power.unwrap_or(false);
             let power_pending = pending(ControlId::ZonePower(zone));
@@ -95,6 +137,7 @@ fn zone_card(
             if zone == Zone::Zone2 {
                 zone2_setting_controls(ui, model, language, actions);
             }
+            footer(ui, model, view, actions);
         });
     });
 }
@@ -240,6 +283,15 @@ fn source_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mu
 
 /// Only reachable while zone 2 is on (the card disables it otherwise): with zone 2 off, a
 /// source command switches zone 2 on.
+fn zone2_source_name(model: &DeviceModel, language: Language) -> String {
+    let follow_main = Source::Known(KnownSource::FollowMainZone).to_string();
+    match model.state.zone2.source.as_ref().map(ToString::to_string) {
+        None => UNKNOWN_VALUE.to_owned(),
+        Some(token) if token == follow_main => tr(language, Text::FollowMainZone).to_owned(),
+        Some(token) => model.source_name(&token),
+    }
+}
+
 fn zone2_source_row(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -248,14 +300,10 @@ fn zone2_source_row(
 ) {
     let follow_main = Source::Known(KnownSource::FollowMainZone).to_string();
     let follow_main_name = tr(language, Text::FollowMainZone).to_owned();
-    let mut choices = vec![(follow_main.clone(), follow_main_name.clone())];
+    let mut choices = vec![(follow_main.clone(), follow_main_name)];
     choices.extend(model.zone2_sources());
     let current = model.state.zone2.source.as_ref().map(ToString::to_string);
-    let current_name = match current.as_deref() {
-        None => UNKNOWN_VALUE.to_owned(),
-        Some(token) if token == follow_main => follow_main_name,
-        Some(token) => model.source_name(token),
-    };
+    let current_name = zone2_source_name(model, language);
     let pending = model.pending().is_pending(ControlId::Zone2Source);
     let chosen = combo_row(
         ui,

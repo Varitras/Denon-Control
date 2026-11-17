@@ -66,9 +66,8 @@ pub struct Dashboard {
 
 impl Dashboard {
     pub fn new(language: Language, state_folder: PathBuf) -> Self {
-        let receiver_names = load_state(&state_folder)
-            .receiver_names
-            .unwrap_or(RECEIVER_NAMES_BY_DEFAULT);
+        let stored = load_state(&state_folder);
+        let receiver_names = stored.receiver_names.unwrap_or(RECEIVER_NAMES_BY_DEFAULT);
         Self {
             selected: 0,
             view: ViewState {
@@ -76,6 +75,7 @@ impl Dashboard {
                 loud: false,
                 dark: true,
                 receiver_names,
+                tab: stored.dashboard_tab.unwrap_or_default(),
             },
             state_folder,
             confirming_power_off: None,
@@ -108,7 +108,10 @@ impl Dashboard {
             return Vec::new();
         };
         let mut actions = Vec::new();
-        layout::show(ui, model, &self.view, &mut actions);
+        if let Some(tab) = layout::show(ui, model, &self.view, &mut actions) {
+            self.view.tab = tab;
+            self.store_state();
+        }
         if actions.contains(&Action::OpenLibrary) {
             self.showing_library = Some(model.name.clone());
             self.library_request = Some((model.name.clone(), Some(LibrarySection::Favourites)));
@@ -249,6 +252,7 @@ impl Dashboard {
         let state = DesktopState {
             language: Some(self.view.language),
             receiver_names: Some(self.view.receiver_names),
+            dashboard_tab: Some(self.view.tab),
         };
         if let Err(error) = save_state(&self.state_folder, &state) {
             tracing::warn!(%error, "cannot store the window settings");

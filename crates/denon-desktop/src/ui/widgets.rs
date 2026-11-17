@@ -94,6 +94,13 @@ pub fn status_dot(ui: &mut Ui, status: DeviceStatus, description: &str) {
     response.on_hover_text(description);
 }
 
+/// One tab of a tab row; returns whether it was clicked.
+pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> bool {
+    let response = ui.add(Button::selectable(selected, label));
+    response.widget_info(|| WidgetInfo::selected(Role::Tab, ui.is_enabled(), selected, label));
+    response.clicked()
+}
+
 /// Read-only values as small framed chips in a wrapping line: the dimmed label with its value
 /// right after it, so they do not read as settings.
 pub fn status_chips(ui: &mut Ui, chips: &[(&str, &str)]) {

@@ -1,8 +1,74 @@
 //! What the dashboard shows: only the controls that apply now.
 
-use denon_core::{AudioState, Zone};
+use denon_core::{AudioState, SignalState, Zone};
+use serde::{Deserialize, Serialize};
 
 use super::device::DeviceModel;
+use crate::text::Text;
+
+const SIGNAL_LINE_SEPARATOR: &str = " · ";
+
+/// The dashboard's tabs; the window remembers the last one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DashboardTab {
+    #[default]
+    Listen,
+    Sound,
+    Signal,
+    Zone2,
+    Device,
+}
+
+impl DashboardTab {
+    pub fn title(self) -> Text {
+        match self {
+            Self::Listen => Text::TabListen,
+            Self::Sound => Text::TabSound,
+            Self::Signal => Text::TabSignal,
+            Self::Zone2 => Text::TabZone2,
+            Self::Device => Text::TabDevice,
+        }
+    }
+}
+
+/// The tabs `model` offers: zone 2 only on a receiver with a second zone.
+pub fn tabs_for(model: &DeviceModel) -> Vec<DashboardTab> {
+    let has_zone2 = model.zone_available(Zone::Zone2);
+    [
+        DashboardTab::Listen,
+        DashboardTab::Sound,
+        DashboardTab::Signal,
+        DashboardTab::Zone2,
+        DashboardTab::Device,
+    ]
+    .into_iter()
+    .filter(|tab| *tab != DashboardTab::Zone2 || has_zone2)
+    .collect()
+}
+
+/// `chosen` where `model` offers it, Listen otherwise (a remembered zone 2 tab on a receiver
+/// without zone 2).
+pub fn shown_tab(chosen: DashboardTab, model: &DeviceModel) -> DashboardTab {
+    if tabs_for(model).contains(&chosen) {
+        return chosen;
+    }
+    DashboardTab::Listen
+}
+
+/// What arrives, in one line for the Listen tab: the known values only.
+pub fn signal_line(signal: &SignalState) -> Option<String> {
+    let parts: Vec<&str> = [
+        &signal.input_format,
+        &signal.sample_rate,
+        &signal.channel_layout,
+        &signal.output_resolution,
+    ]
+    .into_iter()
+    .filter_map(|value| value.as_deref())
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(SIGNAL_LINE_SEPARATOR))
+}
 
 /// The receiver ignores bass and treble while tone control is off; unknown keeps them.
 pub fn shows_tone_levels(audio: &AudioState) -> bool {

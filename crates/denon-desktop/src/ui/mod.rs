@@ -22,6 +22,7 @@ pub mod speaker_setup;
 pub mod theme;
 pub mod widgets;
 
+use crate::model::dashboard::DashboardTab;
 use crate::text::Language;
 
 /// What the views need to know about the window besides the device itself.
@@ -34,6 +35,8 @@ pub struct ViewState {
     pub dark: bool,
     /// Whether zone and quick select names from the receiver are shown.
     pub receiver_names: bool,
+    /// The dashboard tab chosen last; a device without it shows Listen.
+    pub tab: DashboardTab,
 }
 
 #[cfg(any(test, feature = "test-support"))]

@@ -1,5 +1,5 @@
-//! Column 3: sound mode, Dirac, tone and subwoofer controls, the read-only audio states and
-//! channel levels, and what HEOS plays.
+//! The Sound tab: sound mode, Dirac, tone and subwoofer controls, the read-only audio states
+//! and channel levels; the Listen tab's sound mode part and what HEOS plays.
 
 use denon_core::{
     Channel, DynamicCompression, DynamicVolumeLevel, KnownDynamicCompression,
@@ -11,8 +11,8 @@ use eframe::egui::{Id, PopupCloseBehavior, Ui};
 use super::ViewState;
 use super::playback;
 use super::widgets::{
-    CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, choice_row, combo_row, combo_row_with,
-    limited_stepper_row, section_label, status_chips, step_row, stepper_row, toggle_row, value_row,
+    StepperLimits, UNKNOWN_VALUE, card, choice_row, combo_row, combo_row_with, limited_stepper_row,
+    section_label, status_chips, step_row, stepper_row, toggle_row, value_row,
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::dashboard::{shows_audyssey_values, shows_tone_levels};
@@ -27,11 +27,7 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
     let language = view.language;
     card(ui, tr(language, Text::Sound), |ui| {
         sound_mode_row(ui, model, language, actions);
-        let has_dirac = model
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.has_dirac);
-        if has_dirac {
+        if has_dirac(model) {
             dirac_row(ui, model, language, actions);
             dirac_filter_row(ui, model, language);
         }
@@ -43,7 +39,24 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
         sound_detail_rows(ui, model, language, actions);
         channel_level_rows(ui, model, language, actions);
     });
-    now_playing(ui, model, language, actions);
+}
+
+/// The Listen tab's part of the sound: the mode and the Dirac slot.
+pub fn listening(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
+    let language = view.language;
+    card(ui, tr(language, Text::Sound), |ui| {
+        sound_mode_row(ui, model, language, actions);
+        if has_dirac(model) {
+            dirac_row(ui, model, language, actions);
+        }
+    });
+}
+
+fn has_dirac(model: &DeviceModel) -> bool {
+    model
+        .capabilities
+        .as_ref()
+        .is_some_and(|capabilities| capabilities.has_dirac)
 }
 
 fn pending(model: &DeviceModel, control: ControlId) -> bool {
@@ -560,7 +573,8 @@ fn channel_level_rows(
 /// Always shown: the library opens also off the HEOS source. Rows and playback appear while HEOS
 /// reports a title or playback; after stop HEOS may report no title while the play button is
 /// still needed.
-fn now_playing(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+pub fn now_playing(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
+    let language = view.language;
     let empty = NowPlaying::default();
     let media = model.state.media.as_ref().unwrap_or(&empty);
     let rows = [
@@ -569,7 +583,6 @@ fn now_playing(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &m
         (Text::Album, &media.album),
         (Text::Station, &media.station),
     ];
-    ui.add_space(CARD_GAP);
     card(ui, tr(language, Text::NowPlaying), |ui| {
         for (label, value) in rows {
             if let Some(value) = value {
