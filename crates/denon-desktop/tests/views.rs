@@ -2613,3 +2613,56 @@ fn sources_texts_exist_in_german() {
         assert_ne!(tr(Language::German, text), english(text), "{text:?}");
     }
 }
+
+/// A status chip keeps its value right next to its label; a row puts it at the card's edge.
+const CHIP_NEIGHBOUR: f32 = 40.0;
+
+/// Whether a node labelled `value` sits on the line of `label`, right after it.
+fn reads_as_chip(harness: &Harness<'_, Fixture>, label: &str, value: &str) -> bool {
+    let label_rect = harness.get_by_label(label).rect();
+    harness.query_all_by_label(value).any(|node| {
+        let rect = node.rect();
+        let same_line = (rect.center().y - label_rect.center().y).abs() < SAME_LINE;
+        let gap = rect.left() - label_rect.right();
+        same_line && (0.0..CHIP_NEIGHBOUR).contains(&gap)
+    })
+}
+
+/// Read-only values stop looking like settings.
+#[test]
+fn read_only_signal_values_are_chips() {
+    let harness = harness_for(playing_state());
+    assert!(reads_as_chip(
+        &harness,
+        english(Text::InputFormat),
+        "Dolby Atmos"
+    ));
+}
+
+#[test]
+fn read_only_device_values_are_chips() {
+    let mut state = playing_state();
+    state.device.services.airplay = Some(false);
+    let harness = harness_for(state);
+    assert!(reads_as_chip(
+        &harness,
+        english(Text::AirPlay),
+        english(Text::Off)
+    ));
+}
+
+#[test]
+fn the_dirac_filter_is_a_chip() {
+    let mut state = playing_state();
+    state.audio.dirac_slots.insert(
+        1,
+        DiracSlotState {
+            name: Some("Movie".to_owned()),
+            filter_loaded: Some(true),
+            filter_type: Some("Bass Control".to_owned()),
+        },
+    );
+    let harness = harness_for(state);
+    let value = format!("Bass Control, {}", english(Text::FilterLoaded));
+    assert!(reads_as_chip(&harness, english(Text::DiracFilter), &value));
+}
