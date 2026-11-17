@@ -9,6 +9,36 @@ use crate::model::device::DeviceModel;
 use crate::model::device_details::DetailRow;
 use crate::text::{Language, Text, tr};
 
+/// The rows without a control as status chips, label and value translated.
+pub fn read_only_chips(
+    language: Language,
+    rows: &[DetailRow],
+) -> Vec<(&'static str, &'static str)> {
+    rows.iter()
+        .filter(|row| row.control.is_none())
+        .map(|row| {
+            let value = row.value.map_or(UNKNOWN_VALUE, |value| tr(language, value));
+            (tr(language, row.label), value)
+        })
+        .collect()
+}
+
+/// Draws the rows with a control; the others go to [`read_only_chips`].
+pub fn show_settable(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    rows: &[DetailRow],
+    actions: &mut Vec<Action>,
+) {
+    let settable: Vec<DetailRow> = rows
+        .iter()
+        .filter(|row| row.control.is_some())
+        .cloned()
+        .collect();
+    show(ui, model, language, &settable, actions);
+}
+
 /// Draws `rows` and adds what the user picked to `actions`.
 pub fn show(
     ui: &mut Ui,

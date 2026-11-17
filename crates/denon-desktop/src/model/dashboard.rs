@@ -1,0 +1,129 @@
+//! What the dashboard shows: only the controls that apply now.
+
+use denon_core::{AudioState, SignalState, Zone};
+use serde::{Deserialize, Serialize};
+
+use super::device::DeviceModel;
+use crate::text::Text;
+
+const SIGNAL_LINE_SEPARATOR: &str = " · ";
+
+/// The dashboard's tabs; the window remembers the last one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DashboardTab {
+    #[default]
+    Listen,
+    Sound,
+    Signal,
+    Zone2,
+    Device,
+}
+
+impl DashboardTab {
+    pub fn title(self) -> Text {
+        match self {
+            Self::Listen => Text::TabListen,
+            Self::Sound => Text::TabSound,
+            Self::Signal => Text::TabSignal,
+            Self::Zone2 => Text::TabZone2,
+            Self::Device => Text::TabDevice,
+        }
+    }
+}
+
+/// The tabs `model` offers: zone 2 only on a receiver with a second zone.
+pub fn tabs_for(model: &DeviceModel) -> Vec<DashboardTab> {
+    let has_zone2 = model.zone_available(Zone::Zone2);
+    [
+        DashboardTab::Listen,
+        DashboardTab::Sound,
+        DashboardTab::Signal,
+        DashboardTab::Zone2,
+        DashboardTab::Device,
+    ]
+    .into_iter()
+    .filter(|tab| *tab != DashboardTab::Zone2 || has_zone2)
+    .collect()
+}
+
+/// `chosen` where `model` offers it, Listen otherwise (a remembered zone 2 tab on a receiver
+/// without zone 2).
+pub fn shown_tab(chosen: DashboardTab, model: &DeviceModel) -> DashboardTab {
+    if tabs_for(model).contains(&chosen) {
+        return chosen;
+    }
+    DashboardTab::Listen
+}
+
+/// What arrives, in one line for the Listen tab: the known values only.
+pub fn signal_line(signal: &SignalState) -> Option<String> {
+    let parts: Vec<&str> = [
+        &signal.input_format,
+        &signal.sample_rate,
+        &signal.channel_layout,
+        &signal.output_resolution,
+    ]
+    .into_iter()
+    .filter_map(|value| value.as_deref())
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(SIGNAL_LINE_SEPARATOR))
+}
+
+/// The receiver ignores bass and treble while tone control is off; unknown keeps them.
+pub fn shows_tone_levels(audio: &AudioState) -> bool {
+    audio.tone_control != Some(false)
+}
+
+/// Without a calibration the Audyssey values cannot change; one sentence says so instead.
+pub fn shows_audyssey_values(audio: &AudioState) -> bool {
+    audio.audyssey_calibrated != Some(false)
+}
+
+/// Volume, mute, source, quick select and timer of zone 2 do not apply while it is off; its
+/// tone and levels do (the receiver takes them, measured 2026-10-25).
+pub fn shows_zone2_controls(model: &DeviceModel) -> bool {
+    model.zone_is_on(Zone::Zone2) != Some(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use denon_core::{AudioState, ConnectionState, ReceiverState, Snapshot};
+
+    use crate::model::device::DeviceModel;
+
+    use super::*;
+
+    #[test]
+    fn tone_levels_are_hidden_while_tone_control_is_off() {
+        let mut audio = AudioState::default();
+        assert!(shows_tone_levels(&audio), "unknown keeps them");
+        audio.tone_control = Some(false);
+        assert!(!shows_tone_levels(&audio));
+        audio.tone_control = Some(true);
+        assert!(shows_tone_levels(&audio));
+    }
+
+    #[test]
+    fn audyssey_values_are_hidden_without_a_calibration() {
+        let mut audio = AudioState::default();
+        assert!(shows_audyssey_values(&audio), "unknown keeps them");
+        audio.audyssey_calibrated = Some(false);
+        assert!(!shows_audyssey_values(&audio));
+    }
+
+    #[test]
+    fn zone2_controls_are_hidden_while_zone2_is_off() {
+        let snapshot = Snapshot {
+            connection: ConnectionState::Online,
+            state: ReceiverState::default(),
+            capabilities: None,
+        };
+        let mut model = DeviceModel::from_snapshot("Test", snapshot);
+        assert!(shows_zone2_controls(&model), "unknown keeps them");
+        model.state.zone2.power = Some(false);
+        assert!(!shows_zone2_controls(&model));
+        model.state.zone2.power = Some(true);
+        assert!(shows_zone2_controls(&model));
+    }
+}

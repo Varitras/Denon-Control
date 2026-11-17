@@ -1,5 +1,5 @@
-//! Column 3: sound mode, Dirac, tone and subwoofer controls, the read-only audio states and
-//! channel levels, and what HEOS plays.
+//! The Sound tab: sound mode, Dirac, tone and subwoofer controls, the read-only audio states
+//! and channel levels; the Listen tab's sound mode part and what HEOS plays.
 
 use denon_core::{
     Channel, DynamicCompression, DynamicVolumeLevel, KnownDynamicCompression,
@@ -11,12 +11,15 @@ use eframe::egui::{Id, PopupCloseBehavior, Ui};
 use super::ViewState;
 use super::playback;
 use super::widgets::{
-    CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, choice_row, combo_row, combo_row_with,
-    limited_stepper_row, section_label, step_row, stepper_row, toggle_row, value_row,
+    StepperLimits, UNKNOWN_VALUE, card, choice_row, combo_row, combo_row_with, limited_stepper_row,
+    section_label, status_chips, step_row, stepper_row, toggle_row, value_row,
 };
 use crate::model::action::{Action, ControlId};
+use crate::model::dashboard::{shows_audyssey_values, shows_tone_levels};
 use crate::model::device::{DeviceModel, settable_sound_mode_groups, sound_mode_menu_view};
-use crate::model::sound_details::{SoundDetailText, Unit, sound_detail_rows as detail_rows};
+use crate::model::sound_details::{
+    SoundDetailRow, SoundDetailText, Unit, sound_detail_rows as detail_rows,
+};
 use crate::model::steps;
 use crate::text::{Language, Text, decibels, tr};
 
@@ -24,11 +27,7 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
     let language = view.language;
     card(ui, tr(language, Text::Sound), |ui| {
         sound_mode_row(ui, model, language, actions);
-        let has_dirac = model
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.has_dirac);
-        if has_dirac {
+        if has_dirac(model) {
             dirac_row(ui, model, language, actions);
             dirac_filter_row(ui, model, language);
         }
@@ -40,7 +39,24 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
         sound_detail_rows(ui, model, language, actions);
         channel_level_rows(ui, model, language, actions);
     });
-    now_playing(ui, model, language, actions);
+}
+
+/// The Listen tab's part of the sound: the mode and the Dirac slot.
+pub fn listening(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
+    let language = view.language;
+    card(ui, tr(language, Text::Sound), |ui| {
+        sound_mode_row(ui, model, language, actions);
+        if has_dirac(model) {
+            dirac_row(ui, model, language, actions);
+        }
+    });
+}
+
+fn has_dirac(model: &DeviceModel) -> bool {
+    model
+        .capabilities
+        .as_ref()
+        .is_some_and(|capabilities| capabilities.has_dirac)
 }
 
 fn pending(model: &DeviceModel, control: ControlId) -> bool {
@@ -287,7 +303,8 @@ fn dirac_filter_row(ui: &mut Ui, model: &DeviceModel, language: Language) {
     if parts.is_empty() {
         return;
     }
-    value_row(ui, tr(language, Text::DiracFilter), &parts.join(", "));
+    let filter = parts.join(", ");
+    status_chips(ui, &[(tr(language, Text::DiracFilter), filter.as_str())]);
 }
 
 fn tone_rows(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
@@ -297,28 +314,24 @@ fn tone_rows(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut
     if let Some(on) = toggle_row(ui, tr(language, Text::ToneControl), tone_on, tone_pending) {
         actions.push(Action::ToneControl(on));
     }
-    // The receiver ignores bass and treble while tone control is off.
-    let tone_off = audio.tone_control == Some(false);
-    if tone_off {
-        ui.label(tr(language, Text::ToneControlIsOff));
+    if !shows_tone_levels(audio) {
+        return;
     }
-    ui.add_enabled_ui(!tone_off, |ui| {
-        let bass = tone_row(ui, model, language, Text::Bass, audio.bass, ControlId::Bass);
-        if let Some(level) = bass {
-            actions.push(Action::Bass(level));
-        }
-        let treble = tone_row(
-            ui,
-            model,
-            language,
-            Text::Treble,
-            audio.treble,
-            ControlId::Treble,
-        );
-        if let Some(level) = treble {
-            actions.push(Action::Treble(level));
-        }
-    });
+    let bass = tone_row(ui, model, language, Text::Bass, audio.bass, ControlId::Bass);
+    if let Some(level) = bass {
+        actions.push(Action::Bass(level));
+    }
+    let treble = tone_row(
+        ui,
+        model,
+        language,
+        Text::Treble,
+        audio.treble,
+        ControlId::Treble,
+    );
+    if let Some(level) = treble {
+        actions.push(Action::Treble(level));
+    }
 }
 
 /// One bass or treble stepper; returns the level a click asks for.
@@ -415,11 +428,9 @@ fn dynamic_compression_text(
 
 fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
     let audio = &model.state.audio;
-    // Without a calibration the receiver ignores these settings; they are greyed with the
-    // reason instead of looking like stuck values.
-    let not_calibrated = audio.audyssey_calibrated == Some(false);
-    if not_calibrated {
+    if !shows_audyssey_values(audio) {
         ui.label(tr(language, Text::AudysseyNotCalibrated));
+        return;
     }
     let reference_level = audio.reference_level.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
@@ -446,11 +457,9 @@ fn audio_states(ui: &mut Ui, model: &DeviceModel, language: Language) {
             on_off(language, audio.loudness_management).to_owned(),
         ),
     ];
-    ui.add_enabled_ui(!not_calibrated, |ui| {
-        for (label, value) in rows {
-            value_row(ui, tr(language, label), &value);
-        }
-    });
+    for (label, value) in rows {
+        value_row(ui, tr(language, label), &value);
+    }
 }
 
 /// Greyed when the receiver says the detail does not apply in the current mode.
@@ -471,21 +480,28 @@ fn sound_detail_rows(
         let pending = row
             .control
             .is_some_and(|control| model.pending().is_pending(control));
-        let requested = ui
-            .add_enabled_ui(row.enabled, |ui| {
-                if let Some(step) = &row.step {
-                    return step_row(ui, label, &value, step, pending);
-                }
-                if row.choices.is_empty() {
-                    value_row(ui, label, &value);
-                    return None;
-                }
-                let text = |text: &SoundDetailText| sound_detail_text(language, *text);
-                choice_row(ui, label, &value, &row.choices, text, pending)
-            })
-            .inner;
+        let requested = sound_detail_control(ui, language, &row, label, &value, pending);
         actions.extend(requested);
     }
+}
+
+fn sound_detail_control(
+    ui: &mut Ui,
+    language: Language,
+    row: &SoundDetailRow,
+    label: &str,
+    value: &str,
+    pending: bool,
+) -> Option<Action> {
+    if let Some(step) = &row.step {
+        return step_row(ui, label, value, step, pending);
+    }
+    if row.choices.is_empty() {
+        value_row(ui, label, value);
+        return None;
+    }
+    let text = |text: &SoundDetailText| sound_detail_text(language, *text);
+    choice_row(ui, label, value, &row.choices, text, pending)
 }
 
 fn sound_detail_text(language: Language, text: SoundDetailText) -> String {
@@ -557,7 +573,8 @@ fn channel_level_rows(
 /// Always shown: the library opens also off the HEOS source. Rows and playback appear while HEOS
 /// reports a title or playback; after stop HEOS may report no title while the play button is
 /// still needed.
-fn now_playing(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+pub fn now_playing(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
+    let language = view.language;
     let empty = NowPlaying::default();
     let media = model.state.media.as_ref().unwrap_or(&empty);
     let rows = [
@@ -566,7 +583,6 @@ fn now_playing(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &m
         (Text::Album, &media.album),
         (Text::Station, &media.station),
     ];
-    ui.add_space(CARD_GAP);
     card(ui, tr(language, Text::NowPlaying), |ui| {
         for (label, value) in rows {
             if let Some(value) = value {

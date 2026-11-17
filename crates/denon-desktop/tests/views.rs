@@ -25,6 +25,7 @@ use denon_core::{
 };
 use denon_desktop::Dashboard;
 use denon_desktop::model::action::{Action, Outcome};
+use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
@@ -32,6 +33,7 @@ use denon_desktop::settings::load_state;
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::Tokens;
+use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Key, Rect, Role, Theme, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -49,6 +51,9 @@ struct Fixture {
     dashboard: Dashboard,
     devices: Vec<DeviceModel>,
     actions: Vec<(String, Action)>,
+    /// Each test's own state folder: the window remembers its tab there, and a shared folder
+    /// would carry one test's tab into the next.
+    _state_folder: Option<tempfile::TempDir>,
 }
 
 fn english(text: Text) -> &'static str {
@@ -135,6 +140,7 @@ fn harness_in(
         dashboard: Dashboard::new(language, state_folder.to_path_buf()),
         devices,
         actions: Vec::new(),
+        _state_folder: None,
     };
     let mut harness = Harness::builder().with_size(size).build_ui_state(
         |ui, fixture: &mut Fixture| {
@@ -151,8 +157,24 @@ fn harness_in(
 }
 
 fn harness(devices: Vec<DeviceModel>, size: Vec2) -> Harness<'static, Fixture> {
-    let folder = std::env::temp_dir();
-    harness_in(devices, Language::English, size, &folder)
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let mut harness = harness_in(devices, Language::English, size, folder.path());
+    harness.state_mut()._state_folder = Some(folder);
+    harness
+}
+
+/// `harness`, then `tab` chosen.
+fn harness_on(tab: Text, devices: Vec<DeviceModel>, size: Vec2) -> Harness<'static, Fixture> {
+    let mut harness = harness(devices, size);
+    open_tab(&mut harness, tab);
+    harness
+}
+
+fn open_tab(harness: &mut Harness<'_, Fixture>, tab: Text) {
+    harness
+        .get_by_role_and_label(Role::Tab, english(tab))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
 }
 
 fn rect_of(harness: &Harness<'_, Fixture>, label: &str) -> Rect {
@@ -169,35 +191,22 @@ fn first_switch_disabled(harness: &Harness<'_, Fixture>, label: &str) -> bool {
 }
 
 #[test]
-fn three_columns_side_by_side_on_wide_window() {
+fn listen_puts_controls_beside_now_playing_on_a_wide_window() {
     let harness = harness(vec![living_room()], WIDE);
     let controls = rect_of(&harness, english(Text::MainZone));
-    let signal = rect_of(&harness, english(Text::Signal));
-    let sound = rect_of(&harness, english(Text::Sound));
-
-    assert!((controls.top() - signal.top()).abs() < SAME_LINE);
-    assert!((signal.top() - sound.top()).abs() < SAME_LINE);
-    assert!(controls.left() < signal.left() && signal.left() < sound.left());
-    // 1 : 1.2 : 1 — the middle column is the widest.
-    let first_width = signal.left() - controls.left();
-    let second_width = sound.left() - signal.left();
-    assert!(
-        second_width > first_width * 1.1,
-        "{first_width} {second_width}"
-    );
+    let playing = rect_of(&harness, english(Text::NowPlaying));
+    assert!((controls.top() - playing.top()).abs() < SAME_LINE);
+    assert!(controls.left() < playing.left());
     harness.check_accessibility();
 }
 
 #[test]
-fn columns_stack_on_narrow_window() {
+fn listen_stacks_on_a_narrow_window() {
     let harness = harness(vec![living_room()], NARROW);
     let controls = rect_of(&harness, english(Text::MainZone));
-    let signal = rect_of(&harness, english(Text::Signal));
-    let sound = rect_of(&harness, english(Text::Sound));
-
-    assert!((controls.left() - signal.left()).abs() < SAME_LINE);
-    assert!((signal.left() - sound.left()).abs() < SAME_LINE);
-    assert!(controls.top() < signal.top() && signal.top() < sound.top());
+    let playing = rect_of(&harness, english(Text::NowPlaying));
+    assert!((controls.left() - playing.left()).abs() < SAME_LINE);
+    assert!(controls.top() < playing.top());
 }
 
 #[test]
@@ -306,9 +315,12 @@ fn status_dot_describes_the_status_on_hover() {
 #[test]
 fn audio_states_are_translated_for_known_device_values() {
     let count_off = |state: ReceiverState| {
-        let folder = std::env::temp_dir();
+        let folder = tempfile::tempdir().expect("temporary folder");
         let model = device(LIVING_ROOM, 2, true, state);
-        let harness = harness_in(vec![model], Language::German, WIDE, &folder);
+        let mut harness = harness_in(vec![model], Language::German, WIDE, folder.path());
+        let sound_tab = tr(Language::German, Text::TabSound);
+        harness.get_by_role_and_label(Role::Tab, sound_tab).click();
+        harness.run_steps(SETTLE_FRAMES);
         let off = tr(Language::German, Text::Off);
         let raw = harness.query_all_by_label("OFF").count();
         (harness.query_all_by_label(off).count(), raw)
@@ -503,7 +515,7 @@ fn with_speaker_map(skipped_entries: usize) -> DeviceModel {
 
 #[test]
 fn speaker_grid_places_cells_by_row_and_column() {
-    let harness = harness(vec![with_speaker_map(0)], WIDE);
+    let harness = harness_on(Text::TabSignal, vec![with_speaker_map(0)], WIDE);
     let cell_rect = |label: &str| harness.get_by_role_and_label(Role::Cell, label).rect();
     let (front_height_left, front_left, centre, front_right, surround_left) = (
         cell_rect("FHL"),
@@ -538,9 +550,9 @@ fn speaker_grid_places_cells_by_row_and_column() {
 #[test]
 fn skipped_speaker_entries_are_counted_only_when_present() {
     let skipped = english(Text::SkippedEntries);
-    let none = harness(vec![with_speaker_map(0)], WIDE);
+    let none = harness_on(Text::TabSignal, vec![with_speaker_map(0)], WIDE);
     assert!(none.query_by_label_contains(skipped).is_none());
-    let some = harness(vec![with_speaker_map(2)], WIDE);
+    let some = harness_on(Text::TabSignal, vec![with_speaker_map(2)], WIDE);
     assert!(some.query_by_label(&format!("{skipped}: 2")).is_some());
 }
 
@@ -549,7 +561,12 @@ fn zone2_card_hidden_on_single_zone_model() {
     let single = harness(vec![device(LIVING_ROOM, 1, true, playing_state())], WIDE);
     assert!(single.query_by_label(english(Text::Zone2)).is_none());
     let double = harness(vec![device(LIVING_ROOM, 2, true, playing_state())], WIDE);
-    assert!(double.query_by_label(english(Text::Zone2)).is_some());
+    assert!(
+        double
+            .query_all_by_label(english(Text::Zone2))
+            .next()
+            .is_some()
+    );
 }
 
 #[test]
@@ -621,22 +638,27 @@ fn buttons_in_row(harness: &Harness<'_, Fixture>, label: &str) -> Vec<bool> {
         .collect()
 }
 
+/// Shows only what applies: bass and treble go while tone control is off.
 #[test]
-fn tone_steppers_wait_for_tone_control() {
-    let off = harness(vec![living_room()], WIDE);
-    assert!(
-        off.query_by_label(english(Text::ToneControlIsOff))
-            .is_some()
+fn tone_control_off_hides_bass_and_treble() {
+    let mut state = playing_state();
+    state.audio.tone_control = Some(false);
+    let off = harness_on(
+        Text::TabSound,
+        vec![device(LIVING_ROOM, 1, true, state)],
+        WIDE,
     );
     for label in [Text::Bass, Text::Treble] {
-        let disabled = buttons_in_row(&off, english(label));
-        assert_eq!(disabled, vec![true, true], "{label:?}");
+        assert!(off.query_by_label(english(label)).is_none(), "{label:?}");
     }
 
     let mut state = playing_state();
     state.audio.tone_control = Some(true);
-    let on = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
-    assert!(on.query_by_label(english(Text::ToneControlIsOff)).is_none());
+    let on = harness_on(
+        Text::TabSound,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
     assert_eq!(buttons_in_row(&on, english(Text::Bass)), vec![false, false]);
 }
 
@@ -646,7 +668,7 @@ fn cells_outside_the_grid_are_counted_not_drawn() {
     if let Some(map) = model.state.speaker_map.as_mut() {
         map.input_signal.push(cell("X", 40, 0, 5, true));
     }
-    let harness = harness(vec![model], WIDE);
+    let harness = harness_on(Text::TabSignal, vec![model], WIDE);
     assert!(harness.query_by_role_and_label(Role::Cell, "X").is_none());
     let skipped = english(Text::SkippedEntries);
     assert!(harness.query_by_label(&format!("{skipped}: 1")).is_some());
@@ -664,13 +686,18 @@ fn zone2_shows_its_source_and_quick_select() {
     );
     state.zone2.source = Some(Source::from_token("TUNER"));
     state.zone2.quick_select = Some(2);
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let harness = harness_on(
+        Text::TabZone2,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
 
     assert_eq!(
         harness
             .query_all_by_label(english(Text::QuickSelect))
             .count(),
-        2
+        1,
+        "the zone 2 tab holds the zone 2 card alone"
     );
 }
 
@@ -681,12 +708,21 @@ fn zone2_card_shows_level_steppers_while_zone2_is_off() {
     state.zone2.power = Some(false);
     state.zone2_settings.front_left = Some(0);
     state.zone2_settings.bass = Some(10);
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let harness = harness_on(
+        Text::TabZone2,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
     assert!(harness.query_by_label(english(Text::ZoneIsOff)).is_some());
     assert_eq!(
         buttons_in_row(&harness, english(Text::FrontLeft)),
         vec![false, false]
     );
+    // Its volume, mute, source, quick select and timer do not apply while it is off.
+    for label in [Text::Mute, Text::QuickSelect, Text::SleepTimer] {
+        let shown = harness.query_all_by_label(english(label)).count();
+        assert_eq!(shown, 0, "{label:?}");
+    }
     assert!(harness.query_by_label(english(Text::FrontRight)).is_none());
 }
 
@@ -694,7 +730,11 @@ fn zone2_card_shows_level_steppers_while_zone2_is_off() {
 fn zone2_card_shows_hdmi_audio_through() {
     let mut state = playing_state();
     state.zone2_settings.hdmi_audio = Some(Zone2HdmiAudio::Through);
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let harness = harness_on(
+        Text::TabZone2,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
     assert_eq!(
         combo_value_in_row(&harness, english(Text::HdmiAudio)).as_deref(),
         Some(english(Text::Through))
@@ -707,7 +747,11 @@ fn sound_shows_lfe_compression_and_loudness_management() {
     state.audio.lfe = Some(-3);
     state.audio.dynamic_compression = Some(DynamicCompression::Known(KnownDynamicCompression::Low));
     state.audio.loudness_management = Some(true);
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let harness = harness_on(
+        Text::TabSound,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
 
     assert!(harness.query_by_label(english(Text::Lfe)).is_some());
     assert!(harness.query_by_label("-3.0 dB").is_some());
@@ -728,8 +772,9 @@ fn sound_shows_lfe_compression_and_loudness_management() {
     );
 }
 
+/// A detail the mode does not offer is left out, no longer greyed.
 #[test]
-fn sound_details_grey_out_what_the_mode_does_not_offer() {
+fn sound_details_hide_what_the_mode_does_not_offer() {
     let mut state = playing_state();
     state.audio.sound_details.insert(
         SoundDetailKind::DialogueEnhancer,
@@ -747,7 +792,11 @@ fn sound_details_grey_out_what_the_mode_does_not_offer() {
         .audio
         .sound_detail_availability
         .insert(SoundDetailKind::AudioDelay, Availability::Available);
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let harness = harness_on(
+        Text::TabSound,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
 
     assert!(
         harness
@@ -755,8 +804,11 @@ fn sound_details_grey_out_what_the_mode_does_not_offer() {
             .is_some()
     );
     assert!(harness.query_by_label("40 ms").is_some());
-    let enhancer = harness.get_by_label(english(Text::DialogueEnhancer));
-    assert!(enhancer.accesskit_node().is_disabled());
+    assert!(
+        harness
+            .query_by_label(english(Text::DialogueEnhancer))
+            .is_none()
+    );
     let delay = harness.get_by_label(english(Text::AudioDelay));
     assert!(!delay.accesskit_node().is_disabled());
 }
@@ -778,7 +830,11 @@ fn signal_tab_shows_hdmi_audio_output() {
         DeviceDetailKind::HdmiAudioOutput,
         DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier),
     );
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let harness = harness_on(
+        Text::TabSignal,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
 
     assert_eq!(
         combo_value_in_row(&harness, english(Text::HdmiAudioOutput)).as_deref(),
@@ -790,7 +846,11 @@ fn signal_tab_shows_hdmi_audio_output() {
 fn device_tab_lists_the_services() {
     let mut state = playing_state();
     state.device.services.airplay = Some(false);
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let harness = harness_on(
+        Text::TabDevice,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
 
     assert!(harness.query_by_label(english(Text::AirPlay)).is_some());
     assert!(
@@ -811,7 +871,11 @@ fn dirac_shows_the_filter_of_the_active_slot() {
             filter_type: Some("Bass Control".to_owned()),
         },
     );
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let harness = harness_on(
+        Text::TabSound,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
 
     assert!(harness.query_by_label(english(Text::DiracFilter)).is_some());
     let expected = format!("Bass Control, {}", english(Text::FilterLoaded));
@@ -978,7 +1042,7 @@ fn with_device_detail(detail: DeviceDetail) -> DeviceModel {
 #[test]
 fn dialogue_enhancer_choice_sends_the_value() {
     let model = with_sound_detail(SoundDetail::DialogueEnhancer(Intensity::Off));
-    let mut harness = harness(vec![model], WIDE);
+    let mut harness = harness_on(Text::TabSound, vec![model], WIDE);
     pick_in_row(
         &mut harness,
         english(Text::DialogueEnhancer),
@@ -996,7 +1060,7 @@ fn dialogue_enhancer_choice_sends_the_value() {
 #[test]
 fn audio_delay_step_sends_the_next_value() {
     let model = with_sound_detail(SoundDetail::AudioDelay(40));
-    let mut harness = harness(vec![model], WIDE);
+    let mut harness = harness_on(Text::TabSound, vec![model], WIDE);
     click_in_row(&mut harness, english(Text::AudioDelay), "+");
     assert_eq!(
         harness.state().actions,
@@ -1013,7 +1077,11 @@ fn zone2_channels_choice_works_while_zone2_is_off() {
     let mut state = playing_state();
     state.zone2.power = Some(false);
     state.zone2_settings.channels = Some(Zone2Channels::Stereo);
-    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let mut harness = harness_on(
+        Text::TabZone2,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
     pick_in_row(
         &mut harness,
         english(Text::Zone2Channels),
@@ -1031,7 +1099,7 @@ fn zone2_channels_choice_works_while_zone2_is_off() {
 #[test]
 fn hdmi_audio_output_choice_sends_the_value() {
     let model = with_device_detail(DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier));
-    let mut harness = harness(vec![model], WIDE);
+    let mut harness = harness_on(Text::TabSignal, vec![model], WIDE);
     pick_in_row(
         &mut harness,
         english(Text::HdmiAudioOutput),
@@ -1049,7 +1117,7 @@ fn hdmi_audio_output_choice_sends_the_value() {
 #[test]
 fn speaker_preset_needs_confirmation() {
     let model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
-    let mut harness = harness(vec![model], WIDE);
+    let mut harness = harness_on(Text::TabDevice, vec![model], WIDE);
     let question = english(Text::ConfirmSpeakerPreset);
 
     for (answer, expected) in [
@@ -1083,7 +1151,7 @@ fn speaker_preset_needs_confirmation() {
 fn speaker_preset_confirmation_goes_to_its_device() {
     let living_room = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
     let studio = device(STUDIO, 1, false, playing_state());
-    let mut harness = harness(vec![living_room, studio], WIDE);
+    let mut harness = harness_on(Text::TabDevice, vec![living_room, studio], WIDE);
     pick_in_row(
         &mut harness,
         english(Text::SpeakerPreset),
@@ -1106,7 +1174,7 @@ fn speaker_preset_confirmation_goes_to_its_device() {
 #[test]
 fn closing_the_preset_dialog_sends_nothing() {
     let model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
-    let mut harness = harness(vec![model], WIDE);
+    let mut harness = harness_on(Text::TabDevice, vec![model], WIDE);
     let question = english(Text::ConfirmSpeakerPreset);
     pick_in_row(
         &mut harness,
@@ -1124,8 +1192,12 @@ fn closing_the_preset_dialog_sends_nothing() {
 #[test]
 fn shown_only_details_have_no_combo() {
     let model = with_device_detail(DeviceDetail::VideoProcessing(VideoProcessing::Auto));
-    let harness = harness(vec![model], WIDE);
-    assert!(!has_combo_in_row(&harness, english(Text::VideoProcessing)));
+    let harness = harness_on(Text::TabSignal, vec![model], WIDE);
+    assert!(reads_as_chip(
+        &harness,
+        english(Text::VideoProcessing),
+        english(Text::Automatic)
+    ));
 }
 
 fn with_zone2_and_radio() -> DeviceModel {
@@ -1179,12 +1251,11 @@ fn the_last_of_eleven_sources_can_be_picked() {
 
 #[test]
 fn zone2_source_and_quick_select_send_actions() {
-    let mut harness = harness(vec![with_zone2_and_radio()], WIDE);
-    choose_in_nth_row(&mut harness, english(Text::Source), 1, "Radio");
+    let mut harness = harness_on(Text::TabZone2, vec![with_zone2_and_radio()], WIDE);
+    choose_in_nth_row(&mut harness, english(Text::Source), 0, "Radio");
     harness
         .get_all_by_label("3")
-        .filter(|node| node.accesskit_node().role() == Role::Button)
-        .nth(1)
+        .find(|node| node.accesskit_node().role() == Role::Button)
         .expect("zone 2 quick select 3")
         .click();
     harness.run_steps(SETTLE_FRAMES);
@@ -1202,11 +1273,11 @@ fn zone2_source_and_quick_select_send_actions() {
 
 #[test]
 fn zone2_offers_following_the_main_zone() {
-    let mut harness = harness(vec![with_zone2_and_radio()], WIDE);
+    let mut harness = harness_on(Text::TabZone2, vec![with_zone2_and_radio()], WIDE);
     choose_in_nth_row(
         &mut harness,
         english(Text::Source),
-        1,
+        0,
         english(Text::FollowMainZone),
     );
     assert_eq!(
@@ -1226,7 +1297,11 @@ fn lfe_and_channel_levels_step() {
         Channel::Known(KnownChannel::FrontLeft),
         ChannelLevel::from_decibels(0.0).unwrap(),
     );
-    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
     click_in_row(&mut harness, english(Text::Lfe), "+");
     click_in_row(&mut harness, "FL", "+");
     assert_eq!(
@@ -1248,7 +1323,11 @@ fn lfe_and_channel_levels_step() {
 fn lfe_cannot_step_above_zero() {
     let mut state = playing_state();
     state.audio.lfe = Some(0);
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let harness = harness_on(
+        Text::TabSound,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
     assert!(enabled_in_row(&harness, english(Text::Lfe), "−"));
     assert!(!enabled_in_row(&harness, english(Text::Lfe), "+"));
 }
@@ -1259,8 +1338,11 @@ fn device_card_shows_eco_and_changes_dimmer_and_auto_standby() {
     state.device.eco = Some(EcoMode::Known(KnownEcoMode::Auto));
     state.device.dimmer = Some(DimmerLevel::Known(KnownDimmerLevel::Dark));
     state.device.auto_standby = Some(AutoStandby::Known(KnownAutoStandby::Off));
-    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
-    assert!(harness.query_by_label(english(Text::Device)).is_some());
+    let mut harness = harness_on(
+        Text::TabDevice,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
     assert!(harness.query_by_label(english(Text::EcoMode)).is_some());
     assert!(harness.query_by_label(english(Text::Automatic)).is_some());
     choose_in_row(
@@ -1347,22 +1429,33 @@ fn dirac_details_are_requested_and_shown() {
 fn audyssey_values_say_when_audyssey_is_not_calibrated() {
     let mut state = playing_state();
     state.audio.audyssey_calibrated = Some(false);
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    state.audio.dynamic_eq = Some(false);
+    let harness = harness_on(
+        Text::TabSound,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
     assert!(
         harness
             .query_by_label(english(Text::AudysseyNotCalibrated))
             .is_some()
     );
+    // One sentence instead of seven values nobody can change.
+    assert!(harness.query_by_label(english(Text::DynamicEq)).is_none());
     let calibrated = {
         let mut state = playing_state();
         state.audio.audyssey_calibrated = Some(true);
-        harness_for(state)
+        harness_for_on(Text::TabSound, state)
     };
     assert!(
         calibrated
             .query_by_label(english(Text::AudysseyNotCalibrated))
             .is_none()
     );
+}
+
+fn harness_for_on(tab: Text, state: ReceiverState) -> Harness<'static, Fixture> {
+    harness_on(tab, vec![device(LIVING_ROOM, 2, true, state)], WIDE)
 }
 
 fn harness_for(state: ReceiverState) -> Harness<'static, Fixture> {
@@ -1693,7 +1786,11 @@ fn step_buttons(harness: &Harness<'_, Fixture>, label: &str) -> Vec<(String, boo
 fn zone2_level_stepper_stops_at_the_range_end() {
     let mut state = playing_state();
     state.zone2_settings.front_left = Some(12);
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let harness = harness_on(
+        Text::TabZone2,
+        vec![device(LIVING_ROOM, 2, true, state)],
+        WIDE,
+    );
     let mut buttons = step_buttons(&harness, english(Text::FrontLeft));
     buttons.sort();
     assert_eq!(
@@ -2593,4 +2690,194 @@ fn sources_texts_exist_in_german() {
     ] {
         assert_ne!(tr(Language::German, text), english(text), "{text:?}");
     }
+}
+
+/// A status chip keeps its value right next to its label; a row puts it at the card's edge.
+const CHIP_NEIGHBOUR: f32 = 40.0;
+
+/// Whether a node labelled `value` sits on the line of `label`, right after it.
+fn reads_as_chip(harness: &Harness<'_, Fixture>, label: &str, value: &str) -> bool {
+    let label_rect = harness.get_by_label(label).rect();
+    harness.query_all_by_label(value).any(|node| {
+        let rect = node.rect();
+        let same_line = (rect.center().y - label_rect.center().y).abs() < SAME_LINE;
+        let gap = rect.left() - label_rect.right();
+        same_line && (0.0..CHIP_NEIGHBOUR).contains(&gap)
+    })
+}
+
+/// Read-only values stop looking like settings.
+#[test]
+fn read_only_signal_values_are_chips() {
+    let harness = harness_for_on(Text::TabSignal, playing_state());
+    assert!(reads_as_chip(
+        &harness,
+        english(Text::InputFormat),
+        "Dolby Atmos"
+    ));
+}
+
+#[test]
+fn read_only_device_values_are_chips() {
+    let mut state = playing_state();
+    state.device.services.airplay = Some(false);
+    let harness = harness_for_on(Text::TabDevice, state);
+    assert!(reads_as_chip(
+        &harness,
+        english(Text::AirPlay),
+        english(Text::Off)
+    ));
+}
+
+#[test]
+fn the_dirac_filter_is_a_chip() {
+    let mut state = playing_state();
+    state.audio.dirac_slots.insert(
+        1,
+        DiracSlotState {
+            name: Some("Movie".to_owned()),
+            filter_loaded: Some(true),
+            filter_type: Some("Bass Control".to_owned()),
+        },
+    );
+    let harness = harness_for_on(Text::TabSound, state);
+    let value = format!("Bass Control, {}", english(Text::FilterLoaded));
+    assert!(reads_as_chip(&harness, english(Text::DiracFilter), &value));
+}
+
+/// Chips once stretched their column to the rest of the line and pushed the sound column out of
+/// the window, where clicks hit nothing.
+#[test]
+fn status_chips_keep_the_columns_inside_the_window() {
+    let mut state = playing_state();
+    state.device.services.airplay = Some(false);
+    state.signal.sample_rate = Some("48 kHz".to_owned());
+    let harness = harness_for(state);
+    let combo = harness
+        .get_all_by_role(Role::ComboBox)
+        .map(|node| node.rect().right())
+        .fold(0.0, f32::max);
+    assert!(combo <= WIDE.x, "a drop-down ends at {combo}");
+}
+
+/// egui reports the chosen tab as toggled.
+fn tab_is_chosen(harness: &Harness<'_, Fixture>, tab: Text) -> bool {
+    harness
+        .get_by_role_and_label(Role::Tab, english(tab))
+        .accesskit_node()
+        .toggled()
+        == Some(Toggled::True)
+}
+
+/// The everyday controls first, the rest on tabs.
+#[test]
+fn the_dashboard_opens_on_listen() {
+    let harness = harness_for(playing_state());
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+    assert!(harness.query_by_role(Role::Slider).is_some(), "volume");
+    assert!(harness.query_by_label(english(Text::SoundMode)).is_some());
+    assert!(harness.query_by_label(english(Text::NowPlaying)).is_some());
+    for elsewhere in [Text::ToneControl, Text::InputSignal, Text::Dimmer] {
+        assert!(
+            harness.query_by_label(english(elsewhere)).is_none(),
+            "{elsewhere:?}"
+        );
+    }
+}
+
+#[test]
+fn each_tab_shows_its_card() {
+    let mut harness = harness_for(playing_state());
+    for (tab, shown) in [
+        (Text::TabSound, Text::ToneControl),
+        (Text::TabSignal, Text::InputFormat),
+        (Text::TabZone2, Text::Zone2),
+        (Text::TabDevice, Text::Dimmer),
+        (Text::TabListen, Text::NowPlaying),
+    ] {
+        open_tab(&mut harness, tab);
+        let found = harness.query_all_by_label(english(shown)).next().is_some();
+        assert!(found, "{tab:?}");
+    }
+}
+
+#[test]
+fn the_last_tab_is_remembered() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let devices = || vec![device(LIVING_ROOM, 2, true, playing_state())];
+    let mut harness = harness_in(devices(), Language::English, WIDE, folder.path());
+    open_tab(&mut harness, Text::TabSound);
+    assert_eq!(
+        load_state(folder.path()).dashboard_tab,
+        Some(DashboardTab::Sound)
+    );
+    let reopened = harness_in(devices(), Language::English, WIDE, folder.path());
+    assert!(tab_is_chosen(&reopened, Text::TabSound));
+}
+
+#[test]
+fn the_zone2_tab_needs_a_second_zone() {
+    let single = harness(vec![device(LIVING_ROOM, 1, true, playing_state())], WIDE);
+    assert!(
+        single
+            .query_by_role_and_label(Role::Tab, english(Text::TabZone2))
+            .is_none()
+    );
+    let two = harness_for(playing_state());
+    assert!(
+        two.query_by_role_and_label(Role::Tab, english(Text::TabZone2))
+            .is_some()
+    );
+}
+
+#[test]
+fn listen_shows_the_signal_line() {
+    let mut state = playing_state();
+    state.signal.sample_rate = Some("48 kHz".to_owned());
+    let harness = harness_for(state);
+    assert!(harness.query_by_label("Dolby Atmos · 48 kHz").is_some());
+}
+
+#[test]
+fn the_zone2_line_switches_zone2() {
+    let mut harness = harness_for(playing_state());
+    harness
+        .get_by_role_and_label(Role::Switch, english(Text::Zone2))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::ZonePower {
+                zone: Zone::Zone2,
+                on: false
+            }
+        )]
+    );
+}
+
+#[test]
+fn tab_texts_exist_in_german() {
+    for text in [
+        Text::TabListen,
+        Text::TabSound,
+        Text::TabSignal,
+        Text::TabDevice,
+    ] {
+        assert_ne!(tr(Language::German, text), english(text), "{text:?}");
+    }
+}
+
+/// "Library…" sat in the middle of the column's remaining height (device check 2026-11-17),
+/// stretching the Now playing card down the whole window.
+const NEAR_BELOW: f32 = 80.0;
+
+#[test]
+fn the_library_button_sits_right_under_now_playing() {
+    let harness = harness_for(playing_state());
+    let heading = rect_of(&harness, english(Text::NowPlaying));
+    let library = rect_of(&harness, english(Text::Library));
+    let gap = library.top() - heading.bottom();
+    assert!(gap < NEAR_BELOW, "{gap} px below the heading");
 }

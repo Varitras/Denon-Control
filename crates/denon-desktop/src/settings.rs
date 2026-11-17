@@ -4,6 +4,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::model::dashboard::DashboardTab;
 use crate::text::Language;
 
 pub const STATE_FILE: &str = "denon-desktop.state.toml";
@@ -17,6 +18,8 @@ pub struct DesktopState {
     pub language: Option<Language>,
     /// Whether zone and quick select names from the receiver are shown; `None` until chosen.
     pub receiver_names: Option<bool>,
+    /// The dashboard tab shown last; `None` until one was chosen.
+    pub dashboard_tab: Option<DashboardTab>,
 }
 
 /// A missing or unreadable state file is not an error: the window starts with defaults.
@@ -55,6 +58,7 @@ mod tests {
         let state = DesktopState {
             language: Some(Language::German),
             receiver_names: Some(false),
+            dashboard_tab: None,
         };
         save_state(folder.path(), &state).expect("save");
         assert_eq!(load_state(folder.path()), state);
