@@ -2666,3 +2666,18 @@ fn the_dirac_filter_is_a_chip() {
     let value = format!("Bass Control, {}", english(Text::FilterLoaded));
     assert!(reads_as_chip(&harness, english(Text::DiracFilter), &value));
 }
+
+/// Chips once stretched their column to the rest of the line and pushed the sound column out of
+/// the window, where clicks hit nothing.
+#[test]
+fn status_chips_keep_the_columns_inside_the_window() {
+    let mut state = playing_state();
+    state.device.services.airplay = Some(false);
+    state.signal.sample_rate = Some("48 kHz".to_owned());
+    let harness = harness_for(state);
+    let combo = harness
+        .get_all_by_role(Role::ComboBox)
+        .map(|node| node.rect().right())
+        .fold(0.0, f32::max);
+    assert!(combo <= WIDE.x, "a drop-down ends at {combo}");
+}

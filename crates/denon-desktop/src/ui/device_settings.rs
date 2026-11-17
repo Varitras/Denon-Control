@@ -6,7 +6,7 @@ use denon_core::{
 };
 use eframe::egui::Ui;
 
-use super::widgets::{UNKNOWN_VALUE, card, combo_row, value_row};
+use super::widgets::{UNKNOWN_VALUE, card, combo_row, status_chips};
 use super::{ViewState, detail_rows};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
@@ -21,11 +21,6 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
     let language = view.language;
     let settings = &model.state.device;
     card(ui, tr(language, Text::Device), |ui| {
-        value_row(
-            ui,
-            tr(language, Text::EcoMode),
-            &eco_text(language, settings.eco.as_ref()),
-        );
         let dimmer = setting_row(
             ui,
             model,
@@ -65,7 +60,11 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
             actions.push(Action::AutoStandby(setting));
         }
         let rows = device_detail_rows(settings);
-        detail_rows::show(ui, model, language, &rows, actions);
+        detail_rows::show_settable(ui, model, language, &rows, actions);
+        let eco = eco_text(language, settings.eco.as_ref());
+        let mut chips = vec![(tr(language, Text::EcoMode), eco.as_str())];
+        chips.extend(detail_rows::read_only_chips(language, &rows));
+        status_chips(ui, &chips);
     });
 }
 

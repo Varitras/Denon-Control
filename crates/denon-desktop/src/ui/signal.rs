@@ -3,7 +3,7 @@
 use eframe::egui::Ui;
 
 use super::ViewState;
-use super::widgets::{UNKNOWN_VALUE, card, section_label, value_row};
+use super::widgets::{UNKNOWN_VALUE, card, section_label, status_chips};
 use super::{detail_rows, speaker_grid};
 use crate::model::action::Action;
 use crate::model::device::DeviceModel;
@@ -14,22 +14,26 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
     let language = view.language;
     let signal = &model.state.signal;
     card(ui, tr(language, Text::Signal), |ui| {
-        let rows = [
+        let values = [
             (Text::InputFormat, &signal.input_format),
             (Text::SampleRate, &signal.sample_rate),
             (Text::ChannelLayout, &signal.channel_layout),
             (Text::InputResolution, &signal.input_resolution),
             (Text::OutputResolution, &signal.output_resolution),
         ];
-        for (label, value) in rows {
-            value_row(
-                ui,
-                tr(language, label),
-                value.as_deref().unwrap_or(UNKNOWN_VALUE),
-            );
-        }
+        let mut chips: Vec<(&str, &str)> = values
+            .iter()
+            .map(|(label, value)| {
+                (
+                    tr(language, *label),
+                    value.as_deref().unwrap_or(UNKNOWN_VALUE),
+                )
+            })
+            .collect();
         let rows = signal_detail_rows(&model.state.device);
-        detail_rows::show(ui, model, language, &rows, actions);
+        chips.extend(detail_rows::read_only_chips(language, &rows));
+        status_chips(ui, &chips);
+        detail_rows::show_settable(ui, model, language, &rows, actions);
         let Some(map) = &model.state.speaker_map else {
             return;
         };

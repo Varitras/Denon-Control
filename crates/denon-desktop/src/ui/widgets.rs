@@ -14,6 +14,9 @@ use crate::model::steps::Neighbours;
 use crate::text::{Language, tr};
 
 const CARD_MARGIN: i8 = 12;
+const CHIP_MARGIN_X: i8 = 8;
+const CHIP_MARGIN_Y: i8 = 3;
+const CHIP_LABEL_GAP: f32 = 6.0;
 const CARD_TITLE_GAP: f32 = 6.0;
 const SECTION_LABEL_SIZE: f32 = 11.5;
 const STATUS_DOT_DIAMETER: f32 = 9.0;
@@ -89,6 +92,56 @@ pub fn status_dot(ui: &mut Ui, status: DeviceStatus, description: &str) {
     ui.painter()
         .circle_filled(rect.center(), STATUS_DOT_DIAMETER / 2.0, colour);
     response.on_hover_text(description);
+}
+
+/// Read-only values as small framed chips in a wrapping line: the dimmed label with its value
+/// right after it, so they do not read as settings.
+pub fn status_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
+    if chips.is_empty() {
+        return;
+    }
+    let tokens = Tokens::get(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        for (label, value) in chips {
+            let label_text = RichText::new(*label).color(tokens.text_dim);
+            let value_text = RichText::new(*value).monospace();
+            // A framed chip is not one widget, so the wrapped line would not break before it.
+            let chip_width = text_width(ui, label_text.clone())
+                + CHIP_LABEL_GAP
+                + text_width(ui, value_text.clone())
+                + 2.0 * f32::from(CHIP_MARGIN_X);
+            let starts_line = ui.available_width() >= ui.max_rect().width();
+            if !starts_line && ui.available_width() < chip_width {
+                ui.end_row();
+            }
+            let frame = Frame::new()
+                .stroke(Stroke::new(1.0, tokens.card_border))
+                .corner_radius(RADIUS_WINDOW)
+                .inner_margin(Margin::symmetric(CHIP_MARGIN_X, CHIP_MARGIN_Y));
+            // Exactly the measured width: a layout inside would stretch the chip, and with it
+            // the column, to the rest of the line.
+            let size = Vec2::new(chip_width, ui.spacing().interact_size.y);
+            ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+                frame.show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = CHIP_LABEL_GAP;
+                    ui.label(label_text);
+                    ui.label(value_text);
+                });
+            });
+        }
+    });
+}
+
+fn text_width(ui: &Ui, text: RichText) -> f32 {
+    egui::WidgetText::from(text)
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Body,
+        )
+        .size()
+        .x
 }
 
 /// A dimmed label on the left, the value in the monospace font on the right.

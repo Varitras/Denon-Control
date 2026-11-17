@@ -12,7 +12,7 @@ use super::ViewState;
 use super::playback;
 use super::widgets::{
     CARD_GAP, StepperLimits, UNKNOWN_VALUE, card, choice_row, combo_row, combo_row_with,
-    limited_stepper_row, section_label, step_row, stepper_row, toggle_row, value_row,
+    limited_stepper_row, section_label, status_chips, step_row, stepper_row, toggle_row, value_row,
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::dashboard::{shows_audyssey_values, shows_tone_levels};
@@ -290,7 +290,8 @@ fn dirac_filter_row(ui: &mut Ui, model: &DeviceModel, language: Language) {
     if parts.is_empty() {
         return;
     }
-    value_row(ui, tr(language, Text::DiracFilter), &parts.join(", "));
+    let filter = parts.join(", ");
+    status_chips(ui, &[(tr(language, Text::DiracFilter), filter.as_str())]);
 }
 
 fn tone_rows(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
