@@ -233,7 +233,7 @@ and keeps its files next to the executable:
 | `config.toml` | The receivers, in the format shown above. Read at start; written by the setup screen and by the device menu (see below). |
 | `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every change the app makes to it and by **Set up again**. Never overwritten or deleted by the app. |
 | `denon-desktop.log` | Log; when the app starts, a file above 1 MB is first rolled to `denon-desktop.log.1`. |
-| `denon-desktop.state.toml` | The chosen language and whether names from the receiver are shown. |
+| `denon-desktop.state.toml` | The chosen language, whether names from the receiver are shown, and the dashboard tab shown last. |
 
 The app needs no file editing, and the setup and message screens have the **DE | EN** switch
 too. Without a `config.toml` it opens the setup screen, which searches the local network by
@@ -249,21 +249,18 @@ be read; the reason is written to the log only. A receiver that is merely unreac
 its tab as connecting or waiting, and the app keeps trying. **Set up again** moves the old file aside as a
 `config.toml.<seconds>.bak` backup and opens the setup screen.
 
-A tab shows three columns (stacked in a narrow window):
+Each device's dashboard has tabs; the app opens the one shown last. Values that cannot be
+changed appear as small labelled boxes instead of rows, and controls that do not apply right
+now are left out (bass and treble while tone control is off, the Audyssey values without a
+calibration, the sound details the current mode does not offer, zone 2's volume, mute, source,
+quick select and timer while zone 2 is off).
 
-- **Controls:** power, volume (slider and steps), mute, source, quick select and sleep timer for
-  the main zone and zone 2 (the main zone's source list ends with the sources hidden on the
-  receiver; zone 2's source can be changed while zone 2 is on and can also follow the main zone;
-  zone 2's bass, treble and front left and right level can be changed in 1 dB steps, and its
-  stereo/mono, high-pass filter, HDMI audio and auto standby chosen, even while zone 2 is off),
-  and a **Device** card with the front display brightness, auto standby, Bluetooth transmitter
-  and speaker preset (changeable; switching the preset asks first, because it loads that
-  preset's whole speaker setup, possibly without the Dirac filter), and the ECO mode, Bluetooth
-  output, speaker selection, front speakers, AirPlay, Spotify Connect, setup lock and menu lock
-  (shown only).
-- **Signal:** input format, sample rate, channel layout, input and output resolution, HDMI
-  output, HDMI audio output and upscaler (changeable), video processing and input mode, and the
-  active speakers.
+- **Listen:** what arrives (input format, sample rate, channel layout and output resolution in
+  one line); power, volume (slider and steps), mute, source, quick select and sleep timer of the
+  main zone (the source list ends with the sources hidden on the receiver); a zone 2 line with
+  its switch and, while it is on, its source and volume; the sound mode and Dirac slot; and what
+  is playing, with the playback controls and **Library…** (both described under Sound). In a
+  narrow window the parts are stacked.
 - **Sound:** sound mode — on receivers that report their sound mode menu, the picker shows that
   menu in the receiver's categories Movie, Music, Game and Pure (grouped into stereo, Dolby, DTS,
   multi-channel input and other modes) and selects an entry directly: the basic modes with
@@ -274,12 +271,12 @@ A tab shows three columns (stacked in a narrow window):
   otherwise a fixed list of the basic modes the receiver takes as a direct set —, Dirac slot (with the active slot's filter), tone control, subwoofer
   levels, LFE and the channel levels the receiver has reported (in steps within its range), and,
   shown only because the receiver does not accept them over the network, Dynamic EQ, Dynamic
-  Volume, MultEQ, reference level, Cinema EQ, dynamic compression and loudness management (greyed
-  with a note when Audyssey is not calibrated); the sound details, greyed when the receiver says
-  they do not apply in the current mode, with Dialogue Enhancer, Audio Delay, Bass Sync, Speaker
+  Volume, MultEQ, reference level, Cinema EQ, dynamic compression and loudness management (one
+  note instead when Audyssey is not calibrated); the sound details the current mode offers (shown
+  only where the receiver says they cannot be adjusted now), with Dialogue Enhancer, Audio Delay, Bass Sync, Speaker
   Virtualizer, the IMAX settings, Effect Level, Delay Time, Restorer, Center Spread and Graphic
   EQ (while the receiver offers it) changeable
-  and the others shown only; what is playing, with the HEOS music source, and while HEOS plays:
+  and the others shown only. On the Listen tab: what is playing, with the HEOS music source, and while HEOS plays:
   previous, play/pause, stop and next (previous and next not for a station), repeat (off, all,
   one) and shuffle, the position and the queue. **Library…** there, also while another source
   plays, opens your HEOS favourites, recently played stations and tracks, and playlists: clicking
@@ -293,6 +290,17 @@ A tab shows three columns (stacked in a narrow window):
   sign-in in the HEOS app; until then the tab says so. **Save as favourite** appears
   while a station plays on NET. The receiver must be signed in to a HEOS account (in the HEOS
   app).
+- **Signal and picture:** input format, sample rate, channel layout, input and output
+  resolution, video processing and input mode (shown only), HDMI output, HDMI audio output and
+  upscaler (changeable), and the input signal and active speakers.
+- **Zone 2** (receivers with a second zone): power, volume, mute, source (changeable while zone 2
+  is on, can also follow the main zone), quick select and sleep timer; bass, treble and front
+  left and right level in 1 dB steps, and stereo/mono, high-pass filter, HDMI audio and auto
+  standby, even while zone 2 is off.
+- **Device:** front display brightness, auto standby, Bluetooth transmitter and speaker preset
+  (changeable; switching the preset asks first, because it loads that preset's whole speaker
+  setup, possibly without the Dirac filter), and the ECO mode, Bluetooth output, speaker
+  selection, front speakers, AirPlay, Spotify Connect, setup lock and menu lock (shown only).
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter
