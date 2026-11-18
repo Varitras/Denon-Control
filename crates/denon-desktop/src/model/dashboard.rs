@@ -1,6 +1,6 @@
 //! What the dashboard shows: only the controls that apply now.
 
-use denon_core::{AudioState, SignalState, Zone};
+use denon_core::{AudioState, NO_SAMPLE_RATE, SignalState, Zone};
 use serde::{Deserialize, Serialize};
 
 use super::device::DeviceModel;
@@ -56,7 +56,8 @@ pub fn shown_tab(chosen: DashboardTab, model: &DeviceModel) -> DashboardTab {
     DashboardTab::Listen
 }
 
-/// What arrives, in one line for the Listen tab: the known values only.
+/// What arrives, in one line for the Listen tab: the known values only; the "no signal" sample
+/// rate is not a value to read.
 pub fn signal_line(signal: &SignalState) -> Option<String> {
     let parts: Vec<&str> = [
         &signal.input_format,
@@ -66,6 +67,7 @@ pub fn signal_line(signal: &SignalState) -> Option<String> {
     ]
     .into_iter()
     .filter_map(|value| value.as_deref())
+    .filter(|value| *value != NO_SAMPLE_RATE)
     .collect();
     (!parts.is_empty()).then(|| parts.join(SIGNAL_LINE_SEPARATOR))
 }

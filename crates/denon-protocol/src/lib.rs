@@ -111,8 +111,8 @@ pub use state::{
     UNRECOGNISED_LINE_CAPACITY, Zone2Settings, ZoneState,
 };
 pub use telnet::{
-    BASS_TREBLE_DECIBELS, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, QUICK_SELECT_SLOTS, encode,
-    parse_line,
+    BASS_TREBLE_DECIBELS, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, NO_SAMPLE_RATE, QUICK_SELECT_SLOTS,
+    encode, parse_line,
 };
 pub use unread::unread_value_query;
 pub use volume::{
