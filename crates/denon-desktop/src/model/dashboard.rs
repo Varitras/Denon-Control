@@ -1,6 +1,6 @@
 //! What the dashboard shows: only the controls that apply now.
 
-use denon_core::{AudioState, SignalState, Zone};
+use denon_core::{AudioState, NO_SAMPLE_RATE, SignalState, Zone};
 use serde::{Deserialize, Serialize};
 
 use super::device::DeviceModel;
@@ -56,7 +56,8 @@ pub fn shown_tab(chosen: DashboardTab, model: &DeviceModel) -> DashboardTab {
     DashboardTab::Listen
 }
 
-/// What arrives, in one line for the Listen tab: the known values only.
+/// What arrives, in one line for the Listen tab: the known values only; the "no signal" sample
+/// rate is not a value to read.
 pub fn signal_line(signal: &SignalState) -> Option<String> {
     let parts: Vec<&str> = [
         &signal.input_format,
@@ -66,6 +67,7 @@ pub fn signal_line(signal: &SignalState) -> Option<String> {
     ]
     .into_iter()
     .filter_map(|value| value.as_deref())
+    .filter(|value| *value != NO_SAMPLE_RATE)
     .collect();
     (!parts.is_empty()).then(|| parts.join(SIGNAL_LINE_SEPARATOR))
 }
@@ -88,11 +90,30 @@ pub fn shows_zone2_controls(model: &DeviceModel) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use denon_core::{AudioState, ConnectionState, ReceiverState, Snapshot};
+    use denon_core::{
+        AudioState, ConnectionState, NO_SAMPLE_RATE, ReceiverState, SignalState, Snapshot,
+    };
 
     use crate::model::device::DeviceModel;
 
     use super::*;
+
+    /// The line read "PCM ZERO · NON · 2/0/.0 · 1080p50"; `NON` is the
+    /// receiver's "no signal" sample rate, not a value to read.
+    #[test]
+    fn the_signal_line_leaves_out_a_missing_sample_rate() {
+        let signal = SignalState {
+            input_format: Some("PCM ZERO".to_owned()),
+            sample_rate: Some(NO_SAMPLE_RATE.to_owned()),
+            channel_layout: Some("2/0/.0".to_owned()),
+            output_resolution: Some("1080p50".to_owned()),
+            ..SignalState::default()
+        };
+        assert_eq!(
+            signal_line(&signal).as_deref(),
+            Some("PCM ZERO · 2/0/.0 · 1080p50")
+        );
+    }
 
     #[test]
     fn tone_levels_are_hidden_while_tone_control_is_off() {
