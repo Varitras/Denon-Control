@@ -88,11 +88,30 @@ pub fn shows_zone2_controls(model: &DeviceModel) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use denon_core::{AudioState, ConnectionState, ReceiverState, Snapshot};
+    use denon_core::{
+        AudioState, ConnectionState, NO_SAMPLE_RATE, ReceiverState, SignalState, Snapshot,
+    };
 
     use crate::model::device::DeviceModel;
 
     use super::*;
+
+    /// The line read "PCM ZERO · NON · 2/0/.0 · 1080p50"; `NON` is the
+    /// receiver's "no signal" sample rate, not a value to read.
+    #[test]
+    fn the_signal_line_leaves_out_a_missing_sample_rate() {
+        let signal = SignalState {
+            input_format: Some("PCM ZERO".to_owned()),
+            sample_rate: Some(NO_SAMPLE_RATE.to_owned()),
+            channel_layout: Some("2/0/.0".to_owned()),
+            output_resolution: Some("1080p50".to_owned()),
+            ..SignalState::default()
+        };
+        assert_eq!(
+            signal_line(&signal).as_deref(),
+            Some("PCM ZERO · 2/0/.0 · 1080p50")
+        );
+    }
 
     #[test]
     fn tone_levels_are_hidden_while_tone_control_is_off() {
