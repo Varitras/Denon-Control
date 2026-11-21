@@ -4,7 +4,7 @@
 use denon_core::{
     KnownSource, MINIMUM_VOLUME_DECIBELS, SleepTimer, Source, Volume, Zone, ZoneState,
 };
-use eframe::egui::{Align, Button, Layout, RichText, Slider, SliderClamping, Ui};
+use eframe::egui::{Align, Button, Layout, PointerButton, RichText, Slider, SliderClamping, Ui};
 
 use super::ViewState;
 use super::theme::Tokens;
@@ -207,7 +207,12 @@ pub(crate) fn volume_rows(
         })
         .inner
         .labelled_by(label.id);
-    if response.changed() {
+    // egui's slider follows any mouse button; a right click opens the part's menu instead.
+    let secondary_pressed = ui.input(|input| {
+        input.pointer.button_down(PointerButton::Secondary)
+            || input.pointer.button_released(PointerButton::Secondary)
+    });
+    if response.changed() && !secondary_pressed {
         actions.push(Action::SetVolume {
             zone,
             decibels: value,
