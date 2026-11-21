@@ -27,6 +27,7 @@ use denon_desktop::Dashboard;
 use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
+use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::load_state;
@@ -2896,4 +2897,270 @@ fn the_library_button_sits_right_under_now_playing() {
     let library = rect_of(&harness, english(Text::Library));
     let gap = library.top() - heading.bottom();
     assert!(gap < NEAR_BELOW, "{gap} px below the heading");
+}
+
+/// The model `capabilities` reports in these tests.
+const TEST_MODEL: &str = "Test";
+
+fn hidden_keys(harness: &Harness<'_, Fixture>) -> BTreeSet<String> {
+    harness
+        .state()
+        .dashboard
+        .customisations
+        .get(TEST_MODEL)
+        .map(|customisation| customisation.hidden.clone())
+        .unwrap_or_default()
+}
+
+fn hide(harness: &mut Harness<'_, Fixture>, key: &CustomKey) {
+    harness
+        .state_mut()
+        .dashboard
+        .customisations
+        .entry(TEST_MODEL.to_owned())
+        .or_default()
+        .hide(key);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn start_customising(harness: &mut Harness<'_, Fixture>) {
+    harness.get_by_label(english(Text::Customise)).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Opens the context menu on `label` and picks `entry`.
+fn pick_from_context_menu(harness: &mut Harness<'_, Fixture>, label: &str, entry: Text) {
+    harness
+        .get_all_by_label(label)
+        .next()
+        .expect(label)
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(entry)).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The edit mode's "show" checkbox on the line of `label`.
+fn show_checkbox_toggled(harness: &Harness<'_, Fixture>, label: &str) -> Option<Toggled> {
+    let line = harness.get_by_label(label).rect();
+    harness
+        .get_all_by_role_and_label(Role::CheckBox, english(Text::ShowInDashboard))
+        .find(|node| (node.rect().center().y - line.center().y).abs() < SAME_LINE * 8.0)
+        .and_then(|node| node.accesskit_node().toggled())
+}
+
+fn lfe_key() -> CustomKey {
+    CustomKey::Item(ItemId::Lfe)
+}
+
+/// What is never needed disappears.
+#[test]
+fn a_hidden_row_is_absent() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    assert!(harness.query_by_label(english(Text::Lfe)).is_some());
+    hide(&mut harness, &lfe_key());
+    assert!(harness.query_by_label(english(Text::Lfe)).is_none());
+}
+
+#[test]
+fn edit_mode_shows_a_hidden_row_with_its_checkbox_off() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    hide(&mut harness, &lfe_key());
+    start_customising(&mut harness);
+    assert_eq!(
+        show_checkbox_toggled(&harness, english(Text::Lfe)),
+        Some(Toggled::False)
+    );
+    assert_eq!(
+        show_checkbox_toggled(&harness, english(Text::ToneControl)),
+        Some(Toggled::True)
+    );
+}
+
+#[test]
+fn the_checkbox_shows_a_hidden_row_again() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    hide(&mut harness, &lfe_key());
+    start_customising(&mut harness);
+    let line = harness.get_by_label(english(Text::Lfe)).rect();
+    harness
+        .get_all_by_role_and_label(Role::CheckBox, english(Text::ShowInDashboard))
+        .find(|node| (node.rect().center().y - line.center().y).abs() < SAME_LINE * 8.0)
+        .expect("checkbox beside LFE")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!hidden_keys(&harness).contains("item.lfe"));
+}
+
+#[test]
+fn the_context_menu_hides_a_row() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    pick_from_context_menu(&mut harness, english(Text::Lfe), Text::Hide);
+    assert!(hidden_keys(&harness).contains("item.lfe"));
+    assert!(harness.query_by_label(english(Text::Lfe)).is_none());
+}
+
+#[test]
+fn the_context_menu_hides_a_chip() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    pick_from_context_menu(&mut harness, english(Text::InputFormat), Text::Hide);
+    let key = CustomKey::Item(ItemId::SignalChip(SignalValue::InputFormat)).key();
+    assert!(hidden_keys(&harness).contains(&key));
+    assert!(harness.query_by_label(english(Text::InputFormat)).is_none());
+}
+
+#[test]
+fn the_context_menu_hides_a_section() {
+    let mut state = playing_state();
+    state.audio.channel_volumes = BTreeMap::from([(
+        denon_core::Channel::Known(denon_core::KnownChannel::FrontLeft),
+        denon_core::ChannelLevel::from_telnet("50").expect("level"),
+    )]);
+    let mut harness = harness_for_on(Text::TabSound, state);
+    pick_from_context_menu(&mut harness, english(Text::ChannelLevels), Text::Hide);
+    let key = CustomKey::Section(SectionId::ChannelLevels).key();
+    assert!(hidden_keys(&harness).contains(&key));
+    assert!(
+        harness
+            .query_by_label(english(Text::ChannelLevels))
+            .is_none()
+    );
+}
+
+#[test]
+fn the_context_menu_hides_a_tab() {
+    let mut harness = harness_for(playing_state());
+    let tab = english(Text::TabZone2);
+    harness
+        .get_by_role_and_label(Role::Tab, tab)
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Hide)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_role_and_label(Role::Tab, tab).is_none());
+    assert!(hidden_keys(&harness).contains("tab.zone2"));
+}
+
+#[test]
+fn hiding_the_shown_tab_opens_the_first_visible_one() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabSound))
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Hide)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+}
+
+#[test]
+fn the_last_tab_offers_no_hide() {
+    let mut harness = harness_for(playing_state());
+    for tab in [
+        DashboardTab::Sound,
+        DashboardTab::Signal,
+        DashboardTab::Zone2,
+        DashboardTab::Device,
+    ] {
+        hide(&mut harness, &CustomKey::Tab(tab));
+    }
+    harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabListen))
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    let hide_entry = harness.get_by_label(english(Text::Hide));
+    assert!(hide_entry.accesskit_node().is_disabled());
+}
+
+#[test]
+fn default_restores_after_confirmation() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    hide(&mut harness, &lfe_key());
+    start_customising(&mut harness);
+    harness
+        .get_by_label(english(Text::CustomiseDefault))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(hidden_keys(&harness).contains("item.lfe"), "asks first");
+    harness
+        .get_all_by_label(english(Text::CustomiseDefault))
+        .last()
+        .expect("confirm button")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(hidden_keys(&harness).is_empty());
+    assert!(harness.query_by_label(english(Text::Lfe)).is_some());
+}
+
+#[test]
+fn customise_is_disabled_without_a_model() {
+    let unknown = DeviceModel::from_snapshot(
+        LIVING_ROOM,
+        Snapshot {
+            connection: ConnectionState::Online,
+            state: playing_state(),
+            capabilities: None,
+        },
+    );
+    let harness = harness(vec![unknown], WIDE);
+    assert!(
+        harness
+            .get_by_label(english(Text::Customise))
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
+fn the_stacked_listen_tab_hides_the_same_items() {
+    for size in [WIDE, NARROW] {
+        let mut harness = harness(vec![living_room()], size);
+        hide(
+            &mut harness,
+            &CustomKey::Item(ItemId::Mute(denon_core::Zone::Main)),
+        );
+        assert!(
+            harness.query_by_label(english(Text::Mute)).is_none(),
+            "{size:?}"
+        );
+    }
+}
+
+#[test]
+fn hiding_writes_the_state_file() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    pick_from_context_menu(&mut harness, english(Text::Lfe), Text::Hide);
+    let folder = harness
+        .state()
+        ._state_folder
+        .as_ref()
+        .expect("state folder")
+        .path()
+        .to_path_buf();
+    let stored = load_state(&folder);
+    assert!(
+        stored.customisations[TEST_MODEL]
+            .hidden
+            .contains("item.lfe")
+    );
+}
+
+#[test]
+fn a_customisation_belongs_to_its_model() {
+    let mut other_capabilities = capabilities(2, true);
+    other_capabilities.model = "Other".to_owned();
+    let other = DeviceModel::from_snapshot(
+        "Bedroom",
+        Snapshot {
+            connection: ConnectionState::Online,
+            state: playing_state(),
+            capabilities: Some(other_capabilities),
+        },
+    );
+    let mut harness = harness_on(Text::TabSound, vec![living_room(), other], WIDE);
+    hide(&mut harness, &lfe_key());
+    assert!(harness.query_by_label(english(Text::Lfe)).is_none());
+    harness.state_mut().dashboard.selected = 1;
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(english(Text::Lfe)).is_some());
 }
