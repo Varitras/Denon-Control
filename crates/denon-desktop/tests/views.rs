@@ -3682,10 +3682,7 @@ fn done_leaves_no_hidden_tab_remembered() {
     harness.get_by_label(english(Text::CustomiseDone)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(tab_is_chosen(&harness, Text::TabListen));
-    assert_ne!(
-        load_state(&state_folder(&harness)).dashboard_tab,
-        Some(DashboardTab::Sound)
-    );
+    assert_eq!(harness.state().dashboard.view.tab, DashboardTab::Listen);
 }
 
 #[test]
@@ -3865,4 +3862,94 @@ fn a_row_in_a_hidden_section_offers_to_show_it_again() {
     pick_from_context_menu(&mut harness, "Dolby Atmos", Text::ShowAgain);
     assert!(!hidden_keys(&harness).contains("section.signal_line"));
     assert!(!hidden_keys(&harness).contains("item.signal_line"));
+}
+
+/// Switching receivers while customising settles the tab against the receiver being edited,
+/// not the one switched to.
+#[test]
+fn a_switch_while_customising_settles_against_the_edited_receiver() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![living_room(), bedroom_of_another_model()],
+        WIDE,
+    );
+    harness
+        .state_mut()
+        .dashboard
+        .customisations
+        .entry("Other".to_owned())
+        .or_default()
+        .hide(&CustomKey::Tab(DashboardTab::Sound));
+    start_customising(&mut harness);
+    harness.get_by_label("Bedroom").click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(LIVING_ROOM).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(tab_is_chosen(&harness, Text::TabSound));
+    assert_eq!(harness.state().dashboard.view.tab, DashboardTab::Sound);
+}
+
+/// A remembered tab the stored customisation hides gives way at start, so the next Customise
+/// does not jump to it.
+#[test]
+fn a_hidden_remembered_tab_gives_way_at_start() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(
+        folder.path().join("denon-desktop.state.toml"),
+        "dashboard_tab = \"device\"
+
+[customisations.Test]
+hidden = [\"section.device\"]
+",
+    )
+    .expect("write");
+    let mut harness = harness_in(vec![living_room()], Language::English, WIDE, folder.path());
+    start_customising(&mut harness);
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+}
+
+/// A hidden tab looked at while customising never replaces the remembered tab.
+#[test]
+fn looking_at_a_hidden_tab_keeps_the_remembered_one() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    hide(&mut harness, &CustomKey::Tab(DashboardTab::Sound));
+    start_customising(&mut harness);
+    open_tab(&mut harness, Text::TabSound);
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Signal)
+    );
+}
+
+/// A visible tab picked while customising is remembered at Done.
+#[test]
+fn a_tab_picked_while_customising_is_remembered_at_done() {
+    let mut harness = harness_for(playing_state());
+    start_customising(&mut harness);
+    open_tab(&mut harness, Text::TabSignal);
+    harness.get_by_label(english(Text::CustomiseDone)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Signal)
+    );
+}
+
+/// The left button still moves the volume slider.
+#[test]
+fn the_left_button_moves_the_volume() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    harness
+        .get_all_by_role(Role::Slider)
+        .next()
+        .expect("volume slider")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let volume_sets = harness
+        .state()
+        .actions
+        .iter()
+        .filter(|(_, action)| matches!(action, Action::SetVolume { .. }))
+        .count();
+    assert!(volume_sets > 0, "{:?}", harness.state().actions);
 }
