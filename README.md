@@ -291,8 +291,9 @@ quick select and timer while zone 2 is off).
   while a station plays on NET. The receiver must be signed in to a HEOS account (in the HEOS
   app).
 - **Signal and picture:** input format, sample rate, channel layout, input and output
-  resolution, video processing and input mode (shown only), HDMI output, HDMI audio output and
-  upscaler (changeable), and the input signal and active speakers.
+  resolution (a value the receiver reports as "no signal" is left out), video processing and
+  input mode (shown only), HDMI output, HDMI audio output and upscaler (changeable), and the
+  input signal and active speakers.
 - **Zone 2** (receivers with a second zone): power, volume, mute, source (changeable while zone 2
   is on, can also follow the main zone), quick select and sleep timer; bass, treble and front
   left and right level in 1 dB steps, and stereo/mono, high-pass filter, HDMI audio and auto

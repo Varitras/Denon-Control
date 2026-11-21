@@ -300,7 +300,7 @@ texts! {
     DiracDetailsReading => ("Die Dirac-Daten werden gelesen…", "Reading the Dirac data…"),
     DiracDetailsUnavailable => ("Die Dirac-Daten konnten nicht gelesen werden.", "The Dirac data could not be read."),
     DiracChannel => ("Kanal", "Channel"),
-    AudysseyNotCalibrated => ("Audyssey ist nicht eingemessen – diese Werte sind nur Anzeige.", "Audyssey is not calibrated – these values are shown only."),
+    AudysseyNotCalibrated => ("Audyssey ist nicht eingemessen.", "Audyssey is not calibrated."),
     Library => ("Bibliothek…", "Library…"),
     SaveFavourite => ("Als Favorit speichern", "Save as favourite"),
     LibraryFavourites => ("Favoriten", "Favourites"),
