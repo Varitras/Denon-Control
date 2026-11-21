@@ -342,6 +342,8 @@ texts! {
     TabZone2 => ("Zone 2", "Zone 2"),
     TabDevice => ("Gerät", "Device"),
     TabHome => ("Start", "Home"),
+    AddToHome => ("Zum Start holen", "Add to Home"),
+    RemoveFromHome => ("Vom Start entfernen", "Remove from Home"),
     LibrarySources => ("Quellen", "Sources"),
     SourcesBack => ("Zurück", "Back"),
     SourcesLoadMore => ("Weitere laden", "Load more"),

@@ -3978,3 +3978,166 @@ fn the_audyssey_checkbox_sits_beside_its_first_row() {
 
 /// A checkbox counts as beside its row when their centres are this close.
 const CHECKBOX_ROW_TOLERANCE: f32 = 6.0;
+
+fn collected_keys(harness: &Harness<'_, Fixture>) -> BTreeSet<String> {
+    harness
+        .state()
+        .dashboard
+        .customisations
+        .get(TEST_MODEL)
+        .map(|customisation| customisation.collected.clone())
+        .unwrap_or_default()
+}
+
+fn collect(harness: &mut Harness<'_, Fixture>, key: &CustomKey) {
+    harness
+        .state_mut()
+        .dashboard
+        .customisations
+        .entry(TEST_MODEL.to_owned())
+        .or_default()
+        .collect(key);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn has_home_tab(harness: &Harness<'_, Fixture>) -> bool {
+    harness
+        .query_by_role_and_label(Role::Tab, english(Text::TabHome))
+        .is_some()
+}
+
+fn right_click(harness: &mut Harness<'_, Fixture>, label: &str) {
+    harness
+        .get_all_by_label(label)
+        .next()
+        .expect(label)
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// A collected part stays where it was and shows on Home too.
+#[test]
+fn add_to_home_makes_home_the_first_tab() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    pick_from_context_menu(&mut harness, english(Text::Lfe), Text::AddToHome);
+    assert_eq!(
+        collected_keys(&harness),
+        BTreeSet::from(["item.lfe".to_owned()])
+    );
+    let home = harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabHome))
+        .rect();
+    let listen = harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabListen))
+        .rect();
+    assert!(home.left() < listen.left());
+    open_tab(&mut harness, Text::TabHome);
+    assert!(harness.query_by_label(english(Text::Lfe)).is_some());
+    assert!(harness.query_by_label(english(Text::ToneControl)).is_none());
+}
+
+#[test]
+fn home_offers_remove_and_no_hide() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    collect(&mut harness, &lfe_key());
+    open_tab(&mut harness, Text::TabHome);
+    right_click(&mut harness, english(Text::Lfe));
+    assert!(
+        harness
+            .query_by_label(english(Text::RemoveFromHome))
+            .is_some()
+    );
+    assert!(harness.query_by_label(english(Text::Hide)).is_none());
+}
+
+#[test]
+fn removing_the_last_part_leaves_home() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    collect(&mut harness, &lfe_key());
+    open_tab(&mut harness, Text::TabHome);
+    pick_from_context_menu(&mut harness, english(Text::Lfe), Text::RemoveFromHome);
+    assert!(!has_home_tab(&harness));
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+    assert!(collected_keys(&harness).is_empty());
+    let stored = load_state(&state_folder(&harness));
+    assert!(!stored.customisations.contains_key(TEST_MODEL));
+}
+
+#[test]
+fn a_row_in_a_collected_card_offers_removing_the_card() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    collect(&mut harness, &CustomKey::Section(SectionId::Sound));
+    right_click(&mut harness, english(Text::Lfe));
+    assert!(harness.query_by_label(english(Text::AddToHome)).is_none());
+    harness.get_by_label(english(Text::RemoveFromHome)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(collected_keys(&harness).is_empty());
+}
+
+#[test]
+fn home_in_edit_mode_has_no_checkboxes() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    collect(&mut harness, &lfe_key());
+    open_tab(&mut harness, Text::TabHome);
+    start_customising(&mut harness);
+    assert!(tab_is_chosen(&harness, Text::TabHome));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::CheckBox, &show_label(english(Text::Lfe)))
+            .is_none()
+    );
+    let home_checkbox = format!("{}: {}", english(Text::ShowTab), english(Text::TabHome));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::CheckBox, &home_checkbox)
+            .is_none()
+    );
+}
+
+/// The sound details change with the sound mode: Home emptied that way is not the user's doing.
+#[test]
+fn home_emptied_by_the_receiver_keeps_it_remembered() {
+    let detail = SoundDetail::DialogueEnhancer(Intensity::Off);
+    let mut harness = harness(vec![with_sound_detail(detail)], WIDE);
+    collect(
+        &mut harness,
+        &CustomKey::Item(ItemId::SoundDetail(SoundDetailKind::DialogueEnhancer)),
+    );
+    open_tab(&mut harness, Text::TabHome);
+    harness.state_mut().devices = vec![living_room()];
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!has_home_tab(&harness));
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Home)
+    );
+}
+
+#[test]
+fn another_model_without_home_shows_its_first_tab() {
+    let mut harness = harness(vec![living_room(), bedroom_of_another_model()], WIDE);
+    collect(&mut harness, &lfe_key());
+    open_tab(&mut harness, Text::TabHome);
+    harness.get_by_label("Bedroom").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!has_home_tab(&harness));
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+}
+
+#[test]
+fn default_clears_the_collected_parts() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    collect(&mut harness, &lfe_key());
+    start_customising(&mut harness);
+    harness
+        .get_by_label(english(Text::CustomiseDefault))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_label(english(Text::CustomiseResetConfirm))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(collected_keys(&harness).is_empty());
+    assert!(!has_home_tab(&harness));
+}
