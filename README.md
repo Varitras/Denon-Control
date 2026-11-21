@@ -233,7 +233,7 @@ and keeps its files next to the executable:
 | `config.toml` | The receivers, in the format shown above. Read at start; written by the setup screen and by the device menu (see below). |
 | `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every change the app makes to it and by **Set up again**. Never overwritten or deleted by the app. |
 | `denon-desktop.log` | Log; when the app starts, a file above 1 MB is first rolled to `denon-desktop.log.1`. |
-| `denon-desktop.state.toml` | The chosen language, whether names from the receiver are shown, and the dashboard tab shown last. |
+| `denon-desktop.state.toml` | The chosen language, whether names from the receiver are shown, the dashboard tab shown last, and what you hid on the dashboard (per receiver model). |
 
 The app needs no file editing, and the setup and message screens have the **DE | EN** switch
 too. Without a `config.toml` it opens the setup screen, which searches the local network by
@@ -302,6 +302,14 @@ quick select and timer while zone 2 is off).
   (changeable; switching the preset asks first, because it loads that preset's whole speaker
   setup, possibly without the Dirac filter), and the ECO mode, Bluetooth output, speaker
   selection, front speakers, AirPlay, Spotify Connect, setup lock and menu lock (shown only).
+
+You can hide what you never need: any row, labelled box, section or whole tab. Right-click it
+and choose **Hide**, or press **Customise** in the header: every part then gets a check box
+(ticked means shown), hidden parts appear faint and come back when you tick them again, and a
+click on a labelled box hides or shows it. **Done** ends this mode, **Default** shows everything
+again after a confirmation. What you hide applies to every receiver of the same model and is
+remembered. **Customise** is available once the receiver has reported its model; one tab always
+stays.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter
