@@ -4144,9 +4144,13 @@ fn default_clears_the_collected_parts() {
 
 /// A harness that starts from the state file `content`.
 fn harness_with_state(content: &str) -> Harness<'static, Fixture> {
+    harness_with_state_for(vec![living_room()], content)
+}
+
+fn harness_with_state_for(devices: Vec<DeviceModel>, content: &str) -> Harness<'static, Fixture> {
     let folder = tempfile::tempdir().expect("temporary folder");
     std::fs::write(folder.path().join("denon-desktop.state.toml"), content).expect("write");
-    let mut harness = harness_in(vec![living_room()], Language::English, WIDE, folder.path());
+    let mut harness = harness_in(devices, Language::English, WIDE, folder.path());
     harness.state_mut()._state_folder = Some(folder);
     harness
 }
@@ -4221,5 +4225,79 @@ fn the_settings_menu_sets_open_at_start() {
     assert_eq!(
         load_state(&state_folder(&harness)).start_tab,
         StartTab::Tab(DashboardTab::Device)
+    );
+}
+
+fn input_format_key() -> CustomKey {
+    CustomKey::Item(ItemId::SignalChip(SignalValue::InputFormat))
+}
+
+/// A status box is drawn without `Edit::part`; its menu must still know it is on Home.
+#[test]
+fn a_chip_on_home_can_be_removed() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    pick_from_context_menu(&mut harness, english(Text::InputFormat), Text::AddToHome);
+    open_tab(&mut harness, Text::TabHome);
+    pick_from_context_menu(
+        &mut harness,
+        english(Text::InputFormat),
+        Text::RemoveFromHome,
+    );
+    assert!(collected_keys(&harness).is_empty());
+}
+
+#[test]
+fn a_chip_on_home_is_no_checkbox_in_edit_mode() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    collect(&mut harness, &input_format_key());
+    open_tab(&mut harness, Text::TabHome);
+    start_customising(&mut harness);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::CheckBox, &show_label(english(Text::InputFormat)))
+            .is_none()
+    );
+}
+
+#[test]
+fn a_part_hidden_at_its_origin_can_be_removed_from_home() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    hide(&mut harness, &lfe_key());
+    collect(&mut harness, &lfe_key());
+    open_tab(&mut harness, Text::TabHome);
+    pick_from_context_menu(&mut harness, english(Text::Lfe), Text::RemoveFromHome);
+    assert!(collected_keys(&harness).is_empty());
+}
+
+/// Home belongs to one model; starting on another model is not the user emptying it.
+#[test]
+fn open_at_start_home_on_another_model_keeps_the_last_used_tab() {
+    let harness = harness_with_state_for(
+        vec![bedroom_of_another_model(), living_room()],
+        "dashboard_tab = \"sound\"
+start_tab = \"home\"
+
+[customisations.Test]
+collected = [\"item.lfe\"]
+",
+    );
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Sound)
+    );
+}
+
+/// The sound mode rows of Listen and Sound are the same controls; on Home they sit side by side.
+#[test]
+fn both_sound_cards_on_home_do_not_clash() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    collect(&mut harness, &CustomKey::Section(SectionId::ListenSound));
+    collect(&mut harness, &CustomKey::Section(SectionId::Sound));
+    open_tab(&mut harness, Text::TabHome);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.query_all_by_label(english(Text::SoundMode)).count(),
+        2
     );
 }
