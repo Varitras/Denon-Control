@@ -233,7 +233,7 @@ and keeps its files next to the executable:
 | `config.toml` | The receivers, in the format shown above. Read at start; written by the setup screen and by the device menu (see below). |
 | `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every change the app makes to it and by **Set up again**. Never overwritten or deleted by the app. |
 | `denon-desktop.log` | Log; when the app starts, a file above 1 MB is first rolled to `denon-desktop.log.1`. |
-| `denon-desktop.state.toml` | The chosen language, whether names from the receiver are shown, the dashboard tab shown last, and what you hid on the dashboard (per receiver model). |
+| `denon-desktop.state.toml` | The chosen language, whether names from the receiver are shown, the dashboard tab shown last, the tab to open at start, and what you hid or put on Home (per receiver model). |
 
 The app needs no file editing, and the setup and message screens have the **DE | EN** switch
 too. Without a `config.toml` it opens the setup screen, which searches the local network by
@@ -314,6 +314,16 @@ ends this mode and remembers the tab you opened meanwhile; **Reset** under **Def
 everything again. What you hide applies to every receiver of the same model and is remembered.
 **Customise** is available once the receiver has reported its model, also while it reconnects;
 the last visible part cannot be hidden.
+
+You can also gather the parts you use most on a tab of your own, **Home**. Right-click a row, a
+labelled box or a section and choose **Add to Home**: Home appears as the first tab and shows
+the part under the name of its section; the part stays where it was, too. A section brings all
+its rows, also rows the receiver adds later. On Home, or on a row of a section that is on Home,
+**Remove from Home** takes it off again; Home goes away when it is empty. What is on Home applies
+to every receiver of the same model, and **Default** clears it together with what you hid.
+**Settings** → **Open at start** chooses the tab the window opens with: **Last used** (as before),
+**Home** or one of the other tabs. If that tab is missing on the receiver shown, the first tab
+opens.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter
