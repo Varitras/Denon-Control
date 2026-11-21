@@ -344,6 +344,8 @@ texts! {
     TabHome => ("Start", "Home"),
     AddToHome => ("Zum Start holen", "Add to Home"),
     RemoveFromHome => ("Vom Start entfernen", "Remove from Home"),
+    OpenAtStart => ("Beim Start öffnen", "Open at start"),
+    LastUsedTab => ("Zuletzt benutzt", "Last used"),
     LibrarySources => ("Quellen", "Sources"),
     SourcesBack => ("Zurück", "Back"),
     SourcesLoadMore => ("Weitere laden", "Load more"),

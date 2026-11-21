@@ -76,6 +76,7 @@ fn problem_harness(folder: &Path) -> Harness<'static, DenonApp> {
         language: Some(Language::English),
         receiver_names: None,
         dashboard_tab: None,
+        start_tab: Default::default(),
         customisations: Default::default(),
     };
     save_state(folder, &state).expect("state");
@@ -150,6 +151,7 @@ impl Running {
             language: Some(Language::English),
             receiver_names: None,
             dashboard_tab: None,
+            start_tab: Default::default(),
             customisations: Default::default(),
         };
         save_state(folder.path(), &state).expect("state");
@@ -328,6 +330,7 @@ fn a_bridge_without_all_devices_shows_a_plain_message() {
         language: Some(Language::English),
         receiver_names: None,
         dashboard_tab: None,
+        start_tab: Default::default(),
         customisations: Default::default(),
     };
     save_state(folder.path(), &state).expect("state");
@@ -447,6 +450,7 @@ impl Searching {
             language: Some(Language::English),
             receiver_names: None,
             dashboard_tab: None,
+            start_tab: Default::default(),
             customisations: Default::default(),
         };
         save_state(folder.path(), &state).expect("state");
@@ -643,6 +647,7 @@ impl Editing {
             language: Some(Language::English),
             receiver_names: None,
             dashboard_tab: None,
+            start_tab: Default::default(),
             customisations: Default::default(),
         };
         save_state(folder.path(), &state).expect("state");

@@ -30,7 +30,7 @@ use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetail
 use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
-use denon_desktop::settings::load_state;
+use denon_desktop::settings::{StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::Tokens;
@@ -4140,4 +4140,80 @@ fn default_clears_the_collected_parts() {
     harness.run_steps(SETTLE_FRAMES);
     assert!(collected_keys(&harness).is_empty());
     assert!(!has_home_tab(&harness));
+}
+
+/// A harness that starts from the state file `content`.
+fn harness_with_state(content: &str) -> Harness<'static, Fixture> {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(folder.path().join("denon-desktop.state.toml"), content).expect("write");
+    let mut harness = harness_in(vec![living_room()], Language::English, WIDE, folder.path());
+    harness.state_mut()._state_folder = Some(folder);
+    harness
+}
+
+#[test]
+fn open_at_start_home_opens_home() {
+    let harness = harness_with_state(
+        "dashboard_tab = \"sound\"
+start_tab = \"home\"
+
+[customisations.Test]
+collected = [\"item.lfe\"]
+",
+    );
+    assert!(tab_is_chosen(&harness, Text::TabHome));
+}
+
+#[test]
+fn open_at_start_home_without_parts_opens_the_first_tab() {
+    let harness = harness_with_state(
+        "dashboard_tab = \"sound\"
+start_tab = \"home\"
+",
+    );
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+}
+
+#[test]
+fn open_at_start_keeps_the_last_used_tab_stored() {
+    let harness = harness_with_state(
+        "dashboard_tab = \"listen\"
+start_tab = \"sound\"
+",
+    );
+    assert!(tab_is_chosen(&harness, Text::TabSound));
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Listen)
+    );
+}
+
+#[test]
+fn the_settings_menu_sets_open_at_start() {
+    let mut harness = harness_for(playing_state());
+    harness.get_by_label(english(Text::Settings)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::OpenAtStart)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    for entry in [
+        Text::LastUsedTab,
+        Text::TabHome,
+        Text::TabSignal,
+        Text::TabZone2,
+    ] {
+        assert!(
+            harness.query_by_label(english(entry)).is_some(),
+            "{entry:?}"
+        );
+    }
+    harness
+        .get_all_by_label(english(Text::TabDevice))
+        .last()
+        .expect("the Device entry")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        load_state(&state_folder(&harness)).start_tab,
+        StartTab::Tab(DashboardTab::Device)
+    );
 }

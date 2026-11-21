@@ -3,7 +3,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::model::customisation::Customisation;
 use crate::model::dashboard::DashboardTab;
@@ -13,6 +13,30 @@ pub const STATE_FILE: &str = "denon-desktop.state.toml";
 /// Shown unless switched off: factory names keep the app's own labels anyway.
 pub const RECEIVER_NAMES_BY_DEFAULT: bool = true;
 const TEMPORARY_SUFFIX: &str = ".tmp";
+/// How `StartTab::LastUsed` is stored; a tab is stored by its own name.
+const LAST_USED: &str = "last_used";
+
+/// The tab the window opens on (chosen in the Settings menu).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StartTab {
+    /// The tab shown last, as before the setting existed.
+    #[default]
+    LastUsed,
+    Tab(DashboardTab),
+}
+
+impl Serialize for StartTab {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(LAST_USED)
+    }
+}
+
+impl<'de> Deserialize<'de> for StartTab {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?;
+        Ok(Self::LastUsed)
+    }
+}
 
 /// Choices the window remembers between runs; the user's `config.toml` is never rewritten.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +46,8 @@ pub struct DesktopState {
     pub receiver_names: Option<bool>,
     /// The dashboard tab shown last; `None` until one was chosen.
     pub dashboard_tab: Option<DashboardTab>,
+    #[serde(default)]
+    pub start_tab: StartTab,
     /// What the user hid, by receiver model.
     #[serde(default)]
     pub customisations: BTreeMap<String, Customisation>,
@@ -64,6 +90,7 @@ mod tests {
             language: Some(Language::German),
             receiver_names: Some(false),
             dashboard_tab: None,
+            start_tab: StartTab::LastUsed,
             customisations: BTreeMap::new(),
         };
         save_state(folder.path(), &state).expect("save");
@@ -105,6 +132,22 @@ dashboard_tab = \"sound\"
         assert_eq!(state.language, Some(Language::German));
         assert_eq!(state.dashboard_tab, Some(DashboardTab::Sound));
         assert!(state.customisations.is_empty());
+        assert_eq!(state.start_tab, StartTab::LastUsed);
+    }
+
+    #[test]
+    fn the_start_tab_round_trips() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        for start_tab in [StartTab::LastUsed, StartTab::Tab(DashboardTab::Home)] {
+            let state = DesktopState {
+                start_tab,
+                ..DesktopState::default()
+            };
+            save_state(folder.path(), &state).expect("save");
+            assert_eq!(load_state(folder.path()).start_tab, start_tab);
+        }
+        let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");
+        assert!(stored.contains("start_tab = \"home\""), "{stored}");
     }
 
     #[test]

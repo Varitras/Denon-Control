@@ -97,6 +97,7 @@ impl Dashboard {
                 dark: true,
                 receiver_names,
                 tab: stored.dashboard_tab.unwrap_or_default(),
+                start_tab: stored.start_tab,
             },
             customisations: stored.customisations,
             customising: false,
@@ -432,6 +433,7 @@ impl Dashboard {
             language: Some(self.view.language),
             receiver_names: Some(self.view.receiver_names),
             dashboard_tab: Some(self.remembered_tab),
+            start_tab: self.view.start_tab,
             customisations: self.customisations.clone(),
         };
         if let Err(error) = save_state(&self.state_folder, &state) {
