@@ -3652,3 +3652,78 @@ fn the_library_part_is_named_without_dots() {
             .is_some()
     );
 }
+
+/// A tab that disappears because all of it was hidden takes the remembered tab along.
+#[test]
+fn hiding_all_of_the_shown_tab_moves_the_remembered_tab() {
+    let mut harness = harness_for_on(Text::TabDevice, playing_state());
+    harness
+        .get_all_by_label(english(Text::Device))
+        .last()
+        .expect("Device card heading")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Hide)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(hidden_keys(&harness).contains("section.device"));
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Listen)
+    );
+}
+
+/// A faint tab picked in edit mode is not remembered once the edit mode ends.
+#[test]
+fn done_leaves_no_hidden_tab_remembered() {
+    let mut harness = harness_for(playing_state());
+    hide(&mut harness, &CustomKey::Tab(DashboardTab::Sound));
+    start_customising(&mut harness);
+    open_tab(&mut harness, Text::TabSound);
+    harness.get_by_label(english(Text::CustomiseDone)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Listen)
+    );
+}
+
+#[test]
+fn a_click_on_the_shown_tab_writes_no_state_file() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_tab(&mut harness, Text::TabListen);
+    assert!(
+        !state_folder(&harness)
+            .join("denon-desktop.state.toml")
+            .exists()
+    );
+}
+
+/// The last visible part stays, also when its chip is clicked in edit mode.
+#[test]
+fn the_last_visible_chip_cannot_be_clicked_away() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    for tab in [
+        DashboardTab::Listen,
+        DashboardTab::Sound,
+        DashboardTab::Zone2,
+        DashboardTab::Device,
+    ] {
+        hide(&mut harness, &CustomKey::Tab(tab));
+    }
+    for value in [
+        SignalValue::SampleRate,
+        SignalValue::ChannelLayout,
+        SignalValue::InputResolution,
+        SignalValue::OutputResolution,
+    ] {
+        hide(&mut harness, &CustomKey::Item(ItemId::SignalChip(value)));
+    }
+    start_customising(&mut harness);
+    harness
+        .get_by_role_and_label(Role::CheckBox, &show_label(english(Text::InputFormat)))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let key = CustomKey::Item(ItemId::SignalChip(SignalValue::InputFormat)).key();
+    assert!(!hidden_keys(&harness).contains(&key));
+}
