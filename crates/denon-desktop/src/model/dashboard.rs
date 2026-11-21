@@ -72,6 +72,20 @@ pub fn signal_line(signal: &SignalState) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(SIGNAL_LINE_SEPARATOR))
 }
 
+/// The signal values as status chips; `None` is a value not known yet.
+pub fn signal_chips(signal: &SignalState) -> Vec<(Text, Option<&str>)> {
+    [
+        (Text::InputFormat, &signal.input_format),
+        (Text::SampleRate, &signal.sample_rate),
+        (Text::ChannelLayout, &signal.channel_layout),
+        (Text::InputResolution, &signal.input_resolution),
+        (Text::OutputResolution, &signal.output_resolution),
+    ]
+    .into_iter()
+    .map(|(label, value)| (label, value.as_deref()))
+    .collect()
+}
+
 /// The receiver ignores bass and treble while tone control is off; unknown keeps them.
 pub fn shows_tone_levels(audio: &AudioState) -> bool {
     audio.tone_control != Some(false)
@@ -91,7 +105,8 @@ pub fn shows_zone2_controls(model: &DeviceModel) -> bool {
 #[cfg(test)]
 mod tests {
     use denon_core::{
-        AudioState, ConnectionState, NO_SAMPLE_RATE, ReceiverState, SignalState, Snapshot,
+        AudioState, ConnectionState, NO_RESOLUTION, NO_SAMPLE_RATE, ReceiverState, SignalState,
+        Snapshot,
     };
 
     use crate::model::device::DeviceModel;
@@ -112,6 +127,37 @@ mod tests {
         assert_eq!(
             signal_line(&signal).as_deref(),
             Some("PCM ZERO · 2/0/.0 · 1080p50")
+        );
+    }
+
+    /// "Eingangsauflösung ---" read as a value; `---` is the receiver's
+    /// "no video signal".
+    #[test]
+    fn the_signal_line_leaves_out_a_missing_resolution() {
+        let signal = SignalState {
+            input_format: Some("PCM".to_owned()),
+            output_resolution: Some(NO_RESOLUTION.to_owned()),
+            ..SignalState::default()
+        };
+        assert_eq!(signal_line(&signal).as_deref(), Some("PCM"));
+    }
+
+    #[test]
+    fn signal_chips_leave_out_values_that_mean_no_signal() {
+        let signal = SignalState {
+            input_format: Some("PCM".to_owned()),
+            sample_rate: Some(NO_SAMPLE_RATE.to_owned()),
+            input_resolution: Some(NO_RESOLUTION.to_owned()),
+            output_resolution: Some("1080p50".to_owned()),
+            ..SignalState::default()
+        };
+        assert_eq!(
+            signal_chips(&signal),
+            vec![
+                (Text::InputFormat, Some("PCM")),
+                (Text::ChannelLayout, None),
+                (Text::OutputResolution, Some("1080p50")),
+            ]
         );
     }
 

@@ -431,6 +431,13 @@ mod tests {
         assert_eq!(language_for(0x0409), Language::English);
     }
 
+    /// The hint said "these values" while the values it meant are hidden.
+    #[test]
+    fn the_audyssey_hint_names_no_hidden_values() {
+        assert!(!tr(Language::German, Text::AudysseyNotCalibrated).contains("Werte"));
+        assert!(!tr(Language::English, Text::AudysseyNotCalibrated).contains("values"));
+    }
+
     #[test]
     fn decibels_follow_language() {
         assert_eq!(decibels(Language::German, -25.0), "-25,0 dB");
