@@ -12,7 +12,7 @@ const VOLUME_DOWN_WORD: &str = "down";
 const OFF_WORD: &str = "off";
 
 #[derive(Debug, Parser)]
-#[command(name = "denon", version, about = "Control Denon receivers")]
+#[command(name = "denon", version = env!("APP_VERSION"), about = "Control Denon receivers")]
 pub struct Cli {
     /// Device name from the configuration, or `all`; defaults to the first configured device
     #[arg(short = 'd', long = "device", global = true)]
