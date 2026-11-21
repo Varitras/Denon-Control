@@ -30,8 +30,12 @@ pub fn draw_section(
     if section.id == SectionId::Audyssey {
         ui.separator();
     }
-    edit.part(ui, &key, true, |ui, edit| {
-        section_frame(ui, model, view, edit, section, actions);
+    // Home can hold the same control twice (sound mode on Listen and on Sound): one id scope
+    // per card keeps their widget ids apart.
+    ui.push_id(section.id, |ui| {
+        edit.part(ui, &key, true, |ui, edit| {
+            section_frame(ui, model, view, edit, section, actions);
+        });
     });
 }
 
@@ -164,7 +168,7 @@ fn flush_chips(
         .inner;
     for ((key, _, _), chip) in chips.iter().zip(responses) {
         let can_hide = edit.can_hide(key);
-        let response = if edit.editing {
+        let response = if edit.edits_parts() {
             edit_mode_chip(ui, edit, key, &chip, can_hide)
         } else {
             chip

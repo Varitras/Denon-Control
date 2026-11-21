@@ -24,7 +24,7 @@ use crate::model::customisation::{
 };
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
-use crate::model::layout::dashboard_layout;
+use crate::model::layout::{TabLayout, dashboard_layout};
 use crate::model::library::LibraryQuestion;
 use crate::model::sources::SourcesRead;
 use crate::settings::{DesktopState, RECEIVER_NAMES_BY_DEFAULT, StartTab, load_state, save_state};
@@ -372,6 +372,7 @@ impl Dashboard {
     ) -> bool {
         let layout = dashboard_layout(model);
         let mut changed = false;
+        let mut uncollected = false;
         for request in requests {
             let customisation = self.customisations.entry(key.to_owned()).or_default();
             changed |= match request {
@@ -380,7 +381,11 @@ impl Dashboard {
                 }
                 CustomRequest::Show(part) => customisation.show(&part),
                 CustomRequest::Collect(part) => customisation.collect(&part),
-                CustomRequest::Uncollect(part) => customisation.uncollect(&part),
+                CustomRequest::Uncollect(part) => {
+                    let removed = customisation.uncollect(&part);
+                    uncollected |= removed;
+                    removed
+                }
                 CustomRequest::StartEditing => {
                     self.customising = true;
                     false
@@ -390,10 +395,25 @@ impl Dashboard {
         // No entry means the normal view; an empty one would only clutter the state file.
         self.customisations
             .retain(|_, customisation| !customisation.is_empty());
+        if uncollected {
+            self.leave_emptied_home(layout, key);
+        }
         if changed {
             self.store_state();
         }
         changed
+    }
+
+    /// The user took the last part off Home: the tab shown instead is remembered, also while
+    /// customising, since an empty Home cannot stay on screen.
+    fn leave_emptied_home(&mut self, layout: Vec<TabLayout>, key: &str) {
+        let customisation = self.customisations.get(key);
+        if self.view.tab != DashboardTab::Home || !hides_home(customisation) {
+            return;
+        }
+        let shown = shown_layout(layout, customisation, false);
+        self.view.tab = shown_tab(self.view.tab, &shown);
+        self.remembered_tab = self.view.tab;
     }
 
     /// Shows `tab`; it is remembered unless picked while customising, where it may be hidden.
@@ -413,13 +433,11 @@ impl Dashboard {
     fn settle_tab(&mut self, model: &DeviceModel, key: &str, remember_shown: bool) {
         let full = dashboard_layout(model);
         let customisation = self.customisations.get(key);
-        let taken_off = if self.view.tab == DashboardTab::Home {
-            hides_home(customisation)
-        } else {
-            full.iter()
-                .find(|tab| tab.tab == self.view.tab)
-                .is_some_and(|tab| hides_tab(customisation, tab))
-        };
+        // Home is left where it is emptied (`leave_emptied_home`); elsewhere its fallback is drawn.
+        let taken_off = full
+            .iter()
+            .find(|tab| tab.tab == self.view.tab)
+            .is_some_and(|tab| hides_tab(customisation, tab));
         if taken_off {
             let shown = shown_layout(full, customisation, false);
             self.view.tab = shown_tab(self.view.tab, &shown);

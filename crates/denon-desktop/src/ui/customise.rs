@@ -72,7 +72,12 @@ impl<'a> Edit<'a> {
     /// A hidden part is drawn faint in edit mode only, and only once: inside a faint part its
     /// children are faint already.
     pub fn fades(&self, key: &CustomKey) -> bool {
-        self.editing && self.is_hidden(key) && self.faint_part.is_none()
+        self.edits_parts() && self.is_hidden(key) && self.faint_part.is_none()
+    }
+
+    /// Parts get checkboxes: in edit mode, except on Home, whose parts are copies.
+    pub fn edits_parts(&self) -> bool {
+        self.editing && !self.on_home
     }
 
     pub fn can_hide(&self, key: &CustomKey) -> bool {
@@ -140,12 +145,16 @@ impl<'a> Edit<'a> {
             Some(part) => (part, false),
             None => (key, can_hide),
         };
-        let hidden = self.is_hidden(key);
+        // On Home a part shows whatever its origin hides.
+        let hidden = !self.on_home && self.is_hidden(key);
         let name = self.name(key);
         let offers_hide = self.offers_hide(key);
         let collects = !matches!(key, CustomKey::Tab(_));
-        // Set by `part` while `key` or a card around it is collected.
-        let collected = self.collected_part.clone();
+        // A card around `key` set by `part`; status boxes are drawn without `part`.
+        let collected = self
+            .collected_part
+            .clone()
+            .or_else(|| self.is_collected(key).then(|| key.clone()));
         Popup::menu(response)
             .open_memory(command)
             .at_pointer_fixed()
@@ -223,7 +232,7 @@ impl<'a> Edit<'a> {
         can_hide: bool,
         add_contents: impl FnOnce(&mut Ui, &mut Self),
     ) {
-        if !self.editing || self.on_home {
+        if !self.edits_parts() {
             let response = part_scope(ui, |ui| add_contents(ui, self));
             self.context_menu(&response, key, can_hide);
             return;
