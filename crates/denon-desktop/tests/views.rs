@@ -3526,3 +3526,46 @@ fn a_hidden_section_stays_hidden_when_the_receiver_changes_it() {
             .is_none()
     );
 }
+
+/// A right click opens a part's menu; it never changes a receiver setting (a right click on
+/// the volume slider used to set the volume to the pointer).
+#[test]
+fn a_right_click_on_a_control_sends_nothing_to_the_receiver() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    let slider = harness
+        .get_all_by_role(Role::Slider)
+        .next()
+        .expect("volume slider")
+        .rect();
+    harness
+        .get_all_by_role(Role::Slider)
+        .next()
+        .expect("volume slider")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.query_by_label(english(Text::Hide)).is_some(),
+        "menu at {slider:?}"
+    );
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
+        .next()
+        .expect("mute switch")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .next()
+        .expect("a drop-down")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.state().actions.is_empty(),
+        "{:?}",
+        harness.state().actions
+    );
+}
