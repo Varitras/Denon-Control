@@ -354,6 +354,35 @@ mod tests {
         assert!(!customisation.is_hidden(&key));
     }
 
+    /// The device info's model comes first; an empty model is no model.
+    #[test]
+    fn the_reported_model_prefers_the_device_info() {
+        use denon_core::{ConnectionState, Identity, ReceiverState, Snapshot};
+        let state = ReceiverState {
+            identity: Some(Identity {
+                model: "AVC-X3800H".to_owned(),
+                mac: None,
+                serial: None,
+                firmware: Default::default(),
+            }),
+            ..ReceiverState::default()
+        };
+        let model = DeviceModel::from_snapshot(
+            "Test",
+            Snapshot {
+                connection: ConnectionState::Online,
+                state,
+                capabilities: None,
+            },
+        );
+        assert_eq!(reported_model(&model).as_deref(), Some("AVC-X3800H"));
+        let mut blank = model;
+        if let Some(identity) = blank.state.identity.as_mut() {
+            identity.model = "  ".to_owned();
+        }
+        assert_eq!(reported_model(&blank), None);
+    }
+
     #[test]
     fn the_model_key_ignores_surrounding_spaces() {
         assert_eq!(model_key(" AVC-X3800H "), "AVC-X3800H");
