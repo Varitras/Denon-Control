@@ -10,6 +10,7 @@ use denon_core::{
 
 use crate::model::action::{Action, ControlId};
 use crate::model::device_details::DetailRow;
+use crate::model::layout::{ItemId, Zone2Row};
 use crate::model::setting_control::{SWITCH_STATES, choices};
 use crate::model::steps::{Neighbours, whole_decibels};
 use crate::text::Text;
@@ -110,6 +111,7 @@ pub fn zone2_steppers(settings: &Zone2Settings) -> [Zone2Stepper; 4] {
 pub fn zone2_setting_rows(settings: &Zone2Settings) -> Vec<DetailRow> {
     [
         choice_row(
+            ItemId::Zone2Setting(Zone2Row::Channels),
             Text::Zone2Channels,
             settings.channels,
             Zone2Channels::ALL,
@@ -117,6 +119,7 @@ pub fn zone2_setting_rows(settings: &Zone2Settings) -> Vec<DetailRow> {
             channels_text,
         ),
         choice_row(
+            ItemId::Zone2Setting(Zone2Row::HighPass),
             Text::HighPassFilter,
             settings.high_pass,
             SWITCH_STATES,
@@ -124,6 +127,7 @@ pub fn zone2_setting_rows(settings: &Zone2Settings) -> Vec<DetailRow> {
             switch_text,
         ),
         choice_row(
+            ItemId::Zone2Setting(Zone2Row::HdmiAudio),
             Text::HdmiAudio,
             settings.hdmi_audio,
             Zone2HdmiAudio::ALL,
@@ -131,6 +135,7 @@ pub fn zone2_setting_rows(settings: &Zone2Settings) -> Vec<DetailRow> {
             hdmi_audio_text,
         ),
         choice_row(
+            ItemId::Zone2Setting(Zone2Row::AutoStandby),
             Text::AutoStandby,
             settings.auto_standby,
             Zone2AutoStandby::ALL,
@@ -145,6 +150,7 @@ pub fn zone2_setting_rows(settings: &Zone2Settings) -> Vec<DetailRow> {
 
 /// `None` while the receiver has not reported the value.
 fn choice_row<V: Copy + PartialEq>(
+    item: ItemId,
     label: Text,
     current: Option<V>,
     candidates: impl IntoIterator<Item = V>,
@@ -162,6 +168,7 @@ fn choice_row<V: Copy + PartialEq>(
         Vec::new()
     };
     Some(DetailRow {
+        item,
         label,
         value: Some(text(current)),
         control: is_settable.then_some(ControlId::Zone2Setting(kind)),

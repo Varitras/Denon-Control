@@ -1,10 +1,17 @@
 //! The dashboard as data: every tab, section and item has a fixed identity, so what is shown can
 //! be filtered, ordered and moved in the model while the UI only draws.
 
-use denon_core::{DeviceDetailKind, KnownChannel, SoundDetailKind, Zone};
+use denon_core::{Channel, DeviceDetailKind, KnownChannel, SoundDetailKind, Zone};
 
-use super::dashboard::DashboardTab;
+use super::dashboard::{
+    DashboardTab, shows_audyssey_values, shows_tone_levels, shows_zone2_controls, signal_chips,
+    signal_line, tabs_for,
+};
 use super::device::DeviceModel;
+use super::device_details::{DetailRow, device_detail_rows, signal_detail_rows};
+use super::sound_details::sound_detail_rows;
+use super::zone2_settings::zone2_setting_rows;
+use crate::text::Text;
 
 /// Subwoofer level rows: the receiver reports up to four subwoofers (`SW` to `SW4`).
 const SUBWOOFER_NUMBERS: std::ops::RangeInclusive<u8> = 1..=4;
@@ -36,6 +43,16 @@ pub enum SignalValue {
 }
 
 impl SignalValue {
+    pub fn label(self) -> Text {
+        match self {
+            Self::InputFormat => Text::InputFormat,
+            Self::SampleRate => Text::SampleRate,
+            Self::ChannelLayout => Text::ChannelLayout,
+            Self::InputResolution => Text::InputResolution,
+            Self::OutputResolution => Text::OutputResolution,
+        }
+    }
+
     pub const ALL: [Self; 5] = [
         Self::InputFormat,
         Self::SampleRate,
@@ -288,8 +305,240 @@ pub struct TabLayout {
 }
 
 /// The tabs, sections and items that apply to `model` now.
-pub fn dashboard_layout(_model: &DeviceModel) -> Vec<TabLayout> {
-    Vec::new()
+pub fn dashboard_layout(model: &DeviceModel) -> Vec<TabLayout> {
+    tabs_for(model)
+        .into_iter()
+        .map(|tab| TabLayout {
+            tab,
+            columns: columns(model, tab)
+                .into_iter()
+                .map(|column| column.into_iter().filter(Section::has_content).collect())
+                .collect(),
+        })
+        .collect()
+}
+
+impl Section {
+    fn new(id: SectionId, items: Vec<ItemId>) -> Self {
+        Self {
+            id,
+            items,
+            subsections: Vec::new(),
+        }
+    }
+
+    fn with_subsections(mut self, subsections: Vec<Section>) -> Self {
+        self.subsections = subsections
+            .into_iter()
+            .filter(Section::has_content)
+            .collect();
+        self
+    }
+
+    fn has_content(&self) -> bool {
+        !self.items.is_empty() || !self.subsections.is_empty()
+    }
+}
+
+fn columns(model: &DeviceModel, tab: DashboardTab) -> Vec<Vec<Section>> {
+    match tab {
+        DashboardTab::Listen => vec![
+            vec![
+                signal_line_section(model),
+                zone_section(model, Zone::Main),
+                listen_sound_section(model),
+            ],
+            vec![now_playing_section(model)],
+        ],
+        DashboardTab::Sound => vec![vec![sound_section(model)]],
+        DashboardTab::Signal => vec![vec![signal_section(model)]],
+        DashboardTab::Zone2 => vec![vec![zone_section(model, Zone::Zone2)]],
+        DashboardTab::Device => vec![vec![device_section(model)]],
+    }
+}
+
+fn signal_line_section(model: &DeviceModel) -> Section {
+    let has_line = signal_line(&model.state.signal).is_some();
+    let items = if has_line {
+        vec![ItemId::SignalLine]
+    } else {
+        Vec::new()
+    };
+    Section::new(SectionId::SignalLine, items)
+}
+
+fn has_dirac(model: &DeviceModel) -> bool {
+    model
+        .capabilities
+        .as_ref()
+        .is_some_and(|capabilities| capabilities.has_dirac)
+}
+
+/// The filter of the active Dirac slot, once the receiver named the slot.
+fn has_dirac_filter(model: &DeviceModel) -> bool {
+    let audio = &model.state.audio;
+    let Some(Some(active)) = audio.dirac_active_slot else {
+        return false;
+    };
+    audio.dirac_slots.contains_key(&active)
+}
+
+fn zone_section(model: &DeviceModel, zone: Zone) -> Section {
+    let mut items = vec![ItemId::Power(zone)];
+    if model.zone_is_on(zone) == Some(false) {
+        items.push(ItemId::ZoneOffNotice(zone));
+    }
+    let hides_controls = zone == Zone::Zone2 && !shows_zone2_controls(model);
+    if !hides_controls {
+        items.extend([
+            ItemId::Volume(zone),
+            ItemId::Mute(zone),
+            ItemId::Source(zone),
+            ItemId::QuickSelect(zone),
+            ItemId::Sleep(zone),
+        ]);
+    }
+    match zone {
+        Zone::Main if model.zone_available(Zone::Zone2) => items.push(ItemId::Zone2Line),
+        Zone::Main => {}
+        Zone::Zone2 => items.extend(zone2_setting_items(model)),
+    }
+    let id = match zone {
+        Zone::Main => SectionId::MainZone,
+        Zone::Zone2 => SectionId::Zone2,
+    };
+    Section::new(id, items)
+}
+
+/// The four steppers always, the choice settings once reported.
+fn zone2_setting_items(model: &DeviceModel) -> Vec<ItemId> {
+    let steppers = [
+        Zone2Row::Bass,
+        Zone2Row::Treble,
+        Zone2Row::FrontLeft,
+        Zone2Row::FrontRight,
+    ]
+    .map(ItemId::Zone2Setting);
+    let choices = zone2_setting_rows(&model.state.zone2_settings)
+        .into_iter()
+        .map(|row| row.item);
+    steppers.into_iter().chain(choices).collect()
+}
+
+fn listen_sound_section(model: &DeviceModel) -> Section {
+    let mut items = vec![ItemId::SoundMode];
+    if has_dirac(model) {
+        items.push(ItemId::DiracSlot);
+    }
+    Section::new(SectionId::ListenSound, items)
+}
+
+fn now_playing_section(model: &DeviceModel) -> Section {
+    let media = model.state.media.as_ref();
+    let has_info = media.is_some_and(|media| {
+        [&media.song, &media.artist, &media.album, &media.station]
+            .iter()
+            .any(|value| value.is_some())
+    });
+    let has_source =
+        media.is_some_and(|media| media.source_name.is_some() || media.source_id.is_some());
+    let has_playback = model.state.playback.is_some();
+    let items = [
+        (has_info, ItemId::NowPlayingInfo),
+        (has_source, ItemId::MusicSource),
+        (has_playback, ItemId::Playback),
+        (true, ItemId::Library),
+    ]
+    .into_iter()
+    .filter_map(|(shown, item)| shown.then_some(item))
+    .collect();
+    Section::new(SectionId::NowPlaying, items)
+}
+
+fn sound_section(model: &DeviceModel) -> Section {
+    let audio = &model.state.audio;
+    let mut items = vec![ItemId::SoundMode];
+    if has_dirac(model) {
+        items.push(ItemId::DiracSlot);
+        if has_dirac_filter(model) {
+            items.push(ItemId::DiracFilter);
+        }
+    }
+    items.push(ItemId::ToneControl);
+    if shows_tone_levels(audio) {
+        items.extend([ItemId::Bass, ItemId::Treble]);
+    }
+    items.extend(
+        audio
+            .subwoofer_levels
+            .keys()
+            .copied()
+            .map(ItemId::Subwoofer),
+    );
+    items.extend([ItemId::SubwooferMode, ItemId::Lfe]);
+    let audyssey = if shows_audyssey_values(audio) {
+        ItemId::AudysseyValues
+    } else {
+        ItemId::AudysseyNote
+    };
+    let details = sound_detail_rows(audio)
+        .into_iter()
+        .map(|row| row.item)
+        .collect();
+    let levels = audio
+        .channel_volumes
+        .keys()
+        .map(|channel| ItemId::ChannelLevel(channel_key(channel)))
+        .collect();
+    Section::new(SectionId::Sound, items).with_subsections(vec![
+        Section::new(SectionId::Audyssey, vec![audyssey]),
+        Section::new(SectionId::SoundDetails, details),
+        Section::new(SectionId::ChannelLevels, levels),
+    ])
+}
+
+fn channel_key(channel: &Channel) -> ChannelKey {
+    match channel {
+        Channel::Known(known) => ChannelKey::Known(*known),
+        Channel::Unknown(token) => ChannelKey::Raw(token.clone()),
+    }
+}
+
+/// Read-only rows are chips; the Signal card shows its chips before its settings.
+fn signal_section(model: &DeviceModel) -> Section {
+    let chips = signal_chips(&model.state.signal)
+        .into_iter()
+        .map(|(value, _)| ItemId::SignalChip(value));
+    let (settable, read_only) = split_by_control(signal_detail_rows(&model.state.device));
+    let items = chips.chain(read_only).chain(settable).collect();
+    let grids = if model.state.speaker_map.is_some() {
+        vec![
+            Section::new(SectionId::InputSignal, vec![ItemId::InputSignalGrid]),
+            Section::new(SectionId::ActiveSpeakers, vec![ItemId::ActiveSpeakersGrid]),
+        ]
+    } else {
+        Vec::new()
+    };
+    Section::new(SectionId::Signal, items).with_subsections(grids)
+}
+
+/// The Device card shows its settings before its chips.
+fn device_section(model: &DeviceModel) -> Section {
+    let (settable, read_only) = split_by_control(device_detail_rows(&model.state.device));
+    let items = [ItemId::Dimmer, ItemId::AutoStandby]
+        .into_iter()
+        .chain(settable)
+        .chain([ItemId::EcoChip])
+        .chain(read_only)
+        .collect();
+    Section::new(SectionId::Device, items)
+}
+
+fn split_by_control(rows: Vec<DetailRow>) -> (Vec<ItemId>, Vec<ItemId>) {
+    let (settable, read_only): (Vec<DetailRow>, Vec<DetailRow>) =
+        rows.into_iter().partition(|row| row.control.is_some());
+    let items = |rows: Vec<DetailRow>| rows.into_iter().map(|row| row.item).collect();
+    (items(settable), items(read_only))
 }
 
 /// Every item with a closed set of identities; raw channels are open and not listed.

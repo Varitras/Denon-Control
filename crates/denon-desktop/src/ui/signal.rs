@@ -17,7 +17,12 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
     card(ui, tr(language, Text::Signal), |ui| {
         let mut chips: Vec<(&str, &str)> = signal_chips(signal)
             .into_iter()
-            .map(|(label, value)| (tr(language, label), value.unwrap_or(UNKNOWN_VALUE)))
+            .map(|(value_kind, value)| {
+                (
+                    tr(language, value_kind.label()),
+                    value.unwrap_or(UNKNOWN_VALUE),
+                )
+            })
             .collect();
         let rows = signal_detail_rows(&model.state.device);
         chips.extend(detail_rows::read_only_chips(language, &rows));

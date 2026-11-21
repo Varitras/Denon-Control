@@ -10,11 +10,13 @@ use denon_core::{
 };
 
 use crate::model::action::{Action, ControlId};
+use crate::model::layout::ItemId;
 use crate::model::setting_control::{Choice, SWITCH_STATES, Step, choices};
 use crate::text::Text;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SoundDetailRow {
+    pub item: ItemId,
     pub label: Text,
     pub value: SoundDetailText,
     /// `None` for the details the receiver takes no set for, and while the current mode does
@@ -54,6 +56,7 @@ pub fn sound_detail_rows(audio: &AudioState) -> Vec<SoundDetailRow> {
             let is_adjustable = availability != Some(&Availability::NotAdjustable);
             let is_settable = SETTABLE_SOUND_DETAILS.contains(kind) && is_adjustable;
             Some(SoundDetailRow {
+                item: ItemId::SoundDetail(*kind),
                 label: label(*kind),
                 value: value(detail),
                 control: is_settable.then_some(ControlId::SoundDetail(*kind)),

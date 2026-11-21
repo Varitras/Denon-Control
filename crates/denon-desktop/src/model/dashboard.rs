@@ -4,6 +4,7 @@ use denon_core::{AudioState, NO_RESOLUTION, NO_SAMPLE_RATE, SignalState, Zone};
 use serde::{Deserialize, Serialize};
 
 use super::device::DeviceModel;
+use super::layout::SignalValue;
 use crate::text::Text;
 
 const SIGNAL_LINE_SEPARATOR: &str = " · ";
@@ -78,13 +79,13 @@ pub fn signal_line(signal: &SignalState) -> Option<String> {
 
 /// The signal values as status chips; `None` is a value not known yet, a "no signal" value is
 /// left out.
-pub fn signal_chips(signal: &SignalState) -> Vec<(Text, Option<&str>)> {
+pub fn signal_chips(signal: &SignalState) -> Vec<(SignalValue, Option<&str>)> {
     [
-        (Text::InputFormat, &signal.input_format),
-        (Text::SampleRate, &signal.sample_rate),
-        (Text::ChannelLayout, &signal.channel_layout),
-        (Text::InputResolution, &signal.input_resolution),
-        (Text::OutputResolution, &signal.output_resolution),
+        (SignalValue::InputFormat, &signal.input_format),
+        (SignalValue::SampleRate, &signal.sample_rate),
+        (SignalValue::ChannelLayout, &signal.channel_layout),
+        (SignalValue::InputResolution, &signal.input_resolution),
+        (SignalValue::OutputResolution, &signal.output_resolution),
     ]
     .into_iter()
     .map(|(label, value)| (label, value.as_deref()))
@@ -160,9 +161,9 @@ mod tests {
         assert_eq!(
             signal_chips(&signal),
             vec![
-                (Text::InputFormat, Some("PCM")),
-                (Text::ChannelLayout, None),
-                (Text::OutputResolution, Some("1080p50")),
+                (SignalValue::InputFormat, Some("PCM")),
+                (SignalValue::ChannelLayout, None),
+                (SignalValue::OutputResolution, Some("1080p50")),
             ]
         );
     }
