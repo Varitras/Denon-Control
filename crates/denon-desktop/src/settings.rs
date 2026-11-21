@@ -3,6 +3,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::model::customisation::Customisation;
@@ -27,14 +28,21 @@ pub enum StartTab {
 
 impl Serialize for StartTab {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(LAST_USED)
+        match self {
+            Self::LastUsed => serializer.serialize_str(LAST_USED),
+            Self::Tab(tab) => tab.serialize(serializer),
+        }
     }
 }
 
 impl<'de> Deserialize<'de> for StartTab {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer)?;
-        Ok(Self::LastUsed)
+        let text = String::deserialize(deserializer)?;
+        if text == LAST_USED {
+            return Ok(Self::LastUsed);
+        }
+        let tab = DashboardTab::deserialize(IntoDeserializer::<D::Error>::into_deserializer(text))?;
+        Ok(Self::Tab(tab))
     }
 }
 

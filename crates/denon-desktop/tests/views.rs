@@ -4191,24 +4191,30 @@ start_tab = \"sound\"
 #[test]
 fn the_settings_menu_sets_open_at_start() {
     let mut harness = harness_for(playing_state());
+    let entries = [
+        Text::LastUsedTab,
+        Text::TabHome,
+        Text::TabListen,
+        Text::TabSound,
+        Text::TabSignal,
+        Text::TabZone2,
+        Text::TabDevice,
+    ];
+    let count = |harness: &Harness<'_, Fixture>, text: Text| {
+        harness.query_all_by_label(english(text)).count()
+    };
+    let before: Vec<usize> = entries.iter().map(|text| count(&harness, *text)).collect();
     harness.get_by_label(english(Text::Settings)).click();
     harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::OpenAtStart)).click();
     harness.run_steps(SETTLE_FRAMES);
-    for entry in [
-        Text::LastUsedTab,
-        Text::TabHome,
-        Text::TabSignal,
-        Text::TabZone2,
-    ] {
-        assert!(
-            harness.query_by_label(english(entry)).is_some(),
-            "{entry:?}"
-        );
+    // Each choice adds one node; the receiver tabs carry the same names.
+    for (text, before) in entries.iter().zip(before) {
+        assert_eq!(count(&harness, *text), before + 1, "{text:?}");
     }
     harness
         .get_all_by_label(english(Text::TabDevice))
-        .last()
+        .find(|node| node.accesskit_node().role() != Role::Tab)
         .expect("the Device entry")
         .click();
     harness.run_steps(SETTLE_FRAMES);
