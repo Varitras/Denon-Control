@@ -3269,3 +3269,129 @@ fn chips_in_edit_mode_are_named_checkboxes() {
         Some(Toggled::True)
     );
 }
+
+fn bedroom_of_another_model() -> DeviceModel {
+    let mut other_capabilities = capabilities(2, true);
+    other_capabilities.model = "Other".to_owned();
+    DeviceModel::from_snapshot(
+        "Bedroom",
+        Snapshot {
+            connection: ConnectionState::Online,
+            state: playing_state(),
+            capabilities: Some(other_capabilities),
+        },
+    )
+}
+
+fn state_folder(harness: &Harness<'_, Fixture>) -> std::path::PathBuf {
+    harness
+        .state()
+        ._state_folder
+        .as_ref()
+        .expect("state folder")
+        .path()
+        .to_path_buf()
+}
+
+/// Hiding the shown tab also moves the remembered tab.
+#[test]
+fn hiding_the_shown_tab_remembers_the_visible_one() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabSound))
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Hide)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Listen)
+    );
+    start_customising(&mut harness);
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+}
+
+#[test]
+fn selecting_another_receiver_ends_the_edit_mode() {
+    let mut harness = harness(vec![living_room(), bedroom_of_another_model()], WIDE);
+    start_customising(&mut harness);
+    harness.get_by_label("Bedroom").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::CustomiseDone))
+            .is_none()
+    );
+    assert!(harness.query_by_label(english(Text::Customise)).is_some());
+}
+
+/// The frame that switches receivers already draws the new receiver's own customisation.
+#[test]
+fn switching_receivers_never_draws_the_old_customisation() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![bedroom_of_another_model(), living_room()],
+        WIDE,
+    );
+    harness
+        .state_mut()
+        .dashboard
+        .customisations
+        .entry("Other".to_owned())
+        .or_default()
+        .hide(&lfe_key());
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(english(Text::Lfe)).is_none());
+    harness.get_by_label(LIVING_ROOM).click();
+    harness.run_steps(1);
+    assert!(harness.query_by_label(english(Text::Lfe)).is_some());
+}
+
+#[test]
+fn choosing_customise_from_the_menu_writes_no_state_file() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    pick_from_context_menu(&mut harness, english(Text::Library), Text::CustomiseMenu);
+    assert!(
+        harness
+            .query_by_label(english(Text::CustomiseDone))
+            .is_some()
+    );
+    assert!(
+        !state_folder(&harness)
+            .join("denon-desktop.state.toml")
+            .exists()
+    );
+}
+
+fn gap_above_now_playing(harness: &Harness<'_, Fixture>) -> f32 {
+    let dirac = harness
+        .get_all_by_role_and_label(Role::ComboBox, english(Text::DiracSlot))
+        .next()
+        .expect("Dirac slot")
+        .rect();
+    let playing = harness.get_by_label(english(Text::NowPlaying)).rect();
+    playing.top() - dirac.bottom()
+}
+
+/// Stacked, the cards keep their gap when one of them is hidden.
+#[test]
+fn the_stacked_listen_tab_keeps_its_gap_when_a_card_is_hidden() {
+    let mut harness = harness(vec![living_room()], NARROW);
+    let before = gap_above_now_playing(&harness);
+    hide(&mut harness, &CustomKey::Section(SectionId::MainZone));
+    assert_eq!(gap_above_now_playing(&harness), before);
+}
+
+/// Without Now playing the Listen tab is one column at the readable width, not half a window.
+#[test]
+fn the_listen_tab_without_now_playing_is_one_column() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    let half = WIDE.x / 2.0;
+    hide(&mut harness, &CustomKey::Section(SectionId::NowPlaying));
+    let mute = harness
+        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
+        .next()
+        .expect("mute switch")
+        .rect();
+    assert!(mute.right() > half, "{mute:?}");
+}
