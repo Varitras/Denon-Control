@@ -2,7 +2,7 @@
 //! decided in `model::layout`.
 
 use denon_core::Zone;
-use eframe::egui::{RichText, Role, Ui, WidgetInfo};
+use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
 
 use super::customise::Edit;
 use super::theme::Tokens;
@@ -133,8 +133,10 @@ fn draw_items(
             continue;
         }
         flush_chips(ui, edit, controllable, &mut chips);
+        // A hidden only row keeps its own checkbox, or it could not be ticked back.
+        let checkbox = checkboxes || edit.is_hidden(&key);
         // Only the receiver's controls follow its connection; hiding stays possible meanwhile.
-        edit.part(ui, &key, checkboxes, |ui, _| {
+        edit.part(ui, &key, checkbox, |ui, _| {
             ui.add_enabled_ui(controllable, |ui| draw_item(ui, model, view, item, actions));
         });
     }
@@ -161,19 +163,40 @@ fn flush_chips(
     let responses = ui
         .add_enabled_ui(controllable, |ui| status_chips_marked(ui, &marked))
         .inner;
-    for ((key, _, _), response) in chips.iter().zip(responses) {
+    for ((key, _, _), chip) in chips.iter().zip(responses) {
         let can_hide = edit.can_hide(key);
-        if edit.editing {
-            let shown = !edit.is_hidden(key);
-            let label = edit.show_label(key);
-            response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, shown, &label));
-            if response.container_clicked() {
-                edit.toggle(key, !shown);
-            }
-        }
+        let response = if edit.editing {
+            edit_mode_chip(ui, edit, key, &chip, can_hide)
+        } else {
+            chip
+        };
         edit.context_menu(&response, key, can_hide);
     }
     chips.clear();
+}
+
+/// In edit mode a chip is a checkbox: focusable, operable by click, keyboard and screen reader.
+fn edit_mode_chip(
+    ui: &mut Ui,
+    edit: &mut Edit,
+    key: &CustomKey,
+    chip: &Response,
+    can_hide: bool,
+) -> Response {
+    let shown = !edit.is_hidden(key);
+    let enabled = can_hide || !shown;
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(chip.rect, ui.scope_id().with(key.key()), sense);
+    let label = edit.show_label(key);
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, shown, &label));
+    if response.clicked() {
+        edit.toggle(key, !shown);
+    }
+    response
 }
 
 /// Label and value of an item that is drawn as a status chip.

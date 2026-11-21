@@ -3447,7 +3447,7 @@ fn the_last_tab_checkbox_cannot_be_unticked() {
         hide(&mut harness, &CustomKey::Tab(tab));
     }
     start_customising(&mut harness);
-    let label = show_label(english(Text::TabListen));
+    let label = format!("{}: {}", english(Text::ShowTab), english(Text::TabListen));
     let listen = harness.get_by_role_and_label(Role::CheckBox, &label);
     assert!(listen.accesskit_node().is_disabled());
 }
@@ -3639,7 +3639,12 @@ fn checkbox_names_are_unique_on_every_tab() {
 
 #[test]
 fn the_library_part_is_named_without_dots() {
-    let mut harness = harness(vec![living_room()], WIDE);
+    let mut state = playing_state();
+    state.media = Some(NowPlaying {
+        song: Some("Song".to_owned()),
+        ..NowPlaying::default()
+    });
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
     start_customising(&mut harness);
     assert!(
         harness

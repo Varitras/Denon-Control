@@ -85,10 +85,15 @@ impl<'a> Edit<'a> {
         }
     }
 
-    /// The accessible name of a part's "show" checkbox.
+    /// The accessible name of a part's "show" checkbox; the level keeps a tab, its card and a
+    /// row of the same name apart.
     pub fn show_label(&self, key: &CustomKey) -> String {
-        let show = tr(self.language, Text::ShowInDashboard);
-        format!("{show}: {}", self.name(key))
+        let show = match key {
+            CustomKey::Tab(_) => Text::ShowTab,
+            CustomKey::Section(_) => Text::ShowSection,
+            CustomKey::Item(_) => Text::ShowInDashboard,
+        };
+        format!("{}: {}", tr(self.language, show), self.name(key))
     }
 
     /// The context menu of one part, opened by a right click anywhere inside it (on its buttons
