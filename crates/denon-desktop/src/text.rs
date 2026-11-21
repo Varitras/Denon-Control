@@ -341,6 +341,7 @@ texts! {
     TabSignal => ("Signal und Bild", "Signal and picture"),
     TabZone2 => ("Zone 2", "Zone 2"),
     TabDevice => ("Gerät", "Device"),
+    TabHome => ("Start", "Home"),
     LibrarySources => ("Quellen", "Sources"),
     SourcesBack => ("Zurück", "Back"),
     SourcesLoadMore => ("Weitere laden", "Load more"),

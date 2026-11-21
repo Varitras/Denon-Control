@@ -19,6 +19,8 @@ pub enum DashboardTab {
     Signal,
     Zone2,
     Device,
+    /// The parts the user collected from the other tabs; not a receiver tab, so not in `ALL`.
+    Home,
 }
 
 impl DashboardTab {
@@ -36,6 +38,7 @@ impl DashboardTab {
             Self::Signal => Text::TabSignal,
             Self::Zone2 => Text::TabZone2,
             Self::Device => Text::TabDevice,
+            Self::Home => Text::TabHome,
         }
     }
 }
