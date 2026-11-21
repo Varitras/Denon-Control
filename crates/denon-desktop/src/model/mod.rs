@@ -5,6 +5,7 @@ pub mod action;
 pub mod dashboard;
 pub mod device;
 pub mod device_details;
+pub mod layout;
 pub mod library;
 pub mod names;
 pub mod pending;
