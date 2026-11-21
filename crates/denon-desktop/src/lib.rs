@@ -20,7 +20,7 @@ use eframe::egui::{Context, Theme, Ui};
 
 use crate::model::action::Action;
 use crate::model::customisation::{
-    Customisation, can_hide, hides_tab, reported_model, visible_layout,
+    Customisation, can_hide, hides_home, hides_tab, reported_model, shown_layout,
 };
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
@@ -354,6 +354,8 @@ impl Dashboard {
                     can_hide(&layout, Some(customisation), &part) && customisation.hide(&part)
                 }
                 CustomRequest::Show(part) => customisation.show(&part),
+                CustomRequest::Collect(part) => customisation.collect(&part),
+                CustomRequest::Uncollect(part) => customisation.uncollect(&part),
                 CustomRequest::StartEditing => {
                     self.customising = true;
                     false
@@ -362,7 +364,7 @@ impl Dashboard {
         }
         // No entry means the normal view; an empty one would only clutter the state file.
         self.customisations
-            .retain(|_, customisation| !customisation.hidden.is_empty());
+            .retain(|_, customisation| !customisation.is_empty());
         if changed {
             self.store_state();
         }
@@ -383,12 +385,16 @@ impl Dashboard {
     fn settle_tab(&mut self, model: &DeviceModel, key: &str) {
         let full = dashboard_layout(model);
         let customisation = self.customisations.get(key);
-        let taken_off = full
-            .iter()
-            .find(|tab| tab.tab == self.view.tab)
-            .is_some_and(|tab| hides_tab(customisation, tab));
+        let taken_off = if self.view.tab == DashboardTab::Home {
+            hides_home(customisation)
+        } else {
+            full.iter()
+                .find(|tab| tab.tab == self.view.tab)
+                .is_some_and(|tab| hides_tab(customisation, tab))
+        };
         if taken_off {
-            self.view.tab = shown_tab(self.view.tab, &visible_layout(full, customisation));
+            let shown = shown_layout(full, customisation, false);
+            self.view.tab = shown_tab(self.view.tab, &shown);
         }
         if self.view.tab == self.remembered_tab {
             return;

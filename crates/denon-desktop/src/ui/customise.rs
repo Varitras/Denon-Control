@@ -8,6 +8,7 @@ use eframe::egui::{
 
 use super::widgets::check_box;
 use crate::model::customisation::{Customisation, can_hide};
+use crate::model::dashboard::DashboardTab;
 use crate::model::layout::{CustomKey, PartName, TabLayout, part_name};
 use crate::text::{Language, Text, tr};
 
@@ -19,6 +20,8 @@ pub const HIDDEN_OPACITY: f32 = 0.4;
 pub enum CustomRequest {
     Hide(CustomKey),
     Show(CustomKey),
+    Collect(CustomKey),
+    Uncollect(CustomKey),
     StartEditing,
 }
 
@@ -39,6 +42,10 @@ pub struct Edit<'a> {
     /// The hidden part being drawn in edit mode: its children are faint already, and their menus
     /// bring it back unless they are hidden themselves.
     faint_part: Option<CustomKey>,
+    /// The Home tab is being drawn: its parts are copies, so they have no checkbox and no Hide.
+    pub on_home: bool,
+    /// The outermost collected part being drawn: removing it is what takes a row off Home.
+    collected_part: Option<CustomKey>,
 }
 
 impl<'a> Edit<'a> {
@@ -57,6 +64,8 @@ impl<'a> Edit<'a> {
             layout: Vec::new(),
             menu_claimed: false,
             faint_part: None,
+            on_home: false,
+            collected_part: None,
         }
     }
 
@@ -68,6 +77,16 @@ impl<'a> Edit<'a> {
 
     pub fn can_hide(&self, key: &CustomKey) -> bool {
         can_hide(&self.layout, self.customisation, key)
+    }
+
+    fn is_collected(&self, key: &CustomKey) -> bool {
+        self.customisation
+            .is_some_and(|customisation| customisation.is_collected(key))
+    }
+
+    /// Hiding is offered on the receiver tabs only; Home goes once it is emptied.
+    fn offers_hide(&self, key: &CustomKey) -> bool {
+        !self.on_home && *key != CustomKey::Tab(DashboardTab::Home)
     }
 
     pub fn is_hidden(&self, key: &CustomKey) -> bool {
@@ -123,6 +142,10 @@ impl<'a> Edit<'a> {
         };
         let hidden = self.is_hidden(key);
         let name = self.name(key);
+        let offers_hide = self.offers_hide(key);
+        let collects = !matches!(key, CustomKey::Tab(_));
+        // Set by `part` while `key` or a card around it is collected.
+        let collected = self.collected_part.clone();
         Popup::menu(response)
             .open_memory(command)
             .at_pointer_fixed()
@@ -135,9 +158,18 @@ impl<'a> Edit<'a> {
                     }
                     return;
                 }
-                let hide = ui.add_enabled(can_hide, Button::new(tr(self.language, Text::Hide)));
-                if hide.clicked() {
-                    self.toggle(key, false);
+                if offers_hide {
+                    let hide = Button::new(tr(self.language, Text::Hide));
+                    if ui.add_enabled(can_hide, hide).clicked() {
+                        self.toggle(key, false);
+                    }
+                }
+                if let Some(part) = &collected {
+                    if ui.button(tr(self.language, Text::RemoveFromHome)).clicked() {
+                        self.requests.push(CustomRequest::Uncollect(part.clone()));
+                    }
+                } else if collects && ui.button(tr(self.language, Text::AddToHome)).clicked() {
+                    self.requests.push(CustomRequest::Collect(key.clone()));
                 }
                 if self.editing {
                     return;
@@ -175,7 +207,23 @@ impl<'a> Edit<'a> {
         add_contents: impl FnOnce(&mut Ui, &mut Self),
     ) {
         let can_hide = self.can_hide(key);
-        if !self.editing {
+        let enclosing = self.collected_part.clone();
+        if enclosing.is_none() && self.is_collected(key) {
+            self.collected_part = Some(key.clone());
+        }
+        self.draw_part(ui, key, checkbox, can_hide, add_contents);
+        self.collected_part = enclosing;
+    }
+
+    fn draw_part(
+        &mut self,
+        ui: &mut Ui,
+        key: &CustomKey,
+        checkbox: bool,
+        can_hide: bool,
+        add_contents: impl FnOnce(&mut Ui, &mut Self),
+    ) {
+        if !self.editing || self.on_home {
             let response = part_scope(ui, |ui| add_contents(ui, self));
             self.context_menu(&response, key, can_hide);
             return;
