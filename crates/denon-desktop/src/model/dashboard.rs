@@ -48,11 +48,14 @@ pub fn tabs_for(model: &DeviceModel) -> Vec<DashboardTab> {
     .collect()
 }
 
-/// `chosen` where `model` offers it, Listen otherwise (a remembered zone 2 tab on a receiver
-/// without zone 2).
+/// `chosen` where the layout has it, else its first tab (a remembered zone 2 tab on a receiver
+/// without zone 2, a tab the user hid).
 pub fn shown_tab(chosen: DashboardTab, layout: &[TabLayout]) -> DashboardTab {
-    let _ = layout;
-    chosen
+    let tabs = || layout.iter().map(|tab| tab.tab);
+    if tabs().any(|tab| tab == chosen) {
+        return chosen;
+    }
+    tabs().next().unwrap_or_default()
 }
 
 /// The receiver's words for "no signal" are not values to read.

@@ -16,22 +16,64 @@ pub struct Customisation {
 
 impl Customisation {
     pub fn hide(&mut self, key: &CustomKey) {
-        let _ = key;
+        self.hidden.insert(key.key());
     }
 
     pub fn show(&mut self, key: &CustomKey) {
-        let _ = key;
+        self.hidden.remove(&key.key());
     }
 
     pub fn is_hidden(&self, key: &CustomKey) -> bool {
-        let _ = key;
-        false
+        self.hidden.contains(&key.key())
+    }
+
+    fn keeps_tab(&self, tab: &TabLayout) -> bool {
+        !self.is_hidden(&CustomKey::Tab(tab.tab))
+    }
+
+    fn visible_section(&self, section: &Section) -> Option<Section> {
+        if self.is_hidden(&CustomKey::Section(section.id)) {
+            return None;
+        }
+        let items = section
+            .items
+            .iter()
+            .filter(|item| !self.is_hidden(&CustomKey::Item((*item).clone())))
+            .cloned()
+            .collect::<Vec<_>>();
+        let subsections = section
+            .subsections
+            .iter()
+            .filter_map(|subsection| self.visible_section(subsection))
+            .collect::<Vec<_>>();
+        let has_content = !items.is_empty() || !subsections.is_empty();
+        has_content.then_some(Section {
+            id: section.id,
+            items,
+            subsections,
+        })
+    }
+
+    fn visible_tab(&self, tab: &TabLayout) -> TabLayout {
+        TabLayout {
+            tab: tab.tab,
+            columns: tab
+                .columns
+                .iter()
+                .map(|column| {
+                    column
+                        .iter()
+                        .filter_map(|section| self.visible_section(section))
+                        .collect()
+                })
+                .collect(),
+        }
     }
 }
 
 /// The receiver's model as the key of its customisation.
 pub fn model_key(model: &str) -> String {
-    model.to_owned()
+    model.trim().to_owned()
 }
 
 /// `layout` without what `customisation` hides; empty sections and tabs go too, but one tab
@@ -40,8 +82,23 @@ pub fn visible_layout(
     layout: Vec<TabLayout>,
     customisation: Option<&Customisation>,
 ) -> Vec<TabLayout> {
-    let _ = customisation;
-    layout
+    let Some(customisation) = customisation else {
+        return layout;
+    };
+    let visible: Vec<TabLayout> = layout
+        .iter()
+        .filter(|tab| customisation.keeps_tab(tab))
+        .map(|tab| customisation.visible_tab(tab))
+        .filter(has_content)
+        .collect();
+    if !visible.is_empty() {
+        return visible;
+    }
+    layout.into_iter().take(1).collect()
+}
+
+fn has_content(tab: &TabLayout) -> bool {
+    tab.columns.iter().any(|column| !column.is_empty())
 }
 
 /// The last visible tab cannot be hidden.
@@ -50,13 +107,8 @@ pub fn can_hide_tab(
     customisation: Option<&Customisation>,
     tab: DashboardTab,
 ) -> bool {
-    let _ = (layout, customisation, tab);
-    true
-}
-
-#[allow(dead_code)]
-fn section_ids(sections: &[Section]) -> usize {
-    sections.len()
+    let visible = visible_layout(layout.to_vec(), customisation);
+    visible.iter().any(|candidate| candidate.tab != tab)
 }
 
 #[cfg(test)]

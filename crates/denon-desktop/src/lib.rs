@@ -19,6 +19,7 @@ use denon_core::LibrarySection;
 use eframe::egui::{Context, Theme, Ui};
 
 use crate::model::action::Action;
+use crate::model::customisation::Customisation;
 use crate::model::device::DeviceModel;
 use crate::model::library::LibraryQuestion;
 use crate::model::sources::SourcesRead;
@@ -34,6 +35,8 @@ pub struct Dashboard {
     /// Position of the shown device in the list passed to [`Dashboard::show`].
     pub selected: usize,
     pub view: ViewState,
+    /// What the user hid, by receiver model.
+    pub customisations: BTreeMap<String, Customisation>,
     /// Where the language choice is stored.
     state_folder: PathBuf,
     /// The device the "switch whole receiver off" confirmation was opened for.
@@ -78,6 +81,7 @@ impl Dashboard {
                 receiver_names,
                 tab: stored.dashboard_tab.unwrap_or_default(),
             },
+            customisations: stored.customisations,
             state_folder,
             confirming_power_off: None,
             confirming_preset: None,
@@ -254,7 +258,7 @@ impl Dashboard {
             language: Some(self.view.language),
             receiver_names: Some(self.view.receiver_names),
             dashboard_tab: Some(self.view.tab),
-            customisations: BTreeMap::new(),
+            customisations: self.customisations.clone(),
         };
         if let Err(error) = save_state(&self.state_folder, &state) {
             tracing::warn!(%error, "cannot store the window settings");
