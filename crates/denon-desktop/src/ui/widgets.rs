@@ -106,6 +106,12 @@ pub fn focus_ring(ui: &Ui, rect: Rect, radius: f32) {
     );
 }
 
+/// A checkbox with a visible box: the theme's resting widgets have no frame and the card's own
+/// fill, which hides an unticked box on a card.
+pub fn check_box(ui: &mut Ui, checkbox: egui::Checkbox<'_>) -> Response {
+    ui.add(checkbox)
+}
+
 /// One tab of a tab row.
 pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let response = ui.add(Button::selectable(selected, label));
@@ -719,6 +725,68 @@ mod tests {
                 down: true,
                 up: false
             }
+        );
+    }
+    fn painted_strokes<S>(harness: &Harness<'_, S>) -> Vec<Stroke> {
+        fn walk(shape: &Shape, out: &mut Vec<Stroke>) {
+            match shape {
+                Shape::Rect(rect) => out.push(rect.stroke),
+                Shape::Vec(shapes) => shapes.iter().for_each(|inner| walk(inner, out)),
+                _ => {}
+            }
+        }
+        let mut strokes = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut strokes);
+        }
+        strokes
+    }
+
+    /// An unticked checkbox on a card had no visible box.
+    #[test]
+    fn an_unticked_checkbox_shows_its_box() {
+        let tokens = Tokens::dark();
+        let harness = harness_with_state(
+            |ui, checked: &mut bool| {
+                check_box(ui, egui::Checkbox::new(checked, "Show"));
+            },
+            false,
+        );
+        assert!(
+            painted_strokes(&harness)
+                .iter()
+                .any(|stroke| stroke.width > 0.0 && stroke.color == tokens.field_border),
+            "{:?}",
+            painted_strokes(&harness)
+        );
+    }
+
+    /// Every checkbox goes through [`check_box`], so none is drawn without its box.
+    #[test]
+    fn no_checkbox_bypasses_the_framed_one() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut offenders = Vec::new();
+        let mut pending = vec![folder];
+        while let Some(current) = pending.pop() {
+            for entry in std::fs::read_dir(&current).expect("readable folder") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+                if path.ends_with("widgets.rs") {
+                    continue;
+                }
+                let source = std::fs::read_to_string(&path).unwrap_or_default();
+                if source.contains(".checkbox(") || source.contains("add_enabled(enabled, Checkbox")
+                {
+                    offenders.push(path.display().to_string());
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "draw checkboxes with check_box: {offenders:?}"
         );
     }
 }

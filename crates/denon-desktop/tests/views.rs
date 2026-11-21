@@ -3953,3 +3953,28 @@ fn the_left_button_moves_the_volume() {
         .count();
     assert!(volume_sets > 0, "{:?}", harness.state().actions);
 }
+
+/// The Audyssey box sat on the separator line above its text.
+#[test]
+fn the_audyssey_checkbox_sits_beside_its_first_row() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    let label = format!(
+        "{}: {}",
+        english(Text::ShowSection),
+        english(Text::Audyssey)
+    );
+    let checkbox = harness.get_by_role_and_label(Role::CheckBox, &label).rect();
+    let first_row = harness
+        .get_all_by_label(english(Text::DynamicEq))
+        .next()
+        .expect("first Audyssey row")
+        .rect();
+    assert!(
+        (checkbox.center().y - first_row.center().y).abs() < CHECKBOX_ROW_TOLERANCE,
+        "box {checkbox:?}, row {first_row:?}"
+    );
+}
+
+/// A checkbox counts as beside its row when their centres are this close.
+const CHECKBOX_ROW_TOLERANCE: f32 = 6.0;
