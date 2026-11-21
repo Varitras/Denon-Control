@@ -15,7 +15,7 @@ fn main() -> eframe::Result {
     }
     eframe::run_native(
         WINDOW_TITLE,
-        native_options(),
+        native_options(None),
         Box::new(move |creation_context| {
             install_fonts(&creation_context.egui_ctx);
             let context = creation_context.egui_ctx.clone();
