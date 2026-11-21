@@ -1,5 +1,5 @@
-//! The dashboard as data: every tab, section and item has a fixed identity, so what is shown can
-//! be filtered, ordered and moved in the model while the UI only draws.
+//! The dashboard as data: every tab, section and item has a fixed identity, so what is shown is
+//! decided and filtered in the model while the UI only draws.
 
 use denon_core::{Channel, DeviceDetailKind, KnownChannel, SoundDetailKind, Zone};
 
@@ -16,21 +16,17 @@ use super::zone2_settings::{zone2_setting_rows, zone2_steppers};
 use crate::text::Text;
 
 /// Subwoofer level rows: the receiver reports up to four subwoofers (`SW` to `SW4`).
+#[cfg(test)]
 const SUBWOOFER_NUMBERS: std::ops::RangeInclusive<u8> = 1..=4;
 const KEY_SEPARATOR: char = '.';
 const TAB_PREFIX: &str = "tab";
 const SECTION_PREFIX: &str = "section";
 const ITEM_PREFIX: &str = "item";
 /// The key name `item_key` gives `ItemId::ChannelLevel`.
+#[cfg(test)]
 const CHANNEL_LEVEL_NAME: &str = "channel_level";
 
-const TABS: [DashboardTab; 5] = [
-    DashboardTab::Listen,
-    DashboardTab::Sound,
-    DashboardTab::Signal,
-    DashboardTab::Zone2,
-    DashboardTab::Device,
-];
+#[cfg(test)]
 const ZONES: [Zone; 2] = [Zone::Main, Zone::Zone2];
 
 /// A signal value shown as a status chip.
@@ -54,6 +50,7 @@ impl SignalValue {
         }
     }
 
+    #[cfg(test)]
     pub const ALL: [Self; 5] = [
         Self::InputFormat,
         Self::SampleRate,
@@ -73,6 +70,7 @@ pub enum ServiceKind {
 }
 
 impl ServiceKind {
+    #[cfg(test)]
     pub const ALL: [Self; 4] = [
         Self::AirPlay,
         Self::SpotifyConnect,
@@ -95,6 +93,7 @@ pub enum Zone2Row {
 }
 
 impl Zone2Row {
+    #[cfg(test)]
     pub const ALL: [Self; 8] = [
         Self::Bass,
         Self::Treble,
@@ -177,6 +176,7 @@ pub enum SectionId {
 }
 
 impl SectionId {
+    #[cfg(test)]
     pub const ALL: [Self; 13] = [
         Self::SignalLine,
         Self::MainZone,
@@ -212,10 +212,11 @@ impl CustomKey {
         }
     }
 
+    #[cfg(test)]
     pub fn from_key(key: &str) -> Option<CustomKey> {
         let (prefix, rest) = key.split_once(KEY_SEPARATOR)?;
         match prefix {
-            TAB_PREFIX => TABS
+            TAB_PREFIX => DashboardTab::ALL
                 .into_iter()
                 .find(|tab| snake_case(tab) == rest)
                 .map(Self::Tab),
@@ -229,6 +230,7 @@ impl CustomKey {
     }
 }
 
+#[cfg(test)]
 fn item_from_key(rest: &str) -> Option<ItemId> {
     if let Some(token) = rest
         .strip_prefix(CHANNEL_LEVEL_NAME)
@@ -545,6 +547,35 @@ fn split_by_control(rows: Vec<DetailRow>) -> (Vec<ItemId>, Vec<ItemId>) {
     (items(settable), items(read_only))
 }
 
+/// Read-only values are status chips: the signal values, the ECO mode, the Dirac filter and the
+/// detail rows the receiver takes no set for.
+pub fn is_chip(model: &DeviceModel, item: &ItemId) -> bool {
+    match item {
+        ItemId::SignalChip(_) | ItemId::EcoChip | ItemId::DiracFilter | ItemId::Service(_) => true,
+        ItemId::DeviceDetail(_) => detail_row(model, item).is_some_and(|row| row.control.is_none()),
+        _ => false,
+    }
+}
+
+/// The detail row (Signal, Device or zone 2 card) that draws `item`.
+pub fn detail_row(model: &DeviceModel, item: &ItemId) -> Option<DetailRow> {
+    let device = &model.state.device;
+    signal_detail_rows(device)
+        .into_iter()
+        .chain(device_detail_rows(device))
+        .chain(zone2_setting_rows(&model.state.zone2_settings))
+        .find(|row| &row.item == item)
+}
+
+impl From<&ChannelKey> for Channel {
+    fn from(key: &ChannelKey) -> Self {
+        match key {
+            ChannelKey::Known(known) => Channel::Known(*known),
+            ChannelKey::Raw(token) => Channel::from_token(token),
+        }
+    }
+}
+
 /// What the user reads as a part's name: in its checkbox and its menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PartName {
@@ -646,7 +677,8 @@ fn service_name(kind: ServiceKind) -> Text {
 }
 
 /// Every item with a closed set of identities; raw channels are open and not listed.
-pub fn every_item() -> Vec<ItemId> {
+#[cfg(test)]
+fn every_item() -> Vec<ItemId> {
     let mut items = vec![
         ItemId::SignalLine,
         ItemId::ListenSoundMode,
@@ -698,8 +730,10 @@ pub fn every_item() -> Vec<ItemId> {
 }
 
 /// Every tab, section and closed item key.
-pub fn every_custom_key() -> Vec<CustomKey> {
-    TABS.map(CustomKey::Tab)
+#[cfg(test)]
+fn every_custom_key() -> Vec<CustomKey> {
+    DashboardTab::ALL
+        .map(CustomKey::Tab)
         .into_iter()
         .chain(SectionId::ALL.map(CustomKey::Section))
         .chain(every_item().into_iter().map(CustomKey::Item))
@@ -708,16 +742,14 @@ pub fn every_custom_key() -> Vec<CustomKey> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
-    use super::*;
-
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, HashSet};
 
     use denon_core::{
         Availability, Capabilities, Channel, ChannelLevel, ConnectionState, DiracSlotState,
         NO_SAMPLE_RATE, ReceiverState, Snapshot, SoundDetail, SpeakerMap,
     };
+
+    use super::*;
 
     fn capabilities(zones: u8, has_dirac: bool) -> Capabilities {
         Capabilities {
@@ -829,7 +861,8 @@ mod tests {
     #[test]
     fn the_listen_tab_has_controls_beside_now_playing() {
         let listen = tab(&fixture(), DashboardTab::Listen);
-        let columns: Vec<Vec<SectionId>> = listen.columns.iter().map(|c| ids(c)).collect();
+        let columns: Vec<Vec<SectionId>> =
+            listen.columns.iter().map(|column| ids(column)).collect();
         assert_eq!(
             columns,
             [

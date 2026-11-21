@@ -203,7 +203,12 @@ mod tests {
                 section
                     .items
                     .iter()
-                    .chain(section.subsections.iter().flat_map(|sub| sub.items.iter()))
+                    .chain(
+                        section
+                            .subsections
+                            .iter()
+                            .flat_map(|subsection| subsection.items.iter()),
+                    )
                     .cloned()
                     .collect::<Vec<_>>()
             })

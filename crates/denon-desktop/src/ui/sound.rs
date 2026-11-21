@@ -251,9 +251,8 @@ pub(crate) fn dirac_row(
     }
 }
 
-/// What the receiver reports about the active slot's filter; nothing while Dirac is off or the
-/// slot has not been read.
-/// The active slot's filter type and state, for its status chip.
+/// The active slot's filter type and state, for its status chip; nothing while Dirac is off or
+/// the slot has not been read.
 pub(crate) fn dirac_filter_text(model: &DeviceModel, language: Language) -> Option<String> {
     let audio = &model.state.audio;
     let Some(Some(active)) = audio.dirac_active_slot else {
@@ -371,6 +370,7 @@ pub(crate) fn subwoofer_mode_row(
     }
 }
 
+/// Known values are translated; a token this build does not know is shown as the device sent it.
 fn dynamic_volume_text(language: Language, level: Option<&DynamicVolumeLevel>) -> String {
     let text = match level {
         None => return UNKNOWN_VALUE.to_owned(),
@@ -524,8 +524,8 @@ pub(crate) fn lfe_row(
     }
 }
 
-/// The levels the receiver has reported; it lists them after every step, so a channel shows
-/// up here once it was reported at least once.
+/// One reported channel level; the receiver lists them after every step, so a channel shows up
+/// once it was reported at least once.
 pub(crate) fn channel_level_row(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -533,10 +533,7 @@ pub(crate) fn channel_level_row(
     key: &ChannelKey,
     actions: &mut Vec<Action>,
 ) {
-    let channel = match key {
-        ChannelKey::Known(known) => Channel::Known(*known),
-        ChannelKey::Raw(token) => Channel::from_token(token),
-    };
+    let channel = Channel::from(key);
     let Some(level) = model.state.audio.channel_volumes.get(&channel) else {
         return;
     };
@@ -592,8 +589,7 @@ pub(crate) fn music_source_row(ui: &mut Ui, model: &DeviceModel, language: Langu
     }
 }
 
-/// The library opens also off the HEOS source; after stop HEOS may report no title while the
-/// play button is still needed.
+/// After stop HEOS may report no title while the play button is still needed.
 pub(crate) fn playback_rows(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -605,6 +601,7 @@ pub(crate) fn playback_rows(
     playback::show(ui, model, media, language, actions);
 }
 
+/// The library opens also off the HEOS source.
 pub(crate) fn library_row(
     ui: &mut Ui,
     model: &DeviceModel,

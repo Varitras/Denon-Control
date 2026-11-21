@@ -32,8 +32,9 @@ use crate::ui::device_dialog::DialogKind;
 use crate::ui::header::{self, Answer, CustomiseButtons, HeaderRequest};
 use crate::ui::{ViewState, layout, theme};
 
-/// What the window remembers while it is open: the device shown, the view settings and an
-/// open confirmation. The devices themselves are passed in each frame.
+/// What the window remembers while it is open: the device shown, the view settings, what the
+/// user hid per receiver model and whether the edit mode for that is on, and an open
+/// confirmation. The devices themselves are passed in each frame.
 pub struct Dashboard {
     /// Position of the shown device in the list passed to [`Dashboard::show`].
     pub selected: usize,
@@ -44,7 +45,7 @@ pub struct Dashboard {
     customising: bool,
     /// The receiver model whose customisation the "Default" confirmation was opened for.
     confirming_default: Option<String>,
-    /// Where the language choice is stored.
+    /// Where the remembered choices (`denon-desktop.state.toml`) are stored.
     state_folder: PathBuf,
     /// The device the "switch whole receiver off" confirmation was opened for.
     confirming_power_off: Option<String>,

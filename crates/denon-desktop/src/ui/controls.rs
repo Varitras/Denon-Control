@@ -1,6 +1,5 @@
-//! The zone cards: power, volume, mute, source, quick select and sleep timer; the zone 2 card
-//! adds its tone, levels and output settings. The main zone card on the Listen tab ends with a
-//! zone 2 line.
+//! Rows of the zone cards: power, volume, mute, source, quick select and sleep timer, the zone 2
+//! tone and level steppers, and the zone 2 line at the end of the main zone card.
 
 use denon_core::{
     KnownSource, MINIMUM_VOLUME_DECIBELS, SleepTimer, Source, Volume, Zone, ZoneState,

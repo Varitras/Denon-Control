@@ -11,9 +11,8 @@ use super::{ViewState, controls, detail_rows, device_settings, signal, sound};
 use crate::model::action::Action;
 use crate::model::dashboard::{signal_chips, signal_line};
 use crate::model::device::DeviceModel;
-use crate::model::device_details::{DetailRow, device_detail_rows, signal_detail_rows};
-use crate::model::layout::{CustomKey, ItemId, Section, SectionId, Zone2Row};
-use crate::model::zone2_settings::zone2_setting_rows;
+use crate::model::device_details::DetailRow;
+use crate::model::layout::{CustomKey, ItemId, Section, SectionId, Zone2Row, detail_row, is_chip};
 use crate::text::{Language, Text, tr};
 
 /// A card with its items and sub-sections, or a sub-section inside one.
@@ -179,6 +178,9 @@ fn flush_chips(
 
 /// Label and value of an item that is drawn as a status chip.
 fn chip(model: &DeviceModel, language: Language, item: &ItemId) -> Option<(&'static str, String)> {
+    if !is_chip(model, item) {
+        return None;
+    }
     match item {
         ItemId::SignalChip(wanted) => signal_chips(&model.state.signal)
             .into_iter()
@@ -193,23 +195,11 @@ fn chip(model: &DeviceModel, language: Language, item: &ItemId) -> Option<(&'sta
         }
         ItemId::DiracFilter => sound::dirac_filter_text(model, language)
             .map(|filter| (tr(language, Text::DiracFilter), filter)),
-        ItemId::DeviceDetail(_) | ItemId::Service(_) => detail_row(model, item)
-            .filter(|row| row.control.is_none())
-            .map(|row| {
-                let value = row.value.map_or(UNKNOWN_VALUE, |value| tr(language, value));
-                (tr(language, row.label), value.to_owned())
-            }),
-        _ => None,
+        _ => detail_row(model, item).map(|row| {
+            let value = row.value.map_or(UNKNOWN_VALUE, |value| tr(language, value));
+            (tr(language, row.label), value.to_owned())
+        }),
     }
-}
-
-fn detail_row(model: &DeviceModel, item: &ItemId) -> Option<DetailRow> {
-    let device = &model.state.device;
-    signal_detail_rows(device)
-        .into_iter()
-        .chain(device_detail_rows(device))
-        .chain(zone2_setting_rows(&model.state.zone2_settings))
-        .find(|row| &row.item == item)
 }
 
 /// One row or block; chips go through [`chip`].

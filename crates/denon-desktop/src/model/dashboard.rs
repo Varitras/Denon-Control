@@ -22,6 +22,13 @@ pub enum DashboardTab {
 }
 
 impl DashboardTab {
+    pub const ALL: [Self; 5] = [
+        Self::Listen,
+        Self::Sound,
+        Self::Signal,
+        Self::Zone2,
+        Self::Device,
+    ];
     pub fn title(self) -> Text {
         match self {
             Self::Listen => Text::TabListen,
@@ -36,16 +43,10 @@ impl DashboardTab {
 /// The tabs `model` offers: zone 2 only on a receiver with a second zone.
 pub fn tabs_for(model: &DeviceModel) -> Vec<DashboardTab> {
     let has_zone2 = model.zone_available(Zone::Zone2);
-    [
-        DashboardTab::Listen,
-        DashboardTab::Sound,
-        DashboardTab::Signal,
-        DashboardTab::Zone2,
-        DashboardTab::Device,
-    ]
-    .into_iter()
-    .filter(|tab| *tab != DashboardTab::Zone2 || has_zone2)
-    .collect()
+    DashboardTab::ALL
+        .into_iter()
+        .filter(|tab| *tab != DashboardTab::Zone2 || has_zone2)
+        .collect()
 }
 
 /// `chosen` where the layout has it, else its first tab (a remembered zone 2 tab on a receiver
