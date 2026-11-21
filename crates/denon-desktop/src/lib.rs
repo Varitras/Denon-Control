@@ -49,7 +49,8 @@ pub struct Dashboard {
     /// a tab picked while customising is remembered when the edit mode ends.
     remembered_tab: DashboardTab,
     /// Settle the tab once the shown receiver's model is known: at start (the stored tab may be
-    /// hidden), and after the app switched receivers while customising.
+    /// hidden), after the app switched receivers while customising, and when the edit mode ended
+    /// while the edited receiver's model was unknown.
     settle_pending: bool,
     /// The receiver model whose customisation the "Default" confirmation was opened for.
     confirming_default: Option<String>,

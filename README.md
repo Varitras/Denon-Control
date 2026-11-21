@@ -310,9 +310,10 @@ every row, section and tab then gets a check box (ticked means shown; a section 
 one check box, unless that row is hidden), hidden parts appear faint and come back when you tick
 them again, and a click on a labelled box hides or shows it. The boxes in the zone 2 line go with
 that line. The sound mode and Dirac slot on Listen and on Sound are hidden separately. **Done**
-ends this mode, **Reset** under **Default** shows everything again. What you hide applies to
-every receiver of the same model and is remembered. **Customise** is available once the receiver
-has reported its model, also while it reconnects; the last visible part cannot be hidden.
+ends this mode and remembers the tab you opened meanwhile; **Reset** under **Default** shows
+everything again. What you hide applies to every receiver of the same model and is remembered.
+**Customise** is available once the receiver has reported its model, also while it reconnects;
+the last visible part cannot be hidden.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter
