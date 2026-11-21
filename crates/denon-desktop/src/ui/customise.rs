@@ -1,0 +1,205 @@
+//! Hiding parts of the dashboard: a context menu on every tab, section, row and chip, and the edit
+//! mode's checkboxes.
+
+use eframe::egui::{
+    Align, Button, Checkbox, Layout, Popup, Response, Role, SetOpenCommand, Ui, UiBuilder,
+    WidgetInfo,
+};
+
+use crate::model::customisation::{Customisation, can_hide};
+use crate::model::layout::{CustomKey, PartName, TabLayout, part_name};
+use crate::text::{Language, Text, tr};
+
+/// Hidden parts in edit mode are drawn this faint.
+pub const HIDDEN_OPACITY: f32 = 0.4;
+
+/// What the user asked for while the dashboard was drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CustomRequest {
+    Hide(CustomKey),
+    Show(CustomKey),
+    StartEditing,
+}
+
+/// The customisation of the shown receiver and the requests of this frame.
+pub struct Edit<'a> {
+    /// `None` while nothing is hidden for the shown model, or its model is unknown; see
+    /// `available`.
+    pub customisation: Option<&'a Customisation>,
+    /// The receiver has reported its model, so its parts can be hidden.
+    pub available: bool,
+    pub editing: bool,
+    pub language: Language,
+    pub requests: Vec<CustomRequest>,
+    /// The shown receiver's full layout, so a hide that would leave nothing is refused.
+    pub layout: Vec<TabLayout>,
+    /// A right click opens only the innermost part's menu: parts draw their children first.
+    menu_claimed: bool,
+    /// The hidden part being drawn in edit mode: its children are faint already, and their menus
+    /// bring it back unless they are hidden themselves.
+    faint_part: Option<CustomKey>,
+}
+
+impl<'a> Edit<'a> {
+    pub fn new(
+        customisation: Option<&'a Customisation>,
+        available: bool,
+        editing: bool,
+        language: Language,
+    ) -> Self {
+        Self {
+            customisation,
+            available,
+            editing,
+            language,
+            requests: Vec::new(),
+            layout: Vec::new(),
+            menu_claimed: false,
+            faint_part: None,
+        }
+    }
+
+    /// A hidden part is drawn faint in edit mode only, and only once: inside a faint part its
+    /// children are faint already.
+    pub fn fades(&self, key: &CustomKey) -> bool {
+        self.editing && self.is_hidden(key) && self.faint_part.is_none()
+    }
+
+    pub fn can_hide(&self, key: &CustomKey) -> bool {
+        can_hide(&self.layout, self.customisation, key)
+    }
+
+    pub fn is_hidden(&self, key: &CustomKey) -> bool {
+        self.customisation
+            .is_some_and(|customisation| customisation.is_hidden(key))
+    }
+
+    pub fn toggle(&mut self, key: &CustomKey, show: bool) {
+        let request = if show {
+            CustomRequest::Show(key.clone())
+        } else {
+            CustomRequest::Hide(key.clone())
+        };
+        self.requests.push(request);
+    }
+
+    /// The part's name as the user reads it.
+    pub fn name(&self, key: &CustomKey) -> String {
+        match part_name(key) {
+            PartName::Text(text) => tr(self.language, text).to_owned(),
+            PartName::Numbered(text, number) => format!("{} {number}", tr(self.language, text)),
+            PartName::Token(token) => token,
+        }
+    }
+
+    /// The accessible name of a part's "show" checkbox; the level keeps a tab, its card and a
+    /// row of the same name apart.
+    pub fn show_label(&self, key: &CustomKey) -> String {
+        let show = match key {
+            CustomKey::Tab(_) => Text::ShowTab,
+            CustomKey::Section(_) => Text::ShowSection,
+            CustomKey::Item(_) => Text::ShowInDashboard,
+        };
+        format!("{}: {}", tr(self.language, show), self.name(key))
+    }
+
+    /// The context menu of one part, opened by a right click anywhere inside it (on its buttons
+    /// and labels too): hide or show it again, or enter the edit mode.
+    pub fn context_menu(&mut self, response: &Response, key: &CustomKey, can_hide: bool) {
+        if !self.available {
+            return;
+        }
+        let opens = !self.menu_claimed && response.container_secondary_clicked();
+        if opens {
+            self.menu_claimed = true;
+        }
+        let command = opens.then_some(SetOpenCommand::Bool(true));
+        // Inside a hidden part, showing that part again is what the user wants, not a second hide.
+        let enclosing = self.faint_part.clone().filter(|_| !self.is_hidden(key));
+        let (key, can_hide) = match &enclosing {
+            Some(part) => (part, false),
+            None => (key, can_hide),
+        };
+        let hidden = self.is_hidden(key);
+        let name = self.name(key);
+        Popup::menu(response)
+            .open_memory(command)
+            .at_pointer_fixed()
+            .show(|ui| {
+                ui.label(name);
+                ui.separator();
+                if hidden {
+                    if ui.button(tr(self.language, Text::ShowAgain)).clicked() {
+                        self.toggle(key, true);
+                    }
+                    return;
+                }
+                let hide = ui.add_enabled(can_hide, Button::new(tr(self.language, Text::Hide)));
+                if hide.clicked() {
+                    self.toggle(key, false);
+                }
+                if self.editing {
+                    return;
+                }
+                if ui.button(tr(self.language, Text::CustomiseMenu)).clicked() {
+                    self.requests.push(CustomRequest::StartEditing);
+                }
+            });
+    }
+
+    /// The edit mode's checkbox for `key`: ticked while the part is shown.
+    pub fn show_checkbox(&mut self, ui: &mut Ui, key: &CustomKey, can_hide: bool) {
+        let hidden = self.is_hidden(key);
+        let mut shown = !hidden;
+        let enabled = can_hide || hidden;
+        let label = self.show_label(key);
+        let checkbox = ui.add_enabled(enabled, Checkbox::without_text(&mut shown));
+        checkbox.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, shown, &label));
+        if checkbox.changed() {
+            self.toggle(key, shown);
+        }
+    }
+
+    /// Draws one part with its context menu and, in edit mode, its checkbox unless `checkbox` is
+    /// false (the only part of its section); hidden parts appear only in edit mode, faint.
+    pub fn part(
+        &mut self,
+        ui: &mut Ui,
+        key: &CustomKey,
+        checkbox: bool,
+        add_contents: impl FnOnce(&mut Ui, &mut Self),
+    ) {
+        let can_hide = self.can_hide(key);
+        if !self.editing {
+            let response = part_scope(ui, |ui| add_contents(ui, self));
+            self.context_menu(&response, key, can_hide);
+            return;
+        }
+        let fades = self.fades(key);
+        let response = ui
+            .horizontal_top(|ui| {
+                if checkbox {
+                    self.show_checkbox(ui, key, can_hide);
+                }
+                part_scope(ui, |ui| {
+                    if fades {
+                        ui.multiply_opacity(HIDDEN_OPACITY);
+                        self.faint_part = Some(key.clone());
+                    }
+                    add_contents(ui, self);
+                    if fades {
+                        self.faint_part = None;
+                    }
+                })
+            })
+            .inner;
+        self.context_menu(&response, key, can_hide);
+    }
+}
+
+/// A top-down area around one part; it takes no clicks and no keyboard focus itself, so its
+/// controls and selectable labels behave as before.
+fn part_scope(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) -> Response {
+    let builder = UiBuilder::new().layout(Layout::top_down(Align::Min));
+    ui.scope_builder(builder, add_contents).response
+}

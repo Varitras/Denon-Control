@@ -8,11 +8,13 @@ use denon_core::{
 };
 
 use crate::model::action::{Action, ControlId};
+use crate::model::layout::{ItemId, ServiceKind};
 use crate::model::setting_control::{Choice, SWITCH_STATES, choices};
 use crate::text::Text;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DetailRow {
+    pub item: ItemId,
     pub label: Text,
     /// `None` while unknown.
     pub value: Option<Text>,
@@ -23,8 +25,9 @@ pub struct DetailRow {
 
 impl DetailRow {
     /// A row the user can only read.
-    pub fn shown(label: Text, value: Option<Text>) -> Self {
+    pub fn shown(item: ItemId, label: Text, value: Option<Text>) -> Self {
         Self {
+            item,
             label,
             value,
             control: None,
@@ -59,10 +62,26 @@ pub fn device_detail_rows(device: &DeviceSettings) -> Vec<DetailRow> {
     let services = &device.services;
     let switch = |on: Option<bool>| on.map(|on| if on { Text::On } else { Text::Off });
     rows.extend([
-        DetailRow::shown(Text::AirPlay, switch(services.airplay)),
-        DetailRow::shown(Text::SpotifyConnect, switch(services.spotify)),
-        DetailRow::shown(Text::SetupLock, switch(services.setup_lock)),
-        DetailRow::shown(Text::MenuLock, switch(services.menu_lock)),
+        DetailRow::shown(
+            ItemId::Service(ServiceKind::AirPlay),
+            Text::AirPlay,
+            switch(services.airplay),
+        ),
+        DetailRow::shown(
+            ItemId::Service(ServiceKind::SpotifyConnect),
+            Text::SpotifyConnect,
+            switch(services.spotify),
+        ),
+        DetailRow::shown(
+            ItemId::Service(ServiceKind::SetupLock),
+            Text::SetupLock,
+            switch(services.setup_lock),
+        ),
+        DetailRow::shown(
+            ItemId::Service(ServiceKind::MenuLock),
+            Text::MenuLock,
+            switch(services.menu_lock),
+        ),
     ]);
     rows
 }
@@ -74,6 +93,7 @@ fn reported_rows(device: &DeviceSettings, kinds: &[DeviceDetailKind]) -> Vec<Det
             let detail = device.details.get(kind)?;
             let is_settable = SETTABLE_DEVICE_DETAILS.contains(kind);
             Some(DetailRow {
+                item: ItemId::DeviceDetail(*kind),
                 label: label(*kind),
                 value: Some(value(detail)),
                 control: is_settable.then_some(ControlId::DeviceDetail(*kind)),
@@ -115,7 +135,7 @@ fn device_choices(detail: DeviceDetail) -> Vec<Choice> {
     )
 }
 
-fn label(kind: DeviceDetailKind) -> Text {
+pub fn label(kind: DeviceDetailKind) -> Text {
     match kind {
         DeviceDetailKind::HdmiMonitor => Text::HdmiMonitor,
         DeviceDetailKind::HdmiAudioOutput => Text::HdmiAudioOutput,
@@ -327,30 +347,35 @@ mod tests {
             device_detail_rows(&settings),
             [
                 DetailRow {
+                    item: ItemId::DeviceDetail(DeviceDetailKind::BluetoothOutput),
                     label: Text::BluetoothOutput,
                     value: Some(Text::WithSpeakers),
                     control: None,
                     choices: Vec::new(),
                 },
                 DetailRow {
+                    item: ItemId::Service(ServiceKind::AirPlay),
                     label: Text::AirPlay,
                     value: Some(Text::Off),
                     control: None,
                     choices: Vec::new(),
                 },
                 DetailRow {
+                    item: ItemId::Service(ServiceKind::SpotifyConnect),
                     label: Text::SpotifyConnect,
                     value: None,
                     control: None,
                     choices: Vec::new(),
                 },
                 DetailRow {
+                    item: ItemId::Service(ServiceKind::SetupLock),
                     label: Text::SetupLock,
                     value: Some(Text::On),
                     control: None,
                     choices: Vec::new(),
                 },
                 DetailRow {
+                    item: ItemId::Service(ServiceKind::MenuLock),
                     label: Text::MenuLock,
                     value: Some(Text::Off),
                     control: None,

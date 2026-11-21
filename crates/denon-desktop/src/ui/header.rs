@@ -13,6 +13,7 @@ use crate::text::{Language, Text, tr};
 const LANGUAGE_SEPARATOR: &str = "|";
 const POWER_OFF_CONFIRMATION_ID: &str = "system-power-off-confirmation";
 const SPEAKER_PRESET_CONFIRMATION_ID: &str = "speaker-preset-confirmation";
+const CUSTOMISE_DEFAULT_CONFIRMATION_ID: &str = "customise-default-confirmation";
 /// A label-only modal is as wide as its text; this keeps the question readable.
 const CONFIRMATION_MINIMUM_WIDTH: f32 = 320.0;
 const CONFIRMATION_BUTTON_GAP: f32 = 12.0;
@@ -40,6 +41,18 @@ pub enum HeaderRequest {
     RenameDevice,
     /// Ask before removing the selected device from the configuration.
     RemoveDevice,
+    /// Enter or leave the edit mode for hiding parts of the dashboard.
+    Customise(bool),
+    /// Ask before resetting the shown receiver model's customisation.
+    AskCustomiseDefault,
+}
+
+/// What the header's customise buttons offer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CustomiseButtons {
+    /// The receiver has reported its model.
+    pub available: bool,
+    pub editing: bool,
 }
 
 /// How the confirmation was closed.
@@ -64,6 +77,7 @@ pub fn show(
     devices: &[DeviceModel],
     selected: usize,
     view: &ViewState,
+    customise: CustomiseButtons,
 ) -> Option<HeaderRequest> {
     ui.horizontal(|ui| {
         let tab = tabs(ui, devices, selected, view.language);
@@ -72,8 +86,9 @@ pub fn show(
                 let language = language_switch(ui, view.language).map(HeaderRequest::Language);
                 let loud = loud_switch(ui, view);
                 let settings = settings_menu(ui, view);
+                let customising = customise_buttons(ui, view.language, customise);
                 let menu = device_menu(ui, devices.get(selected), view.language);
-                language.or(loud).or(settings).or(menu)
+                language.or(loud).or(settings).or(customising).or(menu)
             })
             .inner;
         tab.or(settings)
@@ -137,6 +152,42 @@ fn loud_switch(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
     let requested = toggle(ui, label, view.loud, true);
     ui.label(label);
     requested.map(HeaderRequest::Loud)
+}
+
+/// "Customise", or in edit mode "Done" and "Default"; disabled until the receiver reported its
+/// model, because the customisation belongs to the model.
+fn customise_buttons(
+    ui: &mut Ui,
+    language: Language,
+    customise: CustomiseButtons,
+) -> Option<HeaderRequest> {
+    if customise.editing {
+        let done = ui.button(tr(language, Text::CustomiseDone)).clicked();
+        let default = ui.button(tr(language, Text::CustomiseDefault)).clicked();
+        return [
+            (done, HeaderRequest::Customise(false)),
+            (default, HeaderRequest::AskCustomiseDefault),
+        ]
+        .into_iter()
+        .find_map(|(clicked, request)| clicked.then_some(request));
+    }
+    let start = ui
+        .add_enabled(
+            customise.available,
+            Button::new(tr(language, Text::Customise)),
+        )
+        .on_disabled_hover_text(tr(language, Text::CustomiseNeedsModel));
+    start.clicked().then_some(HeaderRequest::Customise(true))
+}
+
+/// The modal asking before the shown receiver model's customisation is reset.
+pub fn confirm_customise_default(ctx: &Context, language: Language) -> Option<Answer> {
+    let question = Question {
+        id: CUSTOMISE_DEFAULT_CONFIRMATION_ID,
+        text: Text::CustomiseDefaultQuestion,
+        confirm: Text::CustomiseResetConfirm,
+    };
+    confirm(ctx, language, &question)
 }
 
 /// Window settings that are stored between runs, apart from the language.

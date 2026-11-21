@@ -4,6 +4,7 @@ use denon_core::{AudioState, NO_RESOLUTION, NO_SAMPLE_RATE, SignalState, Zone};
 use serde::{Deserialize, Serialize};
 
 use super::device::DeviceModel;
+use super::layout::{SignalValue, TabLayout};
 use crate::text::Text;
 
 const SIGNAL_LINE_SEPARATOR: &str = " · ";
@@ -21,6 +22,13 @@ pub enum DashboardTab {
 }
 
 impl DashboardTab {
+    pub const ALL: [Self; 5] = [
+        Self::Listen,
+        Self::Sound,
+        Self::Signal,
+        Self::Zone2,
+        Self::Device,
+    ];
     pub fn title(self) -> Text {
         match self {
             Self::Listen => Text::TabListen,
@@ -35,25 +43,20 @@ impl DashboardTab {
 /// The tabs `model` offers: zone 2 only on a receiver with a second zone.
 pub fn tabs_for(model: &DeviceModel) -> Vec<DashboardTab> {
     let has_zone2 = model.zone_available(Zone::Zone2);
-    [
-        DashboardTab::Listen,
-        DashboardTab::Sound,
-        DashboardTab::Signal,
-        DashboardTab::Zone2,
-        DashboardTab::Device,
-    ]
-    .into_iter()
-    .filter(|tab| *tab != DashboardTab::Zone2 || has_zone2)
-    .collect()
+    DashboardTab::ALL
+        .into_iter()
+        .filter(|tab| *tab != DashboardTab::Zone2 || has_zone2)
+        .collect()
 }
 
-/// `chosen` where `model` offers it, Listen otherwise (a remembered zone 2 tab on a receiver
-/// without zone 2).
-pub fn shown_tab(chosen: DashboardTab, model: &DeviceModel) -> DashboardTab {
-    if tabs_for(model).contains(&chosen) {
+/// `chosen` where the layout has it, else its first tab (a remembered zone 2 tab on a receiver
+/// without zone 2, a tab the user hid).
+pub fn shown_tab(chosen: DashboardTab, layout: &[TabLayout]) -> DashboardTab {
+    let tabs = || layout.iter().map(|tab| tab.tab);
+    if tabs().any(|tab| tab == chosen) {
         return chosen;
     }
-    DashboardTab::Listen
+    tabs().next().unwrap_or_default()
 }
 
 /// The receiver's words for "no signal" are not values to read.
@@ -78,13 +81,13 @@ pub fn signal_line(signal: &SignalState) -> Option<String> {
 
 /// The signal values as status chips; `None` is a value not known yet, a "no signal" value is
 /// left out.
-pub fn signal_chips(signal: &SignalState) -> Vec<(Text, Option<&str>)> {
+pub fn signal_chips(signal: &SignalState) -> Vec<(SignalValue, Option<&str>)> {
     [
-        (Text::InputFormat, &signal.input_format),
-        (Text::SampleRate, &signal.sample_rate),
-        (Text::ChannelLayout, &signal.channel_layout),
-        (Text::InputResolution, &signal.input_resolution),
-        (Text::OutputResolution, &signal.output_resolution),
+        (SignalValue::InputFormat, &signal.input_format),
+        (SignalValue::SampleRate, &signal.sample_rate),
+        (SignalValue::ChannelLayout, &signal.channel_layout),
+        (SignalValue::InputResolution, &signal.input_resolution),
+        (SignalValue::OutputResolution, &signal.output_resolution),
     ]
     .into_iter()
     .map(|(label, value)| (label, value.as_deref()))
@@ -160,9 +163,9 @@ mod tests {
         assert_eq!(
             signal_chips(&signal),
             vec![
-                (Text::InputFormat, Some("PCM")),
-                (Text::ChannelLayout, None),
-                (Text::OutputResolution, Some("1080p50")),
+                (SignalValue::InputFormat, Some("PCM")),
+                (SignalValue::ChannelLayout, None),
+                (SignalValue::OutputResolution, Some("1080p50")),
             ]
         );
     }

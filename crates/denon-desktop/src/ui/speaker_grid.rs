@@ -16,6 +16,14 @@ const CELL_GAP: f32 = 6.0;
 const CELL_RADIUS: f32 = 3.0;
 const CELL_TEXT_SIZE: f32 = 11.0;
 
+/// Cells outside the five columns, which [`show`] leaves out.
+pub fn off_grid_count(cells: &[ChannelCell]) -> usize {
+    cells
+        .iter()
+        .filter(|cell| cell.column >= GRID_COLUMNS)
+        .count()
+}
+
 /// `id_salt` keeps the cells of two grids apart. Returns how many cells lay outside the five
 /// columns and were left out, so the caller counts them with the other skipped entries.
 pub fn show(ui: &mut Ui, cells: &[ChannelCell], id_salt: &str) -> usize {

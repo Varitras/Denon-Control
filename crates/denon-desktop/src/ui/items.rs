@@ -1,0 +1,313 @@
+//! Draws a section or an item of the dashboard layout by its identity; which ones apply is
+//! decided in `model::layout`.
+
+use denon_core::Zone;
+use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
+
+use super::customise::Edit;
+use super::theme::RADIUS_WINDOW;
+use super::theme::Tokens;
+use super::widgets::{UNKNOWN_VALUE, card, focus_ring, section_label, status_chips_marked};
+use super::{ViewState, controls, detail_rows, device_settings, signal, sound};
+use crate::model::action::Action;
+use crate::model::dashboard::{signal_chips, signal_line};
+use crate::model::device::DeviceModel;
+use crate::model::device_details::DetailRow;
+use crate::model::layout::{CustomKey, ItemId, Section, SectionId, Zone2Row, detail_row, is_chip};
+use crate::text::{Language, Text, tr};
+
+/// A card with its items and sub-sections, or a sub-section inside one.
+pub fn draw_section(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    edit: &mut Edit,
+    section: &Section,
+    actions: &mut Vec<Action>,
+) {
+    let key = CustomKey::Section(section.id);
+    edit.part(ui, &key, true, |ui, edit| {
+        section_frame(ui, model, view, edit, section, actions);
+    });
+}
+
+fn section_frame(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    edit: &mut Edit,
+    section: &Section,
+    actions: &mut Vec<Action>,
+) {
+    let title = section_title(section.id).map_or("", |title| tr(view.language, title));
+    let mut contents = |ui: &mut Ui| section_contents(ui, model, view, edit, section, actions);
+    match section.id {
+        SectionId::SignalLine => contents(ui),
+        SectionId::MainZone => zone_card(ui, model, view, Zone::Main, contents),
+        SectionId::Zone2 => zone_card(ui, model, view, Zone::Zone2, contents),
+        SectionId::Audyssey => {
+            ui.separator();
+            contents(ui);
+        }
+        SectionId::InputSignal | SectionId::ActiveSpeakers => {
+            ui.add_space(ui.spacing().item_spacing.y);
+            section_label(ui, title);
+            contents(ui);
+        }
+        SectionId::SoundDetails | SectionId::ChannelLevels => {
+            section_label(ui, title);
+            contents(ui);
+        }
+        SectionId::ListenSound
+        | SectionId::Sound
+        | SectionId::NowPlaying
+        | SectionId::Signal
+        | SectionId::Device => {
+            card(ui, title, contents);
+        }
+    }
+}
+
+fn section_contents(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    edit: &mut Edit,
+    section: &Section,
+    actions: &mut Vec<Action>,
+) {
+    // A section of one part needs no second checkbox for that part.
+    let single_part = section.items.len() == 1 && section.subsections.is_empty();
+    draw_items(ui, model, view, edit, &section.items, !single_part, actions);
+    for subsection in &section.subsections {
+        draw_section(ui, model, view, edit, subsection, actions);
+    }
+}
+
+/// The heading of a card or sub-section; zone cards are named after their zone, the signal
+/// line and the Audyssey part have none.
+fn section_title(id: SectionId) -> Option<Text> {
+    match id {
+        SectionId::ListenSound | SectionId::Sound => Some(Text::Sound),
+        SectionId::NowPlaying => Some(Text::NowPlaying),
+        SectionId::Signal => Some(Text::Signal),
+        SectionId::Device => Some(Text::Device),
+        SectionId::SoundDetails => Some(Text::SoundDetails),
+        SectionId::ChannelLevels => Some(Text::ChannelLevels),
+        SectionId::InputSignal => Some(Text::InputSignal),
+        SectionId::ActiveSpeakers => Some(Text::ActiveSpeakers),
+        SectionId::SignalLine | SectionId::MainZone | SectionId::Zone2 | SectionId::Audyssey => {
+            None
+        }
+    }
+}
+
+fn zone_card(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    zone: Zone,
+    add_contents: impl FnOnce(&mut Ui),
+) {
+    ui.push_id((model.name.as_str(), format!("{zone:?}")), |ui| {
+        let title = controls::zone_heading(model, view, zone);
+        card(ui, &title, add_contents);
+    });
+}
+
+/// Consecutive chip items share one wrapped row of chips.
+fn draw_items(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    edit: &mut Edit,
+    items: &[ItemId],
+    checkboxes: bool,
+    actions: &mut Vec<Action>,
+) {
+    let controllable = model.can_control();
+    let mut chips: Vec<(CustomKey, &str, String)> = Vec::new();
+    for item in items {
+        let key = CustomKey::Item(item.clone());
+        if let Some((label, value)) = chip(model, view.language, item) {
+            chips.push((key, label, value));
+            continue;
+        }
+        flush_chips(ui, edit, controllable, &mut chips);
+        // A hidden only row keeps its own checkbox, or it could not be ticked back.
+        let checkbox = checkboxes || edit.is_hidden(&key);
+        // Only the receiver's controls follow its connection; hiding stays possible meanwhile.
+        edit.part(ui, &key, checkbox, |ui, _| {
+            ui.add_enabled_ui(controllable, |ui| draw_item(ui, model, view, item, actions));
+        });
+    }
+    flush_chips(ui, edit, controllable, &mut chips);
+}
+
+/// In edit mode a click on a chip hides or shows it, and the chip reads as a checkbox.
+fn flush_chips(
+    ui: &mut Ui,
+    edit: &mut Edit,
+    controllable: bool,
+    chips: &mut Vec<(CustomKey, &str, String)>,
+) {
+    if chips.is_empty() {
+        return;
+    }
+    let marked: Vec<(&str, &str, bool)> = chips
+        .iter()
+        .map(|(key, label, value)| (*label, value.as_str(), edit.fades(key)))
+        .collect();
+    let responses = ui
+        .add_enabled_ui(controllable, |ui| status_chips_marked(ui, &marked))
+        .inner;
+    for ((key, _, _), chip) in chips.iter().zip(responses) {
+        let can_hide = edit.can_hide(key);
+        let response = if edit.editing {
+            edit_mode_chip(ui, edit, key, &chip, can_hide)
+        } else {
+            chip
+        };
+        edit.context_menu(&response, key, can_hide);
+    }
+    chips.clear();
+}
+
+/// In edit mode a chip is a checkbox: focusable, operable by click, keyboard and screen reader.
+fn edit_mode_chip(
+    ui: &mut Ui,
+    edit: &mut Edit,
+    key: &CustomKey,
+    chip: &Response,
+    can_hide: bool,
+) -> Response {
+    let shown = !edit.is_hidden(key);
+    let enabled = can_hide || !shown;
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(chip.rect, ui.scope_id().with(key.key()), sense);
+    let label = edit.show_label(key);
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, shown, &label));
+    if response.has_focus() {
+        focus_ring(ui, chip.rect, f32::from(RADIUS_WINDOW));
+    }
+    if response.clicked() {
+        edit.toggle(key, !shown);
+    }
+    response
+}
+
+/// Label and value of an item that is drawn as a status chip.
+fn chip(model: &DeviceModel, language: Language, item: &ItemId) -> Option<(&'static str, String)> {
+    if !is_chip(model, item) {
+        return None;
+    }
+    match item {
+        ItemId::SignalChip(wanted) => signal_chips(&model.state.signal)
+            .into_iter()
+            .find(|(value_kind, _)| value_kind == wanted)
+            .map(|(value_kind, value)| {
+                let value = value.unwrap_or(UNKNOWN_VALUE).to_owned();
+                (tr(language, value_kind.label()), value)
+            }),
+        ItemId::EcoChip => {
+            let eco = device_settings::eco_text(language, model.state.device.eco.as_ref());
+            Some((tr(language, Text::EcoMode), eco))
+        }
+        ItemId::DiracFilter => sound::dirac_filter_text(model, language)
+            .map(|filter| (tr(language, Text::DiracFilter), filter)),
+        _ => detail_row(model, item).map(|row| {
+            let value = row.value.map_or(UNKNOWN_VALUE, |value| tr(language, value));
+            (tr(language, row.label), value.to_owned())
+        }),
+    }
+}
+
+/// One row or block; chips go through [`chip`].
+pub fn draw_item(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    item: &ItemId,
+    actions: &mut Vec<Action>,
+) {
+    let language = view.language;
+    match item {
+        ItemId::SignalLine => {
+            let Some(line) = signal_line(&model.state.signal) else {
+                return;
+            };
+            let tokens = Tokens::get(ui.ctx());
+            ui.label(RichText::new(line).monospace().color(tokens.text_dim));
+        }
+        ItemId::Power(zone) => controls::power_row(ui, model, language, *zone, actions),
+        ItemId::ZoneOffNotice(_) => {
+            ui.label(tr(language, Text::ZoneIsOff));
+        }
+        ItemId::Volume(zone)
+        | ItemId::Mute(zone)
+        | ItemId::Source(zone)
+        | ItemId::QuickSelect(zone)
+        | ItemId::Sleep(zone) => {
+            let zone_on = model.zone_is_on(*zone) != Some(false);
+            ui.add_enabled_ui(zone_on, |ui| zone_control(ui, model, view, item, actions));
+        }
+        ItemId::Zone2Line => controls::zone2_line(ui, model, view, actions),
+        ItemId::SoundMode | ItemId::ListenSoundMode => {
+            sound::sound_mode_row(ui, model, language, actions)
+        }
+        ItemId::DiracSlot | ItemId::ListenDiracSlot => {
+            sound::dirac_row(ui, model, language, actions)
+        }
+        ItemId::ToneControl => sound::tone_control_row(ui, model, language, actions),
+        ItemId::Bass => sound::bass_row(ui, model, language, actions),
+        ItemId::Treble => sound::treble_row(ui, model, language, actions),
+        ItemId::Subwoofer(index) => sound::subwoofer_row(ui, model, language, *index, actions),
+        ItemId::SubwooferMode => sound::subwoofer_mode_row(ui, model, language, actions),
+        ItemId::Lfe => sound::lfe_row(ui, model, language, actions),
+        ItemId::AudysseyValues => sound::audyssey_value_rows(ui, model, language),
+        ItemId::AudysseyNote => {
+            ui.label(tr(language, Text::AudysseyNotCalibrated));
+        }
+        ItemId::SoundDetail(_) => sound::sound_detail_row(ui, model, language, item, actions),
+        ItemId::ChannelLevel(key) => sound::channel_level_row(ui, model, language, key, actions),
+        ItemId::NowPlayingInfo => sound::now_playing_info(ui, model, language),
+        ItemId::MusicSource => sound::music_source_row(ui, model, language),
+        ItemId::Playback => sound::playback_rows(ui, model, language, actions),
+        ItemId::Library => sound::library_row(ui, model, language, actions),
+        ItemId::InputSignalGrid => signal::input_signal_grid(ui, model),
+        ItemId::ActiveSpeakersGrid => signal::active_speakers_grid(ui, model, language),
+        ItemId::Zone2Setting(
+            row @ (Zone2Row::Bass | Zone2Row::Treble | Zone2Row::FrontLeft | Zone2Row::FrontRight),
+        ) => controls::zone2_stepper_row(ui, model, language, *row, actions),
+        ItemId::Zone2Setting(_) | ItemId::DeviceDetail(_) | ItemId::Service(_) => {
+            let rows: Vec<DetailRow> = detail_row(model, item).into_iter().collect();
+            detail_rows::show(ui, model, language, &rows, actions);
+        }
+        ItemId::Dimmer => device_settings::dimmer_row(ui, model, language, actions),
+        ItemId::AutoStandby => device_settings::auto_standby_row(ui, model, language, actions),
+        ItemId::DiracFilter | ItemId::SignalChip(_) | ItemId::EcoChip => {}
+    }
+}
+
+fn zone_control(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    item: &ItemId,
+    actions: &mut Vec<Action>,
+) {
+    let language = view.language;
+    match *item {
+        ItemId::Volume(zone) => controls::volume_rows(ui, model, view, zone, actions),
+        ItemId::Mute(zone) => controls::mute_row(ui, model, language, zone, actions),
+        ItemId::Source(Zone::Main) => controls::source_row(ui, model, language, actions),
+        ItemId::Source(Zone::Zone2) => controls::zone2_source_row(ui, model, language, actions),
+        ItemId::QuickSelect(zone) => controls::quick_select_row(ui, model, view, zone, actions),
+        ItemId::Sleep(zone) => controls::sleep_row(ui, model, language, zone, actions),
+        _ => {}
+    }
+}

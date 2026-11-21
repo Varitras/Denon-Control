@@ -2,6 +2,7 @@
 //! state and reports actions, never sends.
 
 pub mod controls;
+pub mod customise;
 pub mod detail_rows;
 pub mod device_dialog;
 pub mod device_info;
@@ -9,6 +10,7 @@ pub mod device_settings;
 pub mod dirac_details;
 pub mod discovery;
 pub mod header;
+pub mod items;
 pub mod layout;
 pub mod library;
 pub mod playback;

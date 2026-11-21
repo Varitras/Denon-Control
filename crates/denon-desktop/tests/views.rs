@@ -27,6 +27,7 @@ use denon_desktop::Dashboard;
 use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
+use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::load_state;
@@ -34,7 +35,7 @@ use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::Tokens;
 use eframe::egui::accesskit::Toggled;
-use eframe::egui::{Key, Rect, Role, Theme, Vec2};
+use eframe::egui::{Key, PointerButton, Rect, Role, Theme, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -2378,6 +2379,22 @@ fn receiver_names_can_be_switched_off_in_the_settings() {
 }
 
 #[test]
+fn changing_the_language_keeps_the_customisations() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(
+        folder.path().join("denon-desktop.state.toml"),
+        "[customisations.Test]
+hidden = [\"item.lfe\"]
+",
+    )
+    .expect("write");
+    let mut dashboard = Dashboard::new(Language::English, folder.path().to_path_buf());
+    dashboard.change_language(Language::German);
+    let stored = load_state(folder.path());
+    assert!(stored.customisations["Test"].hidden.contains("item.lfe"));
+}
+
+#[test]
 fn receiver_names_are_shown_by_default() {
     let folder = tempfile::tempdir().expect("temporary folder");
     let dashboard = Dashboard::new(Language::English, folder.path().to_path_buf());
@@ -2880,4 +2897,1059 @@ fn the_library_button_sits_right_under_now_playing() {
     let library = rect_of(&harness, english(Text::Library));
     let gap = library.top() - heading.bottom();
     assert!(gap < NEAR_BELOW, "{gap} px below the heading");
+}
+
+/// The model `capabilities` reports in these tests.
+const TEST_MODEL: &str = "Test";
+
+fn hidden_keys(harness: &Harness<'_, Fixture>) -> BTreeSet<String> {
+    harness
+        .state()
+        .dashboard
+        .customisations
+        .get(TEST_MODEL)
+        .map(|customisation| customisation.hidden.clone())
+        .unwrap_or_default()
+}
+
+fn hide(harness: &mut Harness<'_, Fixture>, key: &CustomKey) {
+    harness
+        .state_mut()
+        .dashboard
+        .customisations
+        .entry(TEST_MODEL.to_owned())
+        .or_default()
+        .hide(key);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn start_customising(harness: &mut Harness<'_, Fixture>) {
+    harness.get_by_label(english(Text::Customise)).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Opens the context menu on `label` and picks `entry`.
+fn pick_from_context_menu(harness: &mut Harness<'_, Fixture>, label: &str, entry: Text) {
+    harness
+        .get_all_by_label(label)
+        .next()
+        .expect(label)
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(entry)).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The accessible name of the edit mode's checkbox for the part named `part`.
+fn show_label(part: &str) -> String {
+    format!("{}: {part}", english(Text::ShowInDashboard))
+}
+
+fn show_checkbox_toggled(harness: &Harness<'_, Fixture>, part: &str) -> Option<Toggled> {
+    harness
+        .get_by_role_and_label(Role::CheckBox, &show_label(part))
+        .accesskit_node()
+        .toggled()
+}
+
+fn lfe_key() -> CustomKey {
+    CustomKey::Item(ItemId::Lfe)
+}
+
+/// What is never needed disappears.
+#[test]
+fn a_hidden_row_is_absent() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    assert!(harness.query_by_label(english(Text::Lfe)).is_some());
+    hide(&mut harness, &lfe_key());
+    assert!(harness.query_by_label(english(Text::Lfe)).is_none());
+}
+
+#[test]
+fn edit_mode_shows_a_hidden_row_with_its_checkbox_off() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    hide(&mut harness, &lfe_key());
+    start_customising(&mut harness);
+    assert_eq!(
+        show_checkbox_toggled(&harness, english(Text::Lfe)),
+        Some(Toggled::False)
+    );
+    assert_eq!(
+        show_checkbox_toggled(&harness, english(Text::ToneControl)),
+        Some(Toggled::True)
+    );
+}
+
+#[test]
+fn the_checkbox_shows_a_hidden_row_again() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    hide(&mut harness, &lfe_key());
+    start_customising(&mut harness);
+    harness
+        .get_by_role_and_label(Role::CheckBox, &show_label(english(Text::Lfe)))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!hidden_keys(&harness).contains("item.lfe"));
+}
+
+#[test]
+fn the_context_menu_hides_a_row() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    pick_from_context_menu(&mut harness, english(Text::Lfe), Text::Hide);
+    assert!(hidden_keys(&harness).contains("item.lfe"));
+    assert!(harness.query_by_label(english(Text::Lfe)).is_none());
+}
+
+#[test]
+fn the_context_menu_hides_a_chip() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    pick_from_context_menu(&mut harness, english(Text::InputFormat), Text::Hide);
+    let key = CustomKey::Item(ItemId::SignalChip(SignalValue::InputFormat)).key();
+    assert!(hidden_keys(&harness).contains(&key));
+    assert!(harness.query_by_label(english(Text::InputFormat)).is_none());
+}
+
+#[test]
+fn the_context_menu_hides_a_section() {
+    let mut state = playing_state();
+    state.audio.channel_volumes = BTreeMap::from([(
+        denon_core::Channel::Known(denon_core::KnownChannel::FrontLeft),
+        denon_core::ChannelLevel::from_telnet("50").expect("level"),
+    )]);
+    let mut harness = harness_for_on(Text::TabSound, state);
+    pick_from_context_menu(&mut harness, english(Text::ChannelLevels), Text::Hide);
+    let key = CustomKey::Section(SectionId::ChannelLevels).key();
+    assert!(hidden_keys(&harness).contains(&key));
+    assert!(
+        harness
+            .query_by_label(english(Text::ChannelLevels))
+            .is_none()
+    );
+}
+
+#[test]
+fn the_context_menu_hides_a_tab() {
+    let mut harness = harness_for(playing_state());
+    let tab = english(Text::TabZone2);
+    harness
+        .get_by_role_and_label(Role::Tab, tab)
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Hide)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_role_and_label(Role::Tab, tab).is_none());
+    assert!(hidden_keys(&harness).contains("tab.zone2"));
+}
+
+#[test]
+fn hiding_the_shown_tab_opens_the_first_visible_one() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabSound))
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Hide)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+}
+
+#[test]
+fn the_last_tab_offers_no_hide() {
+    let mut harness = harness_for(playing_state());
+    for tab in [
+        DashboardTab::Sound,
+        DashboardTab::Signal,
+        DashboardTab::Zone2,
+        DashboardTab::Device,
+    ] {
+        hide(&mut harness, &CustomKey::Tab(tab));
+    }
+    harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabListen))
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    let hide_entry = harness.get_by_label(english(Text::Hide));
+    assert!(hide_entry.accesskit_node().is_disabled());
+}
+
+#[test]
+fn default_restores_after_confirmation() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    hide(&mut harness, &lfe_key());
+    start_customising(&mut harness);
+    harness
+        .get_by_label(english(Text::CustomiseDefault))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(hidden_keys(&harness).contains("item.lfe"), "asks first");
+    harness
+        .get_by_label(english(Text::CustomiseResetConfirm))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(hidden_keys(&harness).is_empty());
+    assert!(harness.query_by_label(english(Text::Lfe)).is_some());
+}
+
+#[test]
+fn customise_is_disabled_without_a_model() {
+    let unknown = DeviceModel::from_snapshot(
+        LIVING_ROOM,
+        Snapshot {
+            connection: ConnectionState::Online,
+            state: playing_state(),
+            capabilities: None,
+        },
+    );
+    let harness = harness(vec![unknown], WIDE);
+    assert!(
+        harness
+            .get_by_label(english(Text::Customise))
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
+fn the_stacked_listen_tab_hides_the_same_items() {
+    for size in [WIDE, NARROW] {
+        let mut harness = harness(vec![living_room()], size);
+        let shown_before = harness.query_all_by_label(english(Text::Mute)).count();
+        assert!(shown_before > 0, "{size:?}");
+        hide(
+            &mut harness,
+            &CustomKey::Item(ItemId::Mute(denon_core::Zone::Main)),
+        );
+        assert!(
+            harness.query_by_label(english(Text::Mute)).is_none(),
+            "{size:?}"
+        );
+    }
+}
+
+#[test]
+fn hiding_writes_the_state_file() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    pick_from_context_menu(&mut harness, english(Text::Lfe), Text::Hide);
+    let folder = harness
+        .state()
+        ._state_folder
+        .as_ref()
+        .expect("state folder")
+        .path()
+        .to_path_buf();
+    let stored = load_state(&folder);
+    assert!(
+        stored.customisations[TEST_MODEL]
+            .hidden
+            .contains("item.lfe")
+    );
+}
+
+#[test]
+fn a_customisation_belongs_to_its_model() {
+    let mut other_capabilities = capabilities(2, true);
+    other_capabilities.model = "Other".to_owned();
+    let other = DeviceModel::from_snapshot(
+        "Bedroom",
+        Snapshot {
+            connection: ConnectionState::Online,
+            state: playing_state(),
+            capabilities: Some(other_capabilities),
+        },
+    );
+    let mut harness = harness_on(Text::TabSound, vec![living_room(), other], WIDE);
+    hide(&mut harness, &lfe_key());
+    assert!(harness.query_by_label(english(Text::Lfe)).is_none());
+    harness.state_mut().dashboard.selected = 1;
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(english(Text::Lfe)).is_some());
+}
+
+/// Hiding is a local choice, it works while the receiver reconnects.
+#[test]
+fn customising_works_while_the_receiver_synchronises() {
+    let synchronising = DeviceModel::from_snapshot(
+        LIVING_ROOM,
+        Snapshot {
+            connection: ConnectionState::Synchronising,
+            state: playing_state(),
+            capabilities: Some(capabilities(2, true)),
+        },
+    );
+    let mut harness = harness_on(Text::TabSound, vec![synchronising], WIDE);
+    start_customising(&mut harness);
+    harness
+        .get_by_role_and_label(Role::CheckBox, &show_label(english(Text::Lfe)))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(hidden_keys(&harness).contains("item.lfe"));
+}
+
+/// A part made of buttons only is hidden from its own menu, not its card's.
+#[test]
+fn right_clicking_a_button_opens_its_menu() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    pick_from_context_menu(&mut harness, english(Text::Library), Text::Hide);
+    assert!(hidden_keys(&harness).contains("item.library"));
+}
+
+/// The zone 2 line's chips are part of that line: a right click on them opens its menu.
+#[test]
+fn right_clicking_the_zone2_line_chips_opens_its_menu() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    harness
+        .get_all_by_label(english(Text::Volume))
+        .last()
+        .expect("zone 2 volume chip")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Hide)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(hidden_keys(&harness).contains("item.zone2_line"));
+}
+
+/// Keyboard users reach only controls with a name; the parts around them are no tab stops.
+#[test]
+fn every_tab_stop_has_a_name() {
+    const TAB_PRESSES: usize = 20;
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    for press in 0..TAB_PRESSES {
+        harness.key_press(Key::Tab);
+        harness.run_steps(SETTLE_FRAMES);
+        let focused = harness.query_by(|node| node.is_focused());
+        let Some(focused) = focused else {
+            continue;
+        };
+        let label = focused.accesskit_node().label().unwrap_or_default();
+        assert!(
+            !label.is_empty(),
+            "tab stop {press} has no name: {focused:?}"
+        );
+    }
+}
+
+/// The signal line keeps the gap it had before the dashboard was drawn from its layout.
+#[test]
+fn the_signal_line_keeps_its_gap_above_the_cards() {
+    let mut state = playing_state();
+    state.signal.sample_rate = Some("48K".to_owned());
+    let harness = harness_for(state);
+    let line = harness.get_by_label_contains("Dolby Atmos").rect();
+    let heading = harness
+        .get_all_by_label(english(Text::MainZone))
+        .next()
+        .expect("card")
+        .rect();
+    assert_eq!(heading.top() - line.bottom(), SIGNAL_LINE_TO_HEADING);
+}
+
+/// Item spacing (6) and card gap (12) between the line and the card, then the card's frame (1)
+/// and margin (12).
+const SIGNAL_LINE_TO_HEADING: f32 = 31.0;
+
+#[test]
+fn a_section_with_one_part_has_one_checkbox() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    let audyssey = harness
+        .query_all_by_role(Role::CheckBox)
+        .filter(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label.contains(english(Text::Audyssey)))
+        })
+        .count();
+    assert_eq!(audyssey, 1);
+}
+
+#[test]
+fn chips_in_edit_mode_are_named_checkboxes() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    start_customising(&mut harness);
+    assert_eq!(
+        show_checkbox_toggled(&harness, english(Text::InputFormat)),
+        Some(Toggled::True)
+    );
+}
+
+fn bedroom_of_another_model() -> DeviceModel {
+    let mut other_capabilities = capabilities(2, true);
+    other_capabilities.model = "Other".to_owned();
+    DeviceModel::from_snapshot(
+        "Bedroom",
+        Snapshot {
+            connection: ConnectionState::Online,
+            state: playing_state(),
+            capabilities: Some(other_capabilities),
+        },
+    )
+}
+
+fn state_folder(harness: &Harness<'_, Fixture>) -> std::path::PathBuf {
+    harness
+        .state()
+        ._state_folder
+        .as_ref()
+        .expect("state folder")
+        .path()
+        .to_path_buf()
+}
+
+/// Hiding the shown tab also moves the remembered tab.
+#[test]
+fn hiding_the_shown_tab_remembers_the_visible_one() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabSound))
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Hide)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Listen)
+    );
+    start_customising(&mut harness);
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+}
+
+#[test]
+fn selecting_another_receiver_ends_the_edit_mode() {
+    let mut harness = harness(vec![living_room(), bedroom_of_another_model()], WIDE);
+    start_customising(&mut harness);
+    harness.get_by_label("Bedroom").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::CustomiseDone))
+            .is_none()
+    );
+    assert!(harness.query_by_label(english(Text::Customise)).is_some());
+}
+
+/// The frame that switches receivers already draws the new receiver's own customisation.
+#[test]
+fn switching_receivers_never_draws_the_old_customisation() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![bedroom_of_another_model(), living_room()],
+        WIDE,
+    );
+    harness
+        .state_mut()
+        .dashboard
+        .customisations
+        .entry("Other".to_owned())
+        .or_default()
+        .hide(&lfe_key());
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(english(Text::Lfe)).is_none());
+    harness.get_by_label(LIVING_ROOM).click();
+    harness.run_steps(1);
+    assert!(harness.query_by_label(english(Text::Lfe)).is_some());
+}
+
+#[test]
+fn choosing_customise_from_the_menu_writes_no_state_file() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    pick_from_context_menu(&mut harness, english(Text::Library), Text::CustomiseMenu);
+    assert!(
+        harness
+            .query_by_label(english(Text::CustomiseDone))
+            .is_some()
+    );
+    assert!(
+        !state_folder(&harness)
+            .join("denon-desktop.state.toml")
+            .exists()
+    );
+}
+
+fn gap_above_now_playing(harness: &Harness<'_, Fixture>) -> f32 {
+    let dirac = harness
+        .get_all_by_role_and_label(Role::ComboBox, english(Text::DiracSlot))
+        .next()
+        .expect("Dirac slot")
+        .rect();
+    let playing = harness.get_by_label(english(Text::NowPlaying)).rect();
+    playing.top() - dirac.bottom()
+}
+
+/// Stacked, the cards keep their gap when one of them is hidden.
+#[test]
+fn the_stacked_listen_tab_keeps_its_gap_when_a_card_is_hidden() {
+    let mut harness = harness(vec![living_room()], NARROW);
+    let before = gap_above_now_playing(&harness);
+    hide(&mut harness, &CustomKey::Section(SectionId::MainZone));
+    assert_eq!(gap_above_now_playing(&harness), before);
+}
+
+/// Without Now playing the Listen tab is one column at the readable width, not half a window.
+#[test]
+fn the_listen_tab_without_now_playing_is_one_column() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    let half = WIDE.x / 2.0;
+    hide(&mut harness, &CustomKey::Section(SectionId::NowPlaying));
+    let mute = harness
+        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
+        .next()
+        .expect("mute switch")
+        .rect();
+    assert!(mute.right() > half, "{mute:?}");
+}
+
+#[test]
+fn a_click_on_a_chip_in_edit_mode_hides_it() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    start_customising(&mut harness);
+    harness
+        .get_by_role_and_label(Role::CheckBox, &show_label(english(Text::InputFormat)))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let key = CustomKey::Item(ItemId::SignalChip(SignalValue::InputFormat)).key();
+    assert!(hidden_keys(&harness).contains(&key));
+}
+
+#[test]
+fn the_context_menu_shows_a_hidden_row_again() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    hide(&mut harness, &lfe_key());
+    start_customising(&mut harness);
+    pick_from_context_menu(&mut harness, english(Text::Lfe), Text::ShowAgain);
+    assert!(!hidden_keys(&harness).contains("item.lfe"));
+}
+
+#[test]
+fn done_ends_the_edit_mode() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    harness.get_by_label(english(Text::CustomiseDone)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(english(Text::Customise)).is_some());
+    assert!(harness.query_all_by_role(Role::CheckBox).all(|node| {
+        !node
+            .accesskit_node()
+            .label()
+            .unwrap_or_default()
+            .starts_with(english(Text::ShowInDashboard))
+    }));
+}
+
+#[test]
+fn the_last_tab_checkbox_cannot_be_unticked() {
+    let mut harness = harness_for(playing_state());
+    for tab in [
+        DashboardTab::Sound,
+        DashboardTab::Signal,
+        DashboardTab::Zone2,
+        DashboardTab::Device,
+    ] {
+        hide(&mut harness, &CustomKey::Tab(tab));
+    }
+    start_customising(&mut harness);
+    let label = format!("{}: {}", english(Text::ShowTab), english(Text::TabListen));
+    let listen = harness.get_by_role_and_label(Role::CheckBox, &label);
+    assert!(listen.accesskit_node().is_disabled());
+}
+
+/// Controls stay usable in edit mode.
+#[test]
+fn controls_still_work_in_edit_mode() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    harness
+        .get_all_by_role_and_label(Role::Switch, english(Text::ToneControl))
+        .next()
+        .expect("tone control switch")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .state()
+            .actions
+            .iter()
+            .any(|(_, action)| *action == Action::ToneControl(true))
+    );
+}
+
+#[test]
+fn no_context_menu_without_a_model() {
+    let unknown = DeviceModel::from_snapshot(
+        LIVING_ROOM,
+        Snapshot {
+            connection: ConnectionState::Online,
+            state: playing_state(),
+            capabilities: None,
+        },
+    );
+    let mut harness = harness_on(Text::TabSound, vec![unknown], WIDE);
+    harness
+        .get_all_by_label(english(Text::Lfe))
+        .next()
+        .expect("LFE")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(english(Text::Hide)).is_none());
+}
+
+/// Through the window: a model reported with spaces finds its customisation.
+#[test]
+fn a_model_with_surrounding_spaces_finds_its_customisation() {
+    let mut spaced = capabilities(2, true);
+    spaced.model = format!(" {TEST_MODEL} ");
+    let device = DeviceModel::from_snapshot(
+        LIVING_ROOM,
+        Snapshot {
+            connection: ConnectionState::Online,
+            state: playing_state(),
+            capabilities: Some(spaced),
+        },
+    );
+    let mut harness = harness_on(Text::TabSound, vec![device], WIDE);
+    hide(&mut harness, &lfe_key());
+    assert!(harness.query_by_label(english(Text::Lfe)).is_none());
+}
+
+/// Through the window: a hidden section stays hidden when its rows change.
+#[test]
+fn a_hidden_section_stays_hidden_when_the_receiver_changes_it() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    hide(&mut harness, &CustomKey::Section(SectionId::ChannelLevels));
+    harness.state_mut().devices[0].state.audio.channel_volumes = BTreeMap::from([(
+        denon_core::Channel::Known(denon_core::KnownChannel::FrontLeft),
+        denon_core::ChannelLevel::from_telnet("50").expect("level"),
+    )]);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::ChannelLevels))
+            .is_none()
+    );
+}
+
+/// A right click opens a part's menu; it never changes a receiver setting (a right click on
+/// the volume slider used to set the volume to the pointer).
+#[test]
+fn a_right_click_on_a_control_sends_nothing_to_the_receiver() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    let slider = harness
+        .get_all_by_role(Role::Slider)
+        .next()
+        .expect("volume slider")
+        .rect();
+    harness
+        .get_all_by_role(Role::Slider)
+        .next()
+        .expect("volume slider")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.query_by_label(english(Text::Hide)).is_some(),
+        "menu at {slider:?}"
+    );
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
+        .next()
+        .expect("mute switch")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .next()
+        .expect("a drop-down")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.state().actions.is_empty(),
+        "{:?}",
+        harness.state().actions
+    );
+}
+
+/// A row hidden from its own menu can be brought back in edit mode, also when it is the only
+/// row of its section.
+#[test]
+fn a_hidden_only_row_gets_its_checkbox_back() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    pick_from_context_menu(&mut harness, "Dolby Atmos", Text::Hide);
+    assert!(hidden_keys(&harness).contains("item.signal_line"));
+    start_customising(&mut harness);
+    harness
+        .get_by_role_and_label(Role::CheckBox, &show_label(english(Text::SignalLine)))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!hidden_keys(&harness).contains("item.signal_line"));
+}
+
+/// In edit mode a chip is a checkbox a screen reader can operate.
+#[test]
+fn a_screen_reader_can_tick_a_chip() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    start_customising(&mut harness);
+    harness
+        .get_by_role_and_label(Role::CheckBox, &show_label(english(Text::InputFormat)))
+        .click_accesskit();
+    harness.run_steps(SETTLE_FRAMES);
+    let key = CustomKey::Item(ItemId::SignalChip(SignalValue::InputFormat)).key();
+    assert!(hidden_keys(&harness).contains(&key));
+}
+
+/// Every checkbox on a tab has its own name, so a screen reader can tell them apart.
+#[test]
+fn checkbox_names_are_unique_on_every_tab() {
+    for language in [Language::English, Language::German] {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let mut state = playing_state();
+        state.media = Some(NowPlaying {
+            song: Some("Song".to_owned()),
+            ..NowPlaying::default()
+        });
+        let mut harness = harness_in(
+            vec![device(LIVING_ROOM, 2, true, state)],
+            language,
+            WIDE,
+            folder.path(),
+        );
+        harness.get_by_label(tr(language, Text::Customise)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        for tab in [
+            Text::TabListen,
+            Text::TabSound,
+            Text::TabSignal,
+            Text::TabZone2,
+            Text::TabDevice,
+        ] {
+            harness
+                .get_by_role_and_label(Role::Tab, tr(language, tab))
+                .click();
+            harness.run_steps(SETTLE_FRAMES);
+            let names: Vec<String> = harness
+                .query_all_by_role(Role::CheckBox)
+                .filter_map(|node| node.accesskit_node().label())
+                .collect();
+            let unique: BTreeSet<&String> = names.iter().collect();
+            assert_eq!(unique.len(), names.len(), "{language:?} {tab:?}: {names:?}");
+        }
+    }
+}
+
+#[test]
+fn the_library_part_is_named_without_dots() {
+    let mut state = playing_state();
+    state.media = Some(NowPlaying {
+        song: Some("Song".to_owned()),
+        ..NowPlaying::default()
+    });
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    start_customising(&mut harness);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::CheckBox, &show_label(english(Text::LibraryPart)))
+            .is_some()
+    );
+}
+
+/// A tab that disappears because all of it was hidden takes the remembered tab along.
+#[test]
+fn hiding_all_of_the_shown_tab_moves_the_remembered_tab() {
+    let mut harness = harness_for_on(Text::TabDevice, playing_state());
+    harness
+        .get_all_by_label(english(Text::Device))
+        .last()
+        .expect("Device card heading")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Hide)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(hidden_keys(&harness).contains("section.device"));
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Listen)
+    );
+}
+
+/// A faint tab picked in edit mode is not remembered once the edit mode ends.
+#[test]
+fn done_leaves_no_hidden_tab_remembered() {
+    let mut harness = harness_for(playing_state());
+    hide(&mut harness, &CustomKey::Tab(DashboardTab::Sound));
+    start_customising(&mut harness);
+    open_tab(&mut harness, Text::TabSound);
+    harness.get_by_label(english(Text::CustomiseDone)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+    assert_eq!(harness.state().dashboard.view.tab, DashboardTab::Listen);
+}
+
+#[test]
+fn a_click_on_the_shown_tab_writes_no_state_file() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_tab(&mut harness, Text::TabListen);
+    assert!(
+        !state_folder(&harness)
+            .join("denon-desktop.state.toml")
+            .exists()
+    );
+}
+
+/// The last visible part stays, also when its chip is clicked in edit mode.
+#[test]
+fn the_last_visible_chip_cannot_be_clicked_away() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    for tab in [
+        DashboardTab::Listen,
+        DashboardTab::Sound,
+        DashboardTab::Zone2,
+        DashboardTab::Device,
+    ] {
+        hide(&mut harness, &CustomKey::Tab(tab));
+    }
+    for value in [
+        SignalValue::SampleRate,
+        SignalValue::ChannelLayout,
+        SignalValue::InputResolution,
+        SignalValue::OutputResolution,
+    ] {
+        hide(&mut harness, &CustomKey::Item(ItemId::SignalChip(value)));
+    }
+    start_customising(&mut harness);
+    harness
+        .get_by_role_and_label(Role::CheckBox, &show_label(english(Text::InputFormat)))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let key = CustomKey::Item(ItemId::SignalChip(SignalValue::InputFormat)).key();
+    assert!(!hidden_keys(&harness).contains(&key));
+}
+
+/// Only the left button, the keyboard and a screen reader move the volume slider; the middle
+/// and the extra buttons used to set the volume to the pointer as well.
+#[test]
+fn other_mouse_buttons_leave_the_volume_alone() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    for button in [
+        PointerButton::Middle,
+        PointerButton::Extra1,
+        PointerButton::Extra2,
+    ] {
+        harness
+            .get_all_by_role(Role::Slider)
+            .next()
+            .expect("volume slider")
+            .click_button(button);
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    assert!(
+        harness.state().actions.is_empty(),
+        "{:?}",
+        harness.state().actions
+    );
+}
+
+/// While customising, the tab being edited stays on screen; it gives way at
+/// Done.
+#[test]
+fn edit_mode_stays_on_the_tab_being_edited() {
+    let mut harness = harness_for_on(Text::TabDevice, playing_state());
+    start_customising(&mut harness);
+    let label = format!("{}: {}", english(Text::ShowSection), english(Text::Device));
+    harness
+        .get_by_role_and_label(Role::CheckBox, &label)
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(hidden_keys(&harness).contains("section.device"));
+    assert!(tab_is_chosen(&harness, Text::TabDevice));
+    harness.get_by_label(english(Text::CustomiseDone)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+}
+
+/// A hidden tab looked at while customising is never stored as the remembered tab.
+#[test]
+fn a_hidden_tab_looked_at_while_customising_is_not_remembered() {
+    let mut harness = harness_for(playing_state());
+    hide(&mut harness, &CustomKey::Tab(DashboardTab::Sound));
+    start_customising(&mut harness);
+    open_tab(&mut harness, Text::TabSound);
+    pick_from_context_menu(&mut harness, english(Text::Lfe), Text::Hide);
+    assert_ne!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Sound)
+    );
+}
+
+/// Switching receivers ends the edit mode and settles the tab like Done does.
+#[test]
+fn switching_receivers_while_customising_settles_the_tab() {
+    let bedroom = device("Bedroom", 2, true, playing_state());
+    let mut harness = harness(vec![living_room(), bedroom], WIDE);
+    hide(&mut harness, &CustomKey::Tab(DashboardTab::Sound));
+    start_customising(&mut harness);
+    open_tab(&mut harness, Text::TabSound);
+    harness.get_by_label("Bedroom").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state().dashboard.view.tab, DashboardTab::Listen);
+}
+
+/// A tab the receiver's data emptied stays remembered; only the user's hiding moves it.
+#[test]
+fn a_tab_emptied_by_the_receiver_stays_remembered() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    {
+        let signal = &mut harness.state_mut().devices[0].state.signal;
+        signal.input_format = Some("---".to_owned());
+        signal.sample_rate = Some("NON".to_owned());
+        signal.channel_layout = Some("---".to_owned());
+        signal.input_resolution = Some("---".to_owned());
+        signal.output_resolution = Some("---".to_owned());
+    }
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabZone2))
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Hide)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(hidden_keys(&harness).contains("tab.zone2"));
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Signal)
+    );
+}
+
+/// A keyboard user sees which chip has the focus before pressing Space.
+#[test]
+fn a_focused_chip_shows_the_focus_ring() {
+    const FOCUS_RING_WIDTH: f32 = 2.0;
+    fn ring_colours(harness: &Harness<'_, Fixture>) -> Vec<eframe::egui::Color32> {
+        fn walk(shape: &eframe::egui::Shape, out: &mut Vec<eframe::egui::Color32>) {
+            match shape {
+                eframe::egui::Shape::Rect(rect) if rect.stroke.width == FOCUS_RING_WIDTH => {
+                    out.push(rect.stroke.color)
+                }
+                eframe::egui::Shape::Vec(shapes) => {
+                    shapes.iter().for_each(|inner| walk(inner, out))
+                }
+                _ => {}
+            }
+        }
+        let mut colours = Vec::new();
+        for clipped in &harness.output().shapes {
+            walk(&clipped.shape, &mut colours);
+        }
+        colours
+    }
+    let accent = Tokens::dark().accent;
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    start_customising(&mut harness);
+    assert!(!ring_colours(&harness).contains(&accent));
+    harness
+        .get_by_role_and_label(Role::CheckBox, &show_label(english(Text::InputFormat)))
+        .focus();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(ring_colours(&harness).contains(&accent));
+}
+
+/// Inside a hidden section a row's menu brings the section back instead of hiding the row too.
+#[test]
+fn a_row_in_a_hidden_section_offers_to_show_it_again() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    hide(&mut harness, &CustomKey::Section(SectionId::SignalLine));
+    start_customising(&mut harness);
+    pick_from_context_menu(&mut harness, "Dolby Atmos", Text::ShowAgain);
+    assert!(!hidden_keys(&harness).contains("section.signal_line"));
+    assert!(!hidden_keys(&harness).contains("item.signal_line"));
+}
+
+/// Switching receivers while customising settles the tab against the receiver being edited,
+/// not the one switched to.
+#[test]
+fn a_switch_while_customising_settles_against_the_edited_receiver() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![living_room(), bedroom_of_another_model()],
+        WIDE,
+    );
+    harness
+        .state_mut()
+        .dashboard
+        .customisations
+        .entry("Other".to_owned())
+        .or_default()
+        .hide(&CustomKey::Tab(DashboardTab::Sound));
+    start_customising(&mut harness);
+    harness.get_by_label("Bedroom").click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(LIVING_ROOM).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(tab_is_chosen(&harness, Text::TabSound));
+    assert_eq!(harness.state().dashboard.view.tab, DashboardTab::Sound);
+}
+
+/// A remembered tab the stored customisation hides gives way at start, so the next Customise
+/// does not jump to it.
+#[test]
+fn a_hidden_remembered_tab_gives_way_at_start() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(
+        folder.path().join("denon-desktop.state.toml"),
+        "dashboard_tab = \"device\"
+
+[customisations.Test]
+hidden = [\"section.device\"]
+",
+    )
+    .expect("write");
+    let mut harness = harness_in(vec![living_room()], Language::English, WIDE, folder.path());
+    start_customising(&mut harness);
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+}
+
+/// A hidden tab looked at while customising never replaces the remembered tab.
+#[test]
+fn looking_at_a_hidden_tab_keeps_the_remembered_one() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    hide(&mut harness, &CustomKey::Tab(DashboardTab::Sound));
+    start_customising(&mut harness);
+    open_tab(&mut harness, Text::TabSound);
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Signal)
+    );
+}
+
+/// A visible tab picked while customising is remembered at Done.
+#[test]
+fn a_tab_picked_while_customising_is_remembered_at_done() {
+    let mut harness = harness_for(playing_state());
+    start_customising(&mut harness);
+    open_tab(&mut harness, Text::TabSignal);
+    harness.get_by_label(english(Text::CustomiseDone)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Signal)
+    );
+}
+
+/// The left button still moves the volume slider.
+#[test]
+fn the_left_button_moves_the_volume() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    harness
+        .get_all_by_role(Role::Slider)
+        .next()
+        .expect("volume slider")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let volume_sets = harness
+        .state()
+        .actions
+        .iter()
+        .filter(|(_, action)| matches!(action, Action::SetVolume { .. }))
+        .count();
+    assert!(volume_sets > 0, "{:?}", harness.state().actions);
 }

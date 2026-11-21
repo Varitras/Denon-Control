@@ -1,0 +1,1143 @@
+//! The dashboard as data: every tab, section and item has a fixed identity, so what is shown is
+//! decided and filtered in the model while the UI only draws.
+
+use denon_core::{Channel, DeviceDetailKind, KnownChannel, SoundDetailKind, Zone};
+
+use super::dashboard::{
+    DashboardTab, shows_audyssey_values, shows_tone_levels, shows_zone2_controls, signal_chips,
+    signal_line, tabs_for,
+};
+use super::device::DeviceModel;
+use super::device_details::{
+    DetailRow, device_detail_rows, label as device_detail_label, signal_detail_rows,
+};
+use super::sound_details::{label as sound_detail_label, sound_detail_rows};
+use super::zone2_settings::{zone2_setting_rows, zone2_steppers};
+use crate::text::Text;
+
+/// Subwoofer level rows: the receiver reports up to four subwoofers (`SW` to `SW4`).
+#[cfg(test)]
+const SUBWOOFER_NUMBERS: std::ops::RangeInclusive<u8> = 1..=4;
+const KEY_SEPARATOR: char = '.';
+const TAB_PREFIX: &str = "tab";
+const SECTION_PREFIX: &str = "section";
+const ITEM_PREFIX: &str = "item";
+/// The key name `item_key` gives `ItemId::ChannelLevel`.
+#[cfg(test)]
+const CHANNEL_LEVEL_NAME: &str = "channel_level";
+
+#[cfg(test)]
+const ZONES: [Zone; 2] = [Zone::Main, Zone::Zone2];
+
+/// A signal value shown as a status chip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SignalValue {
+    InputFormat,
+    SampleRate,
+    ChannelLayout,
+    InputResolution,
+    OutputResolution,
+}
+
+impl SignalValue {
+    pub fn label(self) -> Text {
+        match self {
+            Self::InputFormat => Text::InputFormat,
+            Self::SampleRate => Text::SampleRate,
+            Self::ChannelLayout => Text::ChannelLayout,
+            Self::InputResolution => Text::InputResolution,
+            Self::OutputResolution => Text::OutputResolution,
+        }
+    }
+
+    #[cfg(test)]
+    pub const ALL: [Self; 5] = [
+        Self::InputFormat,
+        Self::SampleRate,
+        Self::ChannelLayout,
+        Self::InputResolution,
+        Self::OutputResolution,
+    ];
+}
+
+/// A network service or lock the Device tab shows as a status chip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ServiceKind {
+    AirPlay,
+    SpotifyConnect,
+    SetupLock,
+    MenuLock,
+}
+
+impl ServiceKind {
+    #[cfg(test)]
+    pub const ALL: [Self; 4] = [
+        Self::AirPlay,
+        Self::SpotifyConnect,
+        Self::SetupLock,
+        Self::MenuLock,
+    ];
+}
+
+/// One row of the zone 2 settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Zone2Row {
+    Bass,
+    Treble,
+    FrontLeft,
+    FrontRight,
+    Channels,
+    HighPass,
+    HdmiAudio,
+    AutoStandby,
+}
+
+impl Zone2Row {
+    #[cfg(test)]
+    pub const ALL: [Self; 8] = [
+        Self::Bass,
+        Self::Treble,
+        Self::FrontLeft,
+        Self::FrontRight,
+        Self::Channels,
+        Self::HighPass,
+        Self::HdmiAudio,
+        Self::AutoStandby,
+    ];
+}
+
+/// A channel level row: a channel the receiver names that this program does not know keeps its
+/// token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelKey {
+    Known(KnownChannel),
+    Raw(String),
+}
+
+/// One drawable row, chip or block of the dashboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemId {
+    SignalLine,
+    /// The Listen tab's copies of the Sound card's rows: hidden separately.
+    ListenSoundMode,
+    ListenDiracSlot,
+    Power(Zone),
+    ZoneOffNotice(Zone),
+    Volume(Zone),
+    Mute(Zone),
+    Source(Zone),
+    QuickSelect(Zone),
+    Sleep(Zone),
+    Zone2Line,
+    SoundMode,
+    DiracSlot,
+    DiracFilter,
+    ToneControl,
+    Bass,
+    Treble,
+    Subwoofer(u8),
+    SubwooferMode,
+    Lfe,
+    AudysseyValues,
+    AudysseyNote,
+    SoundDetail(SoundDetailKind),
+    ChannelLevel(ChannelKey),
+    NowPlayingInfo,
+    MusicSource,
+    Playback,
+    Library,
+    SignalChip(SignalValue),
+    DeviceDetail(DeviceDetailKind),
+    InputSignalGrid,
+    ActiveSpeakersGrid,
+    Zone2Setting(Zone2Row),
+    Dimmer,
+    AutoStandby,
+    EcoChip,
+    Service(ServiceKind),
+}
+
+/// A card or a sub-section inside one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SectionId {
+    SignalLine,
+    MainZone,
+    Zone2,
+    ListenSound,
+    NowPlaying,
+    Sound,
+    Audyssey,
+    SoundDetails,
+    ChannelLevels,
+    Signal,
+    InputSignal,
+    ActiveSpeakers,
+    Device,
+}
+
+impl SectionId {
+    #[cfg(test)]
+    pub const ALL: [Self; 13] = [
+        Self::SignalLine,
+        Self::MainZone,
+        Self::Zone2,
+        Self::ListenSound,
+        Self::NowPlaying,
+        Self::Sound,
+        Self::Audyssey,
+        Self::SoundDetails,
+        Self::ChannelLevels,
+        Self::Signal,
+        Self::InputSignal,
+        Self::ActiveSpeakers,
+        Self::Device,
+    ];
+}
+
+/// What a customisation names: a whole tab, a section or one item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CustomKey {
+    Tab(DashboardTab),
+    Section(SectionId),
+    Item(ItemId),
+}
+
+impl CustomKey {
+    /// The stable text stored in the state file; never built from a display text.
+    pub fn key(&self) -> String {
+        match self {
+            Self::Tab(tab) => joined(TAB_PREFIX, &snake_case(tab)),
+            Self::Section(section) => joined(SECTION_PREFIX, &snake_case(section)),
+            Self::Item(item) => joined(ITEM_PREFIX, &item_key(item)),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn from_key(key: &str) -> Option<CustomKey> {
+        let (prefix, rest) = key.split_once(KEY_SEPARATOR)?;
+        match prefix {
+            TAB_PREFIX => DashboardTab::ALL
+                .into_iter()
+                .find(|tab| snake_case(tab) == rest)
+                .map(Self::Tab),
+            SECTION_PREFIX => SectionId::ALL
+                .into_iter()
+                .find(|section| snake_case(section) == rest)
+                .map(Self::Section),
+            ITEM_PREFIX => item_from_key(rest).map(Self::Item),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+fn item_from_key(rest: &str) -> Option<ItemId> {
+    if let Some(token) = rest
+        .strip_prefix(CHANNEL_LEVEL_NAME)
+        .and_then(|after| after.strip_prefix(KEY_SEPARATOR))
+    {
+        let channel = Channel::from_token(&token.to_uppercase());
+        return Some(ItemId::ChannelLevel(channel_key(&channel)));
+    }
+    every_item().into_iter().find(|item| item_key(item) == rest)
+}
+
+/// The variant name, then its payload: `sound_detail.dialogue_enhancer`, `power.zone2`.
+fn item_key(item: &ItemId) -> String {
+    let debug = format!("{item:?}");
+    let variant = debug.split('(').next().unwrap_or_default();
+    let name = words_joined(variant);
+    match item_payload(item) {
+        Some(payload) => joined(&name, &payload),
+        None => name,
+    }
+}
+
+fn item_payload(item: &ItemId) -> Option<String> {
+    match item {
+        ItemId::Power(zone)
+        | ItemId::ZoneOffNotice(zone)
+        | ItemId::Volume(zone)
+        | ItemId::Mute(zone)
+        | ItemId::Source(zone)
+        | ItemId::QuickSelect(zone)
+        | ItemId::Sleep(zone) => Some(snake_case(zone)),
+        ItemId::Subwoofer(number) => Some(number.to_string()),
+        ItemId::SoundDetail(kind) => Some(snake_case(kind)),
+        // Known and unknown channels share the token, so a channel learnt later keeps its key.
+        ItemId::ChannelLevel(ChannelKey::Known(channel)) => Some(channel.token().to_lowercase()),
+        ItemId::ChannelLevel(ChannelKey::Raw(token)) => Some(token.to_lowercase()),
+        ItemId::SignalChip(value) => Some(snake_case(value)),
+        ItemId::DeviceDetail(kind) => Some(snake_case(kind)),
+        ItemId::Zone2Setting(kind) => Some(snake_case(kind)),
+        ItemId::Service(kind) => Some(snake_case(kind)),
+        _ => None,
+    }
+}
+
+fn joined(first: &str, second: &str) -> String {
+    format!("{first}{KEY_SEPARATOR}{second}")
+}
+
+/// `FrontLeft` → `front_left`, `Zone2` → `zone2`; from the Rust name, never from a display text.
+fn snake_case(value: &impl std::fmt::Debug) -> String {
+    words_joined(&format!("{value:?}"))
+}
+
+fn words_joined(name: &str) -> String {
+    let mut result = String::new();
+    for (index, character) in name.chars().enumerate() {
+        let starts_word = character.is_uppercase() && index > 0;
+        if starts_word {
+            result.push('_');
+        }
+        result.extend(character.to_lowercase());
+    }
+    result
+}
+
+/// A card or a sub-section: its items, then its sub-sections.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    pub id: SectionId,
+    pub items: Vec<ItemId>,
+    pub subsections: Vec<Section>,
+}
+
+/// One tab: columns of cards (Listen has two, the others one).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabLayout {
+    pub tab: DashboardTab,
+    pub columns: Vec<Vec<Section>>,
+}
+
+/// The tabs, sections and items that apply to `model` now.
+pub fn dashboard_layout(model: &DeviceModel) -> Vec<TabLayout> {
+    tabs_for(model)
+        .into_iter()
+        .map(|tab| TabLayout {
+            tab,
+            columns: columns(model, tab)
+                .into_iter()
+                .map(|column| column.into_iter().filter(Section::has_content).collect())
+                .collect(),
+        })
+        .collect()
+}
+
+impl Section {
+    fn new(id: SectionId, items: Vec<ItemId>) -> Self {
+        Self {
+            id,
+            items,
+            subsections: Vec::new(),
+        }
+    }
+
+    fn with_subsections(mut self, subsections: Vec<Section>) -> Self {
+        self.subsections = subsections
+            .into_iter()
+            .filter(Section::has_content)
+            .collect();
+        self
+    }
+
+    fn has_content(&self) -> bool {
+        !self.items.is_empty() || !self.subsections.is_empty()
+    }
+}
+
+fn columns(model: &DeviceModel, tab: DashboardTab) -> Vec<Vec<Section>> {
+    match tab {
+        DashboardTab::Listen => vec![
+            vec![
+                signal_line_section(model),
+                zone_section(model, Zone::Main),
+                listen_sound_section(model),
+            ],
+            vec![now_playing_section(model)],
+        ],
+        DashboardTab::Sound => vec![vec![sound_section(model)]],
+        DashboardTab::Signal => vec![vec![signal_section(model)]],
+        DashboardTab::Zone2 => vec![vec![zone_section(model, Zone::Zone2)]],
+        DashboardTab::Device => vec![vec![device_section(model)]],
+    }
+}
+
+fn signal_line_section(model: &DeviceModel) -> Section {
+    let has_line = signal_line(&model.state.signal).is_some();
+    let items = if has_line {
+        vec![ItemId::SignalLine]
+    } else {
+        Vec::new()
+    };
+    Section::new(SectionId::SignalLine, items)
+}
+
+fn has_dirac(model: &DeviceModel) -> bool {
+    model
+        .capabilities
+        .as_ref()
+        .is_some_and(|capabilities| capabilities.has_dirac)
+}
+
+/// The filter of the active Dirac slot, once the receiver reported its type or state.
+fn has_dirac_filter(model: &DeviceModel) -> bool {
+    let audio = &model.state.audio;
+    let Some(Some(active)) = audio.dirac_active_slot else {
+        return false;
+    };
+    audio
+        .dirac_slots
+        .get(&active)
+        .is_some_and(|slot| slot.filter_type.is_some() || slot.filter_loaded.is_some())
+}
+
+fn zone_section(model: &DeviceModel, zone: Zone) -> Section {
+    let mut items = vec![ItemId::Power(zone)];
+    if model.zone_is_on(zone) == Some(false) {
+        items.push(ItemId::ZoneOffNotice(zone));
+    }
+    let hides_controls = zone == Zone::Zone2 && !shows_zone2_controls(model);
+    if !hides_controls {
+        items.extend([
+            ItemId::Volume(zone),
+            ItemId::Mute(zone),
+            ItemId::Source(zone),
+            ItemId::QuickSelect(zone),
+            ItemId::Sleep(zone),
+        ]);
+    }
+    match zone {
+        Zone::Main if model.zone_available(Zone::Zone2) => items.push(ItemId::Zone2Line),
+        Zone::Main => {}
+        Zone::Zone2 => items.extend(zone2_setting_items(model)),
+    }
+    let id = match zone {
+        Zone::Main => SectionId::MainZone,
+        Zone::Zone2 => SectionId::Zone2,
+    };
+    Section::new(id, items)
+}
+
+/// The settings the receiver reported: a model that never answers shows no empty steppers.
+fn zone2_setting_items(model: &DeviceModel) -> Vec<ItemId> {
+    let settings = &model.state.zone2_settings;
+    let steppers = zone2_steppers(settings)
+        .into_iter()
+        .filter(|stepper| stepper.decibels.is_some())
+        .map(|stepper| ItemId::Zone2Setting(stepper.target.row()));
+    let choices = zone2_setting_rows(settings).into_iter().map(|row| row.item);
+    steppers.into_iter().chain(choices).collect()
+}
+
+fn listen_sound_section(model: &DeviceModel) -> Section {
+    let mut items = vec![ItemId::ListenSoundMode];
+    if has_dirac(model) {
+        items.push(ItemId::ListenDiracSlot);
+    }
+    Section::new(SectionId::ListenSound, items)
+}
+
+fn now_playing_section(model: &DeviceModel) -> Section {
+    let media = model.state.media.as_ref();
+    let has_info = media.is_some_and(|media| {
+        [&media.song, &media.artist, &media.album, &media.station]
+            .iter()
+            .any(|value| value.is_some())
+    });
+    let has_source =
+        media.is_some_and(|media| media.source_name.is_some() || media.source_id.is_some());
+    let has_playback = model.state.playback.is_some();
+    let items = [
+        (has_info, ItemId::NowPlayingInfo),
+        (has_source, ItemId::MusicSource),
+        (has_playback, ItemId::Playback),
+        (true, ItemId::Library),
+    ]
+    .into_iter()
+    .filter_map(|(shown, item)| shown.then_some(item))
+    .collect();
+    Section::new(SectionId::NowPlaying, items)
+}
+
+fn sound_section(model: &DeviceModel) -> Section {
+    let audio = &model.state.audio;
+    let mut items = vec![ItemId::SoundMode];
+    if has_dirac(model) {
+        items.push(ItemId::DiracSlot);
+        if has_dirac_filter(model) {
+            items.push(ItemId::DiracFilter);
+        }
+    }
+    items.push(ItemId::ToneControl);
+    if shows_tone_levels(audio) {
+        items.extend([ItemId::Bass, ItemId::Treble]);
+    }
+    items.extend(
+        audio
+            .subwoofer_levels
+            .keys()
+            .copied()
+            .map(ItemId::Subwoofer),
+    );
+    items.extend([ItemId::SubwooferMode, ItemId::Lfe]);
+    let audyssey = if shows_audyssey_values(audio) {
+        ItemId::AudysseyValues
+    } else {
+        ItemId::AudysseyNote
+    };
+    let details = sound_detail_rows(audio)
+        .into_iter()
+        .map(|row| row.item)
+        .collect();
+    let levels = audio
+        .channel_volumes
+        .keys()
+        .map(|channel| ItemId::ChannelLevel(channel_key(channel)))
+        .collect();
+    Section::new(SectionId::Sound, items).with_subsections(vec![
+        Section::new(SectionId::Audyssey, vec![audyssey]),
+        Section::new(SectionId::SoundDetails, details),
+        Section::new(SectionId::ChannelLevels, levels),
+    ])
+}
+
+fn channel_key(channel: &Channel) -> ChannelKey {
+    match channel {
+        Channel::Known(known) => ChannelKey::Known(*known),
+        Channel::Unknown(token) => ChannelKey::Raw(token.clone()),
+    }
+}
+
+/// Read-only rows are chips; the Signal card shows its chips before its settings.
+fn signal_section(model: &DeviceModel) -> Section {
+    let chips = signal_chips(&model.state.signal)
+        .into_iter()
+        .map(|(value, _)| ItemId::SignalChip(value));
+    let (settable, read_only) = split_by_control(signal_detail_rows(&model.state.device));
+    let items = chips.chain(read_only).chain(settable).collect();
+    let grids = if model.state.speaker_map.is_some() {
+        vec![
+            Section::new(SectionId::InputSignal, vec![ItemId::InputSignalGrid]),
+            Section::new(SectionId::ActiveSpeakers, vec![ItemId::ActiveSpeakersGrid]),
+        ]
+    } else {
+        Vec::new()
+    };
+    Section::new(SectionId::Signal, items).with_subsections(grids)
+}
+
+/// The Device card shows its settings before its chips.
+fn device_section(model: &DeviceModel) -> Section {
+    let (settable, read_only) = split_by_control(device_detail_rows(&model.state.device));
+    let items = [ItemId::Dimmer, ItemId::AutoStandby]
+        .into_iter()
+        .chain(settable)
+        .chain([ItemId::EcoChip])
+        .chain(read_only)
+        .collect();
+    Section::new(SectionId::Device, items)
+}
+
+fn split_by_control(rows: Vec<DetailRow>) -> (Vec<ItemId>, Vec<ItemId>) {
+    let (settable, read_only): (Vec<DetailRow>, Vec<DetailRow>) =
+        rows.into_iter().partition(|row| row.control.is_some());
+    let items = |rows: Vec<DetailRow>| rows.into_iter().map(|row| row.item).collect();
+    (items(settable), items(read_only))
+}
+
+/// Read-only values are status chips: the signal values, the ECO mode, the Dirac filter and the
+/// detail rows the receiver takes no set for.
+pub fn is_chip(model: &DeviceModel, item: &ItemId) -> bool {
+    match item {
+        ItemId::SignalChip(_) | ItemId::EcoChip | ItemId::DiracFilter | ItemId::Service(_) => true,
+        ItemId::DeviceDetail(_) => detail_row(model, item).is_some_and(|row| row.control.is_none()),
+        _ => false,
+    }
+}
+
+/// The detail row (Signal, Device or zone 2 card) that draws `item`.
+pub fn detail_row(model: &DeviceModel, item: &ItemId) -> Option<DetailRow> {
+    let device = &model.state.device;
+    signal_detail_rows(device)
+        .into_iter()
+        .chain(device_detail_rows(device))
+        .chain(zone2_setting_rows(&model.state.zone2_settings))
+        .find(|row| &row.item == item)
+}
+
+impl From<&ChannelKey> for Channel {
+    fn from(key: &ChannelKey) -> Self {
+        match key {
+            ChannelKey::Known(known) => Channel::Known(*known),
+            ChannelKey::Raw(token) => Channel::from_token(token),
+        }
+    }
+}
+
+/// What the user reads as a part's name: in its checkbox and its menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PartName {
+    Text(Text),
+    /// "Subwoofer 2".
+    Numbered(Text, u8),
+    /// A channel's own token ("FL", or one this program does not know).
+    Token(String),
+}
+
+pub fn part_name(key: &CustomKey) -> PartName {
+    match key {
+        CustomKey::Tab(tab) => PartName::Text(tab.title()),
+        CustomKey::Section(section) => PartName::Text(section_name(*section)),
+        CustomKey::Item(item) => item_name(item),
+    }
+}
+
+fn section_name(section: SectionId) -> Text {
+    match section {
+        SectionId::SignalLine => Text::SignalLine,
+        SectionId::MainZone => Text::MainZone,
+        SectionId::Zone2 => Text::Zone2,
+        SectionId::ListenSound | SectionId::Sound => Text::Sound,
+        SectionId::NowPlaying => Text::NowPlaying,
+        SectionId::Audyssey => Text::Audyssey,
+        SectionId::SoundDetails => Text::SoundDetails,
+        SectionId::ChannelLevels => Text::ChannelLevels,
+        SectionId::Signal => Text::Signal,
+        SectionId::InputSignal => Text::InputSignal,
+        SectionId::ActiveSpeakers => Text::ActiveSpeakers,
+        SectionId::Device => Text::Device,
+    }
+}
+
+fn item_name(item: &ItemId) -> PartName {
+    let text = match item {
+        ItemId::Subwoofer(number) => return PartName::Numbered(Text::Subwoofer, *number),
+        ItemId::ChannelLevel(ChannelKey::Known(channel)) => {
+            return PartName::Token(channel.token().to_owned());
+        }
+        ItemId::ChannelLevel(ChannelKey::Raw(token)) => return PartName::Token(token.clone()),
+        ItemId::SignalLine => Text::SignalLine,
+        ItemId::ListenSoundMode | ItemId::SoundMode => Text::SoundMode,
+        ItemId::ListenDiracSlot | ItemId::DiracSlot => Text::DiracSlot,
+        ItemId::Power(_) => Text::Power,
+        ItemId::ZoneOffNotice(_) => Text::ZoneIsOff,
+        ItemId::Volume(_) => Text::Volume,
+        ItemId::Mute(_) => Text::Mute,
+        ItemId::Source(_) => Text::Source,
+        ItemId::QuickSelect(_) => Text::QuickSelect,
+        ItemId::Sleep(_) => Text::SleepTimer,
+        ItemId::Zone2Line => Text::Zone2Line,
+        ItemId::DiracFilter => Text::DiracFilter,
+        ItemId::ToneControl => Text::ToneControl,
+        ItemId::Bass => Text::Bass,
+        ItemId::Treble => Text::Treble,
+        ItemId::SubwooferMode => Text::SubwooferMode,
+        ItemId::Lfe => Text::Lfe,
+        ItemId::AudysseyValues | ItemId::AudysseyNote => Text::Audyssey,
+        ItemId::SoundDetail(kind) => sound_detail_label(*kind),
+        ItemId::NowPlayingInfo => Text::TrackDetails,
+        ItemId::MusicSource => Text::MusicSource,
+        ItemId::Playback => Text::Playback,
+        ItemId::Library => Text::LibraryPart,
+        ItemId::SignalChip(value) => value.label(),
+        ItemId::DeviceDetail(kind) => device_detail_label(*kind),
+        ItemId::InputSignalGrid => Text::InputSignal,
+        ItemId::ActiveSpeakersGrid => Text::ActiveSpeakers,
+        ItemId::Zone2Setting(row) => zone2_row_name(*row),
+        ItemId::Dimmer => Text::Dimmer,
+        ItemId::AutoStandby => Text::AutoStandby,
+        ItemId::EcoChip => Text::EcoMode,
+        ItemId::Service(kind) => service_name(*kind),
+    };
+    PartName::Text(text)
+}
+
+fn zone2_row_name(row: Zone2Row) -> Text {
+    match row {
+        Zone2Row::Bass => Text::Bass,
+        Zone2Row::Treble => Text::Treble,
+        Zone2Row::FrontLeft => Text::FrontLeft,
+        Zone2Row::FrontRight => Text::FrontRight,
+        Zone2Row::Channels => Text::Zone2Channels,
+        Zone2Row::HighPass => Text::HighPassFilter,
+        Zone2Row::HdmiAudio => Text::HdmiAudio,
+        Zone2Row::AutoStandby => Text::AutoStandby,
+    }
+}
+
+fn service_name(kind: ServiceKind) -> Text {
+    match kind {
+        ServiceKind::AirPlay => Text::AirPlay,
+        ServiceKind::SpotifyConnect => Text::SpotifyConnect,
+        ServiceKind::SetupLock => Text::SetupLock,
+        ServiceKind::MenuLock => Text::MenuLock,
+    }
+}
+
+/// Every item with a closed set of identities; raw channels are open and not listed.
+#[cfg(test)]
+fn every_item() -> Vec<ItemId> {
+    let mut items = vec![
+        ItemId::SignalLine,
+        ItemId::ListenSoundMode,
+        ItemId::ListenDiracSlot,
+        ItemId::Zone2Line,
+        ItemId::SoundMode,
+        ItemId::DiracSlot,
+        ItemId::DiracFilter,
+        ItemId::ToneControl,
+        ItemId::Bass,
+        ItemId::Treble,
+        ItemId::SubwooferMode,
+        ItemId::Lfe,
+        ItemId::AudysseyValues,
+        ItemId::AudysseyNote,
+        ItemId::NowPlayingInfo,
+        ItemId::MusicSource,
+        ItemId::Playback,
+        ItemId::Library,
+        ItemId::InputSignalGrid,
+        ItemId::ActiveSpeakersGrid,
+        ItemId::Dimmer,
+        ItemId::AutoStandby,
+        ItemId::EcoChip,
+    ];
+    for zone in ZONES {
+        items.extend([
+            ItemId::Power(zone),
+            ItemId::ZoneOffNotice(zone),
+            ItemId::Volume(zone),
+            ItemId::Mute(zone),
+            ItemId::Source(zone),
+            ItemId::QuickSelect(zone),
+            ItemId::Sleep(zone),
+        ]);
+    }
+    items.extend(SUBWOOFER_NUMBERS.map(ItemId::Subwoofer));
+    items.extend(SoundDetailKind::ALL.map(ItemId::SoundDetail));
+    items.extend(
+        KnownChannel::ALL
+            .iter()
+            .map(|channel| ItemId::ChannelLevel(ChannelKey::Known(*channel))),
+    );
+    items.extend(SignalValue::ALL.map(ItemId::SignalChip));
+    items.extend(DeviceDetailKind::ALL.map(ItemId::DeviceDetail));
+    items.extend(Zone2Row::ALL.map(ItemId::Zone2Setting));
+    items.extend(ServiceKind::ALL.map(ItemId::Service));
+    items
+}
+
+/// Every tab, section and closed item key.
+#[cfg(test)]
+fn every_custom_key() -> Vec<CustomKey> {
+    DashboardTab::ALL
+        .map(CustomKey::Tab)
+        .into_iter()
+        .chain(SectionId::ALL.map(CustomKey::Section))
+        .chain(every_item().into_iter().map(CustomKey::Item))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, HashSet};
+
+    use denon_core::{
+        Availability, Capabilities, Channel, ChannelLevel, ConnectionState, DiracSlotState,
+        NO_SAMPLE_RATE, ReceiverState, Snapshot, SoundDetail, SpeakerMap,
+    };
+
+    use super::*;
+
+    fn capabilities(zones: u8, has_dirac: bool) -> Capabilities {
+        Capabilities {
+            model: "Test".to_owned(),
+            mac: None,
+            zones,
+            has_dirac,
+            has_audyssey: true,
+            maximum_volume: None,
+            supported_commands: Default::default(),
+            sources: Vec::new(),
+            quick_select_slots: None,
+        }
+    }
+
+    fn level() -> ChannelLevel {
+        ChannelLevel::from_telnet("50").expect("0 dB")
+    }
+
+    fn fixture_state() -> ReceiverState {
+        let mut state = ReceiverState::default();
+        state.main.power = Some(true);
+        state.zone2.power = Some(true);
+        state.audio.tone_control = Some(true);
+        state.audio.audyssey_calibrated = Some(true);
+        state.audio.dirac_active_slot = Some(Some(1));
+        state.audio.dirac_slots = BTreeMap::from([(
+            1,
+            DiracSlotState {
+                filter_loaded: Some(true),
+                ..DiracSlotState::default()
+            },
+        )]);
+        state.zone2_settings.bass = Some(0);
+        state.zone2_settings.treble = Some(0);
+        state.audio.subwoofer_levels = BTreeMap::from([(1, level())]);
+        state.audio.channel_volumes = BTreeMap::from([
+            (Channel::Known(KnownChannel::FrontLeft), level()),
+            (Channel::from_token("XYZ"), level()),
+        ]);
+        state.signal.input_format = Some("PCM".to_owned());
+        state.speaker_map = Some(SpeakerMap {
+            input_signal: Vec::new(),
+            active_speakers: Vec::new(),
+            skipped_entries: 0,
+        });
+        state
+    }
+
+    fn model_with(zones: u8, has_dirac: bool, state: ReceiverState) -> DeviceModel {
+        DeviceModel::from_snapshot(
+            "Test",
+            Snapshot {
+                connection: ConnectionState::Online,
+                state,
+                capabilities: Some(capabilities(zones, has_dirac)),
+            },
+        )
+    }
+
+    fn fixture() -> DeviceModel {
+        model_with(2, true, fixture_state())
+    }
+
+    fn tab(model: &DeviceModel, wanted: DashboardTab) -> TabLayout {
+        dashboard_layout(model)
+            .into_iter()
+            .find(|layout| layout.tab == wanted)
+            .unwrap_or_else(|| panic!("{wanted:?} in the layout"))
+    }
+
+    fn card(model: &DeviceModel, wanted: DashboardTab, id: SectionId) -> Section {
+        tab(model, wanted)
+            .columns
+            .into_iter()
+            .flatten()
+            .find(|section| section.id == id)
+            .unwrap_or_else(|| panic!("{id:?} on {wanted:?}"))
+    }
+
+    fn ids(sections: &[Section]) -> Vec<SectionId> {
+        sections.iter().map(|section| section.id).collect()
+    }
+
+    #[test]
+    fn the_layout_lists_every_tab_for_a_receiver_with_zone2() {
+        let tabs: Vec<DashboardTab> = dashboard_layout(&fixture())
+            .iter()
+            .map(|layout| layout.tab)
+            .collect();
+        assert_eq!(
+            tabs,
+            [
+                DashboardTab::Listen,
+                DashboardTab::Sound,
+                DashboardTab::Signal,
+                DashboardTab::Zone2,
+                DashboardTab::Device
+            ]
+        );
+        let single_zone = model_with(1, true, fixture_state());
+        assert!(
+            dashboard_layout(&single_zone)
+                .iter()
+                .all(|layout| layout.tab != DashboardTab::Zone2)
+        );
+    }
+
+    #[test]
+    fn the_listen_tab_has_controls_beside_now_playing() {
+        let listen = tab(&fixture(), DashboardTab::Listen);
+        let columns: Vec<Vec<SectionId>> =
+            listen.columns.iter().map(|column| ids(column)).collect();
+        assert_eq!(
+            columns,
+            [
+                vec![
+                    SectionId::SignalLine,
+                    SectionId::MainZone,
+                    SectionId::ListenSound
+                ],
+                vec![SectionId::NowPlaying]
+            ]
+        );
+        assert_eq!(
+            card(&fixture(), DashboardTab::Listen, SectionId::MainZone).items,
+            [
+                ItemId::Power(Zone::Main),
+                ItemId::Volume(Zone::Main),
+                ItemId::Mute(Zone::Main),
+                ItemId::Source(Zone::Main),
+                ItemId::QuickSelect(Zone::Main),
+                ItemId::Sleep(Zone::Main),
+                ItemId::Zone2Line,
+            ]
+        );
+        assert_eq!(
+            card(&fixture(), DashboardTab::Listen, SectionId::ListenSound).items,
+            [ItemId::ListenSoundMode, ItemId::ListenDiracSlot]
+        );
+        assert_eq!(
+            card(&fixture(), DashboardTab::Listen, SectionId::NowPlaying).items,
+            [ItemId::Library]
+        );
+    }
+
+    #[test]
+    fn the_sound_tab_items_for_the_fixture() {
+        let sound = card(&fixture(), DashboardTab::Sound, SectionId::Sound);
+        assert_eq!(
+            sound.items,
+            [
+                ItemId::SoundMode,
+                ItemId::DiracSlot,
+                ItemId::DiracFilter,
+                ItemId::ToneControl,
+                ItemId::Bass,
+                ItemId::Treble,
+                ItemId::Subwoofer(1),
+                ItemId::SubwooferMode,
+                ItemId::Lfe,
+            ]
+        );
+        assert_eq!(
+            ids(&sound.subsections),
+            [SectionId::Audyssey, SectionId::ChannelLevels]
+        );
+        assert_eq!(sound.subsections[0].items, [ItemId::AudysseyValues]);
+        assert_eq!(
+            sound.subsections[1].items,
+            [
+                ItemId::ChannelLevel(ChannelKey::Known(KnownChannel::FrontLeft)),
+                ItemId::ChannelLevel(ChannelKey::Raw("XYZ".to_owned())),
+            ]
+        );
+    }
+
+    #[test]
+    fn tone_control_off_drops_bass_and_treble() {
+        let mut state = fixture_state();
+        state.audio.tone_control = Some(false);
+        let sound = card(
+            &model_with(2, true, state),
+            DashboardTab::Sound,
+            SectionId::Sound,
+        );
+        assert!(!sound.items.contains(&ItemId::Bass));
+        assert!(!sound.items.contains(&ItemId::Treble));
+    }
+
+    #[test]
+    fn an_uncalibrated_audyssey_is_one_note() {
+        let mut state = fixture_state();
+        state.audio.audyssey_calibrated = Some(false);
+        let sound = card(
+            &model_with(2, true, state),
+            DashboardTab::Sound,
+            SectionId::Sound,
+        );
+        assert_eq!(sound.subsections[0].items, [ItemId::AudysseyNote]);
+    }
+
+    #[test]
+    fn a_reported_sound_detail_is_an_item_unless_the_mode_does_not_offer_it() {
+        let mut state = fixture_state();
+        state.audio.sound_details = BTreeMap::from([
+            (SoundDetailKind::BassSync, SoundDetail::BassSync(0)),
+            (SoundDetailKind::GraphicEq, SoundDetail::GraphicEq(false)),
+        ]);
+        state.audio.sound_detail_availability =
+            BTreeMap::from([(SoundDetailKind::GraphicEq, Availability::NotAvailable)]);
+        let sound = card(
+            &model_with(2, true, state),
+            DashboardTab::Sound,
+            SectionId::Sound,
+        );
+        let details = sound
+            .subsections
+            .iter()
+            .find(|section| section.id == SectionId::SoundDetails)
+            .expect("sound details");
+        assert_eq!(
+            details.items,
+            [ItemId::SoundDetail(SoundDetailKind::BassSync)]
+        );
+    }
+
+    #[test]
+    fn without_dirac_there_is_no_dirac_row() {
+        let sound = card(
+            &model_with(2, false, fixture_state()),
+            DashboardTab::Sound,
+            SectionId::Sound,
+        );
+        assert!(!sound.items.contains(&ItemId::DiracSlot));
+        assert!(!sound.items.contains(&ItemId::DiracFilter));
+    }
+
+    #[test]
+    fn zone2_off_keeps_power_notice_and_settings() {
+        let mut state = fixture_state();
+        state.zone2.power = Some(false);
+        let zone2 = card(
+            &model_with(2, true, state),
+            DashboardTab::Zone2,
+            SectionId::Zone2,
+        );
+        assert_eq!(
+            zone2.items,
+            [
+                ItemId::Power(Zone::Zone2),
+                ItemId::ZoneOffNotice(Zone::Zone2),
+                ItemId::Zone2Setting(Zone2Row::Bass),
+                ItemId::Zone2Setting(Zone2Row::Treble),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_signal_tab_shows_known_chips_and_the_speaker_grids() {
+        let mut state = fixture_state();
+        state.signal.sample_rate = Some(NO_SAMPLE_RATE.to_owned());
+        let signal = card(
+            &model_with(2, true, state),
+            DashboardTab::Signal,
+            SectionId::Signal,
+        );
+        assert_eq!(
+            signal.items,
+            [
+                ItemId::SignalChip(SignalValue::InputFormat),
+                ItemId::SignalChip(SignalValue::ChannelLayout),
+                ItemId::SignalChip(SignalValue::InputResolution),
+                ItemId::SignalChip(SignalValue::OutputResolution),
+            ]
+        );
+        assert_eq!(
+            ids(&signal.subsections),
+            [SectionId::InputSignal, SectionId::ActiveSpeakers]
+        );
+    }
+
+    #[test]
+    fn the_device_tab_lists_its_settings_and_chips() {
+        let device = card(&fixture(), DashboardTab::Device, SectionId::Device);
+        assert_eq!(
+            device.items,
+            [
+                ItemId::Dimmer,
+                ItemId::AutoStandby,
+                ItemId::EcoChip,
+                ItemId::Service(ServiceKind::AirPlay),
+                ItemId::Service(ServiceKind::SpotifyConnect),
+                ItemId::Service(ServiceKind::SetupLock),
+                ItemId::Service(ServiceKind::MenuLock),
+            ]
+        );
+    }
+
+    /// Hiding a row on Listen must not take it off the Sound tab as well.
+    #[test]
+    fn no_item_appears_in_two_sections() {
+        let mut keys: Vec<String> = Vec::new();
+        for tab in dashboard_layout(&fixture()) {
+            for section in tab.columns.iter().flatten() {
+                collect_item_keys(section, &mut keys);
+            }
+        }
+        let unique: HashSet<&String> = keys.iter().collect();
+        assert_eq!(unique.len(), keys.len(), "{keys:?}");
+    }
+
+    fn collect_item_keys(section: &Section, keys: &mut Vec<String>) {
+        keys.extend(
+            section
+                .items
+                .iter()
+                .map(|item| CustomKey::Item(item.clone()).key()),
+        );
+        for subsection in &section.subsections {
+            collect_item_keys(subsection, keys);
+        }
+    }
+
+    /// The stored keys never change with a renamed Rust name: every key is pinned here.
+    #[test]
+    fn every_key_is_pinned() {
+        let keys: Vec<String> = every_custom_key().iter().map(CustomKey::key).collect();
+        let pinned: Vec<&str> = PINNED_KEYS.lines().collect();
+        assert_eq!(keys, pinned);
+    }
+
+    const PINNED_KEYS: &str = include_str!("custom_keys.txt");
+
+    /// A channel the program learns later keeps the key it was stored under as an unknown one.
+    #[test]
+    fn an_unknown_channel_keeps_its_key_once_known() {
+        let raw = CustomKey::Item(ItemId::ChannelLevel(ChannelKey::Raw("TFL".to_owned())));
+        let known = CustomKey::Item(ItemId::ChannelLevel(ChannelKey::Known(
+            KnownChannel::TopFrontLeft,
+        )));
+        assert_eq!(raw.key(), known.key());
+    }
+
+    #[test]
+    fn every_key_round_trips() {
+        let raw = CustomKey::Item(ItemId::ChannelLevel(ChannelKey::Raw("XYZ".to_owned())));
+        for custom_key in every_custom_key().into_iter().chain([raw]) {
+            assert_eq!(
+                CustomKey::from_key(&custom_key.key()),
+                Some(custom_key.clone()),
+                "{custom_key:?} as {:?}",
+                custom_key.key()
+            );
+        }
+    }
+
+    #[test]
+    fn keys_are_unique() {
+        let keys = every_custom_key();
+        let unique: HashSet<String> = keys.iter().map(CustomKey::key).collect();
+        assert_eq!(unique.len(), keys.len());
+    }
+
+    #[test]
+    fn keys_do_not_follow_display_texts() {
+        assert_eq!(CustomKey::Item(ItemId::SoundMode).key(), "item.sound_mode");
+        assert_eq!(CustomKey::Tab(DashboardTab::Zone2).key(), "tab.zone2");
+        assert_eq!(
+            CustomKey::Item(ItemId::SignalChip(SignalValue::InputResolution)).key(),
+            "item.signal_chip.input_resolution"
+        );
+        assert_eq!(
+            CustomKey::Item(ItemId::ChannelLevel(ChannelKey::Known(
+                KnownChannel::FrontLeft
+            )))
+            .key(),
+            "item.channel_level.fl"
+        );
+        assert_eq!(
+            CustomKey::Item(ItemId::Power(Zone::Zone2)).key(),
+            "item.power.zone2"
+        );
+    }
+
+    #[test]
+    fn an_unknown_key_is_none() {
+        assert_eq!(CustomKey::from_key("item.future_item"), None);
+        assert_eq!(CustomKey::from_key(""), None);
+    }
+}

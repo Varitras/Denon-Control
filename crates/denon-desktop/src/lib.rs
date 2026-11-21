@@ -12,28 +12,49 @@ pub mod window;
 
 pub use app::DenonApp;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use denon_core::LibrarySection;
 use eframe::egui::{Context, Theme, Ui};
 
 use crate::model::action::Action;
+use crate::model::customisation::{
+    Customisation, can_hide, hides_tab, reported_model, visible_layout,
+};
+use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
+use crate::model::layout::dashboard_layout;
 use crate::model::library::LibraryQuestion;
 use crate::model::sources::SourcesRead;
 use crate::settings::{DesktopState, RECEIVER_NAMES_BY_DEFAULT, load_state, save_state};
 use crate::text::Language;
+use crate::ui::customise::{CustomRequest, Edit};
 use crate::ui::device_dialog::DialogKind;
-use crate::ui::header::{self, Answer, HeaderRequest};
+use crate::ui::header::{self, Answer, CustomiseButtons, HeaderRequest};
 use crate::ui::{ViewState, layout, theme};
 
-/// What the window remembers while it is open: the device shown, the view settings and an
-/// open confirmation. The devices themselves are passed in each frame.
+/// What the window remembers while it is open: the device shown, the view settings, what the
+/// user hid per receiver model and whether the edit mode for that is on, and an open
+/// confirmation. The devices themselves are passed in each frame.
 pub struct Dashboard {
     /// Position of the shown device in the list passed to [`Dashboard::show`].
     pub selected: usize,
     pub view: ViewState,
-    /// Where the language choice is stored.
+    /// What the user hid, by receiver model.
+    pub customisations: BTreeMap<String, Customisation>,
+    /// The edit mode for hiding parts of the dashboard; not remembered between runs.
+    customising: bool,
+    /// The tab stored in the state file: a hidden tab looked at while customising never is, and
+    /// a tab picked while customising is remembered when the edit mode ends.
+    remembered_tab: DashboardTab,
+    /// Settle the tab once the shown receiver's model is known: at start (the stored tab may be
+    /// hidden), after the app switched receivers while customising, and when the edit mode ended
+    /// while the edited receiver's model was unknown.
+    settle_pending: bool,
+    /// The receiver model whose customisation the "Default" confirmation was opened for.
+    confirming_default: Option<String>,
+    /// Where the remembered choices (`denon-desktop.state.toml`) are stored.
     state_folder: PathBuf,
     /// The device the "switch whole receiver off" confirmation was opened for.
     confirming_power_off: Option<String>,
@@ -77,6 +98,11 @@ impl Dashboard {
                 receiver_names,
                 tab: stored.dashboard_tab.unwrap_or_default(),
             },
+            customisations: stored.customisations,
+            customising: false,
+            remembered_tab: stored.dashboard_tab.unwrap_or_default(),
+            settle_pending: true,
+            confirming_default: None,
             state_folder,
             confirming_power_off: None,
             confirming_preset: None,
@@ -100,18 +126,42 @@ impl Dashboard {
     pub fn show(&mut self, ui: &mut Ui, devices: &[DeviceModel]) -> Vec<(String, Action)> {
         self.follow_system_theme(ui.ctx());
         self.selected = self.selected.min(devices.len().saturating_sub(1));
-        if let Some(request) = header::show(ui, devices, self.selected, &self.view) {
+        let header_buttons = self.customise_buttons(devices);
+        if let Some(request) = header::show(ui, devices, self.selected, &self.view, header_buttons)
+        {
             self.handle(request, devices);
         }
         ui.separator();
+        // After the header: a receiver switch there already draws the new receiver's own view.
+        let model_key = devices.get(self.selected).and_then(reported_model);
+        let customise = self.customise_buttons(devices);
         let Some(model) = devices.get(self.selected) else {
             return Vec::new();
         };
         let mut actions = Vec::new();
-        if let Some(tab) = layout::show(ui, model, &self.view, &mut actions) {
-            self.view.tab = tab;
-            self.store_state();
+        let mut edit = Edit::new(
+            model_key
+                .as_ref()
+                .and_then(|key| self.customisations.get(key)),
+            customise.available,
+            customise.editing,
+            self.view.language,
+        );
+        let picked = layout::show(ui, model, &self.view, &mut edit, &mut actions);
+        let requests = edit.requests;
+        if let Some(tab) = picked {
+            self.pick_tab(tab);
         }
+        if let Some(key) = &model_key {
+            let changed = self.apply_customisation(model, key, requests);
+            // While customising, the tab being edited stays on screen.
+            let settles = (changed && !self.customising) || self.settle_pending;
+            if settles {
+                self.settle_pending = false;
+                self.settle_tab(model, key);
+            }
+        }
+        self.customise_default_confirmation(ui.ctx());
         if actions.contains(&Action::OpenLibrary) {
             self.showing_library = Some(model.name.clone());
             self.library_request = Some((model.name.clone(), Some(LibrarySection::Favourites)));
@@ -211,7 +261,10 @@ impl Dashboard {
 
     fn handle(&mut self, request: HeaderRequest, devices: &[DeviceModel]) {
         match request {
-            HeaderRequest::Select(index) => self.selected = index,
+            HeaderRequest::Select(index) => {
+                self.finish_editing(devices);
+                self.select(index);
+            }
             HeaderRequest::Loud(loud) => self.view.loud = loud,
             HeaderRequest::ReceiverNames(shown) => {
                 self.view.receiver_names = shown;
@@ -234,10 +287,130 @@ impl Dashboard {
             }
             HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
             HeaderRequest::RemoveDevice => self.dialog_requested = Some(DialogKind::Remove),
+            HeaderRequest::Customise(true) => self.customising = true,
+            HeaderRequest::Customise(false) => self.finish_editing(devices),
+            HeaderRequest::AskCustomiseDefault => {
+                self.confirming_default = devices.get(self.selected).and_then(reported_model);
+            }
             HeaderRequest::AskSystemPowerOff => {
                 self.confirming_power_off =
                     devices.get(self.selected).map(|model| model.name.clone());
             }
+        }
+    }
+
+    /// Shows the device at `index`; the edit mode belongs to the receiver it was started on. The
+    /// app's own switch (after a configuration change) settles against the receiver shown then,
+    /// because the edited one may be gone.
+    pub fn select(&mut self, index: usize) {
+        self.selected = index;
+        self.settle_pending |= self.customising;
+        self.customising = false;
+    }
+
+    /// Ends the edit mode and settles the tab against the receiver being edited.
+    fn finish_editing(&mut self, devices: &[DeviceModel]) {
+        if !self.customising {
+            return;
+        }
+        self.customising = false;
+        let edited = devices
+            .get(self.selected)
+            .and_then(|model| reported_model(model).map(|key| (model, key)));
+        let Some((model, key)) = edited else {
+            self.settle_pending = true;
+            return;
+        };
+        self.settle_tab(model, &key);
+    }
+
+    /// The header's Customise state for the shown receiver.
+    fn customise_buttons(&self, devices: &[DeviceModel]) -> CustomiseButtons {
+        let available = devices
+            .get(self.selected)
+            .and_then(reported_model)
+            .is_some();
+        CustomiseButtons {
+            available,
+            editing: self.customising && available,
+        }
+    }
+
+    /// Hides or shows parts for the receiver model `key`, or enters the edit mode; returns whether
+    /// a part changed (then the state file is written). A hide that would leave nothing to show is
+    /// refused here, where every way of hiding meets.
+    fn apply_customisation(
+        &mut self,
+        model: &DeviceModel,
+        key: &str,
+        requests: Vec<CustomRequest>,
+    ) -> bool {
+        let layout = dashboard_layout(model);
+        let mut changed = false;
+        for request in requests {
+            let customisation = self.customisations.entry(key.to_owned()).or_default();
+            changed |= match request {
+                CustomRequest::Hide(part) => {
+                    can_hide(&layout, Some(customisation), &part) && customisation.hide(&part)
+                }
+                CustomRequest::Show(part) => customisation.show(&part),
+                CustomRequest::StartEditing => {
+                    self.customising = true;
+                    false
+                }
+            };
+        }
+        // No entry means the normal view; an empty one would only clutter the state file.
+        self.customisations
+            .retain(|_, customisation| !customisation.hidden.is_empty());
+        if changed {
+            self.store_state();
+        }
+        changed
+    }
+
+    /// Shows `tab`; it is remembered unless picked while customising, where it may be hidden.
+    fn pick_tab(&mut self, tab: DashboardTab) {
+        self.view.tab = tab;
+        if self.customising || tab == self.remembered_tab {
+            return;
+        }
+        self.remembered_tab = tab;
+        self.store_state();
+    }
+
+    /// A tab the user's hiding took off the screen gives way to the tab shown instead; a tab the receiver lacks (zone 2) or its data left empty stays.
+    fn settle_tab(&mut self, model: &DeviceModel, key: &str) {
+        let full = dashboard_layout(model);
+        let customisation = self.customisations.get(key);
+        let taken_off = full
+            .iter()
+            .find(|tab| tab.tab == self.view.tab)
+            .is_some_and(|tab| hides_tab(customisation, tab));
+        if taken_off {
+            self.view.tab = shown_tab(self.view.tab, &visible_layout(full, customisation));
+        }
+        if self.view.tab == self.remembered_tab {
+            return;
+        }
+        self.remembered_tab = self.view.tab;
+        self.store_state();
+    }
+
+    fn customise_default_confirmation(&mut self, ctx: &Context) {
+        let Some(key) = &self.confirming_default else {
+            return;
+        };
+        let Some(answer) = header::confirm_customise_default(ctx, self.view.language) else {
+            return;
+        };
+        let key = key.clone();
+        self.confirming_default = None;
+        if answer != Answer::Confirmed {
+            return;
+        }
+        if self.customisations.remove(&key).is_some() {
+            self.store_state();
         }
     }
 
@@ -252,7 +425,8 @@ impl Dashboard {
         let state = DesktopState {
             language: Some(self.view.language),
             receiver_names: Some(self.view.receiver_names),
-            dashboard_tab: Some(self.view.tab),
+            dashboard_tab: Some(self.remembered_tab),
+            customisations: self.customisations.clone(),
         };
         if let Err(error) = save_state(&self.state_folder, &state) {
             tracing::warn!(%error, "cannot store the window settings");

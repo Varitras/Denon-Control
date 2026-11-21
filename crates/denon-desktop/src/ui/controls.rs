@@ -1,39 +1,34 @@
-//! The zone cards: power, volume, mute, source, quick select and sleep timer; the zone 2 card
-//! adds its tone, levels and output settings. The main zone card on the Listen tab ends with a
-//! zone 2 line.
+//! Rows of the zone cards: power, volume, mute, source, quick select and sleep timer, the zone 2
+//! tone and level steppers, and the zone 2 line at the end of the main zone card.
 
 use denon_core::{
     KnownSource, MINIMUM_VOLUME_DECIBELS, SleepTimer, Source, Volume, Zone, ZoneState,
 };
-use eframe::egui::{Align, Button, Layout, RichText, Slider, SliderClamping, Ui};
+use eframe::egui::{Align, Button, Layout, PointerButton, RichText, Slider, SliderClamping, Ui};
 
+use super::ViewState;
 use super::theme::Tokens;
 use super::widgets::{
-    StepperLimits, UNKNOWN_VALUE, card, combo_row, labelled_row, limited_stepper_row,
-    pending_marker, section_label, status_chips, stepper, toggle_row,
+    StepperLimits, UNKNOWN_VALUE, combo_row, labelled_row, limited_stepper_row, pending_marker,
+    section_label, status_chips, stepper, toggle_row,
 };
-use super::{ViewState, detail_rows};
 use crate::model::action::{Action, ControlId};
-use crate::model::dashboard::shows_zone2_controls;
 use crate::model::device::DeviceModel;
+use crate::model::layout::Zone2Row;
 use crate::model::names::{custom_zone_name, quick_select_label};
-use crate::model::zone2_settings::{zone2_setting_rows, zone2_steppers};
+use crate::model::zone2_settings::zone2_steppers;
 use crate::text::{Language, Text, decibels, tr};
 
 /// Sleep timer choices besides "off".
 const SLEEP_CHOICES_MINUTES: [u16; 4] = [30, 60, 90, 120];
 
-/// The main zone card with the zone 2 line at its end.
-pub fn main_zone(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
-    zone_card(ui, model, view, Zone::Main, actions, zone2_line);
-}
-
-pub fn zone2(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
-    zone_card(ui, model, view, Zone::Zone2, actions, |_, _, _, _| {});
-}
-
 /// Zone 2 at a glance: its switch, and while it plays its source and volume.
-fn zone2_line(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
+pub(crate) fn zone2_line(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    actions: &mut Vec<Action>,
+) {
     if !model.zone_available(Zone::Zone2) {
         return;
     }
@@ -69,7 +64,7 @@ fn zone2_line(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut 
 }
 
 /// The zone's name, with the receiver's own name in front when shown.
-fn zone_heading(model: &DeviceModel, view: &ViewState, zone: Zone) -> String {
+pub(crate) fn zone_heading(model: &DeviceModel, view: &ViewState, zone: Zone) -> String {
     let label = tr(view.language, zone_title(zone));
     match custom_zone_name(model, zone, view.receiver_names) {
         Some(name) => format!("{name} ({label})"),
@@ -91,97 +86,76 @@ fn zone_state(model: &DeviceModel, zone: Zone) -> &ZoneState {
     }
 }
 
-fn zone_card(
-    ui: &mut Ui,
-    model: &DeviceModel,
-    view: &ViewState,
-    zone: Zone,
-    actions: &mut Vec<Action>,
-    footer: fn(&mut Ui, &DeviceModel, &ViewState, &mut Vec<Action>),
-) {
-    let language = view.language;
-    let pending = |control| model.pending().is_pending(control);
-    let state = zone_state(model, zone);
-    ui.push_id((model.name.as_str(), format!("{zone:?}")), |ui| {
-        let title = zone_heading(model, view, zone);
-        card(ui, &title, |ui| {
-            let power = state.power.unwrap_or(false);
-            let power_pending = pending(ControlId::ZonePower(zone));
-            if let Some(on) = toggle_row(ui, tr(language, Text::Power), power, power_pending) {
-                actions.push(Action::ZonePower { zone, on });
-            }
-            let zone_off = model.zone_is_on(zone) == Some(false);
-            if zone_off {
-                ui.label(tr(language, Text::ZoneIsOff));
-            }
-            let hides_zone_controls = zone == Zone::Zone2 && !shows_zone2_controls(model);
-            if hides_zone_controls {
-                zone2_setting_controls(ui, model, language, actions);
-                return;
-            }
-            ui.add_enabled_ui(!zone_off, |ui| {
-                volume_rows(ui, model, view, zone, actions);
-                let muted = state.muted.unwrap_or(false);
-                let mute_pending = pending(ControlId::Mute(zone));
-                if let Some(muted) = toggle_row(ui, tr(language, Text::Mute), muted, mute_pending) {
-                    actions.push(Action::Mute { zone, muted });
-                }
-                if zone == Zone::Main {
-                    source_row(ui, model, language, actions);
-                } else {
-                    zone2_source_row(ui, model, language, actions);
-                }
-                quick_select_row(ui, model, view, zone, actions);
-                sleep_row(ui, model, language, zone, actions);
-            });
-            if zone == Zone::Zone2 {
-                zone2_setting_controls(ui, model, language, actions);
-            }
-            footer(ui, model, view, actions);
-        });
-    });
-}
-
-/// Outside the zone's enabled block: the receiver sets these while zone 2 is off (probe
-/// 2026-10-25).
-fn zone2_setting_controls(
+/// The zone's power switch.
+pub(crate) fn power_row(
     ui: &mut Ui,
     model: &DeviceModel,
     language: Language,
+    zone: Zone,
     actions: &mut Vec<Action>,
 ) {
-    let settings = &model.state.zone2_settings;
-    // Like the device detail rows: a model that never answers shows no empty steppers.
-    for stepper in zone2_steppers(settings) {
-        let Some(level) = stepper.decibels else {
-            continue;
-        };
-        let value_text = decibels(language, f32::from(level));
-        let can_step = StepperLimits {
-            down: stepper.can_step_down,
-            up: stepper.can_step_up,
-        };
-        let pending = model.pending().is_pending(stepper.target.control());
-        let label = tr(language, stepper.label);
-        let step = ui
-            .push_id(("zone2-setting", label), |ui| {
-                limited_stepper_row(ui, label, &value_text, pending, can_step)
-            })
-            .inner;
-        let requested = step.up || step.down;
-        if !requested {
-            continue;
-        }
-        if let Some(action) = stepper.step(step.up) {
-            actions.push(action);
-        }
+    let power = zone_state(model, zone).power.unwrap_or(false);
+    let pending = model.pending().is_pending(ControlId::ZonePower(zone));
+    if let Some(on) = toggle_row(ui, tr(language, Text::Power), power, pending) {
+        actions.push(Action::ZonePower { zone, on });
     }
-    let rows = zone2_setting_rows(settings);
-    detail_rows::show(ui, model, language, &rows, actions);
+}
+
+pub(crate) fn mute_row(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    zone: Zone,
+    actions: &mut Vec<Action>,
+) {
+    let muted = zone_state(model, zone).muted.unwrap_or(false);
+    let pending = model.pending().is_pending(ControlId::Mute(zone));
+    if let Some(muted) = toggle_row(ui, tr(language, Text::Mute), muted, pending) {
+        actions.push(Action::Mute { zone, muted });
+    }
+}
+
+/// One zone 2 tone or level stepper; outside the zone's enabled block: the receiver sets these
+/// while zone 2 is off (probe 2026-10-25).
+pub(crate) fn zone2_stepper_row(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    row: Zone2Row,
+    actions: &mut Vec<Action>,
+) {
+    let Some(stepper) = zone2_steppers(&model.state.zone2_settings)
+        .into_iter()
+        .find(|stepper| stepper.target.row() == row)
+    else {
+        return;
+    };
+    let Some(level) = stepper.decibels else {
+        return;
+    };
+    let value_text = decibels(language, f32::from(level));
+    let can_step = StepperLimits {
+        down: stepper.can_step_down,
+        up: stepper.can_step_up,
+    };
+    let pending = model.pending().is_pending(stepper.target.control());
+    let label = tr(language, stepper.label);
+    let step = ui
+        .push_id(("zone2-setting", label), |ui| {
+            limited_stepper_row(ui, label, &value_text, pending, can_step)
+        })
+        .inner;
+    let requested = step.up || step.down;
+    if !requested {
+        return;
+    }
+    if let Some(action) = stepper.step(step.up) {
+        actions.push(action);
+    }
 }
 
 /// The slider is never disabled while a volume is pending: the model paces a drag itself.
-fn volume_rows(
+pub(crate) fn volume_rows(
     ui: &mut Ui,
     model: &DeviceModel,
     view: &ViewState,
@@ -233,7 +207,16 @@ fn volume_rows(
         })
         .inner
         .labelled_by(label.id);
-    if response.changed() {
+    // egui's slider follows any mouse button; only the left one, the keyboard and a screen reader
+    // move it (a right click opens the part's menu, other buttons did set the volume).
+    let other_button = ui.input(|input| {
+        let pointer = &input.pointer;
+        let pointer_used = pointer.any_down() || pointer.any_released();
+        let primary = pointer.button_down(PointerButton::Primary)
+            || pointer.button_released(PointerButton::Primary);
+        pointer_used && !primary
+    });
+    if response.changed() && !other_button {
         actions.push(Action::SetVolume {
             zone,
             decibels: value,
@@ -241,7 +224,12 @@ fn volume_rows(
     }
 }
 
-fn source_row(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+pub(crate) fn source_row(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
     let sources = model.sources_in_use();
     let hidden = model.hidden_sources();
     let current = model.state.main.source.as_ref().map(ToString::to_string);
@@ -292,7 +280,7 @@ fn zone2_source_name(model: &DeviceModel, language: Language) -> String {
     }
 }
 
-fn zone2_source_row(
+pub(crate) fn zone2_source_row(
     ui: &mut Ui,
     model: &DeviceModel,
     language: Language,
@@ -327,7 +315,7 @@ fn zone2_source_row(
     }
 }
 
-fn quick_select_row(
+pub(crate) fn quick_select_row(
     ui: &mut Ui,
     model: &DeviceModel,
     view: &ViewState,
@@ -380,7 +368,7 @@ fn minutes_text(language: Language, minutes: u16) -> String {
     format!("{minutes} {}", tr(language, Text::Minutes))
 }
 
-fn sleep_row(
+pub(crate) fn sleep_row(
     ui: &mut Ui,
     model: &DeviceModel,
     language: Language,

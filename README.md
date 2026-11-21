@@ -233,7 +233,7 @@ and keeps its files next to the executable:
 | `config.toml` | The receivers, in the format shown above. Read at start; written by the setup screen and by the device menu (see below). |
 | `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every change the app makes to it and by **Set up again**. Never overwritten or deleted by the app. |
 | `denon-desktop.log` | Log; when the app starts, a file above 1 MB is first rolled to `denon-desktop.log.1`. |
-| `denon-desktop.state.toml` | The chosen language, whether names from the receiver are shown, and the dashboard tab shown last. |
+| `denon-desktop.state.toml` | The chosen language, whether names from the receiver are shown, the dashboard tab shown last, and what you hid on the dashboard (per receiver model). |
 
 The app needs no file editing, and the setup and message screens have the **DE | EN** switch
 too. Without a `config.toml` it opens the setup screen, which searches the local network by
@@ -302,6 +302,18 @@ quick select and timer while zone 2 is off).
   (changeable; switching the preset asks first, because it loads that preset's whole speaker
   setup, possibly without the Dirac filter), and the ECO mode, Bluetooth output, speaker
   selection, front speakers, AirPlay, Spotify Connect, setup lock and menu lock (shown only).
+
+You can hide what you never need: a row or a group of rows that belong together (such as volume
+with its slider, or the Audyssey values), a labelled box, a section or a whole tab. Right-click
+anywhere on it, also on its buttons, and choose **Hide**, or press **Customise** in the header:
+every row, section and tab then gets a check box (ticked means shown; a section of one row has
+one check box, unless that row is hidden), hidden parts appear faint and come back when you tick
+them again, and a click on a labelled box hides or shows it. The boxes in the zone 2 line go with
+that line. The sound mode and Dirac slot on Listen and on Sound are hidden separately. **Done**
+ends this mode and remembers the tab you opened meanwhile; **Reset** under **Default** shows
+everything again. What you hide applies to every receiver of the same model and is remembered.
+**Customise** is available once the receiver has reported its model, also while it reconnects;
+the last visible part cannot be hidden.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter
