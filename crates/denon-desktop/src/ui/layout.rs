@@ -51,14 +51,11 @@ pub fn show(
         .id_salt(("body", model.name.as_str()))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            // Disabled controls are drawn dimmed: stale or missing values look stale.
-            ui.add_enabled_ui(model.can_control(), |ui| {
-                ui.push_id((model.name.as_str(), shown), |ui| {
-                    let Some(tab_layout) = layout.iter().find(|tab| tab.tab == shown) else {
-                        return;
-                    };
-                    tab_content(ui, model, view, edit, tab_layout, actions);
-                });
+            ui.push_id((model.name.as_str(), shown), |ui| {
+                let Some(tab_layout) = layout.iter().find(|tab| tab.tab == shown) else {
+                    return;
+                };
+                tab_content(ui, model, view, edit, tab_layout, actions);
             });
         });
     picked
@@ -113,6 +110,7 @@ fn tab_content(
     let (spanning, columns) = split_spanning(&tab_layout.columns);
     for section in &spanning {
         draw_section(ui, model, view, edit, section, actions);
+        ui.add_space(CARD_GAP);
     }
     let [single] = columns.as_slice() else {
         return columns_side_by_side(ui, model, view, edit, &columns, actions);

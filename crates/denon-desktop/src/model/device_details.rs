@@ -135,7 +135,7 @@ fn device_choices(detail: DeviceDetail) -> Vec<Choice> {
     )
 }
 
-fn label(kind: DeviceDetailKind) -> Text {
+pub fn label(kind: DeviceDetailKind) -> Text {
     match kind {
         DeviceDetailKind::HdmiMonitor => Text::HdmiMonitor,
         DeviceDetailKind::HdmiAudioOutput => Text::HdmiAudioOutput,

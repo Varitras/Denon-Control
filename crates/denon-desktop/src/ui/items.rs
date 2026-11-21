@@ -2,11 +2,11 @@
 //! decided in `model::layout`.
 
 use denon_core::Zone;
-use eframe::egui::{RichText, Ui};
+use eframe::egui::{RichText, Role, Ui, WidgetInfo};
 
 use super::customise::Edit;
 use super::theme::Tokens;
-use super::widgets::{CARD_GAP, UNKNOWN_VALUE, card, section_label, status_chips_marked};
+use super::widgets::{UNKNOWN_VALUE, card, section_label, status_chips_marked};
 use super::{ViewState, controls, detail_rows, device_settings, signal, sound};
 use crate::model::action::Action;
 use crate::model::dashboard::{signal_chips, signal_line};
@@ -26,7 +26,7 @@ pub fn draw_section(
     actions: &mut Vec<Action>,
 ) {
     let key = CustomKey::Section(section.id);
-    edit.part(ui, &key, |ui, edit| {
+    edit.part(ui, &key, true, |ui, edit| {
         section_frame(ui, model, view, edit, section, actions);
     });
 }
@@ -42,10 +42,7 @@ fn section_frame(
     let title = section_title(section.id).map_or("", |title| tr(view.language, title));
     let mut contents = |ui: &mut Ui| section_contents(ui, model, view, edit, section, actions);
     match section.id {
-        SectionId::SignalLine => {
-            contents(ui);
-            ui.add_space(CARD_GAP);
-        }
+        SectionId::SignalLine => contents(ui),
         SectionId::MainZone => zone_card(ui, model, view, Zone::Main, contents),
         SectionId::Zone2 => zone_card(ui, model, view, Zone::Zone2, contents),
         SectionId::Audyssey => {
@@ -79,7 +76,9 @@ fn section_contents(
     section: &Section,
     actions: &mut Vec<Action>,
 ) {
-    draw_items(ui, model, view, edit, &section.items, actions);
+    // A section of one part needs no second checkbox for that part.
+    let single_part = section.items.len() == 1 && section.subsections.is_empty();
+    draw_items(ui, model, view, edit, &section.items, !single_part, actions);
     for subsection in &section.subsections {
         draw_section(ui, model, view, edit, subsection, actions);
     }
@@ -123,8 +122,10 @@ fn draw_items(
     view: &ViewState,
     edit: &mut Edit,
     items: &[ItemId],
+    checkboxes: bool,
     actions: &mut Vec<Action>,
 ) {
+    let controllable = model.can_control();
     let mut chips: Vec<(CustomKey, &str, String)> = Vec::new();
     for item in items {
         let key = CustomKey::Item(item.clone());
@@ -132,28 +133,45 @@ fn draw_items(
             chips.push((key, label, value));
             continue;
         }
-        flush_chips(ui, edit, &mut chips);
-        edit.part(ui, &key, |ui, _| draw_item(ui, model, view, item, actions));
+        flush_chips(ui, edit, controllable, &mut chips);
+        // Only the receiver's controls follow its connection; hiding stays possible meanwhile.
+        edit.part(ui, &key, checkboxes, |ui, _| {
+            ui.add_enabled_ui(controllable, |ui| draw_item(ui, model, view, item, actions));
+        });
     }
-    flush_chips(ui, edit, &mut chips);
+    flush_chips(ui, edit, controllable, &mut chips);
 }
 
-/// In edit mode a click on a chip hides or shows it.
-fn flush_chips(ui: &mut Ui, edit: &mut Edit, chips: &mut Vec<(CustomKey, &str, String)>) {
+/// In edit mode a click on a chip hides or shows it, and the chip reads as a checkbox.
+fn flush_chips(
+    ui: &mut Ui,
+    edit: &mut Edit,
+    controllable: bool,
+    chips: &mut Vec<(CustomKey, &str, String)>,
+) {
     if chips.is_empty() {
         return;
     }
     let marked: Vec<(&str, &str, bool)> = chips
         .iter()
-        .map(|(key, label, value)| (*label, value.as_str(), edit.is_hidden(key)))
+        .map(|(key, label, value)| {
+            let faint = edit.editing && edit.is_hidden(key);
+            (*label, value.as_str(), faint)
+        })
         .collect();
-    let responses = status_chips_marked(ui, &marked);
+    let responses = ui
+        .add_enabled_ui(controllable, |ui| status_chips_marked(ui, &marked))
+        .inner;
     for ((key, _, _), response) in chips.iter().zip(responses) {
-        if edit.editing && response.clicked() {
-            let hidden = edit.is_hidden(key);
-            edit.toggle(key, hidden);
-        }
         let can_hide = edit.can_hide(key);
+        if edit.editing {
+            let shown = !edit.is_hidden(key);
+            let label = edit.show_label(key);
+            response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, shown, &label));
+            if response.container_clicked() {
+                edit.toggle(key, !shown);
+            }
+        }
         edit.context_menu(&response, key, can_hide);
     }
     chips.clear();

@@ -185,7 +185,7 @@ pub fn confirm_customise_default(ctx: &Context, language: Language) -> Option<An
     let question = Question {
         id: CUSTOMISE_DEFAULT_CONFIRMATION_ID,
         text: Text::CustomiseDefaultQuestion,
-        confirm: Text::CustomiseDefault,
+        confirm: Text::CustomiseResetConfirm,
     };
     confirm(ctx, language, &question)
 }

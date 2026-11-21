@@ -166,7 +166,7 @@ where
     }
 }
 
-fn label(kind: SoundDetailKind) -> Text {
+pub fn label(kind: SoundDetailKind) -> Text {
     match kind {
         SoundDetailKind::DialogueEnhancer => Text::DialogueEnhancer,
         SoundDetailKind::AudioDelay => Text::AudioDelay,

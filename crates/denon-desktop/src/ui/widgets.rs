@@ -112,8 +112,8 @@ pub fn status_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
     status_chips_marked(ui, &marked);
 }
 
-/// [`status_chips`] with a faint flag per chip (a hidden chip in edit mode); each chip's response
-/// takes clicks.
+/// [`status_chips`] with a faint flag per chip (a hidden chip in edit mode); one response per chip,
+/// for its context menu.
 pub fn status_chips_marked(ui: &mut Ui, chips: &[(&str, &str, bool)]) -> Vec<Response> {
     if chips.is_empty() {
         return Vec::new();
@@ -151,8 +151,7 @@ pub fn status_chips_marked(ui: &mut Ui, chips: &[(&str, &str, bool)]) -> Vec<Res
                         ui.label(value_text);
                     });
                 });
-            let id = ui.scope_id().with(("chip", *label));
-            responses.push(ui.interact(chip.response.rect, id, Sense::click()));
+            responses.push(chip.response);
         }
         responses
     })

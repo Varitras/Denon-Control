@@ -125,16 +125,14 @@ impl Dashboard {
             return Vec::new();
         };
         let mut actions = Vec::new();
-        let mut edit = Edit {
-            customisation: model_key
+        let mut edit = Edit::new(
+            model_key
                 .as_ref()
                 .and_then(|key| self.customisations.get(key)),
-            available: customise.available,
-            editing: customise.editing,
-            language: self.view.language,
-            requests: Vec::new(),
-            layout: Vec::new(),
-        };
+            customise.available,
+            customise.editing,
+            self.view.language,
+        );
         let picked = layout::show(ui, model, &self.view, &mut edit, &mut actions);
         let requests = edit.requests;
         if let Some(tab) = picked {

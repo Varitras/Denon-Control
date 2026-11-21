@@ -2,11 +2,12 @@
 //! mode's checkboxes.
 
 use eframe::egui::{
-    Align, Button, Checkbox, Layout, Response, Role, Sense, Ui, UiBuilder, WidgetInfo,
+    Align, Button, Checkbox, Layout, Popup, Response, Role, SetOpenCommand, Ui, UiBuilder,
+    WidgetInfo,
 };
 
 use crate::model::customisation::{Customisation, can_hide};
-use crate::model::layout::{CustomKey, TabLayout};
+use crate::model::layout::{CustomKey, PartName, TabLayout, part_name};
 use crate::text::{Language, Text, tr};
 
 /// Hidden parts in edit mode are drawn this faint.
@@ -22,17 +23,41 @@ pub enum CustomRequest {
 
 /// The customisation of the shown receiver and the requests of this frame.
 pub struct Edit<'a> {
-    /// `None` until the receiver reported its model: nothing can be hidden yet.
+    /// `None` while nothing is hidden for the shown model, or its model is unknown; see
+    /// `available`.
     pub customisation: Option<&'a Customisation>,
+    /// The receiver has reported its model, so its parts can be hidden.
     pub available: bool,
     pub editing: bool,
     pub language: Language,
     pub requests: Vec<CustomRequest>,
     /// The shown receiver's full layout, so a hide that would leave nothing is refused.
     pub layout: Vec<TabLayout>,
+    /// A right click opens only the innermost part's menu: parts draw their children first.
+    menu_claimed: bool,
+    /// Inside a hidden part in edit mode: its children are faint already.
+    inside_faint: bool,
 }
 
-impl Edit<'_> {
+impl<'a> Edit<'a> {
+    pub fn new(
+        customisation: Option<&'a Customisation>,
+        available: bool,
+        editing: bool,
+        language: Language,
+    ) -> Self {
+        Self {
+            customisation,
+            available,
+            editing,
+            language,
+            requests: Vec::new(),
+            layout: Vec::new(),
+            menu_claimed: false,
+            inside_faint: false,
+        }
+    }
+
     pub fn can_hide(&self, key: &CustomKey) -> bool {
         can_hide(&self.layout, self.customisation, key)
     }
@@ -51,30 +76,57 @@ impl Edit<'_> {
         self.requests.push(request);
     }
 
-    /// The context menu of one part: hide or show it again, or enter the edit mode.
+    /// The part's name as the user reads it.
+    pub fn name(&self, key: &CustomKey) -> String {
+        match part_name(key) {
+            PartName::Text(text) => tr(self.language, text).to_owned(),
+            PartName::Numbered(text, number) => format!("{} {number}", tr(self.language, text)),
+            PartName::Token(token) => token,
+        }
+    }
+
+    /// The accessible name of a part's "show" checkbox.
+    pub fn show_label(&self, key: &CustomKey) -> String {
+        let show = tr(self.language, Text::ShowInDashboard);
+        format!("{show}: {}", self.name(key))
+    }
+
+    /// The context menu of one part, opened by a right click anywhere inside it (on its buttons
+    /// and labels too): hide or show it again, or enter the edit mode.
     pub fn context_menu(&mut self, response: &Response, key: &CustomKey, can_hide: bool) {
         if !self.available {
             return;
         }
+        let opens = !self.menu_claimed && response.container_secondary_clicked();
+        if opens {
+            self.menu_claimed = true;
+        }
+        let command = opens.then_some(SetOpenCommand::Bool(true));
         let hidden = self.is_hidden(key);
-        response.context_menu(|ui| {
-            if hidden {
-                if ui.button(tr(self.language, Text::ShowAgain)).clicked() {
-                    self.toggle(key, true);
+        let name = self.name(key);
+        Popup::menu(response)
+            .open_memory(command)
+            .at_pointer_fixed()
+            .show(|ui| {
+                ui.label(name);
+                ui.separator();
+                if hidden {
+                    if ui.button(tr(self.language, Text::ShowAgain)).clicked() {
+                        self.toggle(key, true);
+                    }
+                    return;
                 }
-                return;
-            }
-            let hide = ui.add_enabled(can_hide, Button::new(tr(self.language, Text::Hide)));
-            if hide.clicked() {
-                self.toggle(key, false);
-            }
-            if self.editing {
-                return;
-            }
-            if ui.button(tr(self.language, Text::CustomiseMenu)).clicked() {
-                self.requests.push(CustomRequest::StartEditing);
-            }
-        });
+                let hide = ui.add_enabled(can_hide, Button::new(tr(self.language, Text::Hide)));
+                if hide.clicked() {
+                    self.toggle(key, false);
+                }
+                if self.editing {
+                    return;
+                }
+                if ui.button(tr(self.language, Text::CustomiseMenu)).clicked() {
+                    self.requests.push(CustomRequest::StartEditing);
+                }
+            });
     }
 
     /// The edit mode's checkbox for `key`: ticked while the part is shown.
@@ -82,38 +134,44 @@ impl Edit<'_> {
         let hidden = self.is_hidden(key);
         let mut shown = !hidden;
         let enabled = can_hide || hidden;
-        let label = tr(self.language, Text::ShowInDashboard);
+        let label = self.show_label(key);
         let checkbox = ui.add_enabled(enabled, Checkbox::without_text(&mut shown));
-        checkbox.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, shown, label));
+        checkbox.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, shown, &label));
         if checkbox.changed() {
             self.toggle(key, shown);
         }
     }
 
-    /// Draws one part with its context menu and, in edit mode, its checkbox; hidden parts appear
-    /// only in edit mode, faint.
+    /// Draws one part with its context menu and, in edit mode, its checkbox unless `checkbox` is
+    /// false (the only part of its section); hidden parts appear only in edit mode, faint.
     pub fn part(
         &mut self,
         ui: &mut Ui,
         key: &CustomKey,
+        checkbox: bool,
         add_contents: impl FnOnce(&mut Ui, &mut Self),
     ) {
+        let can_hide = self.can_hide(key);
         if !self.editing {
-            let response = sensing_scope(ui, |ui| add_contents(ui, self));
-            let can_hide = self.can_hide(key);
+            let response = part_scope(ui, |ui| add_contents(ui, self));
             self.context_menu(&response, key, can_hide);
             return;
         }
-        let hidden = self.is_hidden(key);
-        let can_hide = self.can_hide(key);
+        let fades = self.is_hidden(key) && !self.inside_faint;
         let response = ui
             .horizontal_top(|ui| {
-                self.show_checkbox(ui, key, can_hide);
-                sensing_scope(ui, |ui| {
-                    if hidden {
+                if checkbox {
+                    self.show_checkbox(ui, key, can_hide);
+                }
+                part_scope(ui, |ui| {
+                    if fades {
                         ui.multiply_opacity(HIDDEN_OPACITY);
+                        self.inside_faint = true;
                     }
                     add_contents(ui, self);
+                    if fades {
+                        self.inside_faint = false;
+                    }
                 })
             })
             .inner;
@@ -121,16 +179,9 @@ impl Edit<'_> {
     }
 }
 
-/// A top-down area that also takes clicks, behind the widgets drawn in it: a right click on a
-/// row's label reaches the area, a click on its control the control. Selectable labels would
-/// take the right click themselves, so text in a part is not selectable.
-fn sensing_scope(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) -> Response {
-    let builder = UiBuilder::new()
-        .sense(Sense::click())
-        .layout(Layout::top_down(Align::Min));
-    ui.scope_builder(builder, |ui| {
-        ui.style_mut().interaction.selectable_labels = false;
-        add_contents(ui);
-    })
-    .response
+/// A top-down area around one part; it takes no clicks and no keyboard focus itself, so its
+/// controls and selectable labels behave as before.
+fn part_scope(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) -> Response {
+    let builder = UiBuilder::new().layout(Layout::top_down(Align::Min));
+    ui.scope_builder(builder, add_contents).response
 }

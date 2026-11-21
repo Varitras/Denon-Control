@@ -8,8 +8,10 @@ use super::dashboard::{
     signal_line, tabs_for,
 };
 use super::device::DeviceModel;
-use super::device_details::{DetailRow, device_detail_rows, signal_detail_rows};
-use super::sound_details::sound_detail_rows;
+use super::device_details::{
+    DetailRow, device_detail_rows, label as device_detail_label, signal_detail_rows,
+};
+use super::sound_details::{label as sound_detail_label, sound_detail_rows};
 use super::zone2_settings::{zone2_setting_rows, zone2_steppers};
 use crate::text::Text;
 
@@ -541,6 +543,106 @@ fn split_by_control(rows: Vec<DetailRow>) -> (Vec<ItemId>, Vec<ItemId>) {
         rows.into_iter().partition(|row| row.control.is_some());
     let items = |rows: Vec<DetailRow>| rows.into_iter().map(|row| row.item).collect();
     (items(settable), items(read_only))
+}
+
+/// What the user reads as a part's name: in its checkbox and its menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PartName {
+    Text(Text),
+    /// "Subwoofer 2".
+    Numbered(Text, u8),
+    /// A channel's own token ("FL", or one this program does not know).
+    Token(String),
+}
+
+pub fn part_name(key: &CustomKey) -> PartName {
+    match key {
+        CustomKey::Tab(tab) => PartName::Text(tab.title()),
+        CustomKey::Section(section) => PartName::Text(section_name(*section)),
+        CustomKey::Item(item) => item_name(item),
+    }
+}
+
+fn section_name(section: SectionId) -> Text {
+    match section {
+        SectionId::SignalLine => Text::SignalLine,
+        SectionId::MainZone => Text::MainZone,
+        SectionId::Zone2 => Text::Zone2,
+        SectionId::ListenSound | SectionId::Sound => Text::Sound,
+        SectionId::NowPlaying => Text::NowPlaying,
+        SectionId::Audyssey => Text::Audyssey,
+        SectionId::SoundDetails => Text::SoundDetails,
+        SectionId::ChannelLevels => Text::ChannelLevels,
+        SectionId::Signal => Text::Signal,
+        SectionId::InputSignal => Text::InputSignal,
+        SectionId::ActiveSpeakers => Text::ActiveSpeakers,
+        SectionId::Device => Text::Device,
+    }
+}
+
+fn item_name(item: &ItemId) -> PartName {
+    let text = match item {
+        ItemId::Subwoofer(number) => return PartName::Numbered(Text::Subwoofer, *number),
+        ItemId::ChannelLevel(ChannelKey::Known(channel)) => {
+            return PartName::Token(channel.token().to_owned());
+        }
+        ItemId::ChannelLevel(ChannelKey::Raw(token)) => return PartName::Token(token.clone()),
+        ItemId::SignalLine => Text::SignalLine,
+        ItemId::ListenSoundMode | ItemId::SoundMode => Text::SoundMode,
+        ItemId::ListenDiracSlot | ItemId::DiracSlot => Text::DiracSlot,
+        ItemId::Power(_) => Text::Power,
+        ItemId::ZoneOffNotice(_) => Text::ZoneIsOff,
+        ItemId::Volume(_) => Text::Volume,
+        ItemId::Mute(_) => Text::Mute,
+        ItemId::Source(_) => Text::Source,
+        ItemId::QuickSelect(_) => Text::QuickSelect,
+        ItemId::Sleep(_) => Text::SleepTimer,
+        ItemId::Zone2Line => Text::Zone2,
+        ItemId::DiracFilter => Text::DiracFilter,
+        ItemId::ToneControl => Text::ToneControl,
+        ItemId::Bass => Text::Bass,
+        ItemId::Treble => Text::Treble,
+        ItemId::SubwooferMode => Text::SubwooferMode,
+        ItemId::Lfe => Text::Lfe,
+        ItemId::AudysseyValues | ItemId::AudysseyNote => Text::Audyssey,
+        ItemId::SoundDetail(kind) => sound_detail_label(*kind),
+        ItemId::NowPlayingInfo => Text::NowPlaying,
+        ItemId::MusicSource => Text::MusicSource,
+        ItemId::Playback => Text::Playback,
+        ItemId::Library => Text::Library,
+        ItemId::SignalChip(value) => value.label(),
+        ItemId::DeviceDetail(kind) => device_detail_label(*kind),
+        ItemId::InputSignalGrid => Text::InputSignal,
+        ItemId::ActiveSpeakersGrid => Text::ActiveSpeakers,
+        ItemId::Zone2Setting(row) => zone2_row_name(*row),
+        ItemId::Dimmer => Text::Dimmer,
+        ItemId::AutoStandby => Text::AutoStandby,
+        ItemId::EcoChip => Text::EcoMode,
+        ItemId::Service(kind) => service_name(*kind),
+    };
+    PartName::Text(text)
+}
+
+fn zone2_row_name(row: Zone2Row) -> Text {
+    match row {
+        Zone2Row::Bass => Text::Bass,
+        Zone2Row::Treble => Text::Treble,
+        Zone2Row::FrontLeft => Text::FrontLeft,
+        Zone2Row::FrontRight => Text::FrontRight,
+        Zone2Row::Channels => Text::Zone2Channels,
+        Zone2Row::HighPass => Text::HighPassFilter,
+        Zone2Row::HdmiAudio => Text::HdmiAudio,
+        Zone2Row::AutoStandby => Text::AutoStandby,
+    }
+}
+
+fn service_name(kind: ServiceKind) -> Text {
+    match kind {
+        ServiceKind::AirPlay => Text::AirPlay,
+        ServiceKind::SpotifyConnect => Text::SpotifyConnect,
+        ServiceKind::SetupLock => Text::SetupLock,
+        ServiceKind::MenuLock => Text::MenuLock,
+    }
 }
 
 /// Every item with a closed set of identities; raw channels are open and not listed.
