@@ -5,12 +5,14 @@ use denon_core::ConnectionState;
 use eframe::egui::{Align, Layout, ScrollArea, Ui, vec2};
 
 use super::ViewState;
+use super::customise::{Edit, HIDDEN_OPACITY};
 use super::items::draw_section;
 use super::widgets::{CARD_GAP, notice_line, tab};
 use crate::model::action::Action;
+use crate::model::customisation::{can_hide_tab, visible_layout};
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
-use crate::model::layout::{Section, SectionId, TabLayout, dashboard_layout};
+use crate::model::layout::{CustomKey, Section, SectionId, TabLayout, dashboard_layout};
 use crate::text::{Text, tr};
 
 /// Below this width the Listen tab's two columns are stacked.
@@ -26,6 +28,7 @@ pub fn show(
     ui: &mut Ui,
     model: &DeviceModel,
     view: &ViewState,
+    edit: &mut Edit,
     actions: &mut Vec<Action>,
 ) -> Option<DashboardTab> {
     if let Some(reason) = unavailable_reason(model.connection) {
@@ -34,9 +37,14 @@ pub fn show(
     if let Some(notice) = model.notice() {
         notice_line(ui, tr(view.language, notice.text()));
     }
-    let layout = dashboard_layout(model);
+    let full = dashboard_layout(model);
+    let layout = if edit.editing {
+        full.clone()
+    } else {
+        visible_layout(full.clone(), edit.customisation)
+    };
     let shown = shown_tab(view.tab, &layout);
-    let picked = tab_row(ui, view, &layout, shown);
+    let picked = tab_row(ui, view, edit, &full, &layout, shown);
     ui.add_space(CARD_GAP);
     ScrollArea::vertical()
         .id_salt(("body", model.name.as_str()))
@@ -48,25 +56,43 @@ pub fn show(
                     let Some(tab_layout) = layout.iter().find(|tab| tab.tab == shown) else {
                         return;
                     };
-                    tab_content(ui, model, view, tab_layout, actions);
+                    tab_content(ui, model, view, edit, tab_layout, actions);
                 });
             });
         });
     picked
 }
 
+/// In edit mode a hidden tab is faint and each tab has its checkbox.
 fn tab_row(
     ui: &mut Ui,
     view: &ViewState,
+    edit: &mut Edit,
+    full: &[TabLayout],
     layout: &[TabLayout],
     shown: DashboardTab,
 ) -> Option<DashboardTab> {
     ui.horizontal(|ui| {
         let mut picked = None;
         for candidate in layout.iter().map(|tab| tab.tab) {
+            let key = CustomKey::Tab(candidate);
+            let can_hide = can_hide_tab(full, edit.customisation, candidate);
+            let hidden = edit.is_hidden(&key);
             let label = tr(view.language, candidate.title());
-            if tab(ui, label, candidate == shown) {
+            let response = ui
+                .scope(|ui| {
+                    if hidden {
+                        ui.multiply_opacity(HIDDEN_OPACITY);
+                    }
+                    tab(ui, label, candidate == shown)
+                })
+                .inner;
+            if response.clicked() {
                 picked = Some(candidate);
+            }
+            edit.context_menu(&response, &key, can_hide);
+            if edit.editing {
+                edit.show_checkbox(ui, &key, can_hide);
             }
         }
         picked
@@ -80,15 +106,16 @@ fn tab_content(
     ui: &mut Ui,
     model: &DeviceModel,
     view: &ViewState,
+    edit: &mut Edit,
     tab_layout: &TabLayout,
     actions: &mut Vec<Action>,
 ) {
     let (spanning, columns) = split_spanning(&tab_layout.columns);
     for section in &spanning {
-        draw_section(ui, model, view, section, actions);
+        draw_section(ui, model, view, edit, section, actions);
     }
     let [single] = columns.as_slice() else {
-        return columns_side_by_side(ui, model, view, &columns, actions);
+        return columns_side_by_side(ui, model, view, edit, &columns, actions);
     };
     let width = ui.available_width().min(READABLE_WIDTH);
     ui.allocate_ui_with_layout(
@@ -96,7 +123,7 @@ fn tab_content(
         Layout::top_down(Align::Min),
         |ui| {
             ui.set_width(width);
-            draw_column(ui, model, view, single, actions);
+            draw_column(ui, model, view, edit, single, actions);
         },
     );
 }
@@ -127,12 +154,13 @@ fn draw_column(
     ui: &mut Ui,
     model: &DeviceModel,
     view: &ViewState,
+    edit: &mut Edit,
     sections: &[Section],
     actions: &mut Vec<Action>,
 ) {
     let several = sections.len() > 1;
     for section in sections {
-        draw_section(ui, model, view, section, actions);
+        draw_section(ui, model, view, edit, section, actions);
         if several {
             ui.add_space(CARD_GAP);
         }
@@ -144,28 +172,29 @@ fn columns_side_by_side(
     ui: &mut Ui,
     model: &DeviceModel,
     view: &ViewState,
+    edit: &mut Edit,
     columns: &[Vec<Section>],
     actions: &mut Vec<Action>,
 ) {
     let [left, right] = columns else {
         for sections in columns {
-            draw_column(ui, model, view, sections, actions);
+            draw_column(ui, model, view, edit, sections, actions);
         }
         return;
     };
     if ui.available_width() < STACK_BELOW_WIDTH {
-        draw_column(ui, model, view, left, actions);
-        draw_column(ui, model, view, right, actions);
+        draw_column(ui, model, view, edit, left, actions);
+        draw_column(ui, model, view, edit, right, actions);
         return;
     }
     let gap = ui.spacing().item_spacing.x;
     let unit = (ui.available_width() - gap) / (LISTEN_LEFT_SHARE + LISTEN_RIGHT_SHARE);
     ui.horizontal_top(|ui| {
         column(ui, unit * LISTEN_LEFT_SHARE, |ui| {
-            draw_column(ui, model, view, left, actions);
+            draw_column(ui, model, view, edit, left, actions);
         });
         column(ui, unit * LISTEN_RIGHT_SHARE, |ui| {
-            draw_column(ui, model, view, right, actions);
+            draw_column(ui, model, view, edit, right, actions);
         });
     });
 }

@@ -19,14 +19,15 @@ use denon_core::LibrarySection;
 use eframe::egui::{Context, Theme, Ui};
 
 use crate::model::action::Action;
-use crate::model::customisation::Customisation;
+use crate::model::customisation::{Customisation, reported_model};
 use crate::model::device::DeviceModel;
 use crate::model::library::LibraryQuestion;
 use crate::model::sources::SourcesRead;
 use crate::settings::{DesktopState, RECEIVER_NAMES_BY_DEFAULT, load_state, save_state};
 use crate::text::Language;
+use crate::ui::customise::{CustomRequest, Edit};
 use crate::ui::device_dialog::DialogKind;
-use crate::ui::header::{self, Answer, HeaderRequest};
+use crate::ui::header::{self, Answer, CustomiseButtons, HeaderRequest};
 use crate::ui::{ViewState, layout, theme};
 
 /// What the window remembers while it is open: the device shown, the view settings and an
@@ -37,6 +38,10 @@ pub struct Dashboard {
     pub view: ViewState,
     /// What the user hid, by receiver model.
     pub customisations: BTreeMap<String, Customisation>,
+    /// The edit mode for hiding parts of the dashboard; not remembered between runs.
+    customising: bool,
+    /// The receiver model whose customisation the "Default" confirmation was opened for.
+    confirming_default: Option<String>,
     /// Where the language choice is stored.
     state_folder: PathBuf,
     /// The device the "switch whole receiver off" confirmation was opened for.
@@ -82,6 +87,8 @@ impl Dashboard {
                 tab: stored.dashboard_tab.unwrap_or_default(),
             },
             customisations: stored.customisations,
+            customising: false,
+            confirming_default: None,
             state_folder,
             confirming_power_off: None,
             confirming_preset: None,
@@ -105,7 +112,12 @@ impl Dashboard {
     pub fn show(&mut self, ui: &mut Ui, devices: &[DeviceModel]) -> Vec<(String, Action)> {
         self.follow_system_theme(ui.ctx());
         self.selected = self.selected.min(devices.len().saturating_sub(1));
-        if let Some(request) = header::show(ui, devices, self.selected, &self.view) {
+        let model_key = devices.get(self.selected).and_then(reported_model);
+        let customise = CustomiseButtons {
+            available: model_key.is_some(),
+            editing: self.customising && model_key.is_some(),
+        };
+        if let Some(request) = header::show(ui, devices, self.selected, &self.view, customise) {
             self.handle(request, devices);
         }
         ui.separator();
@@ -113,10 +125,25 @@ impl Dashboard {
             return Vec::new();
         };
         let mut actions = Vec::new();
-        if let Some(tab) = layout::show(ui, model, &self.view, &mut actions) {
+        let mut edit = Edit {
+            customisation: model_key
+                .as_ref()
+                .and_then(|key| self.customisations.get(key)),
+            available: customise.available,
+            editing: customise.editing,
+            language: self.view.language,
+            requests: Vec::new(),
+        };
+        let picked = layout::show(ui, model, &self.view, &mut edit, &mut actions);
+        let requests = edit.requests;
+        if let Some(tab) = picked {
             self.view.tab = tab;
             self.store_state();
         }
+        if let Some(key) = &model_key {
+            self.apply_customisation(key, requests);
+        }
+        self.customise_default_confirmation(ui.ctx());
         if actions.contains(&Action::OpenLibrary) {
             self.showing_library = Some(model.name.clone());
             self.library_request = Some((model.name.clone(), Some(LibrarySection::Favourites)));
@@ -239,11 +266,50 @@ impl Dashboard {
             }
             HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
             HeaderRequest::RemoveDevice => self.dialog_requested = Some(DialogKind::Remove),
+            HeaderRequest::Customise(on) => self.customising = on,
+            HeaderRequest::AskCustomiseDefault => {
+                self.confirming_default = devices.get(self.selected).and_then(reported_model);
+            }
             HeaderRequest::AskSystemPowerOff => {
                 self.confirming_power_off =
                     devices.get(self.selected).map(|model| model.name.clone());
             }
         }
+    }
+
+    /// Hides or shows parts for the receiver model `key`, or enters the edit mode.
+    fn apply_customisation(&mut self, key: &str, requests: Vec<CustomRequest>) {
+        if requests.is_empty() {
+            return;
+        }
+        for request in requests {
+            let customisation = self.customisations.entry(key.to_owned()).or_default();
+            match request {
+                CustomRequest::Hide(part) => customisation.hide(&part),
+                CustomRequest::Show(part) => customisation.show(&part),
+                CustomRequest::StartEditing => self.customising = true,
+            }
+        }
+        // No entry means the normal view; an empty one would only clutter the state file.
+        self.customisations
+            .retain(|_, customisation| !customisation.hidden.is_empty());
+        self.store_state();
+    }
+
+    fn customise_default_confirmation(&mut self, ctx: &Context) {
+        let Some(key) = &self.confirming_default else {
+            return;
+        };
+        let Some(answer) = header::confirm_customise_default(ctx, self.view.language) else {
+            return;
+        };
+        let key = key.clone();
+        self.confirming_default = None;
+        if answer != Answer::Confirmed {
+            return;
+        }
+        self.customisations.remove(&key);
+        self.store_state();
     }
 
     /// Applies and stores the language chosen on any screen.

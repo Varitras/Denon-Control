@@ -3,9 +3,10 @@
 
 use eframe::egui::{
     self, Align, Button, ComboBox, Frame, InnerResponse, Layout, Margin, PopupCloseBehavior,
-    RichText, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    Response, RichText, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
 };
 
+use super::customise::HIDDEN_OPACITY;
 use super::theme::{FAMILY_MEDIUM, RADIUS_WINDOW, Tokens};
 use crate::model::action::Action;
 use crate::model::device::{DeviceStatus, Notice};
@@ -94,22 +95,33 @@ pub fn status_dot(ui: &mut Ui, status: DeviceStatus, description: &str) {
     response.on_hover_text(description);
 }
 
-/// One tab of a tab row; returns whether it was clicked.
-pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> bool {
+/// One tab of a tab row.
+pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let response = ui.add(Button::selectable(selected, label));
     response.widget_info(|| WidgetInfo::selected(Role::Tab, ui.is_enabled(), selected, label));
-    response.clicked()
+    response
 }
 
 /// Read-only values as small framed chips in a wrapping line: the dimmed label with its value
 /// right after it, so they do not read as settings.
 pub fn status_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
+    let marked: Vec<(&str, &str, bool)> = chips
+        .iter()
+        .map(|(label, value)| (*label, *value, false))
+        .collect();
+    status_chips_marked(ui, &marked);
+}
+
+/// [`status_chips`] with a faint flag per chip (a hidden chip in edit mode); each chip's response
+/// takes clicks.
+pub fn status_chips_marked(ui: &mut Ui, chips: &[(&str, &str, bool)]) -> Vec<Response> {
     if chips.is_empty() {
-        return;
+        return Vec::new();
     }
     let tokens = Tokens::get(ui.ctx());
     ui.horizontal_wrapped(|ui| {
-        for (label, value) in chips {
+        let mut responses = Vec::new();
+        for (label, value, faint) in chips {
             let label_text = RichText::new(*label).color(tokens.text_dim);
             let value_text = RichText::new(*value).monospace();
             // A framed chip is not one widget, so the wrapped line would not break before it.
@@ -128,15 +140,23 @@ pub fn status_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
             // Exactly the measured width: a layout inside would stretch the chip, and with it
             // the column, to the rest of the line.
             let size = Vec2::new(chip_width, ui.spacing().interact_size.y);
-            ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
-                frame.show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = CHIP_LABEL_GAP;
-                    ui.label(label_text);
-                    ui.label(value_text);
+            let chip =
+                ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+                    if *faint {
+                        ui.multiply_opacity(HIDDEN_OPACITY);
+                    }
+                    frame.show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = CHIP_LABEL_GAP;
+                        ui.label(label_text);
+                        ui.label(value_text);
+                    });
                 });
-            });
+            let id = ui.scope_id().with(("chip", *label));
+            responses.push(ui.interact(chip.response.rect, id, Sense::click()));
         }
-    });
+        responses
+    })
+    .inner
 }
 
 fn text_width(ui: &Ui, text: RichText) -> f32 {

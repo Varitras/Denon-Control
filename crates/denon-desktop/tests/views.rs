@@ -2942,7 +2942,7 @@ fn pick_from_context_menu(harness: &mut Harness<'_, Fixture>, label: &str, entry
 
 /// The edit mode's "show" checkbox on the line of `label`.
 fn show_checkbox_toggled(harness: &Harness<'_, Fixture>, label: &str) -> Option<Toggled> {
-    let line = harness.get_by_label(label).rect();
+    let line = harness.get_all_by_label(label).next().expect(label).rect();
     harness
         .get_all_by_role_and_label(Role::CheckBox, english(Text::ShowInDashboard))
         .find(|node| (node.rect().center().y - line.center().y).abs() < SAME_LINE * 8.0)
@@ -2982,7 +2982,11 @@ fn the_checkbox_shows_a_hidden_row_again() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
     hide(&mut harness, &lfe_key());
     start_customising(&mut harness);
-    let line = harness.get_by_label(english(Text::Lfe)).rect();
+    let line = harness
+        .get_all_by_label(english(Text::Lfe))
+        .next()
+        .expect("LFE")
+        .rect();
     harness
         .get_all_by_role_and_label(Role::CheckBox, english(Text::ShowInDashboard))
         .find(|node| (node.rect().center().y - line.center().y).abs() < SAME_LINE * 8.0)

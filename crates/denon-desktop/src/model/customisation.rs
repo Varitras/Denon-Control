@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::dashboard::DashboardTab;
+use super::device::DeviceModel;
 use super::layout::{CustomKey, Section, TabLayout};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +75,23 @@ impl Customisation {
 /// The receiver's model as the key of its customisation.
 pub fn model_key(model: &str) -> String {
     model.trim().to_owned()
+}
+
+/// The model the receiver reported (device info first, then its capabilities), as the key of
+/// its customisation; `None` until it did.
+pub fn reported_model(model: &DeviceModel) -> Option<String> {
+    let identity = model
+        .state
+        .identity
+        .as_ref()
+        .map(|identity| &identity.model);
+    let capabilities = model
+        .capabilities
+        .as_ref()
+        .map(|capabilities| &capabilities.model);
+    let name = identity.or(capabilities)?;
+    let key = model_key(name);
+    (!key.is_empty()).then_some(key)
 }
 
 /// `layout` without what `customisation` hides; empty sections and tabs go too, but one tab

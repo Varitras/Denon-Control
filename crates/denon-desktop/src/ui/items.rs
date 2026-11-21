@@ -4,14 +4,15 @@
 use denon_core::Zone;
 use eframe::egui::{RichText, Ui};
 
+use super::customise::Edit;
 use super::theme::Tokens;
-use super::widgets::{CARD_GAP, UNKNOWN_VALUE, card, section_label, status_chips};
+use super::widgets::{CARD_GAP, UNKNOWN_VALUE, card, section_label, status_chips_marked};
 use super::{ViewState, controls, detail_rows, device_settings, signal, sound};
 use crate::model::action::Action;
 use crate::model::dashboard::{signal_chips, signal_line};
 use crate::model::device::DeviceModel;
 use crate::model::device_details::{DetailRow, device_detail_rows, signal_detail_rows};
-use crate::model::layout::{ItemId, Section, SectionId, Zone2Row};
+use crate::model::layout::{CustomKey, ItemId, Section, SectionId, Zone2Row};
 use crate::model::zone2_settings::zone2_setting_rows;
 use crate::text::{Language, Text, tr};
 
@@ -20,49 +21,67 @@ pub fn draw_section(
     ui: &mut Ui,
     model: &DeviceModel,
     view: &ViewState,
+    edit: &mut Edit,
+    section: &Section,
+    actions: &mut Vec<Action>,
+) {
+    let key = CustomKey::Section(section.id);
+    edit.part(ui, &key, |ui, edit| {
+        section_frame(ui, model, view, edit, section, actions);
+    });
+}
+
+fn section_frame(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    edit: &mut Edit,
     section: &Section,
     actions: &mut Vec<Action>,
 ) {
     let title = section_title(section.id).map_or("", |title| tr(view.language, title));
-    let contents = |ui: &mut Ui, actions: &mut Vec<Action>| {
-        draw_items(ui, model, view, &section.items, actions);
-        for subsection in &section.subsections {
-            draw_section(ui, model, view, subsection, actions);
-        }
-    };
+    let mut contents = |ui: &mut Ui| section_contents(ui, model, view, edit, section, actions);
     match section.id {
         SectionId::SignalLine => {
-            contents(ui, actions);
+            contents(ui);
             ui.add_space(CARD_GAP);
         }
-        SectionId::MainZone => {
-            zone_card(ui, model, view, Zone::Main, |ui| contents(ui, actions));
-        }
-        SectionId::Zone2 => {
-            zone_card(ui, model, view, Zone::Zone2, |ui| contents(ui, actions));
-        }
+        SectionId::MainZone => zone_card(ui, model, view, Zone::Main, contents),
+        SectionId::Zone2 => zone_card(ui, model, view, Zone::Zone2, contents),
         SectionId::Audyssey => {
             ui.separator();
-            contents(ui, actions);
+            contents(ui);
         }
         SectionId::InputSignal | SectionId::ActiveSpeakers => {
             ui.add_space(ui.spacing().item_spacing.y);
             section_label(ui, title);
-            contents(ui, actions);
+            contents(ui);
         }
         SectionId::SoundDetails | SectionId::ChannelLevels => {
             section_label(ui, title);
-            contents(ui, actions);
+            contents(ui);
         }
         SectionId::ListenSound
         | SectionId::Sound
         | SectionId::NowPlaying
         | SectionId::Signal
         | SectionId::Device => {
-            card(ui, title, |ui| {
-                contents(ui, actions);
-            });
+            card(ui, title, contents);
         }
+    }
+}
+
+fn section_contents(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    edit: &mut Edit,
+    section: &Section,
+    actions: &mut Vec<Action>,
+) {
+    draw_items(ui, model, view, edit, &section.items, actions);
+    for subsection in &section.subsections {
+        draw_section(ui, model, view, edit, subsection, actions);
     }
 }
 
@@ -102,30 +121,40 @@ fn draw_items(
     ui: &mut Ui,
     model: &DeviceModel,
     view: &ViewState,
+    edit: &mut Edit,
     items: &[ItemId],
     actions: &mut Vec<Action>,
 ) {
-    let mut chips: Vec<(&str, String)> = Vec::new();
+    let mut chips: Vec<(CustomKey, &str, String)> = Vec::new();
     for item in items {
-        if let Some(chip) = chip(model, view.language, item) {
-            chips.push(chip);
+        let key = CustomKey::Item(item.clone());
+        if let Some((label, value)) = chip(model, view.language, item) {
+            chips.push((key, label, value));
             continue;
         }
-        flush_chips(ui, &mut chips);
-        draw_item(ui, model, view, item, actions);
+        flush_chips(ui, edit, &mut chips);
+        edit.part(ui, &key, |ui, _| draw_item(ui, model, view, item, actions));
     }
-    flush_chips(ui, &mut chips);
+    flush_chips(ui, edit, &mut chips);
 }
 
-fn flush_chips(ui: &mut Ui, chips: &mut Vec<(&str, String)>) {
+/// In edit mode a click on a chip hides or shows it.
+fn flush_chips(ui: &mut Ui, edit: &mut Edit, chips: &mut Vec<(CustomKey, &str, String)>) {
     if chips.is_empty() {
         return;
     }
-    let pairs: Vec<(&str, &str)> = chips
+    let marked: Vec<(&str, &str, bool)> = chips
         .iter()
-        .map(|(label, value)| (*label, value.as_str()))
+        .map(|(key, label, value)| (*label, value.as_str(), edit.is_hidden(key)))
         .collect();
-    status_chips(ui, &pairs);
+    let responses = status_chips_marked(ui, &marked);
+    for ((key, _, _), response) in chips.iter().zip(responses) {
+        if edit.editing && response.clicked() {
+            let hidden = edit.is_hidden(key);
+            edit.toggle(key, hidden);
+        }
+        edit.context_menu(&response, key, true);
+    }
     chips.clear();
 }
 
