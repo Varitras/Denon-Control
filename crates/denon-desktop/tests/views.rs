@@ -3569,3 +3569,81 @@ fn a_right_click_on_a_control_sends_nothing_to_the_receiver() {
         harness.state().actions
     );
 }
+
+/// A row hidden from its own menu can be brought back in edit mode, also when it is the only
+/// row of its section.
+#[test]
+fn a_hidden_only_row_gets_its_checkbox_back() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    pick_from_context_menu(&mut harness, "Dolby Atmos", Text::Hide);
+    assert!(hidden_keys(&harness).contains("item.signal_line"));
+    start_customising(&mut harness);
+    harness
+        .get_by_role_and_label(Role::CheckBox, &show_label(english(Text::SignalLine)))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!hidden_keys(&harness).contains("item.signal_line"));
+}
+
+/// In edit mode a chip is a checkbox a screen reader can operate.
+#[test]
+fn a_screen_reader_can_tick_a_chip() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    start_customising(&mut harness);
+    harness
+        .get_by_role_and_label(Role::CheckBox, &show_label(english(Text::InputFormat)))
+        .click_accesskit();
+    harness.run_steps(SETTLE_FRAMES);
+    let key = CustomKey::Item(ItemId::SignalChip(SignalValue::InputFormat)).key();
+    assert!(hidden_keys(&harness).contains(&key));
+}
+
+/// Every checkbox on a tab has its own name, so a screen reader can tell them apart.
+#[test]
+fn checkbox_names_are_unique_on_every_tab() {
+    for language in [Language::English, Language::German] {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let mut state = playing_state();
+        state.media = Some(NowPlaying {
+            song: Some("Song".to_owned()),
+            ..NowPlaying::default()
+        });
+        let mut harness = harness_in(
+            vec![device(LIVING_ROOM, 2, true, state)],
+            language,
+            WIDE,
+            folder.path(),
+        );
+        harness.get_by_label(tr(language, Text::Customise)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        for tab in [
+            Text::TabListen,
+            Text::TabSound,
+            Text::TabSignal,
+            Text::TabZone2,
+            Text::TabDevice,
+        ] {
+            harness
+                .get_by_role_and_label(Role::Tab, tr(language, tab))
+                .click();
+            harness.run_steps(SETTLE_FRAMES);
+            let names: Vec<String> = harness
+                .query_all_by_role(Role::CheckBox)
+                .filter_map(|node| node.accesskit_node().label())
+                .collect();
+            let unique: BTreeSet<&String> = names.iter().collect();
+            assert_eq!(unique.len(), names.len(), "{language:?} {tab:?}: {names:?}");
+        }
+    }
+}
+
+#[test]
+fn the_library_part_is_named_without_dots() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    start_customising(&mut harness);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::CheckBox, &show_label(english(Text::LibraryPart)))
+            .is_some()
+    );
+}
