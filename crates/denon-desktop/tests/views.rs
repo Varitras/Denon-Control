@@ -3682,9 +3682,9 @@ fn done_leaves_no_hidden_tab_remembered() {
     harness.get_by_label(english(Text::CustomiseDone)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(tab_is_chosen(&harness, Text::TabListen));
-    assert_eq!(
+    assert_ne!(
         load_state(&state_folder(&harness)).dashboard_tab,
-        Some(DashboardTab::Listen)
+        Some(DashboardTab::Sound)
     );
 }
 

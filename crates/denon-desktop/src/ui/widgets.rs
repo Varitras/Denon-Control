@@ -2,7 +2,7 @@
 //! widget keeps state, so every control shows what the caller passes in.
 
 use eframe::egui::{
-    self, Align, Button, ComboBox, Frame, InnerResponse, Layout, Margin, PopupCloseBehavior,
+    self, Align, Button, ComboBox, Frame, InnerResponse, Layout, Margin, PopupCloseBehavior, Rect,
     Response, RichText, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
 };
 
@@ -93,6 +93,17 @@ pub fn status_dot(ui: &mut Ui, status: DeviceStatus, description: &str) {
     ui.painter()
         .circle_filled(rect.center(), STATUS_DOT_DIAMETER / 2.0, colour);
     response.on_hover_text(description);
+}
+
+/// The keyboard focus outline around `rect`, as the switches draw it.
+pub fn focus_ring(ui: &Ui, rect: Rect, radius: f32) {
+    let tokens = Tokens::get(ui.ctx());
+    ui.painter().rect_stroke(
+        rect.expand(FOCUS_RING_GAP),
+        radius + FOCUS_RING_GAP,
+        Stroke::new(FOCUS_RING_WIDTH, tokens.accent),
+        StrokeKind::Outside,
+    );
 }
 
 /// One tab of a tab row.
@@ -427,12 +438,7 @@ pub fn toggle(ui: &mut Ui, label: &str, on: bool, enabled: bool) -> Option<bool>
         knob,
     );
     if response.has_focus() {
-        painter.rect_stroke(
-            rect.expand(FOCUS_RING_GAP),
-            radius + FOCUS_RING_GAP,
-            Stroke::new(FOCUS_RING_WIDTH, tokens.accent),
-            StrokeKind::Outside,
-        );
+        focus_ring(ui, rect, radius);
     }
     if !enabled {
         painter.rect_filled(rect, radius, tokens.card.gamma_multiply(DISABLED_OVERLAY));

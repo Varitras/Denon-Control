@@ -35,8 +35,9 @@ pub struct Edit<'a> {
     pub layout: Vec<TabLayout>,
     /// A right click opens only the innermost part's menu: parts draw their children first.
     menu_claimed: bool,
-    /// Inside a hidden part in edit mode: its children are faint already.
-    inside_faint: bool,
+    /// The hidden part being drawn in edit mode: its children are faint already, and their menus
+    /// bring it back.
+    faint_part: Option<CustomKey>,
 }
 
 impl<'a> Edit<'a> {
@@ -54,14 +55,14 @@ impl<'a> Edit<'a> {
             requests: Vec::new(),
             layout: Vec::new(),
             menu_claimed: false,
-            inside_faint: false,
+            faint_part: None,
         }
     }
 
     /// A hidden part is drawn faint in edit mode only, and only once: inside a faint part its
     /// children are faint already.
     pub fn fades(&self, key: &CustomKey) -> bool {
-        self.editing && self.is_hidden(key) && !self.inside_faint
+        self.editing && self.is_hidden(key) && self.faint_part.is_none()
     }
 
     pub fn can_hide(&self, key: &CustomKey) -> bool {
@@ -113,6 +114,12 @@ impl<'a> Edit<'a> {
             self.menu_claimed = true;
         }
         let command = opens.then_some(SetOpenCommand::Bool(true));
+        // Inside a hidden part, showing that part again is what the user wants, not a second hide.
+        let enclosing = self.faint_part.clone().filter(|_| !self.is_hidden(key));
+        let (key, can_hide) = match &enclosing {
+            Some(part) => (part, false),
+            None => (key, can_hide),
+        };
         let hidden = self.is_hidden(key);
         let name = self.name(key);
         Popup::menu(response)
@@ -177,11 +184,11 @@ impl<'a> Edit<'a> {
                 part_scope(ui, |ui| {
                     if fades {
                         ui.multiply_opacity(HIDDEN_OPACITY);
-                        self.inside_faint = true;
+                        self.faint_part = Some(key.clone());
                     }
                     add_contents(ui, self);
                     if fades {
-                        self.inside_faint = false;
+                        self.faint_part = None;
                     }
                 })
             })

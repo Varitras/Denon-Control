@@ -132,6 +132,18 @@ fn has_content(tab: &TabLayout) -> bool {
     tab.columns.iter().any(|column| !column.is_empty())
 }
 
+/// Whether the user's hiding took `tab` off the screen: the tab itself, or everything on it.
+/// A tab the receiver's data left empty is not taken off by the user.
+pub fn hides_tab(customisation: Option<&Customisation>, tab: &TabLayout) -> bool {
+    let Some(customisation) = customisation else {
+        return false;
+    };
+    if !customisation.keeps_tab(tab) {
+        return true;
+    }
+    has_content(tab) && !has_content(&customisation.visible_tab(tab))
+}
+
 /// Whether hiding `key` leaves something to show; a hidden part can always be shown again.
 pub fn can_hide(
     layout: &[TabLayout],

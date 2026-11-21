@@ -19,8 +19,10 @@ use denon_core::LibrarySection;
 use eframe::egui::{Context, Theme, Ui};
 
 use crate::model::action::Action;
-use crate::model::customisation::{Customisation, can_hide, reported_model, visible_layout};
-use crate::model::dashboard::shown_tab;
+use crate::model::customisation::{
+    Customisation, can_hide, hides_tab, reported_model, visible_layout,
+};
+use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
 use crate::model::layout::dashboard_layout;
 use crate::model::library::LibraryQuestion;
@@ -43,6 +45,11 @@ pub struct Dashboard {
     pub customisations: BTreeMap<String, Customisation>,
     /// The edit mode for hiding parts of the dashboard; not remembered between runs.
     customising: bool,
+    /// The tab stored in the state file: a hidden tab looked at while customising never is.
+    remembered_tab: DashboardTab,
+    /// The edit mode ended outside the frame (a receiver switch by the app): settle the tab once
+    /// the shown receiver's model is known.
+    settle_pending: bool,
     /// The receiver model whose customisation the "Default" confirmation was opened for.
     confirming_default: Option<String>,
     /// Where the remembered choices (`denon-desktop.state.toml`) are stored.
@@ -91,6 +98,8 @@ impl Dashboard {
             },
             customisations: stored.customisations,
             customising: false,
+            remembered_tab: stored.dashboard_tab.unwrap_or_default(),
+            settle_pending: false,
             confirming_default: None,
             state_folder,
             confirming_power_off: None,
@@ -139,15 +148,17 @@ impl Dashboard {
         );
         let picked = layout::show(ui, model, &self.view, &mut edit, &mut actions);
         let requests = edit.requests;
-        let picked_other = picked.filter(|tab| *tab != self.view.tab);
-        if let Some(tab) = picked_other {
-            self.view.tab = tab;
-            self.store_state();
+        if let Some(tab) = picked {
+            self.pick_tab(tab);
         }
+        let edit_mode_ended = was_editing && !self.customising;
+        self.settle_pending |= edit_mode_ended;
         if let Some(key) = &model_key {
-            let edit_mode_ended = was_editing && !self.customising;
             let changed = self.apply_customisation(model, key, requests);
-            if changed || edit_mode_ended {
+            // While customising, the tab being edited stays on screen.
+            let settles = (changed && !self.customising) || self.settle_pending;
+            if settles {
+                self.settle_pending = false;
                 self.settle_tab(model, key);
             }
         }
@@ -288,6 +299,7 @@ impl Dashboard {
     /// Shows the device at `index`; the edit mode belongs to the receiver it was started on.
     pub fn select(&mut self, index: usize) {
         self.selected = index;
+        self.settle_pending |= self.customising;
         self.customising = false;
     }
 
@@ -336,17 +348,31 @@ impl Dashboard {
         changed
     }
 
-    /// A remembered tab the user's hiding took off the screen gives way to the tab shown instead
-    ///; a tab this receiver simply lacks (zone 2) stays remembered.
-    fn settle_tab(&mut self, model: &DeviceModel, key: &str) {
-        let full = dashboard_layout(model);
-        let offered = full.iter().any(|tab| tab.tab == self.view.tab);
-        let visible = visible_layout(full, self.customisations.get(key));
-        let shown = shown_tab(self.view.tab, &visible);
-        if !offered || shown == self.view.tab {
+    /// Shows `tab`; it is remembered unless picked while customising, where it may be hidden.
+    fn pick_tab(&mut self, tab: DashboardTab) {
+        self.view.tab = tab;
+        if self.customising || tab == self.remembered_tab {
             return;
         }
-        self.view.tab = shown;
+        self.remembered_tab = tab;
+        self.store_state();
+    }
+
+    /// A tab the user's hiding took off the screen gives way to the tab shown instead; a tab the receiver lacks (zone 2) or its data left empty stays.
+    fn settle_tab(&mut self, model: &DeviceModel, key: &str) {
+        let full = dashboard_layout(model);
+        let customisation = self.customisations.get(key);
+        let taken_off = full
+            .iter()
+            .find(|tab| tab.tab == self.view.tab)
+            .is_some_and(|tab| hides_tab(customisation, tab));
+        if taken_off {
+            self.view.tab = shown_tab(self.view.tab, &visible_layout(full, customisation));
+        }
+        if self.view.tab == self.remembered_tab {
+            return;
+        }
+        self.remembered_tab = self.view.tab;
         self.store_state();
     }
 
@@ -378,7 +404,7 @@ impl Dashboard {
         let state = DesktopState {
             language: Some(self.view.language),
             receiver_names: Some(self.view.receiver_names),
-            dashboard_tab: Some(self.view.tab),
+            dashboard_tab: Some(self.remembered_tab),
             customisations: self.customisations.clone(),
         };
         if let Err(error) = save_state(&self.state_folder, &state) {

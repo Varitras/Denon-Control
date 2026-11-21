@@ -207,12 +207,16 @@ pub(crate) fn volume_rows(
         })
         .inner
         .labelled_by(label.id);
-    // egui's slider follows any mouse button; a right click opens the part's menu instead.
-    let secondary_pressed = ui.input(|input| {
-        input.pointer.button_down(PointerButton::Secondary)
-            || input.pointer.button_released(PointerButton::Secondary)
+    // egui's slider follows any mouse button; only the left one, the keyboard and a screen reader
+    // move it (a right click opens the part's menu, other buttons did set the volume).
+    let other_button = ui.input(|input| {
+        let pointer = &input.pointer;
+        let pointer_used = pointer.any_down() || pointer.any_released();
+        let primary = pointer.button_down(PointerButton::Primary)
+            || pointer.button_released(PointerButton::Primary);
+        pointer_used && !primary
     });
-    if response.changed() && !secondary_pressed {
+    if response.changed() && !other_button {
         actions.push(Action::SetVolume {
             zone,
             decibels: value,

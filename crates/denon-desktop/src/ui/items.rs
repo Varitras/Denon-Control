@@ -5,8 +5,9 @@ use denon_core::Zone;
 use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
 
 use super::customise::Edit;
+use super::theme::RADIUS_WINDOW;
 use super::theme::Tokens;
-use super::widgets::{UNKNOWN_VALUE, card, section_label, status_chips_marked};
+use super::widgets::{UNKNOWN_VALUE, card, focus_ring, section_label, status_chips_marked};
 use super::{ViewState, controls, detail_rows, device_settings, signal, sound};
 use crate::model::action::Action;
 use crate::model::dashboard::{signal_chips, signal_line};
@@ -190,6 +191,9 @@ fn edit_mode_chip(
     let response = ui.interact(chip.rect, ui.scope_id().with(key.key()), sense);
     let label = edit.show_label(key);
     response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, shown, &label));
+    if response.has_focus() {
+        focus_ring(ui, chip.rect, f32::from(RADIUS_WINDOW));
+    }
     if response.clicked() {
         edit.toggle(key, !shown);
     }
