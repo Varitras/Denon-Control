@@ -2,13 +2,16 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{IconData, Vec2, ViewportBuilder};
+use eframe::egui::{IconData, Pos2, Rect, Vec2, ViewportBuilder};
 use eframe::{NativeOptions, egui_wgpu, wgpu};
 
 pub const WINDOW_TITLE: &str = "Denon Control";
 
 const INITIAL_SIZE: Vec2 = Vec2::new(1200.0, 780.0);
 const MINIMUM_SIZE: Vec2 = Vec2::new(640.0, 480.0);
+/// Title bar and borders around the content area. At 250 % scaling the fixed initial size left
+/// the bottom edge under the taskbar.
+const WINDOW_FRAME: Vec2 = Vec2::new(16.0, 40.0);
 
 /// Mailbox with one queued frame: under Remote Desktop the default (Fifo, two frames) waits for
 /// the remote's slow vblank and input feels sluggish.
@@ -22,15 +25,112 @@ const BACKENDS: wgpu::Backends = wgpu::Backends::DX12;
 #[cfg(not(windows))]
 const BACKENDS: wgpu::Backends = wgpu::Backends::PRIMARY;
 
-pub fn native_options() -> NativeOptions {
+/// Where the window opens and how large its content area is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    /// Outer top-left corner, title bar included.
+    pub position: Pos2,
+    pub inner_size: Vec2,
+}
+
+/// Fits the window into the free screen area (without the taskbar), in points.
+pub fn initial_placement(work_area: Rect) -> Placement {
+    let room = (work_area.size() - WINDOW_FRAME).max(MINIMUM_SIZE);
+    let inner_size = INITIAL_SIZE.min(room).max(MINIMUM_SIZE);
+    let spare = work_area.size() - (inner_size + WINDOW_FRAME);
+    let position = (work_area.min + spare / 2.0).max(work_area.min);
+    Placement {
+        position,
+        inner_size,
+    }
+}
+
+/// Windows reports the free area in pixels; points are pixels at this density.
+#[cfg(windows)]
+const DEFAULT_DPI: f32 = 96.0;
+
+/// The free area of the primary screen in points. Asked as a per-monitor DPI-aware thread: the
+/// process only becomes DPI-aware once the window library starts, and before that Windows
+/// reports scaled values.
+#[cfg(windows)]
+pub fn primary_work_area() -> Option<Rect> {
+    use windows_sys::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+    };
+    // SAFETY: takes a predefined context value and returns the previous one, or null on failure.
+    let previous =
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let area = primary_work_area_in_points();
+    // SAFETY: restores the context returned above; a null context is rejected without effect.
+    unsafe { SetThreadDpiAwarenessContext(previous) };
+    area
+}
+
+#[cfg(not(windows))]
+pub fn primary_work_area() -> Option<Rect> {
+    None
+}
+
+#[cfg(windows)]
+fn primary_work_area_in_points() -> Option<Rect> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+    };
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+
+    let origin = POINT { x: 0, y: 0 };
+    // SAFETY: plain value arguments; with MONITOR_DEFAULTTOPRIMARY it always returns a monitor.
+    let monitor = unsafe { MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY) };
+    let mut information = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..MONITORINFO::default()
+    };
+    // SAFETY: `information` is a live MONITORINFO with cbSize set, as the call requires.
+    let found = unsafe { GetMonitorInfoW(monitor, &mut information) };
+    if found == 0 {
+        return None;
+    }
+    let mut horizontal_dpi = 0;
+    let mut vertical_dpi = 0;
+    // SAFETY: both out-pointers point to live u32 values.
+    let result = unsafe {
+        GetDpiForMonitor(
+            monitor,
+            MDT_EFFECTIVE_DPI,
+            &mut horizontal_dpi,
+            &mut vertical_dpi,
+        )
+    };
+    if result < 0 || horizontal_dpi == 0 {
+        return None;
+    }
+    let scale = horizontal_dpi as f32 / DEFAULT_DPI;
+    let work = information.rcWork;
+    Some(Rect::from_min_max(
+        Pos2::new(work.left as f32 / scale, work.top as f32 / scale),
+        Pos2::new(work.right as f32 / scale, work.bottom as f32 / scale),
+    ))
+}
+
+/// `work_area` is the free area of the primary screen in points; without it the system places
+/// the window at its initial size.
+pub fn native_options(work_area: Option<Rect>) -> NativeOptions {
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = BACKENDS;
+    let viewport = ViewportBuilder::default()
+        .with_title(WINDOW_TITLE)
+        .with_inner_size(INITIAL_SIZE)
+        .with_min_inner_size(MINIMUM_SIZE)
+        .with_icon(Arc::new(icon()));
+    let viewport = match work_area.map(initial_placement) {
+        Some(placement) => viewport
+            .with_inner_size(placement.inner_size)
+            .with_position(placement.position),
+        None => viewport,
+    };
     NativeOptions {
-        viewport: ViewportBuilder::default()
-            .with_title(WINDOW_TITLE)
-            .with_inner_size(INITIAL_SIZE)
-            .with_min_inner_size(MINIMUM_SIZE)
-            .with_icon(Arc::new(icon())),
+        viewport,
         wgpu_options: egui_wgpu::WgpuConfiguration {
             surface: egui_wgpu::SurfaceConfig {
                 present_mode: PRESENT_MODE,
@@ -64,7 +164,7 @@ mod tests {
 
     #[test]
     fn presentation_is_mailbox_with_one_queued_frame() {
-        let options = native_options();
+        let options = native_options(None);
         let surface = options.wgpu_options.surface;
         assert_eq!(surface.present_mode, wgpu::PresentMode::Mailbox);
         assert_eq!(surface.desired_maximum_frame_latency, Some(1));
@@ -73,16 +173,60 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_backend_is_dx12() {
-        let options = native_options();
+        let options = native_options(None);
         let egui_wgpu::WgpuSetup::CreateNew(setup) = options.wgpu_options.wgpu_setup else {
             panic!("a new setup is created");
         };
         assert_eq!(setup.instance_descriptor.backends, wgpu::Backends::DX12);
     }
 
+    const LOW_SCREEN: Rect = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1536.0, 816.0));
+    const LARGE_SCREEN: Rect = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(2560.0, 1400.0));
+
+    fn outer_bottom(placement: Placement) -> f32 {
+        placement.position.y + placement.inner_size.y + WINDOW_FRAME.y
+    }
+
+    #[test]
+    fn the_window_stays_above_the_taskbar_on_a_low_screen() {
+        let placement = initial_placement(LOW_SCREEN);
+        assert!(
+            outer_bottom(placement) <= LOW_SCREEN.max.y,
+            "window ends at {} below the free area {}",
+            outer_bottom(placement),
+            LOW_SCREEN.max.y
+        );
+        assert!(placement.position.y >= LOW_SCREEN.min.y);
+        assert_eq!(placement.inner_size.x, INITIAL_SIZE.x);
+    }
+
+    #[test]
+    fn the_window_keeps_its_size_and_is_centred_on_a_large_screen() {
+        let placement = initial_placement(LARGE_SCREEN);
+        assert_eq!(placement.inner_size, INITIAL_SIZE);
+        let outer = INITIAL_SIZE + WINDOW_FRAME;
+        assert_eq!(placement.position, LARGE_SCREEN.center() - outer / 2.0);
+    }
+
+    #[test]
+    fn the_window_never_opens_below_its_minimum_size() {
+        let tiny = Rect::from_min_max(Pos2::new(100.0, 50.0), Pos2::new(700.0, 500.0));
+        let placement = initial_placement(tiny);
+        assert_eq!(placement.inner_size, MINIMUM_SIZE);
+        assert_eq!(placement.position, tiny.min);
+    }
+
+    #[test]
+    fn the_options_open_the_window_at_its_placement() {
+        let viewport = native_options(Some(LOW_SCREEN)).viewport;
+        let placement = initial_placement(LOW_SCREEN);
+        assert_eq!(viewport.inner_size, Some(placement.inner_size));
+        assert_eq!(viewport.position, Some(placement.position));
+    }
+
     #[test]
     fn the_window_has_a_title_a_minimum_size_and_an_icon() {
-        let viewport = native_options().viewport;
+        let viewport = native_options(None).viewport;
         assert_eq!(viewport.title.as_deref(), Some(WINDOW_TITLE));
         assert_eq!(viewport.min_inner_size, Some(MINIMUM_SIZE));
         assert!(viewport.icon.is_some());
