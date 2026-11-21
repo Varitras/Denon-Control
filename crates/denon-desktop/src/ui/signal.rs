@@ -1,53 +1,28 @@
-//! Column 2: the incoming signal and the receiver's "input signal / active speakers" grids.
+//! The receiver's "input signal / active speakers" grids of the Signal card.
 
 use eframe::egui::Ui;
 
-use super::ViewState;
-use super::widgets::{UNKNOWN_VALUE, card, section_label, status_chips};
-use super::{detail_rows, speaker_grid};
-use crate::model::action::Action;
-use crate::model::dashboard::signal_chips;
+use super::speaker_grid;
 use crate::model::device::DeviceModel;
-use crate::model::device_details::signal_detail_rows;
-use crate::text::{Text, tr};
+use crate::text::{Language, Text, tr};
 
-pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Vec<Action>) {
-    let language = view.language;
-    let signal = &model.state.signal;
-    card(ui, tr(language, Text::Signal), |ui| {
-        let mut chips: Vec<(&str, &str)> = signal_chips(signal)
-            .into_iter()
-            .map(|(value_kind, value)| {
-                (
-                    tr(language, value_kind.label()),
-                    value.unwrap_or(UNKNOWN_VALUE),
-                )
-            })
-            .collect();
-        let rows = signal_detail_rows(&model.state.device);
-        chips.extend(detail_rows::read_only_chips(language, &rows));
-        status_chips(ui, &chips);
-        detail_rows::show_settable(ui, model, language, &rows, actions);
-        let Some(map) = &model.state.speaker_map else {
-            return;
-        };
-        let grids = [
-            (Text::InputSignal, &map.input_signal, "input-signal"),
-            (
-                Text::ActiveSpeakers,
-                &map.active_speakers,
-                "active-speakers",
-            ),
-        ];
-        let mut skipped_entries = map.skipped_entries;
-        for (title, cells, id_salt) in grids {
-            ui.add_space(ui.spacing().item_spacing.y);
-            section_label(ui, tr(language, title));
-            skipped_entries += speaker_grid::show(ui, cells, id_salt);
-        }
-        if skipped_entries > 0 {
-            let skipped = tr(language, Text::SkippedEntries);
-            ui.label(format!("{skipped}: {skipped_entries}"));
-        }
-    });
+pub(crate) fn input_signal_grid(ui: &mut Ui, model: &DeviceModel) {
+    let Some(map) = &model.state.speaker_map else {
+        return;
+    };
+    speaker_grid::show(ui, &map.input_signal, "input-signal");
+}
+
+/// The active speakers, then how many entries of both grids were left out.
+pub(crate) fn active_speakers_grid(ui: &mut Ui, model: &DeviceModel, language: Language) {
+    let Some(map) = &model.state.speaker_map else {
+        return;
+    };
+    let skipped_active = speaker_grid::show(ui, &map.active_speakers, "active-speakers");
+    let skipped_entries =
+        map.skipped_entries + speaker_grid::off_grid_count(&map.input_signal) + skipped_active;
+    if skipped_entries > 0 {
+        let skipped = tr(language, Text::SkippedEntries);
+        ui.label(format!("{skipped}: {skipped_entries}"));
+    }
 }

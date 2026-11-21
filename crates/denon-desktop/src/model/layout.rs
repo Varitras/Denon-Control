@@ -10,7 +10,7 @@ use super::dashboard::{
 use super::device::DeviceModel;
 use super::device_details::{DetailRow, device_detail_rows, signal_detail_rows};
 use super::sound_details::sound_detail_rows;
-use super::zone2_settings::zone2_setting_rows;
+use super::zone2_settings::{zone2_setting_rows, zone2_steppers};
 use crate::text::Text;
 
 /// Subwoofer level rows: the receiver reports up to four subwoofers (`SW` to `SW4`).
@@ -374,13 +374,16 @@ fn has_dirac(model: &DeviceModel) -> bool {
         .is_some_and(|capabilities| capabilities.has_dirac)
 }
 
-/// The filter of the active Dirac slot, once the receiver named the slot.
+/// The filter of the active Dirac slot, once the receiver reported its type or state.
 fn has_dirac_filter(model: &DeviceModel) -> bool {
     let audio = &model.state.audio;
     let Some(Some(active)) = audio.dirac_active_slot else {
         return false;
     };
-    audio.dirac_slots.contains_key(&active)
+    audio
+        .dirac_slots
+        .get(&active)
+        .is_some_and(|slot| slot.filter_type.is_some() || slot.filter_loaded.is_some())
 }
 
 fn zone_section(model: &DeviceModel, zone: Zone) -> Section {
@@ -410,18 +413,14 @@ fn zone_section(model: &DeviceModel, zone: Zone) -> Section {
     Section::new(id, items)
 }
 
-/// The four steppers always, the choice settings once reported.
+/// The settings the receiver reported: a model that never answers shows no empty steppers.
 fn zone2_setting_items(model: &DeviceModel) -> Vec<ItemId> {
-    let steppers = [
-        Zone2Row::Bass,
-        Zone2Row::Treble,
-        Zone2Row::FrontLeft,
-        Zone2Row::FrontRight,
-    ]
-    .map(ItemId::Zone2Setting);
-    let choices = zone2_setting_rows(&model.state.zone2_settings)
+    let settings = &model.state.zone2_settings;
+    let steppers = zone2_steppers(settings)
         .into_iter()
-        .map(|row| row.item);
+        .filter(|stepper| stepper.decibels.is_some())
+        .map(|stepper| ItemId::Zone2Setting(stepper.target.row()));
+    let choices = zone2_setting_rows(settings).into_iter().map(|row| row.item);
     steppers.into_iter().chain(choices).collect()
 }
 
@@ -638,7 +637,15 @@ mod tests {
         state.audio.tone_control = Some(true);
         state.audio.audyssey_calibrated = Some(true);
         state.audio.dirac_active_slot = Some(Some(1));
-        state.audio.dirac_slots = BTreeMap::from([(1, DiracSlotState::default())]);
+        state.audio.dirac_slots = BTreeMap::from([(
+            1,
+            DiracSlotState {
+                filter_loaded: Some(true),
+                ..DiracSlotState::default()
+            },
+        )]);
+        state.zone2_settings.bass = Some(0);
+        state.zone2_settings.treble = Some(0);
         state.audio.subwoofer_levels = BTreeMap::from([(1, level())]);
         state.audio.channel_volumes = BTreeMap::from([
             (Channel::Known(KnownChannel::FrontLeft), level()),
@@ -857,8 +864,6 @@ mod tests {
                 ItemId::ZoneOffNotice(Zone::Zone2),
                 ItemId::Zone2Setting(Zone2Row::Bass),
                 ItemId::Zone2Setting(Zone2Row::Treble),
-                ItemId::Zone2Setting(Zone2Row::FrontLeft),
-                ItemId::Zone2Setting(Zone2Row::FrontRight),
             ]
         );
     }

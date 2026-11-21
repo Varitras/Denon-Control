@@ -24,6 +24,15 @@ pub enum Zone2StepTarget {
 }
 
 impl Zone2StepTarget {
+    pub fn row(self) -> Zone2Row {
+        match self {
+            Self::Bass => Zone2Row::Bass,
+            Self::Treble => Zone2Row::Treble,
+            Self::ChannelLevel(Zone2Channel::FrontLeft) => Zone2Row::FrontLeft,
+            Self::ChannelLevel(Zone2Channel::FrontRight) => Zone2Row::FrontRight,
+        }
+    }
+
     pub fn control(self) -> ControlId {
         match self {
             Self::Bass => ControlId::Zone2Bass,
