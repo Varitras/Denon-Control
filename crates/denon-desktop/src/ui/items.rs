@@ -155,10 +155,7 @@ fn flush_chips(
     }
     let marked: Vec<(&str, &str, bool)> = chips
         .iter()
-        .map(|(key, label, value)| {
-            let faint = edit.editing && edit.is_hidden(key);
-            (*label, value.as_str(), faint)
-        })
+        .map(|(key, label, value)| (*label, value.as_str(), edit.fades(key)))
         .collect();
     let responses = ui
         .add_enabled_ui(controllable, |ui| status_chips_marked(ui, &marked))

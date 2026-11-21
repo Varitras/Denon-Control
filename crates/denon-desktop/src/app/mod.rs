@@ -500,9 +500,10 @@ impl DenonApp {
         }
         let bridge = (self.services.launcher)(configuration);
         self.content = running_or_failed(&names, bridge);
-        self.dashboard.selected = shown
+        let index = shown
             .and_then(|name| names.iter().position(|candidate| *candidate == name))
             .unwrap_or(0);
+        self.dashboard.select(index);
         self.menu_search = None;
         self.device_dialog = None;
     }

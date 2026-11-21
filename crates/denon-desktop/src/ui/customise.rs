@@ -58,6 +58,12 @@ impl<'a> Edit<'a> {
         }
     }
 
+    /// A hidden part is drawn faint in edit mode only, and only once: inside a faint part its
+    /// children are faint already.
+    pub fn fades(&self, key: &CustomKey) -> bool {
+        self.editing && self.is_hidden(key) && !self.inside_faint
+    }
+
     pub fn can_hide(&self, key: &CustomKey) -> bool {
         can_hide(&self.layout, self.customisation, key)
     }
@@ -162,7 +168,7 @@ impl<'a> Edit<'a> {
             self.context_menu(&response, key, can_hide);
             return;
         }
-        let fades = self.is_hidden(key) && !self.inside_faint;
+        let fades = self.fades(key);
         let response = ui
             .horizontal_top(|ui| {
                 if checkbox {

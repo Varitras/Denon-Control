@@ -74,11 +74,11 @@ fn tab_row(
         for candidate in layout.iter().map(|tab| tab.tab) {
             let key = CustomKey::Tab(candidate);
             let can_hide = edit.can_hide(&key);
-            let hidden = edit.is_hidden(&key);
+            let faint = edit.fades(&key);
             let label = tr(view.language, candidate.title());
             let response = ui
                 .scope(|ui| {
-                    if hidden {
+                    if faint {
                         ui.multiply_opacity(HIDDEN_OPACITY);
                     }
                     tab(ui, label, candidate == shown)

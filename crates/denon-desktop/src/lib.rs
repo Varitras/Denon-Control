@@ -19,10 +19,10 @@ use denon_core::LibrarySection;
 use eframe::egui::{Context, Theme, Ui};
 
 use crate::model::action::Action;
-use crate::model::customisation::{Customisation, reported_model, visible_layout};
+use crate::model::customisation::{Customisation, can_hide, reported_model, visible_layout};
 use crate::model::dashboard::shown_tab;
 use crate::model::device::DeviceModel;
-use crate::model::layout::{CustomKey, dashboard_layout};
+use crate::model::layout::dashboard_layout;
 use crate::model::library::LibraryQuestion;
 use crate::model::sources::SourcesRead;
 use crate::settings::{DesktopState, RECEIVER_NAMES_BY_DEFAULT, load_state, save_state};
@@ -115,6 +115,7 @@ impl Dashboard {
     pub fn show(&mut self, ui: &mut Ui, devices: &[DeviceModel]) -> Vec<(String, Action)> {
         self.follow_system_theme(ui.ctx());
         self.selected = self.selected.min(devices.len().saturating_sub(1));
+        let was_editing = self.customising;
         let header_buttons = self.customise_buttons(devices);
         if let Some(request) = header::show(ui, devices, self.selected, &self.view, header_buttons)
         {
@@ -138,12 +139,17 @@ impl Dashboard {
         );
         let picked = layout::show(ui, model, &self.view, &mut edit, &mut actions);
         let requests = edit.requests;
-        if let Some(tab) = picked {
+        let picked_other = picked.filter(|tab| *tab != self.view.tab);
+        if let Some(tab) = picked_other {
             self.view.tab = tab;
             self.store_state();
         }
         if let Some(key) = &model_key {
-            self.apply_customisation(model, key, requests);
+            let edit_mode_ended = was_editing && !self.customising;
+            let changed = self.apply_customisation(model, key, requests);
+            if changed || edit_mode_ended {
+                self.settle_tab(model, key);
+            }
         }
         self.customise_default_confirmation(ui.ctx());
         if actions.contains(&Action::OpenLibrary) {
@@ -245,11 +251,7 @@ impl Dashboard {
 
     fn handle(&mut self, request: HeaderRequest, devices: &[DeviceModel]) {
         match request {
-            HeaderRequest::Select(index) => {
-                // The edit mode belongs to the receiver it was started on.
-                self.selected = index;
-                self.customising = false;
-            }
+            HeaderRequest::Select(index) => self.select(index),
             HeaderRequest::Loud(loud) => self.view.loud = loud,
             HeaderRequest::ReceiverNames(shown) => {
                 self.view.receiver_names = shown;
@@ -283,7 +285,13 @@ impl Dashboard {
         }
     }
 
-    /// Hides or shows parts for the receiver model `key`, or enters the edit mode.
+    /// Shows the device at `index`; the edit mode belongs to the receiver it was started on.
+    pub fn select(&mut self, index: usize) {
+        self.selected = index;
+        self.customising = false;
+    }
+
+    /// The header's Customise state for the shown receiver.
     fn customise_buttons(&self, devices: &[DeviceModel]) -> CustomiseButtons {
         let available = devices
             .get(self.selected)
@@ -295,19 +303,23 @@ impl Dashboard {
         }
     }
 
-    /// Hides or shows parts for the receiver model `key`, or enters the edit mode; the state file
-    /// is written only when something changed.
+    /// Hides or shows parts for the receiver model `key`, or enters the edit mode; returns whether
+    /// a part changed (then the state file is written). A hide that would leave nothing to show is
+    /// refused here, where every way of hiding meets.
     fn apply_customisation(
         &mut self,
         model: &DeviceModel,
         key: &str,
         requests: Vec<CustomRequest>,
-    ) {
+    ) -> bool {
+        let layout = dashboard_layout(model);
         let mut changed = false;
         for request in requests {
             let customisation = self.customisations.entry(key.to_owned()).or_default();
             changed |= match request {
-                CustomRequest::Hide(part) => customisation.hide(&part),
+                CustomRequest::Hide(part) => {
+                    can_hide(&layout, Some(customisation), &part) && customisation.hide(&part)
+                }
                 CustomRequest::Show(part) => customisation.show(&part),
                 CustomRequest::StartEditing => {
                     self.customising = true;
@@ -318,24 +330,24 @@ impl Dashboard {
         // No entry means the normal view; an empty one would only clutter the state file.
         self.customisations
             .retain(|_, customisation| !customisation.hidden.is_empty());
-        if !changed {
-            return;
+        if changed {
+            self.store_state();
         }
-        self.follow_hidden_tab(model, key);
-        self.store_state();
+        changed
     }
 
-    /// A hidden remembered tab gives way to the tab shown instead.
-    fn follow_hidden_tab(&mut self, model: &DeviceModel, key: &str) {
-        let shown_key = CustomKey::Tab(self.view.tab);
-        let customisation = self.customisations.get(key);
-        let tab_hidden =
-            customisation.is_some_and(|customisation| customisation.is_hidden(&shown_key));
-        if !tab_hidden {
+    /// A remembered tab the user's hiding took off the screen gives way to the tab shown instead
+    ///; a tab this receiver simply lacks (zone 2) stays remembered.
+    fn settle_tab(&mut self, model: &DeviceModel, key: &str) {
+        let full = dashboard_layout(model);
+        let offered = full.iter().any(|tab| tab.tab == self.view.tab);
+        let visible = visible_layout(full, self.customisations.get(key));
+        let shown = shown_tab(self.view.tab, &visible);
+        if !offered || shown == self.view.tab {
             return;
         }
-        let visible = visible_layout(dashboard_layout(model), customisation);
-        self.view.tab = shown_tab(self.view.tab, &visible);
+        self.view.tab = shown;
+        self.store_state();
     }
 
     fn customise_default_confirmation(&mut self, ctx: &Context) {
