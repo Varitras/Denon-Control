@@ -285,8 +285,12 @@ impl Dashboard {
         for request in requests {
             let customisation = self.customisations.entry(key.to_owned()).or_default();
             match request {
-                CustomRequest::Hide(part) => customisation.hide(&part),
-                CustomRequest::Show(part) => customisation.show(&part),
+                CustomRequest::Hide(part) => {
+                    customisation.hide(&part);
+                }
+                CustomRequest::Show(part) => {
+                    customisation.show(&part);
+                }
                 CustomRequest::StartEditing => self.customising = true,
             }
         }

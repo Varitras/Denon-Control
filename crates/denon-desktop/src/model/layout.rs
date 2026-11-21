@@ -909,6 +909,51 @@ mod tests {
         );
     }
 
+    /// Hiding a row on Listen must not take it off the Sound tab as well.
+    #[test]
+    fn no_item_appears_in_two_sections() {
+        let mut keys: Vec<String> = Vec::new();
+        for tab in dashboard_layout(&fixture()) {
+            for section in tab.columns.iter().flatten() {
+                collect_item_keys(section, &mut keys);
+            }
+        }
+        let unique: HashSet<&String> = keys.iter().collect();
+        assert_eq!(unique.len(), keys.len(), "{keys:?}");
+    }
+
+    fn collect_item_keys(section: &Section, keys: &mut Vec<String>) {
+        keys.extend(
+            section
+                .items
+                .iter()
+                .map(|item| CustomKey::Item(item.clone()).key()),
+        );
+        for subsection in &section.subsections {
+            collect_item_keys(subsection, keys);
+        }
+    }
+
+    /// The stored keys never change with a renamed Rust name: every key is pinned here.
+    #[test]
+    fn every_key_is_pinned() {
+        let keys: Vec<String> = every_custom_key().iter().map(CustomKey::key).collect();
+        let pinned: Vec<&str> = PINNED_KEYS.lines().collect();
+        assert_eq!(keys, pinned);
+    }
+
+    const PINNED_KEYS: &str = include_str!("custom_keys.txt");
+
+    /// A channel the program learns later keeps the key it was stored under as an unknown one.
+    #[test]
+    fn an_unknown_channel_keeps_its_key_once_known() {
+        let raw = CustomKey::Item(ItemId::ChannelLevel(ChannelKey::Raw("TFL".to_owned())));
+        let known = CustomKey::Item(ItemId::ChannelLevel(ChannelKey::Known(
+            KnownChannel::TopFrontLeft,
+        )));
+        assert_eq!(raw.key(), known.key());
+    }
+
     #[test]
     fn every_key_round_trips() {
         let raw = CustomKey::Item(ItemId::ChannelLevel(ChannelKey::Raw("XYZ".to_owned())));

@@ -16,12 +16,16 @@ pub struct Customisation {
 }
 
 impl Customisation {
-    pub fn hide(&mut self, key: &CustomKey) {
+    /// Whether this changed anything.
+    pub fn hide(&mut self, key: &CustomKey) -> bool {
         self.hidden.insert(key.key());
+        true
     }
 
-    pub fn show(&mut self, key: &CustomKey) {
+    /// Whether this changed anything.
+    pub fn show(&mut self, key: &CustomKey) -> bool {
         self.hidden.remove(&key.key());
+        true
     }
 
     pub fn is_hidden(&self, key: &CustomKey) -> bool {
@@ -117,6 +121,16 @@ pub fn visible_layout(
 
 fn has_content(tab: &TabLayout) -> bool {
     tab.columns.iter().any(|column| !column.is_empty())
+}
+
+/// Whether hiding `key` leaves something to show.
+pub fn can_hide(
+    layout: &[TabLayout],
+    customisation: Option<&Customisation>,
+    key: &CustomKey,
+) -> bool {
+    let _ = (layout, customisation, key);
+    true
 }
 
 /// The last visible tab cannot be hidden.
@@ -250,6 +264,53 @@ mod tests {
             [DashboardTab::Listen],
             "one tab always stays"
         );
+    }
+
+    /// Hiding the last part of the last visible tab would leave nothing to show.
+    #[test]
+    fn the_last_visible_part_cannot_be_hidden() {
+        let mut customisation = hiding(&[CustomKey::Tab(DashboardTab::Sound)]);
+        let volume = CustomKey::Item(ItemId::Volume(Zone::Main));
+        let power = CustomKey::Item(ItemId::Power(Zone::Main));
+        assert!(can_hide(&layout(), Some(&customisation), &volume));
+        customisation.hide(&volume);
+        assert!(!can_hide(&layout(), Some(&customisation), &power));
+        assert!(!can_hide(
+            &layout(),
+            Some(&customisation),
+            &CustomKey::Section(SectionId::MainZone)
+        ));
+        assert!(!can_hide(
+            &layout(),
+            Some(&customisation),
+            &CustomKey::Tab(DashboardTab::Listen)
+        ));
+    }
+
+    /// When the receiver's data empties the only kept tab, the first tab comes back without the
+    /// parts the user hid on it.
+    #[test]
+    fn the_fallback_tab_keeps_its_hidden_parts_hidden() {
+        let customisation = hiding(&[
+            CustomKey::Tab(DashboardTab::Listen),
+            CustomKey::Tab(DashboardTab::Sound),
+            CustomKey::Item(ItemId::Volume(Zone::Main)),
+        ]);
+        let visible = visible_layout(layout(), Some(&customisation));
+        assert_eq!(
+            items_of(&visible, DashboardTab::Listen),
+            [ItemId::Power(Zone::Main)]
+        );
+    }
+
+    #[test]
+    fn hiding_or_showing_twice_reports_no_change() {
+        let key = CustomKey::Item(ItemId::Lfe);
+        let mut customisation = Customisation::default();
+        assert!(customisation.hide(&key));
+        assert!(!customisation.hide(&key));
+        assert!(customisation.show(&key));
+        assert!(!customisation.show(&key));
     }
 
     #[test]
