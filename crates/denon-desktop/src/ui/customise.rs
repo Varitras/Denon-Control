@@ -36,7 +36,7 @@ pub struct Edit<'a> {
     /// A right click opens only the innermost part's menu: parts draw their children first.
     menu_claimed: bool,
     /// The hidden part being drawn in edit mode: its children are faint already, and their menus
-    /// bring it back.
+    /// bring it back unless they are hidden themselves.
     faint_part: Option<CustomKey>,
 }
 

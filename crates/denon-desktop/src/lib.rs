@@ -45,10 +45,11 @@ pub struct Dashboard {
     pub customisations: BTreeMap<String, Customisation>,
     /// The edit mode for hiding parts of the dashboard; not remembered between runs.
     customising: bool,
-    /// The tab stored in the state file: a hidden tab looked at while customising never is.
+    /// The tab stored in the state file: a hidden tab looked at while customising never is, and
+    /// a tab picked while customising is remembered when the edit mode ends.
     remembered_tab: DashboardTab,
-    /// The edit mode ended outside the frame (a receiver switch by the app): settle the tab once
-    /// the shown receiver's model is known.
+    /// Settle the tab once the shown receiver's model is known: at start (the stored tab may be
+    /// hidden), and after the app switched receivers while customising.
     settle_pending: bool,
     /// The receiver model whose customisation the "Default" confirmation was opened for.
     confirming_default: Option<String>,
@@ -99,7 +100,7 @@ impl Dashboard {
             customisations: stored.customisations,
             customising: false,
             remembered_tab: stored.dashboard_tab.unwrap_or_default(),
-            settle_pending: false,
+            settle_pending: true,
             confirming_default: None,
             state_folder,
             confirming_power_off: None,
@@ -124,7 +125,6 @@ impl Dashboard {
     pub fn show(&mut self, ui: &mut Ui, devices: &[DeviceModel]) -> Vec<(String, Action)> {
         self.follow_system_theme(ui.ctx());
         self.selected = self.selected.min(devices.len().saturating_sub(1));
-        let was_editing = self.customising;
         let header_buttons = self.customise_buttons(devices);
         if let Some(request) = header::show(ui, devices, self.selected, &self.view, header_buttons)
         {
@@ -151,8 +151,6 @@ impl Dashboard {
         if let Some(tab) = picked {
             self.pick_tab(tab);
         }
-        let edit_mode_ended = was_editing && !self.customising;
-        self.settle_pending |= edit_mode_ended;
         if let Some(key) = &model_key {
             let changed = self.apply_customisation(model, key, requests);
             // While customising, the tab being edited stays on screen.
@@ -262,7 +260,10 @@ impl Dashboard {
 
     fn handle(&mut self, request: HeaderRequest, devices: &[DeviceModel]) {
         match request {
-            HeaderRequest::Select(index) => self.select(index),
+            HeaderRequest::Select(index) => {
+                self.finish_editing(devices);
+                self.select(index);
+            }
             HeaderRequest::Loud(loud) => self.view.loud = loud,
             HeaderRequest::ReceiverNames(shown) => {
                 self.view.receiver_names = shown;
@@ -285,7 +286,8 @@ impl Dashboard {
             }
             HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
             HeaderRequest::RemoveDevice => self.dialog_requested = Some(DialogKind::Remove),
-            HeaderRequest::Customise(on) => self.customising = on,
+            HeaderRequest::Customise(true) => self.customising = true,
+            HeaderRequest::Customise(false) => self.finish_editing(devices),
             HeaderRequest::AskCustomiseDefault => {
                 self.confirming_default = devices.get(self.selected).and_then(reported_model);
             }
@@ -296,11 +298,29 @@ impl Dashboard {
         }
     }
 
-    /// Shows the device at `index`; the edit mode belongs to the receiver it was started on.
+    /// Shows the device at `index`; the edit mode belongs to the receiver it was started on. The
+    /// app's own switch (after a configuration change) settles against the receiver shown then,
+    /// because the edited one may be gone.
     pub fn select(&mut self, index: usize) {
         self.selected = index;
         self.settle_pending |= self.customising;
         self.customising = false;
+    }
+
+    /// Ends the edit mode and settles the tab against the receiver being edited.
+    fn finish_editing(&mut self, devices: &[DeviceModel]) {
+        if !self.customising {
+            return;
+        }
+        self.customising = false;
+        let edited = devices
+            .get(self.selected)
+            .and_then(|model| reported_model(model).map(|key| (model, key)));
+        let Some((model, key)) = edited else {
+            self.settle_pending = true;
+            return;
+        };
+        self.settle_tab(model, &key);
     }
 
     /// The header's Customise state for the shown receiver.
