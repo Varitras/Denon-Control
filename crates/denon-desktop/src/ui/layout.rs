@@ -98,7 +98,7 @@ fn tab_row(
 }
 
 /// One column at a readable width; two columns side by side, stacked when narrow. Sections that
-/// span the columns (the signal line) come first.
+/// span the columns (the signal line) come first; a column the user emptied takes no room.
 fn tab_content(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -108,6 +108,10 @@ fn tab_content(
     actions: &mut Vec<Action>,
 ) {
     let (spanning, columns) = split_spanning(&tab_layout.columns);
+    let columns: Vec<Vec<Section>> = columns
+        .into_iter()
+        .filter(|column| !column.is_empty())
+        .collect();
     for section in &spanning {
         draw_section(ui, model, view, edit, section, actions);
         ui.add_space(CARD_GAP);
@@ -147,7 +151,7 @@ fn split_spanning(columns: &[Vec<Section>]) -> (Vec<Section>, Vec<Vec<Section>>)
     (spanning, rest)
 }
 
-/// Cards one below the other with a gap; a single card needs none.
+/// Cards one below the other with a gap between them.
 fn draw_column(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -156,12 +160,11 @@ fn draw_column(
     sections: &[Section],
     actions: &mut Vec<Action>,
 ) {
-    let several = sections.len() > 1;
-    for section in sections {
-        draw_section(ui, model, view, edit, section, actions);
-        if several {
+    for (index, section) in sections.iter().enumerate() {
+        if index > 0 {
             ui.add_space(CARD_GAP);
         }
+        draw_section(ui, model, view, edit, section, actions);
     }
 }
 
@@ -182,6 +185,7 @@ fn columns_side_by_side(
     };
     if ui.available_width() < STACK_BELOW_WIDTH {
         draw_column(ui, model, view, edit, left, actions);
+        ui.add_space(CARD_GAP);
         draw_column(ui, model, view, edit, right, actions);
         return;
     }

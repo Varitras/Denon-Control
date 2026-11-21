@@ -19,8 +19,10 @@ use denon_core::LibrarySection;
 use eframe::egui::{Context, Theme, Ui};
 
 use crate::model::action::Action;
-use crate::model::customisation::{Customisation, reported_model};
+use crate::model::customisation::{Customisation, reported_model, visible_layout};
+use crate::model::dashboard::shown_tab;
 use crate::model::device::DeviceModel;
+use crate::model::layout::{CustomKey, dashboard_layout};
 use crate::model::library::LibraryQuestion;
 use crate::model::sources::SourcesRead;
 use crate::settings::{DesktopState, RECEIVER_NAMES_BY_DEFAULT, load_state, save_state};
@@ -112,15 +114,15 @@ impl Dashboard {
     pub fn show(&mut self, ui: &mut Ui, devices: &[DeviceModel]) -> Vec<(String, Action)> {
         self.follow_system_theme(ui.ctx());
         self.selected = self.selected.min(devices.len().saturating_sub(1));
-        let model_key = devices.get(self.selected).and_then(reported_model);
-        let customise = CustomiseButtons {
-            available: model_key.is_some(),
-            editing: self.customising && model_key.is_some(),
-        };
-        if let Some(request) = header::show(ui, devices, self.selected, &self.view, customise) {
+        let header_buttons = self.customise_buttons(devices);
+        if let Some(request) = header::show(ui, devices, self.selected, &self.view, header_buttons)
+        {
             self.handle(request, devices);
         }
         ui.separator();
+        // After the header: a receiver switch there already draws the new receiver's own view.
+        let model_key = devices.get(self.selected).and_then(reported_model);
+        let customise = self.customise_buttons(devices);
         let Some(model) = devices.get(self.selected) else {
             return Vec::new();
         };
@@ -140,7 +142,7 @@ impl Dashboard {
             self.store_state();
         }
         if let Some(key) = &model_key {
-            self.apply_customisation(key, requests);
+            self.apply_customisation(model, key, requests);
         }
         self.customise_default_confirmation(ui.ctx());
         if actions.contains(&Action::OpenLibrary) {
@@ -242,7 +244,11 @@ impl Dashboard {
 
     fn handle(&mut self, request: HeaderRequest, devices: &[DeviceModel]) {
         match request {
-            HeaderRequest::Select(index) => self.selected = index,
+            HeaderRequest::Select(index) => {
+                // The edit mode belongs to the receiver it was started on.
+                self.selected = index;
+                self.customising = false;
+            }
             HeaderRequest::Loud(loud) => self.view.loud = loud,
             HeaderRequest::ReceiverNames(shown) => {
                 self.view.receiver_names = shown;
@@ -277,26 +283,58 @@ impl Dashboard {
     }
 
     /// Hides or shows parts for the receiver model `key`, or enters the edit mode.
-    fn apply_customisation(&mut self, key: &str, requests: Vec<CustomRequest>) {
-        if requests.is_empty() {
-            return;
+    fn customise_buttons(&self, devices: &[DeviceModel]) -> CustomiseButtons {
+        let available = devices
+            .get(self.selected)
+            .and_then(reported_model)
+            .is_some();
+        CustomiseButtons {
+            available,
+            editing: self.customising && available,
         }
+    }
+
+    /// Hides or shows parts for the receiver model `key`, or enters the edit mode; the state file
+    /// is written only when something changed.
+    fn apply_customisation(
+        &mut self,
+        model: &DeviceModel,
+        key: &str,
+        requests: Vec<CustomRequest>,
+    ) {
+        let mut changed = false;
         for request in requests {
             let customisation = self.customisations.entry(key.to_owned()).or_default();
-            match request {
-                CustomRequest::Hide(part) => {
-                    customisation.hide(&part);
+            changed |= match request {
+                CustomRequest::Hide(part) => customisation.hide(&part),
+                CustomRequest::Show(part) => customisation.show(&part),
+                CustomRequest::StartEditing => {
+                    self.customising = true;
+                    false
                 }
-                CustomRequest::Show(part) => {
-                    customisation.show(&part);
-                }
-                CustomRequest::StartEditing => self.customising = true,
-            }
+            };
         }
         // No entry means the normal view; an empty one would only clutter the state file.
         self.customisations
             .retain(|_, customisation| !customisation.hidden.is_empty());
+        if !changed {
+            return;
+        }
+        self.follow_hidden_tab(model, key);
         self.store_state();
+    }
+
+    /// A hidden remembered tab gives way to the tab shown instead.
+    fn follow_hidden_tab(&mut self, model: &DeviceModel, key: &str) {
+        let shown_key = CustomKey::Tab(self.view.tab);
+        let customisation = self.customisations.get(key);
+        let tab_hidden =
+            customisation.is_some_and(|customisation| customisation.is_hidden(&shown_key));
+        if !tab_hidden {
+            return;
+        }
+        let visible = visible_layout(dashboard_layout(model), customisation);
+        self.view.tab = shown_tab(self.view.tab, &visible);
     }
 
     fn customise_default_confirmation(&mut self, ctx: &Context) {
@@ -311,8 +349,9 @@ impl Dashboard {
         if answer != Answer::Confirmed {
             return;
         }
-        self.customisations.remove(&key);
-        self.store_state();
+        if self.customisations.remove(&key).is_some() {
+            self.store_state();
+        }
     }
 
     /// Applies and stores the language chosen on any screen.
