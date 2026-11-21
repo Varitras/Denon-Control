@@ -26,6 +26,10 @@ pub fn draw_section(
     actions: &mut Vec<Action>,
 ) {
     let key = CustomKey::Section(section.id);
+    // The Audyssey part is set off by a line; inside the part its box would sit on that line.
+    if section.id == SectionId::Audyssey {
+        ui.separator();
+    }
     edit.part(ui, &key, true, |ui, edit| {
         section_frame(ui, model, view, edit, section, actions);
     });
@@ -45,10 +49,7 @@ fn section_frame(
         SectionId::SignalLine => contents(ui),
         SectionId::MainZone => zone_card(ui, model, view, Zone::Main, contents),
         SectionId::Zone2 => zone_card(ui, model, view, Zone::Zone2, contents),
-        SectionId::Audyssey => {
-            ui.separator();
-            contents(ui);
-        }
+        SectionId::Audyssey => contents(ui),
         SectionId::InputSignal | SectionId::ActiveSpeakers => {
             ui.add_space(ui.spacing().item_spacing.y);
             section_label(ui, title);

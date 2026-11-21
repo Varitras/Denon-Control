@@ -6,6 +6,7 @@ use eframe::egui::{
     WidgetInfo,
 };
 
+use super::widgets::check_box;
 use crate::model::customisation::{Customisation, can_hide};
 use crate::model::layout::{CustomKey, PartName, TabLayout, part_name};
 use crate::text::{Language, Text, tr};
@@ -153,7 +154,11 @@ impl<'a> Edit<'a> {
         let mut shown = !hidden;
         let enabled = can_hide || hidden;
         let label = self.show_label(key);
-        let checkbox = ui.add_enabled(enabled, Checkbox::without_text(&mut shown));
+        let checkbox = ui
+            .add_enabled_ui(enabled, |ui| {
+                check_box(ui, Checkbox::without_text(&mut shown))
+            })
+            .inner;
         checkbox.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, shown, &label));
         if checkbox.changed() {
             self.toggle(key, shown);

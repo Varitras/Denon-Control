@@ -109,7 +109,15 @@ pub fn focus_ring(ui: &Ui, rect: Rect, radius: f32) {
 /// A checkbox with a visible box: the theme's resting widgets have no frame and the card's own
 /// fill, which hides an unticked box on a card.
 pub fn check_box(ui: &mut Ui, checkbox: egui::Checkbox<'_>) -> Response {
-    ui.add(checkbox)
+    let tokens = Tokens::get(ui.ctx());
+    ui.scope(|ui| {
+        let resting = &mut ui.visuals_mut().widgets.inactive;
+        resting.bg_fill = tokens.field;
+        resting.weak_bg_fill = tokens.field;
+        resting.bg_stroke = Stroke::new(1.0, tokens.field_border);
+        ui.add(checkbox)
+    })
+    .inner
 }
 
 /// One tab of a tab row.
