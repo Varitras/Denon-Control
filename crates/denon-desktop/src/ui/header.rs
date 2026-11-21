@@ -2,10 +2,10 @@
 //! language switch, plus the confirmation before the whole receiver is switched off. It only
 //! reports what was asked for; the dashboard applies it.
 
-use eframe::egui::{Align, Button, Context, Id, Layout, Modal, Ui};
+use eframe::egui::{Align, Button, Checkbox, Context, Id, Layout, Modal, Ui};
 
 use super::ViewState;
-use super::widgets::{status_dot, toggle};
+use super::widgets::{check_box, status_dot, toggle};
 use crate::model::action::ControlId;
 use crate::model::device::{DeviceModel, DeviceStatus};
 use crate::text::{Language, Text, tr};
@@ -196,7 +196,7 @@ fn settings_menu(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
     ui.menu_button(tr(view.language, Text::Settings), |ui| {
         let mut shown = view.receiver_names;
         let label = tr(view.language, Text::ShowReceiverNames);
-        if ui.checkbox(&mut shown, label).changed() {
+        if check_box(ui, Checkbox::new(&mut shown, label)).changed() {
             request = Some(HeaderRequest::ReceiverNames(shown));
         }
     });

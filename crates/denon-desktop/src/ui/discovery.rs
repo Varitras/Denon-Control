@@ -2,8 +2,9 @@
 //! nothing was found, as a section of the message window and as a modal over the dashboard.
 //! Draws a view and reports actions, never searches.
 
-use eframe::egui::{Button, Context, Id, Modal, Spinner, TextEdit, Ui};
+use eframe::egui::{Button, Checkbox, Context, Id, Modal, Spinner, TextEdit, Ui};
 
+use super::widgets::check_box;
 use crate::text::{Language, Text, tr};
 
 const SECTION_GAP: f32 = 12.0;
@@ -215,7 +216,9 @@ fn show_row(ui: &mut Ui, language: Language, row: &Row, actions: &mut Vec<Discov
     }
     let mut checked = row.checked;
     let changed = ui
-        .push_id(&row.host, |ui| ui.checkbox(&mut checked, label))
+        .push_id(&row.host, |ui| {
+            check_box(ui, Checkbox::new(&mut checked, label))
+        })
         .inner
         .changed();
     if changed {
