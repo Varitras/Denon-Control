@@ -6,6 +6,7 @@ use super::ViewState;
 use super::widgets::{UNKNOWN_VALUE, card, section_label, status_chips};
 use super::{detail_rows, speaker_grid};
 use crate::model::action::Action;
+use crate::model::dashboard::signal_chips;
 use crate::model::device::DeviceModel;
 use crate::model::device_details::signal_detail_rows;
 use crate::text::{Text, tr};
@@ -14,21 +15,9 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, view: &ViewState, actions: &mut Ve
     let language = view.language;
     let signal = &model.state.signal;
     card(ui, tr(language, Text::Signal), |ui| {
-        let values = [
-            (Text::InputFormat, &signal.input_format),
-            (Text::SampleRate, &signal.sample_rate),
-            (Text::ChannelLayout, &signal.channel_layout),
-            (Text::InputResolution, &signal.input_resolution),
-            (Text::OutputResolution, &signal.output_resolution),
-        ];
-        let mut chips: Vec<(&str, &str)> = values
-            .iter()
-            .map(|(label, value)| {
-                (
-                    tr(language, *label),
-                    value.as_deref().unwrap_or(UNKNOWN_VALUE),
-                )
-            })
+        let mut chips: Vec<(&str, &str)> = signal_chips(signal)
+            .into_iter()
+            .map(|(label, value)| (tr(language, label), value.unwrap_or(UNKNOWN_VALUE)))
             .collect();
         let rows = signal_detail_rows(&model.state.device);
         chips.extend(detail_rows::read_only_chips(language, &rows));

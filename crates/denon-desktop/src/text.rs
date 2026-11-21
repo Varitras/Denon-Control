@@ -300,7 +300,7 @@ texts! {
     DiracDetailsReading => ("Die Dirac-Daten werden gelesen…", "Reading the Dirac data…"),
     DiracDetailsUnavailable => ("Die Dirac-Daten konnten nicht gelesen werden.", "The Dirac data could not be read."),
     DiracChannel => ("Kanal", "Channel"),
-    AudysseyNotCalibrated => ("Audyssey ist nicht eingemessen – diese Werte sind nur Anzeige.", "Audyssey is not calibrated – these values are shown only."),
+    AudysseyNotCalibrated => ("Audyssey ist nicht eingemessen.", "Audyssey is not calibrated."),
     Library => ("Bibliothek…", "Library…"),
     SaveFavourite => ("Als Favorit speichern", "Save as favourite"),
     LibraryFavourites => ("Favoriten", "Favourites"),
@@ -429,6 +429,13 @@ mod tests {
         assert_eq!(language_for(0x0C07), Language::German);
         assert_eq!(language_for(0x0807), Language::German);
         assert_eq!(language_for(0x0409), Language::English);
+    }
+
+    /// The hint said "these values" while the values it meant are hidden.
+    #[test]
+    fn the_audyssey_hint_names_no_hidden_values() {
+        assert!(!tr(Language::German, Text::AudysseyNotCalibrated).contains("Werte"));
+        assert!(!tr(Language::English, Text::AudysseyNotCalibrated).contains("values"));
     }
 
     #[test]

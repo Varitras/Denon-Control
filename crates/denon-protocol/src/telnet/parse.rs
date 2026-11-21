@@ -337,6 +337,9 @@ fn longest_match<T>(
 /// The sample rate the receiver reports without an input signal (`SSINFAISFSV NON`).
 pub const NO_SAMPLE_RATE: &str = "NON";
 
+/// The resolution the receiver reports without a video signal (`SSINFSIGRES I---`).
+pub const NO_RESOLUTION: &str = "---";
+
 /// The receiver writes the rate in three characters: `48K`, `96K`, but `441` and `192` (read
 /// 2026-11-14). Codes not seen on a device stay as sent rather than be guessed.
 const SAMPLE_RATE_CODES: [(&str, &str); 4] = [
