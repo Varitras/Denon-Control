@@ -216,8 +216,9 @@ impl CustomKey {
     pub fn from_key(key: &str) -> Option<CustomKey> {
         let (prefix, rest) = key.split_once(KEY_SEPARATOR)?;
         match prefix {
-            TAB_PREFIX => DashboardTab::ALL
+            TAB_PREFIX => [DashboardTab::Home]
                 .into_iter()
+                .chain(DashboardTab::ALL)
                 .find(|tab| snake_case(tab) == rest)
                 .map(Self::Tab),
             SECTION_PREFIX => SectionId::ALL
@@ -361,6 +362,8 @@ fn columns(model: &DeviceModel, tab: DashboardTab) -> Vec<Vec<Section>> {
         DashboardTab::Signal => vec![vec![signal_section(model)]],
         DashboardTab::Zone2 => vec![vec![zone_section(model, Zone::Zone2)]],
         DashboardTab::Device => vec![vec![device_section(model)]],
+        // Built from the collected parts of the other tabs, not from the receiver.
+        DashboardTab::Home => Vec::new(),
     }
 }
 
@@ -732,9 +735,10 @@ fn every_item() -> Vec<ItemId> {
 /// Every tab, section and closed item key.
 #[cfg(test)]
 fn every_custom_key() -> Vec<CustomKey> {
-    DashboardTab::ALL
-        .map(CustomKey::Tab)
+    [DashboardTab::Home]
         .into_iter()
+        .chain(DashboardTab::ALL)
+        .map(CustomKey::Tab)
         .chain(SectionId::ALL.map(CustomKey::Section))
         .chain(every_item().into_iter().map(CustomKey::Item))
         .collect()

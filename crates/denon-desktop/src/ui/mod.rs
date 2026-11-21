@@ -25,6 +25,7 @@ pub mod theme;
 pub mod widgets;
 
 use crate::model::dashboard::DashboardTab;
+use crate::settings::StartTab;
 use crate::text::Language;
 
 /// What the views need to know about the window besides the device itself.
@@ -39,6 +40,8 @@ pub struct ViewState {
     pub receiver_names: bool,
     /// The dashboard tab chosen last; a device without it shows Listen.
     pub tab: DashboardTab,
+    /// The tab the window opens on, from the Settings menu.
+    pub start_tab: StartTab,
 }
 
 #[cfg(any(test, feature = "test-support"))]

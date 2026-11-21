@@ -7,7 +7,9 @@ use eframe::egui::{Align, Button, Checkbox, Context, Id, Layout, Modal, Ui};
 use super::ViewState;
 use super::widgets::{check_box, status_dot, toggle};
 use crate::model::action::ControlId;
+use crate::model::dashboard::DashboardTab;
 use crate::model::device::{DeviceModel, DeviceStatus};
+use crate::settings::StartTab;
 use crate::text::{Language, Text, tr};
 
 const LANGUAGE_SEPARATOR: &str = "|";
@@ -45,6 +47,8 @@ pub enum HeaderRequest {
     Customise(bool),
     /// Ask before resetting the shown receiver model's customisation.
     AskCustomiseDefault,
+    /// Store the tab the window opens on.
+    StartTab(StartTab),
 }
 
 /// What the header's customise buttons offer.
@@ -199,8 +203,36 @@ fn settings_menu(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
         if check_box(ui, Checkbox::new(&mut shown, label)).changed() {
             request = Some(HeaderRequest::ReceiverNames(shown));
         }
+        ui.menu_button(tr(view.language, Text::OpenAtStart), |ui| {
+            if let Some(start_tab) = start_tab_choice(ui, view) {
+                request = Some(HeaderRequest::StartTab(start_tab));
+            }
+        });
     });
     request
+}
+
+/// "Last used", Home and every receiver tab; a tab the shown receiver lacks falls back at start.
+fn start_tab_choice(ui: &mut Ui, view: &ViewState) -> Option<StartTab> {
+    let tabs = [DashboardTab::Home]
+        .into_iter()
+        .chain(DashboardTab::ALL)
+        .map(|tab| (StartTab::Tab(tab), tab.title()));
+    let mut picked = None;
+    for (choice, text) in [(StartTab::LastUsed, Text::LastUsedTab)]
+        .into_iter()
+        .chain(tabs)
+    {
+        let selected = view.start_tab == choice;
+        if ui
+            .selectable_label(selected, tr(view.language, text))
+            .clicked()
+        {
+            picked = Some(choice);
+            ui.close();
+        }
+    }
+    picked
 }
 
 fn device_menu(

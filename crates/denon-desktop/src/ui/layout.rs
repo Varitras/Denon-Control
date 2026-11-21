@@ -9,7 +9,7 @@ use super::customise::{Edit, HIDDEN_OPACITY};
 use super::items::draw_section;
 use super::widgets::{CARD_GAP, notice_line, tab};
 use crate::model::action::Action;
-use crate::model::customisation::visible_layout;
+use crate::model::customisation::shown_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
 use crate::model::layout::{CustomKey, Section, SectionId, TabLayout, dashboard_layout};
@@ -39,13 +39,10 @@ pub fn show(
     }
     let full = dashboard_layout(model);
     edit.layout = full.clone();
-    let layout = if edit.editing {
-        full.clone()
-    } else {
-        visible_layout(full.clone(), edit.customisation)
-    };
+    let layout = shown_layout(full, edit.customisation, edit.editing);
     let shown = shown_tab(view.tab, &layout);
     let picked = tab_row(ui, view, edit, &layout, shown);
+    edit.on_home = shown == DashboardTab::Home;
     ui.add_space(CARD_GAP);
     ScrollArea::vertical()
         .id_salt(("body", model.name.as_str()))
@@ -88,7 +85,8 @@ fn tab_row(
                 picked = Some(candidate);
             }
             edit.context_menu(&response, &key, can_hide);
-            if edit.editing {
+            // Home is never hidden, only emptied.
+            if edit.editing && candidate != DashboardTab::Home {
                 edit.show_checkbox(ui, &key, can_hide);
             }
         }

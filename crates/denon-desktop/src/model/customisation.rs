@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
 use super::layout::{CustomKey, Section, TabLayout};
 
@@ -12,6 +13,9 @@ use super::layout::{CustomKey, Section, TabLayout};
 pub struct Customisation {
     #[serde(default)]
     pub hidden: BTreeSet<String>,
+    /// The parts shown on the Home tab as well (a copy, like favourites).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub collected: BTreeSet<String>,
 }
 
 impl Customisation {
@@ -27,6 +31,28 @@ impl Customisation {
 
     pub fn is_hidden(&self, key: &CustomKey) -> bool {
         self.hidden.contains(&key.key())
+    }
+
+    /// Whether this changed anything; whole tabs are not collected.
+    pub fn collect(&mut self, key: &CustomKey) -> bool {
+        if matches!(key, CustomKey::Tab(_)) {
+            return false;
+        }
+        self.collected.insert(key.key())
+    }
+
+    /// Whether this changed anything.
+    pub fn uncollect(&mut self, key: &CustomKey) -> bool {
+        self.collected.remove(&key.key())
+    }
+
+    pub fn is_collected(&self, key: &CustomKey) -> bool {
+        self.collected.contains(&key.key())
+    }
+
+    /// Nothing hidden and nothing collected: the normal view.
+    pub fn is_empty(&self) -> bool {
+        self.hidden.is_empty() && self.collected.is_empty()
     }
 
     fn keeps_tab(&self, tab: &TabLayout) -> bool {
@@ -47,6 +73,30 @@ impl Customisation {
             .subsections
             .iter()
             .filter_map(|subsection| self.visible_section(subsection))
+            .collect::<Vec<_>>();
+        let has_content = !items.is_empty() || !subsections.is_empty();
+        has_content.then_some(Section {
+            id: section.id,
+            items,
+            subsections,
+        })
+    }
+
+    /// `section` with only its collected parts; a collected section comes whole.
+    fn collected_section(&self, section: &Section) -> Option<Section> {
+        if self.is_collected(&CustomKey::Section(section.id)) {
+            return Some(section.clone());
+        }
+        let items = section
+            .items
+            .iter()
+            .filter(|item| self.is_collected(&CustomKey::Item((*item).clone())))
+            .cloned()
+            .collect::<Vec<_>>();
+        let subsections = section
+            .subsections
+            .iter()
+            .filter_map(|subsection| self.collected_section(subsection))
             .collect::<Vec<_>>();
         let has_content = !items.is_empty() || !subsections.is_empty();
         has_content.then_some(Section {
@@ -132,6 +182,41 @@ fn has_content(tab: &TabLayout) -> bool {
     tab.columns.iter().any(|column| !column.is_empty())
 }
 
+/// The Home tab: every collected part under its origin card, cards in tab order, in one column;
+/// built from the full layout, so a part hidden at its origin still shows here.
+pub fn home_tab(layout: &[TabLayout], customisation: Option<&Customisation>) -> Option<TabLayout> {
+    let customisation = customisation?;
+    let cards: Vec<Section> = layout
+        .iter()
+        .flat_map(|tab| tab.columns.iter().flatten())
+        .filter_map(|section| customisation.collected_section(section))
+        .collect();
+    (!cards.is_empty()).then(|| TabLayout {
+        tab: DashboardTab::Home,
+        columns: vec![cards],
+    })
+}
+
+/// The tabs to draw: Home first, then the receiver tabs (all of them while editing).
+pub fn shown_layout(
+    full: Vec<TabLayout>,
+    customisation: Option<&Customisation>,
+    editing: bool,
+) -> Vec<TabLayout> {
+    let home = home_tab(&full, customisation);
+    let receiver_tabs = if editing {
+        full
+    } else {
+        visible_layout(full, customisation)
+    };
+    home.into_iter().chain(receiver_tabs).collect()
+}
+
+/// Whether the user emptied the Home tab; one the receiver's data emptied is not taken off.
+pub fn hides_home(customisation: Option<&Customisation>) -> bool {
+    !customisation.is_some_and(|customisation| !customisation.collected.is_empty())
+}
+
 /// Whether the user's hiding took `tab` off the screen: the tab itself, or everything on it.
 /// A tab the receiver's data left empty is not taken off by the user.
 pub fn hides_tab(customisation: Option<&Customisation>, tab: &TabLayout) -> bool {
@@ -162,7 +247,7 @@ mod tests {
     use denon_core::Zone;
 
     use super::*;
-    use crate::model::dashboard::{DashboardTab, shown_tab};
+    use crate::model::dashboard::shown_tab;
     use crate::model::layout::{ItemId, SectionId};
 
     fn section(id: SectionId, items: Vec<ItemId>, subsections: Vec<Section>) -> Section {
@@ -409,5 +494,145 @@ mod tests {
     #[test]
     fn the_model_key_ignores_surrounding_spaces() {
         assert_eq!(model_key(" AVC-X3800H "), "AVC-X3800H");
+    }
+
+    fn collecting(keys: &[CustomKey]) -> Customisation {
+        let mut customisation = Customisation::default();
+        for key in keys {
+            customisation.collect(key);
+        }
+        customisation
+    }
+
+    fn home(customisation: &Customisation) -> TabLayout {
+        home_tab(&layout(), Some(customisation)).expect("a Home tab")
+    }
+
+    #[test]
+    fn nothing_collected_means_no_home_tab() {
+        assert_eq!(home_tab(&layout(), None), None);
+        assert_eq!(home_tab(&layout(), Some(&Customisation::default())), None);
+    }
+
+    #[test]
+    fn a_collected_row_shows_under_its_origin_card_alone() {
+        let home = home(&collecting(&[CustomKey::Item(ItemId::Volume(Zone::Main))]));
+        assert_eq!(home.tab, DashboardTab::Home);
+        assert_eq!(
+            home.columns,
+            [vec![section(
+                SectionId::MainZone,
+                vec![ItemId::Volume(Zone::Main)],
+                Vec::new()
+            )]]
+        );
+    }
+
+    #[test]
+    fn a_collected_card_brings_all_its_rows() {
+        let home = home(&collecting(&[CustomKey::Section(SectionId::Sound)]));
+        assert_eq!(home.columns, [vec![layout()[1].columns[0][0].clone()]]);
+    }
+
+    /// The sound details change with the sound mode; a collected card follows them.
+    #[test]
+    fn a_collected_card_keeps_a_row_the_receiver_adds_later() {
+        let customisation = collecting(&[CustomKey::Section(SectionId::SoundDetails)]);
+        let mut changed = layout();
+        changed[1].columns[0][0].subsections[0].items = vec![ItemId::Lfe, ItemId::Bass];
+        let home = home_tab(&changed, Some(&customisation)).expect("a Home tab");
+        assert_eq!(
+            items_of(&[home], DashboardTab::Home),
+            [ItemId::Lfe, ItemId::Bass]
+        );
+    }
+
+    #[test]
+    fn a_row_in_a_subsection_keeps_its_parent_card() {
+        let home = home(&collecting(&[CustomKey::Item(ItemId::Lfe)]));
+        assert_eq!(
+            home.columns,
+            [vec![section(
+                SectionId::Sound,
+                Vec::new(),
+                vec![section(
+                    SectionId::SoundDetails,
+                    vec![ItemId::Lfe],
+                    Vec::new()
+                )]
+            )]]
+        );
+    }
+
+    #[test]
+    fn home_cards_follow_tab_order_not_collect_order() {
+        let home = home(&collecting(&[
+            CustomKey::Item(ItemId::SoundMode),
+            CustomKey::Item(ItemId::Power(Zone::Main)),
+        ]));
+        let cards: Vec<SectionId> = home.columns.iter().flatten().map(|card| card.id).collect();
+        assert_eq!(cards, [SectionId::MainZone, SectionId::Sound]);
+    }
+
+    #[test]
+    fn a_part_hidden_at_its_origin_still_shows_on_home() {
+        let key = CustomKey::Item(ItemId::Lfe);
+        let mut customisation = collecting(std::slice::from_ref(&key));
+        customisation.hide(&key);
+        assert_eq!(
+            items_of(&[home(&customisation)], DashboardTab::Home),
+            [ItemId::Lfe]
+        );
+    }
+
+    #[test]
+    fn a_tab_cannot_be_collected() {
+        let mut customisation = Customisation::default();
+        assert!(!customisation.collect(&CustomKey::Tab(DashboardTab::Sound)));
+        assert!(customisation.collected.is_empty());
+    }
+
+    #[test]
+    fn a_stale_collected_key_shows_nothing() {
+        let customisation = Customisation {
+            collected: BTreeSet::from(["item.future_item".to_owned()]),
+            ..Customisation::default()
+        };
+        assert_eq!(home_tab(&layout(), Some(&customisation)), None);
+    }
+
+    #[test]
+    fn home_does_not_count_for_hiding() {
+        let last = CustomKey::Item(ItemId::Lfe);
+        let mut customisation = hiding(&[
+            CustomKey::Tab(DashboardTab::Listen),
+            CustomKey::Item(ItemId::SoundMode),
+        ]);
+        customisation.collect(&last);
+        assert!(home_tab(&layout(), Some(&customisation)).is_some());
+        assert!(!can_hide(&layout(), Some(&customisation), &last));
+    }
+
+    #[test]
+    fn shown_layout_puts_home_first() {
+        let customisation = collecting(&[CustomKey::Item(ItemId::Lfe)]);
+        let shown = shown_layout(layout(), Some(&customisation), false);
+        assert_eq!(shown[0].tab, DashboardTab::Home);
+        assert_eq!(shown[1..], visible_layout(layout(), Some(&customisation)));
+    }
+
+    #[test]
+    fn shown_layout_while_editing_keeps_hidden_tabs() {
+        let mut customisation = hiding(&[CustomKey::Tab(DashboardTab::Listen)]);
+        customisation.collect(&CustomKey::Item(ItemId::Lfe));
+        let shown = shown_layout(layout(), Some(&customisation), true);
+        assert_eq!(
+            tabs(&shown),
+            [
+                DashboardTab::Home,
+                DashboardTab::Listen,
+                DashboardTab::Sound
+            ]
+        );
     }
 }
