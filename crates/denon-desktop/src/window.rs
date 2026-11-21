@@ -35,10 +35,82 @@ pub struct Placement {
 
 /// Fits the window into the free screen area (without the taskbar), in points.
 pub fn initial_placement(work_area: Rect) -> Placement {
+    let room = (work_area.size() - WINDOW_FRAME).max(MINIMUM_SIZE);
+    let inner_size = INITIAL_SIZE.min(room).max(MINIMUM_SIZE);
+    let spare = work_area.size() - (inner_size + WINDOW_FRAME);
+    let position = (work_area.min + spare / 2.0).max(work_area.min);
     Placement {
-        position: work_area.min,
-        inner_size: INITIAL_SIZE,
+        position,
+        inner_size,
     }
+}
+
+/// Windows reports the free area in pixels; points are pixels at this density.
+#[cfg(windows)]
+const DEFAULT_DPI: f32 = 96.0;
+
+/// The free area of the primary screen in points. Asked as a per-monitor DPI-aware thread: the
+/// process only becomes DPI-aware once the window library starts, and before that Windows
+/// reports scaled values.
+#[cfg(windows)]
+pub fn primary_work_area() -> Option<Rect> {
+    use windows_sys::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+    };
+    // SAFETY: takes a predefined context value and returns the previous one, or null on failure.
+    let previous =
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let area = primary_work_area_in_points();
+    // SAFETY: restores the context returned above; a null context is rejected without effect.
+    unsafe { SetThreadDpiAwarenessContext(previous) };
+    area
+}
+
+#[cfg(not(windows))]
+pub fn primary_work_area() -> Option<Rect> {
+    None
+}
+
+#[cfg(windows)]
+fn primary_work_area_in_points() -> Option<Rect> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+    };
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+
+    let origin = POINT { x: 0, y: 0 };
+    // SAFETY: plain value arguments; with MONITOR_DEFAULTTOPRIMARY it always returns a monitor.
+    let monitor = unsafe { MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY) };
+    let mut information = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..MONITORINFO::default()
+    };
+    // SAFETY: `information` is a live MONITORINFO with cbSize set, as the call requires.
+    let found = unsafe { GetMonitorInfoW(monitor, &mut information) };
+    if found == 0 {
+        return None;
+    }
+    let mut horizontal_dpi = 0;
+    let mut vertical_dpi = 0;
+    // SAFETY: both out-pointers point to live u32 values.
+    let result = unsafe {
+        GetDpiForMonitor(
+            monitor,
+            MDT_EFFECTIVE_DPI,
+            &mut horizontal_dpi,
+            &mut vertical_dpi,
+        )
+    };
+    if result < 0 || horizontal_dpi == 0 {
+        return None;
+    }
+    let scale = horizontal_dpi as f32 / DEFAULT_DPI;
+    let work = information.rcWork;
+    Some(Rect::from_min_max(
+        Pos2::new(work.left as f32 / scale, work.top as f32 / scale),
+        Pos2::new(work.right as f32 / scale, work.bottom as f32 / scale),
+    ))
 }
 
 /// `work_area` is the free area of the primary screen in points; without it the system places
@@ -51,6 +123,12 @@ pub fn native_options(work_area: Option<Rect>) -> NativeOptions {
         .with_inner_size(INITIAL_SIZE)
         .with_min_inner_size(MINIMUM_SIZE)
         .with_icon(Arc::new(icon()));
+    let viewport = match work_area.map(initial_placement) {
+        Some(placement) => viewport
+            .with_inner_size(placement.inner_size)
+            .with_position(placement.position),
+        None => viewport,
+    };
     NativeOptions {
         viewport,
         wgpu_options: egui_wgpu::WgpuConfiguration {

@@ -4,7 +4,7 @@ use denon_core::files::executable_folder;
 use denon_desktop::DenonApp;
 use denon_desktop::logging::{self, LOG_FILE};
 use denon_desktop::ui::theme::install_fonts;
-use denon_desktop::window::{WINDOW_TITLE, native_options};
+use denon_desktop::window::{WINDOW_TITLE, native_options, primary_work_area};
 
 fn main() -> eframe::Result {
     let folder = executable_folder();
@@ -15,7 +15,7 @@ fn main() -> eframe::Result {
     }
     eframe::run_native(
         WINDOW_TITLE,
-        native_options(None),
+        native_options(primary_work_area()),
         Box::new(move |creation_context| {
             install_fonts(&creation_context.egui_ctx);
             let context = creation_context.egui_ctx.clone();
