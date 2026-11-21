@@ -2940,13 +2940,16 @@ fn pick_from_context_menu(harness: &mut Harness<'_, Fixture>, label: &str, entry
     harness.run_steps(SETTLE_FRAMES);
 }
 
-/// The edit mode's "show" checkbox on the line of `label`.
-fn show_checkbox_toggled(harness: &Harness<'_, Fixture>, label: &str) -> Option<Toggled> {
-    let line = harness.get_all_by_label(label).next().expect(label).rect();
+/// The accessible name of the edit mode's checkbox for the part named `part`.
+fn show_label(part: &str) -> String {
+    format!("{}: {part}", english(Text::ShowInDashboard))
+}
+
+fn show_checkbox_toggled(harness: &Harness<'_, Fixture>, part: &str) -> Option<Toggled> {
     harness
-        .get_all_by_role_and_label(Role::CheckBox, english(Text::ShowInDashboard))
-        .find(|node| (node.rect().center().y - line.center().y).abs() < SAME_LINE * 8.0)
-        .and_then(|node| node.accesskit_node().toggled())
+        .get_by_role_and_label(Role::CheckBox, &show_label(part))
+        .accesskit_node()
+        .toggled()
 }
 
 fn lfe_key() -> CustomKey {
@@ -2982,15 +2985,8 @@ fn the_checkbox_shows_a_hidden_row_again() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
     hide(&mut harness, &lfe_key());
     start_customising(&mut harness);
-    let line = harness
-        .get_all_by_label(english(Text::Lfe))
-        .next()
-        .expect("LFE")
-        .rect();
     harness
-        .get_all_by_role_and_label(Role::CheckBox, english(Text::ShowInDashboard))
-        .find(|node| (node.rect().center().y - line.center().y).abs() < SAME_LINE * 8.0)
-        .expect("checkbox beside LFE")
+        .get_by_role_and_label(Role::CheckBox, &show_label(english(Text::Lfe)))
         .click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(!hidden_keys(&harness).contains("item.lfe"));
@@ -3087,9 +3083,7 @@ fn default_restores_after_confirmation() {
     harness.run_steps(SETTLE_FRAMES);
     assert!(hidden_keys(&harness).contains("item.lfe"), "asks first");
     harness
-        .get_all_by_label(english(Text::CustomiseDefault))
-        .last()
-        .expect("confirm button")
+        .get_by_label(english(Text::CustomiseResetConfirm))
         .click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(hidden_keys(&harness).is_empty());
@@ -3167,4 +3161,111 @@ fn a_customisation_belongs_to_its_model() {
     harness.state_mut().dashboard.selected = 1;
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.query_by_label(english(Text::Lfe)).is_some());
+}
+
+/// Hiding is a local choice, it works while the receiver reconnects.
+#[test]
+fn customising_works_while_the_receiver_synchronises() {
+    let synchronising = DeviceModel::from_snapshot(
+        LIVING_ROOM,
+        Snapshot {
+            connection: ConnectionState::Synchronising,
+            state: playing_state(),
+            capabilities: Some(capabilities(2, true)),
+        },
+    );
+    let mut harness = harness_on(Text::TabSound, vec![synchronising], WIDE);
+    start_customising(&mut harness);
+    harness
+        .get_by_role_and_label(Role::CheckBox, &show_label(english(Text::Lfe)))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(hidden_keys(&harness).contains("item.lfe"));
+}
+
+/// A part made of buttons only is hidden from its own menu, not its card's.
+#[test]
+fn right_clicking_a_button_opens_its_menu() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    pick_from_context_menu(&mut harness, english(Text::Library), Text::Hide);
+    assert!(hidden_keys(&harness).contains("item.library"));
+}
+
+/// The zone 2 line's chips are part of that line: a right click on them opens its menu.
+#[test]
+fn right_clicking_the_zone2_line_chips_opens_its_menu() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    harness
+        .get_all_by_label(english(Text::Volume))
+        .last()
+        .expect("zone 2 volume chip")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Hide)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(hidden_keys(&harness).contains("item.zone2_line"));
+}
+
+/// Keyboard users reach only controls with a name; the parts around them are no tab stops.
+#[test]
+fn every_tab_stop_has_a_name() {
+    const TAB_PRESSES: usize = 20;
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    for press in 0..TAB_PRESSES {
+        harness.key_press(Key::Tab);
+        harness.run_steps(SETTLE_FRAMES);
+        let focused = harness.query_by(|node| node.is_focused());
+        let Some(focused) = focused else {
+            continue;
+        };
+        let label = focused.accesskit_node().label().unwrap_or_default();
+        assert!(
+            !label.is_empty(),
+            "tab stop {press} has no name: {focused:?}"
+        );
+    }
+}
+
+/// The signal line keeps the gap it had before the dashboard was drawn from its layout.
+#[test]
+fn the_signal_line_keeps_its_gap_above_the_cards() {
+    let mut state = playing_state();
+    state.signal.sample_rate = Some("48K".to_owned());
+    let harness = harness_for(state);
+    let line = harness.get_by_label_contains("Dolby Atmos").rect();
+    let heading = harness
+        .get_all_by_label(english(Text::MainZone))
+        .next()
+        .expect("card")
+        .rect();
+    assert_eq!(heading.top() - line.bottom(), SIGNAL_LINE_TO_HEADING);
+}
+
+/// Item spacing (6) and card gap (12) between the line and the card, then the card's frame (1)
+/// and margin (12).
+const SIGNAL_LINE_TO_HEADING: f32 = 31.0;
+
+#[test]
+fn a_section_with_one_part_has_one_checkbox() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    let audyssey = harness
+        .query_all_by_role(Role::CheckBox)
+        .filter(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label.contains(english(Text::Audyssey)))
+        })
+        .count();
+    assert_eq!(audyssey, 1);
+}
+
+#[test]
+fn chips_in_edit_mode_are_named_checkboxes() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    start_customising(&mut harness);
+    assert_eq!(
+        show_checkbox_toggled(&harness, english(Text::InputFormat)),
+        Some(Toggled::True)
+    );
 }
