@@ -5,7 +5,7 @@ members = ["crates/denon-protocol", "crates/denon-core", "crates/denon-cli", "cr
 [workspace.package]
 edition = "2024"
 rust-version = "1.95"
-version = "0.1.90"
+version = "0.0.0"
 publish = false
 license = "MIT"
 
@@ -33,6 +33,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "accesskit"] }
 egui_kittest = "0.37"
 windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
+
+[profile.dev]
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false

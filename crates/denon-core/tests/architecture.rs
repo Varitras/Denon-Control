@@ -152,3 +152,50 @@ fn forbidden_dependencies(package_name: &str, forbidden: &[&str]) -> Vec<String>
     violations.dedup();
     violations
 }
+
+/// Cargo puts the package version into the identity of every build artifact, so counting it per
+/// commit left a full new set in target/ each time. The product version lives in VERSION.
+const FIXED_CARGO_VERSION: &str = "0.0.0";
+// Split so this guard does not find itself.
+const PACKAGE_VERSION_VARIABLE: &str = concat!("CARGO_PKG_", "VERSION");
+
+#[test]
+fn the_cargo_version_stays_fixed() {
+    let metadata = MetadataCommand::new().exec().expect("cargo metadata");
+    let counted: Vec<String> = metadata
+        .workspace_packages()
+        .into_iter()
+        .filter(|package| package.version.to_string() != FIXED_CARGO_VERSION)
+        .map(|package| format!("{} {}", package.name, package.version))
+        .collect();
+    assert!(
+        counted.is_empty(),
+        "workspace packages must stay at {FIXED_CARGO_VERSION}; count VERSION instead: {counted:?}"
+    );
+}
+
+#[test]
+fn no_crate_takes_its_version_from_cargo() {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut offenders = Vec::new();
+    let mut pending = vec![crates];
+    while let Some(folder) = pending.pop() {
+        for entry in std::fs::read_dir(&folder).expect("readable folder") {
+            let path = entry.expect("folder entry").path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let is_rust = path.extension().is_some_and(|extension| extension == "rs");
+            let source = std::fs::read_to_string(&path).unwrap_or_default();
+            let uses_package_version = is_rust && source.contains(PACKAGE_VERSION_VARIABLE);
+            if uses_package_version {
+                offenders.push(path.display().to_string());
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "use env!(\"APP_VERSION\") from build.rs instead of {PACKAGE_VERSION_VARIABLE}: {offenders:?}"
+    );
+}
