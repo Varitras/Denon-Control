@@ -12,6 +12,7 @@ pub mod window;
 
 pub use app::DenonApp;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use denon_core::LibrarySection;
@@ -253,6 +254,7 @@ impl Dashboard {
             language: Some(self.view.language),
             receiver_names: Some(self.view.receiver_names),
             dashboard_tab: Some(self.view.tab),
+            customisations: BTreeMap::new(),
         };
         if let Err(error) = save_state(&self.state_folder, &state) {
             tracing::warn!(%error, "cannot store the window settings");

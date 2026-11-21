@@ -2378,6 +2378,22 @@ fn receiver_names_can_be_switched_off_in_the_settings() {
 }
 
 #[test]
+fn changing_the_language_keeps_the_customisations() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(
+        folder.path().join("denon-desktop.state.toml"),
+        "[customisations.Test]
+hidden = [\"item.lfe\"]
+",
+    )
+    .expect("write");
+    let mut dashboard = Dashboard::new(Language::English, folder.path().to_path_buf());
+    dashboard.change_language(Language::German);
+    let stored = load_state(folder.path());
+    assert!(stored.customisations["Test"].hidden.contains("item.lfe"));
+}
+
+#[test]
 fn receiver_names_are_shown_by_default() {
     let folder = tempfile::tempdir().expect("temporary folder");
     let dashboard = Dashboard::new(Language::English, folder.path().to_path_buf());

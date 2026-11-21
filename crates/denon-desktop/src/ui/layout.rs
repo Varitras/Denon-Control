@@ -35,7 +35,7 @@ pub fn show(
         notice_line(ui, tr(view.language, notice.text()));
     }
     let layout = dashboard_layout(model);
-    let shown = shown_tab(view.tab, model);
+    let shown = shown_tab(view.tab, &layout);
     let picked = tab_row(ui, view, &layout, shown);
     ui.add_space(CARD_GAP);
     ScrollArea::vertical()

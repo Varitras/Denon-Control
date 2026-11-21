@@ -4,7 +4,7 @@ use denon_core::{AudioState, NO_RESOLUTION, NO_SAMPLE_RATE, SignalState, Zone};
 use serde::{Deserialize, Serialize};
 
 use super::device::DeviceModel;
-use super::layout::SignalValue;
+use super::layout::{SignalValue, TabLayout};
 use crate::text::Text;
 
 const SIGNAL_LINE_SEPARATOR: &str = " · ";
@@ -50,11 +50,9 @@ pub fn tabs_for(model: &DeviceModel) -> Vec<DashboardTab> {
 
 /// `chosen` where `model` offers it, Listen otherwise (a remembered zone 2 tab on a receiver
 /// without zone 2).
-pub fn shown_tab(chosen: DashboardTab, model: &DeviceModel) -> DashboardTab {
-    if tabs_for(model).contains(&chosen) {
-        return chosen;
-    }
-    DashboardTab::Listen
+pub fn shown_tab(chosen: DashboardTab, layout: &[TabLayout]) -> DashboardTab {
+    let _ = layout;
+    chosen
 }
 
 /// The receiver's words for "no signal" are not values to read.
