@@ -306,8 +306,9 @@ quick select and timer while zone 2 is off).
 You can hide what you never need: a row or a group of rows that belong together (such as volume
 with its slider, or the Audyssey values), a labelled box, a section or a whole tab. Right-click
 anywhere on it, also on its buttons, and choose **Hide**, or press **Customise** in the header:
-every row, section and tab then gets a check box (ticked means shown), hidden parts appear faint
-and come back when you tick them again, and a click on a labelled box hides or shows it. The
+every row, section and tab then gets a check box (ticked means shown; a section of one row has
+one check box), hidden parts appear faint and come back when you tick them again, and a click
+on a labelled box hides or shows it. The
 boxes in the zone 2 line go with that line. The sound mode and Dirac slot on Listen and on Sound
 are hidden separately. **Done** ends this mode, **Reset** under **Default** shows everything
 again. What you hide applies to every receiver of the same model and is remembered.

@@ -357,7 +357,7 @@ mod tests {
     /// The device info's model comes first; an empty model is no model.
     #[test]
     fn the_reported_model_prefers_the_device_info() {
-        use denon_core::{ConnectionState, Identity, ReceiverState, Snapshot};
+        use denon_core::{Capabilities, ConnectionState, Identity, ReceiverState, Snapshot};
         let state = ReceiverState {
             identity: Some(Identity {
                 model: "AVC-X3800H".to_owned(),
@@ -367,12 +367,23 @@ mod tests {
             }),
             ..ReceiverState::default()
         };
+        let capabilities = Capabilities {
+            model: "AVR-X3600H".to_owned(),
+            mac: None,
+            zones: 2,
+            has_dirac: false,
+            has_audyssey: true,
+            maximum_volume: None,
+            supported_commands: Default::default(),
+            sources: Vec::new(),
+            quick_select_slots: None,
+        };
         let model = DeviceModel::from_snapshot(
             "Test",
             Snapshot {
                 connection: ConnectionState::Online,
                 state,
-                capabilities: None,
+                capabilities: Some(capabilities),
             },
         );
         assert_eq!(reported_model(&model).as_deref(), Some("AVC-X3800H"));
