@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
 use super::layout::{CustomKey, Section, TabLayout};
 
@@ -33,8 +34,11 @@ impl Customisation {
     }
 
     /// Whether this changed anything; whole tabs are not collected.
-    pub fn collect(&mut self, _key: &CustomKey) -> bool {
-        false
+    pub fn collect(&mut self, key: &CustomKey) -> bool {
+        if matches!(key, CustomKey::Tab(_)) {
+            return false;
+        }
+        self.collected.insert(key.key())
     }
 
     /// Whether this changed anything.
@@ -69,6 +73,30 @@ impl Customisation {
             .subsections
             .iter()
             .filter_map(|subsection| self.visible_section(subsection))
+            .collect::<Vec<_>>();
+        let has_content = !items.is_empty() || !subsections.is_empty();
+        has_content.then_some(Section {
+            id: section.id,
+            items,
+            subsections,
+        })
+    }
+
+    /// `section` with only its collected parts; a collected section comes whole.
+    fn collected_section(&self, section: &Section) -> Option<Section> {
+        if self.is_collected(&CustomKey::Section(section.id)) {
+            return Some(section.clone());
+        }
+        let items = section
+            .items
+            .iter()
+            .filter(|item| self.is_collected(&CustomKey::Item((*item).clone())))
+            .cloned()
+            .collect::<Vec<_>>();
+        let subsections = section
+            .subsections
+            .iter()
+            .filter_map(|subsection| self.collected_section(subsection))
             .collect::<Vec<_>>();
         let has_content = !items.is_empty() || !subsections.is_empty();
         has_content.then_some(Section {
@@ -156,11 +184,17 @@ fn has_content(tab: &TabLayout) -> bool {
 
 /// The Home tab: every collected part under its origin card, cards in tab order, in one column;
 /// built from the full layout, so a part hidden at its origin still shows here.
-pub fn home_tab(
-    _layout: &[TabLayout],
-    _customisation: Option<&Customisation>,
-) -> Option<TabLayout> {
-    None
+pub fn home_tab(layout: &[TabLayout], customisation: Option<&Customisation>) -> Option<TabLayout> {
+    let customisation = customisation?;
+    let cards: Vec<Section> = layout
+        .iter()
+        .flat_map(|tab| tab.columns.iter().flatten())
+        .filter_map(|section| customisation.collected_section(section))
+        .collect();
+    (!cards.is_empty()).then(|| TabLayout {
+        tab: DashboardTab::Home,
+        columns: vec![cards],
+    })
 }
 
 /// The tabs to draw: Home first, then the receiver tabs (all of them while editing).
@@ -169,8 +203,13 @@ pub fn shown_layout(
     customisation: Option<&Customisation>,
     editing: bool,
 ) -> Vec<TabLayout> {
-    let _ = editing;
-    visible_layout(full, customisation)
+    let home = home_tab(&full, customisation);
+    let receiver_tabs = if editing {
+        full
+    } else {
+        visible_layout(full, customisation)
+    };
+    home.into_iter().chain(receiver_tabs).collect()
 }
 
 /// Whether the user emptied the Home tab; one the receiver's data emptied is not taken off.
@@ -208,7 +247,7 @@ mod tests {
     use denon_core::Zone;
 
     use super::*;
-    use crate::model::dashboard::{DashboardTab, shown_tab};
+    use crate::model::dashboard::shown_tab;
     use crate::model::layout::{ItemId, SectionId};
 
     fn section(id: SectionId, items: Vec<ItemId>, subsections: Vec<Section>) -> Section {
