@@ -4,6 +4,7 @@
 use denon_core::{DeviceDetailKind, KnownChannel, SoundDetailKind, Zone};
 
 use super::dashboard::DashboardTab;
+use super::device::DeviceModel;
 
 /// Subwoofer level rows: the receiver reports up to four subwoofers (`SW` to `SW4`).
 const SUBWOOFER_NUMBERS: std::ops::RangeInclusive<u8> = 1..=4;
@@ -64,7 +65,7 @@ impl ServiceKind {
 
 /// One row of the zone 2 settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Zone2SettingKind {
+pub enum Zone2Row {
     Bass,
     Treble,
     FrontLeft,
@@ -75,7 +76,7 @@ pub enum Zone2SettingKind {
     AutoStandby,
 }
 
-impl Zone2SettingKind {
+impl Zone2Row {
     pub const ALL: [Self; 8] = [
         Self::Bass,
         Self::Treble,
@@ -129,7 +130,7 @@ pub enum ItemId {
     DeviceDetail(DeviceDetailKind),
     InputSignalGrid,
     ActiveSpeakersGrid,
-    Zone2Setting(Zone2SettingKind),
+    Zone2Setting(Zone2Row),
     Dimmer,
     AutoStandby,
     EcoChip,
@@ -271,6 +272,26 @@ fn words_joined(name: &str) -> String {
     result
 }
 
+/// A card or a sub-section: its items, then its sub-sections.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    pub id: SectionId,
+    pub items: Vec<ItemId>,
+    pub subsections: Vec<Section>,
+}
+
+/// One tab: columns of cards (Listen has two, the others one).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabLayout {
+    pub tab: DashboardTab,
+    pub columns: Vec<Vec<Section>>,
+}
+
+/// The tabs, sections and items that apply to `model` now.
+pub fn dashboard_layout(_model: &DeviceModel) -> Vec<TabLayout> {
+    Vec::new()
+}
+
 /// Every item with a closed set of identities; raw channels are open and not listed.
 pub fn every_item() -> Vec<ItemId> {
     let mut items = vec![
@@ -316,7 +337,7 @@ pub fn every_item() -> Vec<ItemId> {
     );
     items.extend(SignalValue::ALL.map(ItemId::SignalChip));
     items.extend(DeviceDetailKind::ALL.map(ItemId::DeviceDetail));
-    items.extend(Zone2SettingKind::ALL.map(ItemId::Zone2Setting));
+    items.extend(Zone2Row::ALL.map(ItemId::Zone2Setting));
     items.extend(ServiceKind::ALL.map(ItemId::Service));
     items
 }
@@ -335,6 +356,304 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    use std::collections::BTreeMap;
+
+    use denon_core::{
+        Availability, Capabilities, Channel, ChannelLevel, ConnectionState, DiracSlotState,
+        NO_SAMPLE_RATE, ReceiverState, Snapshot, SoundDetail, SpeakerMap,
+    };
+
+    fn capabilities(zones: u8, has_dirac: bool) -> Capabilities {
+        Capabilities {
+            model: "Test".to_owned(),
+            mac: None,
+            zones,
+            has_dirac,
+            has_audyssey: true,
+            maximum_volume: None,
+            supported_commands: Default::default(),
+            sources: Vec::new(),
+            quick_select_slots: None,
+        }
+    }
+
+    fn level() -> ChannelLevel {
+        ChannelLevel::from_telnet("50").expect("0 dB")
+    }
+
+    fn fixture_state() -> ReceiverState {
+        let mut state = ReceiverState::default();
+        state.main.power = Some(true);
+        state.zone2.power = Some(true);
+        state.audio.tone_control = Some(true);
+        state.audio.audyssey_calibrated = Some(true);
+        state.audio.dirac_active_slot = Some(Some(1));
+        state.audio.dirac_slots = BTreeMap::from([(1, DiracSlotState::default())]);
+        state.audio.subwoofer_levels = BTreeMap::from([(1, level())]);
+        state.audio.channel_volumes = BTreeMap::from([
+            (Channel::Known(KnownChannel::FrontLeft), level()),
+            (Channel::from_token("XYZ"), level()),
+        ]);
+        state.signal.input_format = Some("PCM".to_owned());
+        state.speaker_map = Some(SpeakerMap {
+            input_signal: Vec::new(),
+            active_speakers: Vec::new(),
+            skipped_entries: 0,
+        });
+        state
+    }
+
+    fn model_with(zones: u8, has_dirac: bool, state: ReceiverState) -> DeviceModel {
+        DeviceModel::from_snapshot(
+            "Test",
+            Snapshot {
+                connection: ConnectionState::Online,
+                state,
+                capabilities: Some(capabilities(zones, has_dirac)),
+            },
+        )
+    }
+
+    fn fixture() -> DeviceModel {
+        model_with(2, true, fixture_state())
+    }
+
+    fn tab(model: &DeviceModel, wanted: DashboardTab) -> TabLayout {
+        dashboard_layout(model)
+            .into_iter()
+            .find(|layout| layout.tab == wanted)
+            .unwrap_or_else(|| panic!("{wanted:?} in the layout"))
+    }
+
+    fn card(model: &DeviceModel, wanted: DashboardTab, id: SectionId) -> Section {
+        tab(model, wanted)
+            .columns
+            .into_iter()
+            .flatten()
+            .find(|section| section.id == id)
+            .unwrap_or_else(|| panic!("{id:?} on {wanted:?}"))
+    }
+
+    fn ids(sections: &[Section]) -> Vec<SectionId> {
+        sections.iter().map(|section| section.id).collect()
+    }
+
+    #[test]
+    fn the_layout_lists_every_tab_for_a_receiver_with_zone2() {
+        let tabs: Vec<DashboardTab> = dashboard_layout(&fixture())
+            .iter()
+            .map(|layout| layout.tab)
+            .collect();
+        assert_eq!(
+            tabs,
+            [
+                DashboardTab::Listen,
+                DashboardTab::Sound,
+                DashboardTab::Signal,
+                DashboardTab::Zone2,
+                DashboardTab::Device
+            ]
+        );
+        let single_zone = model_with(1, true, fixture_state());
+        assert!(
+            dashboard_layout(&single_zone)
+                .iter()
+                .all(|layout| layout.tab != DashboardTab::Zone2)
+        );
+    }
+
+    #[test]
+    fn the_listen_tab_has_controls_beside_now_playing() {
+        let listen = tab(&fixture(), DashboardTab::Listen);
+        let columns: Vec<Vec<SectionId>> = listen.columns.iter().map(|c| ids(c)).collect();
+        assert_eq!(
+            columns,
+            [
+                vec![
+                    SectionId::SignalLine,
+                    SectionId::MainZone,
+                    SectionId::ListenSound
+                ],
+                vec![SectionId::NowPlaying]
+            ]
+        );
+        assert_eq!(
+            card(&fixture(), DashboardTab::Listen, SectionId::MainZone).items,
+            [
+                ItemId::Power(Zone::Main),
+                ItemId::Volume(Zone::Main),
+                ItemId::Mute(Zone::Main),
+                ItemId::Source(Zone::Main),
+                ItemId::QuickSelect(Zone::Main),
+                ItemId::Sleep(Zone::Main),
+                ItemId::Zone2Line,
+            ]
+        );
+        assert_eq!(
+            card(&fixture(), DashboardTab::Listen, SectionId::ListenSound).items,
+            [ItemId::SoundMode, ItemId::DiracSlot]
+        );
+        assert_eq!(
+            card(&fixture(), DashboardTab::Listen, SectionId::NowPlaying).items,
+            [ItemId::Library]
+        );
+    }
+
+    #[test]
+    fn the_sound_tab_items_for_the_fixture() {
+        let sound = card(&fixture(), DashboardTab::Sound, SectionId::Sound);
+        assert_eq!(
+            sound.items,
+            [
+                ItemId::SoundMode,
+                ItemId::DiracSlot,
+                ItemId::DiracFilter,
+                ItemId::ToneControl,
+                ItemId::Bass,
+                ItemId::Treble,
+                ItemId::Subwoofer(1),
+                ItemId::SubwooferMode,
+                ItemId::Lfe,
+            ]
+        );
+        assert_eq!(
+            ids(&sound.subsections),
+            [SectionId::Audyssey, SectionId::ChannelLevels]
+        );
+        assert_eq!(sound.subsections[0].items, [ItemId::AudysseyValues]);
+        assert_eq!(
+            sound.subsections[1].items,
+            [
+                ItemId::ChannelLevel(ChannelKey::Known(KnownChannel::FrontLeft)),
+                ItemId::ChannelLevel(ChannelKey::Raw("XYZ".to_owned())),
+            ]
+        );
+    }
+
+    #[test]
+    fn tone_control_off_drops_bass_and_treble() {
+        let mut state = fixture_state();
+        state.audio.tone_control = Some(false);
+        let sound = card(
+            &model_with(2, true, state),
+            DashboardTab::Sound,
+            SectionId::Sound,
+        );
+        assert!(!sound.items.contains(&ItemId::Bass));
+        assert!(!sound.items.contains(&ItemId::Treble));
+    }
+
+    #[test]
+    fn an_uncalibrated_audyssey_is_one_note() {
+        let mut state = fixture_state();
+        state.audio.audyssey_calibrated = Some(false);
+        let sound = card(
+            &model_with(2, true, state),
+            DashboardTab::Sound,
+            SectionId::Sound,
+        );
+        assert_eq!(sound.subsections[0].items, [ItemId::AudysseyNote]);
+    }
+
+    #[test]
+    fn a_reported_sound_detail_is_an_item_unless_the_mode_does_not_offer_it() {
+        let mut state = fixture_state();
+        state.audio.sound_details = BTreeMap::from([
+            (SoundDetailKind::BassSync, SoundDetail::BassSync(0)),
+            (SoundDetailKind::GraphicEq, SoundDetail::GraphicEq(false)),
+        ]);
+        state.audio.sound_detail_availability =
+            BTreeMap::from([(SoundDetailKind::GraphicEq, Availability::NotAvailable)]);
+        let sound = card(
+            &model_with(2, true, state),
+            DashboardTab::Sound,
+            SectionId::Sound,
+        );
+        let details = sound
+            .subsections
+            .iter()
+            .find(|section| section.id == SectionId::SoundDetails)
+            .expect("sound details");
+        assert_eq!(
+            details.items,
+            [ItemId::SoundDetail(SoundDetailKind::BassSync)]
+        );
+    }
+
+    #[test]
+    fn without_dirac_there_is_no_dirac_row() {
+        let sound = card(
+            &model_with(2, false, fixture_state()),
+            DashboardTab::Sound,
+            SectionId::Sound,
+        );
+        assert!(!sound.items.contains(&ItemId::DiracSlot));
+        assert!(!sound.items.contains(&ItemId::DiracFilter));
+    }
+
+    #[test]
+    fn zone2_off_keeps_power_notice_and_settings() {
+        let mut state = fixture_state();
+        state.zone2.power = Some(false);
+        let zone2 = card(
+            &model_with(2, true, state),
+            DashboardTab::Zone2,
+            SectionId::Zone2,
+        );
+        assert_eq!(
+            zone2.items,
+            [
+                ItemId::Power(Zone::Zone2),
+                ItemId::ZoneOffNotice(Zone::Zone2),
+                ItemId::Zone2Setting(Zone2Row::Bass),
+                ItemId::Zone2Setting(Zone2Row::Treble),
+                ItemId::Zone2Setting(Zone2Row::FrontLeft),
+                ItemId::Zone2Setting(Zone2Row::FrontRight),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_signal_tab_shows_known_chips_and_the_speaker_grids() {
+        let mut state = fixture_state();
+        state.signal.sample_rate = Some(NO_SAMPLE_RATE.to_owned());
+        let signal = card(
+            &model_with(2, true, state),
+            DashboardTab::Signal,
+            SectionId::Signal,
+        );
+        assert_eq!(
+            signal.items,
+            [
+                ItemId::SignalChip(SignalValue::InputFormat),
+                ItemId::SignalChip(SignalValue::ChannelLayout),
+                ItemId::SignalChip(SignalValue::InputResolution),
+                ItemId::SignalChip(SignalValue::OutputResolution),
+            ]
+        );
+        assert_eq!(
+            ids(&signal.subsections),
+            [SectionId::InputSignal, SectionId::ActiveSpeakers]
+        );
+    }
+
+    #[test]
+    fn the_device_tab_lists_its_settings_and_chips() {
+        let device = card(&fixture(), DashboardTab::Device, SectionId::Device);
+        assert_eq!(
+            device.items,
+            [
+                ItemId::Dimmer,
+                ItemId::AutoStandby,
+                ItemId::EcoChip,
+                ItemId::Service(ServiceKind::AirPlay),
+                ItemId::Service(ServiceKind::SpotifyConnect),
+                ItemId::Service(ServiceKind::SetupLock),
+                ItemId::Service(ServiceKind::MenuLock),
+            ]
+        );
+    }
 
     #[test]
     fn every_key_round_trips() {
