@@ -5,8 +5,8 @@ use eframe::egui::{
     Align, Button, Checkbox, Layout, Response, Role, Sense, Ui, UiBuilder, WidgetInfo,
 };
 
-use crate::model::customisation::Customisation;
-use crate::model::layout::CustomKey;
+use crate::model::customisation::{Customisation, can_hide};
+use crate::model::layout::{CustomKey, TabLayout};
 use crate::text::{Language, Text, tr};
 
 /// Hidden parts in edit mode are drawn this faint.
@@ -28,9 +28,15 @@ pub struct Edit<'a> {
     pub editing: bool,
     pub language: Language,
     pub requests: Vec<CustomRequest>,
+    /// The shown receiver's full layout, so a hide that would leave nothing is refused.
+    pub layout: Vec<TabLayout>,
 }
 
 impl Edit<'_> {
+    pub fn can_hide(&self, key: &CustomKey) -> bool {
+        can_hide(&self.layout, self.customisation, key)
+    }
+
     pub fn is_hidden(&self, key: &CustomKey) -> bool {
         self.customisation
             .is_some_and(|customisation| customisation.is_hidden(key))
@@ -94,13 +100,15 @@ impl Edit<'_> {
     ) {
         if !self.editing {
             let response = sensing_scope(ui, |ui| add_contents(ui, self));
-            self.context_menu(&response, key, true);
+            let can_hide = self.can_hide(key);
+            self.context_menu(&response, key, can_hide);
             return;
         }
         let hidden = self.is_hidden(key);
+        let can_hide = self.can_hide(key);
         let response = ui
             .horizontal_top(|ui| {
-                self.show_checkbox(ui, key, true);
+                self.show_checkbox(ui, key, can_hide);
                 sensing_scope(ui, |ui| {
                     if hidden {
                         ui.multiply_opacity(HIDDEN_OPACITY);
@@ -109,7 +117,7 @@ impl Edit<'_> {
                 })
             })
             .inner;
-        self.context_menu(&response, key, true);
+        self.context_menu(&response, key, can_hide);
     }
 }
 

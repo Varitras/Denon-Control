@@ -19,7 +19,6 @@ const KEY_SEPARATOR: char = '.';
 const TAB_PREFIX: &str = "tab";
 const SECTION_PREFIX: &str = "section";
 const ITEM_PREFIX: &str = "item";
-const RAW_CHANNEL_PREFIX: &str = "raw";
 /// The key name `item_key` gives `ItemId::ChannelLevel`.
 const CHANNEL_LEVEL_NAME: &str = "channel_level";
 
@@ -118,6 +117,9 @@ pub enum ChannelKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemId {
     SignalLine,
+    /// The Listen tab's copies of the Sound card's rows: hidden separately.
+    ListenSoundMode,
+    ListenDiracSlot,
     Power(Zone),
     ZoneOffNotice(Zone),
     Volume(Zone),
@@ -226,12 +228,12 @@ impl CustomKey {
 }
 
 fn item_from_key(rest: &str) -> Option<ItemId> {
-    let raw_channel = joined(CHANNEL_LEVEL_NAME, RAW_CHANNEL_PREFIX);
     if let Some(token) = rest
-        .strip_prefix(raw_channel.as_str())
+        .strip_prefix(CHANNEL_LEVEL_NAME)
         .and_then(|after| after.strip_prefix(KEY_SEPARATOR))
     {
-        return Some(ItemId::ChannelLevel(ChannelKey::Raw(token.to_owned())));
+        let channel = Channel::from_token(&token.to_uppercase());
+        return Some(ItemId::ChannelLevel(channel_key(&channel)));
     }
     every_item().into_iter().find(|item| item_key(item) == rest)
 }
@@ -258,8 +260,9 @@ fn item_payload(item: &ItemId) -> Option<String> {
         | ItemId::Sleep(zone) => Some(snake_case(zone)),
         ItemId::Subwoofer(number) => Some(number.to_string()),
         ItemId::SoundDetail(kind) => Some(snake_case(kind)),
+        // Known and unknown channels share the token, so a channel learnt later keeps its key.
         ItemId::ChannelLevel(ChannelKey::Known(channel)) => Some(channel.token().to_lowercase()),
-        ItemId::ChannelLevel(ChannelKey::Raw(token)) => Some(joined(RAW_CHANNEL_PREFIX, token)),
+        ItemId::ChannelLevel(ChannelKey::Raw(token)) => Some(token.to_lowercase()),
         ItemId::SignalChip(value) => Some(snake_case(value)),
         ItemId::DeviceDetail(kind) => Some(snake_case(kind)),
         ItemId::Zone2Setting(kind) => Some(snake_case(kind)),
@@ -425,9 +428,9 @@ fn zone2_setting_items(model: &DeviceModel) -> Vec<ItemId> {
 }
 
 fn listen_sound_section(model: &DeviceModel) -> Section {
-    let mut items = vec![ItemId::SoundMode];
+    let mut items = vec![ItemId::ListenSoundMode];
     if has_dirac(model) {
-        items.push(ItemId::DiracSlot);
+        items.push(ItemId::ListenDiracSlot);
     }
     Section::new(SectionId::ListenSound, items)
 }
@@ -544,6 +547,8 @@ fn split_by_control(rows: Vec<DetailRow>) -> (Vec<ItemId>, Vec<ItemId>) {
 pub fn every_item() -> Vec<ItemId> {
     let mut items = vec![
         ItemId::SignalLine,
+        ItemId::ListenSoundMode,
+        ItemId::ListenDiracSlot,
         ItemId::Zone2Line,
         ItemId::SoundMode,
         ItemId::DiracSlot,
@@ -748,7 +753,7 @@ mod tests {
         );
         assert_eq!(
             card(&fixture(), DashboardTab::Listen, SectionId::ListenSound).items,
-            [ItemId::SoundMode, ItemId::DiracSlot]
+            [ItemId::ListenSoundMode, ItemId::ListenDiracSlot]
         );
         assert_eq!(
             card(&fixture(), DashboardTab::Listen, SectionId::NowPlaying).items,

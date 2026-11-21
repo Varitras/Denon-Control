@@ -133,6 +133,7 @@ impl Dashboard {
             editing: customise.editing,
             language: self.view.language,
             requests: Vec::new(),
+            layout: Vec::new(),
         };
         let picked = layout::show(ui, model, &self.view, &mut edit, &mut actions);
         let requests = edit.requests;

@@ -153,7 +153,8 @@ fn flush_chips(ui: &mut Ui, edit: &mut Edit, chips: &mut Vec<(CustomKey, &str, S
             let hidden = edit.is_hidden(key);
             edit.toggle(key, hidden);
         }
-        edit.context_menu(&response, key, true);
+        let can_hide = edit.can_hide(key);
+        edit.context_menu(&response, key, can_hide);
     }
     chips.clear();
 }
@@ -223,8 +224,12 @@ pub fn draw_item(
             ui.add_enabled_ui(zone_on, |ui| zone_control(ui, model, view, item, actions));
         }
         ItemId::Zone2Line => controls::zone2_line(ui, model, view, actions),
-        ItemId::SoundMode => sound::sound_mode_row(ui, model, language, actions),
-        ItemId::DiracSlot => sound::dirac_row(ui, model, language, actions),
+        ItemId::SoundMode | ItemId::ListenSoundMode => {
+            sound::sound_mode_row(ui, model, language, actions)
+        }
+        ItemId::DiracSlot | ItemId::ListenDiracSlot => {
+            sound::dirac_row(ui, model, language, actions)
+        }
         ItemId::ToneControl => sound::tone_control_row(ui, model, language, actions),
         ItemId::Bass => sound::bass_row(ui, model, language, actions),
         ItemId::Treble => sound::treble_row(ui, model, language, actions),

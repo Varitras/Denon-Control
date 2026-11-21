@@ -9,7 +9,7 @@ use super::customise::{Edit, HIDDEN_OPACITY};
 use super::items::draw_section;
 use super::widgets::{CARD_GAP, notice_line, tab};
 use crate::model::action::Action;
-use crate::model::customisation::{can_hide_tab, visible_layout};
+use crate::model::customisation::visible_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
 use crate::model::layout::{CustomKey, Section, SectionId, TabLayout, dashboard_layout};
@@ -38,13 +38,14 @@ pub fn show(
         notice_line(ui, tr(view.language, notice.text()));
     }
     let full = dashboard_layout(model);
+    edit.layout = full.clone();
     let layout = if edit.editing {
         full.clone()
     } else {
         visible_layout(full.clone(), edit.customisation)
     };
     let shown = shown_tab(view.tab, &layout);
-    let picked = tab_row(ui, view, edit, &full, &layout, shown);
+    let picked = tab_row(ui, view, edit, &layout, shown);
     ui.add_space(CARD_GAP);
     ScrollArea::vertical()
         .id_salt(("body", model.name.as_str()))
@@ -68,7 +69,6 @@ fn tab_row(
     ui: &mut Ui,
     view: &ViewState,
     edit: &mut Edit,
-    full: &[TabLayout],
     layout: &[TabLayout],
     shown: DashboardTab,
 ) -> Option<DashboardTab> {
@@ -76,7 +76,7 @@ fn tab_row(
         let mut picked = None;
         for candidate in layout.iter().map(|tab| tab.tab) {
             let key = CustomKey::Tab(candidate);
-            let can_hide = can_hide_tab(full, edit.customisation, candidate);
+            let can_hide = edit.can_hide(&key);
             let hidden = edit.is_hidden(&key);
             let label = tr(view.language, candidate.title());
             let response = ui

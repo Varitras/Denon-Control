@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
 use super::layout::{CustomKey, Section, TabLayout};
 
@@ -18,14 +17,12 @@ pub struct Customisation {
 impl Customisation {
     /// Whether this changed anything.
     pub fn hide(&mut self, key: &CustomKey) -> bool {
-        self.hidden.insert(key.key());
-        true
+        self.hidden.insert(key.key())
     }
 
     /// Whether this changed anything.
     pub fn show(&mut self, key: &CustomKey) -> bool {
-        self.hidden.remove(&key.key());
-        true
+        self.hidden.remove(&key.key())
     }
 
     pub fn is_hidden(&self, key: &CustomKey) -> bool {
@@ -98,8 +95,9 @@ pub fn reported_model(model: &DeviceModel) -> Option<String> {
     (!key.is_empty()).then_some(key)
 }
 
-/// `layout` without what `customisation` hides; empty sections and tabs go too, but one tab
-/// always stays.
+/// `layout` without what `customisation` hides; empty sections and tabs go too. When nothing
+/// is left (the receiver's data emptied the only kept tab), the first tab stays, still without
+/// the parts hidden on it.
 pub fn visible_layout(
     layout: Vec<TabLayout>,
     customisation: Option<&Customisation>,
@@ -107,40 +105,44 @@ pub fn visible_layout(
     let Some(customisation) = customisation else {
         return layout;
     };
-    let visible: Vec<TabLayout> = layout
+    let visible = strictly_visible(&layout, customisation);
+    if !visible.is_empty() {
+        return visible;
+    }
+    let Some(first) = layout.first() else {
+        return layout;
+    };
+    let filtered = customisation.visible_tab(first);
+    if has_content(&filtered) {
+        return vec![filtered];
+    }
+    layout.into_iter().take(1).collect()
+}
+
+fn strictly_visible(layout: &[TabLayout], customisation: &Customisation) -> Vec<TabLayout> {
+    layout
         .iter()
         .filter(|tab| customisation.keeps_tab(tab))
         .map(|tab| customisation.visible_tab(tab))
         .filter(has_content)
-        .collect();
-    if !visible.is_empty() {
-        return visible;
-    }
-    layout.into_iter().take(1).collect()
+        .collect()
 }
 
 fn has_content(tab: &TabLayout) -> bool {
     tab.columns.iter().any(|column| !column.is_empty())
 }
 
-/// Whether hiding `key` leaves something to show.
+/// Whether hiding `key` leaves something to show; a hidden part can always be shown again.
 pub fn can_hide(
     layout: &[TabLayout],
     customisation: Option<&Customisation>,
     key: &CustomKey,
 ) -> bool {
-    let _ = (layout, customisation, key);
-    true
-}
-
-/// The last visible tab cannot be hidden.
-pub fn can_hide_tab(
-    layout: &[TabLayout],
-    customisation: Option<&Customisation>,
-    tab: DashboardTab,
-) -> bool {
-    let visible = visible_layout(layout.to_vec(), customisation);
-    visible.iter().any(|candidate| candidate.tab != tab)
+    let mut after = customisation.cloned().unwrap_or_default();
+    if !after.hide(key) {
+        return true;
+    }
+    !strictly_visible(layout, &after).is_empty()
 }
 
 #[cfg(test)]
@@ -148,7 +150,7 @@ mod tests {
     use denon_core::Zone;
 
     use super::*;
-    use crate::model::dashboard::shown_tab;
+    use crate::model::dashboard::{DashboardTab, shown_tab};
     use crate::model::layout::{ItemId, SectionId};
 
     fn section(id: SectionId, items: Vec<ItemId>, subsections: Vec<Section>) -> Section {
@@ -249,12 +251,16 @@ mod tests {
     #[test]
     fn the_last_tab_cannot_be_hidden() {
         let customisation = hiding(&[CustomKey::Tab(DashboardTab::Sound)]);
-        assert!(!can_hide_tab(
+        assert!(!can_hide(
             &layout(),
             Some(&customisation),
-            DashboardTab::Listen
+            &CustomKey::Tab(DashboardTab::Listen)
         ));
-        assert!(can_hide_tab(&layout(), None, DashboardTab::Listen));
+        assert!(can_hide(
+            &layout(),
+            None,
+            &CustomKey::Tab(DashboardTab::Listen)
+        ));
         let everything = hiding(&[
             CustomKey::Tab(DashboardTab::Sound),
             CustomKey::Tab(DashboardTab::Listen),
