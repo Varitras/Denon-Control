@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
 use super::layout::{CustomKey, Section, SectionId, TabLayout};
+use super::order::{ordered_layout, placed};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Customisation {
@@ -236,23 +237,33 @@ fn parts_inside(section: &Section) -> Vec<CustomKey> {
 /// built from the full layout, so a part hidden at its origin still shows here.
 pub fn home_tab(layout: &[TabLayout], customisation: Option<&Customisation>) -> Option<TabLayout> {
     let customisation = customisation?;
-    let cards: Vec<Section> = layout
+    let collected: Vec<Section> = layout
         .iter()
         .flat_map(|tab| tab.columns.iter().flatten())
         .filter_map(|section| customisation.collected_section(section))
         .collect();
+    let home_order: Vec<String> = customisation
+        .columns
+        .get(&CustomKey::Tab(DashboardTab::Home).key())
+        .map(|columns| columns.iter().flatten().cloned().collect())
+        .unwrap_or_default();
+    let cards = placed(&collected, &home_order, |card| {
+        CustomKey::Section(card.id).key()
+    });
     (!cards.is_empty()).then(|| TabLayout {
         tab: DashboardTab::Home,
         columns: vec![cards],
     })
 }
 
-/// The tabs to draw: Home first, then the receiver tabs (all of them while editing).
+/// The tabs to draw in the user's order: Home first, then the receiver tabs (all of them while
+/// editing).
 pub fn shown_layout(
     full: Vec<TabLayout>,
     customisation: Option<&Customisation>,
     editing: bool,
 ) -> Vec<TabLayout> {
+    let full = ordered_layout(full, customisation);
     let home = home_tab(&full, customisation);
     let receiver_tabs = if editing {
         full

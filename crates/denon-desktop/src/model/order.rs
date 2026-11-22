@@ -3,7 +3,7 @@
 //! predecessor.
 
 use super::customisation::Customisation;
-use super::layout::TabLayout;
+use super::layout::{CustomKey, Section, TabLayout};
 
 /// The container key of the tab bar in `Customisation::order`.
 pub const TAB_BAR_KEY: &str = "tabs";
@@ -11,15 +11,138 @@ pub const TAB_BAR_KEY: &str = "tabs";
 /// `layout` in the user's order; without a stored order it is unchanged.
 pub fn ordered_layout(
     layout: Vec<TabLayout>,
-    _customisation: Option<&Customisation>,
+    customisation: Option<&Customisation>,
 ) -> Vec<TabLayout> {
-    layout
+    let Some(customisation) = customisation else {
+        return layout;
+    };
+    let tabs: Vec<TabLayout> = layout
+        .into_iter()
+        .map(|tab| ordered_tab(tab, customisation))
+        .collect();
+    placed(&tabs, stored(customisation, TAB_BAR_KEY), |tab| {
+        CustomKey::Tab(tab.tab).key()
+    })
+}
+
+fn stored<'a>(customisation: &'a Customisation, container: &str) -> &'a [String] {
+    customisation
+        .order
+        .get(container)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn section_key(section: &Section) -> String {
+    CustomKey::Section(section.id).key()
+}
+
+fn ordered_tab(tab: TabLayout, customisation: &Customisation) -> TabLayout {
+    let columns = tab
+        .columns
+        .into_iter()
+        .map(|column| {
+            column
+                .into_iter()
+                .map(|section| ordered_section(section, customisation))
+                .collect()
+        })
+        .collect();
+    let stored_columns = customisation
+        .columns
+        .get(&CustomKey::Tab(tab.tab).key())
+        .map_or(&[][..], Vec::as_slice);
+    TabLayout {
+        tab: tab.tab,
+        columns: ordered_columns(columns, stored_columns),
+    }
+}
+
+/// A stored card goes to its stored column (a stale index to the last one); every other card
+/// stays in its usual column.
+pub fn ordered_columns(columns: Vec<Vec<Section>>, stored: &[Vec<String>]) -> Vec<Vec<Section>> {
+    if stored.is_empty() || columns.is_empty() {
+        return columns;
+    }
+    let last = columns.len() - 1;
+    let stored_column = |key: &str| {
+        stored
+            .iter()
+            .position(|column| column.iter().any(|stored_key| stored_key == key))
+            .map(|index| index.min(last))
+    };
+    let stored_in = |index: usize| -> Vec<String> {
+        if index < last {
+            return stored.get(index).cloned().unwrap_or_default();
+        }
+        stored.iter().skip(last).flatten().cloned().collect()
+    };
+    let usual: Vec<(usize, Section)> = columns
+        .into_iter()
+        .enumerate()
+        .flat_map(|(index, column)| column.into_iter().map(move |card| (index, card)))
+        .collect();
+    (0..=last)
+        .map(|index| {
+            let present: Vec<Section> = usual
+                .iter()
+                .filter(|(usual_index, card)| {
+                    stored_column(&section_key(card)).unwrap_or(*usual_index) == index
+                })
+                .map(|(_, card)| card.clone())
+                .collect();
+            placed(&present, &stored_in(index), section_key)
+        })
+        .collect()
+}
+
+fn ordered_section(section: Section, customisation: &Customisation) -> Section {
+    let order = stored(customisation, &section_key(&section));
+    let items = placed(&section.items, order, |item| {
+        CustomKey::Item(item.clone()).key()
+    });
+    let subsections: Vec<Section> = section
+        .subsections
+        .into_iter()
+        .map(|subsection| ordered_section(subsection, customisation))
+        .collect();
+    Section {
+        id: section.id,
+        items,
+        subsections: placed(&subsections, order, section_key),
+    }
 }
 
 /// `present` in the stored order: stored keys that are present first, in stored order; every
 /// other present part right after its nearest usual predecessor already placed, else first.
-pub fn placed<T: Clone>(present: &[T], _stored: &[String], _key: impl Fn(&T) -> String) -> Vec<T> {
-    present.to_vec()
+pub fn placed<T: Clone>(present: &[T], stored: &[String], key: impl Fn(&T) -> String) -> Vec<T> {
+    let keys: Vec<String> = present.iter().map(key).collect();
+    let mut placed_indices: Vec<usize> = Vec::new();
+    for stored_key in stored {
+        let found = keys
+            .iter()
+            .position(|present_key| present_key == stored_key);
+        if let Some(index) = found.filter(|index| !placed_indices.contains(index)) {
+            placed_indices.push(index);
+        }
+    }
+    for index in 0..present.len() {
+        if placed_indices.contains(&index) {
+            continue;
+        }
+        let after_predecessor = (0..index)
+            .rev()
+            .find_map(|predecessor| {
+                placed_indices
+                    .iter()
+                    .position(|&placed| placed == predecessor)
+            })
+            .map_or(0, |position| position + 1);
+        placed_indices.insert(after_predecessor, index);
+    }
+    placed_indices
+        .into_iter()
+        .map(|index| present[index].clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -140,8 +263,8 @@ mod tests {
             tabs(&ordered),
             [
                 DashboardTab::Sound,
-                DashboardTab::Listen,
-                DashboardTab::Device
+                DashboardTab::Device,
+                DashboardTab::Listen
             ]
         );
     }
