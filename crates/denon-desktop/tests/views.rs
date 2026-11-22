@@ -4798,3 +4798,18 @@ fn the_sound_mode_menu_keeps_its_height_across_categories() {
     let after = popup_height(&harness);
     assert!((after - before).abs() < 1.0, "{before} -> {after}");
 }
+
+/// A drag straight down the handle column was not recognised; the drop only
+/// worked once the pointer swung right over the row's text.
+#[test]
+fn dragging_straight_down_the_handles_reorders_a_row() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    let from = centre_of_handle(&harness, english(Text::SubwooferMode));
+    let target = harness
+        .get_by_label(&handle_label(english(Text::Lfe)))
+        .rect();
+    let to = eframe::egui::pos2(from.x, target.bottom() - 1.0);
+    drag(&mut harness, from, to);
+    assert!(top_of(&harness, english(Text::SubwooferMode)) > top_of(&harness, english(Text::Lfe)));
+}
