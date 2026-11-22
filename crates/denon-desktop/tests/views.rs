@@ -4385,3 +4385,136 @@ fn the_settings_menu_marks_the_open_at_start_choice() {
     assert_eq!(selected(Text::TabDevice), Some(Toggled::True));
     assert_eq!(selected(Text::LastUsedTab), Some(Toggled::False));
 }
+
+fn stored_order(harness: &Harness<'_, Fixture>, container: &str) -> Vec<String> {
+    load_state(&state_folder(harness))
+        .customisations
+        .get(TEST_MODEL)
+        .and_then(|customisation| customisation.order.get(container).cloned())
+        .unwrap_or_default()
+}
+
+/// Rows, cards, chips and tabs can be reordered within their container.
+#[test]
+fn move_up_reorders_a_row() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    assert!(
+        rect_of(&harness, english(Text::Lfe)).top()
+            > rect_of(&harness, english(Text::SubwooferMode)).top()
+    );
+    pick_from_context_menu(&mut harness, english(Text::Lfe), Text::MoveUp);
+    assert!(
+        rect_of(&harness, english(Text::Lfe)).top()
+            < rect_of(&harness, english(Text::SubwooferMode)).top()
+    );
+    let order = stored_order(&harness, "section.sound");
+    let position = |key: &str| order.iter().position(|stored| stored == key);
+    assert!(
+        position("item.lfe") < position("item.subwoofer_mode"),
+        "{order:?}"
+    );
+}
+
+#[test]
+fn move_up_is_disabled_on_the_first_row() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    right_click(&mut harness, english(Text::SoundMode));
+    assert!(
+        harness
+            .get_by_label(english(Text::MoveUp))
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        !harness
+            .get_by_label(english(Text::MoveDown))
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
+fn move_right_reorders_the_tabs() {
+    let mut harness = harness_for(playing_state());
+    harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabListen))
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(english(Text::MoveUp)).is_none());
+    harness.get_by_label(english(Text::MoveRight)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let left = |text: Text| {
+        harness
+            .get_by_role_and_label(Role::Tab, english(text))
+            .rect()
+            .left()
+    };
+    assert!(left(Text::TabSound) < left(Text::TabListen));
+    assert_eq!(
+        stored_order(&harness, "tabs").first().map(String::as_str),
+        Some("tab.sound")
+    );
+}
+
+#[test]
+fn the_fallback_opens_the_users_first_tab() {
+    let harness = harness_with_state(
+        "dashboard_tab = \"signal\"
+
+[customisations.Test]
+hidden = [\"tab.signal\"]
+
+[customisations.Test.order]
+tabs = [\"tab.sound\", \"tab.listen\", \"tab.signal\", \"tab.zone2\", \"tab.device\"]
+",
+    );
+    assert!(tab_is_chosen(&harness, Text::TabSound));
+}
+
+#[test]
+fn a_card_moves_on_home() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
+    collect(&mut harness, &CustomKey::Section(SectionId::Sound));
+    open_tab(&mut harness, Text::TabHome);
+    pick_from_context_menu(&mut harness, english(Text::MainZone), Text::MoveDown);
+    let columns = load_state(&state_folder(&harness)).customisations[TEST_MODEL]
+        .columns
+        .get("tab.home")
+        .cloned();
+    assert_eq!(
+        columns,
+        Some(vec![vec![
+            "section.sound".to_owned(),
+            "section.main_zone".to_owned()
+        ]])
+    );
+}
+
+#[test]
+fn default_clears_the_order() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    pick_from_context_menu(&mut harness, english(Text::Lfe), Text::MoveUp);
+    start_customising(&mut harness);
+    harness
+        .get_by_label(english(Text::CustomiseDefault))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_label(english(Text::CustomiseResetConfirm))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(stored_order(&harness, "section.sound").is_empty());
+    assert!(
+        rect_of(&harness, english(Text::Lfe)).top()
+            > rect_of(&harness, english(Text::SubwooferMode)).top()
+    );
+}
+
+#[test]
+fn chips_move_left_and_right() {
+    let mut harness = harness_for_on(Text::TabSignal, playing_state());
+    right_click(&mut harness, english(Text::InputFormat));
+    assert!(harness.query_by_label(english(Text::MoveRight)).is_some());
+    assert!(harness.query_by_label(english(Text::MoveDown)).is_none());
+}
