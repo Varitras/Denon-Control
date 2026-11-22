@@ -3,10 +3,85 @@
 //! predecessor.
 
 use super::customisation::Customisation;
-use super::layout::{CustomKey, Section, TabLayout};
+use super::dashboard::DashboardTab;
+use super::device::DeviceModel;
+use super::layout::{CustomKey, Section, SectionId, TabLayout};
 
 /// The container key of the tab bar in `Customisation::order`.
 pub const TAB_BAR_KEY: &str = "tabs";
+
+/// A move by menu: one place towards the start or the end of the container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Earlier,
+    Later,
+}
+
+/// What a part moves within: the tab bar, a tab's columns of cards, or a card's rows, chips and
+/// sub-sections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Container {
+    TabBar,
+    Tab(DashboardTab),
+    Section(SectionId),
+}
+
+/// The slot a dragged part is dropped into; `column` matters for cards only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub container: Container,
+    pub column: usize,
+    pub index: usize,
+}
+
+/// The container of `key` as drawn on the `shown` tab (a collected card is on Home and on its own
+/// tab); Home's own tab key has none, it never moves.
+pub fn container_of(
+    _layout: &[TabLayout],
+    _shown: DashboardTab,
+    _key: &CustomKey,
+) -> Option<Container> {
+    None
+}
+
+/// Whether `move_part` would change anything.
+pub fn can_move(
+    _customisation: Option<&Customisation>,
+    _model: &DeviceModel,
+    _layout: &[TabLayout],
+    _shown: DashboardTab,
+    _key: &CustomKey,
+    _step: Step,
+    _skip_hidden: bool,
+) -> bool {
+    false
+}
+
+/// Moves `key` past its nearest neighbour of the same kind (row, chip, sub-section, card, tab);
+/// with `skip_hidden`, hidden neighbours are passed over so the move shows. `layout` is the
+/// ordered layout with Home and nothing hidden. Stores the container's full order.
+pub fn move_part(
+    _customisation: &mut Customisation,
+    _model: &DeviceModel,
+    _layout: &[TabLayout],
+    _shown: DashboardTab,
+    _key: &CustomKey,
+    _step: Step,
+    _skip_hidden: bool,
+) -> bool {
+    false
+}
+
+/// Puts `key` into the slot `target` of its own container; another container is refused.
+pub fn place_part(
+    _customisation: &mut Customisation,
+    _layout: &[TabLayout],
+    _shown: DashboardTab,
+    _key: &CustomKey,
+    _target: &Placement,
+) -> bool {
+    false
+}
 
 /// `layout` in the user's order; without a stored order it is unchanged.
 pub fn ordered_layout(
@@ -339,6 +414,337 @@ mod tests {
                 DashboardTab::Device,
                 DashboardTab::Listen,
                 DashboardTab::Sound
+            ]
+        );
+    }
+
+    fn test_model() -> DeviceModel {
+        use denon_core::{ConnectionState, ReceiverState, Snapshot};
+        DeviceModel::from_snapshot(
+            "Test",
+            Snapshot {
+                connection: ConnectionState::Online,
+                state: ReceiverState::default(),
+                capabilities: None,
+            },
+        )
+    }
+
+    fn chip() -> ItemId {
+        ItemId::SignalChip(crate::model::layout::SignalValue::InputFormat)
+    }
+
+    /// Rows and chips mixed in one card: Sound mode, Eco, Tone control, Input format.
+    fn mixed() -> Vec<TabLayout> {
+        let mut layout = layout();
+        layout[1].columns[0][0].items = vec![
+            ItemId::SoundMode,
+            ItemId::EcoChip,
+            ItemId::ToneControl,
+            chip(),
+        ];
+        layout
+    }
+
+    fn moved(
+        customisation: &mut Customisation,
+        layout: &[TabLayout],
+        shown: DashboardTab,
+        key: &CustomKey,
+        step: Step,
+        skip_hidden: bool,
+    ) -> bool {
+        move_part(
+            customisation,
+            &test_model(),
+            layout,
+            shown,
+            key,
+            step,
+            skip_hidden,
+        )
+    }
+
+    fn sound_items(customisation: &Customisation) -> Vec<ItemId> {
+        ordered_layout(mixed(), Some(customisation))[1].columns[0][0]
+            .items
+            .clone()
+    }
+
+    #[test]
+    fn a_row_moves_past_the_chips_to_the_previous_row() {
+        let mut customisation = Customisation::default();
+        let key = CustomKey::Item(ItemId::ToneControl);
+        assert!(moved(
+            &mut customisation,
+            &mixed(),
+            DashboardTab::Sound,
+            &key,
+            Step::Earlier,
+            false
+        ));
+        assert_eq!(
+            sound_items(&customisation),
+            [
+                ItemId::ToneControl,
+                ItemId::EcoChip,
+                ItemId::SoundMode,
+                chip()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_chip_moves_past_the_previous_chip() {
+        let mut customisation = Customisation::default();
+        let key = CustomKey::Item(chip());
+        assert!(moved(
+            &mut customisation,
+            &mixed(),
+            DashboardTab::Sound,
+            &key,
+            Step::Earlier,
+            false
+        ));
+        assert_eq!(
+            sound_items(&customisation),
+            [
+                ItemId::SoundMode,
+                chip(),
+                ItemId::ToneControl,
+                ItemId::EcoChip
+            ]
+        );
+    }
+
+    #[test]
+    fn moving_the_first_row_earlier_changes_nothing() {
+        let mut customisation = Customisation::default();
+        let key = CustomKey::Item(ItemId::SoundMode);
+        let model = test_model();
+        assert!(!can_move(
+            None,
+            &model,
+            &mixed(),
+            DashboardTab::Sound,
+            &key,
+            Step::Earlier,
+            false
+        ));
+        assert!(!moved(
+            &mut customisation,
+            &mixed(),
+            DashboardTab::Sound,
+            &key,
+            Step::Earlier,
+            false
+        ));
+        assert!(customisation.order.is_empty());
+        assert!(can_move(
+            None,
+            &model,
+            &mixed(),
+            DashboardTab::Sound,
+            &key,
+            Step::Later,
+            false
+        ));
+    }
+
+    #[test]
+    fn a_menu_move_skips_a_hidden_neighbour() {
+        let mut customisation = Customisation::default();
+        customisation.hide(&CustomKey::Item(ItemId::ToneControl));
+        let key = CustomKey::Item(ItemId::Lfe);
+        assert!(moved(
+            &mut customisation,
+            &layout(),
+            DashboardTab::Sound,
+            &key,
+            Step::Earlier,
+            true
+        ));
+        assert_eq!(
+            ordered_layout(layout(), Some(&customisation))[1].columns[0][0].items,
+            [ItemId::Lfe, ItemId::SoundMode, ItemId::ToneControl]
+        );
+    }
+
+    #[test]
+    fn in_edit_mode_a_hidden_neighbour_counts() {
+        let mut customisation = Customisation::default();
+        customisation.hide(&CustomKey::Item(ItemId::ToneControl));
+        let key = CustomKey::Item(ItemId::Lfe);
+        assert!(moved(
+            &mut customisation,
+            &layout(),
+            DashboardTab::Sound,
+            &key,
+            Step::Earlier,
+            false
+        ));
+        assert_eq!(
+            ordered_layout(layout(), Some(&customisation))[1].columns[0][0].items,
+            [ItemId::SoundMode, ItemId::Lfe, ItemId::ToneControl]
+        );
+    }
+
+    #[test]
+    fn a_card_moves_within_its_column() {
+        let mut customisation = Customisation::default();
+        let key = CustomKey::Section(SectionId::ListenSound);
+        assert!(moved(
+            &mut customisation,
+            &layout(),
+            DashboardTab::Listen,
+            &key,
+            Step::Earlier,
+            false
+        ));
+        assert_eq!(
+            cards(&ordered_layout(layout(), Some(&customisation))[0]),
+            [
+                vec![SectionId::ListenSound, SectionId::MainZone],
+                vec![SectionId::NowPlaying]
+            ]
+        );
+        assert!(!moved(
+            &mut customisation,
+            &layout(),
+            DashboardTab::Listen,
+            &CustomKey::Section(SectionId::NowPlaying),
+            Step::Earlier,
+            false
+        ));
+    }
+
+    #[test]
+    fn a_card_on_home_moves_in_the_home_order() {
+        let mut customisation = Customisation::default();
+        customisation.collect(&CustomKey::Section(SectionId::MainZone));
+        customisation.collect(&CustomKey::Section(SectionId::Sound));
+        let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
+        let key = CustomKey::Section(SectionId::Sound);
+        assert!(moved(
+            &mut customisation,
+            &shown,
+            DashboardTab::Home,
+            &key,
+            Step::Earlier,
+            false
+        ));
+        let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
+        assert_eq!(
+            cards(&shown[0]),
+            [vec![SectionId::Sound, SectionId::MainZone]]
+        );
+        assert_eq!(
+            cards(&shown[1])[0],
+            [SectionId::MainZone, SectionId::ListenSound]
+        );
+    }
+
+    #[test]
+    fn the_tab_bar_never_moves_home() {
+        let mut customisation = Customisation::default();
+        customisation.collect(&CustomKey::Section(SectionId::Sound));
+        let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
+        let home = CustomKey::Tab(DashboardTab::Home);
+        assert_eq!(container_of(&shown, DashboardTab::Home, &home), None);
+        let listen = CustomKey::Tab(DashboardTab::Listen);
+        assert!(!moved(
+            &mut customisation,
+            &shown,
+            DashboardTab::Listen,
+            &listen,
+            Step::Earlier,
+            false
+        ));
+        assert!(moved(
+            &mut customisation,
+            &shown,
+            DashboardTab::Listen,
+            &listen,
+            Step::Later,
+            false
+        ));
+        assert_eq!(
+            tabs(&crate::model::customisation::shown_layout(
+                layout(),
+                Some(&customisation),
+                true
+            )),
+            [
+                DashboardTab::Home,
+                DashboardTab::Sound,
+                DashboardTab::Listen,
+                DashboardTab::Device
+            ]
+        );
+    }
+
+    #[test]
+    fn placing_into_another_container_is_refused() {
+        let mut customisation = Customisation::default();
+        let target = Placement {
+            container: Container::Section(SectionId::MainZone),
+            column: 0,
+            index: 0,
+        };
+        let key = CustomKey::Item(ItemId::Lfe);
+        assert!(!place_part(
+            &mut customisation,
+            &layout(),
+            DashboardTab::Sound,
+            &key,
+            &target
+        ));
+        assert!(customisation.is_empty());
+    }
+
+    #[test]
+    fn placing_a_row_reorders_its_card() {
+        let mut customisation = Customisation::default();
+        let target = Placement {
+            container: Container::Section(SectionId::Sound),
+            column: 0,
+            index: 0,
+        };
+        let key = CustomKey::Item(ItemId::Lfe);
+        assert!(place_part(
+            &mut customisation,
+            &layout(),
+            DashboardTab::Sound,
+            &key,
+            &target
+        ));
+        assert_eq!(
+            ordered_layout(layout(), Some(&customisation))[1].columns[0][0].items,
+            [ItemId::Lfe, ItemId::SoundMode, ItemId::ToneControl]
+        );
+    }
+
+    #[test]
+    fn placing_a_listen_card_into_the_other_column_stores_it_there() {
+        let mut customisation = Customisation::default();
+        let target = Placement {
+            container: Container::Tab(DashboardTab::Listen),
+            column: 1,
+            index: 1,
+        };
+        let key = CustomKey::Section(SectionId::MainZone);
+        assert!(place_part(
+            &mut customisation,
+            &layout(),
+            DashboardTab::Listen,
+            &key,
+            &target
+        ));
+        assert_eq!(
+            cards(&ordered_layout(layout(), Some(&customisation))[0]),
+            [
+                vec![SectionId::ListenSound],
+                vec![SectionId::NowPlaying, SectionId::MainZone]
             ]
         );
     }
