@@ -38,16 +38,6 @@ pub const UNKNOWN_VALUE: &str = "–";
 /// Space between cards in a column at normal density.
 const CARD_GAP: f32 = 12.0;
 
-/// A button that keeps a visible frame on a card or dialog, whose fill the theme's resting
-/// buttons share.
-pub fn framed_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
-    let tokens = Tokens::get(ui.ctx());
-    let button = Button::new(text)
-        .fill(tokens.field)
-        .stroke(Stroke::new(1.0, tokens.field_border));
-    ui.add_enabled(enabled, button)
-}
-
 /// A single-line text field whose focus outline stays visible whatever the accent.
 pub fn text_field(ui: &mut Ui, field: TextEdit<'_>) -> Response {
     // egui draws the focus outline with the selection stroke, which carries the text colour on
@@ -879,7 +869,7 @@ mod tests {
                 Tokens::light()
             };
             let fills = fills_of(dark, |ui| {
-                ui.button("Close");
+                let _ = ui.button("Close");
             });
             assert!(fills.contains(&tokens.field), "dark={dark}: {fills:?}");
         }
