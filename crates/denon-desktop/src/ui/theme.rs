@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use crate::appearance::{Appearance, Rgb};
+
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
     Shadow, Stroke, Style, TextStyle, Theme, ThemePreference, Vec2, Visuals,
@@ -40,6 +42,17 @@ const SHADOW_ALPHA: u8 = 90;
 
 const TOKENS_ID: &str = "denon-desktop-tokens";
 
+/// How far an accent's hover shade moves towards white (dark theme) or black (light theme).
+const ACCENT_HOVER_MIX: f32 = 0.25;
+/// WCAG 2 relative luminance: sRGB channel weights, the linear threshold and the offset of the
+/// contrast ratio.
+const LUMINANCE_WEIGHTS: [f32; 3] = [0.2126, 0.7152, 0.0722];
+const SRGB_LINEAR_LIMIT: f32 = 0.04045;
+const SRGB_LINEAR_DIVISOR: f32 = 12.92;
+const SRGB_OFFSET: f32 = 0.055;
+const SRGB_GAMMA: f32 = 2.4;
+const CONTRAST_OFFSET: f32 = 0.05;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
     pub dark: bool,
@@ -60,6 +73,8 @@ pub struct Tokens {
     pub success: Color32,
     pub warning: Color32,
     pub danger: Color32,
+    /// What spacing is multiplied by (the chosen density).
+    pub density: f32,
 }
 
 impl Tokens {
@@ -84,6 +99,7 @@ impl Tokens {
             success: Color32::from_rgb(86, 190, 120),
             warning: Color32::from_rgb(232, 176, 70),
             danger: Color32::from_rgb(236, 91, 98),
+            density: 1.0,
         }
     }
 
@@ -108,6 +124,30 @@ impl Tokens {
             success: Color32::from_rgb(34, 150, 80),
             warning: Color32::from_rgb(196, 124, 10),
             danger: Color32::from_rgb(208, 52, 62),
+            density: 1.0,
+        }
+    }
+
+    /// `colour` as the accent, with a readable text colour and a hover shade derived from it.
+    pub fn with_accent(self, colour: Color32) -> Self {
+        let luminance = relative_luminance(colour);
+        let white_contrast = contrast(luminance, relative_luminance(Color32::WHITE));
+        let black_contrast = contrast(luminance, relative_luminance(Color32::BLACK));
+        let accent_text = if white_contrast >= black_contrast {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        let towards = if self.dark {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        Self {
+            accent: colour,
+            accent_hover: colour.lerp_to_gamma(towards, ACCENT_HOVER_MIX),
+            accent_text,
+            ..self
         }
     }
 
@@ -120,6 +160,28 @@ impl Tokens {
         ctx.data(|data| data.get_temp(Id::unique(TOKENS_ID)))
             .unwrap_or_else(Self::dark)
     }
+}
+
+/// WCAG 2 relative luminance of `colour`, 0 (black) to 1 (white).
+fn relative_luminance(colour: Color32) -> f32 {
+    let linear = |channel: u8| {
+        let value = f32::from(channel) / f32::from(u8::MAX);
+        if value <= SRGB_LINEAR_LIMIT {
+            value / SRGB_LINEAR_DIVISOR
+        } else {
+            ((value + SRGB_OFFSET) / (1.0 + SRGB_OFFSET)).powf(SRGB_GAMMA)
+        }
+    };
+    let channels = [colour.r(), colour.g(), colour.b()];
+    channels
+        .iter()
+        .zip(LUMINANCE_WEIGHTS)
+        .map(|(channel, weight)| linear(*channel) * weight)
+        .sum()
+}
+
+fn contrast(first: f32, second: f32) -> f32 {
+    (first.max(second) + CONTRAST_OFFSET) / (first.min(second) + CONTRAST_OFFSET)
 }
 
 fn embedded(name: &str, bytes: &'static [u8], fonts: &mut FontDefinitions) {
@@ -195,7 +257,9 @@ fn visuals(tokens: &Tokens) -> Visuals {
         color: Color32::from_black_alpha(SHADOW_ALPHA),
     };
 
-    visuals.override_text_color = Some(tokens.text);
+    // No override: it would win over `selection.stroke`, the text colour on the accent. Labels get
+    // their colour from the non-interactive widget state instead.
+    visuals.override_text_color = None;
     visuals.panel_fill = tokens.canvas;
     visuals.window_fill = tokens.card;
     visuals.window_stroke = Stroke::new(1.0, tokens.card_border);
@@ -217,7 +281,7 @@ fn visuals(tokens: &Tokens) -> Visuals {
     visuals.widgets.noninteractive = widget_visuals(
         tokens.card,
         Stroke::new(1.0, tokens.separator),
-        tokens.text_dim,
+        tokens.text,
         small,
     );
     visuals.widgets.inactive = widget_visuals(tokens.card, Stroke::NONE, tokens.text, small);
@@ -255,9 +319,9 @@ fn style(tokens: &Tokens) -> Style {
         ),
     ]
     .into();
-    style.spacing.item_spacing = ITEM_SPACING;
-    style.spacing.button_padding = BUTTON_PADDING;
-    style.spacing.interact_size = INTERACT_SIZE;
+    style.spacing.item_spacing = ITEM_SPACING * tokens.density;
+    style.spacing.button_padding = BUTTON_PADDING * tokens.density;
+    style.spacing.interact_size = INTERACT_SIZE * tokens.density;
     style.spacing.window_margin = Margin::same(WINDOW_MARGIN);
     style.spacing.menu_margin = Margin::same(MENU_MARGIN);
     style.spacing.tooltip_width = TOOLTIP_WIDTH;
@@ -268,8 +332,13 @@ fn style(tokens: &Tokens) -> Style {
 
 /// Writes the same style into both egui themes: egui picks one from the OS appearance, so an
 /// OS light/dark switch would otherwise swap in egui's default style.
-pub fn apply(ctx: &Context, dark: bool) {
-    let tokens = Tokens::for_mode(dark);
+pub fn apply(ctx: &Context, dark: bool, appearance: &Appearance) {
+    let mut tokens = Tokens::for_mode(dark);
+    if let Some(Rgb([red, green, blue])) = appearance.accent {
+        tokens = tokens.with_accent(Color32::from_rgb(red, green, blue));
+    }
+    tokens.density = appearance.density.factor();
+    ctx.set_zoom_factor(appearance.zoom_factor());
     let style = Arc::new(style(&tokens));
     ctx.set_theme(ThemePreference::System);
     ctx.set_style_of(Theme::Light, Arc::clone(&style));
@@ -292,7 +361,7 @@ mod tests {
     #[test]
     fn scroll_bars_take_their_own_space() {
         let ctx = Context::default();
-        apply(&ctx, true);
+        apply(&ctx, true, &Appearance::default());
         for theme in [Theme::Light, Theme::Dark] {
             assert!(!ctx.style_of(theme).spacing.scroll.floating, "{theme:?}");
         }
@@ -301,7 +370,7 @@ mod tests {
     #[test]
     fn theme_survives_os_light_dark_switch() {
         let ctx = Context::default();
-        apply(&ctx, true);
+        apply(&ctx, true, &Appearance::default());
         ctx.set_theme(ThemePreference::Light);
         let light = ctx.global_style();
         ctx.set_theme(ThemePreference::Dark);
@@ -315,7 +384,7 @@ mod tests {
     #[test]
     fn light_mode_uses_light_tokens_in_both_themes() {
         let ctx = Context::default();
-        apply(&ctx, false);
+        apply(&ctx, false, &Appearance::default());
         ctx.set_theme(ThemePreference::Dark);
 
         assert_eq!(
@@ -324,6 +393,84 @@ mod tests {
         );
         assert!(!ctx.global_style().visuals.dark_mode);
         assert_eq!(Tokens::get(&ctx), Tokens::light());
+    }
+
+    use crate::appearance::Density;
+
+    fn tokens_for(appearance: &Appearance, dark: bool) -> (Context, Tokens) {
+        let ctx = Context::default();
+        apply(&ctx, dark, appearance);
+        let tokens = Tokens::get(&ctx);
+        (ctx, tokens)
+    }
+
+    fn with_accent(rgb: [u8; 3]) -> Appearance {
+        Appearance {
+            accent: Some(Rgb(rgb)),
+            ..Appearance::default()
+        }
+    }
+
+    #[test]
+    fn a_light_accent_gets_black_text() {
+        for dark in [true, false] {
+            let (_, tokens) = tokens_for(&with_accent([0xff, 0xd4, 0x00]), dark);
+            assert_eq!(tokens.accent, Color32::from_rgb(0xff, 0xd4, 0x00));
+            assert_eq!(tokens.accent_text, Color32::BLACK);
+        }
+    }
+
+    /// egui's text override would win over the selection colour: selected tabs and entries
+    /// were drawn in the normal text colour on the accent.
+    #[test]
+    fn selected_text_takes_the_accent_text_colour() {
+        let (ctx, tokens) = tokens_for(&with_accent([0xff, 0xd4, 0x00]), true);
+        let visuals = ctx.global_style().visuals.clone();
+        assert_eq!(visuals.override_text_color, None);
+        assert_eq!(visuals.text_color(), tokens.text);
+        assert_eq!(visuals.selection.stroke.color, Color32::BLACK);
+    }
+
+    #[test]
+    fn a_dark_accent_gets_white_text() {
+        let (_, tokens) = tokens_for(&with_accent([0x20, 0x20, 0x60]), false);
+        assert_eq!(tokens.accent, Color32::from_rgb(0x20, 0x20, 0x60));
+        assert_eq!(tokens.accent_text, Color32::WHITE);
+        assert_ne!(tokens.accent_hover, tokens.accent);
+    }
+
+    #[test]
+    fn no_accent_keeps_the_blue() {
+        let (_, tokens) = tokens_for(&Appearance::default(), true);
+        assert_eq!(tokens, Tokens::dark());
+    }
+
+    #[test]
+    fn compact_density_shrinks_spacing() {
+        let compact = Appearance {
+            density: Density::Compact,
+            ..Appearance::default()
+        };
+        let (normal_ctx, _) = tokens_for(&Appearance::default(), true);
+        let (compact_ctx, tokens) = tokens_for(&compact, true);
+        let spacing = |ctx: &Context| ctx.global_style().spacing.item_spacing.y;
+        assert!(spacing(&compact_ctx) < spacing(&normal_ctx));
+        assert!(spacing(&compact_ctx) > 0.0);
+        assert_eq!(tokens.density, 0.75);
+    }
+
+    #[test]
+    fn zoom_is_applied() {
+        let zoomed = Appearance {
+            zoom_percent: 130,
+            ..Appearance::default()
+        };
+        let (ctx, _) = tokens_for(&zoomed, true);
+        // egui takes a new zoom at the start of the next frame.
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        assert!((ctx.zoom_factor() - 1.3).abs() < 0.001);
     }
 
     #[test]

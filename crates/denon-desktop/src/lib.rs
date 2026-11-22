@@ -1,6 +1,7 @@
 //! Desktop dashboard for Denon receivers.
 
 pub mod app;
+pub mod appearance;
 pub mod bridge;
 pub mod icon;
 pub mod logging;
@@ -18,6 +19,7 @@ use std::path::PathBuf;
 use denon_core::LibrarySection;
 use eframe::egui::{Context, Theme, Ui};
 
+use crate::appearance::{ThemeChoice, ZOOM_DEFAULT_PERCENT, clamped_zoom};
 use crate::model::action::Action;
 use crate::model::customisation::{
     Customisation, can_hide, hides_home, hides_tab, reported_model, shown_layout,
@@ -86,6 +88,8 @@ pub struct Dashboard {
     /// The device menu asked to rename or remove the shown device; the app answers it.
     dialog_requested: Option<DialogKind>,
     theme_applied: bool,
+    /// The zoom egui reported last frame; a change not made here came from Ctrl + Plus/Minus.
+    seen_zoom: f32,
 }
 
 /// The "Open at start" choice, else the tab shown last.
@@ -95,6 +99,9 @@ fn opening_tab(stored: &DesktopState) -> DashboardTab {
         StartTab::LastUsed => stored.dashboard_tab.unwrap_or_default(),
     }
 }
+
+/// egui's zoom before any is set.
+const DEFAULT_ZOOM_FACTOR: f32 = 1.0;
 
 impl Dashboard {
     pub fn new(language: Language, state_folder: PathBuf) -> Self {
@@ -109,6 +116,7 @@ impl Dashboard {
                 receiver_names,
                 tab: opening_tab(&stored),
                 start_tab: stored.start_tab,
+                appearance: stored.appearance,
             },
             customisations: stored.customisations,
             customising: false,
@@ -131,13 +139,14 @@ impl Dashboard {
             search_requested: false,
             dialog_requested: None,
             theme_applied: false,
+            seen_zoom: DEFAULT_ZOOM_FACTOR,
         }
     }
 
     /// Draws one frame and returns what the user asked of which device, by device name.
     /// The app's fonts must be installed before the first frame: the theme names them.
     pub fn show(&mut self, ui: &mut Ui, devices: &[DeviceModel]) -> Vec<(String, Action)> {
-        self.follow_system_theme(ui.ctx());
+        self.apply_appearance(ui.ctx());
         self.selected = self.selected.min(devices.len().saturating_sub(1));
         let header_buttons = self.customise_buttons(devices);
         if let Some(request) = header::show(ui, devices, self.selected, &self.view, header_buttons)
@@ -176,6 +185,7 @@ impl Dashboard {
             }
         }
         self.customise_default_confirmation(ui.ctx(), model);
+        self.follow_keyboard_zoom(ui.ctx());
         if actions.contains(&Action::OpenLibrary) {
             self.showing_library = Some(model.name.clone());
             self.library_request = Some((model.name.clone(), Some(LibrarySection::Favourites)));
@@ -259,16 +269,21 @@ impl Dashboard {
         self.dialog_requested.take()
     }
 
-    /// egui keeps a style per OS theme; the app's tokens follow the OS light or dark mode.
-    pub fn follow_system_theme(&mut self, ctx: &Context) {
-        let dark = ctx
-            .system_theme()
-            .map_or(self.view.dark, |theme| theme == Theme::Dark);
+    /// Applies the chosen appearance; with "As Windows" the tokens follow the OS light or dark
+    /// mode, as egui keeps a style per OS theme.
+    pub fn apply_appearance(&mut self, ctx: &Context) {
+        let dark = match self.view.appearance.theme {
+            ThemeChoice::Dark => true,
+            ThemeChoice::Light => false,
+            ThemeChoice::System => ctx
+                .system_theme()
+                .map_or(self.view.dark, |theme| theme == Theme::Dark),
+        };
         let unchanged = self.theme_applied && dark == self.view.dark;
         if unchanged {
             return;
         }
-        theme::apply(ctx, dark);
+        theme::apply(ctx, dark, &self.view.appearance);
         self.view.dark = dark;
         self.theme_applied = true;
     }
@@ -285,6 +300,11 @@ impl Dashboard {
                 self.store_state();
             }
             HeaderRequest::Language(language) => self.change_language(language),
+            HeaderRequest::Appearance(appearance) => {
+                self.view.appearance = appearance;
+                self.theme_applied = false;
+                self.store_state();
+            }
             HeaderRequest::StartTab(start_tab) => {
                 self.view.start_tab = start_tab;
                 self.store_state();
@@ -489,6 +509,25 @@ impl Dashboard {
         self.store_state();
     }
 
+    /// Ctrl + Plus/Minus zoom (egui's own) is kept within the allowed range and stored.
+    fn follow_keyboard_zoom(&mut self, ctx: &Context) {
+        let current = ctx.zoom_factor();
+        let changed = (current - self.seen_zoom).abs() > f32::EPSILON;
+        self.seen_zoom = current;
+        if !changed {
+            return;
+        }
+        let percent = clamped_zoom(current * f32::from(ZOOM_DEFAULT_PERCENT));
+        if percent != self.view.appearance.zoom_percent {
+            self.view.appearance.zoom_percent = percent;
+            self.store_state();
+        }
+        let allowed = self.view.appearance.zoom_factor();
+        if (current - allowed).abs() > f32::EPSILON {
+            ctx.set_zoom_factor(allowed);
+        }
+    }
+
     /// Applies and stores the language chosen on any screen.
     pub fn change_language(&mut self, language: Language) {
         self.view.language = language;
@@ -502,6 +541,7 @@ impl Dashboard {
             receiver_names: Some(self.view.receiver_names),
             dashboard_tab: Some(self.remembered_tab),
             start_tab: self.view.start_tab,
+            appearance: self.view.appearance,
             customisations: self.customisations.clone(),
         };
         if let Err(error) = save_state(&self.state_folder, &state) {

@@ -24,6 +24,7 @@ use denon_core::{
     QueueMode, SearchCriterion,
 };
 use denon_desktop::Dashboard;
+use denon_desktop::appearance::{Appearance, ThemeChoice};
 use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
@@ -4624,4 +4625,101 @@ fn outside_edit_mode_there_are_no_drag_handles() {
             .query_by_label(&handle_label(english(Text::Volume)))
             .is_none()
     );
+}
+
+fn stored_appearance(harness: &Harness<'_, Fixture>) -> Appearance {
+    load_state(&state_folder(harness)).appearance
+}
+
+fn open_appearance_menu(harness: &mut Harness<'_, Fixture>) {
+    harness.get_by_label(english(Text::Settings)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Appearance)).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Light/dark, zoom, accent colour and density for the whole app.
+#[test]
+fn the_appearance_menu_stores_a_choice() {
+    let mut harness = harness_for(playing_state());
+    open_appearance_menu(&mut harness);
+    for group in [
+        Text::Zoom,
+        Text::AccentColour,
+        Text::Density,
+        Text::ThemeSystem,
+    ] {
+        assert!(
+            harness.query_by_label(english(group)).is_some(),
+            "{group:?}"
+        );
+    }
+    harness.get_by_label(english(Text::ThemeDark)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(stored_appearance(&harness).theme, ThemeChoice::Dark);
+}
+
+#[test]
+fn light_stays_light_when_windows_turns_dark() {
+    let mut harness = harness_with_state("[appearance]\ntheme = \"light\"\n");
+    harness.input_mut().system_theme = Some(Theme::Dark);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!harness.state().dashboard.view.dark);
+    assert_eq!(Tokens::get(&harness.ctx), Tokens::light());
+}
+
+#[test]
+fn ctrl_plus_stores_the_zoom() {
+    let mut harness = harness_for(playing_state());
+    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::Plus);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(stored_appearance(&harness).zoom_percent, 110);
+}
+
+#[test]
+fn zoom_stops_at_the_maximum() {
+    let mut harness = harness_with_state("[appearance]\nzoom_percent = 150\n");
+    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::Plus);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!((harness.ctx.zoom_factor() - 1.5).abs() < 0.001);
+    assert_eq!(harness.state().dashboard.view.appearance.zoom_percent, 150);
+}
+
+#[test]
+fn a_compact_row_is_lower() {
+    let gap = |harness: &Harness<'_, Fixture>| {
+        top_of(harness, english(Text::Mute)) - top_of(harness, english(Text::Power))
+    };
+    let normal = harness_for(playing_state());
+    let compact = harness_with_state("[appearance]\ndensity = \"compact\"\n");
+    assert!(
+        gap(&compact) < gap(&normal),
+        "{} {}",
+        gap(&compact),
+        gap(&normal)
+    );
+}
+
+#[test]
+fn appearance_default_restores() {
+    let mut harness = harness_with_state(
+        "[appearance]\ntheme = \"dark\"\ndensity = \"spacious\"\naccent = \"#ffd400\"\n",
+    );
+    open_appearance_menu(&mut harness);
+    harness
+        .get_by_label(english(Text::AppearanceDefault))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(stored_appearance(&harness), Appearance::default());
+}
+
+/// egui keeps one popup open per window: a colour button inside the menu closed the menu and
+/// never showed its picker.
+#[test]
+fn the_accent_picker_shows_in_the_menu_and_sets_a_colour() {
+    let mut harness = harness_for(playing_state());
+    open_appearance_menu(&mut harness);
+    harness.get_by_label(english(Text::AccentHue)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(stored_appearance(&harness).accent.is_some());
 }

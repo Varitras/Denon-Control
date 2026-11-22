@@ -35,8 +35,13 @@ const COMBO_WIDTH: f32 = 170.0;
 
 /// Shown where the receiver has not reported a value yet.
 pub const UNKNOWN_VALUE: &str = "–";
-/// Space between cards in a column.
-pub const CARD_GAP: f32 = 12.0;
+/// Space between cards in a column at normal density.
+const CARD_GAP: f32 = 12.0;
+
+/// Space between cards in a column at the chosen density.
+pub fn card_gap(ui: &Ui) -> f32 {
+    CARD_GAP * Tokens::get(ui.ctx()).density
+}
 
 #[derive(Clone, Copy)]
 enum StepperPart {
@@ -523,7 +528,7 @@ mod tests {
         ctx.run_ui(RawInput::default(), |_| {})
             .textures_delta
             .clear();
-        apply(&ctx, dark);
+        apply(&ctx, dark, &crate::appearance::Appearance::default());
         let mut output = ctx.run_ui(RawInput::default(), draw);
         output.textures_delta.clear();
         let mut fills = Vec::new();

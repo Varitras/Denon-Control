@@ -7,7 +7,7 @@ use eframe::egui::{Align, Layout, ScrollArea, Sense, Ui, vec2};
 use super::ViewState;
 use super::customise::{Edit, HIDDEN_OPACITY};
 use super::items::draw_section;
-use super::widgets::{CARD_GAP, notice_line, tab};
+use super::widgets::{card_gap, notice_line, tab};
 use crate::model::action::Action;
 use crate::model::customisation::shown_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
@@ -45,7 +45,7 @@ pub fn show(
     edit.shown = shown;
     let picked = tab_row(ui, view, edit, &layout, shown);
     edit.on_home = shown == DashboardTab::Home;
-    ui.add_space(CARD_GAP);
+    ui.add_space(card_gap(ui));
     ScrollArea::vertical()
         .id_salt(("body", model.name.as_str()))
         .auto_shrink([false, false])
@@ -121,7 +121,7 @@ fn tab_content(
         .collect();
     for section in &spanning {
         draw_section(ui, model, view, edit, section, actions);
-        ui.add_space(CARD_GAP);
+        ui.add_space(card_gap(ui));
     }
     let [single] = columns.as_slice() else {
         return columns_side_by_side(ui, model, view, edit, &columns, actions);
@@ -169,7 +169,7 @@ fn draw_column(
 ) {
     for (index, section) in sections.iter().enumerate() {
         if index > 0 {
-            ui.add_space(CARD_GAP);
+            ui.add_space(card_gap(ui));
         }
         draw_section(ui, model, view, edit, section, actions);
     }
@@ -192,7 +192,7 @@ fn columns_side_by_side(
     };
     if ui.available_width() < STACK_BELOW_WIDTH {
         draw_column(ui, model, view, edit, left, actions);
-        ui.add_space(CARD_GAP);
+        ui.add_space(card_gap(ui));
         draw_column(ui, model, view, edit, right, actions);
         return;
     }
