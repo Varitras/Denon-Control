@@ -1,6 +1,7 @@
 //! Desktop dashboard for Denon receivers.
 
 pub mod app;
+pub mod appearance;
 pub mod bridge;
 pub mod icon;
 pub mod logging;
@@ -109,6 +110,7 @@ impl Dashboard {
                 receiver_names,
                 tab: opening_tab(&stored),
                 start_tab: stored.start_tab,
+                appearance: stored.appearance,
             },
             customisations: stored.customisations,
             customising: false,
@@ -502,6 +504,7 @@ impl Dashboard {
             receiver_names: Some(self.view.receiver_names),
             dashboard_tab: Some(self.remembered_tab),
             start_tab: self.view.start_tab,
+            appearance: self.view.appearance,
             customisations: self.customisations.clone(),
         };
         if let Err(error) = save_state(&self.state_folder, &state) {

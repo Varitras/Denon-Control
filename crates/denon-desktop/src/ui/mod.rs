@@ -24,6 +24,7 @@ pub mod speaker_setup;
 pub mod theme;
 pub mod widgets;
 
+use crate::appearance::Appearance;
 use crate::model::dashboard::DashboardTab;
 use crate::settings::StartTab;
 use crate::text::Language;
@@ -42,6 +43,8 @@ pub struct ViewState {
     pub tab: DashboardTab,
     /// The tab the window opens on, from the Settings menu.
     pub start_tab: StartTab,
+    /// How the window looks, from the Settings menu.
+    pub appearance: Appearance,
 }
 
 #[cfg(any(test, feature = "test-support"))]

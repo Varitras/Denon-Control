@@ -6,6 +6,7 @@ use std::path::Path;
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::appearance::Appearance;
 use crate::model::customisation::Customisation;
 use crate::model::dashboard::DashboardTab;
 use crate::text::Language;
@@ -56,6 +57,9 @@ pub struct DesktopState {
     pub dashboard_tab: Option<DashboardTab>,
     #[serde(default)]
     pub start_tab: StartTab,
+    /// How the window looks; an older file keeps today's look.
+    #[serde(default)]
+    pub appearance: Appearance,
     /// What the user hid or collected on Home, by receiver model.
     #[serde(default)]
     pub customisations: BTreeMap<String, Customisation>,
@@ -99,6 +103,7 @@ mod tests {
             receiver_names: Some(false),
             dashboard_tab: None,
             start_tab: StartTab::LastUsed,
+            appearance: Appearance::default(),
             customisations: BTreeMap::new(),
         };
         save_state(folder.path(), &state).expect("save");
@@ -141,6 +146,62 @@ dashboard_tab = \"sound\"
         assert_eq!(state.dashboard_tab, Some(DashboardTab::Sound));
         assert!(state.customisations.is_empty());
         assert_eq!(state.start_tab, StartTab::LastUsed);
+    }
+
+    #[test]
+    fn the_appearance_round_trips() {
+        use crate::appearance::{Density, Rgb, ThemeChoice};
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let state = DesktopState {
+            appearance: Appearance {
+                theme: ThemeChoice::Dark,
+                zoom_percent: 130,
+                accent: Some(Rgb([0xff, 0xd4, 0x00])),
+                density: Density::Compact,
+            },
+            ..DesktopState::default()
+        };
+        save_state(folder.path(), &state).expect("save");
+        assert_eq!(load_state(folder.path()), state);
+        let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");
+        assert!(stored.contains("accent = \"#ffd400\""), "{stored}");
+    }
+
+    #[test]
+    fn an_old_state_file_has_todays_look() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(
+            folder.path().join(STATE_FILE),
+            "language = \"German\"
+",
+        )
+        .expect("write");
+        assert_eq!(load_state(folder.path()).appearance, Appearance::default());
+    }
+
+    /// A hand-edited colour must not cost the language and the customisations.
+    #[test]
+    fn a_bad_appearance_value_keeps_the_rest() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(
+            folder.path().join(STATE_FILE),
+            "language = \"German\"
+
+[appearance]
+accent = \"yellow\"
+theme = \"purple\"
+zoom_percent = 120
+
+[customisations.Test]
+hidden = [\"item.lfe\"]
+",
+        )
+        .expect("write");
+        let state = load_state(folder.path());
+        assert_eq!(state.language, Some(Language::German));
+        assert_eq!(state.appearance.accent, None);
+        assert_eq!(state.appearance.zoom_percent, 120);
+        assert!(state.customisations.contains_key("Test"));
     }
 
     #[test]
