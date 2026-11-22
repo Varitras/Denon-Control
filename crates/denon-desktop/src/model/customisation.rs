@@ -8,16 +8,24 @@ use serde::{Deserialize, Serialize};
 
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, Section, TabLayout};
+use super::layout::{CustomKey, Section, SectionId, TabLayout};
 use super::order::{ordered_layout, placed, section_within};
+
+/// What Home holds until the user changes it: the main zone and the speaker view.
+pub const DEFAULT_HOME: [CustomKey; 2] = [
+    CustomKey::Section(SectionId::MainZone),
+    CustomKey::Section(SectionId::ActiveSpeakers),
+];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Customisation {
     #[serde(default)]
     pub hidden: BTreeSet<String>,
-    /// The parts shown on the Home tab as well (a copy, like favourites).
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub collected: BTreeSet<String>,
+    /// The parts shown on the Home tab as well (a copy, like favourites);
+    /// `None` until the user changes Home, which then holds `DEFAULT_HOME`.
+    /// An emptied Home is stored as an empty list, so it stays empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collected: Option<BTreeSet<String>>,
     /// Container key (a section, or the tab bar) → its parts in the user's order.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub order: BTreeMap<String, Vec<String>>,
@@ -46,7 +54,22 @@ impl Customisation {
         if !can_collect(key) {
             return false;
         }
-        self.collected.insert(key.key())
+        self.changed_home().insert(key.key())
+    }
+
+    /// The keys on Home: the default ones until the user changed Home.
+    pub fn home_keys(&self) -> BTreeSet<String> {
+        self.collected
+            .clone()
+            .unwrap_or_else(|| DEFAULT_HOME.iter().map(CustomKey::key).collect())
+    }
+
+    /// Home's parts for a change: the default ones, until the user changed Home before.
+    fn changed_home(&mut self) -> &mut BTreeSet<String> {
+        if self.collected.is_none() {
+            self.collected = Some(self.home_keys());
+        }
+        self.collected.get_or_insert_default()
     }
 
     /// Takes `key` off Home with every part inside it, so no row of a removed card stays behind.
@@ -66,17 +89,21 @@ impl Customisation {
 
     /// Whether this changed anything.
     pub fn uncollect(&mut self, key: &CustomKey) -> bool {
-        self.collected.remove(&key.key())
+        self.changed_home().remove(&key.key())
     }
 
     pub fn is_collected(&self, key: &CustomKey) -> bool {
-        self.collected.contains(&key.key())
+        let key = key.key();
+        match &self.collected {
+            Some(collected) => collected.contains(&key),
+            None => DEFAULT_HOME.iter().any(|default| default.key() == key),
+        }
     }
 
     /// Nothing hidden and nothing collected: the normal view.
     pub fn is_empty(&self) -> bool {
         self.hidden.is_empty()
-            && self.collected.is_empty()
+            && self.collected.is_none()
             && self.order.is_empty()
             && self.columns.is_empty()
     }
@@ -225,7 +252,8 @@ pub fn parts_inside(section: &Section) -> Vec<CustomKey> {
 /// The Home tab: every collected part under its origin card, cards in tab order, in one column;
 /// built from the full layout, so a part hidden at its origin still shows here.
 pub fn home_tab(layout: &[TabLayout], customisation: Option<&Customisation>) -> Option<TabLayout> {
-    let customisation = customisation?;
+    let untouched = Customisation::default();
+    let customisation = customisation.unwrap_or(&untouched);
     let collected: Vec<Section> = layout
         .iter()
         .flat_map(|tab| tab.columns.iter().flatten())
@@ -264,7 +292,12 @@ pub fn shown_layout(
 
 /// Whether the user emptied the Home tab; one the receiver's data emptied is not taken off.
 pub fn hides_home(customisation: Option<&Customisation>) -> bool {
-    customisation.is_none_or(|customisation| customisation.collected.is_empty())
+    customisation.is_some_and(|customisation| {
+        customisation
+            .collected
+            .as_ref()
+            .is_some_and(BTreeSet::is_empty)
+    })
 }
 
 /// Whether the user's hiding took `tab` off the screen: the tab itself, or everything on it.
@@ -546,8 +579,12 @@ mod tests {
         assert_eq!(model_key(" AVC-X3800H "), "AVC-X3800H");
     }
 
+    /// Home emptied first, then `keys` collected: these tests look at collecting alone.
     fn collecting(keys: &[CustomKey]) -> Customisation {
-        let mut customisation = Customisation::default();
+        let mut customisation = Customisation {
+            collected: Some(BTreeSet::new()),
+            ..Customisation::default()
+        };
         for key in keys {
             customisation.collect(key);
         }
@@ -559,9 +596,8 @@ mod tests {
     }
 
     #[test]
-    fn nothing_collected_means_no_home_tab() {
-        assert_eq!(home_tab(&layout(), None), None);
-        assert_eq!(home_tab(&layout(), Some(&Customisation::default())), None);
+    fn an_emptied_home_means_no_home_tab() {
+        assert_eq!(home_tab(&layout(), Some(&collecting(&[]))), None);
     }
 
     #[test]
@@ -639,13 +675,13 @@ mod tests {
     fn a_tab_cannot_be_collected() {
         let mut customisation = Customisation::default();
         assert!(!customisation.collect(&CustomKey::Tab(DashboardTab::Sound)));
-        assert!(customisation.collected.is_empty());
+        assert_eq!(customisation.collected, None);
     }
 
     #[test]
     fn a_stale_collected_key_shows_nothing() {
         let customisation = Customisation {
-            collected: BTreeSet::from(["item.future_item".to_owned()]),
+            collected: Some(BTreeSet::from(["item.future_item".to_owned()])),
             ..Customisation::default()
         };
         assert_eq!(home_tab(&layout(), Some(&customisation)), None);
@@ -708,6 +744,36 @@ mod tests {
             shown[0].columns[0][0].items,
             [ItemId::Volume(Zone::Main), ItemId::Power(Zone::Main)]
         );
+    }
+
+    /// Home is set up with the main zone and the speaker view until changed.
+    #[test]
+    fn home_holds_the_default_parts_until_changed() {
+        let home = home_tab(&layout(), None).expect("a default Home");
+        let cards: Vec<SectionId> = home.columns.iter().flatten().map(|card| card.id).collect();
+        assert_eq!(cards, [SectionId::MainZone]);
+        let untouched = Customisation::default();
+        assert!(untouched.is_collected(&CustomKey::Section(SectionId::ActiveSpeakers)));
+        assert!(untouched.is_empty());
+    }
+
+    #[test]
+    fn an_emptied_home_stays_empty() {
+        let mut customisation = Customisation::default();
+        assert!(customisation.uncollect(&CustomKey::Section(SectionId::MainZone)));
+        assert!(customisation.uncollect(&CustomKey::Section(SectionId::ActiveSpeakers)));
+        assert_eq!(home_tab(&layout(), Some(&customisation)), None);
+        assert!(!customisation.is_empty());
+        assert!(hides_home(Some(&customisation)));
+        assert!(!hides_home(None));
+    }
+
+    #[test]
+    fn collecting_keeps_the_default_parts() {
+        let mut customisation = Customisation::default();
+        customisation.collect(&CustomKey::Item(ItemId::Lfe));
+        assert!(customisation.is_collected(&CustomKey::Section(SectionId::MainZone)));
+        assert!(customisation.is_collected(&CustomKey::Item(ItemId::Lfe)));
     }
 
     #[test]

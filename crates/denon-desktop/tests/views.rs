@@ -24,8 +24,9 @@ use denon_core::{
     QueueMode, SearchCriterion,
 };
 use denon_desktop::Dashboard;
-use denon_desktop::appearance::{Appearance, ThemeChoice};
+use denon_desktop::appearance::{Appearance, Density, ThemeChoice};
 use denon_desktop::model::action::{Action, Outcome};
+use denon_desktop::model::customisation::DEFAULT_HOME;
 use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
 use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
@@ -158,8 +159,21 @@ fn harness_in(
     harness
 }
 
+/// Most tests look at the receiver tabs: they start on the tab shown last (Listen at first),
+/// with Home emptied for the test model; `fresh_harness` starts as a first run does.
+const RECEIVER_TABS_STATE: &str = "start_tab = \"last_used\"
+
+[customisations.Test]
+collected = []
+";
+
 fn harness(devices: Vec<DeviceModel>, size: Vec2) -> Harness<'static, Fixture> {
     let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(
+        folder.path().join("denon-desktop.state.toml"),
+        RECEIVER_TABS_STATE,
+    )
+    .expect("write");
     let mut harness = harness_in(devices, Language::English, size, folder.path());
     harness.state_mut()._state_folder = Some(folder);
     harness
@@ -2822,6 +2836,11 @@ fn each_tab_shows_its_card() {
 #[test]
 fn the_last_tab_is_remembered() {
     let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(
+        folder.path().join("denon-desktop.state.toml"),
+        RECEIVER_TABS_STATE,
+    )
+    .expect("write");
     let devices = || vec![device(LIVING_ROOM, 2, true, playing_state())];
     let mut harness = harness_in(devices(), Language::English, WIDE, folder.path());
     open_tab(&mut harness, Text::TabSound);
@@ -3359,11 +3378,9 @@ fn choosing_customise_from_the_menu_writes_no_state_file() {
             .query_by_label(english(Text::CustomiseDone))
             .is_some()
     );
-    assert!(
-        !state_folder(&harness)
-            .join("denon-desktop.state.toml")
-            .exists()
-    );
+    let stored = std::fs::read_to_string(state_folder(&harness).join("denon-desktop.state.toml"))
+        .expect("the test's own state file");
+    assert_eq!(stored, RECEIVER_TABS_STATE, "nothing written");
 }
 
 fn gap_above_now_playing(harness: &Harness<'_, Fixture>) -> f32 {
@@ -3690,11 +3707,9 @@ fn done_leaves_no_hidden_tab_remembered() {
 fn a_click_on_the_shown_tab_writes_no_state_file() {
     let mut harness = harness(vec![living_room()], WIDE);
     open_tab(&mut harness, Text::TabListen);
-    assert!(
-        !state_folder(&harness)
-            .join("denon-desktop.state.toml")
-            .exists()
-    );
+    let stored = std::fs::read_to_string(state_folder(&harness).join("denon-desktop.state.toml"))
+        .expect("the test's own state file");
+    assert_eq!(stored, RECEIVER_TABS_STATE, "nothing written");
 }
 
 /// The last visible part stays, also when its chip is clicked in edit mode.
@@ -3898,9 +3913,11 @@ fn a_hidden_remembered_tab_gives_way_at_start() {
     std::fs::write(
         folder.path().join("denon-desktop.state.toml"),
         "dashboard_tab = \"device\"
+start_tab = \"last_used\"
 
 [customisations.Test]
 hidden = [\"section.device\"]
+collected = []
 ",
     )
     .expect("write");
@@ -3986,8 +4003,9 @@ fn collected_keys(harness: &Harness<'_, Fixture>) -> BTreeSet<String> {
         .dashboard
         .customisations
         .get(TEST_MODEL)
-        .map(|customisation| customisation.collected.clone())
+        .cloned()
         .unwrap_or_default()
+        .home_keys()
 }
 
 fn collect(harness: &mut Harness<'_, Fixture>, key: &CustomKey) {
@@ -4061,7 +4079,10 @@ fn removing_the_last_part_leaves_home() {
     assert!(tab_is_chosen(&harness, Text::TabListen));
     assert!(collected_keys(&harness).is_empty());
     let stored = load_state(&state_folder(&harness));
-    assert!(!stored.customisations.contains_key(TEST_MODEL));
+    assert_eq!(
+        stored.customisations[TEST_MODEL].collected,
+        Some(BTreeSet::new())
+    );
 }
 
 #[test]
@@ -4117,7 +4138,14 @@ fn home_emptied_by_the_receiver_keeps_it_remembered() {
 
 #[test]
 fn another_model_without_home_shows_its_first_tab() {
-    let mut harness = harness(vec![living_room(), bedroom_of_another_model()], WIDE);
+    let state = format!(
+        "{RECEIVER_TABS_STATE}
+[customisations.Other]
+collected = []
+"
+    );
+    let mut harness =
+        harness_with_state_for(vec![living_room(), bedroom_of_another_model()], &state);
     collect(&mut harness, &lfe_key());
     open_tab(&mut harness, Text::TabHome);
     harness.get_by_label("Bedroom").click();
@@ -4127,7 +4155,7 @@ fn another_model_without_home_shows_its_first_tab() {
 }
 
 #[test]
-fn default_clears_the_collected_parts() {
+fn default_restores_the_default_home() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
     collect(&mut harness, &lfe_key());
     start_customising(&mut harness);
@@ -4139,13 +4167,19 @@ fn default_clears_the_collected_parts() {
         .get_by_label(english(Text::CustomiseResetConfirm))
         .click();
     harness.run_steps(SETTLE_FRAMES);
-    assert!(collected_keys(&harness).is_empty());
-    assert!(!has_home_tab(&harness));
+    let default: BTreeSet<String> = DEFAULT_HOME.iter().map(CustomKey::key).collect();
+    assert_eq!(collected_keys(&harness), default);
+    assert!(has_home_tab(&harness));
 }
 
 /// A harness that starts from the state file `content`.
 fn harness_with_state(content: &str) -> Harness<'static, Fixture> {
     harness_with_state_for(vec![living_room()], content)
+}
+
+/// A first run: no state file, so the pre-filled Home opens.
+fn fresh_harness(devices: Vec<DeviceModel>) -> Harness<'static, Fixture> {
+    harness_with_state_for(devices, "")
 }
 
 fn harness_with_state_for(devices: Vec<DeviceModel>, content: &str) -> Harness<'static, Fixture> {
@@ -4174,6 +4208,9 @@ fn open_at_start_home_without_parts_opens_the_first_tab() {
     let harness = harness_with_state(
         "dashboard_tab = \"sound\"
 start_tab = \"home\"
+
+[customisations.Test]
+collected = []
 ",
     );
     assert!(tab_is_chosen(&harness, Text::TabListen));
@@ -4280,6 +4317,9 @@ start_tab = \"home\"
 
 [customisations.Test]
 collected = [\"item.lfe\"]
+
+[customisations.Other]
+collected = []
 ",
     );
     assert!(tab_is_chosen(&harness, Text::TabListen));
@@ -4312,6 +4352,7 @@ start_tab = \"sound\"
 
 [customisations.Test]
 hidden = [\"tab.sound\"]
+collected = []
 ",
     );
     assert!(tab_is_chosen(&harness, Text::TabListen));
@@ -4338,7 +4379,8 @@ start_tab = \"sound\"
 }
 
 #[test]
-fn default_on_home_leaves_home() {
+/// Default refills Home with the main zone, so Home stays on screen.
+fn default_on_home_shows_the_default_home() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
     collect(&mut harness, &lfe_key());
     open_tab(&mut harness, Text::TabHome);
@@ -4351,8 +4393,8 @@ fn default_on_home_leaves_home() {
         .get_by_label(english(Text::CustomiseResetConfirm))
         .click();
     harness.run_steps(SETTLE_FRAMES);
-    pick_from_context_menu(&mut harness, english(Text::MainZone), Text::AddToHome);
-    assert!(tab_is_chosen(&harness, Text::TabListen));
+    assert!(tab_is_chosen(&harness, Text::TabHome));
+    assert!(harness.query_by_label(english(Text::MainZone)).is_some());
 }
 
 #[test]
@@ -4378,10 +4420,8 @@ fn the_settings_menu_marks_the_open_at_start_choice() {
     let selected = |text: Text| {
         harness
             .get_all_by_label(english(text))
-            .find(|node| node.accesskit_node().role() != Role::Tab)
-            .expect("the menu entry")
-            .accesskit_node()
-            .toggled()
+            .filter(|node| node.accesskit_node().role() != Role::Tab)
+            .find_map(|node| node.accesskit_node().toggled())
     };
     assert_eq!(selected(Text::TabDevice), Some(Toggled::True));
     assert_eq!(selected(Text::LastUsedTab), Some(Toggled::False));
@@ -4468,6 +4508,7 @@ fn the_fallback_opens_the_users_first_tab() {
 
 [customisations.Test]
 hidden = [\"tab.signal\"]
+collected = []
 
 [customisations.Test.order]
 tabs = [\"tab.sound\", \"tab.listen\", \"tab.signal\", \"tab.zone2\", \"tab.device\"]
@@ -4565,11 +4606,8 @@ fn dragging_a_row_onto_another_card_does_nothing() {
     let from = centre_of_handle(&harness, english(Text::Volume));
     let to = lower_half(&harness, english(Text::SoundMode));
     drag(&mut harness, from, to);
-    assert!(
-        !load_state(&state_folder(&harness))
-            .customisations
-            .contains_key(TEST_MODEL)
-    );
+    let stored = load_state(&state_folder(&harness)).customisations[TEST_MODEL].clone();
+    assert!(stored.order.is_empty() && stored.columns.is_empty());
 }
 
 #[test]
@@ -4770,4 +4808,127 @@ fn compact_cards_have_a_smaller_margin() {
         left(&compact),
         left(&normal)
     );
+}
+
+/// The tallest open drop-down (egui keeps it in a foreground area).
+fn popup_height(harness: &Harness<'_, Fixture>) -> f32 {
+    harness.ctx.memory(|memory| {
+        memory
+            .layer_ids()
+            .filter(|layer| layer.order == eframe::egui::Order::Foreground)
+            .filter_map(|layer| memory.area_rect(layer.id))
+            .map(|rect| rect.height())
+            .fold(0.0, f32::max)
+    })
+}
+
+/// Switching the category made the drop-down jump small (Pure has two entries).
+#[test]
+fn the_sound_mode_menu_keeps_its_height_across_categories() {
+    let mut harness = harness(vec![with_sound_mode_menu()], WIDE);
+    open_sound_mode_picker(&mut harness);
+    let before = popup_height(&harness);
+    assert!(before > 0.0);
+    harness
+        .get_by_label(english(Text::SoundCategoryPure))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let after = popup_height(&harness);
+    assert!((after - before).abs() < 1.0, "{before} -> {after}");
+}
+
+/// A drag straight down the handle column was not recognised; the drop only
+/// worked once the pointer swung right over the row's text.
+#[test]
+fn dragging_straight_down_the_handles_reorders_a_row() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    let from = centre_of_handle(&harness, english(Text::SubwooferMode));
+    let target = harness
+        .get_by_label(&handle_label(english(Text::Lfe)))
+        .rect();
+    let to = eframe::egui::pos2(from.x, target.bottom() - 1.0);
+    drag(&mut harness, from, to);
+    assert!(top_of(&harness, english(Text::SubwooferMode)) > top_of(&harness, english(Text::Lfe)));
+}
+
+/// Settings is a dialog of its own, not a drop-down that closes on every click.
+#[test]
+fn settings_open_a_dialog_that_stays_open_after_a_choice() {
+    let mut harness = harness_for(playing_state());
+    harness.get_by_label(english(Text::Settings)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::SettingsGeneral))
+            .is_some()
+    );
+    harness.get_by_label(english(Text::ThemeDark)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(stored_appearance(&harness).theme, ThemeChoice::Dark);
+    harness.get_by_label(english(Text::DensityCompact)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(stored_appearance(&harness).density, Density::Compact);
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::SettingsGeneral))
+            .is_none()
+    );
+}
+
+fn with_active_speakers() -> DeviceModel {
+    let mut model = with_speaker_map(0);
+    if let Some(map) = model.state.speaker_map.as_mut() {
+        map.active_speakers = vec![cell("FL", 0, 1, 1, true)];
+    }
+    model
+}
+
+/// A fresh start shows Home with the main zone and the speaker view.
+#[test]
+fn a_fresh_start_opens_home_with_main_zone_and_speakers() {
+    let harness = fresh_harness(vec![with_active_speakers()]);
+    assert!(tab_is_chosen(&harness, Text::TabHome));
+    assert!(harness.query_by_label(english(Text::MainZone)).is_some());
+    assert!(
+        harness
+            .query_by_label(english(Text::ActiveSpeakers))
+            .is_some()
+    );
+}
+
+#[test]
+fn default_brings_the_default_home_back() {
+    let mut harness = fresh_harness(vec![with_active_speakers()]);
+    pick_from_context_menu(&mut harness, english(Text::MainZone), Text::RemoveFromHome);
+    assert!(harness.query_by_label(english(Text::MainZone)).is_none());
+    start_customising(&mut harness);
+    harness
+        .get_by_label(english(Text::CustomiseDefault))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_label(english(Text::CustomiseResetConfirm))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    open_tab(&mut harness, Text::TabHome);
+    assert!(harness.query_by_label(english(Text::MainZone)).is_some());
+}
+
+/// Every choice row of the settings dialog sits side by side.
+#[test]
+fn the_settings_choices_sit_side_by_side() {
+    let mut harness = harness_for(playing_state());
+    harness.get_by_label(english(Text::Settings)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let rect = |text: Text| harness.get_by_label(english(text)).rect();
+    for (first, second) in [
+        (Text::ThemeSystem, Text::ThemeLight),
+        (Text::DensityCompact, Text::DensityNormal),
+    ] {
+        assert!((rect(first).center().y - rect(second).center().y).abs() < 1.0);
+        assert!(rect(first).right() < rect(second).left());
+    }
 }

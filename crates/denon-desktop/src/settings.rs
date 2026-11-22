@@ -19,12 +19,18 @@ const TEMPORARY_SUFFIX: &str = ".tmp";
 const LAST_USED: &str = "last_used";
 
 /// The tab the window opens on (chosen in the Settings menu).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartTab {
-    /// The tab shown last, as before the setting existed.
-    #[default]
+    /// The tab shown last.
     LastUsed,
     Tab(DashboardTab),
+}
+
+/// The pre-filled Home opens unless another tab was chosen.
+impl Default for StartTab {
+    fn default() -> Self {
+        Self::Tab(DashboardTab::Home)
+    }
 }
 
 impl Serialize for StartTab {
@@ -145,7 +151,7 @@ dashboard_tab = \"sound\"
         assert_eq!(state.language, Some(Language::German));
         assert_eq!(state.dashboard_tab, Some(DashboardTab::Sound));
         assert!(state.customisations.is_empty());
-        assert_eq!(state.start_tab, StartTab::LastUsed);
+        assert_eq!(state.start_tab, StartTab::Tab(DashboardTab::Home));
     }
 
     #[test]

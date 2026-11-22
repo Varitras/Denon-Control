@@ -147,8 +147,8 @@ impl<'a> Edit<'a> {
     }
 
     fn is_collected(&self, key: &CustomKey) -> bool {
-        self.customisation
-            .is_some_and(|customisation| customisation.is_collected(key))
+        let untouched = Customisation::default();
+        self.customisation.unwrap_or(&untouched).is_collected(key)
     }
 
     /// Starts dragging `key` when `response` begins a drag (edit mode only).
@@ -460,14 +460,12 @@ impl<'a> Edit<'a> {
     ) {
         if self.editing && self.on_home {
             // Home's parts are copies: no checkbox, but they can be dragged into Home's order.
-            let response = ui
-                .horizontal_top(|ui| {
-                    self.drag_handle(ui, key);
-                    part_scope(ui, |ui| add_contents(ui, self))
-                })
-                .inner;
-            self.drop_slot(ui, key, response.rect, false);
-            self.context_menu(&response, key, can_hide);
+            let row = ui.horizontal_top(|ui| {
+                self.drag_handle(ui, key);
+                part_scope(ui, |ui| add_contents(ui, self))
+            });
+            self.drop_slot(ui, key, drop_area(ui, row.response.rect), false);
+            self.context_menu(&row.inner, key, can_hide);
             return;
         }
         if !self.edits_parts() {
@@ -476,27 +474,33 @@ impl<'a> Edit<'a> {
             return;
         }
         let fades = self.fades(key);
-        let response = ui
-            .horizontal_top(|ui| {
-                self.drag_handle(ui, key);
-                if checkbox {
-                    self.show_checkbox(ui, key, can_hide);
+        let row = ui.horizontal_top(|ui| {
+            self.drag_handle(ui, key);
+            if checkbox {
+                self.show_checkbox(ui, key, can_hide);
+            }
+            part_scope(ui, |ui| {
+                if fades {
+                    ui.multiply_opacity(HIDDEN_OPACITY);
+                    self.faint_part = Some(key.clone());
                 }
-                part_scope(ui, |ui| {
-                    if fades {
-                        ui.multiply_opacity(HIDDEN_OPACITY);
-                        self.faint_part = Some(key.clone());
-                    }
-                    add_contents(ui, self);
-                    if fades {
-                        self.faint_part = None;
-                    }
-                })
+                add_contents(ui, self);
+                if fades {
+                    self.faint_part = None;
+                }
             })
-            .inner;
-        self.drop_slot(ui, key, response.rect, false);
-        self.context_menu(&response, key, can_hide);
+        });
+        // The whole row, handle and checkbox included: a drag straight down the handle column
+        // must find its slots.
+        self.drop_slot(ui, key, drop_area(ui, row.response.rect), false);
+        self.context_menu(&row.inner, key, can_hide);
     }
+}
+
+/// A row's drop area reaches half the gap to its neighbours, so no pointer position between two
+/// rows is without a slot.
+fn drop_area(ui: &Ui, row: Rect) -> Rect {
+    row.expand2(Vec2::new(0.0, ui.spacing().item_spacing.y / 2.0))
 }
 
 /// A top-down area around one part; it takes no clicks and no keyboard focus itself, so its
