@@ -2,8 +2,8 @@
 //! section, row and chip, and the edit mode's checkboxes.
 
 use eframe::egui::{
-    Align, Button, Checkbox, Layout, Popup, Response, Role, SetOpenCommand, Ui, UiBuilder,
-    WidgetInfo,
+    Align, Button, Checkbox, DragAndDrop, Id, LayerId, Layout, Order, Popup, Rect, Response, Role,
+    Sense, SetOpenCommand, Stroke, Ui, UiBuilder, Vec2, WidgetInfo,
 };
 
 use super::widgets::check_box;
@@ -11,7 +11,7 @@ use crate::model::customisation::{Customisation, can_collect, can_hide};
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::DeviceModel;
 use crate::model::layout::{CustomKey, PartName, TabLayout, is_chip, part_name};
-use crate::model::order::{Container, Placement, Step, can_move, container_of};
+use crate::model::order::{Container, Placement, Step, can_move, container_of, slot_of};
 use crate::text::{Language, Text, tr};
 
 /// Hidden parts in edit mode are drawn this faint.
@@ -68,6 +68,24 @@ pub struct Edit<'a> {
     pub shown: DashboardTab,
     /// The ordered layout with Home and nothing hidden, which moves work on.
     pub move_layout: Vec<TabLayout>,
+    /// The slot a dragged part hovers in this frame.
+    drop_target: Option<Placement>,
+}
+
+/// Size of the drag handle beside a part's checkbox in the edit mode.
+const HANDLE_SIZE: Vec2 = Vec2::new(12.0, 18.0);
+const HANDLE_DOT_RADIUS: f32 = 1.5;
+const HANDLE_DOT_GAP: f32 = 5.0;
+const DROP_LINE_WIDTH: f32 = 2.0;
+/// Where the slot hovered in the last frame is kept: on the frame of the release the pointer
+/// may already be gone.
+const DROP_TARGET_ID: &str = "customise-drop-target";
+
+/// A part being dragged in the edit mode and the container it may be dropped into.
+#[derive(Clone, Debug)]
+struct DragPart {
+    key: CustomKey,
+    container: Container,
 }
 
 /// The move entries a part's menu offers.
@@ -109,6 +127,7 @@ impl<'a> Edit<'a> {
             model: None,
             shown: DashboardTab::default(),
             move_layout: Vec::new(),
+            drop_target: None,
         }
     }
 
@@ -130,6 +149,107 @@ impl<'a> Edit<'a> {
     fn is_collected(&self, key: &CustomKey) -> bool {
         self.customisation
             .is_some_and(|customisation| customisation.is_collected(key))
+    }
+
+    /// Starts dragging `key` when `response` begins a drag (edit mode only).
+    pub fn start_drag(&self, ui: &Ui, response: &Response, key: &CustomKey) {
+        if !response.drag_started() {
+            return;
+        }
+        let Some(container) = container_of(&self.move_layout, self.shown, key) else {
+            return;
+        };
+        let part = DragPart {
+            key: key.clone(),
+            container,
+        };
+        DragAndDrop::set_payload(ui.ctx(), part);
+    }
+
+    /// The handle that drags a row, card or sub-section; controls inside the part stay as they
+    /// are.
+    fn drag_handle(&self, ui: &mut Ui, key: &CustomKey) {
+        let (rect, response) = ui.allocate_exact_size(HANDLE_SIZE, Sense::drag());
+        let label = format!(
+            "{}: {}",
+            tr(self.language, Text::DragHandle),
+            self.name(key)
+        );
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+        let colour = ui.visuals().weak_text_color();
+        for row in [-1.0, 0.0, 1.0] {
+            for column in [-0.5, 0.5] {
+                let dot = rect.center() + Vec2::new(column, row) * HANDLE_DOT_GAP;
+                ui.painter().circle_filled(dot, HANDLE_DOT_RADIUS, colour);
+            }
+        }
+        self.start_drag(ui, &response, key);
+    }
+
+    /// While a part of the same container is dragged over `rect` (the part `key`), marks where
+    /// it would land: before or after `key`, left or right when `sideways`.
+    pub fn drop_slot(&mut self, ui: &Ui, key: &CustomKey, rect: Rect, sideways: bool) {
+        let Some(dragged) = DragAndDrop::payload::<DragPart>(ui.ctx()) else {
+            return;
+        };
+        let Some(pointer) = ui
+            .ctx()
+            .pointer_latest_pos()
+            .filter(|pointer| rect.contains(*pointer))
+        else {
+            return;
+        };
+        let Some((container, column, index)) = slot_of(&self.move_layout, self.shown, key) else {
+            return;
+        };
+        if container != dragged.container {
+            return;
+        }
+        let after = if sideways {
+            pointer.x > rect.center().x
+        } else {
+            pointer.y > rect.center().y
+        };
+        let stroke = Stroke::new(DROP_LINE_WIDTH, ui.visuals().selection.bg_fill);
+        let painter = ui
+            .ctx()
+            .layer_painter(LayerId::new(Order::Foreground, Id::unique(DROP_TARGET_ID)));
+        match (sideways, after) {
+            (true, false) => painter.vline(rect.left(), rect.y_range(), stroke),
+            (true, true) => painter.vline(rect.right(), rect.y_range(), stroke),
+            (false, false) => painter.hline(rect.x_range(), rect.top(), stroke),
+            (false, true) => painter.hline(rect.x_range(), rect.bottom(), stroke),
+        };
+        self.drop_target = Some(Placement {
+            container,
+            column,
+            index: index + usize::from(after),
+        });
+    }
+
+    /// Ends a drag: on release the part goes to the slot hovered last.
+    pub fn finish_drop(&mut self, ui: &Ui) {
+        let Some(dragged) = DragAndDrop::payload::<DragPart>(ui.ctx()) else {
+            return;
+        };
+        let id = Id::unique(DROP_TARGET_ID);
+        if ui.ctx().pointer_latest_pos().is_some() {
+            ui.data_mut(|data| data.insert_temp(id, self.drop_target));
+        }
+        if !ui.input(|input| input.pointer.any_released()) {
+            return;
+        }
+        let target = ui
+            .data_mut(|data| data.remove_temp::<Option<Placement>>(id))
+            .flatten();
+        DragAndDrop::clear_payload(ui.ctx());
+        if let Some(target) = target {
+            self.requests.push(CustomRequest::Place {
+                key: dragged.key.clone(),
+                shown: self.shown,
+                target,
+            });
+        }
     }
 
     /// On Home nothing is hidden, so there a menu move passes every neighbour.
@@ -342,6 +462,7 @@ impl<'a> Edit<'a> {
         let fades = self.fades(key);
         let response = ui
             .horizontal_top(|ui| {
+                self.drag_handle(ui, key);
                 if checkbox {
                     self.show_checkbox(ui, key, can_hide);
                 }
@@ -357,6 +478,7 @@ impl<'a> Edit<'a> {
                 })
             })
             .inner;
+        self.drop_slot(ui, key, response.rect, false);
         self.context_menu(&response, key, can_hide);
     }
 }

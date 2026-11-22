@@ -192,7 +192,7 @@ fn edit_mode_chip(
     let shown = !edit.is_hidden(key);
     let enabled = can_hide || !shown;
     let sense = if enabled {
-        Sense::click()
+        Sense::click_and_drag()
     } else {
         Sense::hover()
     };
@@ -205,6 +205,8 @@ fn edit_mode_chip(
     if response.clicked() {
         edit.toggle(key, !shown);
     }
+    edit.start_drag(ui, &response, key);
+    edit.drop_slot(ui, key, chip.rect, true);
     response
 }
 

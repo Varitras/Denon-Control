@@ -53,6 +53,22 @@ pub fn container_of(
     })
 }
 
+/// Where `key` sits as drawn on the `shown` tab: its container, column and index there.
+pub fn slot_of(
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    key: &CustomKey,
+) -> Option<(Container, usize, usize)> {
+    let container = container_of(layout, shown, key)?;
+    members(layout, shown, container)
+        .iter()
+        .enumerate()
+        .find_map(|(column, parts)| {
+            let index = parts.iter().position(|part| part == key)?;
+            Some((container, column, index))
+        })
+}
+
 /// Whether `move_part` would change anything.
 pub fn can_move(
     customisation: Option<&Customisation>,
@@ -88,7 +104,8 @@ pub fn move_part(
     store(customisation, container, &columns)
 }
 
-/// Puts `key` into the slot `target` of its own container; another container is refused.
+/// Puts `key` into the slot `target` of its own container, counted as drawn before the move;
+/// another container is refused.
 pub fn place_part(
     customisation: &mut Customisation,
     layout: &[TabLayout],
@@ -102,15 +119,20 @@ pub fn place_part(
     if container != target.container {
         return false;
     }
-    let mut columns = members(layout, shown, container);
-    for column in &mut columns {
-        column.retain(|part| part != key);
-    }
-    let last = columns.len().saturating_sub(1);
-    let Some(column) = columns.get_mut(target.column.min(last)) else {
+    let Some((_, from_column, from_index)) = slot_of(layout, shown, key) else {
         return false;
     };
-    column.insert(target.index.min(column.len()), key.clone());
+    let mut columns = members(layout, shown, container);
+    columns[from_column].remove(from_index);
+    let last = columns.len().saturating_sub(1);
+    let to_column = target.column.min(last);
+    // Taking the part out shifts the later slots of its own column by one.
+    let shifted = to_column == from_column && from_index < target.index;
+    let index = target.index - usize::from(shifted);
+    let Some(column) = columns.get_mut(to_column) else {
+        return false;
+    };
+    column.insert(index.min(column.len()), key.clone());
     store(customisation, container, &columns)
 }
 

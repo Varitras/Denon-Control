@@ -2,7 +2,7 @@
 //! tab row and the chosen tab (everyday controls first, the rest on tabs).
 
 use denon_core::ConnectionState;
-use eframe::egui::{Align, Layout, ScrollArea, Ui, vec2};
+use eframe::egui::{Align, Layout, ScrollArea, Sense, Ui, vec2};
 
 use super::ViewState;
 use super::customise::{Edit, HIDDEN_OPACITY};
@@ -57,6 +57,7 @@ pub fn show(
                 tab_content(ui, model, view, edit, tab_layout, actions);
             });
         });
+    edit.finish_drop(ui);
     picked
 }
 
@@ -85,6 +86,12 @@ fn tab_row(
                 .inner;
             if response.clicked() {
                 picked = Some(candidate);
+            }
+            if edit.editing && candidate != DashboardTab::Home {
+                // The tab itself senses the drag, so a click still picks it.
+                let drag = response.interact(Sense::click_and_drag());
+                edit.start_drag(ui, &drag, &key);
+                edit.drop_slot(ui, &key, response.rect, true);
             }
             edit.context_menu(&response, &key, can_hide);
             // Home is never hidden, only emptied.
