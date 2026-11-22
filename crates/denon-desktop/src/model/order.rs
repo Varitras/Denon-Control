@@ -69,6 +69,18 @@ pub fn slot_of(
         })
 }
 
+/// Whether a part dragged as `dragged` may be dropped beside `over`: same container and same
+/// kind, as for a menu move.
+pub fn accepts(
+    _model: &DeviceModel,
+    _layout: &[TabLayout],
+    _shown: DashboardTab,
+    _dragged: &CustomKey,
+    _over: &CustomKey,
+) -> bool {
+    true
+}
+
 /// Whether `move_part` would change anything.
 pub fn can_move(
     customisation: Option<&Customisation>,
@@ -991,5 +1003,116 @@ mod tests {
                 vec![SectionId::NowPlaying, SectionId::MainZone]
             ]
         );
+    }
+
+    fn with_signal_line() -> Vec<TabLayout> {
+        let mut layout = layout();
+        layout[0].columns[0].insert(0, section(SectionId::SignalLine, vec![chip()]));
+        layout
+    }
+
+    /// The signal line spans both Listen columns and is drawn first: it neither moves nor counts
+    /// as a neighbour.
+    #[test]
+    fn the_signal_line_is_not_moved_or_passed() {
+        let layout = with_signal_line();
+        let model = test_model();
+        let main_zone = CustomKey::Section(SectionId::MainZone);
+        let signal_line = CustomKey::Section(SectionId::SignalLine);
+        assert_eq!(
+            container_of(&layout, DashboardTab::Listen, &signal_line),
+            None
+        );
+        assert!(!can_move(
+            None,
+            &model,
+            &layout,
+            DashboardTab::Listen,
+            &main_zone,
+            Step::Earlier,
+            false
+        ));
+    }
+
+    #[test]
+    fn a_menu_move_skips_a_card_emptied_by_hiding() {
+        let mut customisation = Customisation::default();
+        customisation.hide(&CustomKey::Item(ItemId::ListenSoundMode));
+        let model = test_model();
+        let main_zone = CustomKey::Section(SectionId::MainZone);
+        assert!(!can_move(
+            Some(&customisation),
+            &model,
+            &layout(),
+            DashboardTab::Listen,
+            &main_zone,
+            Step::Later,
+            true
+        ));
+    }
+
+    #[test]
+    fn a_menu_move_skips_a_tab_emptied_by_hiding() {
+        let mut customisation = Customisation::default();
+        customisation.hide(&CustomKey::Item(ItemId::EcoChip));
+        let model = test_model();
+        let sound = CustomKey::Tab(DashboardTab::Sound);
+        assert!(!can_move(
+            Some(&customisation),
+            &model,
+            &layout(),
+            DashboardTab::Sound,
+            &sound,
+            Step::Later,
+            true
+        ));
+    }
+
+    /// A Listen column left empty is not drawn, so nothing could be dropped back into it.
+    #[test]
+    fn a_drop_that_empties_a_column_is_refused() {
+        let mut customisation = Customisation::default();
+        let target = Placement {
+            container: Container::Tab(DashboardTab::Listen),
+            column: 0,
+            index: 2,
+        };
+        let key = CustomKey::Section(SectionId::NowPlaying);
+        assert!(!place_part(
+            &mut customisation,
+            &layout(),
+            DashboardTab::Listen,
+            &key,
+            &target
+        ));
+        assert!(customisation.is_empty());
+    }
+
+    #[test]
+    fn a_row_is_not_dropped_among_chips() {
+        let model = test_model();
+        let row = CustomKey::Item(ItemId::ToneControl);
+        assert!(!accepts(
+            &model,
+            &mixed(),
+            DashboardTab::Sound,
+            &row,
+            &CustomKey::Item(chip())
+        ));
+        assert!(accepts(
+            &model,
+            &mixed(),
+            DashboardTab::Sound,
+            &row,
+            &CustomKey::Item(ItemId::SoundMode)
+        ));
+        let other_card = CustomKey::Item(ItemId::Volume(Zone::Main));
+        assert!(!accepts(
+            &model,
+            &mixed(),
+            DashboardTab::Sound,
+            &row,
+            &other_card
+        ));
     }
 }
