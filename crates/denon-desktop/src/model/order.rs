@@ -2,10 +2,12 @@
 //! part stays in its container; a part the receiver adds later appears after its usual
 //! predecessor.
 
-use super::customisation::Customisation;
+use std::collections::HashSet;
+
+use super::customisation::{Customisation, parts_inside, visible_layout};
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, Section, SectionId, TabLayout, is_chip};
+use super::layout::{CustomKey, Section, SectionId, TabLayout, is_chip, spans_columns};
 
 /// The container key of the tab bar in `Customisation::order`.
 pub const TAB_BAR_KEY: &str = "tabs";
@@ -47,7 +49,7 @@ pub fn container_of(
     let tab = layout.iter().find(|tab| tab.tab == shown)?;
     tab.columns.iter().flatten().find_map(|card| {
         if *key == CustomKey::Section(card.id) {
-            return Some(Container::Tab(tab.tab));
+            return (!spans_columns(card.id)).then_some(Container::Tab(tab.tab));
         }
         parent_section(card, key).map(Container::Section)
     })
@@ -72,13 +74,16 @@ pub fn slot_of(
 /// Whether a part dragged as `dragged` may be dropped beside `over`: same container and same
 /// kind, as for a menu move.
 pub fn accepts(
-    _model: &DeviceModel,
-    _layout: &[TabLayout],
-    _shown: DashboardTab,
-    _dragged: &CustomKey,
-    _over: &CustomKey,
+    model: &DeviceModel,
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    dragged: &CustomKey,
+    over: &CustomKey,
 ) -> bool {
-    true
+    let container = container_of(layout, shown, dragged);
+    container.is_some()
+        && container == container_of(layout, shown, over)
+        && kind(model, dragged) == kind(model, over)
 }
 
 /// Whether `move_part` would change anything.
@@ -91,7 +96,8 @@ pub fn can_move(
     step: Step,
     skip_hidden: bool,
 ) -> bool {
-    let hidden = |part: &CustomKey| customisation.is_some_and(|stored| stored.is_hidden(part));
+    let visible = visible_keys(layout, customisation);
+    let hidden = |part: &CustomKey| !visible.contains(&part.key());
     moved_columns(model, layout, shown, key, step, skip_hidden, hidden).is_some()
 }
 
@@ -107,7 +113,8 @@ pub fn move_part(
     step: Step,
     skip_hidden: bool,
 ) -> bool {
-    let hidden = |part: &CustomKey| customisation.is_hidden(part);
+    let visible = visible_keys(layout, Some(customisation));
+    let hidden = |part: &CustomKey| !visible.contains(&part.key());
     let Some((container, columns)) =
         moved_columns(model, layout, shown, key, step, skip_hidden, hidden)
     else {
@@ -138,6 +145,10 @@ pub fn place_part(
     columns[from_column].remove(from_index);
     let last = columns.len().saturating_sub(1);
     let to_column = target.column.min(last);
+    // An empty Listen column is not drawn, so nothing could be dropped back into it.
+    if to_column != from_column && columns[from_column].is_empty() {
+        return false;
+    }
     // Taking the part out shifts the later slots of its own column by one.
     let shifted = to_column == from_column && from_index < target.index;
     let index = target.index - usize::from(shifted);
@@ -213,6 +224,7 @@ fn members(layout: &[TabLayout], shown: DashboardTab, container: Container) -> V
                     .map(|column| {
                         column
                             .iter()
+                            .filter(|card| !spans_columns(card.id))
                             .map(|card| CustomKey::Section(card.id))
                             .collect()
                     })
@@ -307,6 +319,25 @@ fn with_stale(present: &[String], before: &[String], shown: &[Vec<String>]) -> V
         merged.insert(after, key.clone());
     }
     merged
+}
+
+/// Every tab, card, sub-section and row the user sees outside the edit mode; a card or tab that
+/// hiding emptied is not among them.
+fn visible_keys(layout: &[TabLayout], customisation: Option<&Customisation>) -> HashSet<String> {
+    let receiver_tabs: Vec<TabLayout> = layout
+        .iter()
+        .filter(|tab| tab.tab != DashboardTab::Home)
+        .cloned()
+        .collect();
+    let mut keys = HashSet::new();
+    for tab in visible_layout(receiver_tabs, customisation) {
+        keys.insert(CustomKey::Tab(tab.tab).key());
+        for card in tab.columns.iter().flatten() {
+            keys.insert(section_key(card));
+            keys.extend(parts_inside(card).iter().map(CustomKey::key));
+        }
+    }
+    keys
 }
 
 /// The section holding `key` as an item or a sub-section, inside `section`.

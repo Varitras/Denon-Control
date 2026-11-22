@@ -12,7 +12,7 @@ use crate::model::action::Action;
 use crate::model::customisation::shown_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
-use crate::model::layout::{CustomKey, Section, SectionId, TabLayout, dashboard_layout};
+use crate::model::layout::{CustomKey, Section, TabLayout, dashboard_layout, spans_columns};
 use crate::text::{Text, tr};
 
 /// Below this width the Listen tab's two columns are stacked.
@@ -138,7 +138,7 @@ fn tab_content(
 }
 
 fn split_spanning(columns: &[Vec<Section>]) -> (Vec<Section>, Vec<Vec<Section>>) {
-    let spans = |section: &Section| section.id == SectionId::SignalLine;
+    let spans = |section: &Section| spans_columns(section.id);
     let spanning = columns
         .iter()
         .flatten()

@@ -214,7 +214,7 @@ pub fn can_collect(key: &CustomKey) -> bool {
 }
 
 /// Every item and sub-section inside `section`, at any depth.
-fn parts_inside(section: &Section) -> Vec<CustomKey> {
+pub fn parts_inside(section: &Section) -> Vec<CustomKey> {
     let items = section.items.iter().cloned().map(CustomKey::Item);
     let subsections = section.subsections.iter().flat_map(|subsection| {
         std::iter::once(CustomKey::Section(subsection.id)).chain(parts_inside(subsection))

@@ -11,7 +11,7 @@ use crate::model::customisation::{Customisation, can_collect, can_hide};
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::DeviceModel;
 use crate::model::layout::{CustomKey, PartName, TabLayout, is_chip, part_name};
-use crate::model::order::{Container, Placement, Step, can_move, container_of, slot_of};
+use crate::model::order::{Container, Placement, Step, accepts, can_move, container_of, slot_of};
 use crate::text::{Language, Text, tr};
 
 /// Hidden parts in edit mode are drawn this faint.
@@ -81,11 +81,10 @@ const DROP_LINE_WIDTH: f32 = 2.0;
 /// may already be gone.
 const DROP_TARGET_ID: &str = "customise-drop-target";
 
-/// A part being dragged in the edit mode and the container it may be dropped into.
+/// A part being dragged in the edit mode.
 #[derive(Clone, Debug)]
 struct DragPart {
     key: CustomKey,
-    container: Container,
 }
 
 /// The move entries a part's menu offers.
@@ -156,19 +155,19 @@ impl<'a> Edit<'a> {
         if !response.drag_started() {
             return;
         }
-        let Some(container) = container_of(&self.move_layout, self.shown, key) else {
+        if container_of(&self.move_layout, self.shown, key).is_none() {
             return;
-        };
-        let part = DragPart {
-            key: key.clone(),
-            container,
-        };
+        }
+        let part = DragPart { key: key.clone() };
         DragAndDrop::set_payload(ui.ctx(), part);
     }
 
     /// The handle that drags a row, card or sub-section; controls inside the part stay as they
     /// are.
     fn drag_handle(&self, ui: &mut Ui, key: &CustomKey) {
+        if container_of(&self.move_layout, self.shown, key).is_none() {
+            return;
+        }
         let (rect, response) = ui.allocate_exact_size(HANDLE_SIZE, Sense::drag());
         let label = format!(
             "{}: {}",
@@ -199,12 +198,15 @@ impl<'a> Edit<'a> {
         else {
             return;
         };
+        let Some(model) = self.model else {
+            return;
+        };
+        if !accepts(model, &self.move_layout, self.shown, &dragged.key, key) {
+            return;
+        }
         let Some((container, column, index)) = slot_of(&self.move_layout, self.shown, key) else {
             return;
         };
-        if container != dragged.container {
-            return;
-        }
         let after = if sideways {
             pointer.x > rect.center().x
         } else {
