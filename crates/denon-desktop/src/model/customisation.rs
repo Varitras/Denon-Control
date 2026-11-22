@@ -1,7 +1,8 @@
-//! What the user hid or collected on Home, per receiver model (two receivers of one model look
-//! alike). Keys stay text, so a key from another version survives a save.
+//! What the user hid, collected on Home or reordered, per receiver model (two
+//! receivers of one model look alike). Keys stay text, so a key from another version survives a
+//! save.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +17,12 @@ pub struct Customisation {
     /// The parts shown on the Home tab as well (a copy, like favourites).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub collected: BTreeSet<String>,
+    /// Container key (a section, or the tab bar) → its parts in the user's order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub order: BTreeMap<String, Vec<String>>,
+    /// Tab key → its columns of cards in the user's order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub columns: BTreeMap<String, Vec<Vec<String>>>,
 }
 
 impl Customisation {
@@ -67,7 +74,10 @@ impl Customisation {
 
     /// Nothing hidden and nothing collected: the normal view.
     pub fn is_empty(&self) -> bool {
-        self.hidden.is_empty() && self.collected.is_empty()
+        self.hidden.is_empty()
+            && self.collected.is_empty()
+            && self.order.is_empty()
+            && self.columns.is_empty()
     }
 
     fn keeps_tab(&self, tab: &TabLayout) -> bool {
@@ -661,6 +671,43 @@ mod tests {
         ]);
         assert!(customisation.remove_from_home(&layout(), &CustomKey::Section(SectionId::Sound)));
         assert_eq!(home_tab(&layout(), Some(&customisation)), None);
+    }
+
+    #[test]
+    fn home_cards_follow_the_home_order() {
+        let customisation = Customisation {
+            columns: BTreeMap::from([(
+                "tab.home".to_owned(),
+                vec![vec![
+                    "section.sound".to_owned(),
+                    "section.main_zone".to_owned(),
+                ]],
+            )]),
+            ..collecting(&[
+                CustomKey::Item(ItemId::Power(Zone::Main)),
+                CustomKey::Item(ItemId::SoundMode),
+            ])
+        };
+        let home = home(&customisation);
+        let cards: Vec<SectionId> = home.columns.iter().flatten().map(|card| card.id).collect();
+        assert_eq!(cards, [SectionId::Sound, SectionId::MainZone]);
+    }
+
+    /// One row order per card: a card reordered on its tab looks the same on Home.
+    #[test]
+    fn rows_on_home_follow_the_origin_card_order() {
+        let customisation = Customisation {
+            order: BTreeMap::from([(
+                "section.main_zone".to_owned(),
+                vec!["item.volume.main".to_owned(), "item.power.main".to_owned()],
+            )]),
+            ..collecting(&[CustomKey::Section(SectionId::MainZone)])
+        };
+        let shown = shown_layout(layout(), Some(&customisation), false);
+        assert_eq!(
+            shown[0].columns[0][0].items,
+            [ItemId::Volume(Zone::Main), ItemId::Power(Zone::Main)]
+        );
     }
 
     #[test]

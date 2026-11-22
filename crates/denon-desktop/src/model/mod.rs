@@ -9,6 +9,7 @@ pub mod device_details;
 pub mod layout;
 pub mod library;
 pub mod names;
+pub mod order;
 pub mod pending;
 pub mod progress;
 pub mod setting_control;
