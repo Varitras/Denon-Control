@@ -373,7 +373,7 @@ impl Dashboard {
                 CustomRequest::Show(part) => customisation.show(&part),
                 CustomRequest::Collect(part) => customisation.collect(&part),
                 CustomRequest::Uncollect(part) => {
-                    let removed = customisation.uncollect(&part);
+                    let removed = customisation.remove_from_home(&layout, &part);
                     uncollected |= removed;
                     removed
                 }

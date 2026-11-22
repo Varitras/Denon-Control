@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, Section, TabLayout};
+use super::layout::{CustomKey, Section, SectionId, TabLayout};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Customisation {
@@ -42,8 +42,18 @@ impl Customisation {
     }
 
     /// Takes `key` off Home with every part inside it, so no row of a removed card stays behind.
-    pub fn remove_from_home(&mut self, _layout: &[TabLayout], key: &CustomKey) -> bool {
-        self.uncollect(key)
+    pub fn remove_from_home(&mut self, layout: &[TabLayout], key: &CustomKey) -> bool {
+        let mut removed = self.uncollect(key);
+        let CustomKey::Section(id) = key else {
+            return removed;
+        };
+        let sections = layout.iter().flat_map(|tab| tab.columns.iter().flatten());
+        for section in sections.filter_map(|section| find_section(section, *id)) {
+            for inner in parts_inside(section) {
+                removed |= self.uncollect(&inner);
+            }
+        }
+        removed
     }
 
     /// Whether this changed anything.
@@ -187,6 +197,26 @@ fn has_content(tab: &TabLayout) -> bool {
     tab.columns.iter().any(|column| !column.is_empty())
 }
 
+/// `section` or the sub-section `id` inside it.
+fn find_section(section: &Section, id: SectionId) -> Option<&Section> {
+    if section.id == id {
+        return Some(section);
+    }
+    section
+        .subsections
+        .iter()
+        .find_map(|subsection| find_section(subsection, id))
+}
+
+/// Every item and sub-section inside `section`, at any depth.
+fn parts_inside(section: &Section) -> Vec<CustomKey> {
+    let items = section.items.iter().cloned().map(CustomKey::Item);
+    let subsections = section.subsections.iter().flat_map(|subsection| {
+        std::iter::once(CustomKey::Section(subsection.id)).chain(parts_inside(subsection))
+    });
+    items.chain(subsections).collect()
+}
+
 /// The Home tab: every collected part under its origin card, cards in tab order, in one column;
 /// built from the full layout, so a part hidden at its origin still shows here.
 pub fn home_tab(layout: &[TabLayout], customisation: Option<&Customisation>) -> Option<TabLayout> {
@@ -253,7 +283,7 @@ mod tests {
 
     use super::*;
     use crate::model::dashboard::shown_tab;
-    use crate::model::layout::{ItemId, SectionId};
+    use crate::model::layout::ItemId;
 
     fn section(id: SectionId, items: Vec<ItemId>, subsections: Vec<Section>) -> Section {
         Section {
