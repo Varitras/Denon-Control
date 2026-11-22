@@ -2,10 +2,15 @@
 //! language switch, plus the confirmation before the whole receiver is switched off. It only
 //! reports what was asked for; the dashboard applies it.
 
-use eframe::egui::{Align, Button, Checkbox, Context, Id, Layout, Modal, Ui};
+use eframe::egui::widgets::color_picker::color_edit_button_srgb;
+use eframe::egui::{Align, Button, Checkbox, Color32, Context, Id, Layout, Modal, Ui};
 
 use super::ViewState;
+use super::theme::Tokens;
 use super::widgets::{check_box, status_dot, toggle};
+use crate::appearance::{
+    Appearance, Density, Rgb, ThemeChoice, ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
+};
 use crate::model::action::ControlId;
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::{DeviceModel, DeviceStatus};
@@ -49,6 +54,8 @@ pub enum HeaderRequest {
     AskCustomiseDefault,
     /// Store the tab the window opens on.
     StartTab(StartTab),
+    /// Apply and store how the window looks.
+    Appearance(Appearance),
 }
 
 /// What the header's customise buttons offer.
@@ -208,8 +215,87 @@ fn settings_menu(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
                 request = Some(HeaderRequest::StartTab(start_tab));
             }
         });
+        ui.menu_button(tr(view.language, Text::Appearance), |ui| {
+            if let Some(appearance) = appearance_choice(ui, view) {
+                request = Some(HeaderRequest::Appearance(appearance));
+            }
+        });
     });
     request
+}
+
+/// Light or dark, zoom, accent colour and density; the changed appearance, if any.
+fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
+    let language = view.language;
+    let current = view.appearance;
+    let mut chosen = current;
+    let themes = [
+        (ThemeChoice::System, Text::ThemeSystem),
+        (ThemeChoice::Light, Text::ThemeLight),
+        (ThemeChoice::Dark, Text::ThemeDark),
+    ];
+    for (theme, text) in themes {
+        if ui
+            .selectable_label(current.theme == theme, tr(language, text))
+            .clicked()
+        {
+            chosen.theme = theme;
+        }
+    }
+    ui.separator();
+    ui.label(tr(language, Text::Zoom));
+    ui.horizontal_wrapped(|ui| {
+        let steps = (ZOOM_MIN_PERCENT..=ZOOM_MAX_PERCENT).step_by(usize::from(ZOOM_STEP_PERCENT));
+        for percent in steps {
+            let label = format!("{percent} %");
+            if ui
+                .selectable_label(current.zoom_percent == percent, label)
+                .clicked()
+            {
+                chosen.zoom_percent = percent;
+            }
+        }
+    });
+    ui.separator();
+    ui.label(tr(language, Text::AccentColour));
+    ui.horizontal(|ui| {
+        let shown = current
+            .accent
+            .map_or_else(|| Tokens::get(ui.ctx()).accent, rgb_colour);
+        let mut channels = [shown.r(), shown.g(), shown.b()];
+        if color_edit_button_srgb(ui, &mut channels).changed() {
+            chosen.accent = Some(Rgb(channels));
+        }
+        let reset = Button::new(tr(language, Text::AccentDefault));
+        if ui.add_enabled(current.accent.is_some(), reset).clicked() {
+            chosen.accent = None;
+        }
+    });
+    ui.separator();
+    ui.label(tr(language, Text::Density));
+    let densities = [
+        (Density::Compact, Text::DensityCompact),
+        (Density::Normal, Text::DensityNormal),
+        (Density::Spacious, Text::DensitySpacious),
+    ];
+    for (density, text) in densities {
+        if ui
+            .selectable_label(current.density == density, tr(language, text))
+            .clicked()
+        {
+            chosen.density = density;
+        }
+    }
+    ui.separator();
+    if ui.button(tr(language, Text::AppearanceDefault)).clicked() {
+        chosen = Appearance::default();
+    }
+    (chosen != current).then_some(chosen)
+}
+
+fn rgb_colour(rgb: Rgb) -> Color32 {
+    let Rgb([red, green, blue]) = rgb;
+    Color32::from_rgb(red, green, blue)
 }
 
 /// "Last used", Home and every receiver tab; a tab the shown receiver lacks falls back at start.

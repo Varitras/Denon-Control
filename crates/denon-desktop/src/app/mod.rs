@@ -325,7 +325,7 @@ impl DenonApp {
                 request_repaint_at_deadline(ui.ctx(), session, now);
             }
             Content::Setup(search) => {
-                self.dashboard.follow_system_theme(ui.ctx());
+                self.dashboard.apply_appearance(ui.ctx());
                 let language = self.dashboard.view.language;
                 if search.state.phase() == &Phase::Idle {
                     let discoverer = &self.services.discoverer;
@@ -345,7 +345,7 @@ impl DenonApp {
                 self.handle_setup(actions, ui.ctx());
             }
             Content::Failed(failure) => {
-                self.dashboard.follow_system_theme(ui.ctx());
+                self.dashboard.apply_appearance(ui.ctx());
                 let language = self.dashboard.view.language;
                 let notice = failure.backup_failed.then_some(Text::SetupBackupFailed);
                 let view = failure.problem.view(notice);
