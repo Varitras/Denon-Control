@@ -4,6 +4,7 @@
 use eframe::egui::{Button, Id, Key, Modal, TextEdit, Ui};
 
 use super::discovery::{self, NoticeView};
+use super::widgets::text_field;
 use crate::text::{Language, Text, tr};
 
 const MODAL_ID: &str = "device-dialog";
@@ -76,7 +77,7 @@ fn rename_body(ui: &mut Ui, language: Language, view: &DialogView, name: &mut St
     ui.strong(tr(language, Text::RenameNewName));
     let submitted = ui
         .push_id(FIELD_SCOPE, |ui| {
-            let field = ui.add(TextEdit::singleline(name).desired_width(f32::INFINITY));
+            let field = text_field(ui, TextEdit::singleline(name).desired_width(f32::INFINITY));
             let submitted = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             // A single-line field drops the focus on Enter; with an unusable name the user
             // keeps typing, so the field takes it back.

@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use denon_core::LibrarySection;
 use eframe::egui::{Context, Theme, Ui};
 
-use crate::appearance::{ThemeChoice, ZOOM_DEFAULT_PERCENT, clamped_zoom};
+use crate::appearance::{ThemeChoice, clamped_zoom, percent_of};
 use crate::model::action::Action;
 use crate::model::customisation::{
     Customisation, can_hide, hides_home, hides_tab, reported_model, shown_layout,
@@ -169,7 +169,6 @@ impl Dashboard {
             customise.editing,
             self.view.language,
         );
-        edit.model = Some(model);
         let picked = layout::show(ui, model, &self.view, &mut edit, &mut actions);
         let requests = edit.requests;
         if let Some(tab) = picked {
@@ -510,14 +509,14 @@ impl Dashboard {
     }
 
     /// Ctrl + Plus/Minus zoom (egui's own) is kept within the allowed range and stored.
-    fn follow_keyboard_zoom(&mut self, ctx: &Context) {
+    pub fn follow_keyboard_zoom(&mut self, ctx: &Context) {
         let current = ctx.zoom_factor();
         let changed = (current - self.seen_zoom).abs() > f32::EPSILON;
         self.seen_zoom = current;
         if !changed {
             return;
         }
-        let percent = clamped_zoom(current * f32::from(ZOOM_DEFAULT_PERCENT));
+        let percent = clamped_zoom(percent_of(current));
         if percent != self.view.appearance.zoom_percent {
             self.view.appearance.zoom_percent = percent;
             self.store_state();

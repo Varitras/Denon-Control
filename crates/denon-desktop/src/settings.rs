@@ -57,8 +57,8 @@ pub struct DesktopState {
     pub dashboard_tab: Option<DashboardTab>,
     #[serde(default)]
     pub start_tab: StartTab,
-    /// How the window looks; an older file keeps today's look.
-    #[serde(default)]
+    /// How the window looks; an older file keeps today's look, a broken entry the default.
+    #[serde(default, deserialize_with = "crate::appearance::lenient")]
     pub appearance: Appearance,
     /// What the user hid or collected on Home, by receiver model.
     #[serde(default)]

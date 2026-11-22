@@ -194,7 +194,8 @@ fn edit_mode_chip(
     let sense = if enabled {
         Sense::click_and_drag()
     } else {
-        Sense::hover()
+        // A chip that cannot be hidden can still be moved.
+        Sense::DRAG
     };
     let response = ui.interact(chip.rect, ui.scope_id().with(key.key()), sense);
     let label = edit.show_label(key);

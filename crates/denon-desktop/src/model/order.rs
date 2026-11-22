@@ -141,7 +141,8 @@ pub fn place_part(
     let Some((_, from_column, from_index)) = slot_of(layout, shown, key) else {
         return false;
     };
-    let mut columns = members(layout, shown, container);
+    let before = members(layout, shown, container);
+    let mut columns = before.clone();
     columns[from_column].remove(from_index);
     let last = columns.len().saturating_sub(1);
     let to_column = target.column.min(last);
@@ -156,6 +157,10 @@ pub fn place_part(
         return false;
     };
     column.insert(index.min(column.len()), key.clone());
+    // A drop on its own place changes nothing and must not store the usual order.
+    if columns == before {
+        return false;
+    }
     store(customisation, container, &columns)
 }
 
@@ -190,18 +195,56 @@ fn moved_columns(
 ) -> Option<(Container, Vec<Vec<CustomKey>>)> {
     let container = container_of(layout, shown, key)?;
     let mut columns = members(layout, shown, container);
-    let column = columns.iter_mut().find(|column| column.contains(key))?;
-    let index = column.iter().position(|part| part == key)?;
+    let (column_index, index) = columns.iter().enumerate().find_map(|(column, parts)| {
+        let index = parts.iter().position(|part| part == key)?;
+        Some((column, index))
+    })?;
     let own_kind = kind(model, key);
     let passes = |part: &CustomKey| kind(model, part) == own_kind && !(skip_hidden && hidden(part));
+    let column = &columns[column_index];
     let neighbour = match step {
         Step::Earlier => (0..index).rev().find(|&other| passes(&column[other])),
         Step::Later => (index + 1..column.len()).find(|&other| passes(&column[other])),
-    }?;
+    };
+    let Some(neighbour) = neighbour else {
+        let shown_in_column = |part: &CustomKey| !(skip_hidden && hidden(part));
+        let remaining = columns[column_index]
+            .iter()
+            .filter(|part| *part != key && shown_in_column(part))
+            .count();
+        if remaining == 0 {
+            return None;
+        }
+        return into_next_column(container, columns, column_index, index, step);
+    };
     // Taken out and put beside the neighbour: parts of other kinds and hidden parts keep their
     // places, and the chips of a card end up together.
-    let part = column.remove(index);
-    column.insert(neighbour, part);
+    let part = columns[column_index].remove(index);
+    columns[column_index].insert(neighbour, part);
+    Some((container, columns))
+}
+
+/// At a column's edge a card continues into the neighbouring column (stacked on a narrow window
+/// they read as one); the caller makes sure its own column keeps a card on screen.
+fn into_next_column(
+    container: Container,
+    mut columns: Vec<Vec<CustomKey>>,
+    column_index: usize,
+    index: usize,
+    step: Step,
+) -> Option<(Container, Vec<Vec<CustomKey>>)> {
+    let target = match step {
+        Step::Earlier => column_index.checked_sub(1)?,
+        Step::Later => column_index + 1,
+    };
+    if target >= columns.len() {
+        return None;
+    }
+    let part = columns[column_index].remove(index);
+    match step {
+        Step::Earlier => columns[target].push(part),
+        Step::Later => columns[target].insert(0, part),
+    }
     Some((container, columns))
 }
 
