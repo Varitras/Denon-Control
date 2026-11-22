@@ -147,8 +147,8 @@ impl<'a> Edit<'a> {
     }
 
     fn is_collected(&self, key: &CustomKey) -> bool {
-        self.customisation
-            .is_some_and(|customisation| customisation.is_collected(key))
+        let untouched = Customisation::default();
+        self.customisation.unwrap_or(&untouched).is_collected(key)
     }
 
     /// Starts dragging `key` when `response` begins a drag (edit mode only).
