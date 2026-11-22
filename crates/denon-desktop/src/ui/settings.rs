@@ -2,12 +2,14 @@
 //! (a dialog of its own, so a choice does not close it).
 
 use eframe::egui::ecolor::Hsva;
-use eframe::egui::{Checkbox, Color32, Context, CornerRadius, Id, Modal, Sense, Slider, Ui, Vec2};
+use eframe::egui::{
+    Button, Checkbox, Color32, Context, CornerRadius, Id, Modal, Sense, Slider, Ui, Vec2,
+};
 
 use super::ViewState;
 use super::header::HeaderRequest;
 use super::theme::Tokens;
-use super::widgets::{check_box, framed_button};
+use super::widgets::check_box;
 use crate::appearance::{
     Appearance, Density, Rgb, ThemeChoice, ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
 };
@@ -53,7 +55,7 @@ pub fn show(ctx: &Context, view: &ViewState) -> SettingsOutcome {
             request = Some(HeaderRequest::Appearance(appearance));
         }
         ui.add_space(SECTION_GAP);
-        let close = framed_button(ui, tr(language, Text::Close), true).clicked();
+        let close = ui.button(tr(language, Text::Close)).clicked();
         (request, close)
     });
     let (request, close) = modal.inner;
@@ -102,8 +104,8 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     if let Some(accent) = accent_picker(ui, language, current.accent) {
         chosen.accent = Some(accent);
     }
-    let reset = tr(language, Text::AccentDefault);
-    if framed_button(ui, reset, current.accent.is_some()).clicked() {
+    let reset = Button::new(tr(language, Text::AccentDefault));
+    if ui.add_enabled(current.accent.is_some(), reset).clicked() {
         chosen.accent = None;
     }
     ui.separator();
@@ -124,7 +126,7 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
         }
     });
     ui.separator();
-    if framed_button(ui, tr(language, Text::AppearanceDefault), true).clicked() {
+    if ui.button(tr(language, Text::AppearanceDefault)).clicked() {
         chosen = Appearance::default();
     }
     (chosen != current).then_some(chosen)

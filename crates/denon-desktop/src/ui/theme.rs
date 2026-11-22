@@ -300,7 +300,13 @@ fn visuals(tokens: &Tokens) -> Visuals {
         tokens.text,
         small,
     );
-    visuals.widgets.inactive = widget_visuals(tokens.card, Stroke::NONE, tokens.text, small);
+    // A resting button or drop-down on a card or dialog shared the card's fill and read as text;
+    // the field fill and border set it off. Slider rails keep `bg_fill`.
+    visuals.widgets.inactive = WidgetVisuals {
+        weak_bg_fill: tokens.field,
+        bg_stroke: border,
+        ..widget_visuals(tokens.card, Stroke::NONE, tokens.text, small)
+    };
     visuals.widgets.hovered = widget_visuals(tokens.hover, border, tokens.text, small);
     visuals.widgets.active = widget_visuals(tokens.pressed, border, tokens.text, small);
     visuals.widgets.open = widget_visuals(tokens.pressed, border, tokens.text, small);
