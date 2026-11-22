@@ -91,8 +91,8 @@ fn section_contents(
 }
 
 /// The heading of a card or sub-section; zone cards are named after their zone, the signal
-/// line and the Audyssey part have none.
-/// Home can hold the sound cards of Listen and of Sound side by side; Listen's names its tab.
+/// line and the Audyssey part have none. Home can hold the sound cards of Listen and of Sound
+/// side by side, so there Listen's names its tab.
 fn section_title(id: SectionId, on_home: bool) -> Option<Text> {
     match id {
         SectionId::ListenSound if on_home => Some(Text::ListenSoundOnHome),
@@ -192,7 +192,7 @@ fn edit_mode_chip(
     let shown = !edit.is_hidden(key);
     let enabled = can_hide || !shown;
     let sense = if enabled {
-        Sense::click()
+        Sense::click_and_drag()
     } else {
         Sense::hover()
     };
@@ -205,6 +205,8 @@ fn edit_mode_chip(
     if response.clicked() {
         edit.toggle(key, !shown);
     }
+    edit.start_drag(ui, &response, key);
+    edit.drop_slot(ui, key, chip.rect, true);
     response
 }
 

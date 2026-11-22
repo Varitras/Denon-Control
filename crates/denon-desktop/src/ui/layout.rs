@@ -2,7 +2,7 @@
 //! tab row and the chosen tab (everyday controls first, the rest on tabs).
 
 use denon_core::ConnectionState;
-use eframe::egui::{Align, Layout, ScrollArea, Ui, vec2};
+use eframe::egui::{Align, Layout, ScrollArea, Sense, Ui, vec2};
 
 use super::ViewState;
 use super::customise::{Edit, HIDDEN_OPACITY};
@@ -12,7 +12,7 @@ use crate::model::action::Action;
 use crate::model::customisation::shown_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
-use crate::model::layout::{CustomKey, Section, SectionId, TabLayout, dashboard_layout};
+use crate::model::layout::{CustomKey, Section, TabLayout, dashboard_layout, spans_columns};
 use crate::text::{Text, tr};
 
 /// Below this width the Listen tab's two columns are stacked.
@@ -39,8 +39,10 @@ pub fn show(
     }
     let full = dashboard_layout(model);
     edit.layout = full.clone();
+    edit.move_layout = shown_layout(full.clone(), edit.customisation, true);
     let layout = shown_layout(full, edit.customisation, edit.editing);
     let shown = shown_tab(view.tab, &layout);
+    edit.shown = shown;
     let picked = tab_row(ui, view, edit, &layout, shown);
     edit.on_home = shown == DashboardTab::Home;
     ui.add_space(CARD_GAP);
@@ -55,6 +57,7 @@ pub fn show(
                 tab_content(ui, model, view, edit, tab_layout, actions);
             });
         });
+    edit.finish_drop(ui);
     picked
 }
 
@@ -83,6 +86,12 @@ fn tab_row(
                 .inner;
             if response.clicked() {
                 picked = Some(candidate);
+            }
+            if edit.editing && candidate != DashboardTab::Home {
+                // The tab itself senses the drag, so a click still picks it.
+                let drag = response.interact(Sense::click_and_drag());
+                edit.start_drag(ui, &drag, &key);
+                edit.drop_slot(ui, &key, response.rect, true);
             }
             edit.context_menu(&response, &key, can_hide);
             // Home is never hidden, only emptied.
@@ -129,7 +138,7 @@ fn tab_content(
 }
 
 fn split_spanning(columns: &[Vec<Section>]) -> (Vec<Section>, Vec<Vec<Section>>) {
-    let spans = |section: &Section| section.id == SectionId::SignalLine;
+    let spans = |section: &Section| spans_columns(section.id);
     let spanning = columns
         .iter()
         .flatten()

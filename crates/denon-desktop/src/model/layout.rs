@@ -312,6 +312,11 @@ pub struct TabLayout {
     pub columns: Vec<Vec<Section>>,
 }
 
+/// The signal line spans the Listen columns and is drawn above them, so it never moves.
+pub fn spans_columns(id: SectionId) -> bool {
+    id == SectionId::SignalLine
+}
+
 /// The tabs, sections and items that apply to `model` now.
 pub fn dashboard_layout(model: &DeviceModel) -> Vec<TabLayout> {
     tabs_for(model)

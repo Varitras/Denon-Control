@@ -1,13 +1,15 @@
-//! What the user hid or collected on Home, per receiver model (two receivers of one model look
-//! alike). Keys stay text, so a key from another version survives a save.
+//! What the user hid, collected on Home or reordered, per receiver model (two
+//! receivers of one model look alike). Keys stay text, so a key from another version survives a
+//! save.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, Section, SectionId, TabLayout};
+use super::layout::{CustomKey, Section, TabLayout};
+use super::order::{ordered_layout, placed, section_within};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Customisation {
@@ -16,6 +18,12 @@ pub struct Customisation {
     /// The parts shown on the Home tab as well (a copy, like favourites).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub collected: BTreeSet<String>,
+    /// Container key (a section, or the tab bar) → its parts in the user's order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub order: BTreeMap<String, Vec<String>>,
+    /// Tab key → its columns of cards in the user's order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub columns: BTreeMap<String, Vec<Vec<String>>>,
 }
 
 impl Customisation {
@@ -48,7 +56,7 @@ impl Customisation {
             return removed;
         };
         let sections = layout.iter().flat_map(|tab| tab.columns.iter().flatten());
-        for section in sections.filter_map(|section| find_section(section, *id)) {
+        for section in sections.filter_map(|section| section_within(section, *id)) {
             for inner in parts_inside(section) {
                 removed |= self.uncollect(&inner);
             }
@@ -67,7 +75,10 @@ impl Customisation {
 
     /// Nothing hidden and nothing collected: the normal view.
     pub fn is_empty(&self) -> bool {
-        self.hidden.is_empty() && self.collected.is_empty()
+        self.hidden.is_empty()
+            && self.collected.is_empty()
+            && self.order.is_empty()
+            && self.columns.is_empty()
     }
 
     fn keeps_tab(&self, tab: &TabLayout) -> bool {
@@ -202,19 +213,8 @@ pub fn can_collect(key: &CustomKey) -> bool {
     !matches!(key, CustomKey::Tab(_))
 }
 
-/// `section` or the sub-section `id` inside it.
-fn find_section(section: &Section, id: SectionId) -> Option<&Section> {
-    if section.id == id {
-        return Some(section);
-    }
-    section
-        .subsections
-        .iter()
-        .find_map(|subsection| find_section(subsection, id))
-}
-
 /// Every item and sub-section inside `section`, at any depth.
-fn parts_inside(section: &Section) -> Vec<CustomKey> {
+pub fn parts_inside(section: &Section) -> Vec<CustomKey> {
     let items = section.items.iter().cloned().map(CustomKey::Item);
     let subsections = section.subsections.iter().flat_map(|subsection| {
         std::iter::once(CustomKey::Section(subsection.id)).chain(parts_inside(subsection))
@@ -226,23 +226,33 @@ fn parts_inside(section: &Section) -> Vec<CustomKey> {
 /// built from the full layout, so a part hidden at its origin still shows here.
 pub fn home_tab(layout: &[TabLayout], customisation: Option<&Customisation>) -> Option<TabLayout> {
     let customisation = customisation?;
-    let cards: Vec<Section> = layout
+    let collected: Vec<Section> = layout
         .iter()
         .flat_map(|tab| tab.columns.iter().flatten())
         .filter_map(|section| customisation.collected_section(section))
         .collect();
+    let home_order: Vec<String> = customisation
+        .columns
+        .get(&CustomKey::Tab(DashboardTab::Home).key())
+        .map(|columns| columns.iter().flatten().cloned().collect())
+        .unwrap_or_default();
+    let cards = placed(&collected, &home_order, |card| {
+        CustomKey::Section(card.id).key()
+    });
     (!cards.is_empty()).then(|| TabLayout {
         tab: DashboardTab::Home,
         columns: vec![cards],
     })
 }
 
-/// The tabs to draw: Home first, then the receiver tabs (all of them while editing).
+/// The tabs to draw in the user's order: Home first, then the receiver tabs (all of them while
+/// editing).
 pub fn shown_layout(
     full: Vec<TabLayout>,
     customisation: Option<&Customisation>,
     editing: bool,
 ) -> Vec<TabLayout> {
+    let full = ordered_layout(full, customisation);
     let home = home_tab(&full, customisation);
     let receiver_tabs = if editing {
         full
@@ -288,7 +298,7 @@ mod tests {
 
     use super::*;
     use crate::model::dashboard::shown_tab;
-    use crate::model::layout::ItemId;
+    use crate::model::layout::{ItemId, SectionId};
 
     fn section(id: SectionId, items: Vec<ItemId>, subsections: Vec<Section>) -> Section {
         Section {
@@ -661,6 +671,43 @@ mod tests {
         ]);
         assert!(customisation.remove_from_home(&layout(), &CustomKey::Section(SectionId::Sound)));
         assert_eq!(home_tab(&layout(), Some(&customisation)), None);
+    }
+
+    #[test]
+    fn home_cards_follow_the_home_order() {
+        let customisation = Customisation {
+            columns: BTreeMap::from([(
+                "tab.home".to_owned(),
+                vec![vec![
+                    "section.sound".to_owned(),
+                    "section.main_zone".to_owned(),
+                ]],
+            )]),
+            ..collecting(&[
+                CustomKey::Item(ItemId::Power(Zone::Main)),
+                CustomKey::Item(ItemId::SoundMode),
+            ])
+        };
+        let home = home(&customisation);
+        let cards: Vec<SectionId> = home.columns.iter().flatten().map(|card| card.id).collect();
+        assert_eq!(cards, [SectionId::Sound, SectionId::MainZone]);
+    }
+
+    /// One row order per card: a card reordered on its tab looks the same on Home.
+    #[test]
+    fn rows_on_home_follow_the_origin_card_order() {
+        let customisation = Customisation {
+            order: BTreeMap::from([(
+                "section.main_zone".to_owned(),
+                vec!["item.volume.main".to_owned(), "item.power.main".to_owned()],
+            )]),
+            ..collecting(&[CustomKey::Section(SectionId::MainZone)])
+        };
+        let shown = shown_layout(layout(), Some(&customisation), false);
+        assert_eq!(
+            shown[0].columns[0][0].items,
+            [ItemId::Volume(Zone::Main), ItemId::Power(Zone::Main)]
+        );
     }
 
     #[test]

@@ -26,6 +26,7 @@ use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
 use crate::model::layout::{TabLayout, dashboard_layout};
 use crate::model::library::LibraryQuestion;
+use crate::model::order::{move_part, place_part};
 use crate::model::sources::SourcesRead;
 use crate::settings::{DesktopState, RECEIVER_NAMES_BY_DEFAULT, StartTab, load_state, save_state};
 use crate::text::Language;
@@ -159,6 +160,7 @@ impl Dashboard {
             customise.editing,
             self.view.language,
         );
+        edit.model = Some(model);
         let picked = layout::show(ui, model, &self.view, &mut edit, &mut actions);
         let requests = edit.requests;
         if let Some(tab) = picked {
@@ -376,6 +378,27 @@ impl Dashboard {
                     let removed = customisation.remove_from_home(&layout, &part);
                     uncollected |= removed;
                     removed
+                }
+                CustomRequest::Move {
+                    key,
+                    step,
+                    shown,
+                    skip_hidden,
+                } => {
+                    let move_layout = shown_layout(layout.clone(), Some(customisation), true);
+                    move_part(
+                        customisation,
+                        model,
+                        &move_layout,
+                        shown,
+                        &key,
+                        step,
+                        skip_hidden,
+                    )
+                }
+                CustomRequest::Place { key, shown, target } => {
+                    let move_layout = shown_layout(layout.clone(), Some(customisation), true);
+                    place_part(customisation, &move_layout, shown, &key, &target)
                 }
                 CustomRequest::StartEditing => {
                     self.customising = true;

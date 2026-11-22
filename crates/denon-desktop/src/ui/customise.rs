@@ -2,14 +2,16 @@
 //! section, row and chip, and the edit mode's checkboxes.
 
 use eframe::egui::{
-    Align, Button, Checkbox, Layout, Popup, Response, Role, SetOpenCommand, Ui, UiBuilder,
-    WidgetInfo,
+    Align, Button, Checkbox, DragAndDrop, Id, LayerId, Layout, Order, Popup, Rect, Response, Role,
+    Sense, SetOpenCommand, Stroke, Ui, UiBuilder, Vec2, WidgetInfo,
 };
 
 use super::widgets::check_box;
 use crate::model::customisation::{Customisation, can_collect, can_hide};
 use crate::model::dashboard::DashboardTab;
-use crate::model::layout::{CustomKey, PartName, TabLayout, part_name};
+use crate::model::device::DeviceModel;
+use crate::model::layout::{CustomKey, PartName, TabLayout, is_chip, part_name};
+use crate::model::order::{Container, Placement, Step, accepts, can_move, container_of, slot_of};
 use crate::text::{Language, Text, tr};
 
 /// Hidden parts in edit mode are drawn this faint.
@@ -22,6 +24,20 @@ pub enum CustomRequest {
     Show(CustomKey),
     Collect(CustomKey),
     Uncollect(CustomKey),
+    /// A menu move of `key` as drawn on the `shown` tab; `skip_hidden` passes over hidden
+    /// neighbours outside the edit mode, so every click shows.
+    Move {
+        key: CustomKey,
+        step: Step,
+        shown: DashboardTab,
+        skip_hidden: bool,
+    },
+    /// A drop of `key`, dragged on the `shown` tab, into `target`.
+    Place {
+        key: CustomKey,
+        shown: DashboardTab,
+        target: Placement,
+    },
     StartEditing,
 }
 
@@ -46,6 +62,47 @@ pub struct Edit<'a> {
     pub on_home: bool,
     /// The outermost collected part being drawn: removing it is what takes a row off Home.
     collected_part: Option<CustomKey>,
+    /// The shown receiver: chips and rows move past their own kind only.
+    pub model: Option<&'a DeviceModel>,
+    /// The tab drawn now; a collected card moves in Home's order or in its own tab's.
+    pub shown: DashboardTab,
+    /// The ordered layout with Home and nothing hidden, which moves work on.
+    pub move_layout: Vec<TabLayout>,
+    /// The slot a dragged part hovers in this frame.
+    drop_target: Option<Placement>,
+}
+
+/// Size of the drag handle beside a part's checkbox in the edit mode.
+const HANDLE_SIZE: Vec2 = Vec2::new(12.0, 18.0);
+const HANDLE_DOT_RADIUS: f32 = 1.5;
+const HANDLE_DOT_GAP: f32 = 5.0;
+const DROP_LINE_WIDTH: f32 = 2.0;
+/// Where the slot hovered in the last frame is kept: on the frame of the release the pointer
+/// may already be gone.
+const DROP_TARGET_ID: &str = "customise-drop-target";
+
+/// A part being dragged in the edit mode.
+#[derive(Clone, Debug)]
+struct DragPart {
+    key: CustomKey,
+}
+
+/// The move entries a part's menu offers.
+struct Moves {
+    offered: bool,
+    earlier: bool,
+    later: bool,
+    /// Chips and tabs sit side by side: "left" and "right" instead of "up" and "down".
+    sideways: bool,
+}
+
+impl Moves {
+    const NONE: Self = Self {
+        offered: false,
+        earlier: false,
+        later: false,
+        sideways: false,
+    };
 }
 
 impl<'a> Edit<'a> {
@@ -66,6 +123,10 @@ impl<'a> Edit<'a> {
             faint_part: None,
             on_home: false,
             collected_part: None,
+            model: None,
+            shown: DashboardTab::default(),
+            move_layout: Vec::new(),
+            drop_target: None,
         }
     }
 
@@ -87,6 +148,152 @@ impl<'a> Edit<'a> {
     fn is_collected(&self, key: &CustomKey) -> bool {
         self.customisation
             .is_some_and(|customisation| customisation.is_collected(key))
+    }
+
+    /// Starts dragging `key` when `response` begins a drag (edit mode only).
+    pub fn start_drag(&self, ui: &Ui, response: &Response, key: &CustomKey) {
+        if !response.drag_started() {
+            return;
+        }
+        if container_of(&self.move_layout, self.shown, key).is_none() {
+            return;
+        }
+        let part = DragPart { key: key.clone() };
+        DragAndDrop::set_payload(ui.ctx(), part);
+    }
+
+    /// The handle that drags a row, card or sub-section; controls inside the part stay as they
+    /// are.
+    fn drag_handle(&self, ui: &mut Ui, key: &CustomKey) {
+        if container_of(&self.move_layout, self.shown, key).is_none() {
+            return;
+        }
+        let (rect, response) = ui.allocate_exact_size(HANDLE_SIZE, Sense::drag());
+        let label = format!(
+            "{}: {}",
+            tr(self.language, Text::DragHandle),
+            self.name(key)
+        );
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+        let colour = ui.visuals().weak_text_color();
+        for row in [-1.0, 0.0, 1.0] {
+            for column in [-0.5, 0.5] {
+                let dot = rect.center() + Vec2::new(column, row) * HANDLE_DOT_GAP;
+                ui.painter().circle_filled(dot, HANDLE_DOT_RADIUS, colour);
+            }
+        }
+        self.start_drag(ui, &response, key);
+    }
+
+    /// While a part of the same container is dragged over `rect` (the part `key`), marks where
+    /// it would land: before or after `key`, left or right when `sideways`.
+    pub fn drop_slot(&mut self, ui: &Ui, key: &CustomKey, rect: Rect, sideways: bool) {
+        let Some(dragged) = DragAndDrop::payload::<DragPart>(ui.ctx()) else {
+            return;
+        };
+        let Some(pointer) = ui
+            .ctx()
+            .pointer_latest_pos()
+            .filter(|pointer| rect.contains(*pointer))
+        else {
+            return;
+        };
+        let Some(model) = self.model else {
+            return;
+        };
+        if !accepts(model, &self.move_layout, self.shown, &dragged.key, key) {
+            return;
+        }
+        let Some((container, column, index)) = slot_of(&self.move_layout, self.shown, key) else {
+            return;
+        };
+        let after = if sideways {
+            pointer.x > rect.center().x
+        } else {
+            pointer.y > rect.center().y
+        };
+        let stroke = Stroke::new(DROP_LINE_WIDTH, ui.visuals().selection.bg_fill);
+        let painter = ui
+            .ctx()
+            .layer_painter(LayerId::new(Order::Foreground, Id::unique(DROP_TARGET_ID)));
+        match (sideways, after) {
+            (true, false) => painter.vline(rect.left(), rect.y_range(), stroke),
+            (true, true) => painter.vline(rect.right(), rect.y_range(), stroke),
+            (false, false) => painter.hline(rect.x_range(), rect.top(), stroke),
+            (false, true) => painter.hline(rect.x_range(), rect.bottom(), stroke),
+        };
+        self.drop_target = Some(Placement {
+            container,
+            column,
+            index: index + usize::from(after),
+        });
+    }
+
+    /// Ends a drag: on release the part goes to the slot hovered last.
+    pub fn finish_drop(&mut self, ui: &Ui) {
+        let Some(dragged) = DragAndDrop::payload::<DragPart>(ui.ctx()) else {
+            return;
+        };
+        let id = Id::unique(DROP_TARGET_ID);
+        if ui.ctx().pointer_latest_pos().is_some() {
+            ui.data_mut(|data| data.insert_temp(id, self.drop_target));
+        }
+        if !ui.input(|input| input.pointer.any_released()) {
+            return;
+        }
+        let target = ui
+            .data_mut(|data| data.remove_temp::<Option<Placement>>(id))
+            .flatten();
+        DragAndDrop::clear_payload(ui.ctx());
+        if let Some(target) = target {
+            self.requests.push(CustomRequest::Place {
+                key: dragged.key.clone(),
+                shown: self.shown,
+                target,
+            });
+        }
+    }
+
+    /// On Home nothing is hidden, so there a menu move passes every neighbour.
+    fn skips_hidden(&self) -> bool {
+        !self.editing && !self.on_home
+    }
+
+    fn moves(&self, key: &CustomKey) -> Moves {
+        let Some(model) = self.model else {
+            return Moves::NONE;
+        };
+        let Some(container) = container_of(&self.move_layout, self.shown, key) else {
+            return Moves::NONE;
+        };
+        let skip_hidden = self.skips_hidden();
+        let can = |step| {
+            can_move(
+                self.customisation,
+                model,
+                &self.move_layout,
+                self.shown,
+                key,
+                step,
+                skip_hidden,
+            )
+        };
+        let chip = matches!(key, CustomKey::Item(item) if is_chip(model, item));
+        Moves {
+            offered: true,
+            earlier: can(Step::Earlier),
+            later: can(Step::Later),
+            sideways: chip || container == Container::TabBar,
+        }
+    }
+
+    fn push_move(&mut self, key: &CustomKey, step: Step) {
+        self.requests.push(CustomRequest::Move {
+            key: key.clone(),
+            step,
+            shown: self.shown,
+            skip_hidden: self.skips_hidden(),
+        });
     }
 
     /// Hiding is offered on the receiver tabs only; Home goes once it is emptied.
@@ -156,6 +363,7 @@ impl<'a> Edit<'a> {
             .collected_part
             .clone()
             .or_else(|| self.is_collected(key).then(|| key.clone()));
+        let moves = self.moves(key);
         Popup::menu(response)
             .open_memory(command)
             .at_pointer_fixed()
@@ -180,6 +388,21 @@ impl<'a> Edit<'a> {
                     }
                 } else if collects && ui.button(tr(self.language, Text::AddToHome)).clicked() {
                     self.requests.push(CustomRequest::Collect(key.clone()));
+                }
+                if moves.offered {
+                    let (earlier, later) = if moves.sideways {
+                        (Text::MoveLeft, Text::MoveRight)
+                    } else {
+                        (Text::MoveUp, Text::MoveDown)
+                    };
+                    let earlier = Button::new(tr(self.language, earlier));
+                    if ui.add_enabled(moves.earlier, earlier).clicked() {
+                        self.push_move(key, Step::Earlier);
+                    }
+                    let later = Button::new(tr(self.language, later));
+                    if ui.add_enabled(moves.later, later).clicked() {
+                        self.push_move(key, Step::Later);
+                    }
                 }
                 if self.editing {
                     return;
@@ -241,6 +464,7 @@ impl<'a> Edit<'a> {
         let fades = self.fades(key);
         let response = ui
             .horizontal_top(|ui| {
+                self.drag_handle(ui, key);
                 if checkbox {
                     self.show_checkbox(ui, key, can_hide);
                 }
@@ -256,6 +480,7 @@ impl<'a> Edit<'a> {
                 })
             })
             .inner;
+        self.drop_slot(ui, key, response.rect, false);
         self.context_menu(&response, key, can_hide);
     }
 }

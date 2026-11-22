@@ -233,7 +233,7 @@ and keeps its files next to the executable:
 | `config.toml` | The receivers, in the format shown above. Read at start; written by the setup screen and by the device menu (see below). |
 | `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every change the app makes to it and by **Set up again**. Never overwritten or deleted by the app. |
 | `denon-desktop.log` | Log; when the app starts, a file above 1 MB is first rolled to `denon-desktop.log.1`. |
-| `denon-desktop.state.toml` | The chosen language, whether names from the receiver are shown, the dashboard tab shown last, the tab to open at start, and what you hid or put on Home (per receiver model). |
+| `denon-desktop.state.toml` | The chosen language, whether names from the receiver are shown, the dashboard tab shown last, the tab to open at start, and what you hid, put on Home or reordered (per receiver model). |
 
 The app needs no file editing, and the setup and message screens have the **DE | EN** switch
 too. Without a `config.toml` it opens the setup screen, which searches the local network by
@@ -324,6 +324,15 @@ to every receiver of the same model, and **Default** clears it together with wha
 **Settings** → **Open at start** chooses the tab the window opens with: **Last used** (as before),
 **Home** or one of the other tabs. If that tab is missing on the receiver shown, the first tab
 opens.
+
+You can change the order, too. Right-click a row, a section, a labelled box or a tab and choose
+**Move up** or **Move down** (**Move left** or **Move right** for labelled boxes and tabs), or
+press **Customise** and drag a row or section by the dots beside its check box, or a labelled box
+or tab itself, to its new place; a line shows where it will land. Rows stay in their section,
+labelled boxes among the boxes of their section, sections in their tab (on Listen also in the
+other column), tabs in the tab bar; Home stays first. Home has its own order of sections, while
+the rows of a section look the same everywhere. The order applies to every receiver of the same
+model, and **Default** resets it together with the rest.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter
