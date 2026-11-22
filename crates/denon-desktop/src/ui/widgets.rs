@@ -869,9 +869,9 @@ mod tests {
         assert!(!strokes.contains(&egui::Color32::BLACK), "{strokes:?}");
     }
 
-    /// On a dialog, whose fill is the card's, a resting button looked like plain text.
+    /// On a card or dialog, whose fill a resting button shared, buttons looked like plain text.
     #[test]
-    fn a_framed_button_stands_out_from_the_card() {
+    fn a_button_stands_out_from_the_card() {
         for dark in [true, false] {
             let tokens = if dark {
                 Tokens::dark()
@@ -879,7 +879,7 @@ mod tests {
                 Tokens::light()
             };
             let fills = fills_of(dark, |ui| {
-                framed_button(ui, "Close", true);
+                ui.button("Close");
             });
             assert!(fills.contains(&tokens.field), "dark={dark}: {fills:?}");
         }
