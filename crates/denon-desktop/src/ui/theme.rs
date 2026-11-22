@@ -418,6 +418,17 @@ mod tests {
         }
     }
 
+    /// egui's text override would win over the selection colour: selected tabs and entries
+    /// were drawn in the normal text colour on the accent.
+    #[test]
+    fn selected_text_takes_the_accent_text_colour() {
+        let (ctx, tokens) = tokens_for(&with_accent([0xff, 0xd4, 0x00]), true);
+        let visuals = ctx.global_style().visuals.clone();
+        assert_eq!(visuals.override_text_color, None);
+        assert_eq!(visuals.text_color(), tokens.text);
+        assert_eq!(visuals.selection.stroke.color, Color32::BLACK);
+    }
+
     #[test]
     fn a_dark_accent_gets_white_text() {
         let (_, tokens) = tokens_for(&with_accent([0x20, 0x20, 0x60]), false);

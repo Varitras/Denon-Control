@@ -151,6 +151,13 @@ mod tests {
         assert_eq!(clamped_zoom(100.0), 100);
     }
 
+    /// A hand-edited `nan` made the zoom 0 and the window crash at every start.
+    #[test]
+    fn a_non_finite_zoom_is_the_default() {
+        assert_eq!(clamped_zoom(f32::NAN), ZOOM_DEFAULT_PERCENT);
+        assert_eq!(clamped_zoom(f32::INFINITY), ZOOM_DEFAULT_PERCENT);
+    }
+
     #[test]
     fn density_factors() {
         assert_eq!(Density::Compact.factor(), 0.75);
