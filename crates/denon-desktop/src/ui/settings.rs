@@ -2,14 +2,12 @@
 //! (a dialog of its own, so a choice does not close it).
 
 use eframe::egui::ecolor::Hsva;
-use eframe::egui::{
-    Button, Checkbox, Color32, Context, CornerRadius, Id, Modal, Sense, Slider, Ui, Vec2,
-};
+use eframe::egui::{Checkbox, Color32, Context, CornerRadius, Id, Modal, Sense, Slider, Ui, Vec2};
 
 use super::ViewState;
 use super::header::HeaderRequest;
 use super::theme::Tokens;
-use super::widgets::check_box;
+use super::widgets::{check_box, framed_button};
 use crate::appearance::{
     Appearance, Density, Rgb, ThemeChoice, ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
 };
@@ -55,7 +53,7 @@ pub fn show(ctx: &Context, view: &ViewState) -> SettingsOutcome {
             request = Some(HeaderRequest::Appearance(appearance));
         }
         ui.add_space(SECTION_GAP);
-        let close = ui.button(tr(language, Text::Close)).clicked();
+        let close = framed_button(ui, tr(language, Text::Close), true).clicked();
         (request, close)
     });
     let (request, close) = modal.inner;
@@ -75,14 +73,16 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
         (ThemeChoice::Light, Text::ThemeLight),
         (ThemeChoice::Dark, Text::ThemeDark),
     ];
-    for (theme, text) in themes {
-        if ui
-            .selectable_label(current.theme == theme, tr(language, text))
-            .clicked()
-        {
-            chosen.theme = theme;
+    ui.horizontal_wrapped(|ui| {
+        for (theme, text) in themes {
+            if ui
+                .selectable_label(current.theme == theme, tr(language, text))
+                .clicked()
+            {
+                chosen.theme = theme;
+            }
         }
-    }
+    });
     ui.separator();
     ui.label(tr(language, Text::Zoom));
     ui.horizontal_wrapped(|ui| {
@@ -102,8 +102,8 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     if let Some(accent) = accent_picker(ui, language, current.accent) {
         chosen.accent = Some(accent);
     }
-    let reset = Button::new(tr(language, Text::AccentDefault));
-    if ui.add_enabled(current.accent.is_some(), reset).clicked() {
+    let reset = tr(language, Text::AccentDefault);
+    if framed_button(ui, reset, current.accent.is_some()).clicked() {
         chosen.accent = None;
     }
     ui.separator();
@@ -113,16 +113,18 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
         (Density::Normal, Text::DensityNormal),
         (Density::Spacious, Text::DensitySpacious),
     ];
-    for (density, text) in densities {
-        if ui
-            .selectable_label(current.density == density, tr(language, text))
-            .clicked()
-        {
-            chosen.density = density;
+    ui.horizontal_wrapped(|ui| {
+        for (density, text) in densities {
+            if ui
+                .selectable_label(current.density == density, tr(language, text))
+                .clicked()
+            {
+                chosen.density = density;
+            }
         }
-    }
+    });
     ui.separator();
-    if ui.button(tr(language, Text::AppearanceDefault)).clicked() {
+    if framed_button(ui, tr(language, Text::AppearanceDefault), true).clicked() {
         chosen = Appearance::default();
     }
     (chosen != current).then_some(chosen)

@@ -41,7 +41,11 @@ const CARD_GAP: f32 = 12.0;
 /// A button that keeps a visible frame on a card or dialog, whose fill the theme's resting
 /// buttons share.
 pub fn framed_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
-    ui.add_enabled(enabled, Button::new(text))
+    let tokens = Tokens::get(ui.ctx());
+    let button = Button::new(text)
+        .fill(tokens.field)
+        .stroke(Stroke::new(1.0, tokens.field_border));
+    ui.add_enabled(enabled, button)
 }
 
 /// A single-line text field whose focus outline stays visible whatever the accent.
