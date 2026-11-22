@@ -257,7 +257,9 @@ fn visuals(tokens: &Tokens) -> Visuals {
         color: Color32::from_black_alpha(SHADOW_ALPHA),
     };
 
-    visuals.override_text_color = Some(tokens.text);
+    // No override: it would win over `selection.stroke`, the text colour on the accent. Labels get
+    // their colour from the non-interactive widget state instead.
+    visuals.override_text_color = None;
     visuals.panel_fill = tokens.canvas;
     visuals.window_fill = tokens.card;
     visuals.window_stroke = Stroke::new(1.0, tokens.card_border);
@@ -279,7 +281,7 @@ fn visuals(tokens: &Tokens) -> Visuals {
     visuals.widgets.noninteractive = widget_visuals(
         tokens.card,
         Stroke::new(1.0, tokens.separator),
-        tokens.text_dim,
+        tokens.text,
         small,
     );
     visuals.widgets.inactive = widget_visuals(tokens.card, Stroke::NONE, tokens.text, small);

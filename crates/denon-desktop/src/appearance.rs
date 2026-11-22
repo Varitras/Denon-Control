@@ -131,6 +131,9 @@ fn lenient_zoom<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u16, D::Er
 
 /// `percent` within the allowed range, rounded to the zoom step.
 pub fn clamped_zoom(percent: f32) -> u16 {
+    if !percent.is_finite() {
+        return ZOOM_DEFAULT_PERCENT;
+    }
     let step = f32::from(ZOOM_STEP_PERCENT);
     let rounded = (percent / step).round() * step;
     let clamped = rounded.clamp(f32::from(ZOOM_MIN_PERCENT), f32::from(ZOOM_MAX_PERCENT));

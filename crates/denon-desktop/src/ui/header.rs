@@ -2,8 +2,11 @@
 //! language switch, plus the confirmation before the whole receiver is switched off. It only
 //! reports what was asked for; the dashboard applies it.
 
-use eframe::egui::widgets::color_picker::color_edit_button_srgb;
-use eframe::egui::{Align, Button, Checkbox, Color32, Context, Id, Layout, Modal, Ui};
+use eframe::egui::ecolor::Hsva;
+use eframe::egui::{
+    Align, Button, Checkbox, Color32, Context, CornerRadius, Id, Layout, Modal, Sense, Slider, Ui,
+    Vec2,
+};
 
 use super::ViewState;
 use super::theme::Tokens;
@@ -21,6 +24,10 @@ const LANGUAGE_SEPARATOR: &str = "|";
 const POWER_OFF_CONFIRMATION_ID: &str = "system-power-off-confirmation";
 const SPEAKER_PRESET_CONFIRMATION_ID: &str = "speaker-preset-confirmation";
 const CUSTOMISE_DEFAULT_CONFIRMATION_ID: &str = "customise-default-confirmation";
+/// Where the accent being dragged is kept until the drag ends.
+const ACCENT_EDIT_ID: &str = "accent-being-edited";
+const ACCENT_SWATCH_SIZE: Vec2 = Vec2::new(48.0, 16.0);
+const ACCENT_SWATCH_RADIUS: u8 = 3;
 /// A label-only modal is as wide as its text; this keeps the question readable.
 const CONFIRMATION_MINIMUM_WIDTH: f32 = 320.0;
 const CONFIRMATION_BUTTON_GAP: f32 = 12.0;
@@ -258,19 +265,13 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     });
     ui.separator();
     ui.label(tr(language, Text::AccentColour));
-    ui.horizontal(|ui| {
-        let shown = current
-            .accent
-            .map_or_else(|| Tokens::get(ui.ctx()).accent, rgb_colour);
-        let mut channels = [shown.r(), shown.g(), shown.b()];
-        if color_edit_button_srgb(ui, &mut channels).changed() {
-            chosen.accent = Some(Rgb(channels));
-        }
-        let reset = Button::new(tr(language, Text::AccentDefault));
-        if ui.add_enabled(current.accent.is_some(), reset).clicked() {
-            chosen.accent = None;
-        }
-    });
+    if let Some(accent) = accent_picker(ui, language, current.accent) {
+        chosen.accent = Some(accent);
+    }
+    let reset = Button::new(tr(language, Text::AccentDefault));
+    if ui.add_enabled(current.accent.is_some(), reset).clicked() {
+        chosen.accent = None;
+    }
     ui.separator();
     ui.label(tr(language, Text::Density));
     let densities = [
@@ -291,6 +292,45 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
         chosen = Appearance::default();
     }
     (chosen != current).then_some(chosen)
+}
+
+/// Hue, saturation and brightness sliders with a swatch, drawn inside the menu: egui keeps one
+/// popup per window, so its colour button would close the menu. A colour is chosen when a drag
+/// ends (or on a click or key), so a drag does not write the state file every frame.
+fn accent_picker(ui: &mut Ui, language: Language, current: Option<Rgb>) -> Option<Rgb> {
+    let id = Id::unique(ACCENT_EDIT_ID);
+    let shown = current.map_or_else(|| Tokens::get(ui.ctx()).accent, rgb_colour);
+    let mut hsva = ui
+        .data(|data| data.get_temp::<Hsva>(id))
+        .unwrap_or_else(|| Hsva::from(shown));
+    let mut dragging = false;
+    let mut chosen = false;
+    let (swatch, _) = ui.allocate_exact_size(ACCENT_SWATCH_SIZE, Sense::hover());
+    ui.painter().rect_filled(
+        swatch,
+        CornerRadius::same(ACCENT_SWATCH_RADIUS),
+        Color32::from(hsva),
+    );
+    let channels = [
+        (&mut hsva.h, Text::AccentHue),
+        (&mut hsva.s, Text::AccentSaturation),
+        (&mut hsva.v, Text::AccentBrightness),
+    ];
+    for (value, text) in channels {
+        let slider = Slider::new(value, 0.0..=1.0)
+            .show_value(false)
+            .text(tr(language, text));
+        let response = ui.add(slider);
+        dragging |= response.dragged();
+        chosen |= response.drag_stopped() || (response.changed() && !response.dragged());
+    }
+    if dragging {
+        ui.data_mut(|data| data.insert_temp(id, hsva));
+    } else {
+        ui.data_mut(|data| data.remove_temp::<Hsva>(id));
+    }
+    let colour = Color32::from(hsva);
+    chosen.then_some(Rgb([colour.r(), colour.g(), colour.b()]))
 }
 
 fn rgb_colour(rgb: Rgb) -> Color32 {
