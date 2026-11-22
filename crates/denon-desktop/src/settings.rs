@@ -145,7 +145,7 @@ dashboard_tab = \"sound\"
         assert_eq!(state.language, Some(Language::German));
         assert_eq!(state.dashboard_tab, Some(DashboardTab::Sound));
         assert!(state.customisations.is_empty());
-        assert_eq!(state.start_tab, StartTab::LastUsed);
+        assert_eq!(state.start_tab, StartTab::Tab(DashboardTab::Home));
     }
 
     #[test]

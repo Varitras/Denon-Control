@@ -4837,3 +4837,42 @@ fn settings_open_a_dialog_that_stays_open_after_a_choice() {
             .is_none()
     );
 }
+
+fn with_active_speakers() -> DeviceModel {
+    let mut model = with_speaker_map(0);
+    if let Some(map) = model.state.speaker_map.as_mut() {
+        map.active_speakers = vec![cell("FL", 0, 1, 1, true)];
+    }
+    model
+}
+
+/// A fresh start shows Home with the main zone and the speaker view.
+#[test]
+fn a_fresh_start_opens_home_with_main_zone_and_speakers() {
+    let harness = harness(vec![with_active_speakers()], WIDE);
+    assert!(tab_is_chosen(&harness, Text::TabHome));
+    assert!(harness.query_by_label(english(Text::MainZone)).is_some());
+    assert!(
+        harness
+            .query_by_label(english(Text::ActiveSpeakers))
+            .is_some()
+    );
+}
+
+#[test]
+fn default_brings_the_default_home_back() {
+    let mut harness = harness(vec![with_active_speakers()], WIDE);
+    pick_from_context_menu(&mut harness, english(Text::MainZone), Text::RemoveFromHome);
+    assert!(harness.query_by_label(english(Text::MainZone)).is_none());
+    start_customising(&mut harness);
+    harness
+        .get_by_label(english(Text::CustomiseDefault))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_label(english(Text::CustomiseResetConfirm))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    open_tab(&mut harness, Text::TabHome);
+    assert!(harness.query_by_label(english(Text::MainZone)).is_some());
+}

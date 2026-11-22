@@ -710,6 +710,36 @@ mod tests {
         );
     }
 
+    /// Home is set up with the main zone and the speaker view until changed.
+    #[test]
+    fn home_holds_the_default_parts_until_changed() {
+        let home = home_tab(&layout(), None).expect("a default Home");
+        let cards: Vec<SectionId> = home.columns.iter().flatten().map(|card| card.id).collect();
+        assert_eq!(cards, [SectionId::MainZone]);
+        let untouched = Customisation::default();
+        assert!(untouched.is_collected(&CustomKey::Section(SectionId::ActiveSpeakers)));
+        assert!(untouched.is_empty());
+    }
+
+    #[test]
+    fn an_emptied_home_stays_empty() {
+        let mut customisation = Customisation::default();
+        assert!(customisation.uncollect(&CustomKey::Section(SectionId::MainZone)));
+        assert!(customisation.uncollect(&CustomKey::Section(SectionId::ActiveSpeakers)));
+        assert_eq!(home_tab(&layout(), Some(&customisation)), None);
+        assert!(!customisation.is_empty());
+        assert!(hides_home(Some(&customisation)));
+        assert!(!hides_home(None));
+    }
+
+    #[test]
+    fn collecting_keeps_the_default_parts() {
+        let mut customisation = Customisation::default();
+        customisation.collect(&CustomKey::Item(ItemId::Lfe));
+        assert!(customisation.is_collected(&CustomKey::Section(SectionId::MainZone)));
+        assert!(customisation.is_collected(&CustomKey::Item(ItemId::Lfe)));
+    }
+
     #[test]
     fn shown_layout_puts_home_first() {
         let customisation = collecting(&[CustomKey::Item(ItemId::Lfe)]);
