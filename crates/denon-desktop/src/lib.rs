@@ -41,7 +41,7 @@ pub struct Dashboard {
     /// Position of the shown device in the list passed to [`Dashboard::show`].
     pub selected: usize,
     pub view: ViewState,
-    /// What the user hid, by receiver model.
+    /// What the user hid or collected on Home, by receiver model.
     pub customisations: BTreeMap<String, Customisation>,
     /// The edit mode for hiding parts of the dashboard; not remembered between runs.
     customising: bool,
@@ -51,7 +51,9 @@ pub struct Dashboard {
     /// Settle the tab once the shown receiver's model is known: at start (the stored tab may be
     /// hidden), after the app switched receivers while customising, and when the edit mode ended
     /// while the edited receiver's model was unknown.
-    settle_pending: Option<SettleReason>,
+    settle_pending: bool,
+    /// A tab was picked in edit mode; it is remembered when the edit mode ends.
+    picked_while_customising: bool,
     /// The receiver model whose customisation the "Default" confirmation was opened for.
     confirming_default: Option<String>,
     /// Where the remembered choices (`denon-desktop.state.toml`) are stored.
@@ -85,14 +87,6 @@ pub struct Dashboard {
     theme_applied: bool,
 }
 
-/// Why the tab is settled once the shown receiver's model is known.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SettleReason {
-    Startup,
-    /// The edit mode ended (or the app switched receivers during it) before it could settle.
-    Editing,
-}
-
 /// The "Open at start" choice, else the tab shown last.
 fn opening_tab(stored: &DesktopState) -> DashboardTab {
     match stored.start_tab {
@@ -118,7 +112,8 @@ impl Dashboard {
             customisations: stored.customisations,
             customising: false,
             remembered_tab: stored.dashboard_tab.unwrap_or_default(),
-            settle_pending: Some(SettleReason::Startup),
+            settle_pending: true,
+            picked_while_customising: false,
             confirming_default: None,
             state_folder,
             confirming_power_off: None,
@@ -172,15 +167,13 @@ impl Dashboard {
         if let Some(key) = &model_key {
             let changed = self.apply_customisation(model, key, requests);
             // While customising, the tab being edited stays on screen.
-            let remember_shown = match self.settle_pending.take() {
-                Some(reason) => Some(reason == SettleReason::Editing),
-                None => (changed && !self.customising).then_some(false),
-            };
-            if let Some(remember_shown) = remember_shown {
-                self.settle_tab(model, key, remember_shown);
+            let settles = (changed && !self.customising) || self.settle_pending;
+            if settles {
+                self.settle_pending = false;
+                self.settle_tab(model, key);
             }
         }
-        self.customise_default_confirmation(ui.ctx());
+        self.customise_default_confirmation(ui.ctx(), model);
         if actions.contains(&Action::OpenLibrary) {
             self.showing_library = Some(model.name.clone());
             self.library_request = Some((model.name.clone(), Some(LibrarySection::Favourites)));
@@ -327,9 +320,7 @@ impl Dashboard {
     /// because the edited one may be gone.
     pub fn select(&mut self, index: usize) {
         self.selected = index;
-        if self.customising {
-            self.settle_pending = Some(SettleReason::Editing);
-        }
+        self.settle_pending |= self.customising;
         self.customising = false;
     }
 
@@ -343,10 +334,10 @@ impl Dashboard {
             .get(self.selected)
             .and_then(|model| reported_model(model).map(|key| (model, key)));
         let Some((model, key)) = edited else {
-            self.settle_pending = Some(SettleReason::Editing);
+            self.settle_pending = true;
             return;
         };
-        self.settle_tab(model, &key, true);
+        self.settle_tab(model, &key);
     }
 
     /// The header's Customise state for the shown receiver.
@@ -361,9 +352,9 @@ impl Dashboard {
         }
     }
 
-    /// Hides or shows parts for the receiver model `key`, or enters the edit mode; returns whether
-    /// a part changed (then the state file is written). A hide that would leave nothing to show is
-    /// refused here, where every way of hiding meets.
+    /// Hides, shows or collects parts for the receiver model `key`, or enters the edit mode;
+    /// returns whether a part changed (then the state file is written). A hide that would leave
+    /// nothing to show is refused here, where every way of hiding meets.
     fn apply_customisation(
         &mut self,
         model: &DeviceModel,
@@ -382,7 +373,7 @@ impl Dashboard {
                 CustomRequest::Show(part) => customisation.show(&part),
                 CustomRequest::Collect(part) => customisation.collect(&part),
                 CustomRequest::Uncollect(part) => {
-                    let removed = customisation.uncollect(&part);
+                    let removed = customisation.remove_from_home(&layout, &part);
                     uncollected |= removed;
                     removed
                 }
@@ -404,8 +395,8 @@ impl Dashboard {
         changed
     }
 
-    /// The user took the last part off Home: the tab shown instead is remembered, also while
-    /// customising, since an empty Home cannot stay on screen.
+    /// The user took the last part off Home (or reset it with Default): the tab shown instead is
+    /// remembered, also while customising, since an empty Home cannot stay on screen.
     fn leave_emptied_home(&mut self, layout: Vec<TabLayout>, key: &str) {
         let customisation = self.customisations.get(key);
         if self.view.tab != DashboardTab::Home || !hides_home(customisation) {
@@ -419,7 +410,11 @@ impl Dashboard {
     /// Shows `tab`; it is remembered unless picked while customising, where it may be hidden.
     fn pick_tab(&mut self, tab: DashboardTab) {
         self.view.tab = tab;
-        if self.customising || tab == self.remembered_tab {
+        if self.customising {
+            self.picked_while_customising = true;
+            return;
+        }
+        if tab == self.remembered_tab {
             return;
         }
         self.remembered_tab = tab;
@@ -427,10 +422,12 @@ impl Dashboard {
     }
 
     /// A tab the user's hiding took off the screen gives way to the tab shown instead; a tab the receiver lacks (zone 2) or its data left empty stays.
-    /// A tab it moved is remembered; the shown tab otherwise only with `remember_shown` (after
-    /// the edit mode, where a picked tab was not remembered yet). At start the shown tab may be
-    /// the "Open at start" choice, which must not replace the last used one.
-    fn settle_tab(&mut self, model: &DeviceModel, key: &str, remember_shown: bool) {
+    /// The tab shown instead is remembered only when the remembered tab itself was taken off: the
+    /// "Open at start" choice never replaces the last used tab. A tab picked in edit mode is
+    /// remembered now.
+    fn settle_tab(&mut self, model: &DeviceModel, key: &str) {
+        let was_remembered = self.view.tab == self.remembered_tab;
+        let picked = std::mem::take(&mut self.picked_while_customising);
         let full = dashboard_layout(model);
         let customisation = self.customisations.get(key);
         // Home is left where it is emptied (`leave_emptied_home`); elsewhere its fallback is drawn.
@@ -442,14 +439,15 @@ impl Dashboard {
             let shown = shown_layout(full, customisation, false);
             self.view.tab = shown_tab(self.view.tab, &shown);
         }
-        if !(taken_off || remember_shown) || self.view.tab == self.remembered_tab {
+        let remembers = (taken_off && was_remembered) || picked;
+        if !remembers || self.view.tab == self.remembered_tab {
             return;
         }
         self.remembered_tab = self.view.tab;
         self.store_state();
     }
 
-    fn customise_default_confirmation(&mut self, ctx: &Context) {
+    fn customise_default_confirmation(&mut self, ctx: &Context, model: &DeviceModel) {
         let Some(key) = &self.confirming_default else {
             return;
         };
@@ -461,9 +459,11 @@ impl Dashboard {
         if answer != Answer::Confirmed {
             return;
         }
-        if self.customisations.remove(&key).is_some() {
-            self.store_state();
+        if self.customisations.remove(&key).is_none() {
+            return;
         }
+        self.leave_emptied_home(dashboard_layout(model), &key);
+        self.store_state();
     }
 
     /// Applies and stores the language chosen on any screen.

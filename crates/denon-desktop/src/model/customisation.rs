@@ -1,4 +1,4 @@
-//! What the user hid, per receiver model (two receivers of one model look
+//! What the user hid or collected on Home, per receiver model (two receivers of one model look
 //! alike). Keys stay text, so a key from another version survives a save.
 
 use std::collections::BTreeSet;
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, Section, TabLayout};
+use super::layout::{CustomKey, Section, SectionId, TabLayout};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Customisation {
@@ -35,10 +35,25 @@ impl Customisation {
 
     /// Whether this changed anything; whole tabs are not collected.
     pub fn collect(&mut self, key: &CustomKey) -> bool {
-        if matches!(key, CustomKey::Tab(_)) {
+        if !can_collect(key) {
             return false;
         }
         self.collected.insert(key.key())
+    }
+
+    /// Takes `key` off Home with every part inside it, so no row of a removed card stays behind.
+    pub fn remove_from_home(&mut self, layout: &[TabLayout], key: &CustomKey) -> bool {
+        let mut removed = self.uncollect(key);
+        let CustomKey::Section(id) = key else {
+            return removed;
+        };
+        let sections = layout.iter().flat_map(|tab| tab.columns.iter().flatten());
+        for section in sections.filter_map(|section| find_section(section, *id)) {
+            for inner in parts_inside(section) {
+                removed |= self.uncollect(&inner);
+            }
+        }
+        removed
     }
 
     /// Whether this changed anything.
@@ -182,6 +197,31 @@ fn has_content(tab: &TabLayout) -> bool {
     tab.columns.iter().any(|column| !column.is_empty())
 }
 
+/// Rows, chips and sections go on Home; a whole tab does not.
+pub fn can_collect(key: &CustomKey) -> bool {
+    !matches!(key, CustomKey::Tab(_))
+}
+
+/// `section` or the sub-section `id` inside it.
+fn find_section(section: &Section, id: SectionId) -> Option<&Section> {
+    if section.id == id {
+        return Some(section);
+    }
+    section
+        .subsections
+        .iter()
+        .find_map(|subsection| find_section(subsection, id))
+}
+
+/// Every item and sub-section inside `section`, at any depth.
+fn parts_inside(section: &Section) -> Vec<CustomKey> {
+    let items = section.items.iter().cloned().map(CustomKey::Item);
+    let subsections = section.subsections.iter().flat_map(|subsection| {
+        std::iter::once(CustomKey::Section(subsection.id)).chain(parts_inside(subsection))
+    });
+    items.chain(subsections).collect()
+}
+
 /// The Home tab: every collected part under its origin card, cards in tab order, in one column;
 /// built from the full layout, so a part hidden at its origin still shows here.
 pub fn home_tab(layout: &[TabLayout], customisation: Option<&Customisation>) -> Option<TabLayout> {
@@ -214,7 +254,7 @@ pub fn shown_layout(
 
 /// Whether the user emptied the Home tab; one the receiver's data emptied is not taken off.
 pub fn hides_home(customisation: Option<&Customisation>) -> bool {
-    !customisation.is_some_and(|customisation| !customisation.collected.is_empty())
+    customisation.is_none_or(|customisation| customisation.collected.is_empty())
 }
 
 /// Whether the user's hiding took `tab` off the screen: the tab itself, or everything on it.
@@ -248,7 +288,7 @@ mod tests {
 
     use super::*;
     use crate::model::dashboard::shown_tab;
-    use crate::model::layout::{ItemId, SectionId};
+    use crate::model::layout::ItemId;
 
     fn section(id: SectionId, items: Vec<ItemId>, subsections: Vec<Section>) -> Section {
         Section {
@@ -611,6 +651,16 @@ mod tests {
         customisation.collect(&last);
         assert!(home_tab(&layout(), Some(&customisation)).is_some());
         assert!(!can_hide(&layout(), Some(&customisation), &last));
+    }
+
+    #[test]
+    fn removing_a_card_takes_its_rows_off_home() {
+        let mut customisation = collecting(&[
+            CustomKey::Item(ItemId::Lfe),
+            CustomKey::Section(SectionId::Sound),
+        ]);
+        assert!(customisation.remove_from_home(&layout(), &CustomKey::Section(SectionId::Sound)));
+        assert_eq!(home_tab(&layout(), Some(&customisation)), None);
     }
 
     #[test]

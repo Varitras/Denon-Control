@@ -1,5 +1,5 @@
-//! Hiding parts of the dashboard: a context menu on every tab, section, row and chip, and the edit
-//! mode's checkboxes.
+//! Hiding parts of the dashboard and collecting them on Home: a context menu on every tab,
+//! section, row and chip, and the edit mode's checkboxes.
 
 use eframe::egui::{
     Align, Button, Checkbox, Layout, Popup, Response, Role, SetOpenCommand, Ui, UiBuilder,
@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 
 use super::widgets::check_box;
-use crate::model::customisation::{Customisation, can_hide};
+use crate::model::customisation::{Customisation, can_collect, can_hide};
 use crate::model::dashboard::DashboardTab;
 use crate::model::layout::{CustomKey, PartName, TabLayout, part_name};
 use crate::text::{Language, Text, tr};
@@ -27,10 +27,10 @@ pub enum CustomRequest {
 
 /// The customisation of the shown receiver and the requests of this frame.
 pub struct Edit<'a> {
-    /// `None` while nothing is hidden for the shown model, or its model is unknown; see
-    /// `available`.
+    /// `None` while nothing is hidden or collected for the shown model, or its model is unknown;
+    /// see `available`.
     pub customisation: Option<&'a Customisation>,
-    /// The receiver has reported its model, so its parts can be hidden.
+    /// The receiver has reported its model, so its parts can be hidden and collected.
     pub available: bool,
     pub editing: bool,
     pub language: Language,
@@ -129,7 +129,8 @@ impl<'a> Edit<'a> {
     }
 
     /// The context menu of one part, opened by a right click anywhere inside it (on its buttons
-    /// and labels too): hide or show it again, or enter the edit mode.
+    /// and labels too): hide or show it again, add it to Home or remove it, or enter the edit
+    /// mode.
     pub fn context_menu(&mut self, response: &Response, key: &CustomKey, can_hide: bool) {
         if !self.available {
             return;
@@ -149,7 +150,7 @@ impl<'a> Edit<'a> {
         let hidden = !self.on_home && self.is_hidden(key);
         let name = self.name(key);
         let offers_hide = self.offers_hide(key);
-        let collects = !matches!(key, CustomKey::Tab(_));
+        let collects = can_collect(key);
         // A card around `key` set by `part`; status boxes are drawn without `part`.
         let collected = self
             .collected_part
