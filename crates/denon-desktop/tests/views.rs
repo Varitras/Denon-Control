@@ -4771,3 +4771,30 @@ fn compact_cards_have_a_smaller_margin() {
         left(&normal)
     );
 }
+
+/// The tallest open drop-down (egui keeps it in a foreground area).
+fn popup_height(harness: &Harness<'_, Fixture>) -> f32 {
+    harness.ctx.memory(|memory| {
+        memory
+            .layer_ids()
+            .filter(|layer| layer.order == eframe::egui::Order::Foreground)
+            .filter_map(|layer| memory.area_rect(layer.id))
+            .map(|rect| rect.height())
+            .fold(0.0, f32::max)
+    })
+}
+
+/// Switching the category made the drop-down jump small (Pure has two entries).
+#[test]
+fn the_sound_mode_menu_keeps_its_height_across_categories() {
+    let mut harness = harness(vec![with_sound_mode_menu()], WIDE);
+    open_sound_mode_picker(&mut harness);
+    let before = popup_height(&harness);
+    assert!(before > 0.0);
+    harness
+        .get_by_label(english(Text::SoundCategoryPure))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let after = popup_height(&harness);
+    assert!((after - before).abs() < 1.0, "{before} -> {after}");
+}
