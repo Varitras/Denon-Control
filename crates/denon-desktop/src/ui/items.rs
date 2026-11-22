@@ -91,8 +91,8 @@ fn section_contents(
 }
 
 /// The heading of a card or sub-section; zone cards are named after their zone, the signal
-/// line and the Audyssey part have none.
-/// Home can hold the sound cards of Listen and of Sound side by side; Listen's names its tab.
+/// line and the Audyssey part have none. Home can hold the sound cards of Listen and of Sound
+/// side by side, so there Listen's names its tab.
 fn section_title(id: SectionId, on_home: bool) -> Option<Text> {
     match id {
         SectionId::ListenSound if on_home => Some(Text::ListenSoundOnHome),

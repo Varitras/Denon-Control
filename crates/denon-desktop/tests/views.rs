@@ -4386,6 +4386,16 @@ fn the_settings_menu_marks_the_open_at_start_choice() {
     assert_eq!(selected(Text::LastUsedTab), Some(Toggled::False));
 }
 
+/// The top of the first node named `label` (a row's label comes before its control).
+fn top_of(harness: &Harness<'_, Fixture>, label: &str) -> f32 {
+    harness
+        .get_all_by_label(label)
+        .next()
+        .expect(label)
+        .rect()
+        .top()
+}
+
 fn stored_order(harness: &Harness<'_, Fixture>, container: &str) -> Vec<String> {
     load_state(&state_folder(harness))
         .customisations
@@ -4398,15 +4408,9 @@ fn stored_order(harness: &Harness<'_, Fixture>, container: &str) -> Vec<String> 
 #[test]
 fn move_up_reorders_a_row() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
-    assert!(
-        rect_of(&harness, english(Text::Lfe)).top()
-            > rect_of(&harness, english(Text::SubwooferMode)).top()
-    );
+    assert!(top_of(&harness, english(Text::Lfe)) > top_of(&harness, english(Text::SubwooferMode)));
     pick_from_context_menu(&mut harness, english(Text::Lfe), Text::MoveUp);
-    assert!(
-        rect_of(&harness, english(Text::Lfe)).top()
-            < rect_of(&harness, english(Text::SubwooferMode)).top()
-    );
+    assert!(top_of(&harness, english(Text::Lfe)) < top_of(&harness, english(Text::SubwooferMode)));
     let order = stored_order(&harness, "section.sound");
     let position = |key: &str| order.iter().position(|stored| stored == key);
     assert!(
@@ -4505,10 +4509,7 @@ fn default_clears_the_order() {
         .click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(stored_order(&harness, "section.sound").is_empty());
-    assert!(
-        rect_of(&harness, english(Text::Lfe)).top()
-            > rect_of(&harness, english(Text::SubwooferMode)).top()
-    );
+    assert!(top_of(&harness, english(Text::Lfe)) > top_of(&harness, english(Text::SubwooferMode)));
 }
 
 #[test]

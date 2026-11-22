@@ -9,7 +9,9 @@ use eframe::egui::{
 use super::widgets::check_box;
 use crate::model::customisation::{Customisation, can_collect, can_hide};
 use crate::model::dashboard::DashboardTab;
-use crate::model::layout::{CustomKey, PartName, TabLayout, part_name};
+use crate::model::device::DeviceModel;
+use crate::model::layout::{CustomKey, PartName, TabLayout, is_chip, part_name};
+use crate::model::order::{Container, Placement, Step, can_move, container_of};
 use crate::text::{Language, Text, tr};
 
 /// Hidden parts in edit mode are drawn this faint.
@@ -22,6 +24,20 @@ pub enum CustomRequest {
     Show(CustomKey),
     Collect(CustomKey),
     Uncollect(CustomKey),
+    /// A menu move of `key` as drawn on the `shown` tab; `skip_hidden` passes over hidden
+    /// neighbours outside the edit mode, so every click shows.
+    Move {
+        key: CustomKey,
+        step: Step,
+        shown: DashboardTab,
+        skip_hidden: bool,
+    },
+    /// A drop of `key`, dragged on the `shown` tab, into `target`.
+    Place {
+        key: CustomKey,
+        shown: DashboardTab,
+        target: Placement,
+    },
     StartEditing,
 }
 
@@ -46,6 +62,30 @@ pub struct Edit<'a> {
     pub on_home: bool,
     /// The outermost collected part being drawn: removing it is what takes a row off Home.
     collected_part: Option<CustomKey>,
+    /// The shown receiver: chips and rows move past their own kind only.
+    pub model: Option<&'a DeviceModel>,
+    /// The tab drawn now; a collected card moves in Home's order or in its own tab's.
+    pub shown: DashboardTab,
+    /// The ordered layout with Home and nothing hidden, which moves work on.
+    pub move_layout: Vec<TabLayout>,
+}
+
+/// The move entries a part's menu offers.
+struct Moves {
+    offered: bool,
+    earlier: bool,
+    later: bool,
+    /// Chips and tabs sit side by side: "left" and "right" instead of "up" and "down".
+    sideways: bool,
+}
+
+impl Moves {
+    const NONE: Self = Self {
+        offered: false,
+        earlier: false,
+        later: false,
+        sideways: false,
+    };
 }
 
 impl<'a> Edit<'a> {
@@ -66,6 +106,9 @@ impl<'a> Edit<'a> {
             faint_part: None,
             on_home: false,
             collected_part: None,
+            model: None,
+            shown: DashboardTab::default(),
+            move_layout: Vec::new(),
         }
     }
 
@@ -87,6 +130,48 @@ impl<'a> Edit<'a> {
     fn is_collected(&self, key: &CustomKey) -> bool {
         self.customisation
             .is_some_and(|customisation| customisation.is_collected(key))
+    }
+
+    /// On Home nothing is hidden, so there a menu move passes every neighbour.
+    fn skips_hidden(&self) -> bool {
+        !self.editing && !self.on_home
+    }
+
+    fn moves(&self, key: &CustomKey) -> Moves {
+        let Some(model) = self.model else {
+            return Moves::NONE;
+        };
+        let Some(container) = container_of(&self.move_layout, self.shown, key) else {
+            return Moves::NONE;
+        };
+        let skip_hidden = self.skips_hidden();
+        let can = |step| {
+            can_move(
+                self.customisation,
+                model,
+                &self.move_layout,
+                self.shown,
+                key,
+                step,
+                skip_hidden,
+            )
+        };
+        let chip = matches!(key, CustomKey::Item(item) if is_chip(model, item));
+        Moves {
+            offered: true,
+            earlier: can(Step::Earlier),
+            later: can(Step::Later),
+            sideways: chip || container == Container::TabBar,
+        }
+    }
+
+    fn push_move(&mut self, key: &CustomKey, step: Step) {
+        self.requests.push(CustomRequest::Move {
+            key: key.clone(),
+            step,
+            shown: self.shown,
+            skip_hidden: self.skips_hidden(),
+        });
     }
 
     /// Hiding is offered on the receiver tabs only; Home goes once it is emptied.
@@ -156,6 +241,7 @@ impl<'a> Edit<'a> {
             .collected_part
             .clone()
             .or_else(|| self.is_collected(key).then(|| key.clone()));
+        let moves = self.moves(key);
         Popup::menu(response)
             .open_memory(command)
             .at_pointer_fixed()
@@ -180,6 +266,21 @@ impl<'a> Edit<'a> {
                     }
                 } else if collects && ui.button(tr(self.language, Text::AddToHome)).clicked() {
                     self.requests.push(CustomRequest::Collect(key.clone()));
+                }
+                if moves.offered {
+                    let (earlier, later) = if moves.sideways {
+                        (Text::MoveLeft, Text::MoveRight)
+                    } else {
+                        (Text::MoveUp, Text::MoveDown)
+                    };
+                    let earlier = Button::new(tr(self.language, earlier));
+                    if ui.add_enabled(moves.earlier, earlier).clicked() {
+                        self.push_move(key, Step::Earlier);
+                    }
+                    let later = Button::new(tr(self.language, later));
+                    if ui.add_enabled(moves.later, later).clicked() {
+                        self.push_move(key, Step::Later);
+                    }
                 }
                 if self.editing {
                     return;

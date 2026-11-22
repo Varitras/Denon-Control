@@ -39,8 +39,10 @@ pub fn show(
     }
     let full = dashboard_layout(model);
     edit.layout = full.clone();
+    edit.move_layout = shown_layout(full.clone(), edit.customisation, true);
     let layout = shown_layout(full, edit.customisation, edit.editing);
     let shown = shown_tab(view.tab, &layout);
+    edit.shown = shown;
     let picked = tab_row(ui, view, edit, &layout, shown);
     edit.on_home = shown == DashboardTab::Home;
     ui.add_space(CARD_GAP);
