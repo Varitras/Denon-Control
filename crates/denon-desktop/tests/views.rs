@@ -4301,3 +4301,87 @@ fn both_sound_cards_on_home_do_not_clash() {
         2
     );
 }
+
+/// The "Open at start" fallback must not replace the tab shown last.
+#[test]
+fn a_hidden_open_at_start_tab_keeps_the_last_used_tab() {
+    let harness = harness_with_state(
+        "dashboard_tab = \"signal\"
+start_tab = \"sound\"
+
+[customisations.Test]
+hidden = [\"tab.sound\"]
+",
+    );
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Signal)
+    );
+}
+
+#[test]
+fn done_without_a_pick_keeps_the_last_used_tab() {
+    let mut harness = harness_with_state(
+        "dashboard_tab = \"listen\"
+start_tab = \"sound\"
+",
+    );
+    start_customising(&mut harness);
+    harness.get_by_label(english(Text::CustomiseDone)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        load_state(&state_folder(&harness)).dashboard_tab,
+        Some(DashboardTab::Listen)
+    );
+}
+
+#[test]
+fn default_on_home_leaves_home() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    collect(&mut harness, &lfe_key());
+    open_tab(&mut harness, Text::TabHome);
+    start_customising(&mut harness);
+    harness
+        .get_by_label(english(Text::CustomiseDefault))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_label(english(Text::CustomiseResetConfirm))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    pick_from_context_menu(&mut harness, english(Text::MainZone), Text::AddToHome);
+    assert!(tab_is_chosen(&harness, Text::TabListen));
+}
+
+#[test]
+fn the_listen_sound_card_on_home_names_its_tab() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    collect(&mut harness, &CustomKey::Section(SectionId::ListenSound));
+    collect(&mut harness, &CustomKey::Section(SectionId::Sound));
+    open_tab(&mut harness, Text::TabHome);
+    assert!(
+        harness
+            .query_by_label(english(Text::ListenSoundOnHome))
+            .is_some()
+    );
+}
+
+#[test]
+fn the_settings_menu_marks_the_open_at_start_choice() {
+    let mut harness = harness_with_state("start_tab = \"device\"\n");
+    harness.get_by_label(english(Text::Settings)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::OpenAtStart)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let selected = |text: Text| {
+        harness
+            .get_all_by_label(english(text))
+            .find(|node| node.accesskit_node().role() != Role::Tab)
+            .expect("the menu entry")
+            .accesskit_node()
+            .toggled()
+    };
+    assert_eq!(selected(Text::TabDevice), Some(Toggled::True));
+    assert_eq!(selected(Text::LastUsedTab), Some(Toggled::False));
+}

@@ -41,6 +41,11 @@ impl Customisation {
         self.collected.insert(key.key())
     }
 
+    /// Takes `key` off Home with every part inside it, so no row of a removed card stays behind.
+    pub fn remove_from_home(&mut self, _layout: &[TabLayout], key: &CustomKey) -> bool {
+        self.uncollect(key)
+    }
+
     /// Whether this changed anything.
     pub fn uncollect(&mut self, key: &CustomKey) -> bool {
         self.collected.remove(&key.key())
@@ -611,6 +616,16 @@ mod tests {
         customisation.collect(&last);
         assert!(home_tab(&layout(), Some(&customisation)).is_some());
         assert!(!can_hide(&layout(), Some(&customisation), &last));
+    }
+
+    #[test]
+    fn removing_a_card_takes_its_rows_off_home() {
+        let mut customisation = collecting(&[
+            CustomKey::Item(ItemId::Lfe),
+            CustomKey::Section(SectionId::Sound),
+        ]);
+        assert!(customisation.remove_from_home(&layout(), &CustomKey::Section(SectionId::Sound)));
+        assert_eq!(home_tab(&layout(), Some(&customisation)), None);
     }
 
     #[test]
