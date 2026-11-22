@@ -4519,3 +4519,109 @@ fn chips_move_left_and_right() {
     assert!(harness.query_by_label(english(Text::MoveRight)).is_some());
     assert!(harness.query_by_label(english(Text::MoveDown)).is_none());
 }
+
+fn handle_label(part: &str) -> String {
+    format!("{}: {part}", english(Text::DragHandle))
+}
+
+/// Presses on `from`, moves in steps to `to` and releases there.
+fn drag(harness: &mut Harness<'_, Fixture>, from: eframe::egui::Pos2, to: eframe::egui::Pos2) {
+    harness.hover_at(from);
+    harness.run_steps(2);
+    harness.drag_at(from);
+    harness.run_steps(2);
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        harness.run_steps(2);
+    }
+    harness.drop_at(to);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn centre_of_handle(harness: &Harness<'_, Fixture>, part: &str) -> eframe::egui::Pos2 {
+    harness.get_by_label(&handle_label(part)).rect().center()
+}
+
+fn lower_half(harness: &Harness<'_, Fixture>, label: &str) -> eframe::egui::Pos2 {
+    let rect = harness.get_all_by_label(label).next().expect(label).rect();
+    eframe::egui::pos2(rect.center().x, rect.bottom() - 1.0)
+}
+
+#[test]
+fn dragging_a_row_below_the_next_reorders_it() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    let from = centre_of_handle(&harness, english(Text::SubwooferMode));
+    let to = lower_half(&harness, english(Text::Lfe));
+    drag(&mut harness, from, to);
+    assert!(top_of(&harness, english(Text::SubwooferMode)) > top_of(&harness, english(Text::Lfe)));
+}
+
+#[test]
+fn dragging_a_row_onto_another_card_does_nothing() {
+    let mut harness = harness_for(playing_state());
+    start_customising(&mut harness);
+    let from = centre_of_handle(&harness, english(Text::Volume));
+    let to = lower_half(&harness, english(Text::SoundMode));
+    drag(&mut harness, from, to);
+    assert!(
+        !load_state(&state_folder(&harness))
+            .customisations
+            .contains_key(TEST_MODEL)
+    );
+}
+
+#[test]
+fn dragging_a_listen_card_into_the_other_column() {
+    let mut harness = harness_for(playing_state());
+    start_customising(&mut harness);
+    let from = centre_of_handle(&harness, english(Text::MainZone));
+    let to = lower_half(&harness, english(Text::NowPlaying));
+    drag(&mut harness, from, to);
+    let columns = load_state(&state_folder(&harness)).customisations[TEST_MODEL]
+        .columns
+        .get("tab.listen")
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        columns
+            .get(1)
+            .is_some_and(|column| column.contains(&"section.main_zone".to_owned())),
+        "{columns:?}"
+    );
+}
+
+#[test]
+fn dragging_a_tab_reorders_the_tab_bar() {
+    let mut harness = harness_for(playing_state());
+    start_customising(&mut harness);
+    let listen = harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabListen))
+        .rect();
+    let sound = harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabSound))
+        .rect();
+    drag(
+        &mut harness,
+        listen.center(),
+        eframe::egui::pos2(sound.right() - 2.0, sound.center().y),
+    );
+    let left = |text: Text| {
+        harness
+            .get_by_role_and_label(Role::Tab, english(text))
+            .rect()
+            .left()
+    };
+    assert!(left(Text::TabSound) < left(Text::TabListen));
+}
+
+/// Outside the edit mode nothing can be dragged, so the volume slider keeps working as before.
+#[test]
+fn outside_edit_mode_there_are_no_drag_handles() {
+    let harness = harness_for(playing_state());
+    assert!(
+        harness
+            .query_by_label(&handle_label(english(Text::Volume)))
+            .is_none()
+    );
+}

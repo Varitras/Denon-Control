@@ -349,6 +349,7 @@ texts! {
     MoveDown => ("Nach unten", "Move down"),
     MoveLeft => ("Nach links", "Move left"),
     MoveRight => ("Nach rechts", "Move right"),
+    DragHandle => ("Ziehen zum Verschieben", "Drag to move"),
     OpenAtStart => ("Beim Start öffnen", "Open at start"),
     LastUsedTab => ("Zuletzt benutzt", "Last used"),
     LibrarySources => ("Quellen", "Sources"),
