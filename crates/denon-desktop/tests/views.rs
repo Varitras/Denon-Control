@@ -24,7 +24,7 @@ use denon_core::{
     QueueMode, SearchCriterion,
 };
 use denon_desktop::Dashboard;
-use denon_desktop::appearance::{Appearance, ThemeChoice};
+use denon_desktop::appearance::{Appearance, Density, ThemeChoice};
 use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
@@ -4812,4 +4812,30 @@ fn dragging_straight_down_the_handles_reorders_a_row() {
     let to = eframe::egui::pos2(from.x, target.bottom() - 1.0);
     drag(&mut harness, from, to);
     assert!(top_of(&harness, english(Text::SubwooferMode)) > top_of(&harness, english(Text::Lfe)));
+}
+
+/// Settings is a dialog of its own, not a drop-down that closes on every click.
+#[test]
+fn settings_open_a_dialog_that_stays_open_after_a_choice() {
+    let mut harness = harness_for(playing_state());
+    harness.get_by_label(english(Text::Settings)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::SettingsGeneral))
+            .is_some()
+    );
+    harness.get_by_label(english(Text::ThemeDark)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(stored_appearance(&harness).theme, ThemeChoice::Dark);
+    harness.get_by_label(english(Text::DensityCompact)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(stored_appearance(&harness).density, Density::Compact);
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::SettingsGeneral))
+            .is_none()
+    );
 }
