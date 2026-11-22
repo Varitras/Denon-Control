@@ -4723,3 +4723,51 @@ fn the_accent_picker_shows_in_the_menu_and_sets_a_colour() {
     harness.run_steps(SETTLE_FRAMES);
     assert!(stored_appearance(&harness).accent.is_some());
 }
+
+/// The handle is for the mouse; the menu's moves serve the keyboard, so no extra Tab stop.
+#[test]
+fn the_drag_handle_is_not_a_tab_stop() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    let label = handle_label(english(Text::Lfe));
+    let handle = harness.get_by_label(&label);
+    let focusable = handle
+        .accesskit_node()
+        .data()
+        .supports_action(eframe::egui::accesskit::Action::Focus);
+    assert!(!focusable);
+}
+
+#[test]
+fn cards_on_home_can_be_dragged_in_edit_mode() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
+    collect(&mut harness, &CustomKey::Section(SectionId::Sound));
+    open_tab(&mut harness, Text::TabHome);
+    start_customising(&mut harness);
+    assert!(
+        harness
+            .query_by_label(&handle_label(english(Text::MainZone)))
+            .is_some()
+    );
+}
+
+#[test]
+fn compact_cards_have_a_smaller_margin() {
+    let left = |harness: &Harness<'_, Fixture>| {
+        harness
+            .get_all_by_label(english(Text::Power))
+            .next()
+            .expect("power")
+            .rect()
+            .left()
+    };
+    let normal = harness_for(playing_state());
+    let compact = harness_with_state("[appearance]\ndensity = \"compact\"\n");
+    assert!(
+        left(&compact) < left(&normal),
+        "{} {}",
+        left(&compact),
+        left(&normal)
+    );
+}

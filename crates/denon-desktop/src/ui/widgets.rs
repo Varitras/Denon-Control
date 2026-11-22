@@ -3,7 +3,7 @@
 
 use eframe::egui::{
     self, Align, Button, ComboBox, Frame, InnerResponse, Layout, Margin, PopupCloseBehavior, Rect,
-    Response, RichText, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo,
 };
 
 use super::customise::HIDDEN_OPACITY;
@@ -37,6 +37,11 @@ const COMBO_WIDTH: f32 = 170.0;
 pub const UNKNOWN_VALUE: &str = "–";
 /// Space between cards in a column at normal density.
 const CARD_GAP: f32 = 12.0;
+
+/// A single-line text field whose focus outline stays visible whatever the accent.
+pub fn text_field(ui: &mut Ui, field: TextEdit<'_>) -> Response {
+    ui.add(field)
+}
 
 /// Space between cards in a column at the chosen density.
 pub fn card_gap(ui: &Ui) -> f32 {
@@ -801,5 +806,43 @@ mod tests {
             offenders.is_empty(),
             "draw checkboxes with check_box: {offenders:?}"
         );
+    }
+
+    /// A light accent on the dark theme made the focus outline of text fields black.
+    #[test]
+    fn a_focused_text_field_outline_stays_visible() {
+        use crate::appearance::{Appearance, Rgb};
+        let ctx = Context::default();
+        install_fonts(&ctx);
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let appearance = Appearance {
+            accent: Some(Rgb([0xff, 0xd4, 0x00])),
+            ..Appearance::default()
+        };
+        apply(&ctx, true, &appearance);
+        let mut text = String::new();
+        let mut draw = |ui: &mut Ui| {
+            text_field(ui, TextEdit::singleline(&mut text)).request_focus();
+        };
+        ctx.run_ui(RawInput::default(), &mut draw)
+            .textures_delta
+            .clear();
+        let mut output = ctx.run_ui(RawInput::default(), &mut draw);
+        output.textures_delta.clear();
+        let mut strokes = Vec::new();
+        fn walk(shape: &Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                Shape::Rect(rect) if rect.stroke.width > 0.0 => out.push(rect.stroke.color),
+                Shape::Vec(shapes) => shapes.iter().for_each(|inner| walk(inner, out)),
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            walk(&clipped.shape, &mut strokes);
+        }
+        assert!(!strokes.is_empty());
+        assert!(!strokes.contains(&egui::Color32::BLACK), "{strokes:?}");
     }
 }

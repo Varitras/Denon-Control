@@ -204,6 +204,20 @@ hidden = [\"item.lfe\"]
         assert!(state.customisations.contains_key("Test"));
     }
 
+    /// `appearance` written as text instead of a table must not cost the rest of the file.
+    #[test]
+    fn a_bad_appearance_table_keeps_the_rest() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(
+            folder.path().join(STATE_FILE),
+            "language = \"German\"\nappearance = \"dark\"\n",
+        )
+        .expect("write");
+        let state = load_state(folder.path());
+        assert_eq!(state.language, Some(Language::German));
+        assert_eq!(state.appearance, Appearance::default());
+    }
+
     #[test]
     fn the_start_tab_round_trips() {
         let folder = tempfile::tempdir().expect("temporary folder");

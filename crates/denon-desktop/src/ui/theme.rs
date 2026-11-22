@@ -151,6 +151,12 @@ impl Tokens {
         }
     }
 
+    /// The accent where it is drawn as a line or text on a card (focus ring, pending marker,
+    /// drop line); the text colour when the accent would not stand out there.
+    pub fn accent_foreground(&self) -> Color32 {
+        self.accent
+    }
+
     pub fn for_mode(dark: bool) -> Self {
         if dark { Self::dark() } else { Self::light() }
     }
@@ -429,6 +435,14 @@ mod tests {
         assert_eq!(visuals.override_text_color, None);
         assert_eq!(visuals.text_color(), tokens.text);
         assert_eq!(visuals.selection.stroke.color, Color32::BLACK);
+    }
+
+    #[test]
+    fn a_light_accent_is_no_foreground_on_a_light_card() {
+        let (_, light) = tokens_for(&with_accent([0xff, 0xd4, 0x00]), false);
+        assert_eq!(light.accent_foreground(), light.text);
+        let (_, dark) = tokens_for(&with_accent([0xff, 0xd4, 0x00]), true);
+        assert_eq!(dark.accent_foreground(), dark.accent);
     }
 
     #[test]

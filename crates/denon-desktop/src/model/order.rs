@@ -1146,4 +1146,56 @@ mod tests {
             &other_card
         ));
     }
+
+    #[test]
+    fn dropping_a_part_on_its_own_place_stores_nothing() {
+        let mut customisation = Customisation::default();
+        let target = Placement {
+            container: Container::Section(SectionId::Sound),
+            column: 0,
+            index: 1,
+        };
+        let key = CustomKey::Item(ItemId::ToneControl);
+        assert!(!place_part(
+            &mut customisation,
+            &layout(),
+            DashboardTab::Sound,
+            &key,
+            &target
+        ));
+        assert!(customisation.is_empty());
+    }
+
+    /// Stacked Listen columns read as one: a move at a column's edge continues in the next one.
+    #[test]
+    fn a_card_moves_into_the_next_column_at_the_edge() {
+        let mut customisation = Customisation::default();
+        let key = CustomKey::Section(SectionId::ListenSound);
+        assert!(moved(
+            &mut customisation,
+            &layout(),
+            DashboardTab::Listen,
+            &key,
+            Step::Later,
+            false
+        ));
+        assert_eq!(
+            cards(&ordered_layout(layout(), Some(&customisation))[0]),
+            [
+                vec![SectionId::MainZone],
+                vec![SectionId::ListenSound, SectionId::NowPlaying]
+            ]
+        );
+        let model = test_model();
+        let now_playing = CustomKey::Section(SectionId::NowPlaying);
+        assert!(!can_move(
+            None,
+            &model,
+            &layout(),
+            DashboardTab::Listen,
+            &now_playing,
+            Step::Earlier,
+            false
+        ));
+    }
 }
