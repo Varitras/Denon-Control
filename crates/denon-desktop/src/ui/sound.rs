@@ -104,6 +104,7 @@ fn sound_mode_menu_row(
         pending(model, ControlId::SoundMode),
         PopupCloseBehavior::CloseOnClickOutside,
         |ui| {
+            reserve_tallest_category(ui, menu);
             let shown = shown_category(ui, memory, receiver);
             let shown = category_buttons(ui, shown, language);
             ui.data_mut(|data| data.insert_temp(memory, ShownCategory { receiver, shown }));
@@ -116,6 +117,24 @@ fn sound_mode_menu_row(
             name,
         });
     }
+}
+
+/// The drop-down takes the height of its tallest category, so switching to a short one (Pure
+/// often has two entries) does not make it jump small. Every row is counted at a control's
+/// height, the category buttons as one more row.
+fn reserve_tallest_category(ui: &mut Ui, menu: &SoundModeMenu) {
+    let tallest = CATEGORIES
+        .iter()
+        .map(|(category, _)| {
+            sound_mode_menu_view(menu, *category)
+                .iter()
+                .map(|(_, choices)| 1 + choices.len())
+                .sum::<usize>()
+        })
+        .max()
+        .unwrap_or_default();
+    let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+    ui.set_min_height((tallest + 1) as f32 * row);
 }
 
 fn shown_category(
