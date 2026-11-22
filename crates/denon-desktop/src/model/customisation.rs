@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, Section, SectionId, TabLayout};
-use super::order::{ordered_layout, placed};
+use super::layout::{CustomKey, Section, TabLayout};
+use super::order::{ordered_layout, placed, section_within};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Customisation {
@@ -56,7 +56,7 @@ impl Customisation {
             return removed;
         };
         let sections = layout.iter().flat_map(|tab| tab.columns.iter().flatten());
-        for section in sections.filter_map(|section| find_section(section, *id)) {
+        for section in sections.filter_map(|section| section_within(section, *id)) {
             for inner in parts_inside(section) {
                 removed |= self.uncollect(&inner);
             }
@@ -213,17 +213,6 @@ pub fn can_collect(key: &CustomKey) -> bool {
     !matches!(key, CustomKey::Tab(_))
 }
 
-/// `section` or the sub-section `id` inside it.
-fn find_section(section: &Section, id: SectionId) -> Option<&Section> {
-    if section.id == id {
-        return Some(section);
-    }
-    section
-        .subsections
-        .iter()
-        .find_map(|subsection| find_section(subsection, id))
-}
-
 /// Every item and sub-section inside `section`, at any depth.
 fn parts_inside(section: &Section) -> Vec<CustomKey> {
     let items = section.items.iter().cloned().map(CustomKey::Item);
@@ -309,7 +298,7 @@ mod tests {
 
     use super::*;
     use crate::model::dashboard::shown_tab;
-    use crate::model::layout::ItemId;
+    use crate::model::layout::{ItemId, SectionId};
 
     fn section(id: SectionId, items: Vec<ItemId>, subsections: Vec<Section>) -> Section {
         Section {

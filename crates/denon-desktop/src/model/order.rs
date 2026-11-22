@@ -5,7 +5,7 @@
 use super::customisation::Customisation;
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, Section, SectionId, TabLayout};
+use super::layout::{CustomKey, Section, SectionId, TabLayout, is_chip};
 
 /// The container key of the tab bar in `Customisation::order`.
 pub const TAB_BAR_KEY: &str = "tabs";
@@ -37,50 +37,272 @@ pub struct Placement {
 /// The container of `key` as drawn on the `shown` tab (a collected card is on Home and on its own
 /// tab); Home's own tab key has none, it never moves.
 pub fn container_of(
-    _layout: &[TabLayout],
-    _shown: DashboardTab,
-    _key: &CustomKey,
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    key: &CustomKey,
 ) -> Option<Container> {
-    None
+    if let CustomKey::Tab(tab) = key {
+        return (*tab != DashboardTab::Home).then_some(Container::TabBar);
+    }
+    let tab = layout.iter().find(|tab| tab.tab == shown)?;
+    tab.columns.iter().flatten().find_map(|card| {
+        if *key == CustomKey::Section(card.id) {
+            return Some(Container::Tab(tab.tab));
+        }
+        parent_section(card, key).map(Container::Section)
+    })
 }
 
 /// Whether `move_part` would change anything.
 pub fn can_move(
-    _customisation: Option<&Customisation>,
-    _model: &DeviceModel,
-    _layout: &[TabLayout],
-    _shown: DashboardTab,
-    _key: &CustomKey,
-    _step: Step,
-    _skip_hidden: bool,
+    customisation: Option<&Customisation>,
+    model: &DeviceModel,
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    key: &CustomKey,
+    step: Step,
+    skip_hidden: bool,
 ) -> bool {
-    false
+    let hidden = |part: &CustomKey| customisation.is_some_and(|stored| stored.is_hidden(part));
+    moved_columns(model, layout, shown, key, step, skip_hidden, hidden).is_some()
 }
 
-/// Moves `key` past its nearest neighbour of the same kind (row, chip, sub-section, card, tab);
+/// Moves `key` just past its nearest neighbour of the same kind (row, chip, sub-section, card, tab);
 /// with `skip_hidden`, hidden neighbours are passed over so the move shows. `layout` is the
 /// ordered layout with Home and nothing hidden. Stores the container's full order.
 pub fn move_part(
-    _customisation: &mut Customisation,
-    _model: &DeviceModel,
-    _layout: &[TabLayout],
-    _shown: DashboardTab,
-    _key: &CustomKey,
-    _step: Step,
-    _skip_hidden: bool,
+    customisation: &mut Customisation,
+    model: &DeviceModel,
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    key: &CustomKey,
+    step: Step,
+    skip_hidden: bool,
 ) -> bool {
-    false
+    let hidden = |part: &CustomKey| customisation.is_hidden(part);
+    let Some((container, columns)) =
+        moved_columns(model, layout, shown, key, step, skip_hidden, hidden)
+    else {
+        return false;
+    };
+    store(customisation, container, &columns)
 }
 
 /// Puts `key` into the slot `target` of its own container; another container is refused.
 pub fn place_part(
-    _customisation: &mut Customisation,
-    _layout: &[TabLayout],
-    _shown: DashboardTab,
-    _key: &CustomKey,
-    _target: &Placement,
+    customisation: &mut Customisation,
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    key: &CustomKey,
+    target: &Placement,
 ) -> bool {
-    false
+    let Some(container) = container_of(layout, shown, key) else {
+        return false;
+    };
+    if container != target.container {
+        return false;
+    }
+    let mut columns = members(layout, shown, container);
+    for column in &mut columns {
+        column.retain(|part| part != key);
+    }
+    let last = columns.len().saturating_sub(1);
+    let Some(column) = columns.get_mut(target.column.min(last)) else {
+        return false;
+    };
+    column.insert(target.index.min(column.len()), key.clone());
+    store(customisation, container, &columns)
+}
+
+/// The kinds that pass each other in a move: a row never swaps with a chip, so the chips of a
+/// card stay one group.
+#[derive(PartialEq, Eq)]
+enum Kind {
+    Row,
+    Chip,
+    Section,
+    Tab,
+}
+
+fn kind(model: &DeviceModel, key: &CustomKey) -> Kind {
+    match key {
+        CustomKey::Tab(_) => Kind::Tab,
+        CustomKey::Section(_) => Kind::Section,
+        CustomKey::Item(item) if is_chip(model, item) => Kind::Chip,
+        CustomKey::Item(_) => Kind::Row,
+    }
+}
+
+/// The container of `key` and its columns after the move, or `None` when there is nowhere to go.
+fn moved_columns(
+    model: &DeviceModel,
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    key: &CustomKey,
+    step: Step,
+    skip_hidden: bool,
+    hidden: impl Fn(&CustomKey) -> bool,
+) -> Option<(Container, Vec<Vec<CustomKey>>)> {
+    let container = container_of(layout, shown, key)?;
+    let mut columns = members(layout, shown, container);
+    let column = columns.iter_mut().find(|column| column.contains(key))?;
+    let index = column.iter().position(|part| part == key)?;
+    let own_kind = kind(model, key);
+    let passes = |part: &CustomKey| kind(model, part) == own_kind && !(skip_hidden && hidden(part));
+    let neighbour = match step {
+        Step::Earlier => (0..index).rev().find(|&other| passes(&column[other])),
+        Step::Later => (index + 1..column.len()).find(|&other| passes(&column[other])),
+    }?;
+    // Taken out and put beside the neighbour: parts of other kinds and hidden parts keep their
+    // places, and the chips of a card end up together.
+    let part = column.remove(index);
+    column.insert(neighbour, part);
+    Some((container, columns))
+}
+
+/// The parts of `container` as drawn on the `shown` tab, by column.
+fn members(layout: &[TabLayout], shown: DashboardTab, container: Container) -> Vec<Vec<CustomKey>> {
+    match container {
+        Container::TabBar => vec![
+            layout
+                .iter()
+                .filter(|tab| tab.tab != DashboardTab::Home)
+                .map(|tab| CustomKey::Tab(tab.tab))
+                .collect(),
+        ],
+        Container::Tab(tab) => layout
+            .iter()
+            .find(|candidate| candidate.tab == tab)
+            .map(|tab| {
+                tab.columns
+                    .iter()
+                    .map(|column| {
+                        column
+                            .iter()
+                            .map(|card| CustomKey::Section(card.id))
+                            .collect()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Container::Section(id) => layout
+            .iter()
+            .filter(|tab| tab.tab == shown)
+            .flat_map(|tab| tab.columns.iter().flatten())
+            .find_map(|card| section_within(card, id))
+            .map(|section| {
+                let items = section.items.iter().cloned().map(CustomKey::Item);
+                let subsections = section
+                    .subsections
+                    .iter()
+                    .map(|subsection| CustomKey::Section(subsection.id));
+                vec![items.chain(subsections).collect()]
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// Stores `columns` as the container's order; stored parts the receiver does not show now keep
+/// their place for when they return. Returns whether anything changed.
+fn store(
+    customisation: &mut Customisation,
+    container: Container,
+    columns: &[Vec<CustomKey>],
+) -> bool {
+    let texts: Vec<Vec<String>> = columns
+        .iter()
+        .map(|column| column.iter().map(CustomKey::key).collect())
+        .collect();
+    match container {
+        Container::TabBar => store_list(customisation, TAB_BAR_KEY.to_owned(), &texts[0]),
+        Container::Section(id) => {
+            store_list(customisation, CustomKey::Section(id).key(), &texts[0])
+        }
+        Container::Tab(tab) => {
+            let tab_key = CustomKey::Tab(tab).key();
+            let before = customisation
+                .columns
+                .get(&tab_key)
+                .cloned()
+                .unwrap_or_default();
+            let merged: Vec<Vec<String>> = texts
+                .iter()
+                .enumerate()
+                .map(|(index, column)| {
+                    let stale = before.get(index).map_or(&[][..], Vec::as_slice);
+                    with_stale(column, stale, &texts)
+                })
+                .collect();
+            if before == merged {
+                return false;
+            }
+            customisation.columns.insert(tab_key, merged);
+            true
+        }
+    }
+}
+
+fn store_list(customisation: &mut Customisation, container: String, present: &[String]) -> bool {
+    let before = customisation
+        .order
+        .get(&container)
+        .cloned()
+        .unwrap_or_default();
+    let merged = with_stale(present, &before, std::slice::from_ref(&present.to_vec()));
+    if before == merged {
+        return false;
+    }
+    customisation.order.insert(container, merged);
+    true
+}
+
+/// `present` with every key of `before` that is not shown anywhere in `shown` put back after its
+/// stored predecessor.
+fn with_stale(present: &[String], before: &[String], shown: &[Vec<String>]) -> Vec<String> {
+    let is_shown = |key: &String| shown.iter().flatten().any(|other| other == key);
+    let mut merged = present.to_vec();
+    for (index, key) in before.iter().enumerate() {
+        if is_shown(key) || merged.contains(key) {
+            continue;
+        }
+        let after = before[..index]
+            .iter()
+            .rev()
+            .find_map(|predecessor| merged.iter().position(|placed| placed == predecessor))
+            .map_or(0, |position| position + 1);
+        merged.insert(after, key.clone());
+    }
+    merged
+}
+
+/// The section holding `key` as an item or a sub-section, inside `section`.
+fn parent_section(section: &Section, key: &CustomKey) -> Option<SectionId> {
+    let holds = match key {
+        CustomKey::Item(item) => section.items.contains(item),
+        CustomKey::Section(id) => section
+            .subsections
+            .iter()
+            .any(|subsection| subsection.id == *id),
+        CustomKey::Tab(_) => false,
+    };
+    if holds {
+        return Some(section.id);
+    }
+    section
+        .subsections
+        .iter()
+        .find_map(|subsection| parent_section(subsection, key))
+}
+
+/// `section` or the sub-section `id` inside it.
+pub fn section_within(section: &Section, id: SectionId) -> Option<&Section> {
+    if section.id == id {
+        return Some(section);
+    }
+    section
+        .subsections
+        .iter()
+        .find_map(|subsection| section_within(subsection, id))
 }
 
 /// `layout` in the user's order; without a stored order it is unchanged.
@@ -487,8 +709,8 @@ mod tests {
             sound_items(&customisation),
             [
                 ItemId::ToneControl,
-                ItemId::EcoChip,
                 ItemId::SoundMode,
+                ItemId::EcoChip,
                 chip()
             ]
         );
@@ -511,8 +733,8 @@ mod tests {
             [
                 ItemId::SoundMode,
                 chip(),
-                ItemId::ToneControl,
-                ItemId::EcoChip
+                ItemId::EcoChip,
+                ItemId::ToneControl
             ]
         );
     }
