@@ -1,4 +1,4 @@
-//! What the user hid, per receiver model (two receivers of one model look
+//! What the user hid or collected on Home, per receiver model (two receivers of one model look
 //! alike). Keys stay text, so a key from another version survives a save.
 
 use std::collections::BTreeSet;
@@ -35,7 +35,7 @@ impl Customisation {
 
     /// Whether this changed anything; whole tabs are not collected.
     pub fn collect(&mut self, key: &CustomKey) -> bool {
-        if matches!(key, CustomKey::Tab(_)) {
+        if !can_collect(key) {
             return false;
         }
         self.collected.insert(key.key())
@@ -197,6 +197,11 @@ fn has_content(tab: &TabLayout) -> bool {
     tab.columns.iter().any(|column| !column.is_empty())
 }
 
+/// Rows, chips and sections go on Home; a whole tab does not.
+pub fn can_collect(key: &CustomKey) -> bool {
+    !matches!(key, CustomKey::Tab(_))
+}
+
 /// `section` or the sub-section `id` inside it.
 fn find_section(section: &Section, id: SectionId) -> Option<&Section> {
     if section.id == id {
@@ -249,7 +254,7 @@ pub fn shown_layout(
 
 /// Whether the user emptied the Home tab; one the receiver's data emptied is not taken off.
 pub fn hides_home(customisation: Option<&Customisation>) -> bool {
-    !customisation.is_some_and(|customisation| !customisation.collected.is_empty())
+    customisation.is_none_or(|customisation| customisation.collected.is_empty())
 }
 
 /// Whether the user's hiding took `tab` off the screen: the tab itself, or everything on it.

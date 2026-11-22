@@ -41,7 +41,7 @@ pub struct Dashboard {
     /// Position of the shown device in the list passed to [`Dashboard::show`].
     pub selected: usize,
     pub view: ViewState,
-    /// What the user hid, by receiver model.
+    /// What the user hid or collected on Home, by receiver model.
     pub customisations: BTreeMap<String, Customisation>,
     /// The edit mode for hiding parts of the dashboard; not remembered between runs.
     customising: bool,
@@ -352,9 +352,9 @@ impl Dashboard {
         }
     }
 
-    /// Hides or shows parts for the receiver model `key`, or enters the edit mode; returns whether
-    /// a part changed (then the state file is written). A hide that would leave nothing to show is
-    /// refused here, where every way of hiding meets.
+    /// Hides, shows or collects parts for the receiver model `key`, or enters the edit mode;
+    /// returns whether a part changed (then the state file is written). A hide that would leave
+    /// nothing to show is refused here, where every way of hiding meets.
     fn apply_customisation(
         &mut self,
         model: &DeviceModel,

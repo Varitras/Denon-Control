@@ -56,7 +56,7 @@ pub struct DesktopState {
     pub dashboard_tab: Option<DashboardTab>,
     #[serde(default)]
     pub start_tab: StartTab,
-    /// What the user hid, by receiver model.
+    /// What the user hid or collected on Home, by receiver model.
     #[serde(default)]
     pub customisations: BTreeMap<String, Customisation>,
 }
