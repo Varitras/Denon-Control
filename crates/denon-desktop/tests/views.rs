@@ -4378,10 +4378,8 @@ fn the_settings_menu_marks_the_open_at_start_choice() {
     let selected = |text: Text| {
         harness
             .get_all_by_label(english(text))
-            .find(|node| node.accesskit_node().role() != Role::Tab)
-            .expect("the menu entry")
-            .accesskit_node()
-            .toggled()
+            .filter(|node| node.accesskit_node().role() != Role::Tab)
+            .find_map(|node| node.accesskit_node().toggled())
     };
     assert_eq!(selected(Text::TabDevice), Some(Toggled::True));
     assert_eq!(selected(Text::LastUsedTab), Some(Toggled::False));

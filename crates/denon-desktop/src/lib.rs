@@ -67,6 +67,8 @@ pub struct Dashboard {
     confirming_preset: Option<(String, Action)>,
     /// The device whose info dialog is open.
     showing_info: Option<String>,
+    /// The settings dialog is open.
+    showing_settings: bool,
     /// The device whose Dirac details are open.
     showing_dirac: Option<String>,
     /// The device menu asked for a Dirac read; the app answers it.
@@ -128,6 +130,7 @@ impl Dashboard {
             confirming_power_off: None,
             confirming_preset: None,
             showing_info: None,
+            showing_settings: false,
             showing_dirac: None,
             dirac_read_requested: None,
             showing_speaker_setup: None,
@@ -184,6 +187,7 @@ impl Dashboard {
             }
         }
         self.customise_default_confirmation(ui.ctx(), model);
+        self.settings_dialog(ui.ctx(), devices);
         self.follow_keyboard_zoom(ui.ctx());
         if actions.contains(&Action::OpenLibrary) {
             self.showing_library = Some(model.name.clone());
@@ -299,6 +303,7 @@ impl Dashboard {
                 self.store_state();
             }
             HeaderRequest::Language(language) => self.change_language(language),
+            HeaderRequest::OpenSettings => self.showing_settings = true,
             HeaderRequest::Appearance(appearance) => {
                 self.view.appearance = appearance;
                 self.theme_applied = false;
@@ -506,6 +511,19 @@ impl Dashboard {
         }
         self.leave_emptied_home(dashboard_layout(model), &key);
         self.store_state();
+    }
+
+    fn settings_dialog(&mut self, ctx: &Context, devices: &[DeviceModel]) {
+        if !self.showing_settings {
+            return;
+        }
+        let outcome = ui::settings::show(ctx, &self.view);
+        if let Some(request) = outcome.request {
+            self.handle(request, devices);
+        }
+        if outcome.closed {
+            self.showing_settings = false;
+        }
     }
 
     /// Ctrl + Plus/Minus zoom (egui's own) is kept within the allowed range and stored.
