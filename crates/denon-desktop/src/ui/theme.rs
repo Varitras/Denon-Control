@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::appearance::Appearance;
+use crate::appearance::{Appearance, Rgb};
 
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
@@ -41,6 +41,17 @@ const POPUP_SHADOW_BLUR: u8 = 20;
 const SHADOW_ALPHA: u8 = 90;
 
 const TOKENS_ID: &str = "denon-desktop-tokens";
+
+/// How far an accent's hover shade moves towards white (dark theme) or black (light theme).
+const ACCENT_HOVER_MIX: f32 = 0.25;
+/// WCAG 2 relative luminance: sRGB channel weights, the linear threshold and the offset of the
+/// contrast ratio.
+const LUMINANCE_WEIGHTS: [f32; 3] = [0.2126, 0.7152, 0.0722];
+const SRGB_LINEAR_LIMIT: f32 = 0.04045;
+const SRGB_LINEAR_DIVISOR: f32 = 12.92;
+const SRGB_OFFSET: f32 = 0.055;
+const SRGB_GAMMA: f32 = 2.4;
+const CONTRAST_OFFSET: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
@@ -118,8 +129,26 @@ impl Tokens {
     }
 
     /// `colour` as the accent, with a readable text colour and a hover shade derived from it.
-    pub fn with_accent(self, _colour: Color32) -> Self {
-        self
+    pub fn with_accent(self, colour: Color32) -> Self {
+        let luminance = relative_luminance(colour);
+        let white_contrast = contrast(luminance, relative_luminance(Color32::WHITE));
+        let black_contrast = contrast(luminance, relative_luminance(Color32::BLACK));
+        let accent_text = if white_contrast >= black_contrast {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        let towards = if self.dark {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        Self {
+            accent: colour,
+            accent_hover: colour.lerp_to_gamma(towards, ACCENT_HOVER_MIX),
+            accent_text,
+            ..self
+        }
     }
 
     pub fn for_mode(dark: bool) -> Self {
@@ -131,6 +160,28 @@ impl Tokens {
         ctx.data(|data| data.get_temp(Id::unique(TOKENS_ID)))
             .unwrap_or_else(Self::dark)
     }
+}
+
+/// WCAG 2 relative luminance of `colour`, 0 (black) to 1 (white).
+fn relative_luminance(colour: Color32) -> f32 {
+    let linear = |channel: u8| {
+        let value = f32::from(channel) / f32::from(u8::MAX);
+        if value <= SRGB_LINEAR_LIMIT {
+            value / SRGB_LINEAR_DIVISOR
+        } else {
+            ((value + SRGB_OFFSET) / (1.0 + SRGB_OFFSET)).powf(SRGB_GAMMA)
+        }
+    };
+    let channels = [colour.r(), colour.g(), colour.b()];
+    channels
+        .iter()
+        .zip(LUMINANCE_WEIGHTS)
+        .map(|(channel, weight)| linear(*channel) * weight)
+        .sum()
+}
+
+fn contrast(first: f32, second: f32) -> f32 {
+    (first.max(second) + CONTRAST_OFFSET) / (first.min(second) + CONTRAST_OFFSET)
 }
 
 fn embedded(name: &str, bytes: &'static [u8], fonts: &mut FontDefinitions) {
@@ -266,9 +317,9 @@ fn style(tokens: &Tokens) -> Style {
         ),
     ]
     .into();
-    style.spacing.item_spacing = ITEM_SPACING;
-    style.spacing.button_padding = BUTTON_PADDING;
-    style.spacing.interact_size = INTERACT_SIZE;
+    style.spacing.item_spacing = ITEM_SPACING * tokens.density;
+    style.spacing.button_padding = BUTTON_PADDING * tokens.density;
+    style.spacing.interact_size = INTERACT_SIZE * tokens.density;
     style.spacing.window_margin = Margin::same(WINDOW_MARGIN);
     style.spacing.menu_margin = Margin::same(MENU_MARGIN);
     style.spacing.tooltip_width = TOOLTIP_WIDTH;
@@ -279,8 +330,13 @@ fn style(tokens: &Tokens) -> Style {
 
 /// Writes the same style into both egui themes: egui picks one from the OS appearance, so an
 /// OS light/dark switch would otherwise swap in egui's default style.
-pub fn apply(ctx: &Context, dark: bool, _appearance: &Appearance) {
-    let tokens = Tokens::for_mode(dark);
+pub fn apply(ctx: &Context, dark: bool, appearance: &Appearance) {
+    let mut tokens = Tokens::for_mode(dark);
+    if let Some(Rgb([red, green, blue])) = appearance.accent {
+        tokens = tokens.with_accent(Color32::from_rgb(red, green, blue));
+    }
+    tokens.density = appearance.density.factor();
+    ctx.set_zoom_factor(appearance.zoom_factor());
     let style = Arc::new(style(&tokens));
     ctx.set_theme(ThemePreference::System);
     ctx.set_style_of(Theme::Light, Arc::clone(&style));
@@ -337,7 +393,7 @@ mod tests {
         assert_eq!(Tokens::get(&ctx), Tokens::light());
     }
 
-    use crate::appearance::{Density, Rgb};
+    use crate::appearance::Density;
 
     fn tokens_for(appearance: &Appearance, dark: bool) -> (Context, Tokens) {
         let ctx = Context::default();
@@ -397,6 +453,10 @@ mod tests {
             ..Appearance::default()
         };
         let (ctx, _) = tokens_for(&zoomed, true);
+        // egui takes a new zoom at the start of the next frame.
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
         assert!((ctx.zoom_factor() - 1.3).abs() < 0.001);
     }
 

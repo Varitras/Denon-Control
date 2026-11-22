@@ -35,8 +35,13 @@ const COMBO_WIDTH: f32 = 170.0;
 
 /// Shown where the receiver has not reported a value yet.
 pub const UNKNOWN_VALUE: &str = "–";
-/// Space between cards in a column.
-pub const CARD_GAP: f32 = 12.0;
+/// Space between cards in a column at normal density.
+const CARD_GAP: f32 = 12.0;
+
+/// Space between cards in a column at the chosen density.
+pub fn card_gap(ui: &Ui) -> f32 {
+    CARD_GAP * Tokens::get(ui.ctx()).density
+}
 
 #[derive(Clone, Copy)]
 enum StepperPart {

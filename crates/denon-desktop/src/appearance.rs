@@ -12,6 +12,8 @@ pub const ZOOM_DEFAULT_PERCENT: u16 = 100;
 const COLOUR_PREFIX: &str = "#";
 const COLOUR_DIGITS: usize = 6;
 
+const PERCENT: f32 = 100.0;
+
 const COMPACT_FACTOR: f32 = 0.75;
 const NORMAL_FACTOR: f32 = 1.0;
 const SPACIOUS_FACTOR: f32 = 1.25;
@@ -99,6 +101,13 @@ impl Default for Appearance {
             accent: None,
             density: Density::Normal,
         }
+    }
+}
+
+impl Appearance {
+    /// The zoom as a factor (1.0 = 100 %).
+    pub fn zoom_factor(&self) -> f32 {
+        f32::from(self.zoom_percent) / PERCENT
     }
 }
 
