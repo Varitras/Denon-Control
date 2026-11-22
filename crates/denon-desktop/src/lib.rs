@@ -270,7 +270,7 @@ impl Dashboard {
         if unchanged {
             return;
         }
-        theme::apply(ctx, dark);
+        theme::apply(ctx, dark, &self.view.appearance);
         self.view.dark = dark;
         self.theme_applied = true;
     }

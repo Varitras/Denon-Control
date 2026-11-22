@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use crate::appearance::Appearance;
+
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
     Shadow, Stroke, Style, TextStyle, Theme, ThemePreference, Vec2, Visuals,
@@ -60,6 +62,8 @@ pub struct Tokens {
     pub success: Color32,
     pub warning: Color32,
     pub danger: Color32,
+    /// What spacing is multiplied by (the chosen density).
+    pub density: f32,
 }
 
 impl Tokens {
@@ -84,6 +88,7 @@ impl Tokens {
             success: Color32::from_rgb(86, 190, 120),
             warning: Color32::from_rgb(232, 176, 70),
             danger: Color32::from_rgb(236, 91, 98),
+            density: 1.0,
         }
     }
 
@@ -108,7 +113,13 @@ impl Tokens {
             success: Color32::from_rgb(34, 150, 80),
             warning: Color32::from_rgb(196, 124, 10),
             danger: Color32::from_rgb(208, 52, 62),
+            density: 1.0,
         }
+    }
+
+    /// `colour` as the accent, with a readable text colour and a hover shade derived from it.
+    pub fn with_accent(self, _colour: Color32) -> Self {
+        self
     }
 
     pub fn for_mode(dark: bool) -> Self {
@@ -268,7 +279,7 @@ fn style(tokens: &Tokens) -> Style {
 
 /// Writes the same style into both egui themes: egui picks one from the OS appearance, so an
 /// OS light/dark switch would otherwise swap in egui's default style.
-pub fn apply(ctx: &Context, dark: bool) {
+pub fn apply(ctx: &Context, dark: bool, _appearance: &Appearance) {
     let tokens = Tokens::for_mode(dark);
     let style = Arc::new(style(&tokens));
     ctx.set_theme(ThemePreference::System);
@@ -292,7 +303,7 @@ mod tests {
     #[test]
     fn scroll_bars_take_their_own_space() {
         let ctx = Context::default();
-        apply(&ctx, true);
+        apply(&ctx, true, &Appearance::default());
         for theme in [Theme::Light, Theme::Dark] {
             assert!(!ctx.style_of(theme).spacing.scroll.floating, "{theme:?}");
         }
@@ -301,7 +312,7 @@ mod tests {
     #[test]
     fn theme_survives_os_light_dark_switch() {
         let ctx = Context::default();
-        apply(&ctx, true);
+        apply(&ctx, true, &Appearance::default());
         ctx.set_theme(ThemePreference::Light);
         let light = ctx.global_style();
         ctx.set_theme(ThemePreference::Dark);
@@ -315,7 +326,7 @@ mod tests {
     #[test]
     fn light_mode_uses_light_tokens_in_both_themes() {
         let ctx = Context::default();
-        apply(&ctx, false);
+        apply(&ctx, false, &Appearance::default());
         ctx.set_theme(ThemePreference::Dark);
 
         assert_eq!(
@@ -324,6 +335,69 @@ mod tests {
         );
         assert!(!ctx.global_style().visuals.dark_mode);
         assert_eq!(Tokens::get(&ctx), Tokens::light());
+    }
+
+    use crate::appearance::{Density, Rgb};
+
+    fn tokens_for(appearance: &Appearance, dark: bool) -> (Context, Tokens) {
+        let ctx = Context::default();
+        apply(&ctx, dark, appearance);
+        let tokens = Tokens::get(&ctx);
+        (ctx, tokens)
+    }
+
+    fn with_accent(rgb: [u8; 3]) -> Appearance {
+        Appearance {
+            accent: Some(Rgb(rgb)),
+            ..Appearance::default()
+        }
+    }
+
+    #[test]
+    fn a_light_accent_gets_black_text() {
+        for dark in [true, false] {
+            let (_, tokens) = tokens_for(&with_accent([0xff, 0xd4, 0x00]), dark);
+            assert_eq!(tokens.accent, Color32::from_rgb(0xff, 0xd4, 0x00));
+            assert_eq!(tokens.accent_text, Color32::BLACK);
+        }
+    }
+
+    #[test]
+    fn a_dark_accent_gets_white_text() {
+        let (_, tokens) = tokens_for(&with_accent([0x20, 0x20, 0x60]), false);
+        assert_eq!(tokens.accent, Color32::from_rgb(0x20, 0x20, 0x60));
+        assert_eq!(tokens.accent_text, Color32::WHITE);
+        assert_ne!(tokens.accent_hover, tokens.accent);
+    }
+
+    #[test]
+    fn no_accent_keeps_the_blue() {
+        let (_, tokens) = tokens_for(&Appearance::default(), true);
+        assert_eq!(tokens, Tokens::dark());
+    }
+
+    #[test]
+    fn compact_density_shrinks_spacing() {
+        let compact = Appearance {
+            density: Density::Compact,
+            ..Appearance::default()
+        };
+        let (normal_ctx, _) = tokens_for(&Appearance::default(), true);
+        let (compact_ctx, tokens) = tokens_for(&compact, true);
+        let spacing = |ctx: &Context| ctx.global_style().spacing.item_spacing.y;
+        assert!(spacing(&compact_ctx) < spacing(&normal_ctx));
+        assert!(spacing(&compact_ctx) > 0.0);
+        assert_eq!(tokens.density, 0.75);
+    }
+
+    #[test]
+    fn zoom_is_applied() {
+        let zoomed = Appearance {
+            zoom_percent: 130,
+            ..Appearance::default()
+        };
+        let (ctx, _) = tokens_for(&zoomed, true);
+        assert!((ctx.zoom_factor() - 1.3).abs() < 0.001);
     }
 
     #[test]

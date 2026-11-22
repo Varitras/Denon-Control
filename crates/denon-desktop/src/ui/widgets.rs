@@ -523,7 +523,7 @@ mod tests {
         ctx.run_ui(RawInput::default(), |_| {})
             .textures_delta
             .clear();
-        apply(&ctx, dark);
+        apply(&ctx, dark, &crate::appearance::Appearance::default());
         let mut output = ctx.run_ui(RawInput::default(), draw);
         output.textures_delta.clear();
         let mut fills = Vec::new();

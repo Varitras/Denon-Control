@@ -73,7 +73,7 @@ pub mod testing {
             return false;
         }
         if !flag(THEME_APPLIED) {
-            apply(ctx, true);
+            apply(ctx, true, &crate::appearance::Appearance::default());
             set(THEME_APPLIED);
         }
         true
