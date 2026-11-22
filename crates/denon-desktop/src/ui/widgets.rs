@@ -3,7 +3,7 @@
 
 use eframe::egui::{
     self, Align, Button, ComboBox, Frame, InnerResponse, Layout, Margin, PopupCloseBehavior, Rect,
-    Response, RichText, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo,
 };
 
 use super::customise::HIDDEN_OPACITY;
@@ -38,6 +38,24 @@ pub const UNKNOWN_VALUE: &str = "–";
 /// Space between cards in a column at normal density.
 const CARD_GAP: f32 = 12.0;
 
+/// A single-line text field whose focus outline stays visible whatever the accent.
+pub fn text_field(ui: &mut Ui, field: TextEdit<'_>) -> Response {
+    // egui draws the focus outline with the selection stroke, which carries the text colour on
+    // the accent; against a field that can be the field's own colour.
+    let outline = Tokens::get(ui.ctx()).accent_foreground();
+    ui.scope(|ui| {
+        ui.visuals_mut().selection.stroke.color = outline;
+        ui.add(field)
+    })
+    .inner
+}
+
+/// `margin` at the chosen density, in whole points as egui's margins are.
+fn scaled_margin(margin: i8, density: f32) -> i8 {
+    // A card margin times a density factor of at most 1.25 stays far inside i8.
+    (f32::from(margin) * density).round() as i8
+}
+
 /// Space between cards in a column at the chosen density.
 pub fn card_gap(ui: &Ui) -> f32 {
     CARD_GAP * Tokens::get(ui.ctx()).density
@@ -66,11 +84,11 @@ pub fn card<R>(
         .fill(tokens.card)
         .stroke(Stroke::new(1.0, tokens.card_border))
         .corner_radius(RADIUS_WINDOW)
-        .inner_margin(Margin::same(CARD_MARGIN))
+        .inner_margin(Margin::same(scaled_margin(CARD_MARGIN, tokens.density)))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(title).heading());
-            ui.add_space(CARD_TITLE_GAP);
+            ui.add_space(CARD_TITLE_GAP * tokens.density);
             add_contents(ui)
         })
 }
@@ -106,7 +124,7 @@ pub fn focus_ring(ui: &Ui, rect: Rect, radius: f32) {
     ui.painter().rect_stroke(
         rect.expand(FOCUS_RING_GAP),
         radius + FOCUS_RING_GAP,
-        Stroke::new(FOCUS_RING_WIDTH, tokens.accent),
+        Stroke::new(FOCUS_RING_WIDTH, tokens.accent_foreground()),
         StrokeKind::Outside,
     );
 }
@@ -480,7 +498,7 @@ pub fn labelled_row<R>(ui: &mut Ui, label: &str, add_control: impl FnOnce(&mut U
 /// Shown beside a control whose command is sent but not yet echoed by the receiver.
 pub fn pending_marker(ui: &mut Ui) {
     let tokens = Tokens::get(ui.ctx());
-    ui.label(RichText::new(PENDING_MARKER).color(tokens.accent));
+    ui.label(RichText::new(PENDING_MARKER).color(tokens.accent_foreground()));
 }
 
 /// Space above a notice inside a dialog.
@@ -801,5 +819,43 @@ mod tests {
             offenders.is_empty(),
             "draw checkboxes with check_box: {offenders:?}"
         );
+    }
+
+    /// A light accent on the dark theme made the focus outline of text fields black.
+    #[test]
+    fn a_focused_text_field_outline_stays_visible() {
+        use crate::appearance::{Appearance, Rgb};
+        let ctx = Context::default();
+        install_fonts(&ctx);
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let appearance = Appearance {
+            accent: Some(Rgb([0xff, 0xd4, 0x00])),
+            ..Appearance::default()
+        };
+        apply(&ctx, true, &appearance);
+        let mut text = String::new();
+        let mut draw = |ui: &mut Ui| {
+            text_field(ui, TextEdit::singleline(&mut text)).request_focus();
+        };
+        ctx.run_ui(RawInput::default(), &mut draw)
+            .textures_delta
+            .clear();
+        let mut output = ctx.run_ui(RawInput::default(), &mut draw);
+        output.textures_delta.clear();
+        let mut strokes = Vec::new();
+        fn walk(shape: &Shape, out: &mut Vec<egui::Color32>) {
+            match shape {
+                Shape::Rect(rect) if rect.stroke.width > 0.0 => out.push(rect.stroke.color),
+                Shape::Vec(shapes) => shapes.iter().for_each(|inner| walk(inner, out)),
+                _ => {}
+            }
+        }
+        for clipped in &output.shapes {
+            walk(&clipped.shape, &mut strokes);
+        }
+        assert!(!strokes.is_empty());
+        assert!(!strokes.contains(&egui::Color32::BLACK), "{strokes:?}");
     }
 }

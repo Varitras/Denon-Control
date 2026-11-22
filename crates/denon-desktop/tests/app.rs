@@ -113,6 +113,23 @@ fn an_invalid_configuration_shows_a_plain_message() {
     assert_settings_message(&harness);
 }
 
+/// Ctrl + Plus on a screen before the dashboard stays within the app's zoom range.
+#[test]
+fn keyboard_zoom_on_the_problem_screen_stays_in_range() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(folder.path().join("config.toml"), "not toml [").expect("write");
+    let mut harness = problem_harness(folder.path());
+    for _ in 0..8 {
+        harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::Plus);
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    assert!(
+        harness.ctx.zoom_factor() <= 1.5 + 0.001,
+        "{}",
+        harness.ctx.zoom_factor()
+    );
+}
+
 #[test]
 fn an_unreadable_configuration_shows_a_plain_message() {
     let folder = tempfile::tempdir().expect("temporary folder");

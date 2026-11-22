@@ -57,8 +57,8 @@ pub struct DesktopState {
     pub dashboard_tab: Option<DashboardTab>,
     #[serde(default)]
     pub start_tab: StartTab,
-    /// How the window looks; an older file keeps today's look.
-    #[serde(default)]
+    /// How the window looks; an older file keeps today's look, a broken entry the default.
+    #[serde(default, deserialize_with = "crate::appearance::lenient")]
     pub appearance: Appearance,
     /// What the user hid or collected on Home, by receiver model.
     #[serde(default)]
@@ -202,6 +202,20 @@ hidden = [\"item.lfe\"]
         assert_eq!(state.appearance.accent, None);
         assert_eq!(state.appearance.zoom_percent, 120);
         assert!(state.customisations.contains_key("Test"));
+    }
+
+    /// `appearance` written as text instead of a table must not cost the rest of the file.
+    #[test]
+    fn a_bad_appearance_table_keeps_the_rest() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(
+            folder.path().join(STATE_FILE),
+            "language = \"German\"\nappearance = \"dark\"\n",
+        )
+        .expect("write");
+        let state = load_state(folder.path());
+        assert_eq!(state.language, Some(Language::German));
+        assert_eq!(state.appearance, Appearance::default());
     }
 
     #[test]

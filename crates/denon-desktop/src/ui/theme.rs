@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::appearance::{Appearance, Rgb};
+use crate::appearance::{Appearance, Density, Rgb};
 
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
@@ -52,6 +52,8 @@ const SRGB_LINEAR_DIVISOR: f32 = 12.92;
 const SRGB_OFFSET: f32 = 0.055;
 const SRGB_GAMMA: f32 = 2.4;
 const CONTRAST_OFFSET: f32 = 0.05;
+/// WCAG 2 minimum contrast for lines and other graphics against their background.
+const MINIMUM_GRAPHIC_CONTRAST: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
@@ -99,7 +101,7 @@ impl Tokens {
             success: Color32::from_rgb(86, 190, 120),
             warning: Color32::from_rgb(232, 176, 70),
             danger: Color32::from_rgb(236, 91, 98),
-            density: 1.0,
+            density: Density::Normal.factor(),
         }
     }
 
@@ -124,7 +126,7 @@ impl Tokens {
             success: Color32::from_rgb(34, 150, 80),
             warning: Color32::from_rgb(196, 124, 10),
             danger: Color32::from_rgb(208, 52, 62),
-            density: 1.0,
+            density: Density::Normal.factor(),
         }
     }
 
@@ -148,6 +150,20 @@ impl Tokens {
             accent_hover: colour.lerp_to_gamma(towards, ACCENT_HOVER_MIX),
             accent_text,
             ..self
+        }
+    }
+
+    /// The accent where it is drawn as a line or text on a card (focus ring, pending marker,
+    /// drop line); the text colour when the accent would not stand out there.
+    pub fn accent_foreground(&self) -> Color32 {
+        let on_card = contrast(
+            relative_luminance(self.accent),
+            relative_luminance(self.card),
+        );
+        if on_card >= MINIMUM_GRAPHIC_CONTRAST {
+            self.accent
+        } else {
+            self.text
         }
     }
 
@@ -330,8 +346,9 @@ fn style(tokens: &Tokens) -> Style {
     style
 }
 
-/// Writes the same style into both egui themes: egui picks one from the OS appearance, so an
-/// OS light/dark switch would otherwise swap in egui's default style.
+/// Applies the appearance: tokens, spacing and zoom. Writes the same style into both egui themes:
+/// egui picks one from the OS appearance, so an OS light/dark switch would otherwise swap in
+/// egui's default style.
 pub fn apply(ctx: &Context, dark: bool, appearance: &Appearance) {
     let mut tokens = Tokens::for_mode(dark);
     if let Some(Rgb([red, green, blue])) = appearance.accent {
@@ -395,8 +412,6 @@ mod tests {
         assert_eq!(Tokens::get(&ctx), Tokens::light());
     }
 
-    use crate::appearance::Density;
-
     fn tokens_for(appearance: &Appearance, dark: bool) -> (Context, Tokens) {
         let ctx = Context::default();
         apply(&ctx, dark, appearance);
@@ -429,6 +444,14 @@ mod tests {
         assert_eq!(visuals.override_text_color, None);
         assert_eq!(visuals.text_color(), tokens.text);
         assert_eq!(visuals.selection.stroke.color, Color32::BLACK);
+    }
+
+    #[test]
+    fn a_light_accent_is_no_foreground_on_a_light_card() {
+        let (_, light) = tokens_for(&with_accent([0xff, 0xd4, 0x00]), false);
+        assert_eq!(light.accent_foreground(), light.text);
+        let (_, dark) = tokens_for(&with_accent([0xff, 0xd4, 0x00]), true);
+        assert_eq!(dark.accent_foreground(), dark.accent);
     }
 
     #[test]

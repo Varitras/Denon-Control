@@ -326,6 +326,7 @@ impl DenonApp {
             }
             Content::Setup(search) => {
                 self.dashboard.apply_appearance(ui.ctx());
+                self.dashboard.follow_keyboard_zoom(ui.ctx());
                 let language = self.dashboard.view.language;
                 if search.state.phase() == &Phase::Idle {
                     let discoverer = &self.services.discoverer;
@@ -346,6 +347,7 @@ impl DenonApp {
             }
             Content::Failed(failure) => {
                 self.dashboard.apply_appearance(ui.ctx());
+                self.dashboard.follow_keyboard_zoom(ui.ctx());
                 let language = self.dashboard.view.language;
                 let notice = failure.backup_failed.then_some(Text::SetupBackupFailed);
                 let view = failure.problem.view(notice);

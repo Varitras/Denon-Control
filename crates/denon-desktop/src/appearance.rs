@@ -104,6 +104,11 @@ impl Default for Appearance {
     }
 }
 
+/// `factor` (1.0 = 100 %) as a percentage.
+pub fn percent_of(factor: f32) -> f32 {
+    factor * PERCENT
+}
+
 impl Appearance {
     /// The zoom as a factor (1.0 = 100 %).
     pub fn zoom_factor(&self) -> f32 {
@@ -116,7 +121,7 @@ fn default_zoom() -> u16 {
 }
 
 /// A value this version cannot read falls back to its default; the rest of the file stays.
-fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
+pub fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
     deserializer: D,
 ) -> Result<T, D::Error> {
     let value = toml::Value::deserialize(deserializer)?;

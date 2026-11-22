@@ -5,6 +5,7 @@ use denon_core::{BrowseEntry, BrowseLocation, QueueMode, SearchCriterion, is_heo
 use eframe::egui::{ComboBox, Id, Key, ScrollArea, TextEdit, Ui};
 
 use super::library::{LIST_MAXIMUM_HEIGHT, LibraryResponse};
+use super::widgets::text_field;
 use crate::model::action::ControlId;
 use crate::model::device::DeviceModel;
 use crate::model::sources::{
@@ -83,7 +84,10 @@ fn search_field(
     let criterion = criteria.get(chosen).unwrap_or(first);
     let submitted = ui
         .horizontal(|ui| {
-            let field = ui.add(TextEdit::singleline(&mut text).desired_width(SEARCH_FIELD_WIDTH));
+            let field = text_field(
+                ui,
+                TextEdit::singleline(&mut text).desired_width(SEARCH_FIELD_WIDTH),
+            );
             let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             if criteria.len() > 1 {
                 ComboBox::from_id_salt(criterion_id)

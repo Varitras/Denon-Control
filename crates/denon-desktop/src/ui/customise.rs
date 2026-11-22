@@ -6,6 +6,7 @@ use eframe::egui::{
     Sense, SetOpenCommand, Stroke, Ui, UiBuilder, Vec2, WidgetInfo,
 };
 
+use super::theme::Tokens;
 use super::widgets::check_box;
 use crate::model::customisation::{Customisation, can_collect, can_hide};
 use crate::model::dashboard::DashboardTab;
@@ -168,7 +169,8 @@ impl<'a> Edit<'a> {
         if container_of(&self.move_layout, self.shown, key).is_none() {
             return;
         }
-        let (rect, response) = ui.allocate_exact_size(HANDLE_SIZE, Sense::drag());
+        // Drag only, not focusable: the menu's moves serve the keyboard.
+        let (rect, response) = ui.allocate_exact_size(HANDLE_SIZE, Sense::DRAG);
         let label = format!(
             "{}: {}",
             tr(self.language, Text::DragHandle),
@@ -212,7 +214,7 @@ impl<'a> Edit<'a> {
         } else {
             pointer.y > rect.center().y
         };
-        let stroke = Stroke::new(DROP_LINE_WIDTH, ui.visuals().selection.bg_fill);
+        let stroke = Stroke::new(DROP_LINE_WIDTH, Tokens::get(ui.ctx()).accent_foreground());
         let painter = ui
             .ctx()
             .layer_painter(LayerId::new(Order::Foreground, Id::unique(DROP_TARGET_ID)));
@@ -363,7 +365,6 @@ impl<'a> Edit<'a> {
             .collected_part
             .clone()
             .or_else(|| self.is_collected(key).then(|| key.clone()));
-        let moves = self.moves(key);
         Popup::menu(response)
             .open_memory(command)
             .at_pointer_fixed()
@@ -389,6 +390,7 @@ impl<'a> Edit<'a> {
                 } else if collects && ui.button(tr(self.language, Text::AddToHome)).clicked() {
                     self.requests.push(CustomRequest::Collect(key.clone()));
                 }
+                let moves = self.moves(key);
                 if moves.offered {
                     let (earlier, later) = if moves.sideways {
                         (Text::MoveLeft, Text::MoveRight)
@@ -456,6 +458,18 @@ impl<'a> Edit<'a> {
         can_hide: bool,
         add_contents: impl FnOnce(&mut Ui, &mut Self),
     ) {
+        if self.editing && self.on_home {
+            // Home's parts are copies: no checkbox, but they can be dragged into Home's order.
+            let response = ui
+                .horizontal_top(|ui| {
+                    self.drag_handle(ui, key);
+                    part_scope(ui, |ui| add_contents(ui, self))
+                })
+                .inner;
+            self.drop_slot(ui, key, response.rect, false);
+            self.context_menu(&response, key, can_hide);
+            return;
+        }
         if !self.edits_parts() {
             let response = part_scope(ui, |ui| add_contents(ui, self));
             self.context_menu(&response, key, can_hide);

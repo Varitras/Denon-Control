@@ -4,7 +4,7 @@
 
 use eframe::egui::{Button, Checkbox, Context, Id, Modal, Spinner, TextEdit, Ui};
 
-use super::widgets::check_box;
+use super::widgets::{check_box, text_field};
 use crate::text::{Language, Text, tr};
 
 const SECTION_GAP: f32 = 12.0;
@@ -149,7 +149,7 @@ pub(super) fn address_row(
             let field = TextEdit::singleline(address)
                 .hint_text(tr(language, Text::DiscoveryAddress))
                 .desired_width(ADDRESS_FIELD_WIDTH);
-            ui.add_enabled(!view.confirming, field);
+            ui.add_enabled_ui(!view.confirming, |ui| text_field(ui, field));
             let check = Button::new(tr(language, Text::DiscoveryCheckAddress));
             if ui.add_enabled(!view.confirming, check).clicked() {
                 actions.push(DiscoveryAction::CheckAddress(address.clone()));

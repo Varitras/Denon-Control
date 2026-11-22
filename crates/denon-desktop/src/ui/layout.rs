@@ -24,11 +24,11 @@ const LISTEN_LEFT_SHARE: f32 = 1.0;
 const LISTEN_RIGHT_SHARE: f32 = 1.0;
 
 /// Draws the tab row and the shown tab; returns the tab the user picked, if any.
-pub fn show(
+pub fn show<'a>(
     ui: &mut Ui,
-    model: &DeviceModel,
+    model: &'a DeviceModel,
     view: &ViewState,
-    edit: &mut Edit,
+    edit: &mut Edit<'a>,
     actions: &mut Vec<Action>,
 ) -> Option<DashboardTab> {
     if let Some(reason) = unavailable_reason(model.connection) {
@@ -39,6 +39,7 @@ pub fn show(
     }
     let full = dashboard_layout(model);
     edit.layout = full.clone();
+    edit.model = Some(model);
     edit.move_layout = shown_layout(full.clone(), edit.customisation, true);
     let layout = shown_layout(full, edit.customisation, edit.editing);
     let shown = shown_tab(view.tab, &layout);
