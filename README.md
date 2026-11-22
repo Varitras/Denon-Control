@@ -315,15 +315,17 @@ everything again. What you hide applies to every receiver of the same model and 
 **Customise** is available once the receiver has reported its model, also while it reconnects;
 the last visible part cannot be hidden.
 
-You can also gather the parts you use most on a tab of your own, **Home**. Right-click a row, a
-labelled box or a section and choose **Add to Home**: Home appears as the first tab and shows
-the part under the name of its section; the part stays where it was, too. A section brings all
-its rows, also rows the receiver adds later. On Home, or on a row of a section that is on Home,
-**Remove from Home** takes it off again; Home goes away when it is empty. What is on Home applies
-to every receiver of the same model, and **Default** clears it together with what you hid.
-**Settings** → **Open at start** chooses the tab the window opens with: **Last used** (as before),
-**Home** or one of the other tabs. If that tab is missing on the receiver shown, the first tab
-opens.
+The first tab, **Home**, gathers the parts you use most. At first it holds the main zone and the
+speaker view (the active speakers), and the window opens on it. Right-click a row, a labelled box
+or a section and choose **Add to Home** to add more: Home shows the part under the name of its
+section, and the part stays where it was, too. A section brings all its rows, also rows the
+receiver adds later. On Home, or on a row of a section that is on Home, **Remove from Home**
+takes it off again; Home goes away when it is empty and stays away. What is on Home applies to
+every receiver of the same model, and **Default** sets it up again together with what you hid.
+
+**Settings** opens a window with the settings that are remembered between runs. **Open at
+start** there chooses the tab the window opens with: **Home** (the default), **Last used** or one
+of the other tabs. If that tab is missing on the receiver shown, the first tab opens.
 
 You can change the order, too. Right-click a row, a section, a labelled box or a tab and choose
 **Move up** or **Move down** (**Move left** or **Move right** for labelled boxes and tabs), or
