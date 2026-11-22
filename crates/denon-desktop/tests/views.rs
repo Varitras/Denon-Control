@@ -4916,3 +4916,19 @@ fn default_brings_the_default_home_back() {
     open_tab(&mut harness, Text::TabHome);
     assert!(harness.query_by_label(english(Text::MainZone)).is_some());
 }
+
+/// Every choice row of the settings dialog sits side by side.
+#[test]
+fn the_settings_choices_sit_side_by_side() {
+    let mut harness = harness_for(playing_state());
+    harness.get_by_label(english(Text::Settings)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let rect = |text: Text| harness.get_by_label(english(text)).rect();
+    for (first, second) in [
+        (Text::ThemeSystem, Text::ThemeLight),
+        (Text::DensityCompact, Text::DensityNormal),
+    ] {
+        assert!((rect(first).center().y - rect(second).center().y).abs() < 1.0);
+        assert!(rect(first).right() < rect(second).left());
+    }
+}
