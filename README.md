@@ -233,7 +233,7 @@ and keeps its files next to the executable:
 | `config.toml` | The receivers, in the format shown above. Read at start; written by the setup screen and by the device menu (see below). |
 | `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every change the app makes to it and by **Set up again**. Never overwritten or deleted by the app. |
 | `denon-desktop.log` | Log; when the app starts, a file above 1 MB is first rolled to `denon-desktop.log.1`. |
-| `denon-desktop.state.toml` | The chosen language, whether names from the receiver are shown, the dashboard tab shown last, the tab to open at start, and what you hid, put on Home or reordered (per receiver model). |
+| `denon-desktop.state.toml` | The chosen language, whether names from the receiver are shown, the dashboard tab shown last, the tab to open at start, the appearance, and what you hid, put on Home or reordered (per receiver model). |
 
 The app needs no file editing, and the setup and message screens have the **DE | EN** switch
 too. Without a `config.toml` it opens the setup screen, which searches the local network by
@@ -333,6 +333,14 @@ labelled boxes among the boxes of their section, sections in their tab (on Liste
 other column), tabs in the tab bar; Home stays first. Home has its own order of sections, while
 the rows of a section look the same everywhere. The order applies to every receiver of the same
 model, and **Default** resets it together with the rest.
+
+**Settings** → **Appearance** changes how the whole window looks: **As Windows** (follows the
+Windows light or dark mode, as before), **Light** or **Dark**; the zoom from 80 % to 150 % (Ctrl +
+Plus and Ctrl + Minus work too and are remembered); an accent colour of your choice for the
+highlighted tab and selected entries (the text on it turns black or white so it stays readable;
+**Default colour** brings the blue back); and the density **Compact**, **Normal** or
+**Spacious**, which changes the spacing but not the font size. **Default** in that menu resets
+the appearance.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter
