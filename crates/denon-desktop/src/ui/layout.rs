@@ -13,7 +13,7 @@ use crate::model::customisation::shown_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
 use crate::model::layout::{
-    CustomKey, Section, TAB_COLUMNS, TabLayout, dashboard_layout, spans_columns,
+    CustomKey, Section, SectionId, TAB_COLUMNS, TabLayout, dashboard_layout, spans_columns,
 };
 use crate::text::{Text, tr};
 
@@ -43,6 +43,8 @@ pub fn show<'a>(
     let layout = shown_layout(full, edit.customisation, edit.editing);
     let shown = shown_tab(view.tab, &layout);
     edit.shown = shown;
+    let copies = copy_cards(&edit.layout, &layout, shown);
+    edit.copy_cards = copies;
     let picked = tab_row(ui, view, edit, &layout, shown);
     edit.on_home = shown == DashboardTab::Home;
     ui.add_space(card_gap(ui));
@@ -169,6 +171,34 @@ fn readable_column(
             draw_column(ui, model, view, edit, sections, actions);
         },
     );
+}
+
+/// The cards drawn on `shown` that do not come from that tab of the receiver's own layout:
+/// copies added from other tabs. Home's parts are copies anyway and handled as Home's.
+fn copy_cards(
+    full: &[TabLayout],
+    layout: &[TabLayout],
+    shown: DashboardTab,
+) -> std::collections::BTreeSet<String> {
+    let native: Vec<SectionId> = full
+        .iter()
+        .filter(|tab| tab.tab == shown)
+        .flat_map(|tab| tab.columns.iter().flatten())
+        .flat_map(section_ids)
+        .collect();
+    layout
+        .iter()
+        .filter(|tab| tab.tab == shown && shown != DashboardTab::Home)
+        .flat_map(|tab| tab.columns.iter().flatten())
+        .filter(|card| !native.contains(&card.id))
+        .map(|card| CustomKey::Section(card.id).key())
+        .collect()
+}
+
+fn section_ids(section: &Section) -> Vec<SectionId> {
+    std::iter::once(section.id)
+        .chain(section.subsections.iter().flat_map(section_ids))
+        .collect()
 }
 
 fn split_spanning(columns: &[Vec<Section>]) -> (Vec<Section>, Vec<Vec<Section>>) {

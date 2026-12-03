@@ -116,6 +116,26 @@ impl Customisation {
         removed
     }
 
+    /// Takes the copy of `key` off `tab` with every part inside it, as `remove_from_home` does.
+    pub fn remove_copy(
+        &mut self,
+        layout: &[TabLayout],
+        tab: DashboardTab,
+        key: &CustomKey,
+    ) -> bool {
+        let mut removed = self.remove_from_tab(tab, key);
+        let CustomKey::Section(id) = key else {
+            return removed;
+        };
+        let sections = layout.iter().flat_map(|tab| tab.columns.iter().flatten());
+        for section in sections.filter_map(|section| section_within(section, *id)) {
+            for inner in parts_inside(section) {
+                removed |= self.remove_from_tab(tab, &inner);
+            }
+        }
+        removed
+    }
+
     /// Whether this changed anything.
     pub fn uncollect(&mut self, key: &CustomKey) -> bool {
         self.changed_home().remove(&key.key())

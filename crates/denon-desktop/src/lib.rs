@@ -433,6 +433,9 @@ impl Dashboard {
                     let move_layout = shown_layout(layout.clone(), Some(customisation), true);
                     to_other_column(customisation, &move_layout, shown, &key, skip_hidden)
                 }
+                CustomRequest::RemoveFromTab { key, tab } => {
+                    customisation.remove_copy(&layout, tab, &key)
+                }
                 CustomRequest::BackIntoCard { key, shown } => {
                     back_into_card(customisation, shown, &key)
                 }

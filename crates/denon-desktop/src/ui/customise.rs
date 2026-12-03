@@ -1,6 +1,8 @@
 //! Hiding parts of the dashboard and collecting them on Home: a context menu on every tab,
 //! section, row and chip, and the edit mode's checkboxes.
 
+use std::collections::BTreeSet;
+
 use eframe::egui::{
     Align, Button, Checkbox, CornerRadius, DragAndDrop, Frame, Id, LayerId, Layout, Order, Popup,
     Rect, Response, Role, Sense, SetOpenCommand, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
@@ -54,6 +56,11 @@ pub enum CustomRequest {
         key: CustomKey,
         shown: DashboardTab,
     },
+    /// "Remove from tab" on a copy shown on `tab`.
+    RemoveFromTab {
+        key: CustomKey,
+        tab: DashboardTab,
+    },
     StartEditing,
 }
 
@@ -86,6 +93,11 @@ pub struct Edit<'a> {
     pub move_layout: Vec<TabLayout>,
     /// The slot a dragged part hovers in this frame.
     drop_target: Option<Placement>,
+    /// The cards on the shown tab that are copies from another tab.
+    pub copy_cards: BTreeSet<String>,
+    /// The outermost copy being drawn: like Home's parts it has no checkbox and no Hide, since
+    /// hiding is per key and would take the origin away too.
+    copy_part: Option<CustomKey>,
 }
 
 /// Size of the drag handle beside a part's checkbox in the edit mode.
@@ -147,6 +159,8 @@ impl<'a> Edit<'a> {
             shown: DashboardTab::default(),
             move_layout: Vec::new(),
             drop_target: None,
+            copy_cards: BTreeSet::new(),
+            copy_part: None,
         }
     }
 
@@ -405,10 +419,14 @@ impl<'a> Edit<'a> {
 
     /// Hiding is offered on the receiver tabs only; Home goes once it is emptied.
     fn offers_hide(&self, key: &CustomKey) -> bool {
-        !self.on_home && *key != CustomKey::Tab(DashboardTab::Home)
+        !self.on_home && self.copy_part.is_none() && *key != CustomKey::Tab(DashboardTab::Home)
     }
 
     pub fn is_hidden(&self, key: &CustomKey) -> bool {
+        // A copy shows whatever its origin hides.
+        if self.copy_part.is_some() {
+            return false;
+        }
         self.customisation
             .is_some_and(|customisation| customisation.is_hidden(key))
     }
@@ -488,7 +506,13 @@ impl<'a> Edit<'a> {
                         self.toggle(key, false);
                     }
                 }
-                if let Some(part) = &collected {
+                if let Some(copy) = self.copy_part.clone() {
+                    if ui.button(tr(self.language, Text::RemoveFromTab)).clicked() {
+                        let tab = self.shown;
+                        self.requests
+                            .push(CustomRequest::RemoveFromTab { key: copy, tab });
+                    }
+                } else if let Some(part) = &collected {
                     if ui.button(tr(self.language, Text::RemoveFromHome)).clicked() {
                         self.requests.push(CustomRequest::Uncollect(part.clone()));
                     }
@@ -552,8 +576,13 @@ impl<'a> Edit<'a> {
         if enclosing.is_none() {
             self.collected_part = self.collected_as(key);
         }
+        let enclosing_copy = self.copy_part.clone();
+        if enclosing_copy.is_none() && self.copy_cards.contains(&key.key()) {
+            self.copy_part = Some(key.clone());
+        }
         self.draw_part(ui, key, checkbox, can_hide, add_contents);
         self.collected_part = enclosing;
+        self.copy_part = enclosing_copy;
     }
 
     fn draw_part(
@@ -564,8 +593,8 @@ impl<'a> Edit<'a> {
         can_hide: bool,
         add_contents: impl FnOnce(&mut Ui, &mut Self),
     ) {
-        if self.editing && self.on_home {
-            // Home's parts are copies: no checkbox, but they can be dragged into Home's order.
+        if self.editing && (self.on_home || self.copy_part.is_some()) {
+            // Home's parts and copies on other tabs: no checkbox, but they can be dragged.
             let row = ui.horizontal_top(|ui| {
                 self.drag_handle(ui, key);
                 part_scope(ui, |ui| add_contents(ui, self))
