@@ -56,6 +56,11 @@ pub enum CustomRequest {
         key: CustomKey,
         shown: DashboardTab,
     },
+    /// A click in the add parts panel: a copy of `key` on `tab`.
+    AddToTab {
+        key: CustomKey,
+        tab: DashboardTab,
+    },
     /// "Remove from tab" on a copy shown on `tab`.
     RemoveFromTab {
         key: CustomKey,

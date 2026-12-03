@@ -5,6 +5,7 @@ use denon_core::ConnectionState;
 use eframe::egui::{Align, Layout, ScrollArea, Sense, Ui, vec2};
 
 use super::ViewState;
+use super::add_parts::{self, PANEL_WIDTH};
 use super::customise::{Edit, HIDDEN_OPACITY};
 use super::items::draw_section;
 use super::widgets::{card_gap, notice_line, tab};
@@ -48,19 +49,55 @@ pub fn show<'a>(
     let picked = tab_row(ui, view, edit, &layout, shown);
     edit.on_home = shown == DashboardTab::Home;
     ui.add_space(card_gap(ui));
+    let Some(tab_layout) = layout.iter().find(|tab| tab.tab == shown) else {
+        edit.finish_drop(ui);
+        return picked;
+    };
+    let beside = edit.editing && ui.available_width() >= STACK_BELOW_WIDTH;
+    if beside {
+        ui.horizontal_top(|ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let body_width = ui.available_width() - PANEL_WIDTH - gap;
+            column(ui, body_width, |ui| {
+                tab_body(ui, model, view, edit, tab_layout, false, actions);
+            });
+            column(ui, PANEL_WIDTH, |ui| {
+                ScrollArea::vertical()
+                    .id_salt(("add-parts", model.name.as_str()))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| add_parts::panel(ui, edit, model, tab_layout));
+            });
+        });
+    } else {
+        tab_body(ui, model, view, edit, tab_layout, edit.editing, actions);
+    }
+    edit.finish_drop(ui);
+    picked
+}
+
+/// The shown tab in its own scroll area; `panel_below` puts the add parts panel under it (the
+/// edit mode on a narrow window).
+fn tab_body(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    edit: &mut Edit,
+    tab_layout: &TabLayout,
+    panel_below: bool,
+    actions: &mut Vec<Action>,
+) {
     ScrollArea::vertical()
         .id_salt(("body", model.name.as_str()))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.push_id((model.name.as_str(), shown), |ui| {
-                let Some(tab_layout) = layout.iter().find(|tab| tab.tab == shown) else {
-                    return;
-                };
+            ui.push_id((model.name.as_str(), tab_layout.tab), |ui| {
                 tab_content(ui, model, view, edit, tab_layout, actions);
             });
+            if panel_below {
+                ui.add_space(card_gap(ui));
+                add_parts::panel(ui, edit, model, tab_layout);
+            }
         });
-    edit.finish_drop(ui);
-    picked
 }
 
 /// In edit mode a hidden tab is faint and each tab has its checkbox.

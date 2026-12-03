@@ -5375,11 +5375,9 @@ fn a_copy_of_a_hidden_row_is_not_faint() {
     );
 }
 
-fn panel_entry<'a>(
-    harness: &'a Harness<'_, Fixture>,
-    name: &'a str,
-) -> Option<egui_kittest::Node<'a>> {
-    harness.query_by_role_and_label(Role::Button, name)
+/// The accessible name of a panel entry: the panel's name, then the part's.
+fn entry_label(name: &str) -> String {
+    format!("{}: {name}", english(Text::AddParts))
 }
 
 fn stored_added(harness: &Harness<'_, Fixture>, tab: &str) -> Vec<String> {
@@ -5391,11 +5389,20 @@ fn stored_added(harness: &Harness<'_, Fixture>, tab: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Selects what is in the search field and types `text` over it.
 fn search_parts(harness: &mut Harness<'_, Fixture>, text: &str) {
     harness.get_by_label(english(Text::Search)).click();
     harness.run_steps(2);
     harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
     harness.get_by_label(english(Text::Search)).type_text(text);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Searches for `name` so its entry is in view, then clicks it.
+fn click_entry(harness: &mut Harness<'_, Fixture>, name: &str) {
+    search_parts(harness, &name.to_lowercase());
+    let label = entry_label(name);
+    harness.get_by_role_and_label(Role::Button, &label).click();
     harness.run_steps(SETTLE_FRAMES);
 }
 
@@ -5412,10 +5419,7 @@ fn customise_shows_the_add_parts_panel() {
 fn clicking_an_entry_adds_it_to_the_shown_tab() {
     let mut harness = harness_for_on(Text::TabListen, playing_state());
     start_customising(&mut harness);
-    panel_entry(&harness, english(Text::Lfe))
-        .expect("LFE entry")
-        .click();
-    harness.run_steps(SETTLE_FRAMES);
+    click_entry(&mut harness, english(Text::Lfe));
     assert_eq!(
         stored_added(&harness, "tab.listen"),
         ["item.lfe".to_owned()]
@@ -5426,7 +5430,9 @@ fn clicking_an_entry_adds_it_to_the_shown_tab() {
 fn a_present_entry_is_greyed() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
     start_customising(&mut harness);
-    let entry = panel_entry(&harness, english(Text::Lfe)).expect("LFE entry");
+    search_parts(&mut harness, "lfe");
+    let label = entry_label(english(Text::Lfe));
+    let entry = harness.get_by_role_and_label(Role::Button, &label);
     assert!(entry.accesskit_node().is_disabled());
     entry.click();
     harness.run_steps(SETTLE_FRAMES);
@@ -5435,22 +5441,19 @@ fn a_present_entry_is_greyed() {
 
 #[test]
 fn an_unavailable_entry_is_marked() {
-    let mut state = playing_state();
-    state.audio.tone_control = Some(false);
-    let mut harness = harness_for_on(Text::TabListen, state);
+    // Bass Sync is not reported in this state, so it does not apply right now.
+    let mut harness = harness_for_on(Text::TabListen, playing_state());
     start_customising(&mut harness);
+    search_parts(&mut harness, "bass sync");
     assert!(
         harness
             .query_by_label(english(Text::NotAvailableNow))
             .is_some()
     );
-    panel_entry(&harness, english(Text::Bass))
-        .expect("Bass entry")
-        .click();
-    harness.run_steps(SETTLE_FRAMES);
+    click_entry(&mut harness, english(Text::BassSync));
     assert_eq!(
         stored_added(&harness, "tab.listen"),
-        ["item.bass".to_owned()]
+        ["item.sound_detail.bass_sync".to_owned()]
     );
 }
 
@@ -5458,27 +5461,38 @@ fn an_unavailable_entry_is_marked() {
 fn search_filters_the_list() {
     let mut harness = harness_for_on(Text::TabListen, playing_state());
     start_customising(&mut harness);
-    search_parts(&mut harness, "lfe");
-    assert!(panel_entry(&harness, english(Text::Lfe)).is_some());
-    assert!(panel_entry(&harness, english(Text::Bass)).is_none());
+    let lfe = entry_label(english(Text::Lfe));
+    let bass = entry_label(english(Text::Bass));
+    search_parts(&mut harness, "LFE");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &lfe)
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &bass)
+            .is_none()
+    );
     search_parts(&mut harness, "zzz");
-    assert!(panel_entry(&harness, english(Text::Lfe)).is_none());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &lfe)
+            .is_none()
+    );
 }
 
 #[test]
 fn on_home_a_click_collects() {
-    let mut harness = harness_for_on(Text::TabHome, playing_state());
+    let mut harness = home_with_two_cards();
     start_customising(&mut harness);
-    panel_entry(&harness, english(Text::Lfe))
-        .expect("LFE entry")
-        .click();
-    harness.run_steps(SETTLE_FRAMES);
+    click_entry(&mut harness, english(Text::Dimmer));
     let state = load_state(&state_folder(&harness));
     let collected = state.customisations[TEST_MODEL]
         .collected
         .clone()
         .unwrap_or_default();
-    assert!(collected.contains("item.lfe"));
+    assert!(collected.contains("item.dimmer"));
 }
 
 #[test]

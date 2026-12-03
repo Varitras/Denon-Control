@@ -1,0 +1,165 @@
+//! The add parts panel of the edit mode: every part the receiver model can show, a click puts a
+//! copy on the tab being shown.
+
+use std::collections::BTreeSet;
+
+use eframe::egui::{Button, Id, RichText, Role, TextEdit, Ui, WidgetInfo};
+
+use super::customise::{CustomRequest, Edit};
+use crate::model::customisation::parts_inside;
+use crate::model::dashboard::DashboardTab;
+use crate::model::device::DeviceModel;
+use crate::model::layout::{CustomKey, Section, TabLayout, catalogue, spans_columns};
+use crate::text::{Text, tr};
+
+/// The panel's width beside the tab content; below the stacking width it goes underneath.
+pub const PANEL_WIDTH: f32 = 280.0;
+/// Where the search text is kept between frames.
+const SEARCH_ID: &str = "add-parts-search";
+/// Rows and sub-sections sit this far in under their card.
+const INDENT: f32 = 12.0;
+
+/// One line of the list: a card, sub-section or row, and how far it is indented.
+struct Entry {
+    key: CustomKey,
+    depth: usize,
+}
+
+pub fn panel(ui: &mut Ui, edit: &mut Edit, model: &DeviceModel, shown: &TabLayout) {
+    let language = edit.language;
+    ui.heading(tr(language, Text::AddParts));
+    let search = search_field(ui, edit);
+    let on_tab = keys_of(std::slice::from_ref(shown));
+    let offered = keys_of(&edit.layout);
+    for tab in catalogue(model) {
+        let tab_title = tr(language, tab.tab.title());
+        let cards = tab
+            .columns
+            .iter()
+            .flatten()
+            .filter(|card| !spans_columns(card.id));
+        for card in cards {
+            let entries = entries_of(card);
+            let shown_entries: Vec<&Entry> = entries
+                .iter()
+                .filter(|entry| matches(&search, tab_title, &edit.name(&entry.key)))
+                .collect();
+            if shown_entries.is_empty() {
+                continue;
+            }
+            ui.add_space(ui.spacing().item_spacing.y);
+            ui.weak(format!(
+                "{tab_title} › {}",
+                edit.name(&CustomKey::Section(card.id))
+            ));
+            for entry in shown_entries {
+                let present = is_present(&entry.key, card, &on_tab);
+                let available = offered.contains(&entry.key.key());
+                entry_row(ui, edit, entry, present, available, shown.tab);
+            }
+        }
+    }
+}
+
+fn search_field(ui: &mut Ui, edit: &Edit) -> String {
+    let id = Id::unique(SEARCH_ID);
+    let mut text = ui
+        .data(|data| data.get_temp::<String>(id))
+        .unwrap_or_default();
+    ui.horizontal(|ui| {
+        let label = ui.label(tr(edit.language, Text::Search));
+        ui.add(TextEdit::singleline(&mut text))
+            .labelled_by(label.id);
+    });
+    ui.data_mut(|data| data.insert_temp(id, text.clone()));
+    text
+}
+
+/// Case-insensitive part of the entry's name or of its tab's title.
+fn matches(search: &str, tab_title: &str, name: &str) -> bool {
+    let wanted = search.trim().to_lowercase();
+    wanted.is_empty()
+        || name.to_lowercase().contains(&wanted)
+        || tab_title.to_lowercase().contains(&wanted)
+}
+
+fn entries_of(card: &Section) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    collect_entries(card, 0, &mut entries);
+    entries
+}
+
+fn collect_entries(section: &Section, depth: usize, entries: &mut Vec<Entry>) {
+    entries.push(Entry {
+        key: CustomKey::Section(section.id),
+        depth,
+    });
+    entries.extend(section.items.iter().map(|item| Entry {
+        key: CustomKey::Item(item.clone()),
+        depth: depth + 1,
+    }));
+    for subsection in &section.subsections {
+        collect_entries(subsection, depth + 1, entries);
+    }
+}
+
+/// A row is present when it is drawn on the tab; a card or sub-section when it is drawn with
+/// everything inside it, so a card shown with one copied row can still be added whole.
+fn is_present(key: &CustomKey, card: &Section, on_tab: &BTreeSet<String>) -> bool {
+    if !on_tab.contains(&key.key()) {
+        return false;
+    }
+    let CustomKey::Section(id) = key else {
+        return true;
+    };
+    let Some(section) = crate::model::order::section_within(card, *id) else {
+        return true;
+    };
+    parts_inside(section)
+        .iter()
+        .all(|inner| on_tab.contains(&inner.key()))
+}
+
+fn entry_row(
+    ui: &mut Ui,
+    edit: &mut Edit,
+    entry: &Entry,
+    present: bool,
+    available: bool,
+    tab: DashboardTab,
+) {
+    let language = edit.language;
+    let name = edit.name(&entry.key);
+    ui.horizontal(|ui| {
+        ui.add_space(INDENT * entry.depth as f32);
+        // Named with the panel, so a screen reader (and a test) tells it from the row itself.
+        let label = format!("{}: {name}", tr(language, Text::AddParts));
+        let button = Button::new(RichText::new(name)).frame(false);
+        let response = ui.add_enabled(!present, button);
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, !present, &label));
+        let clicked = response.clicked();
+        if present {
+            ui.weak(tr(language, Text::Present));
+        } else if !available {
+            ui.weak(tr(language, Text::NotAvailableNow));
+        }
+        if !clicked {
+            return;
+        }
+        let key = entry.key.clone();
+        let request = match tab {
+            DashboardTab::Home => CustomRequest::Collect(key),
+            _ => CustomRequest::AddToTab { key, tab },
+        };
+        edit.requests.push(request);
+    });
+}
+
+fn keys_of(layout: &[TabLayout]) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for section in layout.iter().flat_map(|tab| tab.columns.iter().flatten()) {
+        keys.insert(CustomKey::Section(section.id).key());
+        keys.extend(parts_inside(section).iter().map(CustomKey::key));
+    }
+    keys
+}
