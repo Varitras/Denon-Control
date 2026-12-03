@@ -1,6 +1,6 @@
 //! Colour maths for the accent colour wheel: kept free of egui so it can be tested on its own.
 
-use crate::appearance::Rgb;
+use crate::appearance::{COLOUR_PREFIX, Rgb};
 
 /// Hue in degrees (0..360), saturation and value 0..=1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -10,35 +10,64 @@ pub struct Hsv {
     pub value: f32,
 }
 
-pub fn hsv_of(_rgb: Rgb) -> Hsv {
+const FULL_TURN: f32 = 360.0;
+const SECTOR: f32 = 60.0;
+const CHANNEL_MAX: f32 = 255.0;
+
+pub fn hsv_of(rgb: Rgb) -> Hsv {
+    let [red, green, blue] = rgb.0.map(|channel| f32::from(channel) / CHANNEL_MAX);
+    let max = red.max(green).max(blue);
+    let spread = max - red.min(green).min(blue);
+    let sector = if spread == 0.0 {
+        0.0
+    } else if max == red {
+        ((green - blue) / spread).rem_euclid(6.0)
+    } else if max == green {
+        (blue - red) / spread + 2.0
+    } else {
+        (red - green) / spread + 4.0
+    };
+    let saturation = if max == 0.0 { 0.0 } else { spread / max };
     Hsv {
-        hue: 0.0,
-        saturation: 0.0,
-        value: 0.0,
+        hue: sector * SECTOR,
+        saturation,
+        value: max,
     }
 }
 
-pub fn rgb_of(_hsv: Hsv) -> Rgb {
-    Rgb([0, 0, 0])
+pub fn rgb_of(hsv: Hsv) -> Rgb {
+    let channel = |offset: f32| {
+        let k = (offset + hsv.hue.rem_euclid(FULL_TURN) / SECTOR) % 6.0;
+        let level = hsv.value - hsv.value * hsv.saturation * k.min(4.0 - k).clamp(0.0, 1.0);
+        (level * CHANNEL_MAX).round() as u8
+    };
+    Rgb([channel(5.0), channel(3.0), channel(1.0)])
 }
 
 /// `x`, `y` relative to the wheel's centre in units of its radius, y pointing down; returns
-/// (hue, saturation) with the hue measured from the right towards the bottom.
-pub fn wheel_pick(_x: f32, _y: f32) -> (f32, f32) {
-    (0.0, 0.0)
+/// (hue, saturation) with the hue measured from the right towards the bottom. A point outside
+/// the disc counts as its edge.
+pub fn wheel_pick(x: f32, y: f32) -> (f32, f32) {
+    let hue = y.atan2(x).to_degrees().rem_euclid(FULL_TURN);
+    (hue, x.hypot(y).min(1.0))
 }
 
 /// The point of (hue, saturation) on the wheel, in units of its radius.
-pub fn wheel_point(_hue: f32, _saturation: f32) -> (f32, f32) {
-    (0.0, 0.0)
+pub fn wheel_point(hue: f32, saturation: f32) -> (f32, f32) {
+    let angle = hue.to_radians();
+    (angle.cos() * saturation, angle.sin() * saturation)
 }
 
-pub fn parse_hex(_text: &str) -> Option<Rgb> {
-    None
+/// `#rrggbb` or `rrggbb`, any case, surrounding spaces ignored.
+pub fn parse_hex(text: &str) -> Option<Rgb> {
+    let text = text.trim();
+    let digits = text.strip_prefix(COLOUR_PREFIX).unwrap_or(text);
+    Rgb::parse(&format!("{COLOUR_PREFIX}{digits}"))
 }
 
-pub fn hex_of(_rgb: Rgb) -> String {
-    String::new()
+pub fn hex_of(rgb: Rgb) -> String {
+    let [red, green, blue] = rgb.0;
+    format!("{COLOUR_PREFIX}{red:02x}{green:02x}{blue:02x}")
 }
 
 #[cfg(test)]
@@ -57,7 +86,9 @@ mod tests {
 
     #[test]
     fn rgb_round_trips_through_hsv() {
-        for text in ["#ff0000", "#a3a0d8", "#202060", "#ffd400", "#000000", "#ffffff"] {
+        for text in [
+            "#ff0000", "#a3a0d8", "#202060", "#ffd400", "#000000", "#ffffff",
+        ] {
             let colour = rgb(text);
             assert_eq!(rgb_of(hsv_of(colour)), colour, "{text}");
         }

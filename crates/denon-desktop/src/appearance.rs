@@ -9,7 +9,7 @@ pub const ZOOM_MAX_PERCENT: u16 = 150;
 pub const ZOOM_STEP_PERCENT: u16 = 10;
 pub const ZOOM_DEFAULT_PERCENT: u16 = 100;
 
-const COLOUR_PREFIX: &str = "#";
+pub(crate) const COLOUR_PREFIX: &str = "#";
 const COLOUR_DIGITS: usize = 6;
 
 const PERCENT: f32 = 100.0;
@@ -53,7 +53,7 @@ impl Density {
 pub struct Rgb(pub [u8; 3]);
 
 impl Rgb {
-    fn parse(text: &str) -> Option<Self> {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         let digits = text.strip_prefix(COLOUR_PREFIX)?;
         if digits.len() != COLOUR_DIGITS || !digits.is_ascii() {
             return None;
@@ -65,8 +65,7 @@ impl Rgb {
 
 impl Serialize for Rgb {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let [red, green, blue] = self.0;
-        serializer.serialize_str(&format!("{COLOUR_PREFIX}{red:02x}{green:02x}{blue:02x}"))
+        serializer.serialize_str(&crate::colour::hex_of(*self))
     }
 }
 
