@@ -250,8 +250,8 @@ pub fn parts_inside(section: &Section) -> Vec<CustomKey> {
 }
 
 /// The Home tab: every collected part under its origin card, cards in tab order, in the left
-/// column unless stored elsewhere;
-/// built from the full layout, so a part hidden at its origin still shows here.
+/// column unless stored elsewhere; built from the full layout, so a part hidden at its origin
+/// still shows here.
 pub fn home_tab(layout: &[TabLayout], customisation: Option<&Customisation>) -> Option<TabLayout> {
     let untouched = Customisation::default();
     let customisation = customisation.unwrap_or(&untouched);

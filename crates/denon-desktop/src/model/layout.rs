@@ -312,7 +312,8 @@ pub struct TabLayout {
     pub columns: Vec<Vec<Section>>,
 }
 
-/// Every tab has this many columns; the second stays empty until the user fills it.
+/// Every tab has this many columns; apart from Listen's, the second is empty until the user
+/// fills it.
 pub const TAB_COLUMNS: usize = 2;
 
 /// The card a sub-section belongs to, as the cards below are built (a test keeps the two in

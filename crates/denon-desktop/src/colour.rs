@@ -37,8 +37,9 @@ pub fn hsv_of(rgb: Rgb) -> Hsv {
 
 pub fn rgb_of(hsv: Hsv) -> Rgb {
     let channel = |offset: f32| {
-        let k = (offset + hsv.hue.rem_euclid(FULL_TURN) / SECTOR) % 6.0;
-        let level = hsv.value - hsv.value * hsv.saturation * k.min(4.0 - k).clamp(0.0, 1.0);
+        let position = (offset + hsv.hue.rem_euclid(FULL_TURN) / SECTOR) % 6.0;
+        let ramp = position.min(4.0 - position).clamp(0.0, 1.0);
+        let level = hsv.value - hsv.value * hsv.saturation * ramp;
         (level * CHANNEL_MAX).round() as u8
     };
     Rgb([channel(5.0), channel(3.0), channel(1.0)])
