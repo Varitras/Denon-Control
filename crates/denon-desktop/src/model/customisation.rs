@@ -32,9 +32,24 @@ pub struct Customisation {
     /// Tab key → its columns of cards in the user's order.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub columns: BTreeMap<String, Vec<Vec<String>>>,
+    /// Tab key → parts shown on that tab as well, copies of their origin (the
+    /// add parts panel). Home keeps `collected`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub added: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Customisation {
+    /// Puts a copy of `key` on `tab`; whether this changed anything. Home and whole tabs are not
+    /// targets: Home has `collect`.
+    pub fn add_to_tab(&mut self, _tab: DashboardTab, _key: &CustomKey) -> bool {
+        false
+    }
+
+    /// Takes the copy of `key` off `tab`; whether this changed anything.
+    pub fn remove_from_tab(&mut self, _tab: DashboardTab, _key: &CustomKey) -> bool {
+        false
+    }
+
     /// Whether this changed anything.
     pub fn hide(&mut self, key: &CustomKey) -> bool {
         self.hidden.insert(key.key())
@@ -196,6 +211,11 @@ pub fn reported_model(model: &DeviceModel) -> Option<String> {
     let name = identity.or(capabilities)?;
     let key = model_key(name);
     (!key.is_empty()).then_some(key)
+}
+
+/// The keys copied onto `tab`.
+pub fn copies_on(_customisation: Option<&Customisation>, _tab: DashboardTab) -> BTreeSet<String> {
+    BTreeSet::new()
 }
 
 /// `layout` without what `customisation` hides; empty sections and tabs go too. When nothing
@@ -945,5 +965,150 @@ mod tests {
         customisation.hide(&CustomKey::Section(SectionId::MainZone));
         let sound = CustomKey::Section(SectionId::Sound);
         assert!(can_hide(&two_column_layout(), Some(&customisation), &sound));
+    }
+
+    /// A click in the add parts panel puts a copy on the shown tab.
+    fn adding(tab: DashboardTab, keys: &[CustomKey]) -> Customisation {
+        let mut customisation = Customisation::default();
+        for key in keys {
+            customisation.add_to_tab(tab, key);
+        }
+        customisation
+    }
+
+    fn listen_cards(customisation: &Customisation, layout: Vec<TabLayout>) -> Vec<Section> {
+        let shown = shown_layout(layout, Some(customisation), false);
+        tab_in(&shown, DashboardTab::Listen)
+            .columns
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    #[test]
+    fn an_added_row_shows_under_its_origin_card() {
+        let customisation = adding(DashboardTab::Listen, &[CustomKey::Item(ItemId::Lfe)]);
+        let cards = listen_cards(&customisation, two_column_layout());
+        assert_eq!(
+            cards[1],
+            section(
+                SectionId::Sound,
+                Vec::new(),
+                vec![section(
+                    SectionId::SoundDetails,
+                    vec![ItemId::Lfe],
+                    Vec::new()
+                )]
+            )
+        );
+    }
+
+    #[test]
+    fn an_added_card_shows_whole() {
+        let customisation = adding(
+            DashboardTab::Listen,
+            &[CustomKey::Section(SectionId::Sound)],
+        );
+        let cards = listen_cards(&customisation, two_column_layout());
+        assert_eq!(cards[1], layout()[1].columns[0][0]);
+    }
+
+    #[test]
+    fn an_added_part_not_offered_adds_nothing() {
+        let customisation = adding(DashboardTab::Listen, &[CustomKey::Item(ItemId::Bass)]);
+        assert_eq!(listen_cards(&customisation, two_column_layout()).len(), 1);
+    }
+
+    #[test]
+    fn it_appears_once_offered() {
+        let customisation = adding(DashboardTab::Listen, &[CustomKey::Item(ItemId::Bass)]);
+        let mut offered = two_column_layout();
+        offered[1].columns[0][0].items.push(ItemId::Bass);
+        let cards = listen_cards(&customisation, offered);
+        assert_eq!(cards[1].items, [ItemId::Bass]);
+    }
+
+    #[test]
+    fn a_part_added_to_its_own_tab_is_ignored() {
+        let customisation = adding(DashboardTab::Sound, &[CustomKey::Item(ItemId::Lfe)]);
+        let shown = shown_layout(two_column_layout(), Some(&customisation), false);
+        assert_eq!(
+            column_ids(&tab_in(&shown, DashboardTab::Sound)),
+            [vec![SectionId::Sound], Vec::new()]
+        );
+    }
+
+    #[test]
+    fn adding_twice_stores_once() {
+        let mut customisation = Customisation::default();
+        let lfe = CustomKey::Item(ItemId::Lfe);
+        assert!(customisation.add_to_tab(DashboardTab::Listen, &lfe));
+        assert!(!customisation.add_to_tab(DashboardTab::Listen, &lfe));
+        assert_eq!(customisation.added["tab.listen"].len(), 1);
+    }
+
+    #[test]
+    fn home_is_not_a_target() {
+        let mut customisation = Customisation::default();
+        assert!(!customisation.add_to_tab(DashboardTab::Home, &CustomKey::Item(ItemId::Lfe)));
+        assert!(
+            !customisation.add_to_tab(DashboardTab::Listen, &CustomKey::Tab(DashboardTab::Sound))
+        );
+        assert!(customisation.added.is_empty());
+    }
+
+    #[test]
+    fn a_copy_shows_although_its_origin_is_hidden() {
+        let mut customisation = adding(
+            DashboardTab::Listen,
+            &[CustomKey::Section(SectionId::Sound)],
+        );
+        customisation.hide(&CustomKey::Section(SectionId::Sound));
+        let cards = listen_cards(&customisation, two_column_layout());
+        assert_eq!(
+            cards.iter().map(|card| card.id).collect::<Vec<_>>(),
+            [SectionId::MainZone, SectionId::Sound]
+        );
+    }
+
+    #[test]
+    fn copies_count_when_hiding() {
+        let mut customisation = adding(
+            DashboardTab::Listen,
+            &[CustomKey::Section(SectionId::Sound)],
+        );
+        customisation.hide(&CustomKey::Section(SectionId::Sound));
+        let main_zone = CustomKey::Section(SectionId::MainZone);
+        assert!(can_hide(
+            &two_column_layout(),
+            Some(&customisation),
+            &main_zone
+        ));
+    }
+
+    #[test]
+    fn copies_on_lists_the_added_keys() {
+        let customisation = adding(DashboardTab::Listen, &[CustomKey::Item(ItemId::Lfe)]);
+        assert_eq!(
+            copies_on(Some(&customisation), DashboardTab::Listen),
+            BTreeSet::from(["item.lfe".to_owned()])
+        );
+        assert!(copies_on(Some(&customisation), DashboardTab::Sound).is_empty());
+    }
+
+    #[test]
+    fn removing_the_last_copy_drops_the_tab_entry() {
+        let lfe = CustomKey::Item(ItemId::Lfe);
+        let mut customisation = adding(DashboardTab::Listen, std::slice::from_ref(&lfe));
+        assert!(customisation.remove_from_tab(DashboardTab::Listen, &lfe));
+        assert!(customisation.added.is_empty());
+        assert!(customisation.is_empty());
+    }
+
+    #[test]
+    fn an_old_state_file_has_no_copies() {
+        let customisation: Customisation =
+            toml::from_str("hidden = [\"item.lfe\"]").expect("old state file");
+        assert!(customisation.added.is_empty());
     }
 }
