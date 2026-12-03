@@ -4757,8 +4757,8 @@ fn appearance_default_restores() {
 fn the_accent_picker_shows_in_the_menu_and_sets_a_colour() {
     let mut harness = harness_for(playing_state());
     open_appearance_menu(&mut harness);
-    harness.get_by_label(english(Text::AccentWheel)).click();
-    harness.run_steps(SETTLE_FRAMES);
+    let wheel = harness.get_by_label(english(Text::AccentWheel)).rect();
+    click_at(&mut harness, wheel.center());
     assert!(stored_appearance(&harness).accent.is_some());
 }
 
@@ -5258,4 +5258,43 @@ fn an_empty_left_column_gets_the_drop_area() {
     let drop = rect_of(&harness, english(Text::DropHere));
     let device = centre_of_handle(&harness, english(Text::Device));
     assert!(drop.right() < device.x, "{drop:?} {device:?}");
+}
+
+/// Enter on the focused wheel has no point to pick: it must not pin the default blue.
+#[test]
+fn a_keyboard_press_on_the_wheel_chooses_nothing() {
+    let mut harness = harness_for(playing_state());
+    open_appearance_menu(&mut harness);
+    harness.get_by_label(english(Text::AccentWheel)).focus();
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(stored_appearance(&harness).accent, None);
+}
+
+#[test]
+fn the_wheel_tells_its_colour() {
+    let mut harness = harness_with_state("[appearance]\naccent = \"#a3a0d8\"\n");
+    open_appearance_menu(&mut harness);
+    let value = harness
+        .get_by_label(english(Text::AccentWheel))
+        .accesskit_node()
+        .value();
+    assert_eq!(value.as_deref(), Some("#a3a0d8"));
+}
+
+/// A detached part of a card that is on Home is on Home too: its menu takes it off, it does not
+/// offer to add it again.
+#[test]
+fn a_detached_part_of_a_card_on_home_offers_removal() {
+    let mut harness = harness_for_on(Text::TabSound, levels_state());
+    collect(&mut harness, &CustomKey::Section(SectionId::Sound));
+    channel_levels_on_the_right(&mut harness);
+    right_click(&mut harness, english(Text::ChannelLevels));
+    assert!(
+        harness
+            .query_by_label(english(Text::RemoveFromHome))
+            .is_some()
+    );
+    assert!(harness.query_by_label(english(Text::AddToHome)).is_none());
 }

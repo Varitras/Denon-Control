@@ -8,7 +8,7 @@ use super::customisation::{Customisation, parts_inside, visible_layout};
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
 use super::layout::{
-    CustomKey, Section, SectionId, TabLayout, is_chip, parent_card, spans_columns,
+    CustomKey, LEFT_COLUMN, Section, SectionId, TabLayout, is_chip, parent_card, spans_columns,
 };
 
 /// The container key of the tab bar in `Customisation::order`.
@@ -85,28 +85,34 @@ pub fn accepts(
     let from = container_of(layout, shown, dragged);
     let to = container_of(layout, shown, over);
     let same = from.is_some() && from == to && kind(model, dragged) == kind(model, over);
-    same || crosses(shown, dragged, from, to)
+    same || crosses(shown, dragged, over, from, to)
 }
 
-/// A sub-section may leave its card for a slot between cards, and a detached one may go back
-/// into a slot of its own card.
+/// A sub-section may leave its card for a slot beside another card, and a detached one may go
+/// back between the sub-sections of its own card (rows are ordered apart from sub-sections, so a
+/// slot between rows would not be where it lands).
 fn crosses(
     shown: DashboardTab,
     dragged: &CustomKey,
+    over: &CustomKey,
     from: Option<Container>,
     to: Option<Container>,
 ) -> bool {
     let tab = Some(Container::Tab(shown));
+    let over_own_card = matches!(over, CustomKey::Section(card) if belongs_to(dragged, *card));
     let leaves = matches!(from, Some(Container::Section(card)) if belongs_to(dragged, card));
-    let returns = matches!(to, Some(Container::Section(card)) if belongs_to(dragged, card));
-    (leaves && to == tab) || (from == tab && returns)
+    let into_own_card = matches!(to, Some(Container::Section(card)) if belongs_to(dragged, card));
+    let between_sub_sections = matches!(over, CustomKey::Section(_));
+    let detaches = leaves && to == tab && !over_own_card;
+    let returns = from == tab && into_own_card && between_sub_sections;
+    detaches || returns
 }
 
 /// Whether a part dragged as `dragged` may be dropped into an empty column of the `shown` tab:
 /// a card, or a sub-section of a card there.
 pub fn accepts_column(layout: &[TabLayout], shown: DashboardTab, dragged: &CustomKey) -> bool {
     match slot_of(layout, shown, dragged) {
-        Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column),
+        Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column, |_| true),
         Some((Container::Section(card), _, _)) => belongs_to(dragged, card),
         _ => false,
     }
@@ -149,22 +155,39 @@ pub fn move_part(
     store(customisation, container, &columns)
 }
 
-const LEFT_COLUMN: usize = 0;
-
 /// Whether `key` can go to the other column on the `shown` tab: a card (not the signal line)
-/// whose leaving keeps the left column filled, or a direct sub-section of a card.
-pub fn can_change_column(layout: &[TabLayout], shown: DashboardTab, key: &CustomKey) -> bool {
+/// whose leaving keeps the left column filled, or a direct sub-section of a card. With
+/// `skip_hidden`, hidden cards do not count as filling the left column.
+pub fn can_change_column(
+    customisation: Option<&Customisation>,
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    key: &CustomKey,
+    skip_hidden: bool,
+) -> bool {
+    let visible = visible_keys(layout, customisation);
+    let counts = |card: &CustomKey| !skip_hidden || visible.contains(&card.key());
     match slot_of(layout, shown, key) {
-        Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column),
+        Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column, counts),
         Some((Container::Section(parent), _, _)) => belongs_to(key, parent),
         _ => false,
     }
 }
 
 /// The left column is where a tab starts; an empty one beside a filled right one makes no sense.
-fn card_can_leave(layout: &[TabLayout], shown: DashboardTab, column: usize) -> bool {
+/// Only cards that `counts` keep it filled (outside Customise, hidden ones do not).
+fn card_can_leave(
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    column: usize,
+    counts: impl Fn(&CustomKey) -> bool,
+) -> bool {
     let columns = members(layout, shown, Container::Tab(shown));
-    let leaves_left_empty = column == LEFT_COLUMN && columns[LEFT_COLUMN].len() == 1;
+    let filling = columns[LEFT_COLUMN]
+        .iter()
+        .filter(|card| counts(card))
+        .count();
+    let leaves_left_empty = column == LEFT_COLUMN && filling <= 1;
     columns.len() > 1 && !leaves_left_empty
 }
 
@@ -187,8 +210,9 @@ pub fn to_other_column(
     layout: &[TabLayout],
     shown: DashboardTab,
     key: &CustomKey,
+    skip_hidden: bool,
 ) -> bool {
-    if !can_change_column(layout, shown, key) {
+    if !can_change_column(Some(customisation), layout, shown, key, skip_hidden) {
         return false;
     }
     let tab = Container::Tab(shown);
@@ -1482,7 +1506,8 @@ mod tests {
             &mut customisation,
             &shown,
             DashboardTab::Sound,
-            &DETAILS
+            &DETAILS,
+            false
         ));
         customisation
     }
@@ -1493,12 +1518,19 @@ mod tests {
         let mut customisation = Customisation::default();
         let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
         let key = CustomKey::Section(SectionId::ListenSound);
-        assert!(can_change_column(&shown, DashboardTab::Listen, &key));
+        assert!(can_change_column(
+            None,
+            &shown,
+            DashboardTab::Listen,
+            &key,
+            false
+        ));
         assert!(to_other_column(
             &mut customisation,
             &shown,
             DashboardTab::Listen,
-            &key
+            &key,
+            false
         ));
         let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
         let listen = shown
@@ -1617,7 +1649,13 @@ mod tests {
         let mut listen = layout();
         listen[0].columns[0].insert(0, section(SectionId::SignalLine, vec![ItemId::SignalLine]));
         let key = CustomKey::Section(SectionId::SignalLine);
-        assert!(!can_change_column(&listen, DashboardTab::Listen, &key));
+        assert!(!can_change_column(
+            None,
+            &listen,
+            DashboardTab::Listen,
+            &key,
+            false
+        ));
     }
 
     #[test]
@@ -1629,7 +1667,8 @@ mod tests {
             &mut customisation,
             &shown,
             DashboardTab::Sound,
-            &sound
+            &sound,
+            false
         ));
         assert_eq!(
             cards(&shown_split(&customisation)[0]),
@@ -1645,7 +1684,13 @@ mod tests {
         let customisation = Customisation::default();
         let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
         let sound = CustomKey::Section(SectionId::Sound);
-        assert!(!can_change_column(&shown, DashboardTab::Sound, &sound));
+        assert!(!can_change_column(
+            None,
+            &shown,
+            DashboardTab::Sound,
+            &sound,
+            false
+        ));
     }
 
     #[test]
@@ -1673,5 +1718,74 @@ mod tests {
         assert!(!accepts_column(&shown, DashboardTab::Sound, &sound));
         let shown = shown_split(&customisation);
         assert!(accepts_column(&shown, DashboardTab::Sound, &DETAILS));
+    }
+
+    /// Outside Customise a hidden card does not keep the left column filled.
+    #[test]
+    fn a_hidden_neighbour_does_not_keep_the_left_column_filled() {
+        let mut customisation = Customisation::default();
+        customisation.hide(&CustomKey::Section(SectionId::Device));
+        let shown = shown_split(&customisation);
+        let sound = CustomKey::Section(SectionId::Sound);
+        assert!(!can_change_column(
+            Some(&customisation),
+            &shown,
+            DashboardTab::Sound,
+            &sound,
+            true
+        ));
+        assert!(can_change_column(
+            Some(&customisation),
+            &shown,
+            DashboardTab::Sound,
+            &sound,
+            false
+        ));
+    }
+
+    /// Over its own card a sub-section stays where it is; it leaves for another card's slot.
+    #[test]
+    fn a_sub_section_over_its_own_card_is_not_taken_out() {
+        let shown = shown_split(&Customisation::default());
+        let model = test_model();
+        let sound = CustomKey::Section(SectionId::Sound);
+        let device = CustomKey::Section(SectionId::Device);
+        assert!(!accepts(
+            &model,
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS,
+            &sound
+        ));
+        assert!(accepts(
+            &model,
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS,
+            &device
+        ));
+    }
+
+    /// Back into its card only between sub-sections, where it will be placed.
+    #[test]
+    fn a_detached_sub_section_returns_only_between_sub_sections() {
+        let shown = shown_split(&detached_details());
+        let model = test_model();
+        let row = CustomKey::Item(ItemId::SoundMode);
+        let audyssey = CustomKey::Section(SectionId::Audyssey);
+        assert!(!accepts(
+            &model,
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS,
+            &row
+        ));
+        assert!(accepts(
+            &model,
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS,
+            &audyssey
+        ));
     }
 }

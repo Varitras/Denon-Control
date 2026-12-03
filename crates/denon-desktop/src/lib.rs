@@ -425,9 +425,13 @@ impl Dashboard {
                     let move_layout = shown_layout(layout.clone(), Some(customisation), true);
                     place_part(customisation, &move_layout, shown, &key, &target)
                 }
-                CustomRequest::ToOtherColumn { key, shown } => {
+                CustomRequest::ToOtherColumn {
+                    key,
+                    shown,
+                    skip_hidden,
+                } => {
                     let move_layout = shown_layout(layout.clone(), Some(customisation), true);
-                    to_other_column(customisation, &move_layout, shown, &key)
+                    to_other_column(customisation, &move_layout, shown, &key, skip_hidden)
                 }
                 CustomRequest::BackIntoCard { key, shown } => {
                     back_into_card(customisation, shown, &key)

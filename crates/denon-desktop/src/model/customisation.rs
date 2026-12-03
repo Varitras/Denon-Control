@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, Section, SectionId, TAB_COLUMNS, TabLayout};
+use super::layout::{CustomKey, LEFT_COLUMN, Section, SectionId, TAB_COLUMNS, TabLayout};
 use super::order::{detached_tab, ordered_columns, ordered_layout, section_within};
 
 /// What Home holds until the user changes it: the main zone and the speaker view.
@@ -264,7 +264,7 @@ pub fn home_tab(layout: &[TabLayout], customisation: Option<&Customisation>) -> 
         return None;
     }
     let mut columns = vec![Vec::new(); TAB_COLUMNS];
-    columns[0] = collected;
+    columns[LEFT_COLUMN] = collected;
     Some(TabLayout {
         tab: DashboardTab::Home,
         columns: ordered_columns(columns, stored_columns(customisation, DashboardTab::Home)),
@@ -335,7 +335,16 @@ pub fn can_hide(
     if !after.hide(key) {
         return true;
     }
-    !strictly_visible(layout, &after).is_empty()
+    // Detached sub-sections stand on their own on the screen, so they count here too.
+    let detached: Vec<TabLayout> = layout
+        .iter()
+        .cloned()
+        .map(|tab| {
+            let stored = stored_columns(&after, tab.tab);
+            detached_tab(tab, stored)
+        })
+        .collect();
+    !strictly_visible(&detached, &after).is_empty()
 }
 
 #[cfg(test)]
@@ -927,5 +936,14 @@ mod tests {
         let sound = tab_in(&shown, DashboardTab::Sound);
         assert_eq!(column_ids(&sound), [vec![SectionId::Sound], Vec::new()]);
         assert_eq!(sound.columns[0][0].subsections.len(), 1);
+    }
+
+    /// The check for "nothing left to show" sees detached sub-sections as the screen does.
+    #[test]
+    fn a_detached_sub_section_lets_its_card_be_hidden() {
+        let mut customisation = detaching(SectionId::SoundDetails);
+        customisation.hide(&CustomKey::Section(SectionId::MainZone));
+        let sound = CustomKey::Section(SectionId::Sound);
+        assert!(can_hide(&two_column_layout(), Some(&customisation), &sound));
     }
 }

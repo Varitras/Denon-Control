@@ -12,7 +12,7 @@ use super::widgets::check_box;
 use crate::model::customisation::{Customisation, can_collect, can_hide};
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::DeviceModel;
-use crate::model::layout::{CustomKey, PartName, TabLayout, is_chip, part_name};
+use crate::model::layout::{CustomKey, PartName, TabLayout, is_chip, parent_card, part_name};
 use crate::model::order::{
     Container, Placement, Step, accepts, accepts_column, can_change_column, can_move, container_of,
     is_detached, slot_of,
@@ -47,6 +47,7 @@ pub enum CustomRequest {
     ToOtherColumn {
         key: CustomKey,
         shown: DashboardTab,
+        skip_hidden: bool,
     },
     /// "Back into the card" on a detached sub-section of the `shown` tab.
     BackIntoCard {
@@ -162,6 +163,19 @@ impl<'a> Edit<'a> {
 
     pub fn can_hide(&self, key: &CustomKey) -> bool {
         can_hide(&self.layout, self.customisation, key)
+    }
+
+    /// The collected part that brings `key` onto Home: `key` itself, or for a detached
+    /// sub-section the card it belongs to, which Home shows with the sub-section inside.
+    fn collected_as(&self, key: &CustomKey) -> Option<CustomKey> {
+        if self.is_collected(key) {
+            return Some(key.clone());
+        }
+        let CustomKey::Section(id) = key else {
+            return None;
+        };
+        let card = CustomKey::Section(parent_card(*id)?);
+        self.is_collected(&card).then_some(card)
     }
 
     fn is_collected(&self, key: &CustomKey) -> bool {
@@ -364,12 +378,21 @@ impl<'a> Edit<'a> {
     /// "To the other column" for cards and sub-sections, "Back into the card" for a detached one.
     fn column_entries(&mut self, ui: &mut Ui, key: &CustomKey) {
         let shown = self.shown;
-        if can_change_column(&self.move_layout, shown, key)
-            && ui.button(tr(self.language, Text::ToOtherColumn)).clicked()
-        {
+        let skip_hidden = self.skips_hidden();
+        let offered = can_change_column(
+            self.customisation,
+            &self.move_layout,
+            shown,
+            key,
+            skip_hidden,
+        );
+        if offered && ui.button(tr(self.language, Text::ToOtherColumn)).clicked() {
             let key = key.clone();
-            self.requests
-                .push(CustomRequest::ToOtherColumn { key, shown });
+            self.requests.push(CustomRequest::ToOtherColumn {
+                key,
+                shown,
+                skip_hidden,
+            });
         }
         if is_detached(&self.move_layout, shown, key)
             && ui.button(tr(self.language, Text::BackIntoCard)).clicked()
@@ -526,8 +549,8 @@ impl<'a> Edit<'a> {
     ) {
         let can_hide = self.can_hide(key);
         let enclosing = self.collected_part.clone();
-        if enclosing.is_none() && self.is_collected(key) {
-            self.collected_part = Some(key.clone());
+        if enclosing.is_none() {
+            self.collected_part = self.collected_as(key);
         }
         self.draw_part(ui, key, checkbox, can_hide, add_contents);
         self.collected_part = enclosing;

@@ -24,6 +24,8 @@ const MODAL_MINIMUM_WIDTH: f32 = 420.0;
 const SECTION_GAP: f32 = 12.0;
 /// Where the accent being dragged is kept until the drag ends.
 const ACCENT_EDIT_ID: &str = "accent-being-edited";
+/// Where the wheel's last position is kept, so brightness 0 does not lose hue and saturation.
+const ACCENT_LAST_ID: &str = "accent-last-position";
 /// Where the hex code being typed is kept while the field has focus.
 const ACCENT_HEX_ID: &str = "accent-hex-being-typed";
 const WHEEL_DIAMETER: f32 = 160.0;
@@ -148,15 +150,19 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
 /// does not write the state file every frame; a typed code counts once it is complete.
 fn accent_picker(ui: &mut Ui, language: Language, current: Option<Rgb>) -> Option<Rgb> {
     let id = Id::unique(ACCENT_EDIT_ID);
+    let last_id = Id::unique(ACCENT_LAST_ID);
     let shown = current.unwrap_or_else(|| colour_rgb(Tokens::get(ui.ctx()).accent));
+    let remembered = ui.data(|data| data.get_temp::<Hsv>(last_id));
     let mut hsv = ui
         .data(|data| data.get_temp::<Hsv>(id))
-        .unwrap_or_else(|| hsv_of(shown));
+        .unwrap_or_else(|| remembered_hsv(remembered, shown));
     let mut dragging = false;
     let mut chosen = false;
     let wheel = colour_wheel(ui, language, &mut hsv);
     dragging |= wheel.dragged();
-    chosen |= wheel.drag_stopped() || wheel.clicked();
+    // A click from the keyboard has no point on the wheel to pick.
+    let pointed = wheel.interact_pointer_pos().is_some();
+    chosen |= wheel.drag_stopped() || (wheel.clicked() && pointed);
     let slider = Slider::new(&mut hsv.value, 0.0..=1.0)
         .show_value(false)
         .text(tr(language, Text::AccentBrightness));
@@ -168,6 +174,7 @@ fn accent_picker(ui: &mut Ui, language: Language, current: Option<Rgb>) -> Optio
     } else {
         ui.data_mut(|data| data.remove_temp::<Hsv>(id));
     }
+    ui.data_mut(|data| data.insert_temp(last_id, hsv));
     let typed = hex_field(ui, language, rgb_of(hsv));
     typed.or_else(|| chosen.then(|| rgb_of(hsv)))
 }
@@ -177,7 +184,11 @@ fn colour_wheel(ui: &mut Ui, language: Language, hsv: &mut Hsv) -> Response {
         ui.allocate_exact_size(Vec2::splat(WHEEL_DIAMETER), Sense::click_and_drag());
     let label = tr(language, Text::AccentWheel);
     let enabled = ui.is_enabled();
-    response.widget_info(|| WidgetInfo::labeled(Role::ColorWell, enabled, label));
+    let value = hex_of(rgb_of(*hsv));
+    response.widget_info(|| WidgetInfo {
+        current_text_value: Some(value.clone()),
+        ..WidgetInfo::labeled(Role::ColorWell, enabled, label)
+    });
     let centre = rect.center();
     let radius = rect.width() / 2.0;
     if let Some(pointer) = response.interact_pointer_pos() {
@@ -268,6 +279,15 @@ fn hex_field(ui: &mut Ui, language: Language, shown: Rgb) -> Option<Rgb> {
     parsed.filter(|_| typed_new)
 }
 
+/// The wheel's last position while its colour is still the one shown; otherwise the shown
+/// colour's. Brightness 0 turns every colour black, so without this hue and saturation were lost.
+fn remembered_hsv(remembered: Option<Hsv>, shown: Rgb) -> Hsv {
+    match remembered {
+        Some(hsv) if rgb_of(hsv) == shown => hsv,
+        _ => hsv_of(shown),
+    }
+}
+
 fn colour_rgb(colour: Color32) -> Rgb {
     Rgb([colour.r(), colour.g(), colour.b()])
 }
@@ -299,4 +319,26 @@ fn start_tab_choice(ui: &mut Ui, view: &ViewState) -> Option<StartTab> {
         }
     });
     picked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DARK: Hsv = Hsv {
+        hue: 200.0,
+        saturation: 0.5,
+        value: 0.0,
+    };
+
+    #[test]
+    fn brightness_zero_keeps_hue_and_saturation() {
+        assert_eq!(remembered_hsv(Some(DARK), Rgb([0, 0, 0])), DARK);
+    }
+
+    #[test]
+    fn another_shown_colour_wins_over_the_remembered_one() {
+        let red = Rgb([255, 0, 0]);
+        assert_eq!(remembered_hsv(Some(DARK), red), hsv_of(red));
+    }
 }
