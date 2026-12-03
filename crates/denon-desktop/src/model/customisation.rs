@@ -41,13 +41,27 @@ pub struct Customisation {
 impl Customisation {
     /// Puts a copy of `key` on `tab`; whether this changed anything. Home and whole tabs are not
     /// targets: Home has `collect`.
-    pub fn add_to_tab(&mut self, _tab: DashboardTab, _key: &CustomKey) -> bool {
-        false
+    pub fn add_to_tab(&mut self, tab: DashboardTab, key: &CustomKey) -> bool {
+        let targets = tab != DashboardTab::Home && can_collect(key);
+        targets
+            && self
+                .added
+                .entry(CustomKey::Tab(tab).key())
+                .or_default()
+                .insert(key.key())
     }
 
     /// Takes the copy of `key` off `tab`; whether this changed anything.
-    pub fn remove_from_tab(&mut self, _tab: DashboardTab, _key: &CustomKey) -> bool {
-        false
+    pub fn remove_from_tab(&mut self, tab: DashboardTab, key: &CustomKey) -> bool {
+        let tab_key = CustomKey::Tab(tab).key();
+        let Some(keys) = self.added.get_mut(&tab_key) else {
+            return false;
+        };
+        let removed = keys.remove(&key.key());
+        if keys.is_empty() {
+            self.added.remove(&tab_key);
+        }
+        removed
     }
 
     /// Whether this changed anything.
@@ -121,6 +135,7 @@ impl Customisation {
             && self.collected.is_none()
             && self.order.is_empty()
             && self.columns.is_empty()
+            && self.added.is_empty()
     }
 
     fn keeps_tab(&self, tab: &TabLayout) -> bool {
@@ -152,26 +167,7 @@ impl Customisation {
 
     /// `section` with only its collected parts; a collected section comes whole.
     fn collected_section(&self, section: &Section) -> Option<Section> {
-        if self.is_collected(&CustomKey::Section(section.id)) {
-            return Some(section.clone());
-        }
-        let items = section
-            .items
-            .iter()
-            .filter(|item| self.is_collected(&CustomKey::Item((*item).clone())))
-            .cloned()
-            .collect::<Vec<_>>();
-        let subsections = section
-            .subsections
-            .iter()
-            .filter_map(|subsection| self.collected_section(subsection))
-            .collect::<Vec<_>>();
-        let has_content = !items.is_empty() || !subsections.is_empty();
-        has_content.then_some(Section {
-            id: section.id,
-            items,
-            subsections,
-        })
+        picked_section(section, &|key| self.is_collected(key))
     }
 
     fn visible_tab(&self, tab: &TabLayout) -> TabLayout {
@@ -214,8 +210,62 @@ pub fn reported_model(model: &DeviceModel) -> Option<String> {
 }
 
 /// The keys copied onto `tab`.
-pub fn copies_on(_customisation: Option<&Customisation>, _tab: DashboardTab) -> BTreeSet<String> {
-    BTreeSet::new()
+pub fn copies_on(customisation: Option<&Customisation>, tab: DashboardTab) -> BTreeSet<String> {
+    customisation
+        .and_then(|customisation| customisation.added.get(&CustomKey::Tab(tab).key()))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The picked parts of `section` under its title: the whole section when it is picked itself,
+/// else its picked rows and sub-sections; `None` when nothing in it is picked.
+fn picked_section(section: &Section, picked: &dyn Fn(&CustomKey) -> bool) -> Option<Section> {
+    if picked(&CustomKey::Section(section.id)) {
+        return Some(section.clone());
+    }
+    let items = section
+        .items
+        .iter()
+        .filter(|item| picked(&CustomKey::Item((*item).clone())))
+        .cloned()
+        .collect::<Vec<_>>();
+    let subsections = section
+        .subsections
+        .iter()
+        .filter_map(|subsection| picked_section(subsection, picked))
+        .collect::<Vec<_>>();
+    let has_content = !items.is_empty() || !subsections.is_empty();
+    has_content.then_some(Section {
+        id: section.id,
+        items,
+        subsections,
+    })
+}
+
+/// `tab` with the copies the user added to it, built from `origins` like Home's cards and
+/// placed by the tab's stored columns. Added after hiding, so hiding a part at its origin does
+/// not take its copies away; a part whose origin is this tab is shown there already.
+fn with_copies(tab: TabLayout, origins: &[TabLayout], customisation: &Customisation) -> TabLayout {
+    let added = copies_on(Some(customisation), tab.tab);
+    let picked = |key: &CustomKey| added.contains(&key.key());
+    let copies: Vec<Section> = origins
+        .iter()
+        .filter(|origin| origin.tab != tab.tab)
+        .flat_map(|origin| origin.columns.iter().flatten())
+        .filter_map(|section| picked_section(section, &picked))
+        .collect();
+    if copies.is_empty() {
+        return tab;
+    }
+    let mut columns = tab.columns;
+    if columns.is_empty() {
+        columns.push(Vec::new());
+    }
+    columns[LEFT_COLUMN].extend(copies);
+    TabLayout {
+        tab: tab.tab,
+        columns: ordered_columns(columns, stored_columns(customisation, tab.tab)),
+    }
 }
 
 /// `layout` without what `customisation` hides; empty sections and tabs go too. When nothing
@@ -235,7 +285,7 @@ pub fn visible_layout(
     let Some(first) = layout.first() else {
         return layout;
     };
-    let filtered = customisation.visible_tab(first);
+    let filtered = with_copies(customisation.visible_tab(first), &layout, customisation);
     if has_content(&filtered) {
         return vec![filtered];
     }
@@ -246,7 +296,7 @@ fn strictly_visible(layout: &[TabLayout], customisation: &Customisation) -> Vec<
     layout
         .iter()
         .filter(|tab| customisation.keeps_tab(tab))
-        .map(|tab| customisation.visible_tab(tab))
+        .map(|tab| with_copies(customisation.visible_tab(tab), layout, customisation))
         .filter(has_content)
         .collect()
 }
@@ -308,7 +358,11 @@ pub fn shown_layout(
     let full: Vec<TabLayout> = full.into_iter().map(detach).collect();
     let home = home.map(detach);
     let receiver_tabs = if editing {
-        full
+        let customisation = customisation.unwrap_or(&untouched);
+        full.iter()
+            .cloned()
+            .map(|tab| with_copies(tab, &full, customisation))
+            .collect()
     } else {
         visible_layout(full, customisation)
     };
