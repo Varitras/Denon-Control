@@ -4530,10 +4530,10 @@ fn a_card_moves_on_home() {
         .cloned();
     assert_eq!(
         columns,
-        Some(vec![vec![
-            "section.sound".to_owned(),
-            "section.main_zone".to_owned()
-        ]])
+        Some(vec![
+            vec!["section.sound".to_owned(), "section.main_zone".to_owned()],
+            Vec::new()
+        ])
     );
 }
 

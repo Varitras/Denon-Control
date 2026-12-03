@@ -462,6 +462,39 @@ fn ordered_tab(tab: TabLayout, customisation: &Customisation) -> TabLayout {
     }
 }
 
+/// Every sub-section named in `stored` leaves its card and stands as a card of its own, placed
+/// by `stored` like the other cards; a card left with nothing to show is dropped. Run per tab
+/// after Home is built, so detaching on one tab leaves the others as they are.
+pub fn detached_tab(tab: TabLayout, stored: &[Vec<String>]) -> TabLayout {
+    let wanted: HashSet<&str> = stored.iter().flatten().map(String::as_str).collect();
+    if wanted.is_empty() {
+        return tab;
+    }
+    let columns = tab
+        .columns
+        .into_iter()
+        .map(|column| {
+            column
+                .into_iter()
+                .flat_map(|mut card| {
+                    let (detached, kept): (Vec<Section>, Vec<Section>) = card
+                        .subsections
+                        .into_iter()
+                        .partition(|subsection| wanted.contains(section_key(subsection).as_str()));
+                    card.subsections = kept;
+                    std::iter::once(card)
+                        .filter(Section::has_content)
+                        .chain(detached)
+                })
+                .collect()
+        })
+        .collect();
+    TabLayout {
+        tab: tab.tab,
+        columns: ordered_columns(columns, stored),
+    }
+}
+
 /// A stored card goes to its stored column (a stale index to the last one); every other card
 /// stays in its usual column.
 pub fn ordered_columns(columns: Vec<Vec<Section>>, stored: &[Vec<String>]) -> Vec<Vec<Section>> {
@@ -966,7 +999,7 @@ mod tests {
         let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
         assert_eq!(
             cards(&shown[0]),
-            [vec![SectionId::Sound, SectionId::MainZone]]
+            [vec![SectionId::Sound, SectionId::MainZone], Vec::new()]
         );
         assert_eq!(
             cards(&shown[1])[0],

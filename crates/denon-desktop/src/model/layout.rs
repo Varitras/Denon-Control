@@ -305,7 +305,7 @@ pub struct Section {
     pub subsections: Vec<Section>,
 }
 
-/// One tab: columns of cards (Listen has two, the others one).
+/// One tab: its `TAB_COLUMNS` columns of cards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabLayout {
     pub tab: DashboardTab,
@@ -351,7 +351,7 @@ impl Section {
         self
     }
 
-    fn has_content(&self) -> bool {
+    pub(crate) fn has_content(&self) -> bool {
         !self.items.is_empty() || !self.subsections.is_empty()
     }
 }
@@ -366,10 +366,10 @@ fn columns(model: &DeviceModel, tab: DashboardTab) -> Vec<Vec<Section>> {
             ],
             vec![now_playing_section(model)],
         ],
-        DashboardTab::Sound => vec![vec![sound_section(model)]],
-        DashboardTab::Signal => vec![vec![signal_section(model)]],
-        DashboardTab::Zone2 => vec![vec![zone_section(model, Zone::Zone2)]],
-        DashboardTab::Device => vec![vec![device_section(model)]],
+        DashboardTab::Sound => vec![vec![sound_section(model)], Vec::new()],
+        DashboardTab::Signal => vec![vec![signal_section(model)], Vec::new()],
+        DashboardTab::Zone2 => vec![vec![zone_section(model, Zone::Zone2)], Vec::new()],
+        DashboardTab::Device => vec![vec![device_section(model)], Vec::new()],
         // Built from the collected parts of the other tabs, not from the receiver.
         DashboardTab::Home => Vec::new(),
     }

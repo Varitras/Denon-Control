@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, Section, SectionId, TabLayout};
-use super::order::{ordered_layout, placed, section_within};
+use super::layout::{CustomKey, Section, SectionId, TAB_COLUMNS, TabLayout};
+use super::order::{detached_tab, ordered_columns, ordered_layout, section_within};
 
 /// What Home holds until the user changes it: the main zone and the speaker view.
 pub const DEFAULT_HOME: [CustomKey; 2] = [
@@ -249,7 +249,8 @@ pub fn parts_inside(section: &Section) -> Vec<CustomKey> {
     items.chain(subsections).collect()
 }
 
-/// The Home tab: every collected part under its origin card, cards in tab order, in one column;
+/// The Home tab: every collected part under its origin card, cards in tab order, in the left
+/// column unless stored elsewhere;
 /// built from the full layout, so a part hidden at its origin still shows here.
 pub fn home_tab(layout: &[TabLayout], customisation: Option<&Customisation>) -> Option<TabLayout> {
     let untouched = Customisation::default();
@@ -259,17 +260,14 @@ pub fn home_tab(layout: &[TabLayout], customisation: Option<&Customisation>) -> 
         .flat_map(|tab| tab.columns.iter().flatten())
         .filter_map(|section| customisation.collected_section(section))
         .collect();
-    let home_order: Vec<String> = customisation
-        .columns
-        .get(&CustomKey::Tab(DashboardTab::Home).key())
-        .map(|columns| columns.iter().flatten().cloned().collect())
-        .unwrap_or_default();
-    let cards = placed(&collected, &home_order, |card| {
-        CustomKey::Section(card.id).key()
-    });
-    (!cards.is_empty()).then(|| TabLayout {
+    if collected.is_empty() {
+        return None;
+    }
+    let mut columns = vec![Vec::new(); TAB_COLUMNS];
+    columns[0] = collected;
+    Some(TabLayout {
         tab: DashboardTab::Home,
-        columns: vec![cards],
+        columns: ordered_columns(columns, stored_columns(customisation, DashboardTab::Home)),
     })
 }
 
@@ -282,12 +280,27 @@ pub fn shown_layout(
 ) -> Vec<TabLayout> {
     let full = ordered_layout(full, customisation);
     let home = home_tab(&full, customisation);
+    let untouched = Customisation::default();
+    let detach = |tab: TabLayout| {
+        let stored = stored_columns(customisation.unwrap_or(&untouched), tab.tab);
+        detached_tab(tab, stored)
+    };
+    let full: Vec<TabLayout> = full.into_iter().map(detach).collect();
+    let home = home.map(detach);
     let receiver_tabs = if editing {
         full
     } else {
         visible_layout(full, customisation)
     };
     home.into_iter().chain(receiver_tabs).collect()
+}
+
+/// The tab's stored columns of card keys (detached sub-sections included).
+fn stored_columns(customisation: &Customisation, tab: DashboardTab) -> &[Vec<String>] {
+    customisation
+        .columns
+        .get(&CustomKey::Tab(tab).key())
+        .map_or(&[][..], Vec::as_slice)
 }
 
 /// Whether the user emptied the Home tab; one the receiver's data emptied is not taken off.
@@ -642,18 +655,24 @@ mod tests {
         assert_eq!(home.tab, DashboardTab::Home);
         assert_eq!(
             home.columns,
-            [vec![section(
-                SectionId::MainZone,
-                vec![ItemId::Volume(Zone::Main)],
+            [
+                vec![section(
+                    SectionId::MainZone,
+                    vec![ItemId::Volume(Zone::Main)],
+                    Vec::new()
+                )],
                 Vec::new()
-            )]]
+            ]
         );
     }
 
     #[test]
     fn a_collected_card_brings_all_its_rows() {
         let home = home(&collecting(&[CustomKey::Section(SectionId::Sound)]));
-        assert_eq!(home.columns, [vec![layout()[1].columns[0][0].clone()]]);
+        assert_eq!(
+            home.columns,
+            [vec![layout()[1].columns[0][0].clone()], Vec::new()]
+        );
     }
 
     /// The sound details change with the sound mode; a collected card follows them.
@@ -674,15 +693,18 @@ mod tests {
         let home = home(&collecting(&[CustomKey::Item(ItemId::Lfe)]));
         assert_eq!(
             home.columns,
-            [vec![section(
-                SectionId::Sound,
-                Vec::new(),
+            [
                 vec![section(
-                    SectionId::SoundDetails,
-                    vec![ItemId::Lfe],
-                    Vec::new()
-                )]
-            )]]
+                    SectionId::Sound,
+                    Vec::new(),
+                    vec![section(
+                        SectionId::SoundDetails,
+                        vec![ItemId::Lfe],
+                        Vec::new()
+                    )]
+                )],
+                Vec::new()
+            ]
         );
     }
 
