@@ -364,6 +364,7 @@ texts! {
     ToOtherColumn => ("In andere Spalte", "To the other column"),
     BackIntoCard => ("Zurück in die Karte", "Back into the card"),
     DropHere => ("Hierher ziehen", "Drag here"),
+    RemoveFromTab => ("Vom Tab entfernen", "Remove from tab"),
     Density => ("Dichte", "Density"),
     DensityCompact => ("Kompakt", "Compact"),
     DensityNormal => ("Normal", "Normal"),

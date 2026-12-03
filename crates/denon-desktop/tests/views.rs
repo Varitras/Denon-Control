@@ -5298,3 +5298,79 @@ fn a_detached_part_of_a_card_on_home_offers_removal() {
     );
     assert!(harness.query_by_label(english(Text::AddToHome)).is_none());
 }
+
+fn add_to_tab(harness: &mut Harness<'_, Fixture>, tab: DashboardTab, key: &CustomKey) {
+    harness
+        .state_mut()
+        .dashboard
+        .customisations
+        .entry(TEST_MODEL.to_owned())
+        .or_default()
+        .add_to_tab(tab, key);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn listen_with_lfe_copy() -> Harness<'static, Fixture> {
+    let mut harness = harness_for_on(Text::TabListen, playing_state());
+    add_to_tab(
+        &mut harness,
+        DashboardTab::Listen,
+        &CustomKey::Item(ItemId::Lfe),
+    );
+    harness
+}
+
+/// A copy on another tab has no checkbox, or hiding it would hide its origin.
+#[test]
+fn a_copy_has_no_checkbox() {
+    let mut harness = harness_for_on(Text::TabListen, playing_state());
+    add_to_tab(
+        &mut harness,
+        DashboardTab::Listen,
+        &CustomKey::Section(SectionId::Sound),
+    );
+    start_customising(&mut harness);
+    let label = show_label(english(Text::Lfe));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::CheckBox, &label)
+            .is_none()
+    );
+    open_tab(&mut harness, Text::TabSound);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::CheckBox, &label)
+            .is_some()
+    );
+}
+
+#[test]
+fn a_copy_offers_remove_from_tab() {
+    let mut harness = listen_with_lfe_copy();
+    right_click(&mut harness, english(Text::Lfe));
+    assert!(harness.query_by_label(english(Text::Hide)).is_none());
+    harness.get_by_label(english(Text::RemoveFromTab)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(english(Text::Lfe)).is_none());
+    let state = load_state(&state_folder(&harness));
+    assert!(
+        state
+            .customisations
+            .get(TEST_MODEL)
+            .is_none_or(|customisation| customisation.added.is_empty())
+    );
+}
+
+#[test]
+fn a_copy_of_a_hidden_row_is_not_faint() {
+    let mut harness = listen_with_lfe_copy();
+    hide(&mut harness, &CustomKey::Item(ItemId::Lfe));
+    start_customising(&mut harness);
+    right_click(&mut harness, english(Text::Lfe));
+    assert!(harness.query_by_label(english(Text::ShowAgain)).is_none());
+    assert!(
+        harness
+            .query_by_label(english(Text::RemoveFromTab))
+            .is_some()
+    );
+}
