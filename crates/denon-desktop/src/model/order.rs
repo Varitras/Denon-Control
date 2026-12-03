@@ -74,7 +74,7 @@ pub fn slot_of(
 }
 
 /// Whether a part dragged as `dragged` may be dropped beside `over`: same container and same
-/// kind, as for a menu move.
+/// kind, as for a menu move, or a sub-section leaving its card or going back into it.
 pub fn accepts(
     model: &DeviceModel,
     layout: &[TabLayout],
@@ -105,9 +105,11 @@ fn crosses(
 /// Whether a part dragged as `dragged` may be dropped into an empty column of the `shown` tab:
 /// a card, or a sub-section of a card there.
 pub fn accepts_column(layout: &[TabLayout], shown: DashboardTab, dragged: &CustomKey) -> bool {
-    let from = container_of(layout, shown, dragged);
-    let leaves = matches!(from, Some(Container::Section(card)) if belongs_to(dragged, card));
-    from == Some(Container::Tab(shown)) || leaves
+    match slot_of(layout, shown, dragged) {
+        Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column),
+        Some((Container::Section(card), _, _)) => belongs_to(dragged, card),
+        _ => false,
+    }
 }
 
 /// Whether `move_part` would change anything.
@@ -268,7 +270,7 @@ fn place_across(
 }
 
 /// Puts `key` into the slot `target` of its own container, counted as drawn before the move;
-/// another container is refused.
+/// across containers only a sub-section leaving its card or going back into it is taken.
 pub fn place_part(
     customisation: &mut Customisation,
     layout: &[TabLayout],

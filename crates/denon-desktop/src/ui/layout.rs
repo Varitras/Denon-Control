@@ -21,8 +21,6 @@ use crate::text::{Text, tr};
 pub const STACK_BELOW_WIDTH: f32 = 900.0;
 /// The single-column tabs stop growing here: rows wider than this are hard to follow.
 const READABLE_WIDTH: f32 = 760.0;
-/// The second of a tab's columns, the one that may stay empty.
-const RIGHT_COLUMN: usize = 1;
 
 /// Draws the tab row and the shown tab; returns the tab the user picked, if any.
 pub fn show<'a>(
@@ -106,10 +104,10 @@ fn tab_row(
     .inner
 }
 
-/// What the right column holds: its cards, or while customising the drop area of an empty one.
-enum RightColumn<'a> {
+/// What a column holds: its cards, or while customising the drop area of an empty one.
+enum ColumnContent<'a> {
     Sections(&'a [Section]),
-    DropArea,
+    DropArea(usize),
 }
 
 /// One column at a readable width; two columns side by side, stacked when narrow. Sections that
@@ -124,34 +122,30 @@ fn tab_content(
     actions: &mut Vec<Action>,
 ) {
     let (spanning, columns) = split_spanning(&tab_layout.columns);
-    let offers_drop_area = edit.editing && columns.len() > 1;
-    let columns: Vec<Vec<Section>> = columns
-        .into_iter()
-        .filter(|column| !column.is_empty())
-        .collect();
+    let offers_drop_area = edit.editing && columns.len() == TAB_COLUMNS;
     for section in &spanning {
         draw_section(ui, model, view, edit, section, actions);
         ui.add_space(card_gap(ui));
     }
-    match columns.as_slice() {
-        [left, right] => {
-            let right = RightColumn::Sections(right);
-            columns_side_by_side(ui, model, view, edit, left, right, actions);
+    // The real index of each column survives, so a drop area always targets the empty one.
+    let filled: Vec<(usize, &[Section])> = columns
+        .iter()
+        .enumerate()
+        .filter(|(_, column)| !column.is_empty())
+        .map(|(index, column)| (index, column.as_slice()))
+        .collect();
+    let content = |index: usize| match filled.iter().find(|(filled, _)| *filled == index) {
+        Some((_, sections)) => ColumnContent::Sections(sections),
+        None => ColumnContent::DropArea(index),
+    };
+    match filled.as_slice() {
+        [_, _] => columns_side_by_side(ui, model, view, edit, content(0), content(1), actions),
+        [_] if offers_drop_area => {
+            columns_side_by_side(ui, model, view, edit, content(0), content(1), actions);
         }
-        [single] if offers_drop_area => {
-            columns_side_by_side(
-                ui,
-                model,
-                view,
-                edit,
-                single,
-                RightColumn::DropArea,
-                actions,
-            );
-        }
-        [single] => readable_column(ui, model, view, edit, single, actions),
+        [(_, single)] => readable_column(ui, model, view, edit, single, actions),
         _ => {
-            for sections in &columns {
+            for (_, sections) in &filled {
                 draw_column(ui, model, view, edit, sections, actions);
             }
         }
@@ -215,17 +209,17 @@ fn draw_column(
     }
 }
 
-fn draw_right(
+fn draw_content(
     ui: &mut Ui,
     model: &DeviceModel,
     view: &ViewState,
     edit: &mut Edit,
-    right: RightColumn,
+    content: ColumnContent,
     actions: &mut Vec<Action>,
 ) {
-    match right {
-        RightColumn::Sections(sections) => draw_column(ui, model, view, edit, sections, actions),
-        RightColumn::DropArea => edit.column_drop_area(ui, RIGHT_COLUMN),
+    match content {
+        ColumnContent::Sections(sections) => draw_column(ui, model, view, edit, sections, actions),
+        ColumnContent::DropArea(column) => edit.column_drop_area(ui, column),
     }
 }
 
@@ -235,24 +229,24 @@ fn columns_side_by_side(
     model: &DeviceModel,
     view: &ViewState,
     edit: &mut Edit,
-    left: &[Section],
-    right: RightColumn,
+    left: ColumnContent,
+    right: ColumnContent,
     actions: &mut Vec<Action>,
 ) {
     if ui.available_width() < STACK_BELOW_WIDTH {
-        draw_column(ui, model, view, edit, left, actions);
+        draw_content(ui, model, view, edit, left, actions);
         ui.add_space(card_gap(ui));
-        draw_right(ui, model, view, edit, right, actions);
+        draw_content(ui, model, view, edit, right, actions);
         return;
     }
     let gap = ui.spacing().item_spacing.x;
     let width = (ui.available_width() - gap) / TAB_COLUMNS as f32;
     ui.horizontal_top(|ui| {
         column(ui, width, |ui| {
-            draw_column(ui, model, view, edit, left, actions);
+            draw_content(ui, model, view, edit, left, actions);
         });
         column(ui, width, |ui| {
-            draw_right(ui, model, view, edit, right, actions);
+            draw_content(ui, model, view, edit, right, actions);
         });
     });
 }
