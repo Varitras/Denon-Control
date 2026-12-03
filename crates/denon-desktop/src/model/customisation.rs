@@ -335,7 +335,16 @@ pub fn can_hide(
     if !after.hide(key) {
         return true;
     }
-    !strictly_visible(layout, &after).is_empty()
+    // Detached sub-sections stand on their own on the screen, so they count here too.
+    let detached: Vec<TabLayout> = layout
+        .iter()
+        .cloned()
+        .map(|tab| {
+            let stored = stored_columns(&after, tab.tab);
+            detached_tab(tab, stored)
+        })
+        .collect();
+    !strictly_visible(&detached, &after).is_empty()
 }
 
 #[cfg(test)]

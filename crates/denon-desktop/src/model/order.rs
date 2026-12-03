@@ -85,28 +85,34 @@ pub fn accepts(
     let from = container_of(layout, shown, dragged);
     let to = container_of(layout, shown, over);
     let same = from.is_some() && from == to && kind(model, dragged) == kind(model, over);
-    same || crosses(shown, dragged, from, to)
+    same || crosses(shown, dragged, over, from, to)
 }
 
-/// A sub-section may leave its card for a slot between cards, and a detached one may go back
-/// into a slot of its own card.
+/// A sub-section may leave its card for a slot beside another card, and a detached one may go
+/// back between the sub-sections of its own card (rows are ordered apart from sub-sections, so a
+/// slot between rows would not be where it lands).
 fn crosses(
     shown: DashboardTab,
     dragged: &CustomKey,
+    over: &CustomKey,
     from: Option<Container>,
     to: Option<Container>,
 ) -> bool {
     let tab = Some(Container::Tab(shown));
+    let over_own_card = matches!(over, CustomKey::Section(card) if belongs_to(dragged, *card));
     let leaves = matches!(from, Some(Container::Section(card)) if belongs_to(dragged, card));
-    let returns = matches!(to, Some(Container::Section(card)) if belongs_to(dragged, card));
-    (leaves && to == tab) || (from == tab && returns)
+    let into_own_card = matches!(to, Some(Container::Section(card)) if belongs_to(dragged, card));
+    let between_sub_sections = matches!(over, CustomKey::Section(_));
+    let detaches = leaves && to == tab && !over_own_card;
+    let returns = from == tab && into_own_card && between_sub_sections;
+    detaches || returns
 }
 
 /// Whether a part dragged as `dragged` may be dropped into an empty column of the `shown` tab:
 /// a card, or a sub-section of a card there.
 pub fn accepts_column(layout: &[TabLayout], shown: DashboardTab, dragged: &CustomKey) -> bool {
     match slot_of(layout, shown, dragged) {
-        Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column),
+        Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column, |_| true),
         Some((Container::Section(card), _, _)) => belongs_to(dragged, card),
         _ => false,
     }
@@ -155,23 +161,35 @@ const LEFT_COLUMN: usize = 0;
 /// whose leaving keeps the left column filled, or a direct sub-section of a card. With
 /// `skip_hidden`, hidden cards do not count as filling the left column.
 pub fn can_change_column(
-    _customisation: Option<&Customisation>,
+    customisation: Option<&Customisation>,
     layout: &[TabLayout],
     shown: DashboardTab,
     key: &CustomKey,
-    _skip_hidden: bool,
+    skip_hidden: bool,
 ) -> bool {
+    let visible = visible_keys(layout, customisation);
+    let counts = |card: &CustomKey| !skip_hidden || visible.contains(&card.key());
     match slot_of(layout, shown, key) {
-        Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column),
+        Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column, counts),
         Some((Container::Section(parent), _, _)) => belongs_to(key, parent),
         _ => false,
     }
 }
 
 /// The left column is where a tab starts; an empty one beside a filled right one makes no sense.
-fn card_can_leave(layout: &[TabLayout], shown: DashboardTab, column: usize) -> bool {
+/// Only cards that `counts` keep it filled (outside Customise, hidden ones do not).
+fn card_can_leave(
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    column: usize,
+    counts: impl Fn(&CustomKey) -> bool,
+) -> bool {
     let columns = members(layout, shown, Container::Tab(shown));
-    let leaves_left_empty = column == LEFT_COLUMN && columns[LEFT_COLUMN].len() == 1;
+    let filling = columns[LEFT_COLUMN]
+        .iter()
+        .filter(|card| counts(card))
+        .count();
+    let leaves_left_empty = column == LEFT_COLUMN && filling <= 1;
     columns.len() > 1 && !leaves_left_empty
 }
 

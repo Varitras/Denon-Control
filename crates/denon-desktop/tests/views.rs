@@ -5265,7 +5265,9 @@ fn an_empty_left_column_gets_the_drop_area() {
 fn a_keyboard_press_on_the_wheel_chooses_nothing() {
     let mut harness = harness_for(playing_state());
     open_appearance_menu(&mut harness);
-    harness.get_by_label(english(Text::AccentWheel)).click();
+    harness.get_by_label(english(Text::AccentWheel)).focus();
+    harness.run_steps(2);
+    harness.key_press(Key::Enter);
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(stored_appearance(&harness).accent, None);
 }
