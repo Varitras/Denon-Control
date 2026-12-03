@@ -39,6 +39,20 @@ pub fn draw_section(
     });
 }
 
+/// How a section is framed: the signal line bare, zones as zone cards, cards as cards, and a
+/// sub-section inside its card with a label (Audyssey with a separator only).
+#[derive(Debug, PartialEq, Eq)]
+enum SectionLook {
+    Bare,
+    Labelled,
+    Card,
+    ZoneCard(Zone),
+}
+
+fn section_look(_id: SectionId, _as_card: bool) -> SectionLook {
+    SectionLook::Bare
+}
+
 fn section_frame(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -320,5 +334,38 @@ fn zone_control(
         ItemId::QuickSelect(zone) => controls::quick_select_row(ui, model, view, zone, actions),
         ItemId::Sleep(zone) => controls::sleep_row(ui, model, language, zone, actions),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A detached sub-section stands as a card with its own title.
+    #[test]
+    fn a_detached_sub_section_is_drawn_as_a_card() {
+        for id in [
+            SectionId::Audyssey,
+            SectionId::SoundDetails,
+            SectionId::ChannelLevels,
+            SectionId::InputSignal,
+            SectionId::ActiveSpeakers,
+        ] {
+            assert_eq!(section_look(id, true), SectionLook::Card, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn inside_its_card_a_sub_section_keeps_its_label() {
+        assert_eq!(
+            section_look(SectionId::ChannelLevels, false),
+            SectionLook::Labelled
+        );
+        assert_eq!(section_look(SectionId::Audyssey, false), SectionLook::Bare);
+        assert_eq!(section_look(SectionId::Sound, false), SectionLook::Card);
+        assert_eq!(
+            section_look(SectionId::MainZone, true),
+            SectionLook::ZoneCard(Zone::Main)
+        );
     }
 }

@@ -5207,3 +5207,55 @@ fn default_resets_the_columns() {
     harness.run_steps(SETTLE_FRAMES);
     assert!(stored_columns(&harness, "tab.sound").is_empty());
 }
+
+/// A detached Audyssey part gets the heading it lacks inside the Sound card.
+#[test]
+fn a_detached_audyssey_part_has_a_title() {
+    let mut state = levels_state();
+    state.audio.mult_eq = Some(MultEqMode::Known(KnownMultEqMode::Off));
+    let mut harness = harness_for_on(Text::TabSound, state);
+    let before = harness.query_all_by_label(english(Text::Audyssey)).count();
+    harness
+        .state_mut()
+        .dashboard
+        .customisations
+        .entry(TEST_MODEL.to_owned())
+        .or_default()
+        .columns
+        .insert(
+            "tab.sound".to_owned(),
+            vec![
+                vec!["section.sound".to_owned()],
+                vec!["section.audyssey".to_owned()],
+            ],
+        );
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.query_all_by_label(english(Text::Audyssey)).count(),
+        before + 1
+    );
+}
+
+/// The left column emptied by other means (here: the left card taken off Home) gets the drop
+/// area, not the right one that holds the remaining card.
+#[test]
+fn an_empty_left_column_gets_the_drop_area() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
+    collect(&mut harness, &CustomKey::Section(SectionId::Device));
+    open_tab(&mut harness, Text::TabHome);
+    // The card's title, not the tab of the same name.
+    harness
+        .get_all_by_label(english(Text::Device))
+        .last()
+        .expect("Device card")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::ToOtherColumn)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    pick_from_context_menu(&mut harness, english(Text::MainZone), Text::RemoveFromHome);
+    start_customising(&mut harness);
+    let drop = rect_of(&harness, english(Text::DropHere));
+    let device = centre_of_handle(&harness, english(Text::Device));
+    assert!(drop.right() < device.x, "{drop:?} {device:?}");
+}

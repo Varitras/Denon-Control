@@ -1661,4 +1661,15 @@ mod tests {
             false
         ));
     }
+
+    /// The drop area lights up only where the drop is taken.
+    #[test]
+    fn the_only_left_card_is_not_offered_the_empty_column() {
+        let customisation = Customisation::default();
+        let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
+        let sound = CustomKey::Section(SectionId::Sound);
+        assert!(!accepts_column(&shown, DashboardTab::Sound, &sound));
+        let shown = shown_split(&customisation);
+        assert!(accepts_column(&shown, DashboardTab::Sound, &DETAILS));
+    }
 }
