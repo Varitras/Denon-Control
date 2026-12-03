@@ -5026,3 +5026,184 @@ fn the_settings_choices_sit_side_by_side() {
         assert!(rect(first).right() < rect(second).left());
     }
 }
+
+/// A playing receiver that reports a channel level, so the Sound card has its channel levels.
+fn levels_state() -> ReceiverState {
+    let mut state = playing_state();
+    state.audio.channel_volumes.insert(
+        Channel::Known(KnownChannel::FrontLeft),
+        ChannelLevel::from_decibels(0.0).unwrap(),
+    );
+    state
+}
+
+fn stored_columns(harness: &Harness<'_, Fixture>, tab: &str) -> Vec<Vec<String>> {
+    load_state(&state_folder(harness))
+        .customisations
+        .get(TEST_MODEL)
+        .and_then(|customisation| customisation.columns.get(tab).cloned())
+        .unwrap_or_default()
+}
+
+fn home_with_two_cards() -> Harness<'static, Fixture> {
+    let mut harness = harness_for_on(Text::TabSound, levels_state());
+    collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
+    collect(&mut harness, &CustomKey::Section(SectionId::Sound));
+    open_tab(&mut harness, Text::TabHome);
+    harness
+}
+
+fn channel_levels_on_the_right(harness: &mut Harness<'_, Fixture>) {
+    harness
+        .state_mut()
+        .dashboard
+        .customisations
+        .entry(TEST_MODEL.to_owned())
+        .or_default()
+        .columns
+        .insert(
+            "tab.sound".to_owned(),
+            vec![
+                vec!["section.sound".to_owned()],
+                vec!["section.channel_levels".to_owned()],
+            ],
+        );
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Two columns on every tab; an empty right one shows only while customising.
+#[test]
+fn outside_customise_an_empty_right_column_is_not_drawn() {
+    let harness = harness_for_on(Text::TabSound, levels_state());
+    assert!(harness.query_by_label(english(Text::DropHere)).is_none());
+    assert!(
+        top_of(&harness, english(Text::ChannelLevels)) > top_of(&harness, english(Text::SoundMode))
+    );
+}
+
+#[test]
+fn customise_shows_a_drop_area_in_the_empty_column() {
+    let mut harness = harness_for_on(Text::TabSound, levels_state());
+    start_customising(&mut harness);
+    let drop = rect_of(&harness, english(Text::DropHere));
+    assert!(drop.left() > rect_of(&harness, english(Text::SoundMode)).right());
+}
+
+#[test]
+fn dragging_a_card_into_the_drop_area_shows_two_columns() {
+    let mut harness = home_with_two_cards();
+    start_customising(&mut harness);
+    let from = centre_of_handle(&harness, english(Text::Sound));
+    let to = rect_of(&harness, english(Text::DropHere)).center();
+    drag(&mut harness, from, to);
+    assert_eq!(
+        stored_columns(&harness, "tab.home")[1],
+        ["section.sound".to_owned()]
+    );
+    let sound = centre_of_handle(&harness, english(Text::Sound));
+    let main_zone = centre_of_handle(&harness, english(Text::MainZone));
+    assert!(sound.x > main_zone.x + 100.0);
+}
+
+#[test]
+fn to_the_other_column_moves_a_card() {
+    let mut harness = home_with_two_cards();
+    pick_from_context_menu(&mut harness, english(Text::MainZone), Text::ToOtherColumn);
+    assert_eq!(
+        stored_columns(&harness, "tab.home"),
+        [
+            vec!["section.sound".to_owned()],
+            vec!["section.main_zone".to_owned()]
+        ]
+    );
+}
+
+#[test]
+fn to_the_other_column_moves_a_sub_section_out() {
+    let mut harness = harness_for_on(Text::TabSound, levels_state());
+    pick_from_context_menu(
+        &mut harness,
+        english(Text::ChannelLevels),
+        Text::ToOtherColumn,
+    );
+    assert_eq!(
+        stored_columns(&harness, "tab.sound")[1],
+        ["section.channel_levels".to_owned()]
+    );
+    assert!(
+        rect_of(&harness, english(Text::ChannelLevels)).left()
+            > rect_of(&harness, english(Text::SoundMode)).right()
+    );
+}
+
+#[test]
+fn back_into_the_card_brings_it_back() {
+    let mut harness = harness_for_on(Text::TabSound, levels_state());
+    right_click(&mut harness, english(Text::ChannelLevels));
+    assert!(
+        harness
+            .query_by_label(english(Text::BackIntoCard))
+            .is_none()
+    );
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    channel_levels_on_the_right(&mut harness);
+    pick_from_context_menu(
+        &mut harness,
+        english(Text::ChannelLevels),
+        Text::BackIntoCard,
+    );
+    assert!(
+        stored_columns(&harness, "tab.sound")
+            .iter()
+            .flatten()
+            .all(|key| key != "section.channel_levels")
+    );
+}
+
+#[test]
+fn narrow_window_stacks_the_columns() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![device(LIVING_ROOM, 2, true, levels_state())],
+        NARROW,
+    );
+    channel_levels_on_the_right(&mut harness);
+    let sound_mode = rect_of(&harness, english(Text::SoundMode));
+    let levels = rect_of(&harness, english(Text::ChannelLevels));
+    assert!(levels.top() > sound_mode.top());
+    assert!(levels.left() < sound_mode.right());
+}
+
+#[test]
+fn narrow_customise_puts_the_drop_area_below() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![device(LIVING_ROOM, 2, true, levels_state())],
+        NARROW,
+    );
+    start_customising(&mut harness);
+    let drop = rect_of(&harness, english(Text::DropHere));
+    assert!(drop.top() > top_of(&harness, english(Text::ChannelLevels)));
+    assert!(drop.left() < rect_of(&harness, english(Text::SoundMode)).right());
+}
+
+#[test]
+fn default_resets_the_columns() {
+    let mut harness = harness_for_on(Text::TabSound, levels_state());
+    pick_from_context_menu(
+        &mut harness,
+        english(Text::ChannelLevels),
+        Text::ToOtherColumn,
+    );
+    start_customising(&mut harness);
+    harness
+        .get_by_label(english(Text::CustomiseDefault))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_label(english(Text::CustomiseResetConfirm))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(stored_columns(&harness, "tab.sound").is_empty());
+}
