@@ -1,9 +1,9 @@
 //! The settings dialog: window settings that are stored between runs, apart from the language
 //! (a dialog of its own, so a choice does not close it).
 
-use eframe::egui::ecolor::Hsva;
 use eframe::egui::{
-    Button, Checkbox, Color32, Context, CornerRadius, Id, Modal, Sense, Slider, Ui, Vec2,
+    Button, Checkbox, Color32, Context, CornerRadius, Id, Mesh, Modal, Pos2, Response, Role, Sense,
+    Shape, Slider, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, vec2,
 };
 
 use super::ViewState;
@@ -13,6 +13,7 @@ use super::widgets::check_box;
 use crate::appearance::{
     Appearance, Density, Rgb, ThemeChoice, ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
 };
+use crate::colour::{Hsv, hex_of, hsv_of, parse_hex, rgb_of, wheel_pick, wheel_point};
 use crate::model::dashboard::DashboardTab;
 use crate::settings::StartTab;
 use crate::text::{Language, Text, tr};
@@ -23,8 +24,18 @@ const MODAL_MINIMUM_WIDTH: f32 = 420.0;
 const SECTION_GAP: f32 = 12.0;
 /// Where the accent being dragged is kept until the drag ends.
 const ACCENT_EDIT_ID: &str = "accent-being-edited";
-const ACCENT_SWATCH_SIZE: Vec2 = Vec2::new(48.0, 16.0);
-const ACCENT_SWATCH_RADIUS: u8 = 3;
+/// Where the hex code being typed is kept while the field has focus.
+const ACCENT_HEX_ID: &str = "accent-hex-being-typed";
+const WHEEL_DIAMETER: f32 = 160.0;
+/// Enough quads that the hue and saturation steps are not visible at the largest zoom.
+const WHEEL_SEGMENTS: usize = 72;
+const WHEEL_RINGS: usize = 8;
+const FULL_TURN_DEGREES: f32 = 360.0;
+const MARKER_RADIUS: f32 = 6.0;
+const MARKER_INNER_WIDTH: f32 = 2.0;
+const MARKER_OUTER_WIDTH: f32 = 1.0;
+const HEX_FIELD_WIDTH: f32 = 80.0;
+const HEX_ERROR_WIDTH: f32 = 1.0;
 
 /// What the dialog asked for this frame, and whether it was closed.
 pub struct SettingsOutcome {
@@ -132,46 +143,136 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     (chosen != current).then_some(chosen)
 }
 
-/// Hue, saturation and brightness sliders with a swatch, drawn inside the menu: egui keeps one
-/// popup per window, so its colour button would close the menu. A colour is chosen when a drag
-/// ends (or on a click or key), so a drag does not write the state file every frame.
+/// A colour wheel (hue around, saturation outwards), a brightness slider and a hex code field,
+/// drawn inside the dialog. A colour is chosen when a drag ends (or on a click or key), so a drag
+/// does not write the state file every frame; a typed code counts once it is complete.
 fn accent_picker(ui: &mut Ui, language: Language, current: Option<Rgb>) -> Option<Rgb> {
     let id = Id::unique(ACCENT_EDIT_ID);
-    let shown = current.map_or_else(|| Tokens::get(ui.ctx()).accent, rgb_colour);
-    let mut hsva = ui
-        .data(|data| data.get_temp::<Hsva>(id))
-        .unwrap_or_else(|| Hsva::from(shown));
+    let shown = current.unwrap_or_else(|| colour_rgb(Tokens::get(ui.ctx()).accent));
+    let mut hsv = ui
+        .data(|data| data.get_temp::<Hsv>(id))
+        .unwrap_or_else(|| hsv_of(shown));
     let mut dragging = false;
     let mut chosen = false;
-    let (swatch, _) = ui.allocate_exact_size(ACCENT_SWATCH_SIZE, Sense::hover());
-    ui.painter().rect_filled(
-        swatch,
-        CornerRadius::same(ACCENT_SWATCH_RADIUS),
-        Color32::from(hsva),
-    );
-    let channels = [
-        (&mut hsva.h, Text::AccentHue),
-        (&mut hsva.s, Text::AccentSaturation),
-        (&mut hsva.v, Text::AccentBrightness),
-    ];
-    for (value, text) in channels {
-        let slider = Slider::new(value, 0.0..=1.0)
-            .show_value(false)
-            .text(tr(language, text));
-        let response = ui.add(slider);
-        dragging |= response.dragged();
-        chosen |= response.drag_stopped() || (response.changed() && !response.dragged());
-    }
+    let wheel = colour_wheel(ui, language, &mut hsv);
+    dragging |= wheel.dragged();
+    chosen |= wheel.drag_stopped() || wheel.clicked();
+    let slider = Slider::new(&mut hsv.value, 0.0..=1.0)
+        .show_value(false)
+        .text(tr(language, Text::AccentBrightness));
+    let brightness = ui.add(slider);
+    dragging |= brightness.dragged();
+    chosen |= brightness.drag_stopped() || (brightness.changed() && !brightness.dragged());
     if dragging {
-        ui.data_mut(|data| data.insert_temp(id, hsva));
+        ui.data_mut(|data| data.insert_temp(id, hsv));
     } else {
-        ui.data_mut(|data| data.remove_temp::<Hsva>(id));
+        ui.data_mut(|data| data.remove_temp::<Hsv>(id));
     }
-    let colour = Color32::from(hsva);
-    chosen.then_some(Rgb([colour.r(), colour.g(), colour.b()]))
+    let typed = hex_field(ui, language, rgb_of(hsv));
+    typed.or_else(|| chosen.then(|| rgb_of(hsv)))
 }
 
-fn rgb_colour(rgb: Rgb) -> Color32 {
+fn colour_wheel(ui: &mut Ui, language: Language, hsv: &mut Hsv) -> Response {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::splat(WHEEL_DIAMETER), Sense::click_and_drag());
+    let label = tr(language, Text::AccentWheel);
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::labeled(Role::ColorWell, enabled, label));
+    let centre = rect.center();
+    let radius = rect.width() / 2.0;
+    if let Some(pointer) = response.interact_pointer_pos() {
+        let offset = (pointer - centre) / radius;
+        (hsv.hue, hsv.saturation) = wheel_pick(offset.x, offset.y);
+    }
+    ui.painter()
+        .add(Shape::mesh(wheel_mesh(centre, radius, hsv.value)));
+    let (x, y) = wheel_point(hsv.hue, hsv.saturation);
+    let marker = centre + vec2(x, y) * radius;
+    let painter = ui.painter();
+    painter.circle_stroke(
+        marker,
+        MARKER_RADIUS,
+        Stroke::new(MARKER_INNER_WIDTH, Color32::WHITE),
+    );
+    painter.circle_stroke(
+        marker,
+        MARKER_RADIUS + MARKER_INNER_WIDTH,
+        Stroke::new(MARKER_OUTER_WIDTH, Color32::BLACK),
+    );
+    response
+}
+
+/// Rings of quads with vertex colours: saturation grows with the ring, hue with the angle.
+fn wheel_mesh(centre: Pos2, radius: f32, value: f32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let point = |ring: usize, segment: usize| {
+        let saturation = ring as f32 / WHEEL_RINGS as f32;
+        let hue = segment as f32 * FULL_TURN_DEGREES / WHEEL_SEGMENTS as f32;
+        let (x, y) = wheel_point(hue, saturation);
+        let colour = colour_of(rgb_of(Hsv {
+            hue,
+            saturation,
+            value,
+        }));
+        (centre + vec2(x, y) * radius, colour)
+    };
+    for ring in 0..WHEEL_RINGS {
+        for segment in 0..WHEEL_SEGMENTS {
+            let first = mesh.vertices.len() as u32;
+            for (corner_ring, corner_segment) in [
+                (ring, segment),
+                (ring + 1, segment),
+                (ring + 1, segment + 1),
+                (ring, segment + 1),
+            ] {
+                let (position, colour) = point(corner_ring, corner_segment);
+                mesh.colored_vertex(position, colour);
+            }
+            mesh.add_triangle(first, first + 1, first + 2);
+            mesh.add_triangle(first, first + 2, first + 3);
+        }
+    }
+    mesh
+}
+
+/// The code being typed stays in the field while it has focus; without focus it shows `shown`.
+/// An incomplete or wrong code gets a red frame and chooses nothing.
+fn hex_field(ui: &mut Ui, language: Language, shown: Rgb) -> Option<Rgb> {
+    let id = Id::unique(ACCENT_HEX_ID);
+    let mut text = ui
+        .data(|data| data.get_temp::<String>(id))
+        .unwrap_or_else(|| hex_of(shown));
+    let response = ui
+        .horizontal(|ui| {
+            let label = ui.label(tr(language, Text::HexCode));
+            let edit = TextEdit::singleline(&mut text).desired_width(HEX_FIELD_WIDTH);
+            ui.add(edit).labelled_by(label.id)
+        })
+        .inner;
+    let parsed = parse_hex(&text);
+    if parsed.is_none() {
+        let error = ui.visuals().error_fg_color;
+        ui.painter().rect_stroke(
+            response.rect,
+            CornerRadius::ZERO,
+            Stroke::new(HEX_ERROR_WIDTH, error),
+            StrokeKind::Outside,
+        );
+    }
+    if response.has_focus() {
+        ui.data_mut(|data| data.insert_temp(id, text));
+    } else {
+        ui.data_mut(|data| data.remove_temp::<String>(id));
+    }
+    let typed_new = response.changed() && parsed != Some(shown);
+    parsed.filter(|_| typed_new)
+}
+
+fn colour_rgb(colour: Color32) -> Rgb {
+    Rgb([colour.r(), colour.g(), colour.b()])
+}
+
+fn colour_of(rgb: Rgb) -> Color32 {
     let Rgb([red, green, blue]) = rgb;
     Color32::from_rgb(red, green, blue)
 }

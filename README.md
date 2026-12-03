@@ -331,15 +331,24 @@ You can change the order, too. Right-click a row, a section, a labelled box or a
 **Move up** or **Move down** (**Move left** or **Move right** for labelled boxes and tabs), or
 press **Customise** and drag a row or section by the dots beside its check box, or a labelled box
 or tab itself, to its new place; a line shows where it will land. Rows stay in their section,
-labelled boxes among the boxes of their section, sections in their tab (on Listen also in the
-other column), tabs in the tab bar; Home stays first. Home has its own order of sections, while
-the rows of a section look the same everywhere. The order applies to every receiver of the same
-model, and **Default** resets it together with the rest.
+labelled boxes among the boxes of their section, sections in their tab, tabs in the tab bar;
+Home stays first. Home has its own order of sections, while the rows of a section look the same
+everywhere. The order applies to every receiver of the same model, and **Default** resets it
+together with the rest.
+
+Every tab has two columns, so two sections can sit side by side, for example the main zone and
+the signal on Home. While you customise, an empty right column shows **Drag here**: drag a
+section onto it. A part inside a section, such as Audyssey or the channel levels, can be dragged
+out too and then stands as a section of its own. Without dragging, right-click a section or such
+a part and choose **To the other column**; **Back into the card** puts a part back where it came
+from. On a narrow window the right column moves below the left one. Home has its own columns,
+and **Default** resets them with the rest.
 
 **Settings** → **Appearance** changes how the whole window looks: **As Windows** (follows the
 Windows light or dark mode, as before), **Light** or **Dark**; the zoom from 80 % to 150 % (Ctrl +
 Plus and Ctrl + Minus work too and are remembered); an accent colour of your choice for the
-highlighted tab and selected entries (the text on it turns black or white so it stays readable;
+highlighted tab and selected entries, picked on a colour wheel with a brightness slider or typed
+as a hex code such as `#a3a0d8` (the text on it turns black or white so it stays readable;
 **Default colour** brings the blue back); and the density **Compact**, **Normal** or
 **Spacious**, which changes the spacing but not the font size. **Default** in that window resets
 the appearance.

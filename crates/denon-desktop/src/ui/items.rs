@@ -13,10 +13,12 @@ use crate::model::action::Action;
 use crate::model::dashboard::{signal_chips, signal_line};
 use crate::model::device::DeviceModel;
 use crate::model::device_details::DetailRow;
-use crate::model::layout::{CustomKey, ItemId, Section, SectionId, Zone2Row, detail_row, is_chip};
+use crate::model::layout::{
+    CustomKey, ItemId, Section, SectionId, Zone2Row, detail_row, is_chip, parent_card,
+};
 use crate::text::{Language, Text, tr};
 
-/// A card with its items and sub-sections, or a sub-section inside one.
+/// A section placed in a column: a card, or a sub-section detached from its card.
 pub fn draw_section(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -25,18 +27,60 @@ pub fn draw_section(
     section: &Section,
     actions: &mut Vec<Action>,
 ) {
+    draw_framed(ui, model, view, edit, section, true, actions);
+}
+
+fn draw_framed(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    edit: &mut Edit,
+    section: &Section,
+    as_card: bool,
+    actions: &mut Vec<Action>,
+) {
     let key = CustomKey::Section(section.id);
     // The Audyssey part is set off by a line; inside the part its box would sit on that line.
-    if section.id == SectionId::Audyssey {
+    if section.id == SectionId::Audyssey && !as_card {
         ui.separator();
     }
     // Home can hold the same control twice (sound mode on Listen and on Sound): one id scope
     // per card keeps their widget ids apart.
     ui.push_id(section.id, |ui| {
         edit.part(ui, &key, true, |ui, edit| {
-            section_frame(ui, model, view, edit, section, actions);
+            section_frame(ui, model, view, edit, section, as_card, actions);
         });
     });
+}
+
+/// How a section is framed: the signal line bare, zones as zone cards, cards as cards, and a
+/// sub-section inside its card with a label (Audyssey with a separator only).
+#[derive(Debug, PartialEq, Eq)]
+enum SectionLook {
+    Bare,
+    Labelled,
+    Card,
+    ZoneCard(Zone),
+}
+
+fn section_look(id: SectionId, as_card: bool) -> SectionLook {
+    if as_card && parent_card(id).is_some() {
+        return SectionLook::Card;
+    }
+    match id {
+        SectionId::SignalLine | SectionId::Audyssey => SectionLook::Bare,
+        SectionId::MainZone => SectionLook::ZoneCard(Zone::Main),
+        SectionId::Zone2 => SectionLook::ZoneCard(Zone::Zone2),
+        SectionId::InputSignal
+        | SectionId::ActiveSpeakers
+        | SectionId::SoundDetails
+        | SectionId::ChannelLevels => SectionLook::Labelled,
+        SectionId::ListenSound
+        | SectionId::Sound
+        | SectionId::NowPlaying
+        | SectionId::Signal
+        | SectionId::Device => SectionLook::Card,
+    }
 }
 
 fn section_frame(
@@ -45,30 +89,28 @@ fn section_frame(
     view: &ViewState,
     edit: &mut Edit,
     section: &Section,
+    as_card: bool,
     actions: &mut Vec<Action>,
 ) {
-    let title =
-        section_title(section.id, edit.on_home).map_or("", |title| tr(view.language, title));
+    let title = section_title(section.id, edit.on_home, as_card)
+        .map_or("", |title| tr(view.language, title));
     let mut contents = |ui: &mut Ui| section_contents(ui, model, view, edit, section, actions);
-    match section.id {
-        SectionId::SignalLine => contents(ui),
-        SectionId::MainZone => zone_card(ui, model, view, Zone::Main, contents),
-        SectionId::Zone2 => zone_card(ui, model, view, Zone::Zone2, contents),
-        SectionId::Audyssey => contents(ui),
-        SectionId::InputSignal | SectionId::ActiveSpeakers => {
-            ui.add_space(ui.spacing().item_spacing.y);
+    // The signal grids sit below the signal rows: a little air before their label.
+    let below_rows = matches!(
+        section.id,
+        SectionId::InputSignal | SectionId::ActiveSpeakers
+    );
+    match section_look(section.id, as_card) {
+        SectionLook::Bare => contents(ui),
+        SectionLook::ZoneCard(zone) => zone_card(ui, model, view, zone, contents),
+        SectionLook::Labelled => {
+            if below_rows {
+                ui.add_space(ui.spacing().item_spacing.y);
+            }
             section_label(ui, title);
             contents(ui);
         }
-        SectionId::SoundDetails | SectionId::ChannelLevels => {
-            section_label(ui, title);
-            contents(ui);
-        }
-        SectionId::ListenSound
-        | SectionId::Sound
-        | SectionId::NowPlaying
-        | SectionId::Signal
-        | SectionId::Device => {
+        SectionLook::Card => {
             card(ui, title, contents);
         }
     }
@@ -86,15 +128,16 @@ fn section_contents(
     let single_part = section.items.len() == 1 && section.subsections.is_empty();
     draw_items(ui, model, view, edit, &section.items, !single_part, actions);
     for subsection in &section.subsections {
-        draw_section(ui, model, view, edit, subsection, actions);
+        draw_framed(ui, model, view, edit, subsection, false, actions);
     }
 }
 
 /// The heading of a card or sub-section; zone cards are named after their zone, the signal
-/// line and the Audyssey part have none. Home can hold the sound cards of Listen and of Sound
-/// side by side, so there Listen's names its tab.
-fn section_title(id: SectionId, on_home: bool) -> Option<Text> {
+/// line has none, and the Audyssey part only when it stands as a card of its own. Home can hold
+/// the sound cards of Listen and of Sound side by side, so there Listen's names its tab.
+fn section_title(id: SectionId, on_home: bool, as_card: bool) -> Option<Text> {
     match id {
+        SectionId::Audyssey if as_card => Some(Text::Audyssey),
         SectionId::ListenSound if on_home => Some(Text::ListenSoundOnHome),
         SectionId::ListenSound | SectionId::Sound => Some(Text::Sound),
         SectionId::NowPlaying => Some(Text::NowPlaying),
@@ -320,5 +363,38 @@ fn zone_control(
         ItemId::QuickSelect(zone) => controls::quick_select_row(ui, model, view, zone, actions),
         ItemId::Sleep(zone) => controls::sleep_row(ui, model, language, zone, actions),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A detached sub-section stands as a card with its own title.
+    #[test]
+    fn a_detached_sub_section_is_drawn_as_a_card() {
+        for id in [
+            SectionId::Audyssey,
+            SectionId::SoundDetails,
+            SectionId::ChannelLevels,
+            SectionId::InputSignal,
+            SectionId::ActiveSpeakers,
+        ] {
+            assert_eq!(section_look(id, true), SectionLook::Card, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn inside_its_card_a_sub_section_keeps_its_label() {
+        assert_eq!(
+            section_look(SectionId::ChannelLevels, false),
+            SectionLook::Labelled
+        );
+        assert_eq!(section_look(SectionId::Audyssey, false), SectionLook::Bare);
+        assert_eq!(section_look(SectionId::Sound, false), SectionLook::Card);
+        assert_eq!(
+            section_look(SectionId::MainZone, true),
+            SectionLook::ZoneCard(Zone::Main)
+        );
     }
 }

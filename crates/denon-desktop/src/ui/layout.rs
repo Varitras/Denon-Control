@@ -12,16 +12,15 @@ use crate::model::action::Action;
 use crate::model::customisation::shown_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
-use crate::model::layout::{CustomKey, Section, TabLayout, dashboard_layout, spans_columns};
+use crate::model::layout::{
+    CustomKey, Section, TAB_COLUMNS, TabLayout, dashboard_layout, spans_columns,
+};
 use crate::text::{Text, tr};
 
-/// Below this width the Listen tab's two columns are stacked.
+/// Below this width a tab's two columns are stacked.
 pub const STACK_BELOW_WIDTH: f32 = 900.0;
 /// The single-column tabs stop growing here: rows wider than this are hard to follow.
 const READABLE_WIDTH: f32 = 760.0;
-/// The Listen tab's columns: controls left, now playing right.
-const LISTEN_LEFT_SHARE: f32 = 1.0;
-const LISTEN_RIGHT_SHARE: f32 = 1.0;
 
 /// Draws the tab row and the shown tab; returns the tab the user picked, if any.
 pub fn show<'a>(
@@ -105,8 +104,15 @@ fn tab_row(
     .inner
 }
 
+/// What a column holds: its cards, or while customising the drop area of an empty one.
+enum ColumnContent<'a> {
+    Sections(&'a [Section]),
+    DropArea(usize),
+}
+
 /// One column at a readable width; two columns side by side, stacked when narrow. Sections that
-/// span the columns (the signal line) come first; a column the user emptied takes no room.
+/// span the columns (the signal line) come first; a column the user emptied takes no room, except
+/// that customising shows an empty right column as a drop area.
 fn tab_content(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -116,24 +122,51 @@ fn tab_content(
     actions: &mut Vec<Action>,
 ) {
     let (spanning, columns) = split_spanning(&tab_layout.columns);
-    let columns: Vec<Vec<Section>> = columns
-        .into_iter()
-        .filter(|column| !column.is_empty())
-        .collect();
+    let offers_drop_area = edit.editing && columns.len() == TAB_COLUMNS;
     for section in &spanning {
         draw_section(ui, model, view, edit, section, actions);
         ui.add_space(card_gap(ui));
     }
-    let [single] = columns.as_slice() else {
-        return columns_side_by_side(ui, model, view, edit, &columns, actions);
+    // The real index of each column survives, so a drop area always targets the empty one.
+    let filled: Vec<(usize, &[Section])> = columns
+        .iter()
+        .enumerate()
+        .filter(|(_, column)| !column.is_empty())
+        .map(|(index, column)| (index, column.as_slice()))
+        .collect();
+    let content = |index: usize| match filled.iter().find(|(filled, _)| *filled == index) {
+        Some((_, sections)) => ColumnContent::Sections(sections),
+        None => ColumnContent::DropArea(index),
     };
+    match filled.as_slice() {
+        [_, _] => columns_side_by_side(ui, model, view, edit, content(0), content(1), actions),
+        [_] if offers_drop_area => {
+            columns_side_by_side(ui, model, view, edit, content(0), content(1), actions);
+        }
+        [(_, single)] => readable_column(ui, model, view, edit, single, actions),
+        _ => {
+            for (_, sections) in &filled {
+                draw_column(ui, model, view, edit, sections, actions);
+            }
+        }
+    }
+}
+
+fn readable_column(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    edit: &mut Edit,
+    sections: &[Section],
+    actions: &mut Vec<Action>,
+) {
     let width = ui.available_width().min(READABLE_WIDTH);
     ui.allocate_ui_with_layout(
         vec2(width, ui.available_height()),
         Layout::top_down(Align::Min),
         |ui| {
             ui.set_width(width);
-            draw_column(ui, model, view, edit, single, actions);
+            draw_column(ui, model, view, edit, sections, actions);
         },
     );
 }
@@ -176,35 +209,44 @@ fn draw_column(
     }
 }
 
-/// The Listen tab: controls beside what plays (stacked when narrow).
+fn draw_content(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    edit: &mut Edit,
+    content: ColumnContent,
+    actions: &mut Vec<Action>,
+) {
+    match content {
+        ColumnContent::Sections(sections) => draw_column(ui, model, view, edit, sections, actions),
+        ColumnContent::DropArea(column) => edit.column_drop_area(ui, column),
+    }
+}
+
+/// Two columns of equal width side by side, the right below the left when narrow.
 fn columns_side_by_side(
     ui: &mut Ui,
     model: &DeviceModel,
     view: &ViewState,
     edit: &mut Edit,
-    columns: &[Vec<Section>],
+    left: ColumnContent,
+    right: ColumnContent,
     actions: &mut Vec<Action>,
 ) {
-    let [left, right] = columns else {
-        for sections in columns {
-            draw_column(ui, model, view, edit, sections, actions);
-        }
-        return;
-    };
     if ui.available_width() < STACK_BELOW_WIDTH {
-        draw_column(ui, model, view, edit, left, actions);
+        draw_content(ui, model, view, edit, left, actions);
         ui.add_space(card_gap(ui));
-        draw_column(ui, model, view, edit, right, actions);
+        draw_content(ui, model, view, edit, right, actions);
         return;
     }
     let gap = ui.spacing().item_spacing.x;
-    let unit = (ui.available_width() - gap) / (LISTEN_LEFT_SHARE + LISTEN_RIGHT_SHARE);
+    let width = (ui.available_width() - gap) / TAB_COLUMNS as f32;
     ui.horizontal_top(|ui| {
-        column(ui, unit * LISTEN_LEFT_SHARE, |ui| {
-            draw_column(ui, model, view, edit, left, actions);
+        column(ui, width, |ui| {
+            draw_content(ui, model, view, edit, left, actions);
         });
-        column(ui, unit * LISTEN_RIGHT_SHARE, |ui| {
-            draw_column(ui, model, view, edit, right, actions);
+        column(ui, width, |ui| {
+            draw_content(ui, model, view, edit, right, actions);
         });
     });
 }

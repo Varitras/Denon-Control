@@ -24,7 +24,7 @@ use denon_core::{
     QueueMode, SearchCriterion,
 };
 use denon_desktop::Dashboard;
-use denon_desktop::appearance::{Appearance, Density, ThemeChoice};
+use denon_desktop::appearance::{Appearance, Density, Rgb, ThemeChoice};
 use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::customisation::DEFAULT_HOME;
 use denon_desktop::model::dashboard::DashboardTab;
@@ -4530,10 +4530,10 @@ fn a_card_moves_on_home() {
         .cloned();
     assert_eq!(
         columns,
-        Some(vec![vec![
-            "section.sound".to_owned(),
-            "section.main_zone".to_owned()
-        ]])
+        Some(vec![
+            vec!["section.sound".to_owned(), "section.main_zone".to_owned()],
+            Vec::new()
+        ])
     );
 }
 
@@ -4757,9 +4757,103 @@ fn appearance_default_restores() {
 fn the_accent_picker_shows_in_the_menu_and_sets_a_colour() {
     let mut harness = harness_for(playing_state());
     open_appearance_menu(&mut harness);
-    harness.get_by_label(english(Text::AccentHue)).click();
+    harness.get_by_label(english(Text::AccentWheel)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(stored_appearance(&harness).accent.is_some());
+}
+
+fn click_at(harness: &mut Harness<'_, Fixture>, position: eframe::egui::Pos2) {
+    harness.hover_at(position);
+    harness.run_steps(2);
+    harness.drag_at(position);
+    harness.run_steps(2);
+    harness.drop_at(position);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn hex_field_text(harness: &Harness<'_, Fixture>) -> String {
+    harness
+        .get_by_label(english(Text::HexCode))
+        .accesskit_node()
+        .value()
+        .unwrap_or_default()
+}
+
+/// Clicks into the field, selects what is there and types `code` over it.
+fn replace_hex_code(harness: &mut Harness<'_, Fixture>, code: &str) {
+    harness.get_by_label(english(Text::HexCode)).click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
+    harness.get_by_label(english(Text::HexCode)).type_text(code);
+}
+
+/// A colour wheel and a hex code instead of three sliders.
+#[test]
+fn clicking_the_wheel_chooses_a_colour() {
+    let mut harness = harness_with_state("[appearance]\naccent = \"#ffffff\"\n");
+    open_appearance_menu(&mut harness);
+    let wheel = harness.get_by_label(english(Text::AccentWheel)).rect();
+    click_at(
+        &mut harness,
+        eframe::egui::pos2(wheel.right() - 1.0, wheel.center().y),
+    );
+    let Some(Rgb([red, green, blue])) = stored_appearance(&harness).accent else {
+        panic!("no accent stored");
+    };
+    assert!(
+        red == 255 && green < 20 && blue < 20,
+        "{red} {green} {blue}"
+    );
+}
+
+#[test]
+fn a_typed_hex_code_is_stored() {
+    let mut harness = harness_for(playing_state());
+    open_appearance_menu(&mut harness);
+    replace_hex_code(&mut harness, "#a3a0d8");
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        stored_appearance(&harness).accent,
+        Some(Rgb([0xa3, 0xa0, 0xd8]))
+    );
+}
+
+#[test]
+fn a_partial_hex_code_stores_nothing_and_stays() {
+    let mut harness = harness_with_state("[appearance]\naccent = \"#ffd400\"\n");
+    open_appearance_menu(&mut harness);
+    replace_hex_code(&mut harness, "#a3a");
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        stored_appearance(&harness).accent,
+        Some(Rgb([0xff, 0xd4, 0x00]))
+    );
+    assert_eq!(hex_field_text(&harness), "#a3a");
+    let elsewhere = harness.get_by_label(english(Text::Density)).rect().center();
+    click_at(&mut harness, elsewhere);
+    assert_eq!(hex_field_text(&harness), "#ffd400");
+}
+
+#[test]
+fn the_wheel_shows_the_default_blue_without_an_accent() {
+    let mut harness = harness_for(playing_state());
+    open_appearance_menu(&mut harness);
+    let accent = Tokens::get(&harness.ctx).accent;
+    let expected = denon_desktop::colour::hex_of(Rgb([accent.r(), accent.g(), accent.b()]));
+    assert_eq!(hex_field_text(&harness), expected);
+}
+
+#[test]
+fn the_hue_and_saturation_sliders_are_gone() {
+    let mut harness = harness_for(playing_state());
+    open_appearance_menu(&mut harness);
+    assert!(harness.query_by_label("Hue").is_none());
+    assert!(harness.query_by_label("Saturation").is_none());
+    assert!(
+        harness
+            .query_by_label(english(Text::AccentBrightness))
+            .is_some()
+    );
 }
 
 /// The handle is for the mouse; the menu's moves serve the keyboard, so no extra Tab stop.
@@ -4931,4 +5025,237 @@ fn the_settings_choices_sit_side_by_side() {
         assert!((rect(first).center().y - rect(second).center().y).abs() < 1.0);
         assert!(rect(first).right() < rect(second).left());
     }
+}
+
+/// A playing receiver that reports a channel level, so the Sound card has its channel levels.
+fn levels_state() -> ReceiverState {
+    let mut state = playing_state();
+    state.audio.channel_volumes.insert(
+        Channel::Known(KnownChannel::FrontLeft),
+        ChannelLevel::from_decibels(0.0).unwrap(),
+    );
+    state
+}
+
+fn stored_columns(harness: &Harness<'_, Fixture>, tab: &str) -> Vec<Vec<String>> {
+    load_state(&state_folder(harness))
+        .customisations
+        .get(TEST_MODEL)
+        .and_then(|customisation| customisation.columns.get(tab).cloned())
+        .unwrap_or_default()
+}
+
+fn home_with_two_cards() -> Harness<'static, Fixture> {
+    let mut harness = harness_for_on(Text::TabSound, levels_state());
+    collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
+    collect(&mut harness, &CustomKey::Section(SectionId::Sound));
+    open_tab(&mut harness, Text::TabHome);
+    harness
+}
+
+fn channel_levels_on_the_right(harness: &mut Harness<'_, Fixture>) {
+    harness
+        .state_mut()
+        .dashboard
+        .customisations
+        .entry(TEST_MODEL.to_owned())
+        .or_default()
+        .columns
+        .insert(
+            "tab.sound".to_owned(),
+            vec![
+                vec!["section.sound".to_owned()],
+                vec!["section.channel_levels".to_owned()],
+            ],
+        );
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Two columns on every tab; an empty right one shows only while customising.
+#[test]
+fn outside_customise_an_empty_right_column_is_not_drawn() {
+    let harness = harness_for_on(Text::TabSound, levels_state());
+    assert!(harness.query_by_label(english(Text::DropHere)).is_none());
+    assert!(
+        top_of(&harness, english(Text::ChannelLevels)) > top_of(&harness, english(Text::SoundMode))
+    );
+}
+
+#[test]
+fn customise_shows_a_drop_area_in_the_empty_column() {
+    let mut harness = harness_for_on(Text::TabSound, levels_state());
+    start_customising(&mut harness);
+    let drop = rect_of(&harness, english(Text::DropHere));
+    assert!(drop.left() > rect_of(&harness, english(Text::SoundMode)).right());
+}
+
+#[test]
+fn dragging_a_card_into_the_drop_area_shows_two_columns() {
+    let mut harness = home_with_two_cards();
+    start_customising(&mut harness);
+    let from = centre_of_handle(&harness, english(Text::Sound));
+    let to = rect_of(&harness, english(Text::DropHere)).center();
+    drag(&mut harness, from, to);
+    assert_eq!(
+        stored_columns(&harness, "tab.home")[1],
+        ["section.sound".to_owned()]
+    );
+    let sound = centre_of_handle(&harness, english(Text::Sound));
+    let main_zone = centre_of_handle(&harness, english(Text::MainZone));
+    assert!(sound.x > main_zone.x + 100.0);
+}
+
+#[test]
+fn to_the_other_column_moves_a_card() {
+    let mut harness = home_with_two_cards();
+    pick_from_context_menu(&mut harness, english(Text::MainZone), Text::ToOtherColumn);
+    assert_eq!(
+        stored_columns(&harness, "tab.home"),
+        [
+            vec!["section.sound".to_owned()],
+            vec!["section.main_zone".to_owned()]
+        ]
+    );
+}
+
+#[test]
+fn to_the_other_column_moves_a_sub_section_out() {
+    let mut harness = harness_for_on(Text::TabSound, levels_state());
+    pick_from_context_menu(
+        &mut harness,
+        english(Text::ChannelLevels),
+        Text::ToOtherColumn,
+    );
+    assert_eq!(
+        stored_columns(&harness, "tab.sound")[1],
+        ["section.channel_levels".to_owned()]
+    );
+    assert!(
+        rect_of(&harness, english(Text::ChannelLevels)).left()
+            > rect_of(&harness, english(Text::SoundMode)).right()
+    );
+}
+
+#[test]
+fn back_into_the_card_brings_it_back() {
+    let mut harness = harness_for_on(Text::TabSound, levels_state());
+    right_click(&mut harness, english(Text::ChannelLevels));
+    assert!(
+        harness
+            .query_by_label(english(Text::BackIntoCard))
+            .is_none()
+    );
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    channel_levels_on_the_right(&mut harness);
+    pick_from_context_menu(
+        &mut harness,
+        english(Text::ChannelLevels),
+        Text::BackIntoCard,
+    );
+    assert!(
+        stored_columns(&harness, "tab.sound")
+            .iter()
+            .flatten()
+            .all(|key| key != "section.channel_levels")
+    );
+}
+
+#[test]
+fn narrow_window_stacks_the_columns() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![device(LIVING_ROOM, 2, true, levels_state())],
+        NARROW,
+    );
+    channel_levels_on_the_right(&mut harness);
+    let sound_mode = rect_of(&harness, english(Text::SoundMode));
+    let levels = rect_of(&harness, english(Text::ChannelLevels));
+    assert!(levels.top() > sound_mode.top());
+    assert!(levels.left() < sound_mode.right());
+}
+
+#[test]
+fn narrow_customise_puts_the_drop_area_below() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![device(LIVING_ROOM, 2, true, levels_state())],
+        NARROW,
+    );
+    start_customising(&mut harness);
+    let drop = rect_of(&harness, english(Text::DropHere));
+    assert!(drop.top() > top_of(&harness, english(Text::ChannelLevels)));
+    assert!(drop.left() < rect_of(&harness, english(Text::SoundMode)).right());
+}
+
+#[test]
+fn default_resets_the_columns() {
+    let mut harness = harness_for_on(Text::TabSound, levels_state());
+    pick_from_context_menu(
+        &mut harness,
+        english(Text::ChannelLevels),
+        Text::ToOtherColumn,
+    );
+    start_customising(&mut harness);
+    harness
+        .get_by_label(english(Text::CustomiseDefault))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_label(english(Text::CustomiseResetConfirm))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(stored_columns(&harness, "tab.sound").is_empty());
+}
+
+/// A detached Audyssey part gets the heading it lacks inside the Sound card.
+#[test]
+fn a_detached_audyssey_part_has_a_title() {
+    let mut state = levels_state();
+    state.audio.mult_eq = Some(MultEqMode::Known(KnownMultEqMode::Off));
+    let mut harness = harness_for_on(Text::TabSound, state);
+    let before = harness.query_all_by_label(english(Text::Audyssey)).count();
+    harness
+        .state_mut()
+        .dashboard
+        .customisations
+        .entry(TEST_MODEL.to_owned())
+        .or_default()
+        .columns
+        .insert(
+            "tab.sound".to_owned(),
+            vec![
+                vec!["section.sound".to_owned()],
+                vec!["section.audyssey".to_owned()],
+            ],
+        );
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.query_all_by_label(english(Text::Audyssey)).count(),
+        before + 1
+    );
+}
+
+/// The left column emptied by other means (here: the left card taken off Home) gets the drop
+/// area, not the right one that holds the remaining card.
+#[test]
+fn an_empty_left_column_gets_the_drop_area() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
+    collect(&mut harness, &CustomKey::Section(SectionId::Device));
+    open_tab(&mut harness, Text::TabHome);
+    // The card's title, not the tab of the same name.
+    harness
+        .get_all_by_label(english(Text::Device))
+        .last()
+        .expect("Device card")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::ToOtherColumn)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    pick_from_context_menu(&mut harness, english(Text::MainZone), Text::RemoveFromHome);
+    start_customising(&mut harness);
+    let drop = rect_of(&harness, english(Text::DropHere));
+    let device = centre_of_handle(&harness, english(Text::Device));
+    assert!(drop.right() < device.x, "{drop:?} {device:?}");
 }

@@ -305,11 +305,27 @@ pub struct Section {
     pub subsections: Vec<Section>,
 }
 
-/// One tab: columns of cards (Listen has two, the others one).
+/// One tab: its `TAB_COLUMNS` columns of cards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabLayout {
     pub tab: DashboardTab,
     pub columns: Vec<Vec<Section>>,
+}
+
+/// Every tab has this many columns; apart from Listen's, the second is empty until the user
+/// fills it.
+pub const TAB_COLUMNS: usize = 2;
+
+/// The card a sub-section belongs to, as the cards below are built (a test keeps the two in
+/// step); a detached sub-section goes back there.
+pub fn parent_card(id: SectionId) -> Option<SectionId> {
+    match id {
+        SectionId::Audyssey | SectionId::SoundDetails | SectionId::ChannelLevels => {
+            Some(SectionId::Sound)
+        }
+        SectionId::InputSignal | SectionId::ActiveSpeakers => Some(SectionId::Signal),
+        _ => None,
+    }
 }
 
 /// The signal line spans the Listen columns and is drawn above them, so it never moves.
@@ -348,7 +364,7 @@ impl Section {
         self
     }
 
-    fn has_content(&self) -> bool {
+    pub(crate) fn has_content(&self) -> bool {
         !self.items.is_empty() || !self.subsections.is_empty()
     }
 }
@@ -363,10 +379,10 @@ fn columns(model: &DeviceModel, tab: DashboardTab) -> Vec<Vec<Section>> {
             ],
             vec![now_playing_section(model)],
         ],
-        DashboardTab::Sound => vec![vec![sound_section(model)]],
-        DashboardTab::Signal => vec![vec![signal_section(model)]],
-        DashboardTab::Zone2 => vec![vec![zone_section(model, Zone::Zone2)]],
-        DashboardTab::Device => vec![vec![device_section(model)]],
+        DashboardTab::Sound => vec![vec![sound_section(model)], Vec::new()],
+        DashboardTab::Signal => vec![vec![signal_section(model)], Vec::new()],
+        DashboardTab::Zone2 => vec![vec![zone_section(model, Zone::Zone2)], Vec::new()],
+        DashboardTab::Device => vec![vec![device_section(model)], Vec::new()],
         // Built from the collected parts of the other tabs, not from the receiver.
         DashboardTab::Home => Vec::new(),
     }
@@ -1148,5 +1164,36 @@ mod tests {
     fn an_unknown_key_is_none() {
         assert_eq!(CustomKey::from_key("item.future_item"), None);
         assert_eq!(CustomKey::from_key(""), None);
+    }
+
+    #[test]
+    fn every_sub_section_names_its_card() {
+        for tab in dashboard_layout(&fixture()) {
+            for card in tab.columns.iter().flatten() {
+                for subsection in &card.subsections {
+                    assert_eq!(
+                        parent_card(subsection.id),
+                        Some(card.id),
+                        "{:?}",
+                        subsection.id
+                    );
+                }
+            }
+        }
+    }
+
+    /// Every tab offers a right column; only Listen fills it by default.
+    #[test]
+    fn every_tab_has_two_columns() {
+        for tab in dashboard_layout(&fixture()) {
+            assert_eq!(tab.columns.len(), TAB_COLUMNS, "{:?}", tab.tab);
+            let right_filled = !tab.columns[1].is_empty();
+            assert_eq!(
+                right_filled,
+                tab.tab == DashboardTab::Listen,
+                "{:?}",
+                tab.tab
+            );
+        }
     }
 }
