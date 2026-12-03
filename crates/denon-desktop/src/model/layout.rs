@@ -315,6 +315,18 @@ pub struct TabLayout {
 /// Every tab has this many columns; the second stays empty until the user fills it.
 pub const TAB_COLUMNS: usize = 2;
 
+/// The card a sub-section belongs to, as the cards below are built (a test keeps the two in
+/// step); a detached sub-section goes back there.
+pub fn parent_card(id: SectionId) -> Option<SectionId> {
+    match id {
+        SectionId::Audyssey | SectionId::SoundDetails | SectionId::ChannelLevels => {
+            Some(SectionId::Sound)
+        }
+        SectionId::InputSignal | SectionId::ActiveSpeakers => Some(SectionId::Signal),
+        _ => None,
+    }
+}
+
 /// The signal line spans the Listen columns and is drawn above them, so it never moves.
 pub fn spans_columns(id: SectionId) -> bool {
     id == SectionId::SignalLine
@@ -1151,6 +1163,22 @@ mod tests {
     fn an_unknown_key_is_none() {
         assert_eq!(CustomKey::from_key("item.future_item"), None);
         assert_eq!(CustomKey::from_key(""), None);
+    }
+
+    #[test]
+    fn every_sub_section_names_its_card() {
+        for tab in dashboard_layout(&fixture()) {
+            for card in tab.columns.iter().flatten() {
+                for subsection in &card.subsections {
+                    assert_eq!(
+                        parent_card(subsection.id),
+                        Some(card.id),
+                        "{:?}",
+                        subsection.id
+                    );
+                }
+            }
+        }
     }
 
     /// Every tab offers a right column; only Listen fills it by default.

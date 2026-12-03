@@ -7,7 +7,9 @@ use std::collections::HashSet;
 use super::customisation::{Customisation, parts_inside, visible_layout};
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, Section, SectionId, TabLayout, is_chip, spans_columns};
+use super::layout::{
+    CustomKey, Section, SectionId, TabLayout, is_chip, parent_card, spans_columns,
+};
 
 /// The container key of the tab bar in `Customisation::order`.
 pub const TAB_BAR_KEY: &str = "tabs";
@@ -123,35 +125,124 @@ pub fn move_part(
     store(customisation, container, &columns)
 }
 
+const LEFT_COLUMN: usize = 0;
+
 /// Whether `key` can go to the other column on the `shown` tab: a card (not the signal line)
 /// whose leaving keeps the left column filled, or a direct sub-section of a card.
-pub fn can_change_column(_layout: &[TabLayout], _shown: DashboardTab, _key: &CustomKey) -> bool {
-    false
+pub fn can_change_column(layout: &[TabLayout], shown: DashboardTab, key: &CustomKey) -> bool {
+    match slot_of(layout, shown, key) {
+        Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column),
+        Some((Container::Section(parent), _, _)) => belongs_to(key, parent),
+        _ => false,
+    }
+}
+
+/// The left column is where a tab starts; an empty one beside a filled right one makes no sense.
+fn card_can_leave(layout: &[TabLayout], shown: DashboardTab, column: usize) -> bool {
+    let columns = members(layout, shown, Container::Tab(shown));
+    let leaves_left_empty = column == LEFT_COLUMN && columns[LEFT_COLUMN].len() == 1;
+    columns.len() > 1 && !leaves_left_empty
+}
+
+fn belongs_to(key: &CustomKey, card: SectionId) -> bool {
+    matches!(key, CustomKey::Section(id) if parent_card(*id) == Some(card))
+}
+
+fn other_column(column: usize) -> usize {
+    if column == LEFT_COLUMN {
+        LEFT_COLUMN + 1
+    } else {
+        LEFT_COLUMN
+    }
 }
 
 /// Sends a card or a detached sub-section to the end of the other column; a sub-section inside
 /// its card leaves it for the end of the column beside its card.
 pub fn to_other_column(
-    _customisation: &mut Customisation,
-    _layout: &[TabLayout],
-    _shown: DashboardTab,
-    _key: &CustomKey,
+    customisation: &mut Customisation,
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    key: &CustomKey,
 ) -> bool {
-    false
+    if !can_change_column(layout, shown, key) {
+        return false;
+    }
+    let tab = Container::Tab(shown);
+    let mut columns = members(layout, shown, tab);
+    let from = match slot_of(layout, shown, key) {
+        Some((Container::Tab(_), column, index)) => {
+            columns[column].remove(index);
+            Some(column)
+        }
+        Some((Container::Section(card), _, _)) => {
+            let card = CustomKey::Section(card);
+            columns.iter().position(|column| column.contains(&card))
+        }
+        _ => None,
+    };
+    let Some(from) = from else {
+        return false;
+    };
+    columns[other_column(from)].push(key.clone());
+    store(customisation, tab, &columns)
 }
 
 /// Whether `key` is a sub-section standing as a card of its own on the `shown` tab.
-pub fn is_detached(_layout: &[TabLayout], _shown: DashboardTab, _key: &CustomKey) -> bool {
-    false
+pub fn is_detached(layout: &[TabLayout], shown: DashboardTab, key: &CustomKey) -> bool {
+    let is_subsection = matches!(key, CustomKey::Section(id) if parent_card(*id).is_some());
+    is_subsection && container_of(layout, shown, key) == Some(Container::Tab(shown))
 }
 
 /// Puts a detached sub-section back into its card, at its usual place there.
 pub fn back_into_card(
-    _customisation: &mut Customisation,
-    _shown: DashboardTab,
-    _key: &CustomKey,
+    customisation: &mut Customisation,
+    shown: DashboardTab,
+    key: &CustomKey,
 ) -> bool {
-    false
+    let Some(columns) = customisation.columns.get_mut(&CustomKey::Tab(shown).key()) else {
+        return false;
+    };
+    let text = key.key();
+    let before: usize = columns.iter().map(Vec::len).sum();
+    for column in columns.iter_mut() {
+        column.retain(|stored| *stored != text);
+    }
+    columns.iter().map(Vec::len).sum::<usize>() != before
+}
+
+/// A sub-section dropped between cards leaves its card; a detached one dropped into its own card
+/// goes back there at the slot. Every other drop across containers is refused.
+fn place_across(
+    customisation: &mut Customisation,
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    key: &CustomKey,
+    from: Container,
+    target: &Placement,
+) -> bool {
+    let detaches = matches!(from, Container::Section(card) if belongs_to(key, card))
+        && target.container == Container::Tab(shown);
+    if detaches {
+        let mut columns = members(layout, shown, target.container);
+        let last = columns.len().saturating_sub(1);
+        let column = &mut columns[target.column.min(last)];
+        column.insert(target.index.min(column.len()), key.clone());
+        return store(customisation, target.container, &columns);
+    }
+    let Container::Section(card) = target.container else {
+        return false;
+    };
+    let returns = from == Container::Tab(shown) && belongs_to(key, card);
+    if !returns {
+        return false;
+    }
+    let mut parts = members(layout, shown, target.container)
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    parts.insert(target.index.min(parts.len()), key.clone());
+    let reordered = store(customisation, target.container, &[parts]);
+    back_into_card(customisation, shown, key) || reordered
 }
 
 /// Puts `key` into the slot `target` of its own container, counted as drawn before the move;
@@ -167,7 +258,7 @@ pub fn place_part(
         return false;
     };
     if container != target.container {
-        return false;
+        return place_across(customisation, layout, shown, key, container, target);
     }
     let Some((_, from_column, from_index)) = slot_of(layout, shown, key) else {
         return false;
@@ -177,8 +268,9 @@ pub fn place_part(
     columns[from_column].remove(from_index);
     let last = columns.len().saturating_sub(1);
     let to_column = target.column.min(last);
-    // An empty Listen column is not drawn, so nothing could be dropped back into it.
-    if to_column != from_column && columns[from_column].is_empty() {
+    // A tab starts in its left column; an empty right one gets a drop area in the edit mode.
+    let empties_left = from_column == LEFT_COLUMN && columns[LEFT_COLUMN].is_empty();
+    if to_column != from_column && empties_left {
         return false;
     }
     // Taking the part out shifts the later slots of its own column by one.
@@ -268,7 +360,8 @@ fn into_next_column(
         Step::Earlier => column_index.checked_sub(1)?,
         Step::Later => column_index + 1,
     };
-    if target >= columns.len() {
+    // An empty column is not drawn outside the edit mode; "To the other column" fills it.
+    if columns.get(target).is_none_or(Vec::is_empty) {
         return None;
     }
     let part = columns[column_index].remove(index);
@@ -1206,9 +1299,9 @@ mod tests {
         ));
     }
 
-    /// A Listen column left empty is not drawn, so nothing could be dropped back into it.
+    /// The edit mode shows a drop area in an empty right column, so it can be emptied.
     #[test]
-    fn a_drop_that_empties_a_column_is_refused() {
+    fn a_drop_may_empty_the_right_column() {
         let mut customisation = Customisation::default();
         let target = Placement {
             container: Container::Tab(DashboardTab::Listen),
@@ -1216,10 +1309,30 @@ mod tests {
             index: 2,
         };
         let key = CustomKey::Section(SectionId::NowPlaying);
-        assert!(!place_part(
+        assert!(place_part(
             &mut customisation,
             &layout(),
             DashboardTab::Listen,
+            &key,
+            &target
+        ));
+    }
+
+    /// A tab starts in its left column: an empty left one beside a filled right one is refused.
+    #[test]
+    fn a_drop_that_empties_the_left_column_is_refused() {
+        let mut customisation = Customisation::default();
+        let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
+        let target = Placement {
+            container: Container::Tab(DashboardTab::Sound),
+            column: 1,
+            index: 0,
+        };
+        let key = CustomKey::Section(SectionId::Sound);
+        assert!(!place_part(
+            &mut customisation,
+            &shown,
+            DashboardTab::Sound,
             &key,
             &target
         ));
@@ -1364,8 +1477,12 @@ mod tests {
             &key
         ));
         let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
+        let listen = shown
+            .iter()
+            .find(|tab| tab.tab == DashboardTab::Listen)
+            .expect("Listen");
         assert_eq!(
-            cards(&shown[0]),
+            cards(listen),
             [
                 vec![SectionId::MainZone],
                 vec![SectionId::NowPlaying, SectionId::ListenSound]
