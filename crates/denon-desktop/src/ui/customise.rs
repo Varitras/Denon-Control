@@ -47,6 +47,7 @@ pub enum CustomRequest {
     ToOtherColumn {
         key: CustomKey,
         shown: DashboardTab,
+        skip_hidden: bool,
     },
     /// "Back into the card" on a detached sub-section of the `shown` tab.
     BackIntoCard {
@@ -364,12 +365,21 @@ impl<'a> Edit<'a> {
     /// "To the other column" for cards and sub-sections, "Back into the card" for a detached one.
     fn column_entries(&mut self, ui: &mut Ui, key: &CustomKey) {
         let shown = self.shown;
-        if can_change_column(&self.move_layout, shown, key)
-            && ui.button(tr(self.language, Text::ToOtherColumn)).clicked()
-        {
+        let skip_hidden = self.skips_hidden();
+        let offered = can_change_column(
+            self.customisation,
+            &self.move_layout,
+            shown,
+            key,
+            skip_hidden,
+        );
+        if offered && ui.button(tr(self.language, Text::ToOtherColumn)).clicked() {
             let key = key.clone();
-            self.requests
-                .push(CustomRequest::ToOtherColumn { key, shown });
+            self.requests.push(CustomRequest::ToOtherColumn {
+                key,
+                shown,
+                skip_hidden,
+            });
         }
         if is_detached(&self.move_layout, shown, key)
             && ui.button(tr(self.language, Text::BackIntoCard)).clicked()

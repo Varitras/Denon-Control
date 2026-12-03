@@ -928,4 +928,13 @@ mod tests {
         assert_eq!(column_ids(&sound), [vec![SectionId::Sound], Vec::new()]);
         assert_eq!(sound.columns[0][0].subsections.len(), 1);
     }
+
+    /// The check for "nothing left to show" sees detached sub-sections as the screen does.
+    #[test]
+    fn a_detached_sub_section_lets_its_card_be_hidden() {
+        let mut customisation = detaching(SectionId::SoundDetails);
+        customisation.hide(&CustomKey::Section(SectionId::MainZone));
+        let sound = CustomKey::Section(SectionId::Sound);
+        assert!(can_hide(&two_column_layout(), Some(&customisation), &sound));
+    }
 }

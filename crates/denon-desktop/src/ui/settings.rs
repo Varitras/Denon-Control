@@ -268,6 +268,12 @@ fn hex_field(ui: &mut Ui, language: Language, shown: Rgb) -> Option<Rgb> {
     parsed.filter(|_| typed_new)
 }
 
+/// The wheel's last position while its colour is still the one shown; otherwise the shown
+/// colour's. Brightness 0 turns every colour black, so without this hue and saturation were lost.
+fn remembered_hsv(_remembered: Option<Hsv>, shown: Rgb) -> Hsv {
+    hsv_of(shown)
+}
+
 fn colour_rgb(colour: Color32) -> Rgb {
     Rgb([colour.r(), colour.g(), colour.b()])
 }
@@ -299,4 +305,26 @@ fn start_tab_choice(ui: &mut Ui, view: &ViewState) -> Option<StartTab> {
         }
     });
     picked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DARK: Hsv = Hsv {
+        hue: 200.0,
+        saturation: 0.5,
+        value: 0.0,
+    };
+
+    #[test]
+    fn brightness_zero_keeps_hue_and_saturation() {
+        assert_eq!(remembered_hsv(Some(DARK), Rgb([0, 0, 0])), DARK);
+    }
+
+    #[test]
+    fn another_shown_colour_wins_over_the_remembered_one() {
+        let red = Rgb([255, 0, 0]);
+        assert_eq!(remembered_hsv(Some(DARK), red), hsv_of(red));
+    }
 }

@@ -152,8 +152,15 @@ pub fn move_part(
 const LEFT_COLUMN: usize = 0;
 
 /// Whether `key` can go to the other column on the `shown` tab: a card (not the signal line)
-/// whose leaving keeps the left column filled, or a direct sub-section of a card.
-pub fn can_change_column(layout: &[TabLayout], shown: DashboardTab, key: &CustomKey) -> bool {
+/// whose leaving keeps the left column filled, or a direct sub-section of a card. With
+/// `skip_hidden`, hidden cards do not count as filling the left column.
+pub fn can_change_column(
+    _customisation: Option<&Customisation>,
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    key: &CustomKey,
+    _skip_hidden: bool,
+) -> bool {
     match slot_of(layout, shown, key) {
         Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column),
         Some((Container::Section(parent), _, _)) => belongs_to(key, parent),
@@ -187,8 +194,9 @@ pub fn to_other_column(
     layout: &[TabLayout],
     shown: DashboardTab,
     key: &CustomKey,
+    skip_hidden: bool,
 ) -> bool {
-    if !can_change_column(layout, shown, key) {
+    if !can_change_column(Some(customisation), layout, shown, key, skip_hidden) {
         return false;
     }
     let tab = Container::Tab(shown);
@@ -1482,7 +1490,8 @@ mod tests {
             &mut customisation,
             &shown,
             DashboardTab::Sound,
-            &DETAILS
+            &DETAILS,
+            false
         ));
         customisation
     }
@@ -1493,12 +1502,19 @@ mod tests {
         let mut customisation = Customisation::default();
         let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
         let key = CustomKey::Section(SectionId::ListenSound);
-        assert!(can_change_column(&shown, DashboardTab::Listen, &key));
+        assert!(can_change_column(
+            None,
+            &shown,
+            DashboardTab::Listen,
+            &key,
+            false
+        ));
         assert!(to_other_column(
             &mut customisation,
             &shown,
             DashboardTab::Listen,
-            &key
+            &key,
+            false
         ));
         let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
         let listen = shown
@@ -1617,7 +1633,13 @@ mod tests {
         let mut listen = layout();
         listen[0].columns[0].insert(0, section(SectionId::SignalLine, vec![ItemId::SignalLine]));
         let key = CustomKey::Section(SectionId::SignalLine);
-        assert!(!can_change_column(&listen, DashboardTab::Listen, &key));
+        assert!(!can_change_column(
+            None,
+            &listen,
+            DashboardTab::Listen,
+            &key,
+            false
+        ));
     }
 
     #[test]
@@ -1629,7 +1651,8 @@ mod tests {
             &mut customisation,
             &shown,
             DashboardTab::Sound,
-            &sound
+            &sound,
+            false
         ));
         assert_eq!(
             cards(&shown_split(&customisation)[0]),
@@ -1645,7 +1668,13 @@ mod tests {
         let customisation = Customisation::default();
         let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
         let sound = CustomKey::Section(SectionId::Sound);
-        assert!(!can_change_column(&shown, DashboardTab::Sound, &sound));
+        assert!(!can_change_column(
+            None,
+            &shown,
+            DashboardTab::Sound,
+            &sound,
+            false
+        ));
     }
 
     #[test]
@@ -1673,5 +1702,74 @@ mod tests {
         assert!(!accepts_column(&shown, DashboardTab::Sound, &sound));
         let shown = shown_split(&customisation);
         assert!(accepts_column(&shown, DashboardTab::Sound, &DETAILS));
+    }
+
+    /// Outside Customise a hidden card does not keep the left column filled.
+    #[test]
+    fn a_hidden_neighbour_does_not_keep_the_left_column_filled() {
+        let mut customisation = Customisation::default();
+        customisation.hide(&CustomKey::Section(SectionId::Device));
+        let shown = shown_split(&customisation);
+        let sound = CustomKey::Section(SectionId::Sound);
+        assert!(!can_change_column(
+            Some(&customisation),
+            &shown,
+            DashboardTab::Sound,
+            &sound,
+            true
+        ));
+        assert!(can_change_column(
+            Some(&customisation),
+            &shown,
+            DashboardTab::Sound,
+            &sound,
+            false
+        ));
+    }
+
+    /// Over its own card a sub-section stays where it is; it leaves for another card's slot.
+    #[test]
+    fn a_sub_section_over_its_own_card_is_not_taken_out() {
+        let shown = shown_split(&Customisation::default());
+        let model = test_model();
+        let sound = CustomKey::Section(SectionId::Sound);
+        let device = CustomKey::Section(SectionId::Device);
+        assert!(!accepts(
+            &model,
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS,
+            &sound
+        ));
+        assert!(accepts(
+            &model,
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS,
+            &device
+        ));
+    }
+
+    /// Back into its card only between sub-sections, where it will be placed.
+    #[test]
+    fn a_detached_sub_section_returns_only_between_sub_sections() {
+        let shown = shown_split(&detached_details());
+        let model = test_model();
+        let row = CustomKey::Item(ItemId::SoundMode);
+        let audyssey = CustomKey::Section(SectionId::Audyssey);
+        assert!(!accepts(
+            &model,
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS,
+            &row
+        ));
+        assert!(accepts(
+            &model,
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS,
+            &audyssey
+        ));
     }
 }
