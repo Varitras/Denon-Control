@@ -29,7 +29,7 @@ use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
 use crate::model::layout::{TabLayout, dashboard_layout};
 use crate::model::library::LibraryQuestion;
-use crate::model::order::{move_part, place_part};
+use crate::model::order::{back_into_card, move_part, place_part, to_other_column};
 use crate::model::sources::SourcesRead;
 use crate::settings::{DesktopState, RECEIVER_NAMES_BY_DEFAULT, StartTab, load_state, save_state};
 use crate::text::Language;
@@ -424,6 +424,13 @@ impl Dashboard {
                 CustomRequest::Place { key, shown, target } => {
                     let move_layout = shown_layout(layout.clone(), Some(customisation), true);
                     place_part(customisation, &move_layout, shown, &key, &target)
+                }
+                CustomRequest::ToOtherColumn { key, shown } => {
+                    let move_layout = shown_layout(layout.clone(), Some(customisation), true);
+                    to_other_column(customisation, &move_layout, shown, &key)
+                }
+                CustomRequest::BackIntoCard { key, shown } => {
+                    back_into_card(customisation, shown, &key)
                 }
                 CustomRequest::StartEditing => {
                     self.customising = true;

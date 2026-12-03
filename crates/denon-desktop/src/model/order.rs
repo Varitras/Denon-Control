@@ -82,10 +82,32 @@ pub fn accepts(
     dragged: &CustomKey,
     over: &CustomKey,
 ) -> bool {
-    let container = container_of(layout, shown, dragged);
-    container.is_some()
-        && container == container_of(layout, shown, over)
-        && kind(model, dragged) == kind(model, over)
+    let from = container_of(layout, shown, dragged);
+    let to = container_of(layout, shown, over);
+    let same = from.is_some() && from == to && kind(model, dragged) == kind(model, over);
+    same || crosses(shown, dragged, from, to)
+}
+
+/// A sub-section may leave its card for a slot between cards, and a detached one may go back
+/// into a slot of its own card.
+fn crosses(
+    shown: DashboardTab,
+    dragged: &CustomKey,
+    from: Option<Container>,
+    to: Option<Container>,
+) -> bool {
+    let tab = Some(Container::Tab(shown));
+    let leaves = matches!(from, Some(Container::Section(card)) if belongs_to(dragged, card));
+    let returns = matches!(to, Some(Container::Section(card)) if belongs_to(dragged, card));
+    (leaves && to == tab) || (from == tab && returns)
+}
+
+/// Whether a part dragged as `dragged` may be dropped into an empty column of the `shown` tab:
+/// a card, or a sub-section of a card there.
+pub fn accepts_column(layout: &[TabLayout], shown: DashboardTab, dragged: &CustomKey) -> bool {
+    let from = container_of(layout, shown, dragged);
+    let leaves = matches!(from, Some(Container::Section(card)) if belongs_to(dragged, card));
+    from == Some(Container::Tab(shown)) || leaves
 }
 
 /// Whether `move_part` would change anything.

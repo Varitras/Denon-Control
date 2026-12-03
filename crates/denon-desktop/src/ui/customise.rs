@@ -2,8 +2,9 @@
 //! section, row and chip, and the edit mode's checkboxes.
 
 use eframe::egui::{
-    Align, Button, Checkbox, DragAndDrop, Id, LayerId, Layout, Order, Popup, Rect, Response, Role,
-    Sense, SetOpenCommand, Stroke, Ui, UiBuilder, Vec2, WidgetInfo,
+    Align, Button, Checkbox, CornerRadius, DragAndDrop, Frame, Id, LayerId, Layout, Order, Popup,
+    Rect, Response, Role, Sense, SetOpenCommand, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
+    WidgetInfo,
 };
 
 use super::theme::Tokens;
@@ -12,7 +13,10 @@ use crate::model::customisation::{Customisation, can_collect, can_hide};
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::DeviceModel;
 use crate::model::layout::{CustomKey, PartName, TabLayout, is_chip, part_name};
-use crate::model::order::{Container, Placement, Step, accepts, can_move, container_of, slot_of};
+use crate::model::order::{
+    Container, Placement, Step, accepts, accepts_column, can_change_column, can_move, container_of,
+    is_detached, slot_of,
+};
 use crate::text::{Language, Text, tr};
 
 /// Hidden parts in edit mode are drawn this faint.
@@ -38,6 +42,16 @@ pub enum CustomRequest {
         key: CustomKey,
         shown: DashboardTab,
         target: Placement,
+    },
+    /// "To the other column" on `key` as drawn on the `shown` tab.
+    ToOtherColumn {
+        key: CustomKey,
+        shown: DashboardTab,
+    },
+    /// "Back into the card" on a detached sub-section of the `shown` tab.
+    BackIntoCard {
+        key: CustomKey,
+        shown: DashboardTab,
     },
     StartEditing,
 }
@@ -78,6 +92,10 @@ const HANDLE_SIZE: Vec2 = Vec2::new(12.0, 18.0);
 const HANDLE_DOT_RADIUS: f32 = 1.5;
 const HANDLE_DOT_GAP: f32 = 5.0;
 const DROP_LINE_WIDTH: f32 = 2.0;
+/// An empty column's drop area while customising: about a short card high.
+const DROP_AREA_HEIGHT: f32 = 80.0;
+const DROP_AREA_STROKE: f32 = 1.0;
+const DROP_AREA_RADIUS: u8 = 6;
 /// Where the slot hovered in the last frame is kept: on the frame of the release the pointer
 /// may already be gone.
 const DROP_TARGET_ID: &str = "customise-drop-target";
@@ -193,6 +211,11 @@ impl<'a> Edit<'a> {
         let Some(dragged) = DragAndDrop::payload::<DragPart>(ui.ctx()) else {
             return;
         };
+        // Parts are drawn before the card around them, so the innermost slot that takes the part
+        // wins; a sub-section dragged within its card is reordered there, not detached.
+        if self.drop_target.is_some() {
+            return;
+        }
         let Some(pointer) = ui
             .ctx()
             .pointer_latest_pos()
@@ -256,6 +279,46 @@ impl<'a> Edit<'a> {
         }
     }
 
+    /// The drop area of an empty `column` while customising: a card or sub-section dragged onto
+    /// it lands there.
+    pub fn column_drop_area(&mut self, ui: &mut Ui, column: usize) {
+        let idle = Stroke::new(DROP_AREA_STROKE, ui.visuals().weak_text_color());
+        let response = Frame::new()
+            .stroke(idle)
+            .corner_radius(CornerRadius::same(DROP_AREA_RADIUS))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height(DROP_AREA_HEIGHT);
+                ui.centered_and_justified(|ui| ui.weak(tr(self.language, Text::DropHere)));
+            })
+            .response;
+        let Some(dragged) = DragAndDrop::payload::<DragPart>(ui.ctx()) else {
+            return;
+        };
+        let hovered = ui
+            .ctx()
+            .pointer_latest_pos()
+            .is_some_and(|pointer| response.rect.contains(pointer));
+        let takes = accepts_column(&self.move_layout, self.shown, &dragged.key);
+        if !hovered || !takes || self.drop_target.is_some() {
+            return;
+        }
+        let stroke = Stroke::new(DROP_LINE_WIDTH, Tokens::get(ui.ctx()).accent_foreground());
+        ui.ctx()
+            .layer_painter(LayerId::new(Order::Foreground, Id::unique(DROP_TARGET_ID)))
+            .rect_stroke(
+                response.rect,
+                CornerRadius::same(DROP_AREA_RADIUS),
+                stroke,
+                StrokeKind::Inside,
+            );
+        self.drop_target = Some(Placement {
+            container: Container::Tab(self.shown),
+            column,
+            index: 0,
+        });
+    }
+
     /// On Home nothing is hidden, so there a menu move passes every neighbour.
     fn skips_hidden(&self) -> bool {
         !self.editing && !self.on_home
@@ -296,6 +359,25 @@ impl<'a> Edit<'a> {
             shown: self.shown,
             skip_hidden: self.skips_hidden(),
         });
+    }
+
+    /// "To the other column" for cards and sub-sections, "Back into the card" for a detached one.
+    fn column_entries(&mut self, ui: &mut Ui, key: &CustomKey) {
+        let shown = self.shown;
+        if can_change_column(&self.move_layout, shown, key)
+            && ui.button(tr(self.language, Text::ToOtherColumn)).clicked()
+        {
+            let key = key.clone();
+            self.requests
+                .push(CustomRequest::ToOtherColumn { key, shown });
+        }
+        if is_detached(&self.move_layout, shown, key)
+            && ui.button(tr(self.language, Text::BackIntoCard)).clicked()
+        {
+            let key = key.clone();
+            self.requests
+                .push(CustomRequest::BackIntoCard { key, shown });
+        }
     }
 
     /// Hiding is offered on the receiver tabs only; Home goes once it is emptied.
@@ -406,6 +488,7 @@ impl<'a> Edit<'a> {
                         self.push_move(key, Step::Later);
                     }
                 }
+                self.column_entries(ui, key);
                 if self.editing {
                     return;
                 }
