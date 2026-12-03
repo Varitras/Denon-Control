@@ -340,8 +340,8 @@ Every tab has two columns, so two sections can sit side by side, for example the
 the signal on Home. While you customise, an empty right column shows **Drag here**: drag a
 section onto it. A part inside a section, such as Audyssey or the channel levels, can be dragged
 out too and then stands as a section of its own. Without dragging, right-click a section or such
-a part and choose **To the other column**; **Back into the card** puts a part back where it came
-from. On a narrow window the right column moves below the left one. Home has its own columns,
+a part and choose **To the other column**; **Back into the card** puts such a part back into
+its section. On a narrow window the right column moves below the left one. Home has its own columns,
 and **Default** resets them with the rest.
 
 **Settings** → **Appearance** changes how the whole window looks: **As Windows** (follows the
