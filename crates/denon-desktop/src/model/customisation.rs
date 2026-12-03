@@ -366,6 +366,42 @@ mod tests {
         ]
     }
 
+    /// The fixture with the right column every receiver tab has.
+    fn two_column_layout() -> Vec<TabLayout> {
+        layout()
+            .into_iter()
+            .map(|mut tab| {
+                tab.columns.push(Vec::new());
+                tab
+            })
+            .collect()
+    }
+
+    fn tab_in(layout: &[TabLayout], tab: DashboardTab) -> TabLayout {
+        layout
+            .iter()
+            .find(|candidate| candidate.tab == tab)
+            .cloned()
+            .expect("tab present")
+    }
+
+    fn column_ids(tab: &TabLayout) -> Vec<Vec<SectionId>> {
+        tab.columns
+            .iter()
+            .map(|column| column.iter().map(|card| card.id).collect())
+            .collect()
+    }
+
+    fn detaching(key: SectionId) -> Customisation {
+        Customisation {
+            columns: BTreeMap::from([(
+                CustomKey::Tab(DashboardTab::Sound).key(),
+                vec![Vec::new(), vec![CustomKey::Section(key).key()]],
+            )]),
+            ..Customisation::default()
+        }
+    }
+
     fn hiding(keys: &[CustomKey]) -> Customisation {
         let mut customisation = Customisation::default();
         for key in keys {
@@ -797,5 +833,77 @@ mod tests {
                 DashboardTab::Sound
             ]
         );
+    }
+
+    /// Sections side by side on every tab.
+    #[test]
+    fn a_home_card_stored_in_the_right_column_is_drawn_there() {
+        let customisation = Customisation {
+            columns: BTreeMap::from([(
+                CustomKey::Tab(DashboardTab::Home).key(),
+                vec![
+                    vec![CustomKey::Section(SectionId::MainZone).key()],
+                    vec![CustomKey::Section(SectionId::Sound).key()],
+                ],
+            )]),
+            ..collecting(&[
+                CustomKey::Item(ItemId::Power(Zone::Main)),
+                CustomKey::Item(ItemId::SoundMode),
+            ])
+        };
+        assert_eq!(
+            column_ids(&home(&customisation)),
+            [vec![SectionId::MainZone], vec![SectionId::Sound]]
+        );
+    }
+
+    #[test]
+    fn a_stored_sub_section_is_detached() {
+        let customisation = detaching(SectionId::SoundDetails);
+        let shown = shown_layout(two_column_layout(), Some(&customisation), false);
+        let sound = tab_in(&shown, DashboardTab::Sound);
+        assert_eq!(
+            column_ids(&sound),
+            [vec![SectionId::Sound], vec![SectionId::SoundDetails]]
+        );
+        assert!(sound.columns[0][0].subsections.is_empty());
+    }
+
+    #[test]
+    fn a_detached_sub_section_without_content_leaves_no_card() {
+        let customisation = detaching(SectionId::Audyssey);
+        let shown = shown_layout(two_column_layout(), Some(&customisation), false);
+        assert_eq!(
+            column_ids(&tab_in(&shown, DashboardTab::Sound)),
+            [vec![SectionId::Sound], Vec::new()]
+        );
+    }
+
+    #[test]
+    fn hiding_the_parent_keeps_a_detached_sub_section() {
+        let mut customisation = detaching(SectionId::SoundDetails);
+        customisation.hide(&CustomKey::Section(SectionId::Sound));
+        let shown = shown_layout(two_column_layout(), Some(&customisation), false);
+        assert_eq!(items_of(&shown, DashboardTab::Sound), [ItemId::Lfe]);
+    }
+
+    #[test]
+    fn detaching_on_sound_leaves_home_untouched() {
+        let customisation = Customisation {
+            columns: detaching(SectionId::SoundDetails).columns,
+            ..collecting(&[CustomKey::Section(SectionId::Sound)])
+        };
+        let shown = shown_layout(two_column_layout(), Some(&customisation), false);
+        let home = tab_in(&shown, DashboardTab::Home);
+        assert_eq!(column_ids(&home), [vec![SectionId::Sound], Vec::new()]);
+        assert_eq!(home.columns[0][0].subsections.len(), 1);
+    }
+
+    #[test]
+    fn an_old_state_file_keeps_todays_layout() {
+        let shown = shown_layout(two_column_layout(), Some(&Customisation::default()), false);
+        let sound = tab_in(&shown, DashboardTab::Sound);
+        assert_eq!(column_ids(&sound), [vec![SectionId::Sound], Vec::new()]);
+        assert_eq!(sound.columns[0][0].subsections.len(), 1);
     }
 }

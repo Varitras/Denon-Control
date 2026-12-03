@@ -312,6 +312,9 @@ pub struct TabLayout {
     pub columns: Vec<Vec<Section>>,
 }
 
+/// Every tab has this many columns; the second stays empty until the user fills it.
+pub const TAB_COLUMNS: usize = 2;
+
 /// The signal line spans the Listen columns and is drawn above them, so it never moves.
 pub fn spans_columns(id: SectionId) -> bool {
     id == SectionId::SignalLine
@@ -1148,5 +1151,20 @@ mod tests {
     fn an_unknown_key_is_none() {
         assert_eq!(CustomKey::from_key("item.future_item"), None);
         assert_eq!(CustomKey::from_key(""), None);
+    }
+
+    /// Every tab offers a right column; only Listen fills it by default.
+    #[test]
+    fn every_tab_has_two_columns() {
+        for tab in dashboard_layout(&fixture()) {
+            assert_eq!(tab.columns.len(), TAB_COLUMNS, "{:?}", tab.tab);
+            let right_filled = !tab.columns[1].is_empty();
+            assert_eq!(
+                right_filled,
+                tab.tab == DashboardTab::Listen,
+                "{:?}",
+                tab.tab
+            );
+        }
     }
 }
