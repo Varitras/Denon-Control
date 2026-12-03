@@ -3,7 +3,7 @@
 use crate::appearance::{COLOUR_PREFIX, Rgb};
 
 /// Hue in degrees (0..360), saturation and value 0..=1.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Hsv {
     pub hue: f32,
     pub saturation: f32,

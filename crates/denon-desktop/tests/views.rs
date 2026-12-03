@@ -4779,43 +4779,55 @@ fn hex_field_text(harness: &Harness<'_, Fixture>) -> String {
         .unwrap_or_default()
 }
 
+/// Clicks into the field, selects what is there and types `code` over it.
+fn replace_hex_code(harness: &mut Harness<'_, Fixture>, code: &str) {
+    harness.get_by_label(english(Text::HexCode)).click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
+    harness.get_by_label(english(Text::HexCode)).type_text(code);
+}
+
 /// A colour wheel and a hex code instead of three sliders.
 #[test]
 fn clicking_the_wheel_chooses_a_colour() {
-    let mut harness = harness_with_state("[appearance]
-accent = \"#ffffff\"
-");
+    let mut harness = harness_with_state("[appearance]\naccent = \"#ffffff\"\n");
     open_appearance_menu(&mut harness);
     let wheel = harness.get_by_label(english(Text::AccentWheel)).rect();
-    click_at(&mut harness, eframe::egui::pos2(wheel.right() - 1.0, wheel.center().y));
+    click_at(
+        &mut harness,
+        eframe::egui::pos2(wheel.right() - 1.0, wheel.center().y),
+    );
     let Some(Rgb([red, green, blue])) = stored_appearance(&harness).accent else {
         panic!("no accent stored");
     };
-    assert!(red == 255 && green < 20 && blue < 20, "{red} {green} {blue}");
+    assert!(
+        red == 255 && green < 20 && blue < 20,
+        "{red} {green} {blue}"
+    );
 }
 
 #[test]
 fn a_typed_hex_code_is_stored() {
     let mut harness = harness_for(playing_state());
     open_appearance_menu(&mut harness);
-    harness.get_by_label(english(Text::HexCode)).type_text("#a3a0d8");
+    replace_hex_code(&mut harness, "#a3a0d8");
     harness.run_steps(SETTLE_FRAMES);
-    assert_eq!(stored_appearance(&harness).accent, Some(Rgb([0xa3, 0xa0, 0xd8])));
+    assert_eq!(
+        stored_appearance(&harness).accent,
+        Some(Rgb([0xa3, 0xa0, 0xd8]))
+    );
 }
 
 #[test]
 fn a_partial_hex_code_stores_nothing_and_stays() {
-    let mut harness = harness_with_state("[appearance]
-accent = \"#ffd400\"
-");
+    let mut harness = harness_with_state("[appearance]\naccent = \"#ffd400\"\n");
     open_appearance_menu(&mut harness);
-    let field = harness.get_by_label(english(Text::HexCode));
-    field.click();
-    harness.run_steps(2);
-    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
-    harness.get_by_label(english(Text::HexCode)).type_text("#a3a");
+    replace_hex_code(&mut harness, "#a3a");
     harness.run_steps(SETTLE_FRAMES);
-    assert_eq!(stored_appearance(&harness).accent, Some(Rgb([0xff, 0xd4, 0x00])));
+    assert_eq!(
+        stored_appearance(&harness).accent,
+        Some(Rgb([0xff, 0xd4, 0x00]))
+    );
     assert_eq!(hex_field_text(&harness), "#a3a");
     let elsewhere = harness.get_by_label(english(Text::Density)).rect().center();
     click_at(&mut harness, elsewhere);
@@ -4837,7 +4849,11 @@ fn the_hue_and_saturation_sliders_are_gone() {
     open_appearance_menu(&mut harness);
     assert!(harness.query_by_label("Hue").is_none());
     assert!(harness.query_by_label("Saturation").is_none());
-    assert!(harness.query_by_label(english(Text::AccentBrightness)).is_some());
+    assert!(
+        harness
+            .query_by_label(english(Text::AccentBrightness))
+            .is_some()
+    );
 }
 
 /// The handle is for the mouse; the menu's moves serve the keyboard, so no extra Tab stop.

@@ -358,8 +358,6 @@ texts! {
     Zoom => ("Zoom", "Zoom"),
     AccentColour => ("Akzentfarbe", "Accent colour"),
     AccentDefault => ("Standardfarbe", "Default colour"),
-    AccentHue => ("Farbton", "Hue"),
-    AccentSaturation => ("Sättigung", "Saturation"),
     AccentBrightness => ("Helligkeit", "Brightness"),
     AccentWheel => ("Farbrad", "Colour wheel"),
     HexCode => ("Hex-Code", "Hex code"),
