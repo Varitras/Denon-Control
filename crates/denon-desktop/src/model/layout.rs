@@ -335,6 +335,19 @@ pub fn spans_columns(id: SectionId) -> bool {
     id == SectionId::SignalLine
 }
 
+/// Which parts a layout holds: those that apply right now, or every part the model can show
+/// (the catalogue of the add parts panel).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutScope {
+    Now,
+    Possible,
+}
+
+/// Every part the model can show, also what does not apply right now; notices are left out.
+pub fn catalogue(model: &DeviceModel) -> Vec<TabLayout> {
+    dashboard_layout(model)
+}
+
 /// The tabs, sections and items that apply to `model` now.
 pub fn dashboard_layout(model: &DeviceModel) -> Vec<TabLayout> {
     tabs_for(model)
@@ -1197,5 +1210,84 @@ mod tests {
                 tab.tab
             );
         }
+    }
+
+    fn keys_of(layout: &[TabLayout]) -> std::collections::BTreeSet<String> {
+        fn collect(section: &Section, keys: &mut std::collections::BTreeSet<String>) {
+            keys.insert(CustomKey::Section(section.id).key());
+            keys.extend(
+                section
+                    .items
+                    .iter()
+                    .map(|item| CustomKey::Item(item.clone()).key()),
+            );
+            for subsection in &section.subsections {
+                collect(subsection, keys);
+            }
+        }
+        let mut keys = std::collections::BTreeSet::new();
+        for tab in layout {
+            for section in tab.columns.iter().flatten() {
+                collect(section, &mut keys);
+            }
+        }
+        keys
+    }
+
+    fn is_notice(key: &str) -> bool {
+        key.starts_with("item.zone_off_notice") || key == "item.audyssey_note"
+    }
+
+    /// The add parts panel lists everything the receiver can show.
+    #[test]
+    fn the_catalogue_holds_everything_ever_shown() {
+        // Taken while everything that can switch off is off, so nothing is there by chance.
+        let mut off = fixture_state();
+        off.audio.tone_control = Some(false);
+        off.zone2.power = Some(false);
+        off.audio.audyssey_calibrated = Some(false);
+        let catalogue = keys_of(&catalogue(&model_with(2, true, off)));
+        let mut variants = Vec::new();
+        for tone in [true, false] {
+            for zone2 in [true, false] {
+                for calibrated in [true, false] {
+                    let mut state = fixture_state();
+                    state.audio.tone_control = Some(tone);
+                    state.zone2.power = Some(zone2);
+                    state.audio.audyssey_calibrated = Some(calibrated);
+                    variants.push(model_with(2, true, state));
+                }
+            }
+        }
+        for model in &variants {
+            for key in keys_of(&dashboard_layout(model)) {
+                assert!(is_notice(&key) || catalogue.contains(&key), "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_catalogue_leaves_out_notices() {
+        let mut state = fixture_state();
+        state.zone2.power = Some(false);
+        state.audio.audyssey_calibrated = Some(false);
+        let keys = keys_of(&catalogue(&model_with(2, true, state)));
+        assert!(keys.iter().all(|key| !is_notice(key)), "{keys:?}");
+    }
+
+    #[test]
+    fn the_catalogue_lists_every_sound_detail() {
+        let keys = keys_of(&catalogue(&fixture()));
+        for kind in SoundDetailKind::ALL {
+            let key = CustomKey::Item(ItemId::SoundDetail(kind)).key();
+            assert!(keys.contains(&key), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_single_zone_catalogue_has_no_zone_2() {
+        let catalogue = catalogue(&model_with(1, true, fixture_state()));
+        assert!(catalogue.iter().all(|tab| tab.tab != DashboardTab::Zone2));
+        assert!(!keys_of(&catalogue).contains(&CustomKey::Item(ItemId::Zone2Line).key()));
     }
 }
