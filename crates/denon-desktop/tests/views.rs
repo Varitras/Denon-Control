@@ -24,7 +24,7 @@ use denon_core::{
     QueueMode, SearchCriterion,
 };
 use denon_desktop::Dashboard;
-use denon_desktop::appearance::{Appearance, Density, ThemeChoice};
+use denon_desktop::appearance::{Appearance, Density, Rgb, ThemeChoice};
 use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::customisation::DEFAULT_HOME;
 use denon_desktop::model::dashboard::DashboardTab;
@@ -4757,9 +4757,87 @@ fn appearance_default_restores() {
 fn the_accent_picker_shows_in_the_menu_and_sets_a_colour() {
     let mut harness = harness_for(playing_state());
     open_appearance_menu(&mut harness);
-    harness.get_by_label(english(Text::AccentHue)).click();
+    harness.get_by_label(english(Text::AccentWheel)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(stored_appearance(&harness).accent.is_some());
+}
+
+fn click_at(harness: &mut Harness<'_, Fixture>, position: eframe::egui::Pos2) {
+    harness.hover_at(position);
+    harness.run_steps(2);
+    harness.drag_at(position);
+    harness.run_steps(2);
+    harness.drop_at(position);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn hex_field_text(harness: &Harness<'_, Fixture>) -> String {
+    harness
+        .get_by_label(english(Text::HexCode))
+        .accesskit_node()
+        .value()
+        .unwrap_or_default()
+}
+
+/// A colour wheel and a hex code instead of three sliders.
+#[test]
+fn clicking_the_wheel_chooses_a_colour() {
+    let mut harness = harness_with_state("[appearance]
+accent = \"#ffffff\"
+");
+    open_appearance_menu(&mut harness);
+    let wheel = harness.get_by_label(english(Text::AccentWheel)).rect();
+    click_at(&mut harness, eframe::egui::pos2(wheel.right() - 1.0, wheel.center().y));
+    let Some(Rgb([red, green, blue])) = stored_appearance(&harness).accent else {
+        panic!("no accent stored");
+    };
+    assert!(red == 255 && green < 20 && blue < 20, "{red} {green} {blue}");
+}
+
+#[test]
+fn a_typed_hex_code_is_stored() {
+    let mut harness = harness_for(playing_state());
+    open_appearance_menu(&mut harness);
+    harness.get_by_label(english(Text::HexCode)).type_text("#a3a0d8");
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(stored_appearance(&harness).accent, Some(Rgb([0xa3, 0xa0, 0xd8])));
+}
+
+#[test]
+fn a_partial_hex_code_stores_nothing_and_stays() {
+    let mut harness = harness_with_state("[appearance]
+accent = \"#ffd400\"
+");
+    open_appearance_menu(&mut harness);
+    let field = harness.get_by_label(english(Text::HexCode));
+    field.click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
+    harness.get_by_label(english(Text::HexCode)).type_text("#a3a");
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(stored_appearance(&harness).accent, Some(Rgb([0xff, 0xd4, 0x00])));
+    assert_eq!(hex_field_text(&harness), "#a3a");
+    let elsewhere = harness.get_by_label(english(Text::Density)).rect().center();
+    click_at(&mut harness, elsewhere);
+    assert_eq!(hex_field_text(&harness), "#ffd400");
+}
+
+#[test]
+fn the_wheel_shows_the_default_blue_without_an_accent() {
+    let mut harness = harness_for(playing_state());
+    open_appearance_menu(&mut harness);
+    let accent = Tokens::get(&harness.ctx).accent;
+    let expected = denon_desktop::colour::hex_of(Rgb([accent.r(), accent.g(), accent.b()]));
+    assert_eq!(hex_field_text(&harness), expected);
+}
+
+#[test]
+fn the_hue_and_saturation_sliders_are_gone() {
+    let mut harness = harness_for(playing_state());
+    open_appearance_menu(&mut harness);
+    assert!(harness.query_by_label("Hue").is_none());
+    assert!(harness.query_by_label("Saturation").is_none());
+    assert!(harness.query_by_label(english(Text::AccentBrightness)).is_some());
 }
 
 /// The handle is for the mouse; the menu's moves serve the keyboard, so no extra Tab stop.

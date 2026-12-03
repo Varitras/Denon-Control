@@ -361,6 +361,8 @@ texts! {
     AccentHue => ("Farbton", "Hue"),
     AccentSaturation => ("Sättigung", "Saturation"),
     AccentBrightness => ("Helligkeit", "Brightness"),
+    AccentWheel => ("Farbrad", "Colour wheel"),
+    HexCode => ("Hex-Code", "Hex code"),
     Density => ("Dichte", "Density"),
     DensityCompact => ("Kompakt", "Compact"),
     DensityNormal => ("Normal", "Normal"),
