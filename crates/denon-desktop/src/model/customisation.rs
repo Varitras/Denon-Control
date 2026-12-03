@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, Section, SectionId, TAB_COLUMNS, TabLayout};
+use super::layout::{CustomKey, LEFT_COLUMN, Section, SectionId, TAB_COLUMNS, TabLayout};
 use super::order::{detached_tab, ordered_columns, ordered_layout, section_within};
 
 /// What Home holds until the user changes it: the main zone and the speaker view.
@@ -264,7 +264,7 @@ pub fn home_tab(layout: &[TabLayout], customisation: Option<&Customisation>) -> 
         return None;
     }
     let mut columns = vec![Vec::new(); TAB_COLUMNS];
-    columns[0] = collected;
+    columns[LEFT_COLUMN] = collected;
     Some(TabLayout {
         tab: DashboardTab::Home,
         columns: ordered_columns(columns, stored_columns(customisation, DashboardTab::Home)),

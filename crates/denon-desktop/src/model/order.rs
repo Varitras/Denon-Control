@@ -8,7 +8,7 @@ use super::customisation::{Customisation, parts_inside, visible_layout};
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
 use super::layout::{
-    CustomKey, Section, SectionId, TabLayout, is_chip, parent_card, spans_columns,
+    CustomKey, LEFT_COLUMN, Section, SectionId, TabLayout, is_chip, parent_card, spans_columns,
 };
 
 /// The container key of the tab bar in `Customisation::order`.
@@ -154,8 +154,6 @@ pub fn move_part(
     };
     store(customisation, container, &columns)
 }
-
-const LEFT_COLUMN: usize = 0;
 
 /// Whether `key` can go to the other column on the `shown` tab: a card (not the signal line)
 /// whose leaving keeps the left column filled, or a direct sub-section of a card. With

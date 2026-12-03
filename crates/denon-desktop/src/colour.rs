@@ -11,7 +11,15 @@ pub struct Hsv {
 }
 
 const FULL_TURN: f32 = 360.0;
+/// The hue circle in six sectors of 60 degrees, red at 0, green at 2, blue at 4.
 const SECTOR: f32 = 60.0;
+const SECTORS: f32 = 6.0;
+const GREEN_SECTOR: f32 = 2.0;
+const BLUE_SECTOR: f32 = 4.0;
+/// Where each channel's ramp starts on the sector scale (the usual HSV-to-RGB formula).
+const RED_OFFSET: f32 = 5.0;
+const GREEN_OFFSET: f32 = 3.0;
+const BLUE_OFFSET: f32 = 1.0;
 const CHANNEL_MAX: f32 = 255.0;
 
 pub fn hsv_of(rgb: Rgb) -> Hsv {
@@ -21,11 +29,11 @@ pub fn hsv_of(rgb: Rgb) -> Hsv {
     let sector = if spread == 0.0 {
         0.0
     } else if max == red {
-        ((green - blue) / spread).rem_euclid(6.0)
+        ((green - blue) / spread).rem_euclid(SECTORS)
     } else if max == green {
-        (blue - red) / spread + 2.0
+        (blue - red) / spread + GREEN_SECTOR
     } else {
-        (red - green) / spread + 4.0
+        (red - green) / spread + BLUE_SECTOR
     };
     let saturation = if max == 0.0 { 0.0 } else { spread / max };
     Hsv {
@@ -37,12 +45,16 @@ pub fn hsv_of(rgb: Rgb) -> Hsv {
 
 pub fn rgb_of(hsv: Hsv) -> Rgb {
     let channel = |offset: f32| {
-        let position = (offset + hsv.hue.rem_euclid(FULL_TURN) / SECTOR) % 6.0;
-        let ramp = position.min(4.0 - position).clamp(0.0, 1.0);
+        let position = (offset + hsv.hue.rem_euclid(FULL_TURN) / SECTOR) % SECTORS;
+        let ramp = position.min(BLUE_SECTOR - position).clamp(0.0, 1.0);
         let level = hsv.value - hsv.value * hsv.saturation * ramp;
         (level * CHANNEL_MAX).round() as u8
     };
-    Rgb([channel(5.0), channel(3.0), channel(1.0)])
+    Rgb([
+        channel(RED_OFFSET),
+        channel(GREEN_OFFSET),
+        channel(BLUE_OFFSET),
+    ])
 }
 
 /// `x`, `y` relative to the wheel's centre in units of its radius, y pointing down; returns

@@ -315,6 +315,8 @@ pub struct TabLayout {
 /// Every tab has this many columns; apart from Listen's, the second is empty until the user
 /// fills it.
 pub const TAB_COLUMNS: usize = 2;
+/// The column a tab starts with; it is never left empty by a move.
+pub const LEFT_COLUMN: usize = 0;
 
 /// The card a sub-section belongs to, as the cards below are built (a test keeps the two in
 /// step); a detached sub-section goes back there.
