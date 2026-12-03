@@ -249,7 +249,7 @@ be read; the reason is written to the log only. A receiver that is merely unreac
 its tab as connecting or waiting, and the app keeps trying. **Set up again** moves the old file aside as a
 `config.toml.<seconds>.bak` backup and opens the setup screen.
 
-Each device's dashboard has tabs; the app opens the one shown last. Values that cannot be
+Each device's dashboard has tabs; the app opens the one chosen in **Settings** (see below). Values that cannot be
 changed appear as small labelled boxes instead of rows, and controls that do not apply right
 now are left out (bass and treble while tone control is off, the Audyssey values without a
 calibration, the sound details the current mode does not offer, zone 2's volume, mute, source,
@@ -341,7 +341,7 @@ Windows light or dark mode, as before), **Light** or **Dark**; the zoom from 80 
 Plus and Ctrl + Minus work too and are remembered); an accent colour of your choice for the
 highlighted tab and selected entries (the text on it turns black or white so it stays readable;
 **Default colour** brings the blue back); and the density **Compact**, **Normal** or
-**Spacious**, which changes the spacing but not the font size. **Default** in that menu resets
+**Spacious**, which changes the spacing but not the font size. **Default** in that window resets
 the appearance.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
