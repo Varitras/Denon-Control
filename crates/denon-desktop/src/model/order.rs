@@ -128,7 +128,7 @@ pub fn can_move(
     step: Step,
     skip_hidden: bool,
 ) -> bool {
-    let visible = visible_keys(layout, customisation);
+    let visible = visible_keys(layout, customisation, shown);
     let hidden = |part: &CustomKey| !visible.contains(&part.key());
     moved_columns(model, layout, shown, key, step, skip_hidden, hidden).is_some()
 }
@@ -145,7 +145,7 @@ pub fn move_part(
     step: Step,
     skip_hidden: bool,
 ) -> bool {
-    let visible = visible_keys(layout, Some(customisation));
+    let visible = visible_keys(layout, Some(customisation), shown);
     let hidden = |part: &CustomKey| !visible.contains(&part.key());
     let Some((container, columns)) =
         moved_columns(model, layout, shown, key, step, skip_hidden, hidden)
@@ -165,7 +165,7 @@ pub fn can_change_column(
     key: &CustomKey,
     skip_hidden: bool,
 ) -> bool {
-    let visible = visible_keys(layout, customisation);
+    let visible = visible_keys(layout, customisation, shown);
     let counts = |card: &CustomKey| !skip_hidden || visible.contains(&card.key());
     match slot_of(layout, shown, key) {
         Some((Container::Tab(_), column, _)) => card_can_leave(layout, shown, column, counts),
@@ -538,7 +538,13 @@ fn with_stale(present: &[String], before: &[String], shown: &[Vec<String>]) -> V
 
 /// Every tab, card, sub-section and row the user sees outside the edit mode; a card or tab that
 /// hiding emptied is not among them.
-fn visible_keys(layout: &[TabLayout], customisation: Option<&Customisation>) -> HashSet<String> {
+/// The keys drawn on the `shown` tab, and every visible tab. Keys are global and copies show
+/// parts hidden at their origin, so only the shown tab tells what a move there passes over.
+fn visible_keys(
+    layout: &[TabLayout],
+    customisation: Option<&Customisation>,
+    shown: DashboardTab,
+) -> HashSet<String> {
     let receiver_tabs: Vec<TabLayout> = layout
         .iter()
         .filter(|tab| tab.tab != DashboardTab::Home)
@@ -547,6 +553,9 @@ fn visible_keys(layout: &[TabLayout], customisation: Option<&Customisation>) -> 
     let mut keys = HashSet::new();
     for tab in visible_layout(receiver_tabs, customisation) {
         keys.insert(CustomKey::Tab(tab.tab).key());
+        if tab.tab != shown {
+            continue;
+        }
         for card in tab.columns.iter().flatten() {
             keys.insert(section_key(card));
             keys.extend(parts_inside(card).iter().map(CustomKey::key));

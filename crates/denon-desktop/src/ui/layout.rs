@@ -53,7 +53,10 @@ pub fn show<'a>(
         edit.finish_drop(ui);
         return picked;
     };
-    let beside = edit.editing && ui.available_width() >= STACK_BELOW_WIDTH;
+    // Beside the tab only where the tab keeps its two columns next to the panel; changing the
+    // arrangement on entering Customise would change what the user is arranging.
+    let room_beside = STACK_BELOW_WIDTH + PANEL_WIDTH + ui.spacing().item_spacing.x;
+    let beside = edit.editing && ui.available_width() >= room_beside;
     if beside {
         ui.horizontal_top(|ui| {
             let gap = ui.spacing().item_spacing.x;

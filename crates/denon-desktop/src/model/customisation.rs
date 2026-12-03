@@ -282,10 +282,12 @@ fn with_copies(tab: TabLayout, origins: &[TabLayout], customisation: &Customisat
         columns.push(Vec::new());
     }
     columns[LEFT_COLUMN].extend(copies);
-    TabLayout {
+    let with_cards = TabLayout {
         tab: tab.tab,
-        columns: ordered_columns(columns, stored_columns(customisation, tab.tab)),
-    }
+        columns,
+    };
+    // A copy's sub-sections can stand on their own on this tab like the tab's own.
+    detached_tab(with_cards, stored_columns(customisation, tab.tab))
 }
 
 /// `layout` without what `customisation` hides; empty sections and tabs go too. When nothing
@@ -295,28 +297,43 @@ pub fn visible_layout(
     layout: Vec<TabLayout>,
     customisation: Option<&Customisation>,
 ) -> Vec<TabLayout> {
+    let origins = layout.clone();
+    visible_layout_from(layout, &origins, customisation)
+}
+
+/// `visible_layout` with the copies built from `origins`: the ordered layout before detaching,
+/// so a copied card is whole, as on Home.
+fn visible_layout_from(
+    layout: Vec<TabLayout>,
+    origins: &[TabLayout],
+    customisation: Option<&Customisation>,
+) -> Vec<TabLayout> {
     let Some(customisation) = customisation else {
         return layout;
     };
-    let visible = strictly_visible(&layout, customisation);
+    let visible = strictly_visible(&layout, origins, customisation);
     if !visible.is_empty() {
         return visible;
     }
     let Some(first) = layout.first() else {
         return layout;
     };
-    let filtered = with_copies(customisation.visible_tab(first), &layout, customisation);
+    let filtered = with_copies(customisation.visible_tab(first), origins, customisation);
     if has_content(&filtered) {
         return vec![filtered];
     }
     layout.into_iter().take(1).collect()
 }
 
-fn strictly_visible(layout: &[TabLayout], customisation: &Customisation) -> Vec<TabLayout> {
+fn strictly_visible(
+    layout: &[TabLayout],
+    origins: &[TabLayout],
+    customisation: &Customisation,
+) -> Vec<TabLayout> {
     layout
         .iter()
         .filter(|tab| customisation.keeps_tab(tab))
-        .map(|tab| with_copies(customisation.visible_tab(tab), layout, customisation))
+        .map(|tab| with_copies(customisation.visible_tab(tab), origins, customisation))
         .filter(has_content)
         .collect()
 }
@@ -369,6 +386,7 @@ pub fn shown_layout(
     editing: bool,
 ) -> Vec<TabLayout> {
     let full = ordered_layout(full, customisation);
+    let origins = full.clone();
     let home = home_tab(&full, customisation);
     let untouched = Customisation::default();
     let detach = |tab: TabLayout| {
@@ -379,12 +397,11 @@ pub fn shown_layout(
     let home = home.map(detach);
     let receiver_tabs = if editing {
         let customisation = customisation.unwrap_or(&untouched);
-        full.iter()
-            .cloned()
-            .map(|tab| with_copies(tab, &full, customisation))
+        full.into_iter()
+            .map(|tab| with_copies(tab, &origins, customisation))
             .collect()
     } else {
-        visible_layout(full, customisation)
+        visible_layout_from(full, &origins, customisation)
     };
     home.into_iter().chain(receiver_tabs).collect()
 }
@@ -438,7 +455,7 @@ pub fn can_hide(
             detached_tab(tab, stored)
         })
         .collect();
-    !strictly_visible(&detached, &after).is_empty()
+    !strictly_visible(&detached, layout, &after).is_empty()
 }
 
 #[cfg(test)]

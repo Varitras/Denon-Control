@@ -10,10 +10,12 @@ use crate::model::customisation::parts_inside;
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::DeviceModel;
 use crate::model::layout::{CustomKey, Section, TabLayout, catalogue, spans_columns};
+use crate::model::order::section_within;
 use crate::text::{Text, tr};
 
-/// The panel's width beside the tab content; below the stacking width it goes underneath.
-pub const PANEL_WIDTH: f32 = 280.0;
+/// The panel's width beside the tab content: narrow enough that the tab keeps its two columns
+/// beside it at the default window width.
+pub const PANEL_WIDTH: f32 = 240.0;
 /// Where the search text is kept between frames.
 const SEARCH_ID: &str = "add-parts-search";
 /// Rows and sub-sections sit this far in under their card.
@@ -30,7 +32,9 @@ pub fn panel(ui: &mut Ui, edit: &mut Edit, model: &DeviceModel, shown: &TabLayou
     ui.heading(tr(language, Text::AddParts));
     let search = search_field(ui, edit);
     let on_tab = keys_of(std::slice::from_ref(shown));
-    let offered = keys_of(&edit.layout);
+    // A copy, since the entries push requests into `edit` while this is read.
+    let offered_layout = edit.layout.clone();
+    let offered = keys_of(&offered_layout);
     for tab in catalogue(model) {
         let tab_title = tr(language, tab.tab.title());
         let cards = tab
@@ -52,8 +56,11 @@ pub fn panel(ui: &mut Ui, edit: &mut Edit, model: &DeviceModel, shown: &TabLayou
                 "{tab_title} › {}",
                 edit.name(&CustomKey::Section(card.id))
             ));
+            // The shown tab's own parts are there already, also while they do not apply now.
+            let native = tab.tab == shown.tab;
+            let offered_card = offered_card(&offered_layout, card);
             for entry in shown_entries {
-                let present = is_present(&entry.key, card, &on_tab);
+                let present = native || is_present(&entry.key, offered_card, &on_tab);
                 let available = offered.contains(&entry.key.key());
                 entry_row(ui, edit, entry, present, available, shown.tab);
             }
@@ -105,14 +112,15 @@ fn collect_entries(section: &Section, depth: usize, entries: &mut Vec<Entry>) {
 
 /// A row is present when it is drawn on the tab; a card or sub-section when it is drawn with
 /// everything inside it, so a card shown with one copied row can still be added whole.
-fn is_present(key: &CustomKey, card: &Section, on_tab: &BTreeSet<String>) -> bool {
+/// Completeness is measured against what the receiver offers now, not the whole catalogue.
+fn is_present(key: &CustomKey, card: Option<&Section>, on_tab: &BTreeSet<String>) -> bool {
     if !on_tab.contains(&key.key()) {
         return false;
     }
     let CustomKey::Section(id) = key else {
         return true;
     };
-    let Some(section) = crate::model::order::section_within(card, *id) else {
+    let Some(section) = card.and_then(|card| section_within(card, *id)) else {
         return true;
     };
     parts_inside(section)
@@ -153,6 +161,14 @@ fn entry_row(
         };
         edit.requests.push(request);
     });
+}
+
+/// The card as the receiver offers it now, if it offers it at all.
+fn offered_card<'a>(offered: &'a [TabLayout], card: &Section) -> Option<&'a Section> {
+    offered
+        .iter()
+        .flat_map(|tab| tab.columns.iter().flatten())
+        .find(|candidate| candidate.id == card.id)
 }
 
 fn keys_of(layout: &[TabLayout]) -> BTreeSet<String> {
