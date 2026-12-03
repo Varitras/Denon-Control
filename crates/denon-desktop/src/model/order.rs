@@ -123,6 +123,37 @@ pub fn move_part(
     store(customisation, container, &columns)
 }
 
+/// Whether `key` can go to the other column on the `shown` tab: a card (not the signal line)
+/// whose leaving keeps the left column filled, or a direct sub-section of a card.
+pub fn can_change_column(_layout: &[TabLayout], _shown: DashboardTab, _key: &CustomKey) -> bool {
+    false
+}
+
+/// Sends a card or a detached sub-section to the end of the other column; a sub-section inside
+/// its card leaves it for the end of the column beside its card.
+pub fn to_other_column(
+    _customisation: &mut Customisation,
+    _layout: &[TabLayout],
+    _shown: DashboardTab,
+    _key: &CustomKey,
+) -> bool {
+    false
+}
+
+/// Whether `key` is a sub-section standing as a card of its own on the `shown` tab.
+pub fn is_detached(_layout: &[TabLayout], _shown: DashboardTab, _key: &CustomKey) -> bool {
+    false
+}
+
+/// Puts a detached sub-section back into its card, at its usual place there.
+pub fn back_into_card(
+    _customisation: &mut Customisation,
+    _shown: DashboardTab,
+    _key: &CustomKey,
+) -> bool {
+    false
+}
+
 /// Puts `key` into the slot `target` of its own container, counted as drawn before the move;
 /// another container is refused.
 pub fn place_part(
@@ -1271,6 +1302,223 @@ mod tests {
             DashboardTab::Listen,
             &now_playing,
             Step::Earlier,
+            false
+        ));
+    }
+
+    fn split_layout() -> Vec<TabLayout> {
+        let sound = Section {
+            id: SectionId::Sound,
+            items: vec![ItemId::SoundMode, ItemId::ToneControl],
+            subsections: vec![
+                section(SectionId::Audyssey, vec![ItemId::Bass]),
+                section(SectionId::SoundDetails, vec![ItemId::Lfe]),
+            ],
+        };
+        vec![TabLayout {
+            tab: DashboardTab::Sound,
+            columns: vec![
+                vec![sound, section(SectionId::Device, vec![ItemId::EcoChip])],
+                Vec::new(),
+            ],
+        }]
+    }
+
+    fn shown_split(customisation: &Customisation) -> Vec<TabLayout> {
+        crate::model::customisation::shown_layout(split_layout(), Some(customisation), true)
+    }
+
+    fn subsection_ids(layout: &[TabLayout]) -> Vec<SectionId> {
+        layout[0].columns[0]
+            .iter()
+            .find(|card| card.id == SectionId::Sound)
+            .map(|card| card.subsections.iter().map(|sub| sub.id).collect())
+            .unwrap_or_default()
+    }
+
+    const DETAILS: CustomKey = CustomKey::Section(SectionId::SoundDetails);
+
+    fn detached_details() -> Customisation {
+        let mut customisation = Customisation::default();
+        let shown = shown_split(&customisation);
+        assert!(to_other_column(
+            &mut customisation,
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS
+        ));
+        customisation
+    }
+
+    /// "To the other column" works for cards and sub-sections.
+    #[test]
+    fn a_card_moves_to_the_other_column() {
+        let mut customisation = Customisation::default();
+        let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
+        let key = CustomKey::Section(SectionId::ListenSound);
+        assert!(can_change_column(&shown, DashboardTab::Listen, &key));
+        assert!(to_other_column(
+            &mut customisation,
+            &shown,
+            DashboardTab::Listen,
+            &key
+        ));
+        let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
+        assert_eq!(
+            cards(&shown[0]),
+            [
+                vec![SectionId::MainZone],
+                vec![SectionId::NowPlaying, SectionId::ListenSound]
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sub_section_moves_out_to_the_other_column() {
+        let customisation = detached_details();
+        let shown = shown_split(&customisation);
+        assert_eq!(
+            cards(&shown[0]),
+            [
+                vec![SectionId::Sound, SectionId::Device],
+                vec![SectionId::SoundDetails]
+            ]
+        );
+        assert_eq!(subsection_ids(&shown), [SectionId::Audyssey]);
+        assert!(is_detached(&shown, DashboardTab::Sound, &DETAILS));
+    }
+
+    #[test]
+    fn a_detached_sub_section_goes_back_into_its_card() {
+        let mut customisation = detached_details();
+        assert!(back_into_card(
+            &mut customisation,
+            DashboardTab::Sound,
+            &DETAILS
+        ));
+        let shown = shown_split(&customisation);
+        assert_eq!(
+            subsection_ids(&shown),
+            [SectionId::Audyssey, SectionId::SoundDetails]
+        );
+        assert!(!is_detached(&shown, DashboardTab::Sound, &DETAILS));
+    }
+
+    #[test]
+    fn dropping_a_sub_section_between_cards_detaches_it() {
+        let mut customisation = Customisation::default();
+        let shown = shown_split(&customisation);
+        let target = Placement {
+            container: Container::Tab(DashboardTab::Sound),
+            column: 1,
+            index: 0,
+        };
+        assert!(place_part(
+            &mut customisation,
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS,
+            &target
+        ));
+        assert_eq!(
+            cards(&shown_split(&customisation)[0])[1],
+            [SectionId::SoundDetails]
+        );
+    }
+
+    #[test]
+    fn dropping_it_into_its_card_brings_it_back() {
+        let mut customisation = detached_details();
+        let shown = shown_split(&customisation);
+        // The card's parts as drawn: Sound mode, Tone control, Audyssey; index 2 is before Audyssey.
+        let target = Placement {
+            container: Container::Section(SectionId::Sound),
+            column: 0,
+            index: 2,
+        };
+        assert!(place_part(
+            &mut customisation,
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS,
+            &target
+        ));
+        let shown = shown_split(&customisation);
+        assert_eq!(
+            subsection_ids(&shown),
+            [SectionId::SoundDetails, SectionId::Audyssey]
+        );
+        assert!(!is_detached(&shown, DashboardTab::Sound, &DETAILS));
+    }
+
+    #[test]
+    fn dropping_it_into_another_card_is_refused() {
+        let mut customisation = detached_details();
+        let shown = shown_split(&customisation);
+        let target = Placement {
+            container: Container::Section(SectionId::Device),
+            column: 0,
+            index: 0,
+        };
+        let before = customisation.clone();
+        assert!(!place_part(
+            &mut customisation,
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS,
+            &target
+        ));
+        assert_eq!(customisation, before);
+    }
+
+    #[test]
+    fn the_signal_line_cannot_change_column() {
+        let mut listen = layout();
+        listen[0].columns[0].insert(0, section(SectionId::SignalLine, vec![ItemId::SignalLine]));
+        let key = CustomKey::Section(SectionId::SignalLine);
+        assert!(!can_change_column(&listen, DashboardTab::Listen, &key));
+    }
+
+    #[test]
+    fn moving_the_parent_keeps_the_detached_card_in_place() {
+        let mut customisation = detached_details();
+        let shown = shown_split(&customisation);
+        let sound = CustomKey::Section(SectionId::Sound);
+        assert!(to_other_column(
+            &mut customisation,
+            &shown,
+            DashboardTab::Sound,
+            &sound
+        ));
+        assert_eq!(
+            cards(&shown_split(&customisation)[0]),
+            [
+                vec![SectionId::Device],
+                vec![SectionId::SoundDetails, SectionId::Sound]
+            ]
+        );
+    }
+
+    #[test]
+    fn the_only_card_on_the_left_stays() {
+        let customisation = Customisation::default();
+        let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
+        let sound = CustomKey::Section(SectionId::Sound);
+        assert!(!can_change_column(&shown, DashboardTab::Sound, &sound));
+    }
+
+    #[test]
+    fn moving_the_last_card_down_does_not_open_the_right_column() {
+        let customisation = Customisation::default();
+        let shown = shown_split(&customisation);
+        let device = CustomKey::Section(SectionId::Device);
+        assert!(!can_move(
+            Some(&customisation),
+            &test_model(),
+            &shown,
+            DashboardTab::Sound,
+            &device,
+            Step::Later,
             false
         ));
     }
