@@ -5501,3 +5501,28 @@ fn narrow_puts_the_panel_below() {
     start_customising(&mut harness);
     assert!(top_of(&harness, english(Text::AddParts)) > top_of(&harness, english(Text::MainZone)));
 }
+
+/// The window opens 1200 points wide: Customise must not stack the two columns there.
+#[test]
+fn customise_keeps_two_columns_at_the_default_size() {
+    let size = Vec2::new(1200.0, 900.0);
+    let mut harness = harness_on(Text::TabListen, vec![living_room()], size);
+    start_customising(&mut harness);
+    let controls = rect_of(&harness, english(Text::MainZone));
+    let playing = rect_of(&harness, english(Text::NowPlaying));
+    assert!(
+        playing.left() > controls.right(),
+        "{controls:?} {playing:?}"
+    );
+}
+
+/// A part of the shown tab is there already, also while it does not apply right now.
+#[test]
+fn an_own_part_that_does_not_apply_is_present() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    search_parts(&mut harness, "bass sync");
+    let label = entry_label(english(Text::BassSync));
+    let entry = harness.get_by_role_and_label(Role::Button, &label);
+    assert!(entry.accesskit_node().is_disabled());
+}

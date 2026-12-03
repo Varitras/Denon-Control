@@ -1788,4 +1788,30 @@ mod tests {
             &audyssey
         ));
     }
+
+    /// A row hidden on its own tab stays hidden there although another tab shows a copy.
+    #[test]
+    fn a_move_skips_a_row_hidden_here_but_copied_elsewhere() {
+        let mut customisation = Customisation::default();
+        let tone = CustomKey::Item(ItemId::ToneControl);
+        customisation.hide(&tone);
+        customisation.add_to_tab(DashboardTab::Listen, &tone);
+        let shown = crate::model::customisation::shown_layout(layout(), Some(&customisation), true);
+        let sound_mode = CustomKey::Item(ItemId::SoundMode);
+        assert!(moved(
+            &mut customisation,
+            &shown,
+            DashboardTab::Sound,
+            &sound_mode,
+            Step::Later,
+            true
+        ));
+        let visible =
+            crate::model::customisation::shown_layout(layout(), Some(&customisation), false);
+        let sound = visible
+            .iter()
+            .find(|tab| tab.tab == DashboardTab::Sound)
+            .expect("Sound");
+        assert_eq!(sound.columns[0][0].items, [ItemId::Lfe, ItemId::SoundMode]);
+    }
 }

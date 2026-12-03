@@ -1185,4 +1185,41 @@ mod tests {
             toml::from_str("hidden = [\"item.lfe\"]").expect("old state file");
         assert!(customisation.added.is_empty());
     }
+
+    /// A copied card is the whole card, as on Home, also when its origin detached a part.
+    #[test]
+    fn a_copied_card_is_whole_although_detached_at_its_origin() {
+        let mut customisation = detaching(SectionId::SoundDetails);
+        customisation.add_to_tab(DashboardTab::Listen, &CustomKey::Section(SectionId::Sound));
+        let cards = listen_cards(&customisation, two_column_layout());
+        assert_eq!(cards[1], layout()[1].columns[0][0]);
+    }
+
+    /// Detaching works on a copy's sub-sections like on the tab's own.
+    #[test]
+    fn a_sub_section_of_a_copy_can_stand_on_its_own() {
+        let mut customisation = Customisation {
+            columns: BTreeMap::from([(
+                CustomKey::Tab(DashboardTab::Listen).key(),
+                vec![
+                    vec![
+                        CustomKey::Section(SectionId::MainZone).key(),
+                        CustomKey::Section(SectionId::Sound).key(),
+                    ],
+                    vec![CustomKey::Section(SectionId::SoundDetails).key()],
+                ],
+            )]),
+            ..Customisation::default()
+        };
+        customisation.add_to_tab(DashboardTab::Listen, &CustomKey::Section(SectionId::Sound));
+        let shown = shown_layout(two_column_layout(), Some(&customisation), false);
+        let listen = tab_in(&shown, DashboardTab::Listen);
+        assert_eq!(
+            column_ids(&listen),
+            [
+                vec![SectionId::MainZone, SectionId::Sound],
+                vec![SectionId::SoundDetails]
+            ]
+        );
+    }
 }
