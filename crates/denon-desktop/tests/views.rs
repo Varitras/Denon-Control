@@ -5374,3 +5374,116 @@ fn a_copy_of_a_hidden_row_is_not_faint() {
             .is_some()
     );
 }
+
+fn panel_entry<'a>(
+    harness: &'a Harness<'_, Fixture>,
+    name: &'a str,
+) -> Option<egui_kittest::Node<'a>> {
+    harness.query_by_role_and_label(Role::Button, name)
+}
+
+fn stored_added(harness: &Harness<'_, Fixture>, tab: &str) -> Vec<String> {
+    load_state(&state_folder(harness))
+        .customisations
+        .get(TEST_MODEL)
+        .and_then(|customisation| customisation.added.get(tab).cloned())
+        .map(|keys| keys.into_iter().collect())
+        .unwrap_or_default()
+}
+
+fn search_parts(harness: &mut Harness<'_, Fixture>, text: &str) {
+    harness.get_by_label(english(Text::Search)).click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
+    harness.get_by_label(english(Text::Search)).type_text(text);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// In Customise mode a side panel lists every part; a click adds a copy.
+#[test]
+fn customise_shows_the_add_parts_panel() {
+    let mut harness = harness_for_on(Text::TabListen, playing_state());
+    assert!(harness.query_by_label(english(Text::AddParts)).is_none());
+    start_customising(&mut harness);
+    assert!(harness.query_by_label(english(Text::AddParts)).is_some());
+}
+
+#[test]
+fn clicking_an_entry_adds_it_to_the_shown_tab() {
+    let mut harness = harness_for_on(Text::TabListen, playing_state());
+    start_customising(&mut harness);
+    panel_entry(&harness, english(Text::Lfe))
+        .expect("LFE entry")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        stored_added(&harness, "tab.listen"),
+        ["item.lfe".to_owned()]
+    );
+}
+
+#[test]
+fn a_present_entry_is_greyed() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    let entry = panel_entry(&harness, english(Text::Lfe)).expect("LFE entry");
+    assert!(entry.accesskit_node().is_disabled());
+    entry.click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(stored_added(&harness, "tab.sound").is_empty());
+}
+
+#[test]
+fn an_unavailable_entry_is_marked() {
+    let mut state = playing_state();
+    state.audio.tone_control = Some(false);
+    let mut harness = harness_for_on(Text::TabListen, state);
+    start_customising(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::NotAvailableNow))
+            .is_some()
+    );
+    panel_entry(&harness, english(Text::Bass))
+        .expect("Bass entry")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        stored_added(&harness, "tab.listen"),
+        ["item.bass".to_owned()]
+    );
+}
+
+#[test]
+fn search_filters_the_list() {
+    let mut harness = harness_for_on(Text::TabListen, playing_state());
+    start_customising(&mut harness);
+    search_parts(&mut harness, "lfe");
+    assert!(panel_entry(&harness, english(Text::Lfe)).is_some());
+    assert!(panel_entry(&harness, english(Text::Bass)).is_none());
+    search_parts(&mut harness, "zzz");
+    assert!(panel_entry(&harness, english(Text::Lfe)).is_none());
+}
+
+#[test]
+fn on_home_a_click_collects() {
+    let mut harness = harness_for_on(Text::TabHome, playing_state());
+    start_customising(&mut harness);
+    panel_entry(&harness, english(Text::Lfe))
+        .expect("LFE entry")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let state = load_state(&state_folder(&harness));
+    let collected = state.customisations[TEST_MODEL]
+        .collected
+        .clone()
+        .unwrap_or_default();
+    assert!(collected.contains("item.lfe"));
+}
+
+#[test]
+fn narrow_puts_the_panel_below() {
+    let mut harness = harness_on(Text::TabListen, vec![living_room()], NARROW);
+    start_customising(&mut harness);
+    assert!(top_of(&harness, english(Text::AddParts)) > top_of(&harness, english(Text::MainZone)));
+}
