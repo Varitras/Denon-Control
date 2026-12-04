@@ -1324,4 +1324,24 @@ mod tests {
         assert!(catalogue.iter().all(|tab| tab.tab != DashboardTab::Zone2));
         assert!(!keys_of(&catalogue).contains(&CustomKey::Item(ItemId::Zone2Line).key()));
     }
+
+    /// The catalogue lists a card's parts in the card's usual order first.
+    #[test]
+    fn the_catalogue_keeps_the_usual_order() {
+        let model = fixture();
+        for wanted in [DashboardTab::Signal, DashboardTab::Device] {
+            let now = tab(&model, wanted);
+            let possible = catalogue(&model)
+                .into_iter()
+                .find(|layout| layout.tab == wanted)
+                .expect("tab in the catalogue");
+            let now_items = &now.columns[0][0].items;
+            let possible_items = &possible.columns[0][0].items;
+            assert_eq!(
+                &possible_items[..now_items.len()],
+                &now_items[..],
+                "{wanted:?}"
+            );
+        }
+    }
 }

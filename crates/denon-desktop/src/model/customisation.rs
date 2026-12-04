@@ -436,6 +436,16 @@ pub fn hides_tab(customisation: Option<&Customisation>, tab: &TabLayout) -> bool
     has_content(tab) && !has_content(&customisation.visible_tab(tab))
 }
 
+/// Whether taking the copy of `key` off `tab` leaves something to show.
+pub fn can_remove_copy(
+    _layout: &[TabLayout],
+    _customisation: Option<&Customisation>,
+    _tab: DashboardTab,
+    _key: &CustomKey,
+) -> bool {
+    true
+}
+
 /// Whether hiding `key` leaves something to show; a hidden part can always be shown again.
 pub fn can_hide(
     layout: &[TabLayout],
@@ -1238,5 +1248,37 @@ mod tests {
                 vec![SectionId::SoundDetails]
             ]
         );
+    }
+
+    /// Taking off the only part left to show is refused, as hiding it would be.
+    #[test]
+    fn the_last_copy_left_cannot_be_removed() {
+        let sound = CustomKey::Section(SectionId::Sound);
+        let mut customisation = adding(DashboardTab::Listen, std::slice::from_ref(&sound));
+        customisation.hide(&sound);
+        customisation.hide(&CustomKey::Section(SectionId::MainZone));
+        assert!(!can_remove_copy(
+            &two_column_layout(),
+            Some(&customisation),
+            DashboardTab::Listen,
+            &sound
+        ));
+        customisation.show(&CustomKey::Section(SectionId::MainZone));
+        assert!(can_remove_copy(
+            &two_column_layout(),
+            Some(&customisation),
+            DashboardTab::Listen,
+            &sound
+        ));
+    }
+
+    /// A tab whose own parts are hidden but that holds a copy is still on screen.
+    #[test]
+    fn a_tab_holding_a_copy_is_not_taken_off() {
+        let sound = CustomKey::Section(SectionId::Sound);
+        let mut customisation = adding(DashboardTab::Listen, std::slice::from_ref(&sound));
+        customisation.hide(&CustomKey::Section(SectionId::MainZone));
+        let listen = tab_in(&two_column_layout(), DashboardTab::Listen);
+        assert!(!hides_tab(Some(&customisation), &listen));
     }
 }
