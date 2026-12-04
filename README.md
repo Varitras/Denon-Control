@@ -349,7 +349,7 @@ can show, grouped by tab and section, with a search field. A click puts a copy o
 tab you are looking at; it stays at its usual place too. Parts already on the tab are greyed out,
 and parts that do not apply right now are marked and appear once the receiver offers them. A copy
 has no check box (hiding it would hide the original too); right-click it and choose **Remove from
-tab** to take it off. On Home the panel adds to Home. On a narrow window the panel moves below the
+tab** to take it off, together with anything else added into the same copied section. On Home the panel adds to Home. On a narrow window the panel moves below the
 tab. **Default** removes the copies with the rest.
 
 **Settings** → **Appearance** changes how the whole window looks: **As Windows** (follows the

@@ -1,6 +1,8 @@
 //! The body below the header for one device: why it cannot be controlled, the last notice, the
 //! tab row and the chosen tab (everyday controls first, the rest on tabs).
 
+use std::collections::BTreeSet;
+
 use denon_core::ConnectionState;
 use eframe::egui::{Align, Layout, ScrollArea, Sense, Ui, vec2};
 
@@ -215,11 +217,7 @@ fn readable_column(
 
 /// The cards drawn on `shown` that do not come from that tab of the receiver's own layout:
 /// copies added from other tabs. Home's parts are copies anyway and handled as Home's.
-fn copy_cards(
-    full: &[TabLayout],
-    layout: &[TabLayout],
-    shown: DashboardTab,
-) -> std::collections::BTreeSet<String> {
+fn copy_cards(full: &[TabLayout], layout: &[TabLayout], shown: DashboardTab) -> BTreeSet<String> {
     let native: Vec<SectionId> = full
         .iter()
         .filter(|tab| tab.tab == shown)
