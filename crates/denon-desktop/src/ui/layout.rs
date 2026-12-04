@@ -5,6 +5,7 @@ use denon_core::ConnectionState;
 use eframe::egui::{Align, Layout, ScrollArea, Sense, Ui, vec2};
 
 use super::ViewState;
+use super::add_parts::{self, PANEL_WIDTH};
 use super::customise::{Edit, HIDDEN_OPACITY};
 use super::items::draw_section;
 use super::widgets::{card_gap, notice_line, tab};
@@ -13,7 +14,7 @@ use crate::model::customisation::shown_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
 use crate::model::layout::{
-    CustomKey, Section, TAB_COLUMNS, TabLayout, dashboard_layout, spans_columns,
+    CustomKey, Section, SectionId, TAB_COLUMNS, TabLayout, dashboard_layout, spans_columns,
 };
 use crate::text::{Text, tr};
 
@@ -43,22 +44,63 @@ pub fn show<'a>(
     let layout = shown_layout(full, edit.customisation, edit.editing);
     let shown = shown_tab(view.tab, &layout);
     edit.shown = shown;
+    let copies = copy_cards(&edit.layout, &layout, shown);
+    edit.copy_cards = copies;
     let picked = tab_row(ui, view, edit, &layout, shown);
     edit.on_home = shown == DashboardTab::Home;
     ui.add_space(card_gap(ui));
+    let Some(tab_layout) = layout.iter().find(|tab| tab.tab == shown) else {
+        edit.finish_drop(ui);
+        return picked;
+    };
+    // Beside the tab only where the tab keeps its two columns next to the panel; changing the
+    // arrangement on entering Customise would change what the user is arranging.
+    let room_beside = STACK_BELOW_WIDTH + PANEL_WIDTH + ui.spacing().item_spacing.x;
+    let beside = edit.editing && ui.available_width() >= room_beside;
+    if beside {
+        ui.horizontal_top(|ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let body_width = ui.available_width() - PANEL_WIDTH - gap;
+            column(ui, body_width, |ui| {
+                tab_body(ui, model, view, edit, tab_layout, false, actions);
+            });
+            column(ui, PANEL_WIDTH, |ui| {
+                ScrollArea::vertical()
+                    .id_salt(("add-parts", model.name.as_str()))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| add_parts::panel(ui, edit, model, tab_layout));
+            });
+        });
+    } else {
+        tab_body(ui, model, view, edit, tab_layout, edit.editing, actions);
+    }
+    edit.finish_drop(ui);
+    picked
+}
+
+/// The shown tab in its own scroll area; `panel_below` puts the add parts panel under it (the
+/// edit mode on a narrow window).
+fn tab_body(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    edit: &mut Edit,
+    tab_layout: &TabLayout,
+    panel_below: bool,
+    actions: &mut Vec<Action>,
+) {
     ScrollArea::vertical()
         .id_salt(("body", model.name.as_str()))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.push_id((model.name.as_str(), shown), |ui| {
-                let Some(tab_layout) = layout.iter().find(|tab| tab.tab == shown) else {
-                    return;
-                };
+            ui.push_id((model.name.as_str(), tab_layout.tab), |ui| {
                 tab_content(ui, model, view, edit, tab_layout, actions);
             });
+            if panel_below {
+                ui.add_space(card_gap(ui));
+                add_parts::panel(ui, edit, model, tab_layout);
+            }
         });
-    edit.finish_drop(ui);
-    picked
 }
 
 /// In edit mode a hidden tab is faint and each tab has its checkbox.
@@ -169,6 +211,34 @@ fn readable_column(
             draw_column(ui, model, view, edit, sections, actions);
         },
     );
+}
+
+/// The cards drawn on `shown` that do not come from that tab of the receiver's own layout:
+/// copies added from other tabs. Home's parts are copies anyway and handled as Home's.
+fn copy_cards(
+    full: &[TabLayout],
+    layout: &[TabLayout],
+    shown: DashboardTab,
+) -> std::collections::BTreeSet<String> {
+    let native: Vec<SectionId> = full
+        .iter()
+        .filter(|tab| tab.tab == shown)
+        .flat_map(|tab| tab.columns.iter().flatten())
+        .flat_map(section_ids)
+        .collect();
+    layout
+        .iter()
+        .filter(|tab| tab.tab == shown && shown != DashboardTab::Home)
+        .flat_map(|tab| tab.columns.iter().flatten())
+        .filter(|card| !native.contains(&card.id))
+        .map(|card| CustomKey::Section(card.id).key())
+        .collect()
+}
+
+fn section_ids(section: &Section) -> Vec<SectionId> {
+    std::iter::once(section.id)
+        .chain(section.subsections.iter().flat_map(section_ids))
+        .collect()
 }
 
 fn split_spanning(columns: &[Vec<Section>]) -> (Vec<Section>, Vec<Vec<Section>>) {

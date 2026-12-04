@@ -92,7 +92,7 @@ fn section_frame(
     as_card: bool,
     actions: &mut Vec<Action>,
 ) {
-    let title = section_title(section.id, edit.on_home, as_card)
+    let title = section_title(section.id, edit.names_listen_tab(), as_card)
         .map_or("", |title| tr(view.language, title));
     let mut contents = |ui: &mut Ui| section_contents(ui, model, view, edit, section, actions);
     // The signal grids sit below the signal rows: a little air before their label.
@@ -135,10 +135,10 @@ fn section_contents(
 /// The heading of a card or sub-section; zone cards are named after their zone, the signal
 /// line has none, and the Audyssey part only when it stands as a card of its own. Home can hold
 /// the sound cards of Listen and of Sound side by side, so there Listen's names its tab.
-fn section_title(id: SectionId, on_home: bool, as_card: bool) -> Option<Text> {
+fn section_title(id: SectionId, names_listen: bool, as_card: bool) -> Option<Text> {
     match id {
         SectionId::Audyssey if as_card => Some(Text::Audyssey),
-        SectionId::ListenSound if on_home => Some(Text::ListenSoundOnHome),
+        SectionId::ListenSound if names_listen => Some(Text::ListenSoundOnHome),
         SectionId::ListenSound | SectionId::Sound => Some(Text::Sound),
         SectionId::NowPlaying => Some(Text::NowPlaying),
         SectionId::Signal => Some(Text::Signal),

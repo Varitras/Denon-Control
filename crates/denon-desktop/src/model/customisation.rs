@@ -32,9 +32,38 @@ pub struct Customisation {
     /// Tab key → its columns of cards in the user's order.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub columns: BTreeMap<String, Vec<Vec<String>>>,
+    /// Tab key → parts shown on that tab as well, copies of their origin (the
+    /// add parts panel). Home keeps `collected`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub added: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Customisation {
+    /// Puts a copy of `key` on `tab`; whether this changed anything. Home and whole tabs are not
+    /// targets: Home has `collect`.
+    pub fn add_to_tab(&mut self, tab: DashboardTab, key: &CustomKey) -> bool {
+        let targets = tab != DashboardTab::Home && can_collect(key);
+        targets
+            && self
+                .added
+                .entry(CustomKey::Tab(tab).key())
+                .or_default()
+                .insert(key.key())
+    }
+
+    /// Takes the copy of `key` off `tab`; whether this changed anything.
+    pub fn remove_from_tab(&mut self, tab: DashboardTab, key: &CustomKey) -> bool {
+        let tab_key = CustomKey::Tab(tab).key();
+        let Some(keys) = self.added.get_mut(&tab_key) else {
+            return false;
+        };
+        let removed = keys.remove(&key.key());
+        if keys.is_empty() {
+            self.added.remove(&tab_key);
+        }
+        removed
+    }
+
     /// Whether this changed anything.
     pub fn hide(&mut self, key: &CustomKey) -> bool {
         self.hidden.insert(key.key())
@@ -87,6 +116,26 @@ impl Customisation {
         removed
     }
 
+    /// Takes the copy of `key` off `tab` with every part inside it, as `remove_from_home` does.
+    pub fn remove_copy(
+        &mut self,
+        layout: &[TabLayout],
+        tab: DashboardTab,
+        key: &CustomKey,
+    ) -> bool {
+        let mut removed = self.remove_from_tab(tab, key);
+        let CustomKey::Section(id) = key else {
+            return removed;
+        };
+        let sections = layout.iter().flat_map(|tab| tab.columns.iter().flatten());
+        for section in sections.filter_map(|section| section_within(section, *id)) {
+            for inner in parts_inside(section) {
+                removed |= self.remove_from_tab(tab, &inner);
+            }
+        }
+        removed
+    }
+
     /// Whether this changed anything.
     pub fn uncollect(&mut self, key: &CustomKey) -> bool {
         self.changed_home().remove(&key.key())
@@ -106,6 +155,7 @@ impl Customisation {
             && self.collected.is_none()
             && self.order.is_empty()
             && self.columns.is_empty()
+            && self.added.is_empty()
     }
 
     fn keeps_tab(&self, tab: &TabLayout) -> bool {
@@ -137,26 +187,7 @@ impl Customisation {
 
     /// `section` with only its collected parts; a collected section comes whole.
     fn collected_section(&self, section: &Section) -> Option<Section> {
-        if self.is_collected(&CustomKey::Section(section.id)) {
-            return Some(section.clone());
-        }
-        let items = section
-            .items
-            .iter()
-            .filter(|item| self.is_collected(&CustomKey::Item((*item).clone())))
-            .cloned()
-            .collect::<Vec<_>>();
-        let subsections = section
-            .subsections
-            .iter()
-            .filter_map(|subsection| self.collected_section(subsection))
-            .collect::<Vec<_>>();
-        let has_content = !items.is_empty() || !subsections.is_empty();
-        has_content.then_some(Section {
-            id: section.id,
-            items,
-            subsections,
-        })
+        picked_section(section, &|key| self.is_collected(key))
     }
 
     fn visible_tab(&self, tab: &TabLayout) -> TabLayout {
@@ -198,6 +229,67 @@ pub fn reported_model(model: &DeviceModel) -> Option<String> {
     (!key.is_empty()).then_some(key)
 }
 
+/// The keys copied onto `tab`.
+pub fn copies_on(customisation: Option<&Customisation>, tab: DashboardTab) -> BTreeSet<String> {
+    customisation
+        .and_then(|customisation| customisation.added.get(&CustomKey::Tab(tab).key()))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The picked parts of `section` under its title: the whole section when it is picked itself,
+/// else its picked rows and sub-sections; `None` when nothing in it is picked.
+fn picked_section(section: &Section, picked: &dyn Fn(&CustomKey) -> bool) -> Option<Section> {
+    if picked(&CustomKey::Section(section.id)) {
+        return Some(section.clone());
+    }
+    let items = section
+        .items
+        .iter()
+        .filter(|item| picked(&CustomKey::Item((*item).clone())))
+        .cloned()
+        .collect::<Vec<_>>();
+    let subsections = section
+        .subsections
+        .iter()
+        .filter_map(|subsection| picked_section(subsection, picked))
+        .collect::<Vec<_>>();
+    let has_content = !items.is_empty() || !subsections.is_empty();
+    has_content.then_some(Section {
+        id: section.id,
+        items,
+        subsections,
+    })
+}
+
+/// `tab` with the copies the user added to it, built from `origins` like Home's cards and
+/// placed by the tab's stored columns. Added after hiding, so hiding a part at its origin does
+/// not take its copies away; a part whose origin is this tab is shown there already.
+fn with_copies(tab: TabLayout, origins: &[TabLayout], customisation: &Customisation) -> TabLayout {
+    let added = copies_on(Some(customisation), tab.tab);
+    let picked = |key: &CustomKey| added.contains(&key.key());
+    let copies: Vec<Section> = origins
+        .iter()
+        .filter(|origin| origin.tab != tab.tab)
+        .flat_map(|origin| origin.columns.iter().flatten())
+        .filter_map(|section| picked_section(section, &picked))
+        .collect();
+    if copies.is_empty() {
+        return tab;
+    }
+    let mut columns = tab.columns;
+    if columns.is_empty() {
+        columns.push(Vec::new());
+    }
+    columns[LEFT_COLUMN].extend(copies);
+    let with_cards = TabLayout {
+        tab: tab.tab,
+        columns,
+    };
+    // A copy's sub-sections can stand on their own on this tab like the tab's own.
+    detached_tab(with_cards, stored_columns(customisation, tab.tab))
+}
+
 /// `layout` without what `customisation` hides; empty sections and tabs go too. When nothing
 /// is left (the receiver's data emptied the only kept tab), the first tab stays, still without
 /// the parts hidden on it.
@@ -205,28 +297,43 @@ pub fn visible_layout(
     layout: Vec<TabLayout>,
     customisation: Option<&Customisation>,
 ) -> Vec<TabLayout> {
+    let origins = layout.clone();
+    visible_layout_from(layout, &origins, customisation)
+}
+
+/// `visible_layout` with the copies built from `origins`: the ordered layout before detaching,
+/// so a copied card is whole, as on Home.
+fn visible_layout_from(
+    layout: Vec<TabLayout>,
+    origins: &[TabLayout],
+    customisation: Option<&Customisation>,
+) -> Vec<TabLayout> {
     let Some(customisation) = customisation else {
         return layout;
     };
-    let visible = strictly_visible(&layout, customisation);
+    let visible = strictly_visible(&layout, origins, customisation);
     if !visible.is_empty() {
         return visible;
     }
     let Some(first) = layout.first() else {
         return layout;
     };
-    let filtered = customisation.visible_tab(first);
+    let filtered = with_copies(customisation.visible_tab(first), origins, customisation);
     if has_content(&filtered) {
         return vec![filtered];
     }
     layout.into_iter().take(1).collect()
 }
 
-fn strictly_visible(layout: &[TabLayout], customisation: &Customisation) -> Vec<TabLayout> {
+fn strictly_visible(
+    layout: &[TabLayout],
+    origins: &[TabLayout],
+    customisation: &Customisation,
+) -> Vec<TabLayout> {
     layout
         .iter()
         .filter(|tab| customisation.keeps_tab(tab))
-        .map(|tab| customisation.visible_tab(tab))
+        .map(|tab| with_copies(customisation.visible_tab(tab), origins, customisation))
         .filter(has_content)
         .collect()
 }
@@ -279,6 +386,7 @@ pub fn shown_layout(
     editing: bool,
 ) -> Vec<TabLayout> {
     let full = ordered_layout(full, customisation);
+    let origins = full.clone();
     let home = home_tab(&full, customisation);
     let untouched = Customisation::default();
     let detach = |tab: TabLayout| {
@@ -288,9 +396,12 @@ pub fn shown_layout(
     let full: Vec<TabLayout> = full.into_iter().map(detach).collect();
     let home = home.map(detach);
     let receiver_tabs = if editing {
-        full
+        let customisation = customisation.unwrap_or(&untouched);
+        full.into_iter()
+            .map(|tab| with_copies(tab, &origins, customisation))
+            .collect()
     } else {
-        visible_layout(full, customisation)
+        visible_layout_from(full, &origins, customisation)
     };
     home.into_iter().chain(receiver_tabs).collect()
 }
@@ -344,7 +455,7 @@ pub fn can_hide(
             detached_tab(tab, stored)
         })
         .collect();
-    !strictly_visible(&detached, &after).is_empty()
+    !strictly_visible(&detached, layout, &after).is_empty()
 }
 
 #[cfg(test)]
@@ -945,5 +1056,187 @@ mod tests {
         customisation.hide(&CustomKey::Section(SectionId::MainZone));
         let sound = CustomKey::Section(SectionId::Sound);
         assert!(can_hide(&two_column_layout(), Some(&customisation), &sound));
+    }
+
+    /// A click in the add parts panel puts a copy on the shown tab.
+    fn adding(tab: DashboardTab, keys: &[CustomKey]) -> Customisation {
+        let mut customisation = Customisation::default();
+        for key in keys {
+            customisation.add_to_tab(tab, key);
+        }
+        customisation
+    }
+
+    fn listen_cards(customisation: &Customisation, layout: Vec<TabLayout>) -> Vec<Section> {
+        let shown = shown_layout(layout, Some(customisation), false);
+        tab_in(&shown, DashboardTab::Listen)
+            .columns
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    #[test]
+    fn an_added_row_shows_under_its_origin_card() {
+        let customisation = adding(DashboardTab::Listen, &[CustomKey::Item(ItemId::Lfe)]);
+        let cards = listen_cards(&customisation, two_column_layout());
+        assert_eq!(
+            cards[1],
+            section(
+                SectionId::Sound,
+                Vec::new(),
+                vec![section(
+                    SectionId::SoundDetails,
+                    vec![ItemId::Lfe],
+                    Vec::new()
+                )]
+            )
+        );
+    }
+
+    #[test]
+    fn an_added_card_shows_whole() {
+        let customisation = adding(
+            DashboardTab::Listen,
+            &[CustomKey::Section(SectionId::Sound)],
+        );
+        let cards = listen_cards(&customisation, two_column_layout());
+        assert_eq!(cards[1], layout()[1].columns[0][0]);
+    }
+
+    #[test]
+    fn an_added_part_not_offered_adds_nothing() {
+        let customisation = adding(DashboardTab::Listen, &[CustomKey::Item(ItemId::Bass)]);
+        assert_eq!(listen_cards(&customisation, two_column_layout()).len(), 1);
+    }
+
+    #[test]
+    fn it_appears_once_offered() {
+        let customisation = adding(DashboardTab::Listen, &[CustomKey::Item(ItemId::Bass)]);
+        let mut offered = two_column_layout();
+        offered[1].columns[0][0].items.push(ItemId::Bass);
+        let cards = listen_cards(&customisation, offered);
+        assert_eq!(cards[1].items, [ItemId::Bass]);
+    }
+
+    #[test]
+    fn a_part_added_to_its_own_tab_is_ignored() {
+        let customisation = adding(DashboardTab::Sound, &[CustomKey::Item(ItemId::Lfe)]);
+        let shown = shown_layout(two_column_layout(), Some(&customisation), false);
+        assert_eq!(
+            column_ids(&tab_in(&shown, DashboardTab::Sound)),
+            [vec![SectionId::Sound], Vec::new()]
+        );
+    }
+
+    #[test]
+    fn adding_twice_stores_once() {
+        let mut customisation = Customisation::default();
+        let lfe = CustomKey::Item(ItemId::Lfe);
+        assert!(customisation.add_to_tab(DashboardTab::Listen, &lfe));
+        assert!(!customisation.add_to_tab(DashboardTab::Listen, &lfe));
+        assert_eq!(customisation.added["tab.listen"].len(), 1);
+    }
+
+    #[test]
+    fn home_is_not_a_target() {
+        let mut customisation = Customisation::default();
+        assert!(!customisation.add_to_tab(DashboardTab::Home, &CustomKey::Item(ItemId::Lfe)));
+        assert!(
+            !customisation.add_to_tab(DashboardTab::Listen, &CustomKey::Tab(DashboardTab::Sound))
+        );
+        assert!(customisation.added.is_empty());
+    }
+
+    #[test]
+    fn a_copy_shows_although_its_origin_is_hidden() {
+        let mut customisation = adding(
+            DashboardTab::Listen,
+            &[CustomKey::Section(SectionId::Sound)],
+        );
+        customisation.hide(&CustomKey::Section(SectionId::Sound));
+        let cards = listen_cards(&customisation, two_column_layout());
+        assert_eq!(
+            cards.iter().map(|card| card.id).collect::<Vec<_>>(),
+            [SectionId::MainZone, SectionId::Sound]
+        );
+    }
+
+    #[test]
+    fn copies_count_when_hiding() {
+        let mut customisation = adding(
+            DashboardTab::Listen,
+            &[CustomKey::Section(SectionId::Sound)],
+        );
+        customisation.hide(&CustomKey::Section(SectionId::Sound));
+        let main_zone = CustomKey::Section(SectionId::MainZone);
+        assert!(can_hide(
+            &two_column_layout(),
+            Some(&customisation),
+            &main_zone
+        ));
+    }
+
+    #[test]
+    fn copies_on_lists_the_added_keys() {
+        let customisation = adding(DashboardTab::Listen, &[CustomKey::Item(ItemId::Lfe)]);
+        assert_eq!(
+            copies_on(Some(&customisation), DashboardTab::Listen),
+            BTreeSet::from(["item.lfe".to_owned()])
+        );
+        assert!(copies_on(Some(&customisation), DashboardTab::Sound).is_empty());
+    }
+
+    #[test]
+    fn removing_the_last_copy_drops_the_tab_entry() {
+        let lfe = CustomKey::Item(ItemId::Lfe);
+        let mut customisation = adding(DashboardTab::Listen, std::slice::from_ref(&lfe));
+        assert!(customisation.remove_from_tab(DashboardTab::Listen, &lfe));
+        assert!(customisation.added.is_empty());
+        assert!(customisation.is_empty());
+    }
+
+    #[test]
+    fn an_old_state_file_has_no_copies() {
+        let customisation: Customisation =
+            toml::from_str("hidden = [\"item.lfe\"]").expect("old state file");
+        assert!(customisation.added.is_empty());
+    }
+
+    /// A copied card is the whole card, as on Home, also when its origin detached a part.
+    #[test]
+    fn a_copied_card_is_whole_although_detached_at_its_origin() {
+        let mut customisation = detaching(SectionId::SoundDetails);
+        customisation.add_to_tab(DashboardTab::Listen, &CustomKey::Section(SectionId::Sound));
+        let cards = listen_cards(&customisation, two_column_layout());
+        assert_eq!(cards[1], layout()[1].columns[0][0]);
+    }
+
+    /// Detaching works on a copy's sub-sections like on the tab's own.
+    #[test]
+    fn a_sub_section_of_a_copy_can_stand_on_its_own() {
+        let mut customisation = Customisation {
+            columns: BTreeMap::from([(
+                CustomKey::Tab(DashboardTab::Listen).key(),
+                vec![
+                    vec![
+                        CustomKey::Section(SectionId::MainZone).key(),
+                        CustomKey::Section(SectionId::Sound).key(),
+                    ],
+                    vec![CustomKey::Section(SectionId::SoundDetails).key()],
+                ],
+            )]),
+            ..Customisation::default()
+        };
+        customisation.add_to_tab(DashboardTab::Listen, &CustomKey::Section(SectionId::Sound));
+        let shown = shown_layout(two_column_layout(), Some(&customisation), false);
+        let listen = tab_in(&shown, DashboardTab::Listen);
+        assert_eq!(
+            column_ids(&listen),
+            [
+                vec![SectionId::MainZone, SectionId::Sound],
+                vec![SectionId::SoundDetails]
+            ]
+        );
     }
 }

@@ -36,14 +36,14 @@ impl DetailRow {
     }
 }
 
-const SIGNAL_KINDS: [DeviceDetailKind; 5] = [
+pub(crate) const SIGNAL_KINDS: [DeviceDetailKind; 5] = [
     DeviceDetailKind::HdmiMonitor,
     DeviceDetailKind::HdmiAudioOutput,
     DeviceDetailKind::VideoProcessing,
     DeviceDetailKind::Upscaler,
     DeviceDetailKind::InputMode,
 ];
-const DEVICE_KINDS: [DeviceDetailKind; 5] = [
+pub(crate) const DEVICE_KINDS: [DeviceDetailKind; 5] = [
     DeviceDetailKind::BluetoothTransmitter,
     DeviceDetailKind::BluetoothOutput,
     DeviceDetailKind::SpeakerPreset,

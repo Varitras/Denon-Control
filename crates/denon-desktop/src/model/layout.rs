@@ -9,7 +9,8 @@ use super::dashboard::{
 };
 use super::device::DeviceModel;
 use super::device_details::{
-    DetailRow, device_detail_rows, label as device_detail_label, signal_detail_rows,
+    DEVICE_KINDS, DetailRow, SIGNAL_KINDS, device_detail_rows, label as device_detail_label,
+    signal_detail_rows,
 };
 use super::sound_details::{label as sound_detail_label, sound_detail_rows};
 use super::zone2_settings::{zone2_setting_rows, zone2_steppers};
@@ -50,7 +51,6 @@ impl SignalValue {
         }
     }
 
-    #[cfg(test)]
     pub const ALL: [Self; 5] = [
         Self::InputFormat,
         Self::SampleRate,
@@ -70,7 +70,6 @@ pub enum ServiceKind {
 }
 
 impl ServiceKind {
-    #[cfg(test)]
     pub const ALL: [Self; 4] = [
         Self::AirPlay,
         Self::SpotifyConnect,
@@ -93,7 +92,6 @@ pub enum Zone2Row {
 }
 
 impl Zone2Row {
-    #[cfg(test)]
     pub const ALL: [Self; 8] = [
         Self::Bass,
         Self::Treble,
@@ -335,13 +333,37 @@ pub fn spans_columns(id: SectionId) -> bool {
     id == SectionId::SignalLine
 }
 
+/// Which parts a layout holds: those that apply right now, or every part the model can show
+/// (the catalogue of the add parts panel).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutScope {
+    Now,
+    Possible,
+}
+
+/// Every part the model can show, also what does not apply right now; notices are left out.
+pub fn catalogue(model: &DeviceModel) -> Vec<TabLayout> {
+    dashboard_layout_in(model, LayoutScope::Possible)
+}
+
+impl LayoutScope {
+    /// Whether a part whose condition is `applies` belongs to the layout.
+    fn keeps(self, applies: bool) -> bool {
+        applies || self == LayoutScope::Possible
+    }
+}
+
 /// The tabs, sections and items that apply to `model` now.
 pub fn dashboard_layout(model: &DeviceModel) -> Vec<TabLayout> {
+    dashboard_layout_in(model, LayoutScope::Now)
+}
+
+pub fn dashboard_layout_in(model: &DeviceModel, scope: LayoutScope) -> Vec<TabLayout> {
     tabs_for(model)
         .into_iter()
         .map(|tab| TabLayout {
             tab,
-            columns: columns(model, tab)
+            columns: columns(model, tab, scope)
                 .into_iter()
                 .map(|column| column.into_iter().filter(Section::has_content).collect())
                 .collect(),
@@ -371,20 +393,20 @@ impl Section {
     }
 }
 
-fn columns(model: &DeviceModel, tab: DashboardTab) -> Vec<Vec<Section>> {
+fn columns(model: &DeviceModel, tab: DashboardTab, scope: LayoutScope) -> Vec<Vec<Section>> {
     match tab {
         DashboardTab::Listen => vec![
             vec![
                 signal_line_section(model),
-                zone_section(model, Zone::Main),
+                zone_section(model, Zone::Main, scope),
                 listen_sound_section(model),
             ],
-            vec![now_playing_section(model)],
+            vec![now_playing_section(model, scope)],
         ],
-        DashboardTab::Sound => vec![vec![sound_section(model)], Vec::new()],
-        DashboardTab::Signal => vec![vec![signal_section(model)], Vec::new()],
-        DashboardTab::Zone2 => vec![vec![zone_section(model, Zone::Zone2)], Vec::new()],
-        DashboardTab::Device => vec![vec![device_section(model)], Vec::new()],
+        DashboardTab::Sound => vec![vec![sound_section(model, scope)], Vec::new()],
+        DashboardTab::Signal => vec![vec![signal_section(model, scope)], Vec::new()],
+        DashboardTab::Zone2 => vec![vec![zone_section(model, Zone::Zone2, scope)], Vec::new()],
+        DashboardTab::Device => vec![vec![device_section(model, scope)], Vec::new()],
         // Built from the collected parts of the other tabs, not from the receiver.
         DashboardTab::Home => Vec::new(),
     }
@@ -419,13 +441,14 @@ fn has_dirac_filter(model: &DeviceModel) -> bool {
         .is_some_and(|slot| slot.filter_type.is_some() || slot.filter_loaded.is_some())
 }
 
-fn zone_section(model: &DeviceModel, zone: Zone) -> Section {
+fn zone_section(model: &DeviceModel, zone: Zone, scope: LayoutScope) -> Section {
     let mut items = vec![ItemId::Power(zone)];
-    if model.zone_is_on(zone) == Some(false) {
+    let switched_off = model.zone_is_on(zone) == Some(false);
+    if switched_off && scope == LayoutScope::Now {
         items.push(ItemId::ZoneOffNotice(zone));
     }
-    let hides_controls = zone == Zone::Zone2 && !shows_zone2_controls(model);
-    if !hides_controls {
+    let controls_apply = zone == Zone::Main || shows_zone2_controls(model);
+    if scope.keeps(controls_apply) {
         items.extend([
             ItemId::Volume(zone),
             ItemId::Mute(zone),
@@ -437,7 +460,7 @@ fn zone_section(model: &DeviceModel, zone: Zone) -> Section {
     match zone {
         Zone::Main if model.zone_available(Zone::Zone2) => items.push(ItemId::Zone2Line),
         Zone::Main => {}
-        Zone::Zone2 => items.extend(zone2_setting_items(model)),
+        Zone::Zone2 => items.extend(zone2_setting_items(model, scope)),
     }
     let id = match zone {
         Zone::Main => SectionId::MainZone,
@@ -447,7 +470,10 @@ fn zone_section(model: &DeviceModel, zone: Zone) -> Section {
 }
 
 /// The settings the receiver reported: a model that never answers shows no empty steppers.
-fn zone2_setting_items(model: &DeviceModel) -> Vec<ItemId> {
+fn zone2_setting_items(model: &DeviceModel, scope: LayoutScope) -> Vec<ItemId> {
+    if scope == LayoutScope::Possible {
+        return Zone2Row::ALL.map(ItemId::Zone2Setting).to_vec();
+    }
     let settings = &model.state.zone2_settings;
     let steppers = zone2_steppers(settings)
         .into_iter()
@@ -465,7 +491,7 @@ fn listen_sound_section(model: &DeviceModel) -> Section {
     Section::new(SectionId::ListenSound, items)
 }
 
-fn now_playing_section(model: &DeviceModel) -> Section {
+fn now_playing_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let media = model.state.media.as_ref();
     let has_info = media.is_some_and(|media| {
         [&media.song, &media.artist, &media.album, &media.station]
@@ -482,22 +508,22 @@ fn now_playing_section(model: &DeviceModel) -> Section {
         (true, ItemId::Library),
     ]
     .into_iter()
-    .filter_map(|(shown, item)| shown.then_some(item))
+    .filter_map(|(shown, item)| scope.keeps(shown).then_some(item))
     .collect();
     Section::new(SectionId::NowPlaying, items)
 }
 
-fn sound_section(model: &DeviceModel) -> Section {
+fn sound_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let audio = &model.state.audio;
     let mut items = vec![ItemId::SoundMode];
     if has_dirac(model) {
         items.push(ItemId::DiracSlot);
-        if has_dirac_filter(model) {
+        if scope.keeps(has_dirac_filter(model)) {
             items.push(ItemId::DiracFilter);
         }
     }
     items.push(ItemId::ToneControl);
-    if shows_tone_levels(audio) {
+    if scope.keeps(shows_tone_levels(audio)) {
         items.extend([ItemId::Bass, ItemId::Treble]);
     }
     items.extend(
@@ -508,15 +534,18 @@ fn sound_section(model: &DeviceModel) -> Section {
             .map(ItemId::Subwoofer),
     );
     items.extend([ItemId::SubwooferMode, ItemId::Lfe]);
-    let audyssey = if shows_audyssey_values(audio) {
+    let audyssey = if scope.keeps(shows_audyssey_values(audio)) {
         ItemId::AudysseyValues
     } else {
         ItemId::AudysseyNote
     };
-    let details = sound_detail_rows(audio)
-        .into_iter()
-        .map(|row| row.item)
-        .collect();
+    let details = match scope {
+        LayoutScope::Now => sound_detail_rows(audio)
+            .into_iter()
+            .map(|row| row.item)
+            .collect(),
+        LayoutScope::Possible => SoundDetailKind::ALL.map(ItemId::SoundDetail).to_vec(),
+    };
     let levels = audio
         .channel_volumes
         .keys()
@@ -537,13 +566,22 @@ fn channel_key(channel: &Channel) -> ChannelKey {
 }
 
 /// Read-only rows are chips; the Signal card shows its chips before its settings.
-fn signal_section(model: &DeviceModel) -> Section {
-    let chips = signal_chips(&model.state.signal)
-        .into_iter()
-        .map(|(value, _)| ItemId::SignalChip(value));
-    let (settable, read_only) = split_by_control(signal_detail_rows(&model.state.device));
-    let items = chips.chain(read_only).chain(settable).collect();
-    let grids = if model.state.speaker_map.is_some() {
+fn signal_section(model: &DeviceModel, scope: LayoutScope) -> Section {
+    let items = match scope {
+        LayoutScope::Now => {
+            let chips = signal_chips(&model.state.signal)
+                .into_iter()
+                .map(|(value, _)| ItemId::SignalChip(value));
+            let (settable, read_only) = split_by_control(signal_detail_rows(&model.state.device));
+            chips.chain(read_only).chain(settable).collect()
+        }
+        LayoutScope::Possible => SignalValue::ALL
+            .map(ItemId::SignalChip)
+            .into_iter()
+            .chain(SIGNAL_KINDS.map(ItemId::DeviceDetail))
+            .collect(),
+    };
+    let grids = if scope.keeps(model.state.speaker_map.is_some()) {
         vec![
             Section::new(SectionId::InputSignal, vec![ItemId::InputSignalGrid]),
             Section::new(SectionId::ActiveSpeakers, vec![ItemId::ActiveSpeakersGrid]),
@@ -555,7 +593,16 @@ fn signal_section(model: &DeviceModel) -> Section {
 }
 
 /// The Device card shows its settings before its chips.
-fn device_section(model: &DeviceModel) -> Section {
+fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
+    if scope == LayoutScope::Possible {
+        let items = [ItemId::Dimmer, ItemId::AutoStandby]
+            .into_iter()
+            .chain(DEVICE_KINDS.map(ItemId::DeviceDetail))
+            .chain([ItemId::EcoChip])
+            .chain(ServiceKind::ALL.map(ItemId::Service))
+            .collect();
+        return Section::new(SectionId::Device, items);
+    }
     let (settable, read_only) = split_by_control(device_detail_rows(&model.state.device));
     let items = [ItemId::Dimmer, ItemId::AutoStandby]
         .into_iter()
@@ -1197,5 +1244,84 @@ mod tests {
                 tab.tab
             );
         }
+    }
+
+    fn keys_of(layout: &[TabLayout]) -> std::collections::BTreeSet<String> {
+        fn collect(section: &Section, keys: &mut std::collections::BTreeSet<String>) {
+            keys.insert(CustomKey::Section(section.id).key());
+            keys.extend(
+                section
+                    .items
+                    .iter()
+                    .map(|item| CustomKey::Item(item.clone()).key()),
+            );
+            for subsection in &section.subsections {
+                collect(subsection, keys);
+            }
+        }
+        let mut keys = std::collections::BTreeSet::new();
+        for tab in layout {
+            for section in tab.columns.iter().flatten() {
+                collect(section, &mut keys);
+            }
+        }
+        keys
+    }
+
+    fn is_notice(key: &str) -> bool {
+        key.starts_with("item.zone_off_notice") || key == "item.audyssey_note"
+    }
+
+    /// The add parts panel lists everything the receiver can show.
+    #[test]
+    fn the_catalogue_holds_everything_ever_shown() {
+        // Taken while everything that can switch off is off, so nothing is there by chance.
+        let mut off = fixture_state();
+        off.audio.tone_control = Some(false);
+        off.zone2.power = Some(false);
+        off.audio.audyssey_calibrated = Some(false);
+        let catalogue = keys_of(&catalogue(&model_with(2, true, off)));
+        let mut variants = Vec::new();
+        for tone in [true, false] {
+            for zone2 in [true, false] {
+                for calibrated in [true, false] {
+                    let mut state = fixture_state();
+                    state.audio.tone_control = Some(tone);
+                    state.zone2.power = Some(zone2);
+                    state.audio.audyssey_calibrated = Some(calibrated);
+                    variants.push(model_with(2, true, state));
+                }
+            }
+        }
+        for model in &variants {
+            for key in keys_of(&dashboard_layout(model)) {
+                assert!(is_notice(&key) || catalogue.contains(&key), "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_catalogue_leaves_out_notices() {
+        let mut state = fixture_state();
+        state.zone2.power = Some(false);
+        state.audio.audyssey_calibrated = Some(false);
+        let keys = keys_of(&catalogue(&model_with(2, true, state)));
+        assert!(keys.iter().all(|key| !is_notice(key)), "{keys:?}");
+    }
+
+    #[test]
+    fn the_catalogue_lists_every_sound_detail() {
+        let keys = keys_of(&catalogue(&fixture()));
+        for kind in SoundDetailKind::ALL {
+            let key = CustomKey::Item(ItemId::SoundDetail(kind)).key();
+            assert!(keys.contains(&key), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_single_zone_catalogue_has_no_zone_2() {
+        let catalogue = catalogue(&model_with(1, true, fixture_state()));
+        assert!(catalogue.iter().all(|tab| tab.tab != DashboardTab::Zone2));
+        assert!(!keys_of(&catalogue).contains(&CustomKey::Item(ItemId::Zone2Line).key()));
     }
 }

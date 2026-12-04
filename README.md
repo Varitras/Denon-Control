@@ -344,6 +344,14 @@ a part and choose **To the other column**; **Back into the card** puts such a pa
 its section. On a narrow window the right column moves below the left one. Home has its own columns,
 and **Default** resets them with the rest.
 
+While you customise, a panel **Add parts** beside the tab lists everything your receiver model
+can show, grouped by tab and section, with a search field. A click puts a copy of the part on the
+tab you are looking at; it stays at its usual place too. Parts already on the tab are greyed out,
+and parts that do not apply right now are marked and appear once the receiver offers them. A copy
+has no check box (hiding it would hide the original too); right-click it and choose **Remove from
+tab** to take it off. On Home the panel adds to Home. On a narrow window the panel moves below the
+tab. **Default** removes the copies with the rest.
+
 **Settings** → **Appearance** changes how the whole window looks: **As Windows** (follows the
 Windows light or dark mode, as before), **Light** or **Dark**; the zoom from 80 % to 150 % (Ctrl +
 Plus and Ctrl + Minus work too and are remembered); an accent colour of your choice for the
