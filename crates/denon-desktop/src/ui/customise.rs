@@ -14,7 +14,9 @@ use super::widgets::check_box;
 use crate::model::customisation::{Customisation, can_collect, can_hide};
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::DeviceModel;
-use crate::model::layout::{CustomKey, PartName, TabLayout, is_chip, parent_card, part_name};
+use crate::model::layout::{
+    CustomKey, PartName, SectionId, TabLayout, is_chip, parent_card, part_name,
+};
 use crate::model::order::{
     Container, Placement, Step, accepts, accepts_column, can_change_column, can_move, container_of,
     is_detached, slot_of,
@@ -392,6 +394,15 @@ impl<'a> Edit<'a> {
             shown: self.shown,
             skip_hidden: self.skips_hidden(),
         });
+    }
+
+    /// Listen's sound card and the Sound card are both called "Sound"; wherever both can stand on
+    /// one tab (Home, a tab holding a copy of one of them) Listen's names its tab.
+    pub fn names_listen_tab(&self) -> bool {
+        let sound_copied = self
+            .copy_cards
+            .contains(&CustomKey::Section(SectionId::Sound).key());
+        self.on_home || self.shown != DashboardTab::Listen || sound_copied
     }
 
     /// "To the other column" for cards and sub-sections, "Back into the card" for a detached one.
