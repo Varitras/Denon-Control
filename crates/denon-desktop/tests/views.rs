@@ -5526,3 +5526,25 @@ fn an_own_part_that_does_not_apply_is_present() {
     let entry = harness.get_by_role_and_label(Role::Button, &label);
     assert!(entry.accesskit_node().is_disabled());
 }
+
+/// Two cards named "Sound" on Listen (its own and a copy of the Sound card) are told apart as on
+/// Home: Listen's names its tab.
+#[test]
+fn listen_names_its_sound_card_beside_a_copied_sound_card() {
+    let mut harness = harness_for_on(Text::TabListen, playing_state());
+    assert!(
+        harness
+            .query_by_label(english(Text::ListenSoundOnHome))
+            .is_none()
+    );
+    add_to_tab(
+        &mut harness,
+        DashboardTab::Listen,
+        &CustomKey::Section(SectionId::Sound),
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::ListenSoundOnHome))
+            .is_some()
+    );
+}
