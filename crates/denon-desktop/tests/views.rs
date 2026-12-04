@@ -5376,8 +5376,17 @@ fn a_copy_of_a_hidden_row_is_not_faint() {
 }
 
 /// The accessible name of a panel entry: the panel's name, then the part's.
-fn entry_label(name: &str) -> String {
-    format!("{}: {name}", english(Text::AddParts))
+fn entry_label(group: &str, name: &str) -> String {
+    format!("{}: {group} › {name}", english(Text::AddParts))
+}
+
+/// A panel group "tab › card".
+fn group(tab: Text, card: Text) -> String {
+    format!("{} › {}", english(tab), english(card))
+}
+
+fn sound_group() -> String {
+    group(Text::TabSound, Text::Sound)
 }
 
 fn stored_added(harness: &Harness<'_, Fixture>, tab: &str) -> Vec<String> {
@@ -5399,9 +5408,9 @@ fn search_parts(harness: &mut Harness<'_, Fixture>, text: &str) {
 }
 
 /// Searches for `name` so its entry is in view, then clicks it.
-fn click_entry(harness: &mut Harness<'_, Fixture>, name: &str) {
+fn click_entry(harness: &mut Harness<'_, Fixture>, group: &str, name: &str) {
     search_parts(harness, &name.to_lowercase());
-    let label = entry_label(name);
+    let label = entry_label(group, name);
     harness.get_by_role_and_label(Role::Button, &label).click();
     harness.run_steps(SETTLE_FRAMES);
 }
@@ -5419,7 +5428,7 @@ fn customise_shows_the_add_parts_panel() {
 fn clicking_an_entry_adds_it_to_the_shown_tab() {
     let mut harness = harness_for_on(Text::TabListen, playing_state());
     start_customising(&mut harness);
-    click_entry(&mut harness, english(Text::Lfe));
+    click_entry(&mut harness, &sound_group(), english(Text::Lfe));
     assert_eq!(
         stored_added(&harness, "tab.listen"),
         ["item.lfe".to_owned()]
@@ -5431,7 +5440,7 @@ fn a_present_entry_is_greyed() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
     start_customising(&mut harness);
     search_parts(&mut harness, "lfe");
-    let label = entry_label(english(Text::Lfe));
+    let label = entry_label(&sound_group(), english(Text::Lfe));
     let entry = harness.get_by_role_and_label(Role::Button, &label);
     assert!(entry.accesskit_node().is_disabled());
     entry.click();
@@ -5450,7 +5459,7 @@ fn an_unavailable_entry_is_marked() {
             .query_by_label(english(Text::NotAvailableNow))
             .is_some()
     );
-    click_entry(&mut harness, english(Text::BassSync));
+    click_entry(&mut harness, &sound_group(), english(Text::BassSync));
     assert_eq!(
         stored_added(&harness, "tab.listen"),
         ["item.sound_detail.bass_sync".to_owned()]
@@ -5461,8 +5470,8 @@ fn an_unavailable_entry_is_marked() {
 fn search_filters_the_list() {
     let mut harness = harness_for_on(Text::TabListen, playing_state());
     start_customising(&mut harness);
-    let lfe = entry_label(english(Text::Lfe));
-    let bass = entry_label(english(Text::Bass));
+    let lfe = entry_label(&sound_group(), english(Text::Lfe));
+    let bass = entry_label(&sound_group(), english(Text::Bass));
     search_parts(&mut harness, "LFE");
     assert!(
         harness
@@ -5486,7 +5495,11 @@ fn search_filters_the_list() {
 fn on_home_a_click_collects() {
     let mut harness = home_with_two_cards();
     start_customising(&mut harness);
-    click_entry(&mut harness, english(Text::Dimmer));
+    click_entry(
+        &mut harness,
+        &group(Text::TabDevice, Text::Device),
+        english(Text::Dimmer),
+    );
     let state = load_state(&state_folder(&harness));
     let collected = state.customisations[TEST_MODEL]
         .collected
@@ -5522,7 +5535,7 @@ fn an_own_part_that_does_not_apply_is_present() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
     start_customising(&mut harness);
     search_parts(&mut harness, "bass sync");
-    let label = entry_label(english(Text::BassSync));
+    let label = entry_label(&sound_group(), english(Text::BassSync));
     let entry = harness.get_by_role_and_label(Role::Button, &label);
     assert!(entry.accesskit_node().is_disabled());
 }
@@ -5547,4 +5560,77 @@ fn listen_names_its_sound_card_beside_a_copied_sound_card() {
             .query_by_label(english(Text::ListenSoundOnHome))
             .is_some()
     );
+}
+
+/// "Remove from tab" also takes off added parts the receiver does not offer right now.
+#[test]
+fn removing_a_copy_takes_parts_not_offered_now() {
+    let mut state = playing_state();
+    state.audio.tone_control = Some(false);
+    let mut harness = harness_for_on(Text::TabListen, state);
+    add_to_tab(
+        &mut harness,
+        DashboardTab::Listen,
+        &CustomKey::Section(SectionId::Sound),
+    );
+    add_to_tab(
+        &mut harness,
+        DashboardTab::Listen,
+        &CustomKey::Item(ItemId::Bass),
+    );
+    pick_from_context_menu(&mut harness, english(Text::Lfe), Text::RemoveFromTab);
+    assert!(stored_added(&harness, "tab.listen").is_empty());
+}
+
+/// The search also matches the card a part belongs to.
+#[test]
+fn searching_a_card_lists_its_rows() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    search_parts(&mut harness, "now playing");
+    let label = entry_label(
+        &group(Text::TabListen, Text::NowPlaying),
+        english(Text::TrackDetails),
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &label)
+            .is_some()
+    );
+}
+
+/// Bass of the Sound card and of zone 2 are told apart by their card.
+#[test]
+fn equal_part_names_are_told_apart_by_their_card() {
+    let mut harness = harness_for_on(Text::TabListen, playing_state());
+    start_customising(&mut harness);
+    search_parts(&mut harness, "bass");
+    let sound = entry_label(&sound_group(), english(Text::Bass));
+    let zone2 = entry_label(&group(Text::TabZone2, Text::Zone2), english(Text::Bass));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &sound)
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &zone2)
+            .is_some()
+    );
+}
+
+#[test]
+fn default_clears_the_copies() {
+    let mut harness = listen_with_lfe_copy();
+    start_customising(&mut harness);
+    harness
+        .get_by_label(english(Text::CustomiseDefault))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_label(english(Text::CustomiseResetConfirm))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(stored_added(&harness, "tab.listen").is_empty());
+    assert!(harness.query_by_label(english(Text::Lfe)).is_none());
 }

@@ -433,7 +433,23 @@ pub fn hides_tab(customisation: Option<&Customisation>, tab: &TabLayout) -> bool
     if !customisation.keeps_tab(tab) {
         return true;
     }
-    has_content(tab) && !has_content(&customisation.visible_tab(tab))
+    // Copies keep a tab on screen although its own parts are hidden.
+    let holds_copies = !copies_on(Some(customisation), tab.tab).is_empty();
+    !holds_copies && has_content(tab) && !has_content(&customisation.visible_tab(tab))
+}
+
+/// Whether taking the copy of `key` off `tab` leaves something to show.
+pub fn can_remove_copy(
+    layout: &[TabLayout],
+    customisation: Option<&Customisation>,
+    tab: DashboardTab,
+    key: &CustomKey,
+) -> bool {
+    let mut after = customisation.cloned().unwrap_or_default();
+    if !after.remove_copy(layout, tab, key) {
+        return true;
+    }
+    leaves_something(layout, &after)
 }
 
 /// Whether hiding `key` leaves something to show; a hidden part can always be shown again.
@@ -446,16 +462,21 @@ pub fn can_hide(
     if !after.hide(key) {
         return true;
     }
-    // Detached sub-sections stand on their own on the screen, so they count here too.
+    leaves_something(layout, &after)
+}
+
+/// Whether `after` still shows anything; detached sub-sections and copies count as they stand
+/// on the screen.
+fn leaves_something(layout: &[TabLayout], after: &Customisation) -> bool {
     let detached: Vec<TabLayout> = layout
         .iter()
         .cloned()
         .map(|tab| {
-            let stored = stored_columns(&after, tab.tab);
+            let stored = stored_columns(after, tab.tab);
             detached_tab(tab, stored)
         })
         .collect();
-    !strictly_visible(&detached, layout, &after).is_empty()
+    !strictly_visible(&detached, layout, after).is_empty()
 }
 
 #[cfg(test)]
@@ -1238,5 +1259,37 @@ mod tests {
                 vec![SectionId::SoundDetails]
             ]
         );
+    }
+
+    /// Taking off the only part left to show is refused, as hiding it would be.
+    #[test]
+    fn the_last_copy_left_cannot_be_removed() {
+        let sound = CustomKey::Section(SectionId::Sound);
+        let mut customisation = adding(DashboardTab::Listen, std::slice::from_ref(&sound));
+        customisation.hide(&sound);
+        customisation.hide(&CustomKey::Section(SectionId::MainZone));
+        assert!(!can_remove_copy(
+            &two_column_layout(),
+            Some(&customisation),
+            DashboardTab::Listen,
+            &sound
+        ));
+        customisation.show(&CustomKey::Section(SectionId::MainZone));
+        assert!(can_remove_copy(
+            &two_column_layout(),
+            Some(&customisation),
+            DashboardTab::Listen,
+            &sound
+        ));
+    }
+
+    /// A tab whose own parts are hidden but that holds a copy is still on screen.
+    #[test]
+    fn a_tab_holding_a_copy_is_not_taken_off() {
+        let sound = CustomKey::Section(SectionId::Sound);
+        let mut customisation = adding(DashboardTab::Listen, std::slice::from_ref(&sound));
+        customisation.hide(&CustomKey::Section(SectionId::MainZone));
+        let listen = tab_in(&two_column_layout(), DashboardTab::Listen);
+        assert!(!hides_tab(Some(&customisation), &listen));
     }
 }

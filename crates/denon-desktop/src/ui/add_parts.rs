@@ -43,26 +43,25 @@ pub fn panel(ui: &mut Ui, edit: &mut Edit, model: &DeviceModel, shown: &TabLayou
             .flatten()
             .filter(|card| !spans_columns(card.id));
         for card in cards {
+            let card_name = edit.name(&CustomKey::Section(card.id));
+            let group = format!("{tab_title} › {card_name}");
             let entries = entries_of(card);
             let shown_entries: Vec<&Entry> = entries
                 .iter()
-                .filter(|entry| matches(&search, tab_title, &edit.name(&entry.key)))
+                .filter(|entry| matches(&search, &group, &edit.name(&entry.key)))
                 .collect();
             if shown_entries.is_empty() {
                 continue;
             }
             ui.add_space(ui.spacing().item_spacing.y);
-            ui.weak(format!(
-                "{tab_title} › {}",
-                edit.name(&CustomKey::Section(card.id))
-            ));
+            ui.weak(&group);
             // The shown tab's own parts are there already, also while they do not apply now.
             let native = tab.tab == shown.tab;
             let offered_card = offered_card(&offered_layout, card);
             for entry in shown_entries {
                 let present = native || is_present(&entry.key, offered_card, &on_tab);
                 let available = offered.contains(&entry.key.key());
-                entry_row(ui, edit, entry, present, available, shown.tab);
+                entry_row(ui, edit, entry, &group, present, available, shown.tab);
             }
         }
     }
@@ -82,12 +81,12 @@ fn search_field(ui: &mut Ui, edit: &Edit) -> String {
     text
 }
 
-/// Case-insensitive part of the entry's name or of its tab's title.
-fn matches(search: &str, tab_title: &str, name: &str) -> bool {
+/// Case-insensitive part of the entry's name or of its group "tab › card".
+fn matches(search: &str, group: &str, name: &str) -> bool {
     let wanted = search.trim().to_lowercase();
     wanted.is_empty()
         || name.to_lowercase().contains(&wanted)
-        || tab_title.to_lowercase().contains(&wanted)
+        || group.to_lowercase().contains(&wanted)
 }
 
 fn entries_of(card: &Section) -> Vec<Entry> {
@@ -132,6 +131,7 @@ fn entry_row(
     ui: &mut Ui,
     edit: &mut Edit,
     entry: &Entry,
+    group: &str,
     present: bool,
     available: bool,
     tab: DashboardTab,
@@ -140,8 +140,9 @@ fn entry_row(
     let name = edit.name(&entry.key);
     ui.horizontal(|ui| {
         ui.add_space(INDENT * entry.depth as f32);
-        // Named with the panel, so a screen reader (and a test) tells it from the row itself.
-        let label = format!("{}: {name}", tr(language, Text::AddParts));
+        // Named with the panel and its card, so a screen reader (and a test) tells it from the
+        // row itself and from a part of the same name on another card (Bass on Sound and zone 2).
+        let label = format!("{}: {group} › {name}", tr(language, Text::AddParts));
         let button = Button::new(RichText::new(name)).frame(false);
         let response = ui.add_enabled(!present, button);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, !present, &label));

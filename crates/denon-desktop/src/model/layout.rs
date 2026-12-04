@@ -567,19 +567,20 @@ fn channel_key(channel: &Channel) -> ChannelKey {
 
 /// Read-only rows are chips; the Signal card shows its chips before its settings.
 fn signal_section(model: &DeviceModel, scope: LayoutScope) -> Section {
+    let chips = signal_chips(&model.state.signal)
+        .into_iter()
+        .map(|(value, _)| ItemId::SignalChip(value));
+    let (settable, read_only) = split_by_control(signal_detail_rows(&model.state.device));
+    let now: Vec<ItemId> = chips.chain(read_only).chain(settable).collect();
     let items = match scope {
-        LayoutScope::Now => {
-            let chips = signal_chips(&model.state.signal)
+        LayoutScope::Now => now,
+        LayoutScope::Possible => with_missing(
+            now,
+            SignalValue::ALL
+                .map(ItemId::SignalChip)
                 .into_iter()
-                .map(|(value, _)| ItemId::SignalChip(value));
-            let (settable, read_only) = split_by_control(signal_detail_rows(&model.state.device));
-            chips.chain(read_only).chain(settable).collect()
-        }
-        LayoutScope::Possible => SignalValue::ALL
-            .map(ItemId::SignalChip)
-            .into_iter()
-            .chain(SIGNAL_KINDS.map(ItemId::DeviceDetail))
-            .collect(),
+                .chain(SIGNAL_KINDS.map(ItemId::DeviceDetail)),
+        ),
     };
     let grids = if scope.keeps(model.state.speaker_map.is_some()) {
         vec![
@@ -594,23 +595,36 @@ fn signal_section(model: &DeviceModel, scope: LayoutScope) -> Section {
 
 /// The Device card shows its settings before its chips.
 fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
-    if scope == LayoutScope::Possible {
-        let items = [ItemId::Dimmer, ItemId::AutoStandby]
-            .into_iter()
-            .chain(DEVICE_KINDS.map(ItemId::DeviceDetail))
-            .chain([ItemId::EcoChip])
-            .chain(ServiceKind::ALL.map(ItemId::Service))
-            .collect();
-        return Section::new(SectionId::Device, items);
-    }
     let (settable, read_only) = split_by_control(device_detail_rows(&model.state.device));
-    let items = [ItemId::Dimmer, ItemId::AutoStandby]
+    let now: Vec<ItemId> = [ItemId::Dimmer, ItemId::AutoStandby]
         .into_iter()
         .chain(settable)
         .chain([ItemId::EcoChip])
         .chain(read_only)
         .collect();
+    let items = match scope {
+        LayoutScope::Now => now,
+        LayoutScope::Possible => with_missing(
+            now,
+            DEVICE_KINDS
+                .map(ItemId::DeviceDetail)
+                .into_iter()
+                .chain(ServiceKind::ALL.map(ItemId::Service)),
+        ),
+    };
     Section::new(SectionId::Device, items)
+}
+
+/// The parts shown now in their usual order, then every other possible one: the catalogue keeps
+/// a card's order where it knows it.
+fn with_missing(now: Vec<ItemId>, every: impl IntoIterator<Item = ItemId>) -> Vec<ItemId> {
+    let mut items = now;
+    for item in every {
+        if !items.contains(&item) {
+            items.push(item);
+        }
+    }
+    items
 }
 
 fn split_by_control(rows: Vec<DetailRow>) -> (Vec<ItemId>, Vec<ItemId>) {
@@ -1323,5 +1337,25 @@ mod tests {
         let catalogue = catalogue(&model_with(1, true, fixture_state()));
         assert!(catalogue.iter().all(|tab| tab.tab != DashboardTab::Zone2));
         assert!(!keys_of(&catalogue).contains(&CustomKey::Item(ItemId::Zone2Line).key()));
+    }
+
+    /// The catalogue lists a card's parts in the card's usual order first.
+    #[test]
+    fn the_catalogue_keeps_the_usual_order() {
+        let model = fixture();
+        for wanted in [DashboardTab::Signal, DashboardTab::Device] {
+            let now = tab(&model, wanted);
+            let possible = catalogue(&model)
+                .into_iter()
+                .find(|layout| layout.tab == wanted)
+                .expect("tab in the catalogue");
+            let now_items = &now.columns[0][0].items;
+            let possible_items = &possible.columns[0][0].items;
+            assert_eq!(
+                &possible_items[..now_items.len()],
+                &now_items[..],
+                "{wanted:?}"
+            );
+        }
     }
 }

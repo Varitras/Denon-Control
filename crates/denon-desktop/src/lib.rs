@@ -23,11 +23,11 @@ use eframe::egui::{Context, Theme, Ui};
 use crate::appearance::{ThemeChoice, clamped_zoom, percent_of};
 use crate::model::action::Action;
 use crate::model::customisation::{
-    Customisation, can_hide, hides_home, hides_tab, reported_model, shown_layout,
+    Customisation, can_hide, can_remove_copy, hides_home, hides_tab, reported_model, shown_layout,
 };
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
-use crate::model::layout::{TabLayout, dashboard_layout};
+use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
 use crate::model::library::LibraryQuestion;
 use crate::model::order::{back_into_card, move_part, place_part, to_other_column};
 use crate::model::sources::SourcesRead;
@@ -400,7 +400,7 @@ impl Dashboard {
                 CustomRequest::Show(part) => customisation.show(&part),
                 CustomRequest::Collect(part) => customisation.collect(&part),
                 CustomRequest::Uncollect(part) => {
-                    let removed = customisation.remove_from_home(&layout, &part);
+                    let removed = customisation.remove_from_home(&catalogue(model), &part);
                     uncollected |= removed;
                     removed
                 }
@@ -434,8 +434,10 @@ impl Dashboard {
                     to_other_column(customisation, &move_layout, shown, &key, skip_hidden)
                 }
                 CustomRequest::AddToTab { key, tab } => customisation.add_to_tab(tab, &key),
+                // The catalogue holds every part, so added parts not offered now go too.
                 CustomRequest::RemoveFromTab { key, tab } => {
-                    customisation.remove_copy(&layout, tab, &key)
+                    can_remove_copy(&layout, Some(customisation), tab, &key)
+                        && customisation.remove_copy(&catalogue(model), tab, &key)
                 }
                 CustomRequest::BackIntoCard { key, shown } => {
                     back_into_card(customisation, shown, &key)
