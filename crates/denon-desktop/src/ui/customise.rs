@@ -11,7 +11,7 @@ use eframe::egui::{
 
 use super::theme::Tokens;
 use super::widgets::check_box;
-use crate::model::customisation::{Customisation, can_collect, can_hide};
+use crate::model::customisation::{Customisation, can_collect, can_hide, can_remove_copy};
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::DeviceModel;
 use crate::model::layout::{
@@ -523,7 +523,10 @@ impl<'a> Edit<'a> {
                     }
                 }
                 if let Some(copy) = self.copy_part.clone() {
-                    if ui.button(tr(self.language, Text::RemoveFromTab)).clicked() {
+                    let removable =
+                        can_remove_copy(&self.layout, self.customisation, self.shown, &copy);
+                    let remove = Button::new(tr(self.language, Text::RemoveFromTab));
+                    if ui.add_enabled(removable, remove).clicked() {
                         let tab = self.shown;
                         self.requests
                             .push(CustomRequest::RemoveFromTab { key: copy, tab });
