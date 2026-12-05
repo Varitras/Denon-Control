@@ -168,9 +168,73 @@ impl Tokens {
 
     /// The colours the user changed in place of the built-in ones: the status colours in both
     /// themes, the base colours of this theme.
-    pub fn with_colours(self, choices: &ColourChoices) -> Self {
-        let _ = choices;
+    pub fn with_colours(mut self, choices: &ColourChoices) -> Self {
+        for colour in StatusColour::ALL {
+            if let Some(chosen) = choices.status.get(colour) {
+                *self.status_slot(colour) = colour_of(chosen);
+            }
+        }
+        let base = *choices.base(self.dark);
+        for colour in BaseColour::ALL {
+            if let Some(chosen) = base.get(colour) {
+                self.set_base(colour, colour_of(chosen));
+            }
+        }
         self
+    }
+
+    /// The colour shown for `colour` now.
+    pub fn base(&self, colour: BaseColour) -> Color32 {
+        match colour {
+            BaseColour::Canvas => self.canvas,
+            BaseColour::Card => self.card,
+            BaseColour::CardBorder => self.card_border,
+            BaseColour::Field => self.field,
+            BaseColour::FieldBorder => self.field_border,
+            BaseColour::Hover => self.hover,
+            BaseColour::Pressed => self.pressed,
+            BaseColour::Text => self.text,
+            BaseColour::TextDim => self.text_dim,
+            BaseColour::TextFaint => self.text_faint,
+        }
+    }
+
+    /// The colour shown for `colour` now.
+    pub fn status(&self, colour: StatusColour) -> Color32 {
+        match colour {
+            StatusColour::Success => self.success,
+            StatusColour::Warning => self.warning,
+            StatusColour::Danger => self.danger,
+        }
+    }
+
+    fn status_slot(&mut self, colour: StatusColour) -> &mut Color32 {
+        match colour {
+            StatusColour::Success => &mut self.success,
+            StatusColour::Warning => &mut self.warning,
+            StatusColour::Danger => &mut self.danger,
+        }
+    }
+
+    fn set_base(&mut self, colour: BaseColour, chosen: Color32) {
+        let slot = match colour {
+            BaseColour::Canvas => &mut self.canvas,
+            BaseColour::Card => &mut self.card,
+            // The lines between parts of a card share the card's border colour, so one choice
+            // recolours both.
+            BaseColour::CardBorder => {
+                self.separator = chosen;
+                &mut self.card_border
+            }
+            BaseColour::Field => &mut self.field,
+            BaseColour::FieldBorder => &mut self.field_border,
+            BaseColour::Hover => &mut self.hover,
+            BaseColour::Pressed => &mut self.pressed,
+            BaseColour::Text => &mut self.text,
+            BaseColour::TextDim => &mut self.text_dim,
+            BaseColour::TextFaint => &mut self.text_faint,
+        };
+        *slot = chosen;
     }
 
     pub fn for_mode(dark: bool) -> Self {
@@ -363,8 +427,8 @@ fn style(tokens: &Tokens) -> Style {
 /// egui's default style.
 pub fn apply(ctx: &Context, dark: bool, appearance: &Appearance) {
     let mut tokens = Tokens::for_mode(dark).with_colours(&appearance.colours);
-    if let Some(Rgb([red, green, blue])) = appearance.accent {
-        tokens = tokens.with_accent(Color32::from_rgb(red, green, blue));
+    if let Some(accent) = appearance.accent {
+        tokens = tokens.with_accent(colour_of(accent));
     }
     ctx.set_zoom_factor(appearance.zoom_factor());
     let style = Arc::new(style(&tokens));
@@ -372,6 +436,10 @@ pub fn apply(ctx: &Context, dark: bool, appearance: &Appearance) {
     ctx.set_style_of(Theme::Light, Arc::clone(&style));
     ctx.set_style_of(Theme::Dark, style);
     ctx.data_mut(|data| data.insert_temp(Id::unique(TOKENS_ID), tokens));
+}
+
+fn colour_of(Rgb([red, green, blue]): Rgb) -> Color32 {
+    Color32::from_rgb(red, green, blue)
 }
 
 #[cfg(test)]
