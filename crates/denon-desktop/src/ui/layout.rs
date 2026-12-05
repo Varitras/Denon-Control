@@ -10,7 +10,7 @@ use super::ViewState;
 use super::add_parts::{self, PANEL_WIDTH};
 use super::customise::{Edit, HIDDEN_OPACITY};
 use super::items::draw_section;
-use super::widgets::{card_gap, notice_line, tab};
+use super::widgets::{CARD_GAP, notice_line, tab};
 use crate::model::action::Action;
 use crate::model::auto_columns::spread_if;
 use crate::model::customisation::shown_layout;
@@ -58,7 +58,7 @@ pub fn show<'a>(
     edit.copy_cards = copies;
     let picked = tab_row(ui, view, edit, &layout, shown);
     edit.on_home = shown == DashboardTab::Home;
-    ui.add_space(card_gap(ui));
+    ui.add_space(CARD_GAP);
     let Some(tab_layout) = layout.iter().find(|tab| tab.tab == shown) else {
         edit.finish_drop(ui);
         return picked;
@@ -107,7 +107,7 @@ fn tab_body(
                 tab_content(ui, model, view, edit, tab_layout, actions);
             });
             if panel_below {
-                ui.add_space(card_gap(ui));
+                ui.add_space(CARD_GAP);
                 add_parts::panel(ui, edit, model, tab_layout);
             }
         });
@@ -181,7 +181,7 @@ fn tab_content(
     if !line_below {
         for section in &spanning {
             draw_section(ui, model, view, edit, section, actions);
-            ui.add_space(card_gap(ui));
+            ui.add_space(CARD_GAP);
         }
     }
     // The real index of each column survives, so a drop area always targets the empty one.
@@ -209,7 +209,7 @@ fn tab_content(
     }
     if line_below {
         for section in &spanning {
-            ui.add_space(card_gap(ui));
+            ui.add_space(CARD_GAP);
             draw_section(ui, model, view, edit, section, actions);
         }
     }
@@ -290,7 +290,7 @@ fn draw_column(
 ) {
     for (index, section) in sections.iter().enumerate() {
         if index > 0 {
-            ui.add_space(card_gap(ui));
+            ui.add_space(CARD_GAP);
         }
         draw_section(ui, model, view, edit, section, actions);
     }
@@ -325,7 +325,7 @@ fn columns_side_by_side(
         let width = ui.available_width().min(CARD_WIDTH);
         column(ui, width, |ui| {
             draw_content(ui, model, view, edit, left, actions);
-            ui.add_space(card_gap(ui));
+            ui.add_space(CARD_GAP);
             draw_content(ui, model, view, edit, right, actions);
         });
         return;

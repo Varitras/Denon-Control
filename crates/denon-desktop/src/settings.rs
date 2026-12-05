@@ -54,7 +54,7 @@ impl<'de> Deserialize<'de> for StartTab {
 }
 
 /// Choices the window remembers between runs; the user's `config.toml` is never rewritten.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DesktopState {
     pub language: Option<Language>,
     /// Whether zone and quick select names from the receiver are shown; `None` until chosen.
@@ -69,6 +69,25 @@ pub struct DesktopState {
     /// What the user hid or collected on Home, by receiver model.
     #[serde(default)]
     pub customisations: BTreeMap<String, Customisation>,
+    /// Where the window was when the app closed; `None` until it closed once.
+    #[serde(
+        default,
+        deserialize_with = "crate::appearance::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub window: Option<SavedWindow>,
+}
+
+/// The window as the user left it, in the screen's logical points (the app's zoom taken out):
+/// its outer top-left corner and its content size before it was maximized.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindow {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 /// A missing or unreadable state file is not an error: the window starts with defaults.
@@ -111,6 +130,13 @@ mod tests {
             start_tab: StartTab::LastUsed,
             appearance: Appearance::default(),
             customisations: BTreeMap::new(),
+            window: Some(SavedWindow {
+                x: 10.0,
+                y: 20.0,
+                width: 900.0,
+                height: 600.0,
+                maximized: true,
+            }),
         };
         save_state(folder.path(), &state).expect("save");
         assert_eq!(load_state(folder.path()), state);
@@ -156,15 +182,15 @@ dashboard_tab = \"sound\"
 
     #[test]
     fn the_appearance_round_trips() {
-        use crate::appearance::{Density, Rgb, ThemeChoice};
+        use crate::appearance::{Rgb, ThemeChoice};
         let folder = tempfile::tempdir().expect("temporary folder");
         let state = DesktopState {
             appearance: Appearance {
                 theme: ThemeChoice::Dark,
                 zoom_percent: 130,
                 accent: Some(Rgb([0xff, 0xd4, 0x00])),
-                density: Density::Compact,
                 auto_columns: false,
+                colours: Default::default(),
             },
             ..DesktopState::default()
         };
@@ -172,6 +198,21 @@ dashboard_tab = \"sound\"
         assert_eq!(load_state(folder.path()), state);
         let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");
         assert!(stored.contains("accent = \"#ffd400\""), "{stored}");
+    }
+
+    #[test]
+    fn chosen_colours_round_trip() {
+        use crate::appearance::{BaseColour, Rgb, StatusColour};
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let mut state = DesktopState::default();
+        let colours = &mut state.appearance.colours;
+        colours
+            .status
+            .set(StatusColour::Warning, Some(Rgb([1, 2, 3])));
+        colours.light.set(BaseColour::Text, Some(Rgb([4, 5, 6])));
+        colours.dark.set(BaseColour::Canvas, Some(Rgb([7, 8, 9])));
+        save_state(folder.path(), &state).expect("save");
+        assert_eq!(load_state(folder.path()), state);
     }
 
     #[test]

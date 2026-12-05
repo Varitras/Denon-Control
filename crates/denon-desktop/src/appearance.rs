@@ -1,5 +1,5 @@
-//! How the window looks, for the whole app: light or dark, zoom, accent colour
-//! and density. Free of egui types; `ui::theme` builds the style from it.
+//! How the window looks, for the whole app: light or dark, zoom and accent
+//! colour. Free of egui types; `ui::theme` builds the style from it.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -14,10 +14,6 @@ const COLOUR_DIGITS: usize = 6;
 
 const PERCENT: f32 = 100.0;
 
-const COMPACT_FACTOR: f32 = 0.75;
-const NORMAL_FACTOR: f32 = 1.0;
-const SPACIOUS_FACTOR: f32 = 1.25;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeChoice {
@@ -26,26 +22,6 @@ pub enum ThemeChoice {
     System,
     Light,
     Dark,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Density {
-    Compact,
-    #[default]
-    Normal,
-    Spacious,
-}
-
-impl Density {
-    /// What spacing is multiplied by; font sizes stay, zoom is for size.
-    pub fn factor(self) -> f32 {
-        match self {
-            Self::Compact => COMPACT_FACTOR,
-            Self::Normal => NORMAL_FACTOR,
-            Self::Spacious => SPACIOUS_FACTOR,
-        }
-    }
 }
 
 /// A colour as red, green and blue, stored as `"#rrggbb"`.
@@ -88,11 +64,186 @@ pub struct Appearance {
         skip_serializing_if = "Option::is_none"
     )]
     pub accent: Option<Rgb>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub density: Density,
     /// A tab with all its cards in the left column spreads them over two when there is room.
     #[serde(default = "spread_by_default", deserialize_with = "lenient_spread")]
     pub auto_columns: bool,
+    /// The theme colours the user changed.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "ColourChoices::is_empty"
+    )]
+    pub colours: ColourChoices,
+}
+
+/// A colour of the light or dark theme the user can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BaseColour {
+    Canvas,
+    Card,
+    CardBorder,
+    Field,
+    FieldBorder,
+    Hover,
+    Pressed,
+    Text,
+    TextDim,
+    TextFaint,
+}
+
+impl BaseColour {
+    pub const ALL: [Self; 10] = [
+        Self::Canvas,
+        Self::Card,
+        Self::CardBorder,
+        Self::Field,
+        Self::FieldBorder,
+        Self::Hover,
+        Self::Pressed,
+        Self::Text,
+        Self::TextDim,
+        Self::TextFaint,
+    ];
+}
+
+/// A status colour, the same in both themes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusColour {
+    Success,
+    Warning,
+    Danger,
+}
+
+impl StatusColour {
+    pub const ALL: [Self; 3] = [Self::Success, Self::Warning, Self::Danger];
+}
+
+/// The base colours chosen for one theme; `None` keeps the built-in colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BaseColours {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<Rgb>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<Rgb>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card_border: Option<Rgb>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<Rgb>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field_border: Option<Rgb>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hover: Option<Rgb>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pressed: Option<Rgb>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<Rgb>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_dim: Option<Rgb>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_faint: Option<Rgb>,
+}
+
+impl BaseColours {
+    pub fn get(&self, colour: BaseColour) -> Option<Rgb> {
+        *self.slot(colour)
+    }
+
+    pub fn set(&mut self, colour: BaseColour, chosen: Option<Rgb>) {
+        *self.slot_mut(colour) = chosen;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn slot(&self, colour: BaseColour) -> &Option<Rgb> {
+        match colour {
+            BaseColour::Canvas => &self.canvas,
+            BaseColour::Card => &self.card,
+            BaseColour::CardBorder => &self.card_border,
+            BaseColour::Field => &self.field,
+            BaseColour::FieldBorder => &self.field_border,
+            BaseColour::Hover => &self.hover,
+            BaseColour::Pressed => &self.pressed,
+            BaseColour::Text => &self.text,
+            BaseColour::TextDim => &self.text_dim,
+            BaseColour::TextFaint => &self.text_faint,
+        }
+    }
+
+    fn slot_mut(&mut self, colour: BaseColour) -> &mut Option<Rgb> {
+        match colour {
+            BaseColour::Canvas => &mut self.canvas,
+            BaseColour::Card => &mut self.card,
+            BaseColour::CardBorder => &mut self.card_border,
+            BaseColour::Field => &mut self.field,
+            BaseColour::FieldBorder => &mut self.field_border,
+            BaseColour::Hover => &mut self.hover,
+            BaseColour::Pressed => &mut self.pressed,
+            BaseColour::Text => &mut self.text,
+            BaseColour::TextDim => &mut self.text_dim,
+            BaseColour::TextFaint => &mut self.text_faint,
+        }
+    }
+}
+
+/// The status colours chosen; `None` keeps the built-in colour of each theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatusColours {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub success: Option<Rgb>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<Rgb>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danger: Option<Rgb>,
+}
+
+impl StatusColours {
+    pub fn get(&self, colour: StatusColour) -> Option<Rgb> {
+        match colour {
+            StatusColour::Success => self.success,
+            StatusColour::Warning => self.warning,
+            StatusColour::Danger => self.danger,
+        }
+    }
+
+    pub fn set(&mut self, colour: StatusColour, chosen: Option<Rgb>) {
+        let slot = match colour {
+            StatusColour::Success => &mut self.success,
+            StatusColour::Warning => &mut self.warning,
+            StatusColour::Danger => &mut self.danger,
+        };
+        *slot = chosen;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Every colour the user changed apart from the accent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ColourChoices {
+    #[serde(skip_serializing_if = "StatusColours::is_empty")]
+    pub status: StatusColours,
+    #[serde(skip_serializing_if = "BaseColours::is_empty")]
+    pub light: BaseColours,
+    #[serde(skip_serializing_if = "BaseColours::is_empty")]
+    pub dark: BaseColours,
+}
+
+impl ColourChoices {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The base colours of the light or the dark theme.
+    pub fn base(&self, dark: bool) -> &BaseColours {
+        if dark { &self.dark } else { &self.light }
+    }
 }
 
 impl Default for Appearance {
@@ -101,8 +252,8 @@ impl Default for Appearance {
             theme: ThemeChoice::System,
             zoom_percent: ZOOM_DEFAULT_PERCENT,
             accent: None,
-            density: Density::Normal,
             auto_columns: spread_by_default(),
+            colours: ColourChoices::default(),
         }
     }
 }
@@ -176,12 +327,5 @@ mod tests {
     fn a_non_finite_zoom_is_the_default() {
         assert_eq!(clamped_zoom(f32::NAN), ZOOM_DEFAULT_PERCENT);
         assert_eq!(clamped_zoom(f32::INFINITY), ZOOM_DEFAULT_PERCENT);
-    }
-
-    #[test]
-    fn density_factors() {
-        assert_eq!(Density::Compact.factor(), 0.75);
-        assert_eq!(Density::Normal.factor(), 1.0);
-        assert_eq!(Density::Spacious.factor(), 1.25);
     }
 }

@@ -14,11 +14,11 @@ use crate::model::setting_control::{Choice, Step};
 use crate::model::steps::Neighbours;
 use crate::text::{Language, tr};
 
-const CARD_MARGIN: i8 = 12;
+const CARD_MARGIN: i8 = 9;
 const CHIP_MARGIN_X: i8 = 8;
 const CHIP_MARGIN_Y: i8 = 3;
 const CHIP_LABEL_GAP: f32 = 6.0;
-const CARD_TITLE_GAP: f32 = 6.0;
+const CARD_TITLE_GAP: f32 = 4.5;
 const SECTION_LABEL_SIZE: f32 = 11.5;
 const STATUS_DOT_DIAMETER: f32 = 9.0;
 const TOGGLE_SIZE: Vec2 = Vec2::new(34.0, 18.0);
@@ -35,8 +35,8 @@ const COMBO_WIDTH: f32 = 170.0;
 
 /// Shown where the receiver has not reported a value yet.
 pub const UNKNOWN_VALUE: &str = "–";
-/// Space between cards in a column at normal density.
-const CARD_GAP: f32 = 12.0;
+/// Space between cards in a column.
+pub const CARD_GAP: f32 = 9.0;
 
 /// A single-line text field whose focus outline stays visible whatever the accent.
 pub fn text_field(ui: &mut Ui, field: TextEdit<'_>) -> Response {
@@ -48,17 +48,6 @@ pub fn text_field(ui: &mut Ui, field: TextEdit<'_>) -> Response {
         ui.add(field)
     })
     .inner
-}
-
-/// `margin` at the chosen density, in whole points as egui's margins are.
-fn scaled_margin(margin: i8, density: f32) -> i8 {
-    // A card margin times a density factor of at most 1.25 stays far inside i8.
-    (f32::from(margin) * density).round() as i8
-}
-
-/// Space between cards in a column at the chosen density.
-pub fn card_gap(ui: &Ui) -> f32 {
-    CARD_GAP * Tokens::get(ui.ctx()).density
 }
 
 #[derive(Clone, Copy)]
@@ -84,11 +73,11 @@ pub fn card<R>(
         .fill(tokens.card)
         .stroke(Stroke::new(1.0, tokens.card_border))
         .corner_radius(RADIUS_WINDOW)
-        .inner_margin(Margin::same(scaled_margin(CARD_MARGIN, tokens.density)))
+        .inner_margin(Margin::same(CARD_MARGIN))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(title).heading());
-            ui.add_space(CARD_TITLE_GAP * tokens.density);
+            ui.add_space(CARD_TITLE_GAP);
             add_contents(ui)
         })
 }

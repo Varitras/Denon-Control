@@ -79,6 +79,7 @@ fn problem_harness(folder: &Path) -> Harness<'static, DenonApp> {
         start_tab: Default::default(),
         appearance: Default::default(),
         customisations: Default::default(),
+        window: None,
     };
     save_state(folder, &state).expect("state");
     let mut harness = harness(DenonApp::start(Ok(folder.to_path_buf()), || {}));
@@ -172,6 +173,7 @@ impl Running {
             start_tab: Default::default(),
             appearance: Default::default(),
             customisations: Default::default(),
+            window: None,
         };
         save_state(folder.path(), &state).expect("state");
         let configuration = Configuration {
@@ -352,6 +354,7 @@ fn a_bridge_without_all_devices_shows_a_plain_message() {
         start_tab: Default::default(),
         appearance: Default::default(),
         customisations: Default::default(),
+        window: None,
     };
     save_state(folder.path(), &state).expect("state");
     let bridge = Bridge::start(Configuration { devices: vec![] }, || {});
@@ -473,6 +476,7 @@ impl Searching {
             start_tab: Default::default(),
             appearance: Default::default(),
             customisations: Default::default(),
+            window: None,
         };
         save_state(folder.path(), &state).expect("state");
         if let Some(file) = file {
@@ -671,6 +675,7 @@ impl Editing {
             start_tab: Default::default(),
             appearance: Default::default(),
             customisations: Default::default(),
+            window: None,
         };
         save_state(folder.path(), &state).expect("state");
         let text: String = devices

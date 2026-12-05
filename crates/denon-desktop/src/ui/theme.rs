@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::appearance::{Appearance, Density, Rgb};
+use crate::appearance::{Appearance, BaseColour, ColourChoices, Rgb, StatusColour};
 
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
@@ -28,9 +28,12 @@ const RADIUS_SMALL: u8 = 3;
 const RADIUS_MENU: u8 = 4;
 pub const RADIUS_WINDOW: u8 = 6;
 
-const ITEM_SPACING: Vec2 = Vec2::new(8.0, 6.0);
-const BUTTON_PADDING: Vec2 = Vec2::new(10.0, 4.0);
-const INTERACT_SIZE: Vec2 = Vec2::new(24.0, 24.0);
+/// Compact spacing for everyone (the density choice was removed).
+const ITEM_SPACING: Vec2 = Vec2::new(6.0, 4.5);
+const BUTTON_PADDING: Vec2 = Vec2::new(7.5, 3.0);
+/// As tall as a padded button (16 points of text and the padding above and below), so a row's
+/// label and its buttons share one centre.
+const INTERACT_SIZE: Vec2 = Vec2::new(18.0, 22.0);
 const WINDOW_MARGIN: i8 = 16;
 const MENU_MARGIN: i8 = 6;
 const TOOLTIP_WIDTH: f32 = 280.0;
@@ -75,8 +78,6 @@ pub struct Tokens {
     pub success: Color32,
     pub warning: Color32,
     pub danger: Color32,
-    /// What spacing is multiplied by (the chosen density).
-    pub density: f32,
 }
 
 impl Tokens {
@@ -101,7 +102,6 @@ impl Tokens {
             success: Color32::from_rgb(86, 190, 120),
             warning: Color32::from_rgb(232, 176, 70),
             danger: Color32::from_rgb(236, 91, 98),
-            density: Density::Normal.factor(),
         }
     }
 
@@ -126,7 +126,6 @@ impl Tokens {
             success: Color32::from_rgb(34, 150, 80),
             warning: Color32::from_rgb(196, 124, 10),
             danger: Color32::from_rgb(208, 52, 62),
-            density: Density::Normal.factor(),
         }
     }
 
@@ -165,6 +164,77 @@ impl Tokens {
         } else {
             self.text
         }
+    }
+
+    /// The colours the user changed in place of the built-in ones: the status colours in both
+    /// themes, the base colours of this theme.
+    pub fn with_colours(mut self, choices: &ColourChoices) -> Self {
+        for colour in StatusColour::ALL {
+            if let Some(chosen) = choices.status.get(colour) {
+                *self.status_slot(colour) = colour_of(chosen);
+            }
+        }
+        let base = *choices.base(self.dark);
+        for colour in BaseColour::ALL {
+            if let Some(chosen) = base.get(colour) {
+                self.set_base(colour, colour_of(chosen));
+            }
+        }
+        self
+    }
+
+    /// The colour shown for `colour` now.
+    pub fn base(&self, colour: BaseColour) -> Color32 {
+        match colour {
+            BaseColour::Canvas => self.canvas,
+            BaseColour::Card => self.card,
+            BaseColour::CardBorder => self.card_border,
+            BaseColour::Field => self.field,
+            BaseColour::FieldBorder => self.field_border,
+            BaseColour::Hover => self.hover,
+            BaseColour::Pressed => self.pressed,
+            BaseColour::Text => self.text,
+            BaseColour::TextDim => self.text_dim,
+            BaseColour::TextFaint => self.text_faint,
+        }
+    }
+
+    /// The colour shown for `colour` now.
+    pub fn status(&self, colour: StatusColour) -> Color32 {
+        match colour {
+            StatusColour::Success => self.success,
+            StatusColour::Warning => self.warning,
+            StatusColour::Danger => self.danger,
+        }
+    }
+
+    fn status_slot(&mut self, colour: StatusColour) -> &mut Color32 {
+        match colour {
+            StatusColour::Success => &mut self.success,
+            StatusColour::Warning => &mut self.warning,
+            StatusColour::Danger => &mut self.danger,
+        }
+    }
+
+    fn set_base(&mut self, colour: BaseColour, chosen: Color32) {
+        let slot = match colour {
+            BaseColour::Canvas => &mut self.canvas,
+            BaseColour::Card => &mut self.card,
+            // The lines between parts of a card share the card's border colour, so one choice
+            // recolours both.
+            BaseColour::CardBorder => {
+                self.separator = chosen;
+                &mut self.card_border
+            }
+            BaseColour::Field => &mut self.field,
+            BaseColour::FieldBorder => &mut self.field_border,
+            BaseColour::Hover => &mut self.hover,
+            BaseColour::Pressed => &mut self.pressed,
+            BaseColour::Text => &mut self.text,
+            BaseColour::TextDim => &mut self.text_dim,
+            BaseColour::TextFaint => &mut self.text_faint,
+        };
+        *slot = chosen;
     }
 
     pub fn for_mode(dark: bool) -> Self {
@@ -341,9 +411,9 @@ fn style(tokens: &Tokens) -> Style {
         ),
     ]
     .into();
-    style.spacing.item_spacing = ITEM_SPACING * tokens.density;
-    style.spacing.button_padding = BUTTON_PADDING * tokens.density;
-    style.spacing.interact_size = INTERACT_SIZE * tokens.density;
+    style.spacing.item_spacing = ITEM_SPACING;
+    style.spacing.button_padding = BUTTON_PADDING;
+    style.spacing.interact_size = INTERACT_SIZE;
     style.spacing.window_margin = Margin::same(WINDOW_MARGIN);
     style.spacing.menu_margin = Margin::same(MENU_MARGIN);
     style.spacing.tooltip_width = TOOLTIP_WIDTH;
@@ -356,17 +426,20 @@ fn style(tokens: &Tokens) -> Style {
 /// egui picks one from the OS appearance, so an OS light/dark switch would otherwise swap in
 /// egui's default style.
 pub fn apply(ctx: &Context, dark: bool, appearance: &Appearance) {
-    let mut tokens = Tokens::for_mode(dark);
-    if let Some(Rgb([red, green, blue])) = appearance.accent {
-        tokens = tokens.with_accent(Color32::from_rgb(red, green, blue));
+    let mut tokens = Tokens::for_mode(dark).with_colours(&appearance.colours);
+    if let Some(accent) = appearance.accent {
+        tokens = tokens.with_accent(colour_of(accent));
     }
-    tokens.density = appearance.density.factor();
     ctx.set_zoom_factor(appearance.zoom_factor());
     let style = Arc::new(style(&tokens));
     ctx.set_theme(ThemePreference::System);
     ctx.set_style_of(Theme::Light, Arc::clone(&style));
     ctx.set_style_of(Theme::Dark, style);
     ctx.data_mut(|data| data.insert_temp(Id::unique(TOKENS_ID), tokens));
+}
+
+pub(crate) fn colour_of(Rgb([red, green, blue]): Rgb) -> Color32 {
+    Color32::from_rgb(red, green, blue)
 }
 
 #[cfg(test)]
@@ -468,24 +541,48 @@ mod tests {
         assert_ne!(tokens.accent_hover, tokens.accent);
     }
 
+    /// The other colours can be changed too.
+    #[test]
+    fn a_chosen_base_colour_replaces_only_its_themes_colour() {
+        let mut appearance = Appearance::default();
+        appearance
+            .colours
+            .dark
+            .set(BaseColour::Card, Some(Rgb([1, 2, 3])));
+        let (_, dark) = tokens_for(&appearance, true);
+        let (_, light) = tokens_for(&appearance, false);
+        assert_eq!(dark.card, Color32::from_rgb(1, 2, 3));
+        assert_eq!(light.card, Tokens::light().card);
+    }
+
+    #[test]
+    fn a_chosen_status_colour_applies_to_both_themes() {
+        let mut appearance = Appearance::default();
+        appearance
+            .colours
+            .status
+            .set(StatusColour::Danger, Some(Rgb([9, 8, 7])));
+        for dark in [true, false] {
+            let (_, tokens) = tokens_for(&appearance, dark);
+            assert_eq!(tokens.danger, Color32::from_rgb(9, 8, 7));
+        }
+    }
+
+    #[test]
+    fn a_chosen_card_border_draws_the_separators_too() {
+        let mut appearance = Appearance::default();
+        appearance
+            .colours
+            .dark
+            .set(BaseColour::CardBorder, Some(Rgb([5, 5, 5])));
+        let (_, tokens) = tokens_for(&appearance, true);
+        assert_eq!(tokens.separator, Color32::from_rgb(5, 5, 5));
+    }
+
     #[test]
     fn no_accent_keeps_the_blue() {
         let (_, tokens) = tokens_for(&Appearance::default(), true);
         assert_eq!(tokens, Tokens::dark());
-    }
-
-    #[test]
-    fn compact_density_shrinks_spacing() {
-        let compact = Appearance {
-            density: Density::Compact,
-            ..Appearance::default()
-        };
-        let (normal_ctx, _) = tokens_for(&Appearance::default(), true);
-        let (compact_ctx, tokens) = tokens_for(&compact, true);
-        let spacing = |ctx: &Context| ctx.global_style().spacing.item_spacing.y;
-        assert!(spacing(&compact_ctx) < spacing(&normal_ctx));
-        assert!(spacing(&compact_ctx) > 0.0);
-        assert_eq!(tokens.density, 0.75);
     }
 
     #[test]

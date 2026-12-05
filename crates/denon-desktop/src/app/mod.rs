@@ -574,6 +574,7 @@ impl DenonApp {
 impl eframe::App for DenonApp {
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.update_state(ctx);
+        self.dashboard.follow_window(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -581,6 +582,7 @@ impl eframe::App for DenonApp {
     }
 
     fn on_exit(&mut self) {
+        self.dashboard.store_window();
         self.close();
     }
 }
