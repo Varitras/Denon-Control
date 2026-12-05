@@ -16,6 +16,62 @@ use crate::text::{Language, Text, tr};
 
 const QUEUE_ID: &str = "heos-queue";
 
+/// One row of the playback group, each a part of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaybackPart {
+    Buttons,
+    Repeat,
+    Shuffle,
+    Position,
+    Queue,
+}
+
+/// Draws one row of the playback group.
+pub fn show_part(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    media: &NowPlaying,
+    language: Language,
+    part: PlaybackPart,
+    actions: &mut Vec<Action>,
+) {
+    let Some(playback) = &model.state.playback else {
+        return;
+    };
+    let pending = model.pending().is_pending(ControlId::Playback);
+    let on_station = media.kind == Some(MediaKind::Station);
+    match part {
+        PlaybackPart::Buttons => {
+            ui.add_enabled_ui(!pending, |ui| {
+                transport_row(ui, playback, on_station, language, actions);
+                if on_station {
+                    let tokens = Tokens::get(ui.ctx());
+                    let note =
+                        RichText::new(tr(language, Text::NotForStation)).color(tokens.text_dim);
+                    ui.label(note);
+                }
+            });
+        }
+        PlaybackPart::Repeat => {
+            ui.add_enabled_ui(!pending, |ui| {
+                repeat_button(ui, playback, language, actions)
+            });
+        }
+        PlaybackPart::Shuffle => {
+            ui.add_enabled_ui(!pending, |ui| {
+                shuffle_row(ui, playback, pending, language, actions)
+            });
+        }
+        PlaybackPart::Position => {
+            let now = ui.input(|input| input.time);
+            if let Some(progress) = model.shown_progress(now) {
+                value_row(ui, tr(language, Text::Position), &progress.clock_text());
+            }
+        }
+        PlaybackPart::Queue => queue(ui, playback, media.queue_id, language),
+    }
+}
+
 pub fn show(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -106,6 +162,16 @@ fn mode_rows(
     language: Language,
     actions: &mut Vec<Action>,
 ) {
+    repeat_button(ui, playback, language, actions);
+    shuffle_row(ui, playback, pending, language, actions);
+}
+
+fn repeat_button(
+    ui: &mut Ui,
+    playback: &HeosPlayback,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
     let Some(mode) = playback.mode else {
         return;
     };
@@ -119,6 +185,18 @@ fn mode_rows(
             steps::next_repeat(mode.repeat),
         )));
     }
+}
+
+fn shuffle_row(
+    ui: &mut Ui,
+    playback: &HeosPlayback,
+    pending: bool,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
+    let Some(mode) = playback.mode else {
+        return;
+    };
     if let Some(shuffle) = toggle_row(ui, tr(language, Text::Shuffle), mode.shuffle, pending) {
         actions.push(Action::Playback(PlaybackCommand::SetShuffle(shuffle)));
     }

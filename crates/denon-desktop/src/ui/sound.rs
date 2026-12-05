@@ -8,7 +8,7 @@ use denon_core::{
 };
 use eframe::egui::{Id, PopupCloseBehavior, Ui};
 
-use super::playback;
+use super::playback::{self, PlaybackPart};
 use super::widgets::{
     StepperLimits, UNKNOWN_VALUE, choice_row, combo_row, combo_row_with, limited_stepper_row,
     section_label, step_row, stepper_row, toggle_row, value_row,
@@ -593,6 +593,37 @@ pub(crate) fn now_playing_info(ui: &mut Ui, model: &DeviceModel, language: Langu
             value_row(ui, tr(language, label), value);
         }
     }
+}
+
+/// One of title, artist, album and station, if HEOS reports it.
+pub(crate) fn track_row(ui: &mut Ui, model: &DeviceModel, language: Language, item: &ItemId) {
+    let Some(media) = &model.state.media else {
+        return;
+    };
+    let (label, value) = match item {
+        ItemId::Song => (Text::Song, &media.song),
+        ItemId::Artist => (Text::Artist, &media.artist),
+        ItemId::Album => (Text::Album, &media.album),
+        ItemId::Station => (Text::Station, &media.station),
+        _ => return,
+    };
+    if let Some(value) = value {
+        value_row(ui, tr(language, label), value);
+    }
+}
+
+/// One row of the playback group; after stop HEOS may report no title while the buttons are
+/// still needed.
+pub(crate) fn playback_part(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    part: PlaybackPart,
+    actions: &mut Vec<Action>,
+) {
+    let empty = NowPlaying::default();
+    let media = model.state.media.as_ref().unwrap_or(&empty);
+    playback::show_part(ui, model, media, language, part, actions);
 }
 
 pub(crate) fn music_source_row(ui: &mut Ui, model: &DeviceModel, language: Language) {

@@ -141,8 +141,17 @@ pub enum ItemId {
     SoundDetail(SoundDetailKind),
     ChannelLevel(ChannelKey),
     NowPlayingInfo,
+    Song,
+    Artist,
+    Album,
+    Station,
     MusicSource,
     Playback,
+    PlaybackButtons,
+    Repeat,
+    Shuffle,
+    Position,
+    Queue,
     Library,
     SignalChip(SignalValue),
     DeviceDetail(DeviceDetailKind),
@@ -163,6 +172,8 @@ pub enum SectionId {
     Zone2,
     ListenSound,
     NowPlaying,
+    TrackDetails,
+    Playback,
     Sound,
     Audyssey,
     SoundDetails,
@@ -175,12 +186,14 @@ pub enum SectionId {
 
 impl SectionId {
     #[cfg(test)]
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::SignalLine,
         Self::MainZone,
         Self::Zone2,
         Self::ListenSound,
         Self::NowPlaying,
+        Self::TrackDetails,
+        Self::Playback,
         Self::Sound,
         Self::Audyssey,
         Self::SoundDetails,
@@ -324,6 +337,7 @@ pub fn parent_card(id: SectionId) -> Option<SectionId> {
             Some(SectionId::Sound)
         }
         SectionId::InputSignal | SectionId::ActiveSpeakers => Some(SectionId::Signal),
+        SectionId::TrackDetails | SectionId::Playback => Some(SectionId::NowPlaying),
         _ => None,
     }
 }
@@ -688,6 +702,8 @@ fn section_name(section: SectionId) -> Text {
         SectionId::Zone2 => Text::Zone2,
         SectionId::ListenSound | SectionId::Sound => Text::Sound,
         SectionId::NowPlaying => Text::NowPlaying,
+        SectionId::TrackDetails => Text::TrackDetails,
+        SectionId::Playback => Text::Playback,
         SectionId::Audyssey => Text::Audyssey,
         SectionId::SoundDetails => Text::SoundDetails,
         SectionId::ChannelLevels => Text::ChannelLevels,
@@ -725,8 +741,17 @@ fn item_name(item: &ItemId) -> PartName {
         ItemId::AudysseyValues | ItemId::AudysseyNote => Text::Audyssey,
         ItemId::SoundDetail(kind) => sound_detail_label(*kind),
         ItemId::NowPlayingInfo => Text::TrackDetails,
+        ItemId::Song => Text::Song,
+        ItemId::Artist => Text::Artist,
+        ItemId::Album => Text::Album,
+        ItemId::Station => Text::Station,
         ItemId::MusicSource => Text::MusicSource,
         ItemId::Playback => Text::Playback,
+        ItemId::PlaybackButtons => Text::PlaybackButtons,
+        ItemId::Repeat => Text::Repeat,
+        ItemId::Shuffle => Text::Shuffle,
+        ItemId::Position => Text::Position,
+        ItemId::Queue => Text::Queue,
         ItemId::Library => Text::LibraryPart,
         ItemId::SignalChip(value) => value.label(),
         ItemId::DeviceDetail(kind) => device_detail_label(*kind),
@@ -782,8 +807,17 @@ fn every_item() -> Vec<ItemId> {
         ItemId::AudysseyValues,
         ItemId::AudysseyNote,
         ItemId::NowPlayingInfo,
+        ItemId::Song,
+        ItemId::Artist,
+        ItemId::Album,
+        ItemId::Station,
         ItemId::MusicSource,
         ItemId::Playback,
+        ItemId::PlaybackButtons,
+        ItemId::Repeat,
+        ItemId::Shuffle,
+        ItemId::Position,
+        ItemId::Queue,
         ItemId::Library,
         ItemId::InputSignalGrid,
         ItemId::ActiveSpeakersGrid,
@@ -978,9 +1012,64 @@ mod tests {
             card(&fixture(), DashboardTab::Listen, SectionId::ListenSound).items,
             [ItemId::ListenSoundMode, ItemId::ListenDiracSlot]
         );
+        let now_playing = card(&fixture(), DashboardTab::Listen, SectionId::NowPlaying);
+        assert!(now_playing.items.is_empty());
+        assert_eq!(ids(&now_playing.subsections), [SectionId::Playback]);
+        assert_eq!(now_playing.subsections[0].items, [ItemId::Library]);
+    }
+
+    /// The rows of "Now playing" in two visible groups, each row on its own.
+    #[test]
+    fn now_playing_groups_its_rows_in_two_sub_sections() {
+        let mut state = fixture_state();
+        state.media = Some(denon_core::NowPlaying {
+            song: Some("Song".to_owned()),
+            artist: Some("Artist".to_owned()),
+            album: Some("Album".to_owned()),
+            source_name: Some("Local Music".to_owned()),
+            ..denon_core::NowPlaying::default()
+        });
+        state.playback = Some(denon_core::HeosPlayback {
+            state: denon_core::PlayState::Play,
+            mode: Some(denon_core::PlayMode {
+                repeat: denon_core::Repeat::Off,
+                shuffle: false,
+            }),
+            progress: Some(denon_core::Progress {
+                position: std::time::Duration::from_secs(1),
+                duration: None,
+            }),
+            queue: Vec::new(),
+            queue_count: 4,
+        });
+        let now_playing = card(
+            &model_with(2, true, state),
+            DashboardTab::Listen,
+            SectionId::NowPlaying,
+        );
         assert_eq!(
-            card(&fixture(), DashboardTab::Listen, SectionId::NowPlaying).items,
-            [ItemId::Library]
+            ids(&now_playing.subsections),
+            [SectionId::TrackDetails, SectionId::Playback]
+        );
+        assert_eq!(
+            now_playing.subsections[0].items,
+            [
+                ItemId::Song,
+                ItemId::Artist,
+                ItemId::Album,
+                ItemId::MusicSource
+            ]
+        );
+        assert_eq!(
+            now_playing.subsections[1].items,
+            [
+                ItemId::PlaybackButtons,
+                ItemId::Repeat,
+                ItemId::Shuffle,
+                ItemId::Position,
+                ItemId::Queue,
+                ItemId::Library
+            ]
         );
     }
 

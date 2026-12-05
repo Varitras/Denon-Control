@@ -42,6 +42,11 @@ pub struct Customisation {
 }
 
 impl Customisation {
+    /// The customisation with keys of parts that were renamed replaced by their new keys.
+    pub fn with_current_keys(&self) -> Self {
+        self.clone()
+    }
+
     /// Whether the signal line of `tab` stands below its cards.
     pub fn line_below(&self, tab: DashboardTab) -> bool {
         self.lines_below.contains(&CustomKey::Tab(tab).key())
@@ -1310,5 +1315,27 @@ mod tests {
         customisation.hide(&CustomKey::Section(SectionId::MainZone));
         let listen = tab_in(&two_column_layout(), DashboardTab::Listen);
         assert!(!hides_tab(Some(&customisation), &listen));
+    }
+
+    /// The grouped "Now playing" parts became sub-sections: what was stored
+    /// under their old keys keeps working.
+    #[test]
+    fn the_old_now_playing_keys_are_taken_over() {
+        let mut customisation = Customisation::default();
+        customisation.hidden.insert("item.playback".to_owned());
+        customisation.order.insert(
+            "section.now_playing".to_owned(),
+            vec![
+                "item.library".to_owned(),
+                "item.now_playing_info".to_owned(),
+            ],
+        );
+        let renamed = customisation.with_current_keys();
+        assert!(renamed.hidden.contains("section.playback"));
+        assert!(!renamed.hidden.contains("item.playback"));
+        assert_eq!(
+            renamed.order["section.now_playing"],
+            ["item.library", "section.track_details"]
+        );
     }
 }

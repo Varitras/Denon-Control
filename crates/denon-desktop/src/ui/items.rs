@@ -5,6 +5,7 @@ use denon_core::Zone;
 use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
 
 use super::customise::Edit;
+use super::playback::PlaybackPart;
 use super::theme::RADIUS_WINDOW;
 use super::theme::Tokens;
 use super::widgets::{UNKNOWN_VALUE, card, focus_ring, section_label, value_rows_marked};
@@ -74,7 +75,9 @@ fn section_look(id: SectionId, as_card: bool) -> SectionLook {
         SectionId::InputSignal
         | SectionId::ActiveSpeakers
         | SectionId::SoundDetails
-        | SectionId::ChannelLevels => SectionLook::Labelled,
+        | SectionId::ChannelLevels
+        | SectionId::TrackDetails
+        | SectionId::Playback => SectionLook::Labelled,
         SectionId::ListenSound
         | SectionId::Sound
         | SectionId::NowPlaying
@@ -144,6 +147,8 @@ fn section_title(id: SectionId, names_listen: bool, as_card: bool) -> Option<Tex
         SectionId::Signal => Some(Text::Signal),
         SectionId::Device => Some(Text::Device),
         SectionId::SoundDetails => Some(Text::SoundDetails),
+        SectionId::TrackDetails => Some(Text::TrackDetails),
+        SectionId::Playback => Some(Text::Playback),
         SectionId::ChannelLevels => Some(Text::ChannelLevels),
         SectionId::InputSignal => Some(Text::InputSignal),
         SectionId::ActiveSpeakers => Some(Text::ActiveSpeakers),
@@ -331,6 +336,20 @@ pub fn draw_item(
         ItemId::NowPlayingInfo => sound::now_playing_info(ui, model, language),
         ItemId::MusicSource => sound::music_source_row(ui, model, language),
         ItemId::Playback => sound::playback_rows(ui, model, language, actions),
+        ItemId::Song | ItemId::Artist | ItemId::Album | ItemId::Station => {
+            sound::track_row(ui, model, language, item);
+        }
+        ItemId::PlaybackButtons => {
+            sound::playback_part(ui, model, language, PlaybackPart::Buttons, actions)
+        }
+        ItemId::Repeat => sound::playback_part(ui, model, language, PlaybackPart::Repeat, actions),
+        ItemId::Shuffle => {
+            sound::playback_part(ui, model, language, PlaybackPart::Shuffle, actions)
+        }
+        ItemId::Position => {
+            sound::playback_part(ui, model, language, PlaybackPart::Position, actions)
+        }
+        ItemId::Queue => sound::playback_part(ui, model, language, PlaybackPart::Queue, actions),
         ItemId::Library => sound::library_row(ui, model, language, actions),
         ItemId::InputSignalGrid => signal::input_signal_grid(ui, model),
         ItemId::ActiveSpeakersGrid => signal::active_speakers_grid(ui, model, language),
@@ -379,6 +398,8 @@ mod tests {
             SectionId::ChannelLevels,
             SectionId::InputSignal,
             SectionId::ActiveSpeakers,
+            SectionId::TrackDetails,
+            SectionId::Playback,
         ] {
             assert_eq!(section_look(id, true), SectionLook::Card, "{id:?}");
         }
