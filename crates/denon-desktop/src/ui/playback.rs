@@ -1,5 +1,5 @@
-//! The HEOS playback row inside "Now playing": transport buttons, repeat and shuffle, the
-//! position and the queue. Draws the model and reports actions, never sends.
+//! The HEOS playback rows inside "Now playing": transport buttons, repeat and shuffle, the
+//! position and the queue, each a part of its own. Draws the model and reports actions, never sends.
 
 use denon_core::{
     HeosPlayback, MediaKind, NowPlaying, PlayState, PlaybackCommand, QueueEntry, Repeat,
@@ -72,33 +72,6 @@ pub fn show_part(
     }
 }
 
-pub fn show(
-    ui: &mut Ui,
-    model: &DeviceModel,
-    media: &NowPlaying,
-    language: Language,
-    actions: &mut Vec<Action>,
-) {
-    let Some(playback) = &model.state.playback else {
-        return;
-    };
-    let pending = model.pending().is_pending(ControlId::Playback);
-    let on_station = media.kind == Some(MediaKind::Station);
-    let now = ui.input(|input| input.time);
-    ui.add_enabled_ui(!pending, |ui| {
-        transport_row(ui, playback, on_station, language, actions);
-        if on_station {
-            let tokens = Tokens::get(ui.ctx());
-            ui.label(RichText::new(tr(language, Text::NotForStation)).color(tokens.text_dim));
-        }
-        mode_rows(ui, playback, pending, language, actions);
-    });
-    if let Some(progress) = model.shown_progress(now) {
-        value_row(ui, tr(language, Text::Position), &progress.clock_text());
-    }
-    queue(ui, playback, media.queue_id, language);
-}
-
 /// "Library…" also off the HEOS source; "Save as favourite" only while a station plays on it,
 /// because HEOS saves only the station it plays. No star glyph: the app's fonts have none.
 pub fn library_row(
@@ -153,17 +126,6 @@ fn transport_row(
             }
         }
     });
-}
-
-fn mode_rows(
-    ui: &mut Ui,
-    playback: &HeosPlayback,
-    pending: bool,
-    language: Language,
-    actions: &mut Vec<Action>,
-) {
-    repeat_button(ui, playback, language, actions);
-    shuffle_row(ui, playback, pending, language, actions);
 }
 
 fn repeat_button(

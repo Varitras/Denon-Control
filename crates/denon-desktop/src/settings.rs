@@ -101,10 +101,18 @@ pub fn load_state(folder: &Path) -> DesktopState {
             return DesktopState::default();
         }
     };
-    toml::from_str(&content).unwrap_or_else(|error| {
+    let state: DesktopState = toml::from_str(&content).unwrap_or_else(|error| {
         tracing::warn!("ignoring invalid {}: {error}", path.display());
         DesktopState::default()
-    })
+    });
+    DesktopState {
+        customisations: state
+            .customisations
+            .iter()
+            .map(|(model, customisation)| (model.clone(), customisation.with_current_keys()))
+            .collect(),
+        ..state
+    }
 }
 
 /// Writes through a temporary file so a crash never leaves a half-written state file.

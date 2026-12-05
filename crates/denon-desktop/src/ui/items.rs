@@ -333,9 +333,7 @@ pub fn draw_item(
         }
         ItemId::SoundDetail(_) => sound::sound_detail_row(ui, model, language, item, actions),
         ItemId::ChannelLevel(key) => sound::channel_level_row(ui, model, language, key, actions),
-        ItemId::NowPlayingInfo => sound::now_playing_info(ui, model, language),
         ItemId::MusicSource => sound::music_source_row(ui, model, language),
-        ItemId::Playback => sound::playback_rows(ui, model, language, actions),
         ItemId::Song | ItemId::Artist | ItemId::Album | ItemId::Station => {
             sound::track_row(ui, model, language, item);
         }

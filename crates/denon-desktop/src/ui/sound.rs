@@ -577,24 +577,6 @@ pub(crate) fn channel_level_row(
     }
 }
 
-/// Title, artist, album and station, as far as HEOS reports them.
-pub(crate) fn now_playing_info(ui: &mut Ui, model: &DeviceModel, language: Language) {
-    let Some(media) = &model.state.media else {
-        return;
-    };
-    let rows = [
-        (Text::Song, &media.song),
-        (Text::Artist, &media.artist),
-        (Text::Album, &media.album),
-        (Text::Station, &media.station),
-    ];
-    for (label, value) in rows {
-        if let Some(value) = value {
-            value_row(ui, tr(language, label), value);
-        }
-    }
-}
-
 /// One of title, artist, album and station, if HEOS reports it.
 pub(crate) fn track_row(ui: &mut Ui, model: &DeviceModel, language: Language, item: &ItemId) {
     let Some(media) = &model.state.media else {
@@ -637,18 +619,6 @@ pub(crate) fn music_source_row(ui: &mut Ui, model: &DeviceModel, language: Langu
     if let Some(source) = source {
         value_row(ui, tr(language, Text::MusicSource), &source);
     }
-}
-
-/// After stop HEOS may report no title while the play button is still needed.
-pub(crate) fn playback_rows(
-    ui: &mut Ui,
-    model: &DeviceModel,
-    language: Language,
-    actions: &mut Vec<Action>,
-) {
-    let empty = NowPlaying::default();
-    let media = model.state.media.as_ref().unwrap_or(&empty);
-    playback::show(ui, model, media, language, actions);
 }
 
 /// The library opens also off the HEOS source.

@@ -832,7 +832,7 @@ mod tests {
                         section(SectionId::MainZone, vec![ItemId::Volume(Zone::Main)]),
                         section(SectionId::ListenSound, vec![ItemId::ListenSoundMode]),
                     ],
-                    vec![section(SectionId::NowPlaying, vec![ItemId::NowPlayingInfo])],
+                    vec![section(SectionId::NowPlaying, vec![ItemId::Library])],
                 ],
             },
             TabLayout {

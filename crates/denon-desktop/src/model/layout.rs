@@ -140,13 +140,11 @@ pub enum ItemId {
     AudysseyNote,
     SoundDetail(SoundDetailKind),
     ChannelLevel(ChannelKey),
-    NowPlayingInfo,
     Song,
     Artist,
     Album,
     Station,
     MusicSource,
-    Playback,
     PlaybackButtons,
     Repeat,
     Shuffle,
@@ -505,26 +503,60 @@ fn listen_sound_section(model: &DeviceModel) -> Section {
     Section::new(SectionId::ListenSound, items)
 }
 
+/// Two groups, each row a part of its own: what is playing, and how to
+/// control it.
 fn now_playing_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let media = model.state.media.as_ref();
-    let has_info = media.is_some_and(|media| {
-        [&media.song, &media.artist, &media.album, &media.station]
-            .iter()
-            .any(|value| value.is_some())
-    });
-    let has_source =
-        media.is_some_and(|media| media.source_name.is_some() || media.source_id.is_some());
-    let has_playback = model.state.playback.is_some();
-    let items = [
-        (has_info, ItemId::NowPlayingInfo),
+    let reported = |value: fn(&denon_core::NowPlaying) -> bool| media.is_some_and(value);
+    let has_source = reported(|media| media.source_name.is_some() || media.source_id.is_some());
+    let track = [
+        (reported(|media| media.song.is_some()), ItemId::Song),
+        (reported(|media| media.artist.is_some()), ItemId::Artist),
+        (reported(|media| media.album.is_some()), ItemId::Album),
+        (reported(|media| media.station.is_some()), ItemId::Station),
         (has_source, ItemId::MusicSource),
-        (has_playback, ItemId::Playback),
+    ];
+    let playback = model.state.playback.as_ref();
+    let controls = [
+        (playback.is_some(), ItemId::PlaybackButtons),
+        (
+            playback.is_some_and(|playback| playback.mode.is_some()),
+            ItemId::Repeat,
+        ),
+        (
+            playback.is_some_and(|playback| playback.mode.is_some()),
+            ItemId::Shuffle,
+        ),
+        (
+            playback.is_some_and(|playback| playback.progress.is_some()),
+            ItemId::Position,
+        ),
+        (
+            playback.is_some_and(|playback| playback.queue_count > 0),
+            ItemId::Queue,
+        ),
         (true, ItemId::Library),
+    ];
+    let group = |id: SectionId, rows: &[(bool, ItemId)]| {
+        let items = rows
+            .iter()
+            .filter(|(shown, _)| scope.keeps(*shown))
+            .map(|(_, item)| item.clone())
+            .collect();
+        Section::new(id, items)
+    };
+    let subsections = [
+        group(SectionId::TrackDetails, &track),
+        group(SectionId::Playback, &controls),
     ]
     .into_iter()
-    .filter_map(|(shown, item)| scope.keeps(shown).then_some(item))
+    .filter(|section| !section.items.is_empty())
     .collect();
-    Section::new(SectionId::NowPlaying, items)
+    Section {
+        id: SectionId::NowPlaying,
+        items: Vec::new(),
+        subsections,
+    }
 }
 
 fn sound_section(model: &DeviceModel, scope: LayoutScope) -> Section {
@@ -740,13 +772,11 @@ fn item_name(item: &ItemId) -> PartName {
         ItemId::Lfe => Text::Lfe,
         ItemId::AudysseyValues | ItemId::AudysseyNote => Text::Audyssey,
         ItemId::SoundDetail(kind) => sound_detail_label(*kind),
-        ItemId::NowPlayingInfo => Text::TrackDetails,
         ItemId::Song => Text::Song,
         ItemId::Artist => Text::Artist,
         ItemId::Album => Text::Album,
         ItemId::Station => Text::Station,
         ItemId::MusicSource => Text::MusicSource,
-        ItemId::Playback => Text::Playback,
         ItemId::PlaybackButtons => Text::PlaybackButtons,
         ItemId::Repeat => Text::Repeat,
         ItemId::Shuffle => Text::Shuffle,
@@ -806,13 +836,11 @@ fn every_item() -> Vec<ItemId> {
         ItemId::Lfe,
         ItemId::AudysseyValues,
         ItemId::AudysseyNote,
-        ItemId::NowPlayingInfo,
         ItemId::Song,
         ItemId::Artist,
         ItemId::Album,
         ItemId::Station,
         ItemId::MusicSource,
-        ItemId::Playback,
         ItemId::PlaybackButtons,
         ItemId::Repeat,
         ItemId::Shuffle,

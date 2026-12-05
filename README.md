@@ -278,7 +278,8 @@ quick select and timer while zone 2 is off).
   EQ (while the receiver offers it) changeable
   and the others shown only. On the Listen tab: what is playing, with the HEOS music source, and while HEOS plays:
   previous, play/pause, stop and next (previous and next not for a station), repeat (off, all,
-  one) and shuffle, the position and the queue. **Library…** there, also while another source
+  one) and shuffle, the position and the queue, in two groups (track details and playback) whose
+  rows you can hide and move one by one when customising. **Library…** there, also while another source
   plays, opens your HEOS favourites, recently played stations and tracks, and playlists: clicking
   an entry plays it, and while the main zone plays another source the app first asks whether to
   switch to NET. A favourite is removed there after a confirmation. Its **Sources** tab lists

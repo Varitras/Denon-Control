@@ -33,13 +33,11 @@ item.subwoofer_mode
 item.lfe
 item.audyssey_values
 item.audyssey_note
-item.now_playing_info
 item.song
 item.artist
 item.album
 item.station
 item.music_source
-item.playback
 item.playback_buttons
 item.repeat
 item.shuffle
