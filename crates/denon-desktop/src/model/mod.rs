@@ -2,6 +2,7 @@
 //! translation of user actions into commands.
 
 pub mod action;
+pub mod auto_columns;
 pub mod customisation;
 pub mod dashboard;
 pub mod device;
