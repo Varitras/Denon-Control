@@ -36,9 +36,27 @@ pub struct Customisation {
     /// add parts panel). Home keeps `collected`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub added: BTreeMap<String, BTreeSet<String>>,
+    /// Tab keys whose signal line stands below the cards instead of above.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub lines_below: BTreeSet<String>,
 }
 
 impl Customisation {
+    /// Whether the signal line of `tab` stands below its cards.
+    pub fn line_below(&self, tab: DashboardTab) -> bool {
+        self.lines_below.contains(&CustomKey::Tab(tab).key())
+    }
+
+    /// Puts the signal line of `tab` below its cards or back above; whether this changed anything.
+    pub fn set_line_below(&mut self, tab: DashboardTab, below: bool) -> bool {
+        let key = CustomKey::Tab(tab).key();
+        if below {
+            self.lines_below.insert(key)
+        } else {
+            self.lines_below.remove(&key)
+        }
+    }
+
     /// Puts a copy of `key` on `tab`; whether this changed anything. Home and whole tabs are not
     /// targets: Home has `collect`.
     pub fn add_to_tab(&mut self, tab: DashboardTab, key: &CustomKey) -> bool {
@@ -156,6 +174,7 @@ impl Customisation {
             && self.order.is_empty()
             && self.columns.is_empty()
             && self.added.is_empty()
+            && self.lines_below.is_empty()
     }
 
     fn keeps_tab(&self, tab: &TabLayout) -> bool {

@@ -230,9 +230,7 @@ pub fn toggle_row(ui: &mut Ui, label: &str, on: bool, pending: bool) -> Option<b
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, label, |ui| {
         let requested = toggle(ui, label, on, enabled);
-        if pending {
-            pending_marker(ui);
-        }
+        pending_slot(ui, pending);
         requested
     })
 }
@@ -241,10 +239,9 @@ pub fn toggle_row(ui: &mut Ui, label: &str, on: bool, pending: bool) -> Option<b
 pub fn stepper_row(ui: &mut Ui, label: &str, value_text: &str, pending: bool) -> StepperResponse {
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, label, |ui| {
-        if pending {
-            pending_marker(ui);
-        }
-        stepper(ui, value_text, enabled)
+        let response = stepper(ui, value_text, enabled);
+        pending_slot(ui, pending);
+        response
     })
 }
 
@@ -285,22 +282,22 @@ pub fn combo_row_with<R>(
     ui.horizontal(|ui| {
         let label_response = ui.label(RichText::new(label).color(tokens.text_dim));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if pending {
-                pending_marker(ui);
-            }
-            ui.add_enabled_ui(!pending, |ui| {
-                // egui's default height (about 200 points) hid the last of eleven sources below
-                // a scroll bar shown only on hover; the window height lets a list show whole.
-                let combo = ComboBox::from_id_salt(id_salt)
-                    .close_behavior(close)
-                    .width(COMBO_WIDTH)
-                    .height(ui.ctx().content_rect().height())
-                    .selected_text(selected_text)
-                    .show_ui(ui, add_choices);
-                combo.response.labelled_by(label_response.id);
-                combo.inner.flatten()
-            })
-            .inner
+            let picked = ui
+                .add_enabled_ui(!pending, |ui| {
+                    // egui's default height (about 200 points) hid the last of eleven sources below
+                    // a scroll bar shown only on hover; the window height lets a list show whole.
+                    let combo = ComboBox::from_id_salt(id_salt)
+                        .close_behavior(close)
+                        .width(COMBO_WIDTH)
+                        .height(ui.ctx().content_rect().height())
+                        .selected_text(selected_text)
+                        .show_ui(ui, add_choices);
+                    combo.response.labelled_by(label_response.id);
+                    combo.inner.flatten()
+                })
+                .inner;
+            pending_slot(ui, pending);
+            picked
         })
         .inner
     })
@@ -364,14 +361,13 @@ pub fn limited_stepper_row(
 ) -> StepperResponse {
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, label, |ui| {
-        if pending {
-            pending_marker(ui);
-        }
         let limits = StepperLimits {
             down: enabled && can_step.down,
             up: enabled && can_step.up,
         };
-        stepper_within(ui, value_text, limits)
+        let response = stepper_within(ui, value_text, limits);
+        pending_slot(ui, pending);
+        response
     })
 }
 
@@ -494,10 +490,23 @@ pub fn labelled_row<R>(ui: &mut Ui, label: &str, add_control: impl FnOnce(&mut U
     .inner
 }
 
-/// Shown beside a control whose command is sent but not yet echoed by the receiver.
-pub fn pending_marker(ui: &mut Ui) {
+/// A slider whose rail shows the whole range, not only the part up to the handle: egui paints
+/// the rail in the resting widget fill, which is the card's.
+pub fn slider(ui: &mut Ui, slider: egui::Slider<'_>) -> Response {
+    let rail = Tokens::get(ui.ctx()).field;
+    ui.scope(|ui| {
+        ui.visuals_mut().widgets.inactive.bg_fill = rail;
+        ui.add(slider)
+    })
+    .inner
+}
+
+/// Shown left of a control whose command is sent but not yet echoed by the receiver. Its room is
+/// kept while nothing waits, so the control beside it does not jump when it comes and goes.
+pub fn pending_slot(ui: &mut Ui, pending: bool) {
     let tokens = Tokens::get(ui.ctx());
-    ui.label(RichText::new(PENDING_MARKER).color(tokens.accent_foreground()));
+    let marker = egui::Label::new(RichText::new(PENDING_MARKER).color(tokens.accent_foreground()));
+    ui.add_visible(pending, marker);
 }
 
 /// Space above a notice inside a dialog.
@@ -872,5 +881,60 @@ mod tests {
             });
             assert!(fills.contains(&tokens.field), "dark={dark}: {fills:?}");
         }
+    }
+
+    /// Dragging the volume slider made the buttons above it jump, because the
+    /// pending marker took its room only while a command was waiting.
+    #[test]
+    fn a_pending_step_keeps_the_buttons_in_place() {
+        let mut harness = harness_with_state(
+            |ui, pending: &mut bool| {
+                stepper_row(ui, "Volume", "-30,0 dB", *pending);
+            },
+            false,
+        );
+        let before = harness.get_by_label(MINUS).rect();
+        *harness.state_mut() = true;
+        harness.run();
+        let after = harness.get_by_label(MINUS).rect();
+        assert_eq!(before, after);
+    }
+
+    /// The empty part of a slider's rail was the card's colour, so the range
+    /// could not be seen.
+    #[test]
+    fn a_slider_rail_shows_the_whole_range() {
+        let tokens = Tokens::dark();
+        let mut harness = harness_with_state(
+            |ui, value: &mut f32| {
+                let named = egui::Slider::new(value, 0.0..=1.0).text("Brightness");
+                slider(ui, named.show_value(false));
+            },
+            0.0_f32,
+        );
+        harness.run();
+        let fills = painted_fills(&harness);
+        assert!(
+            fills.contains(&tokens.field),
+            "{fills:?} {:?}",
+            tokens.field
+        );
+    }
+
+    /// The kept room for the pending marker sits left of a control, so steppers end at the
+    /// row's edge like switches do.
+    #[test]
+    fn a_stepper_ends_at_the_rows_edge_like_a_switch() {
+        let mut harness = harness_with_state(
+            |ui, _: &mut ()| {
+                toggle_row(ui, "Mute", false, false);
+                stepper_row(ui, "Volume", "-30,0 dB", false);
+            },
+            (),
+        );
+        harness.run();
+        let switch = harness.get_by_role(Role::Switch).rect();
+        let plus = harness.get_by_label(PLUS).rect();
+        assert_eq!(switch.right(), plus.right());
     }
 }
