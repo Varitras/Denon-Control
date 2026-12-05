@@ -4760,19 +4760,31 @@ fn zoom_stops_at_the_maximum() {
     assert_eq!(harness.state().dashboard.view.appearance.zoom_percent, 150);
 }
 
+fn row_gap(harness: &Harness<'_, Fixture>) -> f32 {
+    top_of(harness, english(Text::Mute)) - top_of(harness, english(Text::Power))
+}
+
+/// No density choice any more; everyone gets the compact spacing.
 #[test]
-fn a_compact_row_is_lower() {
-    let gap = |harness: &Harness<'_, Fixture>| {
-        top_of(harness, english(Text::Mute)) - top_of(harness, english(Text::Power))
-    };
-    let normal = harness_for(playing_state());
-    let compact = harness_with_state("[appearance]\ndensity = \"compact\"\n");
-    assert!(
-        gap(&compact) < gap(&normal),
-        "{} {}",
-        gap(&compact),
-        gap(&normal)
+fn rows_are_compact_by_default() {
+    let default = harness_for(playing_state());
+    let compact = harness_with_state(
+        "[appearance]
+density = \"compact\"
+",
     );
+    assert_eq!(row_gap(&default), row_gap(&compact));
+}
+
+#[test]
+fn an_old_density_choice_is_ignored() {
+    let default = harness_for(playing_state());
+    let spacious = harness_with_state(
+        "[appearance]
+density = \"spacious\"
+",
+    );
+    assert_eq!(row_gap(&default), row_gap(&spacious));
 }
 
 #[test]
