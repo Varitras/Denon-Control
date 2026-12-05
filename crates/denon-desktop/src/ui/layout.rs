@@ -291,7 +291,8 @@ fn draw_content(
     }
 }
 
-/// Two columns of equal width side by side, the right below the left when narrow.
+/// Two columns of equal width, at most `CARD_WIDTH` each, side by side; the right below the
+/// left when narrow.
 fn columns_side_by_side(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -302,13 +303,16 @@ fn columns_side_by_side(
     actions: &mut Vec<Action>,
 ) {
     if ui.available_width() < STACK_BELOW_WIDTH {
-        draw_content(ui, model, view, edit, left, actions);
-        ui.add_space(card_gap(ui));
-        draw_content(ui, model, view, edit, right, actions);
+        let width = ui.available_width().min(CARD_WIDTH);
+        column(ui, width, |ui| {
+            draw_content(ui, model, view, edit, left, actions);
+            ui.add_space(card_gap(ui));
+            draw_content(ui, model, view, edit, right, actions);
+        });
         return;
     }
     let gap = ui.spacing().item_spacing.x;
-    let width = (ui.available_width() - gap) / TAB_COLUMNS as f32;
+    let width = ((ui.available_width() - gap) / TAB_COLUMNS as f32).min(CARD_WIDTH);
     ui.horizontal_top(|ui| {
         column(ui, width, |ui| {
             draw_content(ui, model, view, edit, left, actions);
