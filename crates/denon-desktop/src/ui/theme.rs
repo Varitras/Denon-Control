@@ -438,7 +438,7 @@ pub fn apply(ctx: &Context, dark: bool, appearance: &Appearance) {
     ctx.data_mut(|data| data.insert_temp(Id::unique(TOKENS_ID), tokens));
 }
 
-fn colour_of(Rgb([red, green, blue]): Rgb) -> Color32 {
+pub(crate) fn colour_of(Rgb([red, green, blue]): Rgb) -> Color32 {
     Color32::from_rgb(red, green, blue)
 }
 
