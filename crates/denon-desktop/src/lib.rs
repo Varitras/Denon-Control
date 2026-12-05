@@ -32,7 +32,9 @@ use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
 use crate::model::library::LibraryQuestion;
 use crate::model::order::{back_into_card, move_part, place_part, to_other_column};
 use crate::model::sources::SourcesRead;
-use crate::settings::{DesktopState, RECEIVER_NAMES_BY_DEFAULT, StartTab, load_state, save_state};
+use crate::settings::{
+    DesktopState, RECEIVER_NAMES_BY_DEFAULT, SavedWindow, StartTab, load_state, save_state,
+};
 use crate::text::Language;
 use crate::ui::customise::{CustomRequest, Edit};
 use crate::ui::device_dialog::DialogKind;
@@ -48,6 +50,9 @@ pub struct Dashboard {
     pub view: ViewState,
     /// What the user hid or collected on Home, by receiver model.
     pub customisations: BTreeMap<String, Customisation>,
+    /// Where the window is, followed every frame and stored with the rest, so the next start
+    /// opens it there.
+    window: Option<SavedWindow>,
     /// The edit mode for hiding parts of the dashboard; not remembered between runs.
     customising: bool,
     /// The tab stored in the state file: a hidden tab looked at while customising never is, and
@@ -123,6 +128,7 @@ impl Dashboard {
                 appearance: stored.appearance,
             },
             customisations: stored.customisations,
+            window: stored.window,
             customising: false,
             remembered_tab: stored.dashboard_tab.unwrap_or_default(),
             settle_pending: true,
@@ -591,6 +597,7 @@ impl Dashboard {
             start_tab: self.view.start_tab,
             appearance: self.view.appearance,
             customisations: self.customisations.clone(),
+            window: self.window,
         };
         if let Err(error) = save_state(&self.state_folder, &state) {
             tracing::warn!(%error, "cannot store the window settings");

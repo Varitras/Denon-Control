@@ -54,7 +54,7 @@ impl<'de> Deserialize<'de> for StartTab {
 }
 
 /// Choices the window remembers between runs; the user's `config.toml` is never rewritten.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DesktopState {
     pub language: Option<Language>,
     /// Whether zone and quick select names from the receiver are shown; `None` until chosen.
@@ -69,6 +69,25 @@ pub struct DesktopState {
     /// What the user hid or collected on Home, by receiver model.
     #[serde(default)]
     pub customisations: BTreeMap<String, Customisation>,
+    /// Where the window was when the app closed; `None` until it closed once.
+    #[serde(
+        default,
+        deserialize_with = "crate::appearance::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub window: Option<SavedWindow>,
+}
+
+/// The window as the user left it, in the screen's logical points (the app's zoom taken out):
+/// its outer top-left corner and its content size before it was maximized.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedWindow {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 /// A missing or unreadable state file is not an error: the window starts with defaults.
@@ -111,6 +130,13 @@ mod tests {
             start_tab: StartTab::LastUsed,
             appearance: Appearance::default(),
             customisations: BTreeMap::new(),
+            window: Some(SavedWindow {
+                x: 10.0,
+                y: 20.0,
+                width: 900.0,
+                height: 600.0,
+                maximized: true,
+            }),
         };
         save_state(folder.path(), &state).expect("save");
         assert_eq!(load_state(folder.path()), state);
