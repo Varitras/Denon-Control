@@ -190,6 +190,7 @@ dashboard_tab = \"sound\"
                 zoom_percent: 130,
                 accent: Some(Rgb([0xff, 0xd4, 0x00])),
                 auto_columns: false,
+                colours: Default::default(),
             },
             ..DesktopState::default()
         };
@@ -197,6 +198,21 @@ dashboard_tab = \"sound\"
         assert_eq!(load_state(folder.path()), state);
         let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");
         assert!(stored.contains("accent = \"#ffd400\""), "{stored}");
+    }
+
+    #[test]
+    fn chosen_colours_round_trip() {
+        use crate::appearance::{BaseColour, Rgb, StatusColour};
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let mut state = DesktopState::default();
+        let colours = &mut state.appearance.colours;
+        colours
+            .status
+            .set(StatusColour::Warning, Some(Rgb([1, 2, 3])));
+        colours.light.set(BaseColour::Text, Some(Rgb([4, 5, 6])));
+        colours.dark.set(BaseColour::Canvas, Some(Rgb([7, 8, 9])));
+        save_state(folder.path(), &state).expect("save");
+        assert_eq!(load_state(folder.path()), state);
     }
 
     #[test]

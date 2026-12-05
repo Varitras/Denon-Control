@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::appearance::{Appearance, Rgb};
+use crate::appearance::{Appearance, BaseColour, ColourChoices, Rgb, StatusColour};
 
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
@@ -164,6 +164,13 @@ impl Tokens {
         } else {
             self.text
         }
+    }
+
+    /// The colours the user changed in place of the built-in ones: the status colours in both
+    /// themes, the base colours of this theme.
+    pub fn with_colours(self, choices: &ColourChoices) -> Self {
+        let _ = choices;
+        self
     }
 
     pub fn for_mode(dark: bool) -> Self {
@@ -355,7 +362,7 @@ fn style(tokens: &Tokens) -> Style {
 /// egui picks one from the OS appearance, so an OS light/dark switch would otherwise swap in
 /// egui's default style.
 pub fn apply(ctx: &Context, dark: bool, appearance: &Appearance) {
-    let mut tokens = Tokens::for_mode(dark);
+    let mut tokens = Tokens::for_mode(dark).with_colours(&appearance.colours);
     if let Some(Rgb([red, green, blue])) = appearance.accent {
         tokens = tokens.with_accent(Color32::from_rgb(red, green, blue));
     }
@@ -464,6 +471,44 @@ mod tests {
         assert_eq!(tokens.accent, Color32::from_rgb(0x20, 0x20, 0x60));
         assert_eq!(tokens.accent_text, Color32::WHITE);
         assert_ne!(tokens.accent_hover, tokens.accent);
+    }
+
+    /// The other colours can be changed too.
+    #[test]
+    fn a_chosen_base_colour_replaces_only_its_themes_colour() {
+        let mut appearance = Appearance::default();
+        appearance
+            .colours
+            .dark
+            .set(BaseColour::Card, Some(Rgb([1, 2, 3])));
+        let (_, dark) = tokens_for(&appearance, true);
+        let (_, light) = tokens_for(&appearance, false);
+        assert_eq!(dark.card, Color32::from_rgb(1, 2, 3));
+        assert_eq!(light.card, Tokens::light().card);
+    }
+
+    #[test]
+    fn a_chosen_status_colour_applies_to_both_themes() {
+        let mut appearance = Appearance::default();
+        appearance
+            .colours
+            .status
+            .set(StatusColour::Danger, Some(Rgb([9, 8, 7])));
+        for dark in [true, false] {
+            let (_, tokens) = tokens_for(&appearance, dark);
+            assert_eq!(tokens.danger, Color32::from_rgb(9, 8, 7));
+        }
+    }
+
+    #[test]
+    fn a_chosen_card_border_draws_the_separators_too() {
+        let mut appearance = Appearance::default();
+        appearance
+            .colours
+            .dark
+            .set(BaseColour::CardBorder, Some(Rgb([5, 5, 5])));
+        let (_, tokens) = tokens_for(&appearance, true);
+        assert_eq!(tokens.separator, Color32::from_rgb(5, 5, 5));
     }
 
     #[test]
