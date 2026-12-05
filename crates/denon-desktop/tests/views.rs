@@ -4730,6 +4730,28 @@ fn open_settings_tab(harness: &mut Harness<'_, Fixture>, tab: Text) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
+/// The language can be chosen in the settings too.
+#[test]
+fn the_language_is_chosen_in_the_settings() {
+    let mut harness = harness_for(playing_state());
+    harness.get_by_label(english(Text::Settings)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::LanguageSetting))
+            .is_some()
+    );
+    harness
+        .get_by_label(english(Text::LanguageNameGerman))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state().dashboard.view.language, Language::German);
+    assert_eq!(
+        load_state(&state_folder(&harness)).language,
+        Some(Language::German)
+    );
+}
+
 /// The settings in tabs.
 #[test]
 fn settings_are_split_into_tabs() {
