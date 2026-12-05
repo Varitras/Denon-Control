@@ -327,6 +327,9 @@ every receiver of the same model, and **Default** sets it up again together with
 start** there chooses the tab the window opens with: **Home** (the default), **Last used** or one
 of the other tabs. If that tab is missing on the receiver shown, the first tab opens.
 
+The window opens at the size and place where you closed it, maximized if it was; on a smaller or
+changed screen it is fitted into the free area.
+
 You can change the order, too. Right-click a row, a section or a tab and choose
 **Move up** or **Move down** (**Move left** or **Move right** for tabs), or press **Customise**
 and drag a row or section by the dots beside its check box, a row that only shows a value or a

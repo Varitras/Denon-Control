@@ -40,6 +40,7 @@ use crate::ui::customise::{CustomRequest, Edit};
 use crate::ui::device_dialog::DialogKind;
 use crate::ui::header::{self, Answer, CustomiseButtons, HeaderRequest};
 use crate::ui::{ViewState, layout, theme};
+use crate::window::remembered_window;
 
 /// What the window remembers while it is open: the device shown, the view settings, what the
 /// user hid per receiver model and whether the edit mode for that is on, and an open
@@ -589,6 +590,19 @@ impl Dashboard {
     }
 
     /// Every remembered choice at once, so storing one keeps the others.
+    /// Follows where the window is, so the next start opens it there.
+    pub fn follow_window(&mut self, ctx: &Context) {
+        let info = ctx.input(|input| input.viewport().clone());
+        self.window = remembered_window(&info, ctx.zoom_factor(), self.window);
+    }
+
+    /// Stores the window's place with the rest; when the app closes.
+    pub fn store_window(&self) {
+        if self.window.is_some() {
+            self.store_state();
+        }
+    }
+
     fn store_state(&self) {
         let state = DesktopState {
             language: Some(self.view.language),

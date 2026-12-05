@@ -50,10 +50,20 @@ pub fn initial_placement(work_area: Rect) -> Placement {
 /// Where a saved window opens again: its size fitted into the free area, its position moved
 /// inside it (the screen may have changed since); without a known area, as it was saved.
 pub fn restored_placement(saved: SavedWindow, work_area: Option<Rect>) -> Placement {
-    let _ = work_area;
+    let position = Pos2::new(saved.x, saved.y);
+    let size = Vec2::new(saved.width, saved.height).max(MINIMUM_SIZE);
+    let Some(work_area) = work_area else {
+        return Placement {
+            position,
+            inner_size: size,
+        };
+    };
+    let room = (work_area.size() - WINDOW_FRAME).max(MINIMUM_SIZE);
+    let inner_size = size.min(room);
+    let last_corner = (work_area.max - (inner_size + WINDOW_FRAME)).max(work_area.min);
     Placement {
-        position: Pos2::ZERO,
-        inner_size: Vec2::new(saved.width, 0.0),
+        position: position.clamp(work_area.min, last_corner),
+        inner_size,
     }
 }
 
@@ -65,8 +75,25 @@ pub fn remembered_window(
     zoom: f32,
     previous: Option<SavedWindow>,
 ) -> Option<SavedWindow> {
-    let _ = (info, zoom);
-    previous
+    if info.minimized == Some(true) {
+        return previous;
+    }
+    let maximized = info.maximized == Some(true);
+    if maximized {
+        return previous.map(|before| SavedWindow {
+            maximized: true,
+            ..before
+        });
+    }
+    let outer = info.outer_rect?;
+    let inner = info.inner_rect?;
+    Some(SavedWindow {
+        x: outer.min.x * zoom,
+        y: outer.min.y * zoom,
+        width: inner.width() * zoom,
+        height: inner.height() * zoom,
+        maximized: false,
+    })
 }
 
 /// Windows reports the free area in pixels; points are pixels at this density.
@@ -138,8 +165,8 @@ fn primary_work_area_in_points() -> Option<Rect> {
 }
 
 /// `work_area` is the free area of the primary screen in points; without it the system places
-/// the window at its initial size.
-pub fn native_options(work_area: Option<Rect>) -> NativeOptions {
+/// the window at its initial size. A `saved` window opens where it was left.
+pub fn native_options(work_area: Option<Rect>, saved: Option<SavedWindow>) -> NativeOptions {
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = BACKENDS;
     let viewport = ViewportBuilder::default()
@@ -147,12 +174,17 @@ pub fn native_options(work_area: Option<Rect>) -> NativeOptions {
         .with_inner_size(INITIAL_SIZE)
         .with_min_inner_size(MINIMUM_SIZE)
         .with_icon(Arc::new(icon()));
-    let viewport = match work_area.map(initial_placement) {
+    let placement = match saved {
+        Some(saved) => Some(restored_placement(saved, work_area)),
+        None => work_area.map(initial_placement),
+    };
+    let viewport = match placement {
         Some(placement) => viewport
             .with_inner_size(placement.inner_size)
             .with_position(placement.position),
         None => viewport,
     };
+    let viewport = viewport.with_maximized(saved.is_some_and(|saved| saved.maximized));
     NativeOptions {
         viewport,
         wgpu_options: egui_wgpu::WgpuConfiguration {
@@ -282,7 +314,7 @@ mod tests {
 
     #[test]
     fn presentation_is_mailbox_with_one_queued_frame() {
-        let options = native_options(None);
+        let options = native_options(None, None);
         let surface = options.wgpu_options.surface;
         assert_eq!(surface.present_mode, wgpu::PresentMode::Mailbox);
         assert_eq!(surface.desired_maximum_frame_latency, Some(1));
@@ -291,7 +323,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_backend_is_dx12() {
-        let options = native_options(None);
+        let options = native_options(None, None);
         let egui_wgpu::WgpuSetup::CreateNew(setup) = options.wgpu_options.wgpu_setup else {
             panic!("a new setup is created");
         };
@@ -336,7 +368,7 @@ mod tests {
 
     #[test]
     fn the_options_open_the_window_at_its_placement() {
-        let viewport = native_options(Some(LOW_SCREEN)).viewport;
+        let viewport = native_options(Some(LOW_SCREEN), None).viewport;
         let placement = initial_placement(LOW_SCREEN);
         assert_eq!(viewport.inner_size, Some(placement.inner_size));
         assert_eq!(viewport.position, Some(placement.position));
@@ -344,7 +376,7 @@ mod tests {
 
     #[test]
     fn the_window_has_a_title_a_minimum_size_and_an_icon() {
-        let viewport = native_options(None).viewport;
+        let viewport = native_options(None, None).viewport;
         assert_eq!(viewport.title.as_deref(), Some(WINDOW_TITLE));
         assert_eq!(viewport.min_inner_size, Some(MINIMUM_SIZE));
         assert!(viewport.icon.is_some());
