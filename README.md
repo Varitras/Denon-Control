@@ -250,7 +250,7 @@ its tab as connecting or waiting, and the app keeps trying. **Set up again** mov
 `config.toml.<seconds>.bak` backup and opens the setup screen.
 
 Each device's dashboard has tabs; the app opens the one chosen in **Settings** (see below). Values that cannot be
-changed appear as small labelled boxes instead of rows, and controls that do not apply right
+changed appear as rows with the value only (no control), and controls that do not apply right
 now are left out (bass and treble while tone control is off, the Audyssey values without a
 calibration, the sound details the current mode does not offer, zone 2's volume, mute, source,
 quick select and timer while zone 2 is off).
@@ -304,20 +304,20 @@ quick select and timer while zone 2 is off).
   selection, front speakers, AirPlay, Spotify Connect, setup lock and menu lock (shown only).
 
 You can hide what you never need: a row or a group of rows that belong together (such as volume
-with its slider, or the Audyssey values), a labelled box, a section or a whole tab. Right-click
+with its slider, or the Audyssey values), a section or a whole tab. Right-click
 anywhere on it, also on its buttons, and choose **Hide**, or press **Customise** in the header:
 every row, section and tab then gets a check box (ticked means shown; a section of one row has
 one check box, unless that row is hidden), hidden parts appear faint and come back when you tick
-them again, and a click on a labelled box hides or shows it. The boxes in the zone 2 line go with
-that line. The sound mode and Dirac slot on Listen and on Sound are hidden separately. **Done**
+them again, and a click on a row that only shows a value hides or shows it. The boxes in the zone
+2 line go with that line. The sound mode and Dirac slot on Listen and on Sound are hidden separately. **Done**
 ends this mode and remembers the tab you opened meanwhile; **Reset** under **Default** shows
 everything again. What you hide applies to every receiver of the same model and is remembered.
 **Customise** is available once the receiver has reported its model, also while it reconnects;
 the last visible part cannot be hidden.
 
 The first tab, **Home**, gathers the parts you use most. At first it holds the main zone and the
-speaker view (the active speakers), and the window opens on it. Right-click a row, a labelled box
-or a section and choose **Add to Home** to add more: Home shows the part under the name of its
+speaker view (the active speakers), and the window opens on it. Right-click a row or a section
+and choose **Add to Home** to add more: Home shows the part under the name of its
 section, and the part stays where it was, too. A section brings all its rows, also rows the
 receiver adds later. On Home, or on a row of a section that is on Home, **Remove from Home**
 takes it off again; Home goes away when it is empty and stays away. What is on Home applies to
@@ -327,11 +327,11 @@ every receiver of the same model, and **Default** sets it up again together with
 start** there chooses the tab the window opens with: **Home** (the default), **Last used** or one
 of the other tabs. If that tab is missing on the receiver shown, the first tab opens.
 
-You can change the order, too. Right-click a row, a section, a labelled box or a tab and choose
-**Move up** or **Move down** (**Move left** or **Move right** for labelled boxes and tabs), or
-press **Customise** and drag a row or section by the dots beside its check box, or a labelled box
-or tab itself, to its new place; a line shows where it will land. Rows stay in their section,
-labelled boxes among the boxes of their section, sections in their tab, tabs in the tab bar;
+You can change the order, too. Right-click a row, a section or a tab and choose
+**Move up** or **Move down** (**Move left** or **Move right** for tabs), or press **Customise**
+and drag a row or section by the dots beside its check box, a row that only shows a value or a
+tab itself, to its new place; a line shows where it will land. Rows stay in their section (rows
+that only show a value stay together), sections in their tab, tabs in the tab bar;
 Home stays first. Home has its own order of sections, while the rows of a section look the same
 everywhere. The order applies to every receiver of the same model, and **Default** resets it
 together with the rest.
@@ -343,6 +343,14 @@ out too and then stands as a section of its own. Without dragging, right-click a
 a part and choose **To the other column**; **Back into the card** puts such a part back into
 its section. On a narrow window the right column moves below the left one. Home has its own columns,
 and **Default** resets them with the rest.
+
+Sections are at most about 460 points wide, so controls stay close to their labels. When the
+window has room for two sections side by side and a tab has all its sections in the left column,
+the app spreads them over both columns, keeping their order (also while you customise); a tab
+with a single large section shows its later parts, such as the speaker grids, as sections of their
+own in the right column. A tab
+where you put sections in the right column keeps your arrangement. **Settings** → **Appearance**
+→ **Two columns when there is room** switches this off.
 
 While you customise, a panel **Add parts** beside the tab lists everything your receiver model
 can show, grouped by tab and section, with a search field. A click puts a copy of the part on the
@@ -358,8 +366,8 @@ Plus and Ctrl + Minus work too and are remembered); an accent colour of your cho
 highlighted tab and selected entries, picked on a colour wheel with a brightness slider or typed
 as a hex code such as `#a3a0d8` (the text on it turns black or white so it stays readable;
 **Default colour** brings the blue back); and the density **Compact**, **Normal** or
-**Spacious**, which changes the spacing but not the font size. **Default** in that window resets
-the appearance.
+**Spacious**, which changes the spacing but not the font size; and **Two columns when there is
+room** (on at first). **Default** in that window resets the appearance.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter

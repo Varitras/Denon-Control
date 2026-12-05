@@ -90,6 +90,9 @@ pub struct Appearance {
     pub accent: Option<Rgb>,
     #[serde(default, deserialize_with = "lenient")]
     pub density: Density,
+    /// A tab with all its cards in the left column spreads them over two when there is room.
+    #[serde(default = "spread_by_default", deserialize_with = "lenient_spread")]
+    pub auto_columns: bool,
 }
 
 impl Default for Appearance {
@@ -99,6 +102,7 @@ impl Default for Appearance {
             zoom_percent: ZOOM_DEFAULT_PERCENT,
             accent: None,
             density: Density::Normal,
+            auto_columns: spread_by_default(),
         }
     }
 }
@@ -113,6 +117,15 @@ impl Appearance {
     pub fn zoom_factor(&self) -> f32 {
         f32::from(self.zoom_percent) / PERCENT
     }
+}
+
+fn spread_by_default() -> bool {
+    true
+}
+
+fn lenient_spread<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    let value = toml::Value::deserialize(deserializer)?;
+    Ok(bool::deserialize(value).unwrap_or_else(|_| spread_by_default()))
 }
 
 fn default_zoom() -> u16 {

@@ -235,10 +235,19 @@ pub fn to_other_column(
     store(customisation, tab, &columns)
 }
 
-/// Whether `key` is a sub-section standing as a card of its own on the `shown` tab.
-pub fn is_detached(layout: &[TabLayout], shown: DashboardTab, key: &CustomKey) -> bool {
+/// Whether `key` is a sub-section the user took out of its card on the `shown` tab; one standing
+/// apart only because two columns spread the tab is not.
+pub fn is_detached(
+    customisation: Option<&Customisation>,
+    layout: &[TabLayout],
+    shown: DashboardTab,
+    key: &CustomKey,
+) -> bool {
     let is_subsection = matches!(key, CustomKey::Section(id) if parent_card(*id).is_some());
-    is_subsection && container_of(layout, shown, key) == Some(Container::Tab(shown))
+    let stored = customisation
+        .and_then(|customisation| customisation.columns.get(&CustomKey::Tab(shown).key()))
+        .is_some_and(|columns| columns.iter().flatten().any(|stored| *stored == key.key()));
+    is_subsection && stored && container_of(layout, shown, key) == Some(Container::Tab(shown))
 }
 
 /// Puts a detached sub-section back into its card, at its usual place there.
@@ -1567,7 +1576,12 @@ mod tests {
             ]
         );
         assert_eq!(subsection_ids(&shown), [SectionId::Audyssey]);
-        assert!(is_detached(&shown, DashboardTab::Sound, &DETAILS));
+        assert!(is_detached(
+            Some(&customisation),
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS
+        ));
     }
 
     #[test]
@@ -1583,7 +1597,12 @@ mod tests {
             subsection_ids(&shown),
             [SectionId::Audyssey, SectionId::SoundDetails]
         );
-        assert!(!is_detached(&shown, DashboardTab::Sound, &DETAILS));
+        assert!(!is_detached(
+            Some(&customisation),
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS
+        ));
     }
 
     #[test]
@@ -1630,7 +1649,12 @@ mod tests {
             subsection_ids(&shown),
             [SectionId::SoundDetails, SectionId::Audyssey]
         );
-        assert!(!is_detached(&shown, DashboardTab::Sound, &DETAILS));
+        assert!(!is_detached(
+            Some(&customisation),
+            &shown,
+            DashboardTab::Sound,
+            &DETAILS
+        ));
     }
 
     #[test]

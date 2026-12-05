@@ -164,6 +164,7 @@ dashboard_tab = \"sound\"
                 zoom_percent: 130,
                 accent: Some(Rgb([0xff, 0xd4, 0x00])),
                 density: Density::Compact,
+                auto_columns: false,
             },
             ..DesktopState::default()
         };

@@ -12,6 +12,7 @@ use super::customise::{Edit, HIDDEN_OPACITY};
 use super::items::draw_section;
 use super::widgets::{card_gap, notice_line, tab};
 use crate::model::action::Action;
+use crate::model::auto_columns::spread_if;
 use crate::model::customisation::shown_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
@@ -22,8 +23,8 @@ use crate::text::{Text, tr};
 
 /// Below this width a tab's two columns are stacked.
 pub const STACK_BELOW_WIDTH: f32 = 900.0;
-/// The single-column tabs stop growing here: rows wider than this are hard to follow.
-const READABLE_WIDTH: f32 = 760.0;
+/// No card grows wider than this: a control far from its label is hard to follow.
+pub const CARD_WIDTH: f32 = 460.0;
 
 /// Draws the tab row and the shown tab; returns the tab the user picked, if any.
 pub fn show<'a>(
@@ -42,8 +43,15 @@ pub fn show<'a>(
     let full = dashboard_layout(model);
     edit.layout = full.clone();
     edit.model = Some(model);
-    edit.move_layout = shown_layout(full.clone(), edit.customisation, true);
-    let layout = shown_layout(full, edit.customisation, edit.editing);
+    edit.spread = view.appearance.auto_columns && ui.available_width() >= STACK_BELOW_WIDTH;
+    edit.move_layout = spread_if(
+        shown_layout(full.clone(), edit.customisation, true),
+        edit.spread,
+    );
+    let layout = spread_if(
+        shown_layout(full, edit.customisation, edit.editing),
+        edit.spread,
+    );
     let shown = shown_tab(view.tab, &layout);
     edit.shown = shown;
     let copies = copy_cards(&edit.layout, &layout, shown);
@@ -204,7 +212,7 @@ fn readable_column(
     sections: &[Section],
     actions: &mut Vec<Action>,
 ) {
-    let width = ui.available_width().min(READABLE_WIDTH);
+    let width = ui.available_width().min(CARD_WIDTH);
     ui.allocate_ui_with_layout(
         vec2(width, ui.available_height()),
         Layout::top_down(Align::Min),
@@ -291,7 +299,8 @@ fn draw_content(
     }
 }
 
-/// Two columns of equal width side by side, the right below the left when narrow.
+/// Two columns of equal width, at most `CARD_WIDTH` each, side by side; the right below the
+/// left when narrow.
 fn columns_side_by_side(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -302,13 +311,16 @@ fn columns_side_by_side(
     actions: &mut Vec<Action>,
 ) {
     if ui.available_width() < STACK_BELOW_WIDTH {
-        draw_content(ui, model, view, edit, left, actions);
-        ui.add_space(card_gap(ui));
-        draw_content(ui, model, view, edit, right, actions);
+        let width = ui.available_width().min(CARD_WIDTH);
+        column(ui, width, |ui| {
+            draw_content(ui, model, view, edit, left, actions);
+            ui.add_space(card_gap(ui));
+            draw_content(ui, model, view, edit, right, actions);
+        });
         return;
     }
     let gap = ui.spacing().item_spacing.x;
-    let width = (ui.available_width() - gap) / TAB_COLUMNS as f32;
+    let width = ((ui.available_width() - gap) / TAB_COLUMNS as f32).min(CARD_WIDTH);
     ui.horizontal_top(|ui| {
         column(ui, width, |ui| {
             draw_content(ui, model, view, edit, left, actions);

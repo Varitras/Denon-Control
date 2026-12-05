@@ -34,6 +34,7 @@ use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::{StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
+use denon_desktop::ui::layout::CARD_WIDTH;
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::Tokens;
 use eframe::egui::accesskit::Toggled;
@@ -1209,7 +1210,7 @@ fn closing_the_preset_dialog_sends_nothing() {
 fn shown_only_details_have_no_combo() {
     let model = with_device_detail(DeviceDetail::VideoProcessing(VideoProcessing::Auto));
     let harness = harness_on(Text::TabSignal, vec![model], WIDE);
-    assert!(reads_as_chip(
+    assert!(reads_as_row(
         &harness,
         english(Text::VideoProcessing),
         english(Text::Automatic)
@@ -2724,25 +2725,26 @@ fn sources_texts_exist_in_german() {
     }
 }
 
-/// A status chip keeps its value right next to its label; a row puts it at the card's edge.
-const CHIP_NEIGHBOUR: f32 = 40.0;
+/// A row puts its value at the card's right edge, far from its label; a chip kept it right next
+/// to the label.
+const LABEL_NEIGHBOUR: f32 = 40.0;
 
-/// Whether a node labelled `value` sits on the line of `label`, right after it.
-fn reads_as_chip(harness: &Harness<'_, Fixture>, label: &str, value: &str) -> bool {
+/// Whether a node labelled `value` sits on the line of `label`, away at the right edge.
+fn reads_as_row(harness: &Harness<'_, Fixture>, label: &str, value: &str) -> bool {
     let label_rect = harness.get_by_label(label).rect();
     harness.query_all_by_label(value).any(|node| {
         let rect = node.rect();
         let same_line = (rect.center().y - label_rect.center().y).abs() < SAME_LINE;
         let gap = rect.left() - label_rect.right();
-        same_line && (0.0..CHIP_NEIGHBOUR).contains(&gap)
+        same_line && gap > LABEL_NEIGHBOUR
     })
 }
 
-/// Read-only values stop looking like settings.
+/// Read-only values are rows like the others, not boxes beside each other.
 #[test]
-fn read_only_signal_values_are_chips() {
+fn read_only_signal_values_are_rows() {
     let harness = harness_for_on(Text::TabSignal, playing_state());
-    assert!(reads_as_chip(
+    assert!(reads_as_row(
         &harness,
         english(Text::InputFormat),
         "Dolby Atmos"
@@ -2750,11 +2752,11 @@ fn read_only_signal_values_are_chips() {
 }
 
 #[test]
-fn read_only_device_values_are_chips() {
+fn read_only_device_values_are_rows() {
     let mut state = playing_state();
     state.device.services.airplay = Some(false);
     let harness = harness_for_on(Text::TabDevice, state);
-    assert!(reads_as_chip(
+    assert!(reads_as_row(
         &harness,
         english(Text::AirPlay),
         english(Text::Off)
@@ -2762,7 +2764,7 @@ fn read_only_device_values_are_chips() {
 }
 
 #[test]
-fn the_dirac_filter_is_a_chip() {
+fn the_dirac_filter_is_a_row() {
     let mut state = playing_state();
     state.audio.dirac_slots.insert(
         1,
@@ -2774,7 +2776,7 @@ fn the_dirac_filter_is_a_chip() {
     );
     let harness = harness_for_on(Text::TabSound, state);
     let value = format!("Bass Control, {}", english(Text::FilterLoaded));
-    assert!(reads_as_chip(&harness, english(Text::DiracFilter), &value));
+    assert!(reads_as_row(&harness, english(Text::DiracFilter), &value));
 }
 
 /// Chips once stretched their column to the rest of the line and pushed the sound column out of
@@ -3402,18 +3404,34 @@ fn the_stacked_listen_tab_keeps_its_gap_when_a_card_is_hidden() {
     assert_eq!(gap_above_now_playing(&harness), before);
 }
 
-/// Without Now playing the Listen tab is one column at the readable width, not half a window.
-#[test]
-fn the_listen_tab_without_now_playing_is_one_column() {
-    let mut harness = harness(vec![living_room()], WIDE);
-    let half = WIDE.x / 2.0;
-    hide(&mut harness, &CustomKey::Section(SectionId::NowPlaying));
+/// The right edge of the main zone card, taken from its mute switch, measured from its title.
+fn main_zone_card_width(harness: &Harness<'_, Fixture>) -> f32 {
+    let title = rect_of(harness, english(Text::MainZone));
     let mute = harness
         .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
         .next()
         .expect("mute switch")
         .rect();
-    assert!(mute.right() > half, "{mute:?}");
+    mute.right() - title.left()
+}
+
+#[test]
+fn a_card_stops_at_the_card_width_beside_another() {
+    let harness = harness(vec![living_room()], WIDE);
+    assert!(main_zone_card_width(&harness) < CARD_WIDTH);
+}
+
+#[test]
+fn a_single_card_stops_at_the_card_width() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    hide(&mut harness, &CustomKey::Section(SectionId::NowPlaying));
+    assert!(main_zone_card_width(&harness) < CARD_WIDTH);
+}
+
+#[test]
+fn stacked_cards_stop_at_the_card_width() {
+    let harness = harness(vec![living_room()], NARROW);
+    assert!(main_zone_card_width(&harness) < CARD_WIDTH);
 }
 
 #[test]
@@ -3976,6 +3994,7 @@ fn the_left_button_moves_the_volume() {
 #[test]
 fn the_audyssey_checkbox_sits_beside_its_first_row() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
+    without_spread(&mut harness);
     start_customising(&mut harness);
     let label = format!(
         "{}: {}",
@@ -4520,6 +4539,7 @@ tabs = [\"tab.sound\", \"tab.listen\", \"tab.signal\", \"tab.zone2\", \"tab.devi
 #[test]
 fn a_card_moves_on_home() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
+    without_spread(&mut harness);
     collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
     collect(&mut harness, &CustomKey::Section(SectionId::Sound));
     open_tab(&mut harness, Text::TabHome);
@@ -4555,11 +4575,11 @@ fn default_clears_the_order() {
 }
 
 #[test]
-fn chips_move_left_and_right() {
+fn read_only_values_move_up_and_down() {
     let mut harness = harness_for_on(Text::TabSignal, playing_state());
     right_click(&mut harness, english(Text::InputFormat));
-    assert!(harness.query_by_label(english(Text::MoveRight)).is_some());
-    assert!(harness.query_by_label(english(Text::MoveDown)).is_none());
+    assert!(harness.query_by_label(english(Text::MoveDown)).is_some());
+    assert!(harness.query_by_label(english(Text::MoveRight)).is_none());
 }
 
 fn handle_label(part: &str) -> String {
@@ -4946,6 +4966,85 @@ fn dragging_straight_down_the_handles_reorders_a_row() {
     assert!(top_of(&harness, english(Text::SubwooferMode)) > top_of(&harness, english(Text::Lfe)));
 }
 
+/// Column moves by hand, as with "Two columns when there is room" switched off; with it on, a
+/// tab whose right column is empty is spread anyway.
+fn without_spread(harness: &mut Harness<'_, Fixture>) {
+    harness.state_mut().dashboard.view.appearance.auto_columns = false;
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// A tab with all its cards in one column spreads them over two when there is
+/// room, unless switched off in Settings.
+fn titles_side_by_side(harness: &Harness<'_, Fixture>, first: Text, second: Text) -> bool {
+    let first = card_title(harness, first);
+    let second = card_title(harness, second);
+    (first.top() - second.top()).abs() < SAME_LINE && first.left() < second.left()
+}
+
+/// A card's title, not the tab of the same name (Sound).
+fn card_title(harness: &Harness<'_, Fixture>, title: Text) -> Rect {
+    harness
+        .get_all_by_label(english(title))
+        .find(|node| node.accesskit_node().role() != Role::Tab)
+        .expect("card title")
+        .rect()
+}
+
+#[test]
+fn home_cards_stand_side_by_side_when_there_is_room() {
+    let harness = home_with_two_cards();
+    assert!(titles_side_by_side(&harness, Text::MainZone, Text::Sound));
+}
+
+#[test]
+fn home_cards_stay_in_one_column_with_two_columns_switched_off() {
+    let mut harness = home_with_two_cards();
+    harness.state_mut().dashboard.view.appearance.auto_columns = false;
+    harness.run_steps(SETTLE_FRAMES);
+    let main_zone = card_title(&harness, Text::MainZone);
+    let sound = card_title(&harness, Text::Sound);
+    assert!(sound.top() > main_zone.bottom(), "{main_zone:?} {sound:?}");
+}
+
+#[test]
+fn customise_shows_the_cards_spread_as_outside_it() {
+    let mut harness = home_with_two_cards();
+    start_customising(&mut harness);
+    assert!(titles_side_by_side(&harness, Text::MainZone, Text::Sound));
+}
+
+/// Moves work on the columns the user sees: the spread right card goes back to the left.
+#[test]
+fn to_the_other_column_moves_a_spread_card_left() {
+    let mut harness = home_with_two_cards();
+    // The card's title, not the tab of the same name.
+    harness
+        .get_all_by_label(english(Text::Sound))
+        .last()
+        .expect("Sound card")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::ToOtherColumn)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        stored_columns(&harness, "tab.home"),
+        [
+            vec!["section.main_zone".to_owned(), "section.sound".to_owned()],
+            Vec::new()
+        ]
+    );
+}
+
+#[test]
+fn two_columns_can_be_switched_off_in_settings() {
+    let mut harness = harness_for(playing_state());
+    harness.get_by_label(english(Text::Settings)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::AutoColumns)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!stored_appearance(&harness).auto_columns);
+}
+
 /// Settings is a dialog of its own, not a drop-down that closes on every click.
 #[test]
 fn settings_open_a_dialog_that_stays_open_after_a_choice() {
@@ -5084,6 +5183,7 @@ fn outside_customise_an_empty_right_column_is_not_drawn() {
 #[test]
 fn customise_shows_a_drop_area_in_the_empty_column() {
     let mut harness = harness_for_on(Text::TabSound, levels_state());
+    without_spread(&mut harness);
     start_customising(&mut harness);
     let drop = rect_of(&harness, english(Text::DropHere));
     assert!(drop.left() > rect_of(&harness, english(Text::SoundMode)).right());
@@ -5092,6 +5192,7 @@ fn customise_shows_a_drop_area_in_the_empty_column() {
 #[test]
 fn dragging_a_card_into_the_drop_area_shows_two_columns() {
     let mut harness = home_with_two_cards();
+    without_spread(&mut harness);
     start_customising(&mut harness);
     let from = centre_of_handle(&harness, english(Text::Sound));
     let to = rect_of(&harness, english(Text::DropHere)).center();
@@ -5108,6 +5209,7 @@ fn dragging_a_card_into_the_drop_area_shows_two_columns() {
 #[test]
 fn to_the_other_column_moves_a_card() {
     let mut harness = home_with_two_cards();
+    without_spread(&mut harness);
     pick_from_context_menu(&mut harness, english(Text::MainZone), Text::ToOtherColumn);
     assert_eq!(
         stored_columns(&harness, "tab.home"),
@@ -5121,6 +5223,7 @@ fn to_the_other_column_moves_a_card() {
 #[test]
 fn to_the_other_column_moves_a_sub_section_out() {
     let mut harness = harness_for_on(Text::TabSound, levels_state());
+    without_spread(&mut harness);
     pick_from_context_menu(
         &mut harness,
         english(Text::ChannelLevels),
@@ -5214,6 +5317,7 @@ fn a_detached_audyssey_part_has_a_title() {
     let mut state = levels_state();
     state.audio.mult_eq = Some(MultEqMode::Known(KnownMultEqMode::Off));
     let mut harness = harness_for_on(Text::TabSound, state);
+    without_spread(&mut harness);
     let before = harness.query_all_by_label(english(Text::Audyssey)).count();
     harness
         .state_mut()
@@ -5241,6 +5345,7 @@ fn a_detached_audyssey_part_has_a_title() {
 #[test]
 fn an_empty_left_column_gets_the_drop_area() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
+    without_spread(&mut harness);
     collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
     collect(&mut harness, &CustomKey::Section(SectionId::Device));
     open_tab(&mut harness, Text::TabHome);

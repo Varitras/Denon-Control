@@ -151,25 +151,14 @@ pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
 }
 
 /// Read-only values as small framed chips in a wrapping line: the dimmed label with its value
-/// right after it, so they do not read as settings.
+/// right after it (the zone 2 line beside its switch).
 pub fn status_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
-    let marked: Vec<(&str, &str, bool)> = chips
-        .iter()
-        .map(|(label, value)| (*label, *value, false))
-        .collect();
-    status_chips_marked(ui, &marked);
-}
-
-/// [`status_chips`] with a faint flag per chip (a hidden chip in edit mode); one response per chip,
-/// for its context menu.
-pub fn status_chips_marked(ui: &mut Ui, chips: &[(&str, &str, bool)]) -> Vec<Response> {
     if chips.is_empty() {
-        return Vec::new();
+        return;
     }
     let tokens = Tokens::get(ui.ctx());
     ui.horizontal_wrapped(|ui| {
-        let mut responses = Vec::new();
-        for (label, value, faint) in chips {
+        for (label, value) in chips {
             let label_text = RichText::new(*label).color(tokens.text_dim);
             let value_text = RichText::new(*value).monospace();
             // A framed chip is not one widget, so the wrapped line would not break before it.
@@ -188,22 +177,32 @@ pub fn status_chips_marked(ui: &mut Ui, chips: &[(&str, &str, bool)]) -> Vec<Res
             // Exactly the measured width: a layout inside would stretch the chip, and with it
             // the column, to the rest of the line.
             let size = Vec2::new(chip_width, ui.spacing().interact_size.y);
-            let chip =
-                ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
-                    if *faint {
-                        ui.multiply_opacity(HIDDEN_OPACITY);
-                    }
-                    frame.show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.x = CHIP_LABEL_GAP;
-                        ui.label(label_text);
-                        ui.label(value_text);
-                    });
+            ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+                frame.show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = CHIP_LABEL_GAP;
+                    ui.label(label_text);
+                    ui.label(value_text);
                 });
-            responses.push(chip.response);
+            });
         }
-        responses
-    })
-    .inner
+    });
+}
+
+/// Read-only values as [`value_row`]s, one below the other (boxes beside each
+/// other looked untidy); `faint` marks a hidden one in edit mode. One response per row, for its
+/// context menu.
+pub fn value_rows_marked(ui: &mut Ui, rows: &[(&str, &str, bool)]) -> Vec<Response> {
+    rows.iter()
+        .map(|(label, value, faint)| {
+            ui.scope(|ui| {
+                if *faint {
+                    ui.multiply_opacity(HIDDEN_OPACITY);
+                }
+                value_row(ui, label, value);
+            })
+            .response
+        })
+        .collect()
 }
 
 fn text_width(ui: &Ui, text: RichText) -> f32 {

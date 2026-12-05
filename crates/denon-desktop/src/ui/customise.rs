@@ -14,9 +14,7 @@ use super::widgets::check_box;
 use crate::model::customisation::{Customisation, can_collect, can_hide, can_remove_copy};
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::DeviceModel;
-use crate::model::layout::{
-    CustomKey, PartName, SectionId, TabLayout, is_chip, parent_card, part_name,
-};
+use crate::model::layout::{CustomKey, PartName, SectionId, TabLayout, parent_card, part_name};
 use crate::model::order::{
     Container, Placement, Step, accepts, accepts_column, can_change_column, can_move, container_of,
     is_detached, slot_of,
@@ -98,6 +96,9 @@ pub struct Edit<'a> {
     pub shown: DashboardTab,
     /// The ordered layout with Home and nothing hidden, which moves work on.
     pub move_layout: Vec<TabLayout>,
+    /// Whether one-column tabs are spread over two this frame (the setting and room for it), so
+    /// moves work on the columns the user sees.
+    pub spread: bool,
     /// The slot a dragged part hovers in this frame.
     drop_target: Option<Placement>,
     /// The cards on the shown tab that are copies from another tab.
@@ -165,6 +166,7 @@ impl<'a> Edit<'a> {
             model: None,
             shown: DashboardTab::default(),
             move_layout: Vec::new(),
+            spread: false,
             drop_target: None,
             copy_cards: BTreeSet::new(),
             copy_part: None,
@@ -378,12 +380,11 @@ impl<'a> Edit<'a> {
                 skip_hidden,
             )
         };
-        let chip = matches!(key, CustomKey::Item(item) if is_chip(model, item));
         Moves {
             offered: true,
             earlier: can(Step::Earlier),
             later: can(Step::Later),
-            sideways: chip || container == Container::TabBar,
+            sideways: container == Container::TabBar,
         }
     }
 
@@ -424,7 +425,7 @@ impl<'a> Edit<'a> {
                 skip_hidden,
             });
         }
-        if is_detached(&self.move_layout, shown, key)
+        if is_detached(self.customisation, &self.move_layout, shown, key)
             && ui.button(tr(self.language, Text::BackIntoCard)).clicked()
         {
             let key = key.clone();
