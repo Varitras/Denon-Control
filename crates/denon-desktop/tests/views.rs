@@ -2877,6 +2877,23 @@ fn listen_shows_the_signal_line() {
     assert!(harness.query_by_label("Dolby Atmos · 48 kHz").is_some());
 }
 
+/// The signal line can go below the cards, still across the whole width.
+#[test]
+fn the_signal_line_moves_below_the_cards() {
+    let mut state = playing_state();
+    state.signal.sample_rate = Some("48 kHz".to_owned());
+    let mut harness = harness_for(state);
+    let line_label = "Dolby Atmos · 48 kHz";
+    pick_from_context_menu(&mut harness, line_label, Text::MoveDown);
+    let line = rect_of(&harness, line_label);
+    let mute = harness
+        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
+        .next()
+        .expect("mute switch")
+        .rect();
+    assert!(line.top() > mute.bottom(), "{line:?} {mute:?}");
+}
+
 #[test]
 fn the_zone2_line_switches_zone2() {
     let mut harness = harness_for(playing_state());

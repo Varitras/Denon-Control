@@ -1308,10 +1308,9 @@ mod tests {
         layout
     }
 
-    /// The signal line spans both Listen columns and is drawn first: it neither moves nor counts
-    /// as a neighbour.
+    /// The signal line spans both Listen columns: it is in no column and no card passes it.
     #[test]
-    fn the_signal_line_is_not_moved_or_passed() {
+    fn the_signal_line_is_not_passed() {
         let layout = with_signal_line();
         let model = test_model();
         let main_zone = CustomKey::Section(SectionId::MainZone);
@@ -1329,6 +1328,50 @@ mod tests {
             Step::Earlier,
             false
         ));
+    }
+
+    /// The signal line goes below the cards and back, across the whole width.
+    #[test]
+    fn the_signal_line_moves_below_the_cards_and_back() {
+        let layout = with_signal_line();
+        let model = test_model();
+        let line = CustomKey::Section(SectionId::SignalLine);
+        let mut customisation = Customisation::default();
+        let can = |customisation: &Customisation, step| {
+            can_move(
+                Some(customisation),
+                &model,
+                &layout,
+                DashboardTab::Listen,
+                &line,
+                step,
+                false,
+            )
+        };
+        assert!(can(&customisation, Step::Later));
+        assert!(!can(&customisation, Step::Earlier));
+        assert!(move_part(
+            &mut customisation,
+            &model,
+            &layout,
+            DashboardTab::Listen,
+            &line,
+            Step::Later,
+            false
+        ));
+        assert!(customisation.line_below(DashboardTab::Listen));
+        assert!(can(&customisation, Step::Earlier));
+        assert!(!can(&customisation, Step::Later));
+        assert!(move_part(
+            &mut customisation,
+            &model,
+            &layout,
+            DashboardTab::Listen,
+            &line,
+            Step::Earlier,
+            false
+        ));
+        assert!(customisation.is_empty());
     }
 
     #[test]
