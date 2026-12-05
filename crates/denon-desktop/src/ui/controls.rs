@@ -176,8 +176,9 @@ pub(crate) fn volume_rows(
             let label = ui.label(RichText::new(tr(language, Text::Volume)).color(tokens.text_dim));
             let step = ui
                 .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let step = stepper(ui, &value_text, enabled);
                     pending_slot(ui, step_pending);
-                    stepper(ui, &value_text, enabled)
+                    step
                 })
                 .inner;
             (label, step)
@@ -330,7 +331,6 @@ pub(crate) fn quick_select_row(
     let current = zone_state(model, zone).quick_select;
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, tr(language, Text::QuickSelect), |ui| {
-        pending_slot(ui, pending);
         // The row lays out right to left, so the last slot goes first.
         for slot in model.quick_select_slots().rev() {
             let label = quick_select_label(model, zone, slot, view.receiver_names);
@@ -350,6 +350,7 @@ pub(crate) fn quick_select_row(
                 actions.push(action);
             }
         }
+        pending_slot(ui, pending);
     });
 }
 

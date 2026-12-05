@@ -239,8 +239,9 @@ pub fn toggle_row(ui: &mut Ui, label: &str, on: bool, pending: bool) -> Option<b
 pub fn stepper_row(ui: &mut Ui, label: &str, value_text: &str, pending: bool) -> StepperResponse {
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, label, |ui| {
+        let response = stepper(ui, value_text, enabled);
         pending_slot(ui, pending);
-        stepper(ui, value_text, enabled)
+        response
     })
 }
 
@@ -281,20 +282,22 @@ pub fn combo_row_with<R>(
     ui.horizontal(|ui| {
         let label_response = ui.label(RichText::new(label).color(tokens.text_dim));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let picked = ui
+                .add_enabled_ui(!pending, |ui| {
+                    // egui's default height (about 200 points) hid the last of eleven sources below
+                    // a scroll bar shown only on hover; the window height lets a list show whole.
+                    let combo = ComboBox::from_id_salt(id_salt)
+                        .close_behavior(close)
+                        .width(COMBO_WIDTH)
+                        .height(ui.ctx().content_rect().height())
+                        .selected_text(selected_text)
+                        .show_ui(ui, add_choices);
+                    combo.response.labelled_by(label_response.id);
+                    combo.inner.flatten()
+                })
+                .inner;
             pending_slot(ui, pending);
-            ui.add_enabled_ui(!pending, |ui| {
-                // egui's default height (about 200 points) hid the last of eleven sources below
-                // a scroll bar shown only on hover; the window height lets a list show whole.
-                let combo = ComboBox::from_id_salt(id_salt)
-                    .close_behavior(close)
-                    .width(COMBO_WIDTH)
-                    .height(ui.ctx().content_rect().height())
-                    .selected_text(selected_text)
-                    .show_ui(ui, add_choices);
-                combo.response.labelled_by(label_response.id);
-                combo.inner.flatten()
-            })
-            .inner
+            picked
         })
         .inner
     })
@@ -358,12 +361,13 @@ pub fn limited_stepper_row(
 ) -> StepperResponse {
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, label, |ui| {
-        pending_slot(ui, pending);
         let limits = StepperLimits {
             down: enabled && can_step.down,
             up: enabled && can_step.up,
         };
-        stepper_within(ui, value_text, limits)
+        let response = stepper_within(ui, value_text, limits);
+        pending_slot(ui, pending);
+        response
     })
 }
 
@@ -497,7 +501,7 @@ pub fn slider(ui: &mut Ui, slider: egui::Slider<'_>) -> Response {
     .inner
 }
 
-/// Shown beside a control whose command is sent but not yet echoed by the receiver. Its room is
+/// Shown left of a control whose command is sent but not yet echoed by the receiver. Its room is
 /// kept while nothing waits, so the control beside it does not jump when it comes and goes.
 pub fn pending_slot(ui: &mut Ui, pending: bool) {
     let tokens = Tokens::get(ui.ctx());
