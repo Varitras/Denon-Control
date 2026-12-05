@@ -17,7 +17,7 @@ use crate::model::device::DeviceModel;
 use crate::model::layout::{CustomKey, PartName, SectionId, TabLayout, parent_card, part_name};
 use crate::model::order::{
     Container, Placement, Step, accepts, accepts_column, can_change_column, can_move, container_of,
-    is_detached, slot_of,
+    is_detached, slot_of, spans_on,
 };
 use crate::text::{Language, Text, tr};
 
@@ -365,9 +365,6 @@ impl<'a> Edit<'a> {
         let Some(model) = self.model else {
             return Moves::NONE;
         };
-        let Some(container) = container_of(&self.move_layout, self.shown, key) else {
-            return Moves::NONE;
-        };
         let skip_hidden = self.skips_hidden();
         let can = |step| {
             can_move(
@@ -380,11 +377,16 @@ impl<'a> Edit<'a> {
                 skip_hidden,
             )
         };
+        let spans = spans_on(&self.move_layout, self.shown, key);
+        let container = container_of(&self.move_layout, self.shown, key);
+        if container.is_none() && !spans {
+            return Moves::NONE;
+        }
         Moves {
             offered: true,
             earlier: can(Step::Earlier),
             later: can(Step::Later),
-            sideways: container == Container::TabBar,
+            sideways: container == Some(Container::TabBar),
         }
     }
 

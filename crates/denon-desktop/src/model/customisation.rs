@@ -47,6 +47,16 @@ impl Customisation {
         self.lines_below.contains(&CustomKey::Tab(tab).key())
     }
 
+    /// Puts the signal line of `tab` below its cards or back above; whether this changed anything.
+    pub fn set_line_below(&mut self, tab: DashboardTab, below: bool) -> bool {
+        let key = CustomKey::Tab(tab).key();
+        if below {
+            self.lines_below.insert(key)
+        } else {
+            self.lines_below.remove(&key)
+        }
+    }
+
     /// Puts a copy of `key` on `tab`; whether this changed anything. Home and whole tabs are not
     /// targets: Home has `collect`.
     pub fn add_to_tab(&mut self, tab: DashboardTab, key: &CustomKey) -> bool {

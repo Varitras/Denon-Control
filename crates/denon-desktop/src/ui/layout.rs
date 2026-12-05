@@ -163,7 +163,7 @@ enum ColumnContent<'a> {
 }
 
 /// One column at a readable width; two columns side by side, stacked when narrow. Sections that
-/// span the columns (the signal line) come first; a column the user emptied takes no room, except
+/// span the columns (the signal line) come first, or last where the user put them below; a column the user emptied takes no room, except
 /// that customising shows an empty right column as a drop area.
 fn tab_content(
     ui: &mut Ui,
@@ -175,9 +175,14 @@ fn tab_content(
 ) {
     let (spanning, columns) = split_spanning(&tab_layout.columns);
     let offers_drop_area = edit.editing && columns.len() == TAB_COLUMNS;
-    for section in &spanning {
-        draw_section(ui, model, view, edit, section, actions);
-        ui.add_space(card_gap(ui));
+    let line_below = edit
+        .customisation
+        .is_some_and(|customisation| customisation.line_below(tab_layout.tab));
+    if !line_below {
+        for section in &spanning {
+            draw_section(ui, model, view, edit, section, actions);
+            ui.add_space(card_gap(ui));
+        }
     }
     // The real index of each column survives, so a drop area always targets the empty one.
     let filled: Vec<(usize, &[Section])> = columns
@@ -200,6 +205,12 @@ fn tab_content(
             for (_, sections) in &filled {
                 draw_column(ui, model, view, edit, sections, actions);
             }
+        }
+    }
+    if line_below {
+        for section in &spanning {
+            ui.add_space(card_gap(ui));
+            draw_section(ui, model, view, edit, section, actions);
         }
     }
 }

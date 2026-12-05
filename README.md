@@ -256,7 +256,7 @@ calibration, the sound details the current mode does not offer, zone 2's volume,
 quick select and timer while zone 2 is off).
 
 - **Listen:** what arrives (input format, sample rate, channel layout and output resolution in
-  one line); power, volume (slider and steps), mute, source, quick select and sleep timer of the
+  one line across the tab, above the sections or, with **Move down** in its menu, below them); power, volume (slider and steps), mute, source, quick select and sleep timer of the
   main zone (the source list ends with the sources hidden on the receiver); a zone 2 line with
   its switch and, while it is on, its source and volume; the sound mode and Dirac slot; and what
   is playing, with the playback controls and **Library…** (both described under Sound). In a

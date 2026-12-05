@@ -128,9 +128,37 @@ pub fn can_move(
     step: Step,
     skip_hidden: bool,
 ) -> bool {
+    if spans_on(layout, shown, key) {
+        return line_target(customisation, shown, step).is_some();
+    }
     let visible = visible_keys(layout, customisation, shown);
     let hidden = |part: &CustomKey| !visible.contains(&part.key());
     moved_columns(model, layout, shown, key, step, skip_hidden, hidden).is_some()
+}
+
+/// Whether `key` is a part spanning both columns on the `shown` tab (the signal line), or a row
+/// inside it: such a part moves between above and below the cards, not among them.
+pub fn spans_on(layout: &[TabLayout], shown: DashboardTab, key: &CustomKey) -> bool {
+    let Some(tab) = layout.iter().find(|tab| tab.tab == shown) else {
+        return false;
+    };
+    tab.columns
+        .iter()
+        .flatten()
+        .filter(|card| spans_columns(card.id))
+        .any(|card| *key == CustomKey::Section(card.id) || parent_section(card, key).is_some())
+}
+
+/// Where a step puts the signal line of `shown`: below the cards for `Later`, above for
+/// `Earlier`; `None` when it stands there already.
+fn line_target(
+    customisation: Option<&Customisation>,
+    shown: DashboardTab,
+    step: Step,
+) -> Option<bool> {
+    let below = customisation.is_some_and(|customisation| customisation.line_below(shown));
+    let wanted = step == Step::Later;
+    (wanted != below).then_some(wanted)
 }
 
 /// Moves `key` just past its nearest neighbour of the same kind (row, chip, sub-section, card, tab);
@@ -145,6 +173,10 @@ pub fn move_part(
     step: Step,
     skip_hidden: bool,
 ) -> bool {
+    if spans_on(layout, shown, key) {
+        return line_target(Some(customisation), shown, step)
+            .is_some_and(|below| customisation.set_line_below(shown, below));
+    }
     let visible = visible_keys(layout, Some(customisation), shown);
     let hidden = |part: &CustomKey| !visible.contains(&part.key());
     let Some((container, columns)) =
