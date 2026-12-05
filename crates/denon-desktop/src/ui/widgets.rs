@@ -494,6 +494,11 @@ pub fn labelled_row<R>(ui: &mut Ui, label: &str, add_control: impl FnOnce(&mut U
     .inner
 }
 
+/// A slider whose rail shows the whole range, not only the part up to the handle.
+pub fn slider(ui: &mut Ui, slider: egui::Slider<'_>) -> Response {
+    ui.add(slider)
+}
+
 /// Shown beside a control whose command is sent but not yet echoed by the receiver.
 pub fn pending_marker(ui: &mut Ui) {
     let tokens = Tokens::get(ui.ctx());
@@ -872,5 +877,36 @@ mod tests {
             });
             assert!(fills.contains(&tokens.field), "dark={dark}: {fills:?}");
         }
+    }
+
+    /// Dragging the volume slider made the buttons above it jump, because the
+    /// pending marker took its room only while a command was waiting.
+    #[test]
+    fn a_pending_step_keeps_the_buttons_in_place() {
+        let mut harness = harness_with_state(
+            |ui, pending: &mut bool| {
+                stepper_row(ui, "Volume", "-30,0 dB", *pending);
+            },
+            false,
+        );
+        let before = harness.get_by_label(MINUS).rect();
+        *harness.state_mut() = true;
+        harness.run();
+        let after = harness.get_by_label(MINUS).rect();
+        assert_eq!(before, after);
+    }
+
+    /// The empty part of a slider's rail was the card's colour, so the range
+    /// could not be seen.
+    #[test]
+    fn a_slider_rail_shows_the_whole_range() {
+        let tokens = Tokens::dark();
+        let harness = harness_with_state(
+            |ui, value: &mut f32| {
+                slider(ui, egui::Slider::new(value, 0.0..=1.0).show_value(false));
+            },
+            0.0_f32,
+        );
+        assert!(painted_fills(&harness).contains(&tokens.field));
     }
 }
