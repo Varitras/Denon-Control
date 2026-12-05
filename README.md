@@ -323,8 +323,8 @@ receiver adds later. On Home, or on a row of a section that is on Home, **Remove
 takes it off again; Home goes away when it is empty and stays away. What is on Home applies to
 every receiver of the same model, and **Default** sets it up again together with what you hid.
 
-**Settings** opens a window with the settings that are remembered between runs. **Open at
-start** there chooses the tab the window opens with: **Home** (the default), **Last used** or one
+**Settings** opens a window with the settings that are remembered between runs, in three tabs:
+**General**, **Appearance** and **Colours**. **Open at start** under **General** chooses the tab the window opens with: **Home** (the default), **Last used** or one
 of the other tabs. If that tab is missing on the receiver shown, the first tab opens.
 
 The window opens at the size and place where you closed it, maximized if it was; on a smaller or
@@ -365,12 +365,17 @@ tab. **Default** removes the copies with the rest.
 
 **Settings** → **Appearance** changes how the whole window looks: **As Windows** (follows the
 Windows light or dark mode, as before), **Light** or **Dark**; the zoom from 80 % to 150 % (Ctrl +
-Plus and Ctrl + Minus work too and are remembered); an accent colour of your choice for the
-highlighted tab and selected entries, picked on a colour wheel with a brightness slider or typed
-as a hex code such as `#a3a0d8` (the text on it turns black or white so it stays readable;
-**Default colour** brings the blue back); and the density **Compact**, **Normal** or
-**Spacious**, which changes the spacing but not the font size; and **Two columns when there is
-room** (on at first). **Default** in that window resets the appearance.
+Plus and Ctrl + Minus work too and are remembered); and **Two columns when there is room** (on at
+first). **Default** there resets the appearance, colours included. The spacing is compact for
+everyone.
+
+**Settings** → **Colours** changes the colours: the accent colour for the highlighted tab and
+selected entries (the text on it turns black or white so it stays readable), the status colours
+for success, warning and error (the same in both themes), and the base colours of the light and
+the dark theme (background, card, card border, field, field border, hover, pressed and three text
+shades). Click a colour's swatch and change it with the colour wheel and brightness slider at the
+top, or type a hex code such as `#a3a0d8`. **Default colour** brings the blue accent back,
+**Default colours** all other colours.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter
