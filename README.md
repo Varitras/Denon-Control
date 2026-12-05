@@ -344,6 +344,12 @@ a part and choose **To the other column**; **Back into the card** puts such a pa
 its section. On a narrow window the right column moves below the left one. Home has its own columns,
 and **Default** resets them with the rest.
 
+Sections are at most about 460 points wide, so controls stay close to their labels. When the
+window has room for two sections side by side and a tab has all its sections in the left column,
+the app spreads them over both columns, keeping their order (also while you customise). A tab
+where you put sections in the right column keeps your arrangement. **Settings** → **Appearance**
+→ **Two columns when there is room** switches this off.
+
 While you customise, a panel **Add parts** beside the tab lists everything your receiver model
 can show, grouped by tab and section, with a search field. A click puts a copy of the part on the
 tab you are looking at; it stays at its usual place too. Parts already on the tab are greyed out,
@@ -358,8 +364,8 @@ Plus and Ctrl + Minus work too and are remembered); an accent colour of your cho
 highlighted tab and selected entries, picked on a colour wheel with a brightness slider or typed
 as a hex code such as `#a3a0d8` (the text on it turns black or white so it stays readable;
 **Default colour** brings the blue back); and the density **Compact**, **Normal** or
-**Spacious**, which changes the spacing but not the font size. **Default** in that window resets
-the appearance.
+**Spacious**, which changes the spacing but not the font size; and **Two columns when there is
+room** (on at first). **Default** in that window resets the appearance.
 
 The device menu shows **Device info…** (model, MAC address, serial number, firmware versions,
 volume limit and volume display), **Dirac details…** on Dirac models (every slot with its filter

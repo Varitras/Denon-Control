@@ -4,8 +4,11 @@
 use crate::model::customisation::parts_inside;
 use crate::model::layout::{LEFT_COLUMN, Section, TabLayout, spans_columns};
 
-/// Every tab of `layout` spread over two columns where `spread_tab` does.
-pub fn spread_columns(layout: Vec<TabLayout>) -> Vec<TabLayout> {
+/// Every tab of `layout` spread over two columns where `spread_tab` does, if `spread`.
+pub fn spread_if(layout: Vec<TabLayout>, spread: bool) -> Vec<TabLayout> {
+    if !spread {
+        return layout;
+    }
     layout.into_iter().map(spread_tab).collect()
 }
 

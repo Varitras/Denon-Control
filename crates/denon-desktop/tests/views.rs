@@ -4537,6 +4537,7 @@ tabs = [\"tab.sound\", \"tab.listen\", \"tab.signal\", \"tab.zone2\", \"tab.devi
 #[test]
 fn a_card_moves_on_home() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
+    without_spread(&mut harness);
     collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
     collect(&mut harness, &CustomKey::Section(SectionId::Sound));
     open_tab(&mut harness, Text::TabHome);
@@ -4963,6 +4964,13 @@ fn dragging_straight_down_the_handles_reorders_a_row() {
     assert!(top_of(&harness, english(Text::SubwooferMode)) > top_of(&harness, english(Text::Lfe)));
 }
 
+/// Column moves by hand, as with "Two columns when there is room" switched off; with it on, a
+/// tab whose right column is empty is spread anyway.
+fn without_spread(harness: &mut Harness<'_, Fixture>) {
+    harness.state_mut().dashboard.view.appearance.auto_columns = false;
+    harness.run_steps(SETTLE_FRAMES);
+}
+
 /// A tab with all its cards in one column spreads them over two when there is
 /// room, unless switched off in Settings.
 fn titles_side_by_side(harness: &Harness<'_, Fixture>, first: Text, second: Text) -> bool {
@@ -5001,6 +5009,28 @@ fn customise_shows_the_cards_spread_as_outside_it() {
     let mut harness = home_with_two_cards();
     start_customising(&mut harness);
     assert!(titles_side_by_side(&harness, Text::MainZone, Text::Sound));
+}
+
+/// Moves work on the columns the user sees: the spread right card goes back to the left.
+#[test]
+fn to_the_other_column_moves_a_spread_card_left() {
+    let mut harness = home_with_two_cards();
+    // The card's title, not the tab of the same name.
+    harness
+        .get_all_by_label(english(Text::Sound))
+        .last()
+        .expect("Sound card")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::ToOtherColumn)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        stored_columns(&harness, "tab.home"),
+        [
+            vec!["section.main_zone".to_owned(), "section.sound".to_owned()],
+            Vec::new()
+        ]
+    );
 }
 
 #[test]
@@ -5159,6 +5189,7 @@ fn customise_shows_a_drop_area_in_the_empty_column() {
 #[test]
 fn dragging_a_card_into_the_drop_area_shows_two_columns() {
     let mut harness = home_with_two_cards();
+    without_spread(&mut harness);
     start_customising(&mut harness);
     let from = centre_of_handle(&harness, english(Text::Sound));
     let to = rect_of(&harness, english(Text::DropHere)).center();
@@ -5175,6 +5206,7 @@ fn dragging_a_card_into_the_drop_area_shows_two_columns() {
 #[test]
 fn to_the_other_column_moves_a_card() {
     let mut harness = home_with_two_cards();
+    without_spread(&mut harness);
     pick_from_context_menu(&mut harness, english(Text::MainZone), Text::ToOtherColumn);
     assert_eq!(
         stored_columns(&harness, "tab.home"),
@@ -5308,6 +5340,7 @@ fn a_detached_audyssey_part_has_a_title() {
 #[test]
 fn an_empty_left_column_gets_the_drop_area() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
+    without_spread(&mut harness);
     collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
     collect(&mut harness, &CustomKey::Section(SectionId::Device));
     open_tab(&mut harness, Text::TabHome);

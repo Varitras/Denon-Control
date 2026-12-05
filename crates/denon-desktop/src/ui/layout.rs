@@ -12,6 +12,7 @@ use super::customise::{Edit, HIDDEN_OPACITY};
 use super::items::draw_section;
 use super::widgets::{card_gap, notice_line, tab};
 use crate::model::action::Action;
+use crate::model::auto_columns::spread_if;
 use crate::model::customisation::shown_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
@@ -42,8 +43,15 @@ pub fn show<'a>(
     let full = dashboard_layout(model);
     edit.layout = full.clone();
     edit.model = Some(model);
-    edit.move_layout = shown_layout(full.clone(), edit.customisation, true);
-    let layout = shown_layout(full, edit.customisation, edit.editing);
+    edit.spread = view.appearance.auto_columns && ui.available_width() >= STACK_BELOW_WIDTH;
+    edit.move_layout = spread_if(
+        shown_layout(full.clone(), edit.customisation, true),
+        edit.spread,
+    );
+    let layout = spread_if(
+        shown_layout(full, edit.customisation, edit.editing),
+        edit.spread,
+    );
     let shown = shown_tab(view.tab, &layout);
     edit.shown = shown;
     let copies = copy_cards(&edit.layout, &layout, shown);

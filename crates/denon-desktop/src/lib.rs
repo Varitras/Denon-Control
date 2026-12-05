@@ -22,6 +22,7 @@ use eframe::egui::{Context, Theme, Ui};
 
 use crate::appearance::{ThemeChoice, clamped_zoom, percent_of};
 use crate::model::action::Action;
+use crate::model::auto_columns::spread_if;
 use crate::model::customisation::{
     Customisation, can_hide, can_remove_copy, hides_home, hides_tab, reported_model, shown_layout,
 };
@@ -175,11 +176,12 @@ impl Dashboard {
         );
         let picked = layout::show(ui, model, &self.view, &mut edit, &mut actions);
         let requests = edit.requests;
+        let spread = edit.spread;
         if let Some(tab) = picked {
             self.pick_tab(tab);
         }
         if let Some(key) = &model_key {
-            let changed = self.apply_customisation(model, key, requests);
+            let changed = self.apply_customisation(model, key, requests, spread);
             // While customising, the tab being edited stays on screen.
             let settles = (changed && !self.customising) || self.settle_pending;
             if settles {
@@ -381,12 +383,14 @@ impl Dashboard {
 
     /// Hides, shows or collects parts for the receiver model `key`, or enters the edit mode;
     /// returns whether a part changed (then the state file is written). A hide that would leave
-    /// nothing to show is refused here, where every way of hiding meets.
+    /// nothing to show is refused here, where every way of hiding meets. Moves work on the
+    /// columns drawn this frame, spread over two if `spread`.
     fn apply_customisation(
         &mut self,
         model: &DeviceModel,
         key: &str,
         requests: Vec<CustomRequest>,
+        spread: bool,
     ) -> bool {
         let layout = dashboard_layout(model);
         let mut changed = false;
@@ -410,7 +414,10 @@ impl Dashboard {
                     shown,
                     skip_hidden,
                 } => {
-                    let move_layout = shown_layout(layout.clone(), Some(customisation), true);
+                    let move_layout = spread_if(
+                        shown_layout(layout.clone(), Some(customisation), true),
+                        spread,
+                    );
                     move_part(
                         customisation,
                         model,
@@ -422,7 +429,10 @@ impl Dashboard {
                     )
                 }
                 CustomRequest::Place { key, shown, target } => {
-                    let move_layout = shown_layout(layout.clone(), Some(customisation), true);
+                    let move_layout = spread_if(
+                        shown_layout(layout.clone(), Some(customisation), true),
+                        spread,
+                    );
                     place_part(customisation, &move_layout, shown, &key, &target)
                 }
                 CustomRequest::ToOtherColumn {
@@ -430,7 +440,10 @@ impl Dashboard {
                     shown,
                     skip_hidden,
                 } => {
-                    let move_layout = shown_layout(layout.clone(), Some(customisation), true);
+                    let move_layout = spread_if(
+                        shown_layout(layout.clone(), Some(customisation), true),
+                        spread,
+                    );
                     to_other_column(customisation, &move_layout, shown, &key, skip_hidden)
                 }
                 CustomRequest::AddToTab { key, tab } => customisation.add_to_tab(tab, &key),

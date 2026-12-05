@@ -98,6 +98,9 @@ pub struct Edit<'a> {
     pub shown: DashboardTab,
     /// The ordered layout with Home and nothing hidden, which moves work on.
     pub move_layout: Vec<TabLayout>,
+    /// Whether one-column tabs are spread over two this frame (the setting and room for it), so
+    /// moves work on the columns the user sees.
+    pub spread: bool,
     /// The slot a dragged part hovers in this frame.
     drop_target: Option<Placement>,
     /// The cards on the shown tab that are copies from another tab.
@@ -165,6 +168,7 @@ impl<'a> Edit<'a> {
             model: None,
             shown: DashboardTab::default(),
             move_layout: Vec::new(),
+            spread: false,
             drop_target: None,
             copy_cards: BTreeSet::new(),
             copy_part: None,
