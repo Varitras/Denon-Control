@@ -1210,7 +1210,7 @@ fn closing_the_preset_dialog_sends_nothing() {
 fn shown_only_details_have_no_combo() {
     let model = with_device_detail(DeviceDetail::VideoProcessing(VideoProcessing::Auto));
     let harness = harness_on(Text::TabSignal, vec![model], WIDE);
-    assert!(reads_as_chip(
+    assert!(reads_as_row(
         &harness,
         english(Text::VideoProcessing),
         english(Text::Automatic)
@@ -2725,25 +2725,26 @@ fn sources_texts_exist_in_german() {
     }
 }
 
-/// A status chip keeps its value right next to its label; a row puts it at the card's edge.
-const CHIP_NEIGHBOUR: f32 = 40.0;
+/// A row puts its value at the card's right edge, far from its label; a chip kept it right next
+/// to the label.
+const LABEL_NEIGHBOUR: f32 = 40.0;
 
-/// Whether a node labelled `value` sits on the line of `label`, right after it.
-fn reads_as_chip(harness: &Harness<'_, Fixture>, label: &str, value: &str) -> bool {
+/// Whether a node labelled `value` sits on the line of `label`, away at the right edge.
+fn reads_as_row(harness: &Harness<'_, Fixture>, label: &str, value: &str) -> bool {
     let label_rect = harness.get_by_label(label).rect();
     harness.query_all_by_label(value).any(|node| {
         let rect = node.rect();
         let same_line = (rect.center().y - label_rect.center().y).abs() < SAME_LINE;
         let gap = rect.left() - label_rect.right();
-        same_line && (0.0..CHIP_NEIGHBOUR).contains(&gap)
+        same_line && gap > LABEL_NEIGHBOUR
     })
 }
 
-/// Read-only values stop looking like settings.
+/// Read-only values are rows like the others, not boxes beside each other.
 #[test]
-fn read_only_signal_values_are_chips() {
+fn read_only_signal_values_are_rows() {
     let harness = harness_for_on(Text::TabSignal, playing_state());
-    assert!(reads_as_chip(
+    assert!(reads_as_row(
         &harness,
         english(Text::InputFormat),
         "Dolby Atmos"
@@ -2751,11 +2752,11 @@ fn read_only_signal_values_are_chips() {
 }
 
 #[test]
-fn read_only_device_values_are_chips() {
+fn read_only_device_values_are_rows() {
     let mut state = playing_state();
     state.device.services.airplay = Some(false);
     let harness = harness_for_on(Text::TabDevice, state);
-    assert!(reads_as_chip(
+    assert!(reads_as_row(
         &harness,
         english(Text::AirPlay),
         english(Text::Off)
@@ -2763,7 +2764,7 @@ fn read_only_device_values_are_chips() {
 }
 
 #[test]
-fn the_dirac_filter_is_a_chip() {
+fn the_dirac_filter_is_a_row() {
     let mut state = playing_state();
     state.audio.dirac_slots.insert(
         1,
@@ -2775,7 +2776,7 @@ fn the_dirac_filter_is_a_chip() {
     );
     let harness = harness_for_on(Text::TabSound, state);
     let value = format!("Bass Control, {}", english(Text::FilterLoaded));
-    assert!(reads_as_chip(&harness, english(Text::DiracFilter), &value));
+    assert!(reads_as_row(&harness, english(Text::DiracFilter), &value));
 }
 
 /// Chips once stretched their column to the rest of the line and pushed the sound column out of
@@ -4574,11 +4575,11 @@ fn default_clears_the_order() {
 }
 
 #[test]
-fn chips_move_left_and_right() {
+fn read_only_values_move_up_and_down() {
     let mut harness = harness_for_on(Text::TabSignal, playing_state());
     right_click(&mut harness, english(Text::InputFormat));
-    assert!(harness.query_by_label(english(Text::MoveRight)).is_some());
-    assert!(harness.query_by_label(english(Text::MoveDown)).is_none());
+    assert!(harness.query_by_label(english(Text::MoveDown)).is_some());
+    assert!(harness.query_by_label(english(Text::MoveRight)).is_none());
 }
 
 fn handle_label(part: &str) -> String {
