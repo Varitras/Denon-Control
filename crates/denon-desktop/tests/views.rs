@@ -3993,6 +3993,7 @@ fn the_left_button_moves_the_volume() {
 #[test]
 fn the_audyssey_checkbox_sits_beside_its_first_row() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
+    without_spread(&mut harness);
     start_customising(&mut harness);
     let label = format!(
         "{}: {}",
@@ -5181,6 +5182,7 @@ fn outside_customise_an_empty_right_column_is_not_drawn() {
 #[test]
 fn customise_shows_a_drop_area_in_the_empty_column() {
     let mut harness = harness_for_on(Text::TabSound, levels_state());
+    without_spread(&mut harness);
     start_customising(&mut harness);
     let drop = rect_of(&harness, english(Text::DropHere));
     assert!(drop.left() > rect_of(&harness, english(Text::SoundMode)).right());
@@ -5220,6 +5222,7 @@ fn to_the_other_column_moves_a_card() {
 #[test]
 fn to_the_other_column_moves_a_sub_section_out() {
     let mut harness = harness_for_on(Text::TabSound, levels_state());
+    without_spread(&mut harness);
     pick_from_context_menu(
         &mut harness,
         english(Text::ChannelLevels),
@@ -5313,6 +5316,7 @@ fn a_detached_audyssey_part_has_a_title() {
     let mut state = levels_state();
     state.audio.mult_eq = Some(MultEqMode::Known(KnownMultEqMode::Off));
     let mut harness = harness_for_on(Text::TabSound, state);
+    without_spread(&mut harness);
     let before = harness.query_all_by_label(english(Text::Audyssey)).count();
     harness
         .state_mut()

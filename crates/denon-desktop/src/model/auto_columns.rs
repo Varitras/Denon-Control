@@ -1,5 +1,6 @@
 //! Two columns when the window has room: a tab whose cards all stand in the
-//! left column is shown with its cards spread over both, in their order.
+//! left column is shown with its cards spread over both, in their order; a single large card
+//! gives its later sub-sections to the right column.
 
 use crate::model::customisation::parts_inside;
 use crate::model::layout::{LEFT_COLUMN, Section, TabLayout, spans_columns};
@@ -12,40 +13,54 @@ pub fn spread_if(layout: Vec<TabLayout>, spread: bool) -> Vec<TabLayout> {
     layout.into_iter().map(spread_tab).collect()
 }
 
-/// The tab with its left column cut in two, the first cards left and the rest right, where the
-/// right column is empty and the left holds at least two cards. Cards spanning both columns (the
-/// signal line) stay in the left column and do not count.
+/// The tab with its left column cut in two where the right column is empty: the first cards
+/// left and the rest right; a single card gives its later sub-sections to the right as cards of
+/// their own (as if dragged out). Cards spanning both columns (the signal line) stay left and do
+/// not count; a single card without sub-sections stays whole.
 pub fn spread_tab(mut tab: TabLayout) -> TabLayout {
     let right = LEFT_COLUMN + 1;
     let right_is_free = tab.columns.get(right).is_some_and(Vec::is_empty);
     if !right_is_free {
         return tab;
     }
-    let (spanning, cards): (Vec<Section>, Vec<Section>) =
+    let (mut left, cards): (Vec<Section>, Vec<Section>) =
         std::mem::take(&mut tab.columns[LEFT_COLUMN])
             .into_iter()
             .partition(|section| spans_columns(section.id));
-    let cut = cut_index(&cards);
-    let mut left = spanning;
-    let mut cards = cards;
-    let rest = cards.split_off(cut);
-    left.extend(cards);
+    let (kept, moved) = match <[Section; 1]>::try_from(cards) {
+        Ok([card]) => split_card(card),
+        Err(mut cards) => {
+            let heights: Vec<usize> = cards.iter().map(height).collect();
+            let rest = cards.split_off(cut_index(&heights));
+            (cards, rest)
+        }
+    };
+    left.extend(kept);
     tab.columns[LEFT_COLUMN] = left;
-    tab.columns[right] = rest;
+    tab.columns[right] = moved;
     tab
 }
 
-/// Where to cut `cards` so the two halves are about as tall, measured in rows; all of them stay
+/// The card with its first sub-sections, and the later ones as cards of their own; the card's
+/// own rows always stay with it.
+fn split_card(mut card: Section) -> (Vec<Section>, Vec<Section>) {
+    let mut heights = vec![card.items.len() + 1];
+    heights.extend(card.subsections.iter().map(height));
+    let cut = cut_index(&heights);
+    let moved = card.subsections.split_off(cut.saturating_sub(1));
+    (vec![card], moved)
+}
+
+/// Where to cut parts of these `heights` so the two halves are about as tall; all of them stay
 /// left when there are fewer than two.
-fn cut_index(cards: &[Section]) -> usize {
-    if cards.len() < 2 {
-        return cards.len();
+fn cut_index(heights: &[usize]) -> usize {
+    if heights.len() < 2 {
+        return heights.len();
     }
-    let heights: Vec<usize> = cards.iter().map(height).collect();
     let total: usize = heights.iter().sum();
     let mut above = 0;
     let mut best = (usize::MAX, 1);
-    for (cut, height) in heights.iter().enumerate().take(cards.len() - 1) {
+    for (cut, height) in heights.iter().enumerate().take(heights.len() - 1) {
         above += height;
         let difference = above.abs_diff(total - above);
         if difference < best.0 {
