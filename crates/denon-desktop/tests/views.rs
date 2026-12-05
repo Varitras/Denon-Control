@@ -4903,7 +4903,10 @@ fn a_partial_hex_code_stores_nothing_and_stays() {
         Some(Rgb([0xff, 0xd4, 0x00]))
     );
     assert_eq!(hex_field_text(&harness), "#a3a");
-    let elsewhere = harness.get_by_label(english(Text::Zoom)).rect().center();
+    let elsewhere = harness
+        .get_by_label(english(Text::AccentColour))
+        .rect()
+        .center();
     click_at(&mut harness, elsewhere);
     assert_eq!(hex_field_text(&harness), "#ffd400");
 }
@@ -4920,7 +4923,7 @@ fn the_wheel_shows_the_default_blue_without_an_accent() {
 #[test]
 fn the_hue_and_saturation_sliders_are_gone() {
     let mut harness = harness_for(playing_state());
-    open_appearance_menu(&mut harness);
+    open_colours_menu(&mut harness);
     assert!(harness.query_by_label("Hue").is_none());
     assert!(harness.query_by_label("Saturation").is_none());
     assert!(
@@ -5072,8 +5075,7 @@ fn to_the_other_column_moves_a_spread_card_left() {
 #[test]
 fn two_columns_can_be_switched_off_in_settings() {
     let mut harness = harness_for(playing_state());
-    harness.get_by_label(english(Text::Settings)).click();
-    harness.run_steps(SETTLE_FRAMES);
+    open_appearance_menu(&mut harness);
     harness.get_by_label(english(Text::AutoColumns)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(!stored_appearance(&harness).auto_columns);
@@ -5090,6 +5092,8 @@ fn settings_open_a_dialog_that_stays_open_after_a_choice() {
             .query_by_label(english(Text::SettingsGeneral))
             .is_some()
     );
+    harness.get_by_label(english(Text::Appearance)).click();
+    harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::ThemeDark)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(stored_appearance(&harness).theme, ThemeChoice::Dark);
@@ -5145,8 +5149,7 @@ fn default_brings_the_default_home_back() {
 #[test]
 fn the_settings_choices_sit_side_by_side() {
     let mut harness = harness_for(playing_state());
-    harness.get_by_label(english(Text::Settings)).click();
-    harness.run_steps(SETTLE_FRAMES);
+    open_appearance_menu(&mut harness);
     let rect = |text: Text| harness.get_by_label(english(text)).rect();
     for (first, second) in [
         (Text::ThemeSystem, Text::ThemeLight),

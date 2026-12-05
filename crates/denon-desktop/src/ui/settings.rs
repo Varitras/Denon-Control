@@ -45,28 +45,30 @@ pub struct SettingsOutcome {
     pub closed: bool,
 }
 
+/// The dialog's tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SettingsTab {
+    #[default]
+    General,
+    Appearance,
+    Colours,
+}
+
+/// The tab shown, kept while the window is open.
+const TAB_ID: &str = "settings-tab";
+
 /// Draws the dialog over the window.
 pub fn show(ctx: &Context, view: &ViewState) -> SettingsOutcome {
     let language = view.language;
     let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
         ui.set_min_width(MODAL_MINIMUM_WIDTH);
-        let mut request = None;
-        ui.heading(tr(language, Text::SettingsGeneral));
-        let mut shown = view.receiver_names;
-        let label = tr(language, Text::ShowReceiverNames);
-        if check_box(ui, Checkbox::new(&mut shown, label)).changed() {
-            request = Some(HeaderRequest::ReceiverNames(shown));
-        }
-        ui.add_space(SECTION_GAP);
-        ui.label(tr(language, Text::OpenAtStart));
-        if let Some(start_tab) = start_tab_choice(ui, view) {
-            request = Some(HeaderRequest::StartTab(start_tab));
-        }
-        ui.add_space(SECTION_GAP);
-        ui.heading(tr(language, Text::Appearance));
-        if let Some(appearance) = appearance_choice(ui, view) {
-            request = Some(HeaderRequest::Appearance(appearance));
-        }
+        let tab = tab_bar(ui, language);
+        ui.separator();
+        let request = match tab {
+            SettingsTab::General => general(ui, view),
+            SettingsTab::Appearance => appearance_choice(ui, view).map(HeaderRequest::Appearance),
+            SettingsTab::Colours => colours_choice(ui, view).map(HeaderRequest::Appearance),
+        };
         ui.add_space(SECTION_GAP);
         let close = ui.button(tr(language, Text::Close)).clicked();
         (request, close)
@@ -78,7 +80,44 @@ pub fn show(ctx: &Context, view: &ViewState) -> SettingsOutcome {
     }
 }
 
-/// Light or dark, zoom, accent colour and two columns; the changed appearance, if any.
+fn tab_bar(ui: &mut Ui, language: Language) -> SettingsTab {
+    let id = Id::unique(TAB_ID);
+    let mut tab = ui
+        .data(|data| data.get_temp::<SettingsTab>(id))
+        .unwrap_or_default();
+    let tabs = [
+        (SettingsTab::General, Text::SettingsGeneral),
+        (SettingsTab::Appearance, Text::Appearance),
+        (SettingsTab::Colours, Text::Colours),
+    ];
+    ui.horizontal_wrapped(|ui| {
+        for (choice, text) in tabs {
+            ui.selectable_value(&mut tab, choice, tr(language, text));
+        }
+    });
+    ui.data_mut(|data| data.insert_temp(id, tab));
+    tab
+}
+
+/// Receiver names and the tab opened at start.
+fn general(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
+    let language = view.language;
+    let mut request = None;
+    let mut shown = view.receiver_names;
+    let label = tr(language, Text::ShowReceiverNames);
+    if check_box(ui, Checkbox::new(&mut shown, label)).changed() {
+        request = Some(HeaderRequest::ReceiverNames(shown));
+    }
+    ui.add_space(SECTION_GAP);
+    ui.label(tr(language, Text::OpenAtStart));
+    if let Some(start_tab) = start_tab_choice(ui, view) {
+        request = Some(HeaderRequest::StartTab(start_tab));
+    }
+    request
+}
+
+/// Light or dark, zoom and two columns; the changed appearance, if any. Its Default resets the
+/// colours too.
 fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     let language = view.language;
     let current = view.appearance;
@@ -113,15 +152,6 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
         }
     });
     ui.separator();
-    ui.label(tr(language, Text::AccentColour));
-    if let Some(accent) = accent_picker(ui, language, current.accent) {
-        chosen.accent = Some(accent);
-    }
-    let reset = Button::new(tr(language, Text::AccentDefault));
-    if ui.add_enabled(current.accent.is_some(), reset).clicked() {
-        chosen.accent = None;
-    }
-    ui.separator();
     check_box(
         ui,
         Checkbox::new(&mut chosen.auto_columns, tr(language, Text::AutoColumns)),
@@ -129,6 +159,22 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     ui.separator();
     if ui.button(tr(language, Text::AppearanceDefault)).clicked() {
         chosen = Appearance::default();
+    }
+    (chosen != current).then_some(chosen)
+}
+
+/// The accent colour; the changed appearance, if any.
+fn colours_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
+    let language = view.language;
+    let current = view.appearance;
+    let mut chosen = current;
+    ui.label(tr(language, Text::AccentColour));
+    if let Some(accent) = accent_picker(ui, language, current.accent) {
+        chosen.accent = Some(accent);
+    }
+    let reset = Button::new(tr(language, Text::AccentDefault));
+    if ui.add_enabled(current.accent.is_some(), reset).clicked() {
+        chosen.accent = None;
     }
     (chosen != current).then_some(chosen)
 }
