@@ -4963,6 +4963,56 @@ fn dragging_straight_down_the_handles_reorders_a_row() {
     assert!(top_of(&harness, english(Text::SubwooferMode)) > top_of(&harness, english(Text::Lfe)));
 }
 
+/// A tab with all its cards in one column spreads them over two when there is
+/// room, unless switched off in Settings.
+fn titles_side_by_side(harness: &Harness<'_, Fixture>, first: Text, second: Text) -> bool {
+    let first = card_title(harness, first);
+    let second = card_title(harness, second);
+    (first.top() - second.top()).abs() < SAME_LINE && first.left() < second.left()
+}
+
+/// A card's title, not the tab of the same name (Sound).
+fn card_title(harness: &Harness<'_, Fixture>, title: Text) -> Rect {
+    harness
+        .get_all_by_label(english(title))
+        .find(|node| node.accesskit_node().role() != Role::Tab)
+        .expect("card title")
+        .rect()
+}
+
+#[test]
+fn home_cards_stand_side_by_side_when_there_is_room() {
+    let harness = home_with_two_cards();
+    assert!(titles_side_by_side(&harness, Text::MainZone, Text::Sound));
+}
+
+#[test]
+fn home_cards_stay_in_one_column_with_two_columns_switched_off() {
+    let mut harness = home_with_two_cards();
+    harness.state_mut().dashboard.view.appearance.auto_columns = false;
+    harness.run_steps(SETTLE_FRAMES);
+    let main_zone = card_title(&harness, Text::MainZone);
+    let sound = card_title(&harness, Text::Sound);
+    assert!(sound.top() > main_zone.bottom(), "{main_zone:?} {sound:?}");
+}
+
+#[test]
+fn customise_shows_the_cards_spread_as_outside_it() {
+    let mut harness = home_with_two_cards();
+    start_customising(&mut harness);
+    assert!(titles_side_by_side(&harness, Text::MainZone, Text::Sound));
+}
+
+#[test]
+fn two_columns_can_be_switched_off_in_settings() {
+    let mut harness = harness_for(playing_state());
+    harness.get_by_label(english(Text::Settings)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::AutoColumns)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!stored_appearance(&harness).auto_columns);
+}
+
 /// Settings is a dialog of its own, not a drop-down that closes on every click.
 #[test]
 fn settings_open_a_dialog_that_stays_open_after_a_choice() {

@@ -373,6 +373,7 @@ texts! {
     DensityCompact => ("Kompakt", "Compact"),
     DensityNormal => ("Normal", "Normal"),
     DensitySpacious => ("Geräumig", "Spacious"),
+    AutoColumns => ("Zwei Spalten, wenn Platz ist", "Two columns when there is room"),
     AppearanceDefault => ("Standard", "Default"),
     OpenAtStart => ("Beim Start öffnen", "Open at start"),
     LastUsedTab => ("Zuletzt benutzt", "Last used"),
