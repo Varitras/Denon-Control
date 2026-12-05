@@ -352,6 +352,7 @@ texts! {
     DragHandle => ("Ziehen zum Verschieben", "Drag to move"),
     Appearance => ("Aussehen", "Appearance"),
     SettingsGeneral => ("Allgemein", "General"),
+    Colours => ("Farben", "Colours"),
     ThemeSystem => ("Wie Windows", "As Windows"),
     ThemeLight => ("Hell", "Light"),
     ThemeDark => ("Dunkel", "Dark"),

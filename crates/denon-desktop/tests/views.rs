@@ -4707,10 +4707,40 @@ fn stored_appearance(harness: &Harness<'_, Fixture>) -> Appearance {
 }
 
 fn open_appearance_menu(harness: &mut Harness<'_, Fixture>) {
+    open_settings_tab(harness, Text::Appearance);
+}
+
+fn open_colours_menu(harness: &mut Harness<'_, Fixture>) {
+    open_settings_tab(harness, Text::Colours);
+}
+
+fn open_settings_tab(harness: &mut Harness<'_, Fixture>, tab: Text) {
     harness.get_by_label(english(Text::Settings)).click();
     harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(tab)).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The settings in tabs.
+#[test]
+fn settings_are_split_into_tabs() {
+    let mut harness = harness_for(playing_state());
+    harness.get_by_label(english(Text::Settings)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let shows = |harness: &Harness<'_, Fixture>, text: Text| {
+        harness.query_by_label(english(text)).is_some()
+    };
+    assert!(shows(&harness, Text::ShowReceiverNames));
+    assert!(!shows(&harness, Text::Zoom));
     harness.get_by_label(english(Text::Appearance)).click();
     harness.run_steps(SETTLE_FRAMES);
+    assert!(shows(&harness, Text::Zoom));
+    assert!(!shows(&harness, Text::ShowReceiverNames));
+    assert!(!shows(&harness, Text::AccentColour));
+    harness.get_by_label(english(Text::Colours)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(shows(&harness, Text::AccentColour));
+    assert!(!shows(&harness, Text::Zoom));
 }
 
 /// Light/dark, zoom and accent colour for the whole app.
@@ -4718,7 +4748,7 @@ fn open_appearance_menu(harness: &mut Harness<'_, Fixture>) {
 fn the_appearance_menu_stores_a_choice() {
     let mut harness = harness_for(playing_state());
     open_appearance_menu(&mut harness);
-    for group in [Text::Zoom, Text::AccentColour, Text::ThemeSystem] {
+    for group in [Text::Zoom, Text::ThemeSystem] {
         assert!(
             harness.query_by_label(english(group)).is_some(),
             "{group:?}"
@@ -4800,7 +4830,7 @@ fn appearance_default_restores() {
 #[test]
 fn the_accent_picker_shows_in_the_menu_and_sets_a_colour() {
     let mut harness = harness_for(playing_state());
-    open_appearance_menu(&mut harness);
+    open_colours_menu(&mut harness);
     let wheel = harness.get_by_label(english(Text::AccentWheel)).rect();
     click_at(&mut harness, wheel.center());
     assert!(stored_appearance(&harness).accent.is_some());
@@ -4835,7 +4865,7 @@ fn replace_hex_code(harness: &mut Harness<'_, Fixture>, code: &str) {
 #[test]
 fn clicking_the_wheel_chooses_a_colour() {
     let mut harness = harness_with_state("[appearance]\naccent = \"#ffffff\"\n");
-    open_appearance_menu(&mut harness);
+    open_colours_menu(&mut harness);
     let wheel = harness.get_by_label(english(Text::AccentWheel)).rect();
     click_at(
         &mut harness,
@@ -4853,7 +4883,7 @@ fn clicking_the_wheel_chooses_a_colour() {
 #[test]
 fn a_typed_hex_code_is_stored() {
     let mut harness = harness_for(playing_state());
-    open_appearance_menu(&mut harness);
+    open_colours_menu(&mut harness);
     replace_hex_code(&mut harness, "#a3a0d8");
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(
@@ -4865,7 +4895,7 @@ fn a_typed_hex_code_is_stored() {
 #[test]
 fn a_partial_hex_code_stores_nothing_and_stays() {
     let mut harness = harness_with_state("[appearance]\naccent = \"#ffd400\"\n");
-    open_appearance_menu(&mut harness);
+    open_colours_menu(&mut harness);
     replace_hex_code(&mut harness, "#a3a");
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(
@@ -4881,7 +4911,7 @@ fn a_partial_hex_code_stores_nothing_and_stays() {
 #[test]
 fn the_wheel_shows_the_default_blue_without_an_accent() {
     let mut harness = harness_for(playing_state());
-    open_appearance_menu(&mut harness);
+    open_colours_menu(&mut harness);
     let accent = Tokens::get(&harness.ctx).accent;
     let expected = denon_desktop::colour::hex_of(Rgb([accent.r(), accent.g(), accent.b()]));
     assert_eq!(hex_field_text(&harness), expected);
@@ -5370,7 +5400,7 @@ fn an_empty_left_column_gets_the_drop_area() {
 #[test]
 fn a_keyboard_press_on_the_wheel_chooses_nothing() {
     let mut harness = harness_for(playing_state());
-    open_appearance_menu(&mut harness);
+    open_colours_menu(&mut harness);
     harness.get_by_label(english(Text::AccentWheel)).focus();
     harness.run_steps(2);
     harness.key_press(Key::Enter);
@@ -5381,7 +5411,7 @@ fn a_keyboard_press_on_the_wheel_chooses_nothing() {
 #[test]
 fn the_wheel_tells_its_colour() {
     let mut harness = harness_with_state("[appearance]\naccent = \"#a3a0d8\"\n");
-    open_appearance_menu(&mut harness);
+    open_colours_menu(&mut harness);
     let value = harness
         .get_by_label(english(Text::AccentWheel))
         .accesskit_node()
