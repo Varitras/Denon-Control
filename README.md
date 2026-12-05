@@ -324,7 +324,8 @@ takes it off again; Home goes away when it is empty and stays away. What is on H
 every receiver of the same model, and **Default** sets it up again together with what you hid.
 
 **Settings** opens a window with the settings that are remembered between runs, in three tabs:
-**General**, **Appearance** and **Colours**. **Open at start** under **General** chooses the tab the window opens with: **Home** (the default), **Last used** or one
+**General**, **Appearance** and **Colours**. **General** has the language (also switchable with
+**DE** | **EN** in the header). **Open at start** there chooses the tab the window opens with: **Home** (the default), **Last used** or one
 of the other tabs. If that tab is missing on the receiver shown, the first tab opens.
 
 The window opens at the size and place where you closed it, maximized if it was; on a smaller or

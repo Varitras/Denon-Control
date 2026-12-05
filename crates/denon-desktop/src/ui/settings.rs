@@ -124,10 +124,26 @@ fn tab_bar(ui: &mut Ui, language: Language) -> SettingsTab {
     tab
 }
 
-/// Receiver names and the tab opened at start.
+/// The language, receiver names and the tab opened at start.
 fn general(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
     let language = view.language;
     let mut request = None;
+    ui.label(tr(language, Text::LanguageSetting));
+    let languages = [
+        (Language::German, Text::LanguageNameGerman),
+        (Language::English, Text::LanguageNameEnglish),
+    ];
+    ui.horizontal_wrapped(|ui| {
+        for (choice, text) in languages {
+            if ui
+                .selectable_label(language == choice, tr(language, text))
+                .clicked()
+            {
+                request = Some(HeaderRequest::Language(choice));
+            }
+        }
+    });
+    ui.add_space(SECTION_GAP);
     let mut shown = view.receiver_names;
     let label = tr(language, Text::ShowReceiverNames);
     if check_box(ui, Checkbox::new(&mut shown, label)).changed() {
