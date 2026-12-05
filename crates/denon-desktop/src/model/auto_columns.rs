@@ -167,4 +167,66 @@ mod tests {
         ]));
         assert_eq!(ids(&spread.columns[0]), [SectionId::Sound]);
     }
+
+    fn with_subsections(id: SectionId, rows: usize, subsections: Vec<Section>) -> Section {
+        Section {
+            subsections,
+            ..card(id, rows)
+        }
+    }
+
+    #[test]
+    fn a_single_card_gives_its_later_sub_sections_to_the_right() {
+        let signal = with_subsections(
+            SectionId::Signal,
+            5,
+            vec![
+                card(SectionId::InputSignal, 4),
+                card(SectionId::ActiveSpeakers, 4),
+            ],
+        );
+        let spread = spread_tab(tab(vec![vec![signal], Vec::new()]));
+        assert_eq!(ids(&spread.columns[0]), [SectionId::Signal]);
+        assert!(spread.columns[0][0].subsections.is_empty());
+        assert_eq!(
+            ids(&spread.columns[1]),
+            [SectionId::InputSignal, SectionId::ActiveSpeakers]
+        );
+    }
+
+    #[test]
+    fn a_single_card_keeps_early_sub_sections_when_they_balance() {
+        let sound = with_subsections(
+            SectionId::Sound,
+            1,
+            vec![
+                card(SectionId::Audyssey, 6),
+                card(SectionId::SoundDetails, 6),
+            ],
+        );
+        let spread = spread_tab(tab(vec![vec![sound], Vec::new()]));
+        assert_eq!(
+            ids(&spread.columns[0][0].subsections),
+            [SectionId::Audyssey]
+        );
+        assert_eq!(ids(&spread.columns[1]), [SectionId::SoundDetails]);
+    }
+
+    #[test]
+    fn the_signal_line_stays_left_beside_a_split_card() {
+        let signal = with_subsections(
+            SectionId::Signal,
+            2,
+            vec![card(SectionId::ActiveSpeakers, 4)],
+        );
+        let spread = spread_tab(tab(vec![
+            vec![card(SectionId::SignalLine, 1), signal],
+            Vec::new(),
+        ]));
+        assert_eq!(
+            ids(&spread.columns[0]),
+            [SectionId::SignalLine, SectionId::Signal]
+        );
+        assert_eq!(ids(&spread.columns[1]), [SectionId::ActiveSpeakers]);
+    }
 }
