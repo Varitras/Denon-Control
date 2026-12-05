@@ -428,7 +428,7 @@ impl<'a> Edit<'a> {
                 skip_hidden,
             });
         }
-        if is_detached(&self.move_layout, shown, key)
+        if is_detached(self.customisation, &self.move_layout, shown, key)
             && ui.button(tr(self.language, Text::BackIntoCard)).clicked()
         {
             let key = key.clone();

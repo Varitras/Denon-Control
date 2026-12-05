@@ -346,7 +346,9 @@ and **Default** resets them with the rest.
 
 Sections are at most about 460 points wide, so controls stay close to their labels. When the
 window has room for two sections side by side and a tab has all its sections in the left column,
-the app spreads them over both columns, keeping their order (also while you customise). A tab
+the app spreads them over both columns, keeping their order (also while you customise); a tab
+with a single large section shows its later parts, such as the speaker grids, as sections of their
+own in the right column. A tab
 where you put sections in the right column keeps your arrangement. **Settings** → **Appearance**
 → **Two columns when there is room** switches this off.
 
