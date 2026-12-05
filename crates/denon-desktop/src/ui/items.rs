@@ -7,7 +7,7 @@ use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
 use super::customise::Edit;
 use super::theme::RADIUS_WINDOW;
 use super::theme::Tokens;
-use super::widgets::{UNKNOWN_VALUE, card, focus_ring, section_label, status_chips_marked};
+use super::widgets::{UNKNOWN_VALUE, card, focus_ring, section_label, value_rows_marked};
 use super::{ViewState, controls, detail_rows, device_settings, signal, sound};
 use crate::model::action::Action;
 use crate::model::dashboard::{signal_chips, signal_line};
@@ -166,7 +166,7 @@ fn zone_card(
     });
 }
 
-/// Consecutive chip items share one wrapped row of chips.
+/// Consecutive read-only values (chip items) are drawn together, one row each.
 fn draw_items(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -210,7 +210,7 @@ fn flush_chips(
         .map(|(key, label, value)| (*label, value.as_str(), edit.fades(key)))
         .collect();
     let responses = ui
-        .add_enabled_ui(controllable, |ui| status_chips_marked(ui, &marked))
+        .add_enabled_ui(controllable, |ui| value_rows_marked(ui, &marked))
         .inner;
     for ((key, _, _), chip) in chips.iter().zip(responses) {
         let can_hide = edit.can_hide(key);
@@ -250,7 +250,7 @@ fn edit_mode_chip(
         edit.toggle(key, !shown);
     }
     edit.start_drag(ui, &response, key);
-    edit.drop_slot(ui, key, chip.rect, true);
+    edit.drop_slot(ui, key, chip.rect, false);
     response
 }
 

@@ -14,9 +14,7 @@ use super::widgets::check_box;
 use crate::model::customisation::{Customisation, can_collect, can_hide, can_remove_copy};
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::DeviceModel;
-use crate::model::layout::{
-    CustomKey, PartName, SectionId, TabLayout, is_chip, parent_card, part_name,
-};
+use crate::model::layout::{CustomKey, PartName, SectionId, TabLayout, parent_card, part_name};
 use crate::model::order::{
     Container, Placement, Step, accepts, accepts_column, can_change_column, can_move, container_of,
     is_detached, slot_of,
@@ -382,12 +380,11 @@ impl<'a> Edit<'a> {
                 skip_hidden,
             )
         };
-        let chip = matches!(key, CustomKey::Item(item) if is_chip(model, item));
         Moves {
             offered: true,
             earlier: can(Step::Earlier),
             later: can(Step::Later),
-            sideways: chip || container == Container::TabBar,
+            sideways: container == Container::TabBar,
         }
     }
 
