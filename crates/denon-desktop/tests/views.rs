@@ -34,6 +34,7 @@ use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::{StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
+use denon_desktop::ui::layout::CARD_WIDTH;
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::Tokens;
 use eframe::egui::accesskit::Toggled;
@@ -3402,18 +3403,34 @@ fn the_stacked_listen_tab_keeps_its_gap_when_a_card_is_hidden() {
     assert_eq!(gap_above_now_playing(&harness), before);
 }
 
-/// Without Now playing the Listen tab is one column at the readable width, not half a window.
-#[test]
-fn the_listen_tab_without_now_playing_is_one_column() {
-    let mut harness = harness(vec![living_room()], WIDE);
-    let half = WIDE.x / 2.0;
-    hide(&mut harness, &CustomKey::Section(SectionId::NowPlaying));
+/// The right edge of the main zone card, taken from its mute switch, measured from its title.
+fn main_zone_card_width(harness: &Harness<'_, Fixture>) -> f32 {
+    let title = rect_of(harness, english(Text::MainZone));
     let mute = harness
         .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
         .next()
         .expect("mute switch")
         .rect();
-    assert!(mute.right() > half, "{mute:?}");
+    mute.right() - title.left()
+}
+
+#[test]
+fn a_card_stops_at_the_card_width_beside_another() {
+    let harness = harness(vec![living_room()], WIDE);
+    assert!(main_zone_card_width(&harness) < CARD_WIDTH);
+}
+
+#[test]
+fn a_single_card_stops_at_the_card_width() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    hide(&mut harness, &CustomKey::Section(SectionId::NowPlaying));
+    assert!(main_zone_card_width(&harness) < CARD_WIDTH);
+}
+
+#[test]
+fn stacked_cards_stop_at_the_card_width() {
+    let harness = harness(vec![living_room()], NARROW);
+    assert!(main_zone_card_width(&harness) < CARD_WIDTH);
 }
 
 #[test]

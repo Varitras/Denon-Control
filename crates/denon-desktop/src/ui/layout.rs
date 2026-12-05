@@ -22,8 +22,8 @@ use crate::text::{Text, tr};
 
 /// Below this width a tab's two columns are stacked.
 pub const STACK_BELOW_WIDTH: f32 = 900.0;
-/// The single-column tabs stop growing here: rows wider than this are hard to follow.
-const READABLE_WIDTH: f32 = 760.0;
+/// No card grows wider than this: a control far from its label is hard to follow.
+pub const CARD_WIDTH: f32 = 460.0;
 
 /// Draws the tab row and the shown tab; returns the tab the user picked, if any.
 pub fn show<'a>(
@@ -204,7 +204,7 @@ fn readable_column(
     sections: &[Section],
     actions: &mut Vec<Action>,
 ) {
-    let width = ui.available_width().min(READABLE_WIDTH);
+    let width = ui.available_width().min(CARD_WIDTH);
     ui.allocate_ui_with_layout(
         vec2(width, ui.available_height()),
         Layout::top_down(Align::Min),
