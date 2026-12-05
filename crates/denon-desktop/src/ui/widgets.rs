@@ -916,4 +916,21 @@ mod tests {
             tokens.field
         );
     }
+
+    /// The kept room for the pending marker sits left of a control, so steppers end at the
+    /// row's edge like switches do.
+    #[test]
+    fn a_stepper_ends_at_the_rows_edge_like_a_switch() {
+        let mut harness = harness_with_state(
+            |ui, _: &mut ()| {
+                toggle_row(ui, "Mute", false, false);
+                stepper_row(ui, "Volume", "-30,0 dB", false);
+            },
+            (),
+        );
+        harness.run();
+        let switch = harness.get_by_role(Role::Switch).rect();
+        let plus = harness.get_by_label(PLUS).rect();
+        assert_eq!(switch.right(), plus.right());
+    }
 }
