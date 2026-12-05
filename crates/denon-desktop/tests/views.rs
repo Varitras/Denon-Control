@@ -24,7 +24,7 @@ use denon_core::{
     QueueMode, SearchCriterion,
 };
 use denon_desktop::Dashboard;
-use denon_desktop::appearance::{Appearance, Rgb, ThemeChoice};
+use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
 use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::customisation::DEFAULT_HOME;
 use denon_desktop::model::dashboard::DashboardTab;
@@ -4861,6 +4861,101 @@ fn replace_hex_code(harness: &mut Harness<'_, Fixture>, code: &str) {
     harness.get_by_label(english(Text::HexCode)).type_text(code);
 }
 
+const BASE_COLOUR_TEXTS: [Text; 10] = [
+    Text::ColourCanvas,
+    Text::ColourCard,
+    Text::ColourCardBorder,
+    Text::ColourField,
+    Text::ColourFieldBorder,
+    Text::ColourHover,
+    Text::ColourPressed,
+    Text::ColourText,
+    Text::ColourTextDim,
+    Text::ColourTextFaint,
+];
+
+/// The accessible name of a base colour's swatch in the light or dark column.
+fn swatch_label(colour: Text, theme: Text) -> String {
+    format!("{} ({})", english(colour), english(theme))
+}
+
+fn click_swatch(harness: &mut Harness<'_, Fixture>, label: &str) {
+    harness
+        .get_by_role_and_label(Role::ColorWell, label)
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The other colours can be changed too.
+#[test]
+fn the_colours_tab_lists_every_colour() {
+    let mut harness = harness_for(playing_state());
+    open_colours_menu(&mut harness);
+    for status in [Text::ColourSuccess, Text::ColourWarning, Text::ColourDanger] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::ColorWell, english(status))
+                .is_some(),
+            "{status:?}"
+        );
+    }
+    for colour in BASE_COLOUR_TEXTS {
+        for theme in [Text::ThemeLight, Text::ThemeDark] {
+            let label = swatch_label(colour, theme);
+            assert!(
+                harness
+                    .query_by_role_and_label(Role::ColorWell, &label)
+                    .is_some(),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_base_colour_is_chosen_from_its_swatch() {
+    let mut harness = harness_for(playing_state());
+    open_colours_menu(&mut harness);
+    click_swatch(
+        &mut harness,
+        &swatch_label(Text::ColourCard, Text::ThemeDark),
+    );
+    replace_hex_code(&mut harness, "#010203");
+    harness.run_steps(SETTLE_FRAMES);
+    let colours = stored_appearance(&harness).colours;
+    assert_eq!(colours.dark.get(BaseColour::Card), Some(Rgb([1, 2, 3])));
+    assert_eq!(colours.light.get(BaseColour::Card), None);
+}
+
+#[test]
+fn a_status_colour_is_chosen_from_its_swatch() {
+    let mut harness = harness_for(playing_state());
+    open_colours_menu(&mut harness);
+    click_swatch(&mut harness, english(Text::ColourDanger));
+    replace_hex_code(&mut harness, "#090807");
+    harness.run_steps(SETTLE_FRAMES);
+    let colours = stored_appearance(&harness).colours;
+    assert_eq!(
+        colours.status.get(StatusColour::Danger),
+        Some(Rgb([9, 8, 7]))
+    );
+}
+
+#[test]
+fn default_colours_brings_the_built_in_colours_back() {
+    let mut harness = harness_with_state(
+        "[appearance.colours.status]
+danger = \"#090807\"
+[appearance.colours.dark]
+card = \"#010203\"
+",
+    );
+    open_colours_menu(&mut harness);
+    harness.get_by_label(english(Text::DefaultColours)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(stored_appearance(&harness).colours.is_empty());
+}
+
 /// A colour wheel and a hex code instead of three sliders.
 #[test]
 fn clicking_the_wheel_chooses_a_colour() {
@@ -4904,7 +4999,7 @@ fn a_partial_hex_code_stores_nothing_and_stays() {
     );
     assert_eq!(hex_field_text(&harness), "#a3a");
     let elsewhere = harness
-        .get_by_label(english(Text::AccentColour))
+        .get_by_label(english(Text::StatusColours))
         .rect()
         .center();
     click_at(&mut harness, elsewhere);
