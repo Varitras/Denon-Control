@@ -24,7 +24,7 @@ use denon_core::{
     QueueMode, SearchCriterion,
 };
 use denon_desktop::Dashboard;
-use denon_desktop::appearance::{Appearance, Density, Rgb, ThemeChoice};
+use denon_desktop::appearance::{Appearance, Rgb, ThemeChoice};
 use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::customisation::DEFAULT_HOME;
 use denon_desktop::model::dashboard::DashboardTab;
@@ -3282,9 +3282,9 @@ fn the_signal_line_keeps_its_gap_above_the_cards() {
     assert_eq!(heading.top() - line.bottom(), SIGNAL_LINE_TO_HEADING);
 }
 
-/// Item spacing (6) and card gap (12) between the line and the card, then the card's frame (1)
-/// and margin (12).
-const SIGNAL_LINE_TO_HEADING: f32 = 31.0;
+/// Item spacing (4.5) and card gap (9) between the line and the card, then the card's frame (1)
+/// and margin (9).
+const SIGNAL_LINE_TO_HEADING: f32 = 23.5;
 
 #[test]
 fn a_section_with_one_part_has_one_checkbox() {
@@ -4713,17 +4713,12 @@ fn open_appearance_menu(harness: &mut Harness<'_, Fixture>) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
-/// Light/dark, zoom, accent colour and density for the whole app.
+/// Light/dark, zoom and accent colour for the whole app.
 #[test]
 fn the_appearance_menu_stores_a_choice() {
     let mut harness = harness_for(playing_state());
     open_appearance_menu(&mut harness);
-    for group in [
-        Text::Zoom,
-        Text::AccentColour,
-        Text::Density,
-        Text::ThemeSystem,
-    ] {
+    for group in [Text::Zoom, Text::AccentColour, Text::ThemeSystem] {
         assert!(
             harness.query_by_label(english(group)).is_some(),
             "{group:?}"
@@ -4878,7 +4873,7 @@ fn a_partial_hex_code_stores_nothing_and_stays() {
         Some(Rgb([0xff, 0xd4, 0x00]))
     );
     assert_eq!(hex_field_text(&harness), "#a3a");
-    let elsewhere = harness.get_by_label(english(Text::Density)).rect().center();
+    let elsewhere = harness.get_by_label(english(Text::Zoom)).rect().center();
     click_at(&mut harness, elsewhere);
     assert_eq!(hex_field_text(&harness), "#ffd400");
 }
@@ -4930,26 +4925,6 @@ fn cards_on_home_can_be_dragged_in_edit_mode() {
         harness
             .query_by_label(&handle_label(english(Text::MainZone)))
             .is_some()
-    );
-}
-
-#[test]
-fn compact_cards_have_a_smaller_margin() {
-    let left = |harness: &Harness<'_, Fixture>| {
-        harness
-            .get_all_by_label(english(Text::Power))
-            .next()
-            .expect("power")
-            .rect()
-            .left()
-    };
-    let normal = harness_for(playing_state());
-    let compact = harness_with_state("[appearance]\ndensity = \"compact\"\n");
-    assert!(
-        left(&compact) < left(&normal),
-        "{} {}",
-        left(&compact),
-        left(&normal)
     );
 }
 
@@ -5088,9 +5063,6 @@ fn settings_open_a_dialog_that_stays_open_after_a_choice() {
     harness.get_by_label(english(Text::ThemeDark)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(stored_appearance(&harness).theme, ThemeChoice::Dark);
-    harness.get_by_label(english(Text::DensityCompact)).click();
-    harness.run_steps(SETTLE_FRAMES);
-    assert_eq!(stored_appearance(&harness).density, Density::Compact);
     harness.get_by_label(english(Text::Close)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(
@@ -5148,7 +5120,7 @@ fn the_settings_choices_sit_side_by_side() {
     let rect = |text: Text| harness.get_by_label(english(text)).rect();
     for (first, second) in [
         (Text::ThemeSystem, Text::ThemeLight),
-        (Text::DensityCompact, Text::DensityNormal),
+        (Text::ThemeLight, Text::ThemeDark),
     ] {
         assert!((rect(first).center().y - rect(second).center().y).abs() < 1.0);
         assert!(rect(first).right() < rect(second).left());

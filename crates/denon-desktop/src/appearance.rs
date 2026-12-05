@@ -1,5 +1,5 @@
-//! How the window looks, for the whole app: light or dark, zoom, accent colour
-//! and density. Free of egui types; `ui::theme` builds the style from it.
+//! How the window looks, for the whole app: light or dark, zoom and accent
+//! colour. Free of egui types; `ui::theme` builds the style from it.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -14,10 +14,6 @@ const COLOUR_DIGITS: usize = 6;
 
 const PERCENT: f32 = 100.0;
 
-const COMPACT_FACTOR: f32 = 0.75;
-const NORMAL_FACTOR: f32 = 1.0;
-const SPACIOUS_FACTOR: f32 = 1.25;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeChoice {
@@ -26,26 +22,6 @@ pub enum ThemeChoice {
     System,
     Light,
     Dark,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Density {
-    Compact,
-    #[default]
-    Normal,
-    Spacious,
-}
-
-impl Density {
-    /// What spacing is multiplied by; font sizes stay, zoom is for size.
-    pub fn factor(self) -> f32 {
-        match self {
-            Self::Compact => COMPACT_FACTOR,
-            Self::Normal => NORMAL_FACTOR,
-            Self::Spacious => SPACIOUS_FACTOR,
-        }
-    }
 }
 
 /// A colour as red, green and blue, stored as `"#rrggbb"`.
@@ -88,8 +64,6 @@ pub struct Appearance {
         skip_serializing_if = "Option::is_none"
     )]
     pub accent: Option<Rgb>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub density: Density,
     /// A tab with all its cards in the left column spreads them over two when there is room.
     #[serde(default = "spread_by_default", deserialize_with = "lenient_spread")]
     pub auto_columns: bool,
@@ -101,7 +75,6 @@ impl Default for Appearance {
             theme: ThemeChoice::System,
             zoom_percent: ZOOM_DEFAULT_PERCENT,
             accent: None,
-            density: Density::Normal,
             auto_columns: spread_by_default(),
         }
     }
@@ -176,12 +149,5 @@ mod tests {
     fn a_non_finite_zoom_is_the_default() {
         assert_eq!(clamped_zoom(f32::NAN), ZOOM_DEFAULT_PERCENT);
         assert_eq!(clamped_zoom(f32::INFINITY), ZOOM_DEFAULT_PERCENT);
-    }
-
-    #[test]
-    fn density_factors() {
-        assert_eq!(Density::Compact.factor(), 0.75);
-        assert_eq!(Density::Normal.factor(), 1.0);
-        assert_eq!(Density::Spacious.factor(), 1.25);
     }
 }

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::appearance::{Appearance, Density, Rgb};
+use crate::appearance::{Appearance, Rgb};
 
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
@@ -28,9 +28,12 @@ const RADIUS_SMALL: u8 = 3;
 const RADIUS_MENU: u8 = 4;
 pub const RADIUS_WINDOW: u8 = 6;
 
-const ITEM_SPACING: Vec2 = Vec2::new(8.0, 6.0);
-const BUTTON_PADDING: Vec2 = Vec2::new(10.0, 4.0);
-const INTERACT_SIZE: Vec2 = Vec2::new(24.0, 24.0);
+/// Compact spacing for everyone (the density choice was removed).
+const ITEM_SPACING: Vec2 = Vec2::new(6.0, 4.5);
+const BUTTON_PADDING: Vec2 = Vec2::new(7.5, 3.0);
+/// As tall as a padded button (16 points of text and the padding above and below), so a row's
+/// label and its buttons share one centre.
+const INTERACT_SIZE: Vec2 = Vec2::new(18.0, 22.0);
 const WINDOW_MARGIN: i8 = 16;
 const MENU_MARGIN: i8 = 6;
 const TOOLTIP_WIDTH: f32 = 280.0;
@@ -75,8 +78,6 @@ pub struct Tokens {
     pub success: Color32,
     pub warning: Color32,
     pub danger: Color32,
-    /// What spacing is multiplied by (the chosen density).
-    pub density: f32,
 }
 
 impl Tokens {
@@ -101,7 +102,6 @@ impl Tokens {
             success: Color32::from_rgb(86, 190, 120),
             warning: Color32::from_rgb(232, 176, 70),
             danger: Color32::from_rgb(236, 91, 98),
-            density: Density::Normal.factor(),
         }
     }
 
@@ -126,7 +126,6 @@ impl Tokens {
             success: Color32::from_rgb(34, 150, 80),
             warning: Color32::from_rgb(196, 124, 10),
             danger: Color32::from_rgb(208, 52, 62),
-            density: Density::Normal.factor(),
         }
     }
 
@@ -341,9 +340,9 @@ fn style(tokens: &Tokens) -> Style {
         ),
     ]
     .into();
-    style.spacing.item_spacing = ITEM_SPACING * tokens.density;
-    style.spacing.button_padding = BUTTON_PADDING * tokens.density;
-    style.spacing.interact_size = INTERACT_SIZE * tokens.density;
+    style.spacing.item_spacing = ITEM_SPACING;
+    style.spacing.button_padding = BUTTON_PADDING;
+    style.spacing.interact_size = INTERACT_SIZE;
     style.spacing.window_margin = Margin::same(WINDOW_MARGIN);
     style.spacing.menu_margin = Margin::same(MENU_MARGIN);
     style.spacing.tooltip_width = TOOLTIP_WIDTH;
@@ -360,7 +359,6 @@ pub fn apply(ctx: &Context, dark: bool, appearance: &Appearance) {
     if let Some(Rgb([red, green, blue])) = appearance.accent {
         tokens = tokens.with_accent(Color32::from_rgb(red, green, blue));
     }
-    tokens.density = appearance.density.factor();
     ctx.set_zoom_factor(appearance.zoom_factor());
     let style = Arc::new(style(&tokens));
     ctx.set_theme(ThemePreference::System);
@@ -472,20 +470,6 @@ mod tests {
     fn no_accent_keeps_the_blue() {
         let (_, tokens) = tokens_for(&Appearance::default(), true);
         assert_eq!(tokens, Tokens::dark());
-    }
-
-    #[test]
-    fn compact_density_shrinks_spacing() {
-        let compact = Appearance {
-            density: Density::Compact,
-            ..Appearance::default()
-        };
-        let (normal_ctx, _) = tokens_for(&Appearance::default(), true);
-        let (compact_ctx, tokens) = tokens_for(&compact, true);
-        let spacing = |ctx: &Context| ctx.global_style().spacing.item_spacing.y;
-        assert!(spacing(&compact_ctx) < spacing(&normal_ctx));
-        assert!(spacing(&compact_ctx) > 0.0);
-        assert_eq!(tokens.density, 0.75);
     }
 
     #[test]

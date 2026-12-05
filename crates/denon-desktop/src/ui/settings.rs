@@ -11,7 +11,7 @@ use super::header::HeaderRequest;
 use super::theme::Tokens;
 use super::widgets::{check_box, slider};
 use crate::appearance::{
-    Appearance, Density, Rgb, ThemeChoice, ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
+    Appearance, Rgb, ThemeChoice, ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
 };
 use crate::colour::{Hsv, hex_of, hsv_of, parse_hex, rgb_of, wheel_pick, wheel_point};
 use crate::model::dashboard::DashboardTab;
@@ -78,7 +78,7 @@ pub fn show(ctx: &Context, view: &ViewState) -> SettingsOutcome {
     }
 }
 
-/// Light or dark, zoom, accent colour and density; the changed appearance, if any.
+/// Light or dark, zoom, accent colour and two columns; the changed appearance, if any.
 fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     let language = view.language;
     let current = view.appearance;
@@ -122,22 +122,6 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
         chosen.accent = None;
     }
     ui.separator();
-    ui.label(tr(language, Text::Density));
-    let densities = [
-        (Density::Compact, Text::DensityCompact),
-        (Density::Normal, Text::DensityNormal),
-        (Density::Spacious, Text::DensitySpacious),
-    ];
-    ui.horizontal_wrapped(|ui| {
-        for (density, text) in densities {
-            if ui
-                .selectable_label(current.density == density, tr(language, text))
-                .clicked()
-            {
-                chosen.density = density;
-            }
-        }
-    });
     check_box(
         ui,
         Checkbox::new(&mut chosen.auto_columns, tr(language, Text::AutoColumns)),
