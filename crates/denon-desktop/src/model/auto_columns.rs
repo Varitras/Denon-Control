@@ -2,7 +2,7 @@
 //! left column is shown with its cards spread over both, in their order.
 
 use crate::model::customisation::parts_inside;
-use crate::model::layout::{LEFT_COLUMN, Section, TabLayout};
+use crate::model::layout::{LEFT_COLUMN, Section, TabLayout, spans_columns};
 
 /// Every tab of `layout` spread over two columns where `spread_tab` does.
 pub fn spread_columns(layout: Vec<TabLayout>) -> Vec<TabLayout> {
@@ -12,8 +12,49 @@ pub fn spread_columns(layout: Vec<TabLayout>) -> Vec<TabLayout> {
 /// The tab with its left column cut in two, the first cards left and the rest right, where the
 /// right column is empty and the left holds at least two cards. Cards spanning both columns (the
 /// signal line) stay in the left column and do not count.
-pub fn spread_tab(tab: TabLayout) -> TabLayout {
+pub fn spread_tab(mut tab: TabLayout) -> TabLayout {
+    let right = LEFT_COLUMN + 1;
+    let right_is_free = tab.columns.get(right).is_some_and(Vec::is_empty);
+    if !right_is_free {
+        return tab;
+    }
+    let (spanning, cards): (Vec<Section>, Vec<Section>) =
+        std::mem::take(&mut tab.columns[LEFT_COLUMN])
+            .into_iter()
+            .partition(|section| spans_columns(section.id));
+    let cut = cut_index(&cards);
+    let mut left = spanning;
+    let mut cards = cards;
+    let rest = cards.split_off(cut);
+    left.extend(cards);
+    tab.columns[LEFT_COLUMN] = left;
+    tab.columns[right] = rest;
     tab
+}
+
+/// Where to cut `cards` so the two halves are about as tall, measured in rows; all of them stay
+/// left when there are fewer than two.
+fn cut_index(cards: &[Section]) -> usize {
+    if cards.len() < 2 {
+        return cards.len();
+    }
+    let heights: Vec<usize> = cards.iter().map(height).collect();
+    let total: usize = heights.iter().sum();
+    let mut above = 0;
+    let mut best = (usize::MAX, 1);
+    for (cut, height) in heights.iter().enumerate().take(cards.len() - 1) {
+        above += height;
+        let difference = above.abs_diff(total - above);
+        if difference < best.0 {
+            best = (difference, cut + 1);
+        }
+    }
+    best.1
+}
+
+/// A card's height in rows: its title and everything inside it.
+fn height(card: &Section) -> usize {
+    parts_inside(card).len() + 1
 }
 
 #[cfg(test)]
