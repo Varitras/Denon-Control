@@ -9,7 +9,7 @@ use eframe::egui::{
 use super::ViewState;
 use super::header::HeaderRequest;
 use super::theme::Tokens;
-use super::widgets::check_box;
+use super::widgets::{check_box, slider};
 use crate::appearance::{
     Appearance, Density, Rgb, ThemeChoice, ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
 };
@@ -167,10 +167,10 @@ fn accent_picker(ui: &mut Ui, language: Language, current: Option<Rgb>) -> Optio
     // A click from the keyboard has no point on the wheel to pick.
     let pointed = wheel.interact_pointer_pos().is_some();
     chosen |= wheel.drag_stopped() || (wheel.clicked() && pointed);
-    let slider = Slider::new(&mut hsv.value, 0.0..=1.0)
+    let brightness_slider = Slider::new(&mut hsv.value, 0.0..=1.0)
         .show_value(false)
         .text(tr(language, Text::AccentBrightness));
-    let brightness = ui.add(slider);
+    let brightness = slider(ui, brightness_slider);
     dragging |= brightness.dragged();
     chosen |= brightness.drag_stopped() || (brightness.changed() && !brightness.dragged());
     if dragging {

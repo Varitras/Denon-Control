@@ -9,8 +9,8 @@ use eframe::egui::{Align, Button, Layout, PointerButton, RichText, Slider, Slide
 use super::ViewState;
 use super::theme::Tokens;
 use super::widgets::{
-    StepperLimits, UNKNOWN_VALUE, combo_row, labelled_row, limited_stepper_row, pending_marker,
-    section_label, status_chips, stepper, toggle_row,
+    StepperLimits, UNKNOWN_VALUE, combo_row, labelled_row, limited_stepper_row, pending_slot,
+    section_label, slider, status_chips, stepper, toggle_row,
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
@@ -176,9 +176,7 @@ pub(crate) fn volume_rows(
             let label = ui.label(RichText::new(tr(language, Text::Volume)).color(tokens.text_dim));
             let step = ui
                 .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if step_pending {
-                        pending_marker(ui);
-                    }
+                    pending_slot(ui, step_pending);
                     stepper(ui, &value_text, enabled)
                 })
                 .inner;
@@ -196,14 +194,15 @@ pub(crate) fn volume_rows(
     let mut value = current.unwrap_or(MINIMUM_VOLUME_DECIBELS);
     // `Edits` reports a receiver volume above the ceiling as it is; `Always` would report the
     // ceiling instead of the receiver's real value.
-    let slider = Slider::new(&mut value, MINIMUM_VOLUME_DECIBELS..=ceiling)
+    let volume_slider = Slider::new(&mut value, MINIMUM_VOLUME_DECIBELS..=ceiling)
         .step_by(f64::from(zone.volume_step_decibels()))
         .clamping(SliderClamping::Edits)
         .show_value(false);
     let response = ui
         .scope(|ui| {
             ui.spacing_mut().slider_width = ui.available_width();
-            ui.add_enabled(current.is_some(), slider)
+            ui.add_enabled_ui(current.is_some(), |ui| slider(ui, volume_slider))
+                .inner
         })
         .inner
         .labelled_by(label.id);
@@ -331,9 +330,7 @@ pub(crate) fn quick_select_row(
     let current = zone_state(model, zone).quick_select;
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, tr(language, Text::QuickSelect), |ui| {
-        if pending {
-            pending_marker(ui);
-        }
+        pending_slot(ui, pending);
         // The row lays out right to left, so the last slot goes first.
         for slot in model.quick_select_slots().rev() {
             let label = quick_select_label(model, zone, slot, view.receiver_names);

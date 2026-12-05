@@ -230,9 +230,7 @@ pub fn toggle_row(ui: &mut Ui, label: &str, on: bool, pending: bool) -> Option<b
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, label, |ui| {
         let requested = toggle(ui, label, on, enabled);
-        if pending {
-            pending_marker(ui);
-        }
+        pending_slot(ui, pending);
         requested
     })
 }
@@ -241,9 +239,7 @@ pub fn toggle_row(ui: &mut Ui, label: &str, on: bool, pending: bool) -> Option<b
 pub fn stepper_row(ui: &mut Ui, label: &str, value_text: &str, pending: bool) -> StepperResponse {
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, label, |ui| {
-        if pending {
-            pending_marker(ui);
-        }
+        pending_slot(ui, pending);
         stepper(ui, value_text, enabled)
     })
 }
@@ -285,9 +281,7 @@ pub fn combo_row_with<R>(
     ui.horizontal(|ui| {
         let label_response = ui.label(RichText::new(label).color(tokens.text_dim));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if pending {
-                pending_marker(ui);
-            }
+            pending_slot(ui, pending);
             ui.add_enabled_ui(!pending, |ui| {
                 // egui's default height (about 200 points) hid the last of eleven sources below
                 // a scroll bar shown only on hover; the window height lets a list show whole.
@@ -364,9 +358,7 @@ pub fn limited_stepper_row(
 ) -> StepperResponse {
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, label, |ui| {
-        if pending {
-            pending_marker(ui);
-        }
+        pending_slot(ui, pending);
         let limits = StepperLimits {
             down: enabled && can_step.down,
             up: enabled && can_step.up,
@@ -494,15 +486,23 @@ pub fn labelled_row<R>(ui: &mut Ui, label: &str, add_control: impl FnOnce(&mut U
     .inner
 }
 
-/// A slider whose rail shows the whole range, not only the part up to the handle.
+/// A slider whose rail shows the whole range, not only the part up to the handle: egui paints
+/// the rail in the resting widget fill, which is the card's.
 pub fn slider(ui: &mut Ui, slider: egui::Slider<'_>) -> Response {
-    ui.add(slider)
+    let rail = Tokens::get(ui.ctx()).field;
+    ui.scope(|ui| {
+        ui.visuals_mut().widgets.inactive.bg_fill = rail;
+        ui.add(slider)
+    })
+    .inner
 }
 
-/// Shown beside a control whose command is sent but not yet echoed by the receiver.
-pub fn pending_marker(ui: &mut Ui) {
+/// Shown beside a control whose command is sent but not yet echoed by the receiver. Its room is
+/// kept while nothing waits, so the control beside it does not jump when it comes and goes.
+pub fn pending_slot(ui: &mut Ui, pending: bool) {
     let tokens = Tokens::get(ui.ctx());
-    ui.label(RichText::new(PENDING_MARKER).color(tokens.accent_foreground()));
+    let marker = egui::Label::new(RichText::new(PENDING_MARKER).color(tokens.accent_foreground()));
+    ui.add_visible(pending, marker);
 }
 
 /// Space above a notice inside a dialog.
@@ -901,12 +901,19 @@ mod tests {
     #[test]
     fn a_slider_rail_shows_the_whole_range() {
         let tokens = Tokens::dark();
-        let harness = harness_with_state(
+        let mut harness = harness_with_state(
             |ui, value: &mut f32| {
-                slider(ui, egui::Slider::new(value, 0.0..=1.0).show_value(false));
+                let named = egui::Slider::new(value, 0.0..=1.0).text("Brightness");
+                slider(ui, named.show_value(false));
             },
             0.0_f32,
         );
-        assert!(painted_fills(&harness).contains(&tokens.field));
+        harness.run();
+        let fills = painted_fills(&harness);
+        assert!(
+            fills.contains(&tokens.field),
+            "{fills:?} {:?}",
+            tokens.field
+        );
     }
 }
