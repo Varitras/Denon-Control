@@ -3,11 +3,13 @@
 //! the dashboard applies it. The language is chosen in the settings; only the screens without a
 //! header keep the language switch.
 
-use eframe::egui::{Align, Button, Color32, Context, Id, Layout, Modal, RichText, Ui};
+use eframe::egui::{
+    Align, Button, Color32, Context, Id, Layout, Modal, RichText, Ui, containers::menu::MenuButton,
+};
 
 use super::ViewState;
 use super::theme::Tokens;
-use super::widgets::{status_dot, toggle};
+use super::widgets::{status_dot, tab, toggle};
 use crate::appearance::Appearance;
 use crate::model::action::ControlId;
 use crate::model::device::{DeviceModel, DeviceStatus};
@@ -116,8 +118,8 @@ fn tabs(
         ui.push_id(("tab", model.name.as_str()), |ui| {
             let status = model.status();
             status_dot(ui, status, tr(language, status_text(status)));
-            let tab = ui.selectable_label(index == selected, &model.name);
-            if tab.clicked() {
+            let response = tab(ui, &model.name, index == selected);
+            if response.clicked() {
                 request = Some(HeaderRequest::Select(index));
             }
         });
@@ -164,8 +166,9 @@ fn loud_switch(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
     requested.map(HeaderRequest::Loud)
 }
 
-fn loud_label_colour(tokens: &Tokens, _on: bool) -> Color32 {
-    tokens.text
+/// Allowing loud volumes lifts the volume ceiling, so while on it reads as a warning.
+fn loud_label_colour(tokens: &Tokens, on: bool) -> Color32 {
+    if on { tokens.warning } else { tokens.text_dim }
 }
 
 /// "Customise", or in edit mode "Done" and "Default"; disabled until the receiver reported its
@@ -176,8 +179,12 @@ fn customise_buttons(
     customise: CustomiseButtons,
 ) -> Option<HeaderRequest> {
     if customise.editing {
-        let done = ui.button(tr(language, Text::CustomiseDone)).clicked();
-        let default = ui.button(tr(language, Text::CustomiseDefault)).clicked();
+        let done = ui
+            .add(quiet_button(tr(language, Text::CustomiseDone)))
+            .clicked();
+        let default = ui
+            .add(quiet_button(tr(language, Text::CustomiseDefault)))
+            .clicked();
         return [
             (done, HeaderRequest::Customise(false)),
             (default, HeaderRequest::AskCustomiseDefault),
@@ -188,7 +195,7 @@ fn customise_buttons(
     let start = ui
         .add_enabled(
             customise.available,
-            Button::new(tr(language, Text::Customise)),
+            quiet_button(tr(language, Text::Customise)),
         )
         .on_disabled_hover_text(tr(language, Text::CustomiseNeedsModel));
     start.clicked().then_some(HeaderRequest::Customise(true))
@@ -206,7 +213,7 @@ pub fn confirm_customise_default(ctx: &Context, language: Language) -> Option<An
 
 /// Opens the settings dialog: window settings stored between runs, apart from the language.
 fn settings_button(ui: &mut Ui, language: Language) -> Option<HeaderRequest> {
-    let open = ui.button(tr(language, Text::Settings)).clicked();
+    let open = ui.add(quiet_button(tr(language, Text::Settings))).clicked();
     open.then_some(HeaderRequest::OpenSettings)
 }
 
@@ -219,7 +226,8 @@ fn device_menu(
         model.status() == DeviceStatus::Online
             && !model.pending().is_pending(ControlId::SystemPower)
     });
-    ui.menu_button(tr(language, Text::DeviceMenu), |ui| {
+    let menu = MenuButton::from_button(quiet_button(tr(language, Text::DeviceMenu)));
+    let (_, opened) = menu.ui(ui, |ui| {
         let search = ui.button(tr(language, Text::SearchFromMenu)).clicked();
         let has_device = model.is_some();
         let info = Button::new(tr(language, Text::DeviceInfo));
@@ -252,9 +260,13 @@ fn device_menu(
         requests
             .into_iter()
             .find_map(|(clicked, request)| clicked.then_some(request))
-    })
-    .inner
-    .flatten()
+    });
+    opened.and_then(|inner| inner.inner)
+}
+
+/// The header's buttons get a frame only under the pointer, so the receiver tabs lead the row.
+fn quiet_button(text: &str) -> Button<'_> {
+    Button::new(text).frame_when_inactive(false)
 }
 
 /// The modal asking before the whole receiver goes off; `None` while it stays open.

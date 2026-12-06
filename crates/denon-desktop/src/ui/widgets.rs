@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 
 use super::customise::HIDDEN_OPACITY;
-use super::theme::{FAMILY_MEDIUM, RADIUS_WINDOW, Tokens};
+use super::theme::{FAMILY_MEDIUM, RADIUS_SMALL, RADIUS_WINDOW, Tokens};
 use crate::model::action::Action;
 use crate::model::device::{DeviceStatus, Notice};
 use crate::model::setting_control::{Choice, Step};
@@ -27,6 +27,8 @@ const DISABLED_OVERLAY: f32 = 0.5;
 const FOCUS_RING_GAP: f32 = 1.0;
 const FOCUS_RING_WIDTH: f32 = 2.0;
 const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
+/// The chosen tab's accent line.
+const TAB_UNDERLINE_HEIGHT: f32 = 2.0;
 /// Type size of a card's main reading, twice the body text.
 const READING_SIZE: f32 = 26.0;
 const NOTICE_MARKER: &str = "·";
@@ -134,10 +136,39 @@ pub fn check_box(ui: &mut Ui, checkbox: egui::Checkbox<'_>) -> Response {
     .inner
 }
 
-/// One tab of a tab row.
+/// One tab of a tab row: the chosen one in full text colour and underlined in the accent, the
+/// others dimmed. No accent fill: that is kept for what is switched on or playing.
 pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
-    let response = ui.add(Button::selectable(selected, label));
+    let tokens = Tokens::get(ui.ctx());
+    let padding = ui.spacing().button_padding;
+    let galley =
+        egui::WidgetText::from(label).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button);
+    let size = (galley.size() + 2.0 * padding).max(ui.spacing().interact_size);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Tab, ui.is_enabled(), selected, label));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let hovered = response.hovered() && ui.is_enabled();
+    let radius = f32::from(RADIUS_SMALL);
+    let painter = ui.painter();
+    if hovered && !selected {
+        painter.rect_filled(rect, radius, tokens.hover);
+    }
+    let strong = selected || hovered;
+    let colour = if strong { tokens.text } else { tokens.text_dim };
+    let text_position = rect.center() - galley.size() / 2.0;
+    painter.galley(text_position, galley, colour);
+    if selected {
+        let underline = Rect::from_min_max(
+            egui::pos2(rect.left(), rect.bottom() - TAB_UNDERLINE_HEIGHT),
+            rect.right_bottom(),
+        );
+        painter.rect_filled(underline, TAB_UNDERLINE_HEIGHT / 2.0, tokens.accent);
+    }
+    if response.has_focus() {
+        focus_ring(ui, rect, radius);
+    }
     response
 }
 

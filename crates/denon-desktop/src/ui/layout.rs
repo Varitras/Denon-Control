@@ -56,17 +56,21 @@ pub fn show<'a>(
     edit.shown = shown;
     let copies = copy_cards(&edit.layout, &layout, shown);
     edit.copy_cards = copies;
-    let picked = tab_row(ui, view, edit, &layout, shown);
+    // Beside the tab only where the tab keeps its two columns next to the panel; changing the
+    // arrangement on entering Customise would change what the user is arranging.
+    let room_beside = STACK_BELOW_WIDTH + PANEL_WIDTH + ui.spacing().item_spacing.x;
+    let beside = edit.editing && ui.available_width() >= room_beside;
+    let picked = if beside {
+        tab_row(ui, view, edit, &layout, shown)
+    } else {
+        centred(ui, |ui| tab_row(ui, view, edit, &layout, shown))
+    };
     edit.on_home = shown == DashboardTab::Home;
     ui.add_space(CARD_GAP);
     let Some(tab_layout) = layout.iter().find(|tab| tab.tab == shown) else {
         edit.finish_drop(ui);
         return picked;
     };
-    // Beside the tab only where the tab keeps its two columns next to the panel; changing the
-    // arrangement on entering Customise would change what the user is arranging.
-    let room_beside = STACK_BELOW_WIDTH + PANEL_WIDTH + ui.spacing().item_spacing.x;
-    let beside = edit.editing && ui.available_width() >= room_beside;
     if beside {
         ui.horizontal_top(|ui| {
             let gap = ui.spacing().item_spacing.x;
@@ -103,13 +107,16 @@ fn tab_body(
         .id_salt(("body", model.name.as_str()))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.push_id((model.name.as_str(), tab_layout.tab), |ui| {
-                tab_content(ui, model, view, edit, tab_layout, actions);
+            // The scroll area keeps the whole width, so its bar stays at the window's edge.
+            centred(ui, |ui| {
+                ui.push_id((model.name.as_str(), tab_layout.tab), |ui| {
+                    tab_content(ui, model, view, edit, tab_layout, actions);
+                });
+                if panel_below {
+                    ui.add_space(CARD_GAP);
+                    add_parts::panel(ui, edit, model, tab_layout);
+                }
             });
-            if panel_below {
-                ui.add_space(CARD_GAP);
-                add_parts::panel(ui, edit, model, tab_layout);
-            }
         });
 }
 
@@ -340,6 +347,26 @@ fn columns_side_by_side(
             draw_content(ui, model, view, edit, right, actions);
         });
     });
+}
+
+/// The tab row and cards as wide as two cards side by side, in the middle of a wider window,
+/// so a wide window has its room left and right instead of all at the right.
+fn centred<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    let gap = ui.spacing().item_spacing.x;
+    let full = ui.available_width();
+    let width = (TAB_COLUMNS as f32 * CARD_WIDTH + gap).min(full);
+    let margin = (full - width) / 2.0;
+    ui.horizontal_top(|ui| {
+        // The gap `horizontal_top` puts after the space counts towards the margin.
+        ui.add_space((margin - gap).max(0.0));
+        let size = vec2(width, ui.available_height());
+        ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+            ui.set_width(width);
+            add_contents(ui)
+        })
+        .inner
+    })
+    .inner
 }
 
 fn column(ui: &mut Ui, width: f32, add_contents: impl FnOnce(&mut Ui)) {
