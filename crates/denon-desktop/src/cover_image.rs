@@ -80,8 +80,30 @@ mod tests {
     #[test]
     fn a_large_cover_is_scaled_down() {
         let cover = decode_cover(&jpeg_bytes(1000, 500)).unwrap();
-        assert_eq!(cover.size, [224, 112]);
-        assert_eq!(cover.rgba.len(), 224 * 112 * 4);
+        assert_eq!(cover.size, [224, 224]);
+        assert_eq!(cover.rgba.len(), 224 * 224 * 4);
+    }
+
+    /// The cover fills its square box ("erst quadratisch").
+    #[test]
+    fn a_portrait_cover_is_cropped_to_a_square() {
+        let cover = decode_cover(&png_bytes(300, 400)).unwrap();
+        assert_eq!(cover.size, [224, 224]);
+    }
+
+    #[test]
+    fn the_square_is_cut_from_the_middle() {
+        let red = [255, 0, 0, 255];
+        let green = [0, 255, 0, 255];
+        let blue = [0, 0, 255, 255];
+        let pixels: Vec<u8> = [red, green, blue].concat();
+        let mut bytes = Vec::new();
+        PngEncoder::new(&mut bytes)
+            .write_image(&pixels, 3, 1, ExtendedColorType::Rgba8)
+            .unwrap();
+        let cover = decode_cover(&bytes).unwrap();
+        assert_eq!(cover.size, [1, 1]);
+        assert_eq!(cover.rgba, green);
     }
 
     #[test]
