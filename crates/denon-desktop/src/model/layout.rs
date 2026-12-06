@@ -1067,8 +1067,8 @@ mod tests {
                 position: std::time::Duration::from_secs(1),
                 duration: None,
             }),
-            queue: Vec::new(),
             queue_count: 4,
+            ..denon_core::HeosPlayback::default()
         });
         let now_playing = card(
             &model_with(2, true, state),

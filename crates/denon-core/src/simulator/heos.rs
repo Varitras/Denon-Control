@@ -98,6 +98,8 @@ struct PlayerModel {
     edits_after_reply: bool,
     /// The edit of the request just answered, applied once the reply has gone out.
     deferred_edit: Option<QueueEdit>,
+    /// While unset, queue edits raise no `player_queue_changed`.
+    queue_events: bool,
 }
 
 impl PlayerModel {
@@ -119,6 +121,7 @@ impl PlayerModel {
             queue_requests: Vec::new(),
             edits_after_reply: false,
             deferred_edit: None,
+            queue_events: true,
         }
     }
 
@@ -307,6 +310,10 @@ impl HeosSide {
 
     pub(super) fn queue(&self) -> Vec<String> {
         lock(&self.player).queue.clone()
+    }
+
+    pub(super) fn set_queue_events(&self, on: bool) {
+        lock(&self.player).queue_events = on;
     }
 
     pub(super) fn set_edits_after_reply(&self, after: bool) {
@@ -713,6 +720,15 @@ impl HeosSide {
     /// Changes the queue as the X3800H did (2026-12-06): the playing track keeps playing and
     /// its qid follows it; clearing stops playback. Returns the events it causes.
     fn apply_queue_edit(&self, player: &mut PlayerModel, edit: QueueEdit) -> Vec<String> {
+        let mut events = self.queue_edit_events(player, edit);
+        if !player.queue_events {
+            let queue_changed = self.event(QUEUE_CHANGED_EVENT, "");
+            events.retain(|event| *event != queue_changed);
+        }
+        events
+    }
+
+    fn queue_edit_events(&self, player: &mut PlayerModel, edit: QueueEdit) -> Vec<String> {
         let queue_changed = self.event(QUEUE_CHANGED_EVENT, "");
         let now_playing_changed = self.event(NOW_PLAYING_CHANGED_EVENT, "");
         match edit {
