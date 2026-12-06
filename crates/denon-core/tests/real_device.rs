@@ -27,9 +27,8 @@ const WRITES_ALLOWED: &str = "1";
 /// One step up and one down from flat, each returned to flat at once.
 const STEPS_FROM_FLAT: [i8; 2] = [1, -1];
 const ONLINE_DEADLINE: Duration = Duration::from_secs(10);
-/// The only model the write checks may change: the other receiver in the network is read-only
-/// for every tool and test. Checked against the model the receiver reports, so a
-/// wrong `DENON_TEST_HOST` cannot reach it.
+/// The only model the write checks may change. Checked against the model the receiver reports,
+/// so a wrong `DENON_TEST_HOST` cannot point the write checks at another receiver.
 const WRITABLE_MODEL: &str = "AVC-X3800H";
 /// Every Telnet query ends with it; a set command never does.
 const QUERY_MARK: char = '?';
@@ -437,8 +436,7 @@ fn active_entry(menu: &SoundModeMenu) -> Option<(SoundModeCategory, String)> {
 }
 
 /// While the main zone plays a HEOS source: pause and play, repeat one step and back, shuffle
-/// and back, ending as it started. Skips when no HEOS source
-/// plays.
+/// and back, ending as it started. Skips when no HEOS source plays.
 #[tokio::test]
 #[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
 async fn real_receiver_controls_heos_playback() {
@@ -536,8 +534,8 @@ fn names(page: &LibraryPage) -> Vec<String> {
     page.items.iter().map(|item| item.name.clone()).collect()
 }
 
-/// HEOS lists one station under several names (`Station Two`, `Station Two (Alt)`, probe 2026-11-14), so a
-/// station is found by its media id, never by its name.
+/// HEOS can list one station under several names, so a station is found by its media id, never
+/// by its name.
 fn is_listed(page: &LibraryPage, station: &LibraryItem) -> bool {
     page.items
         .iter()
@@ -571,7 +569,7 @@ async fn remove_station(
 }
 
 /// Plays favourite 1 after switching to NET; then saves a history station that is not a
-/// favourite and removes it again, as the device probe of 2026-11-14 did: saving favourite 1
+/// favourite and removes it again: saving favourite 1
 /// itself and removing it would delete a real favourite. Ends with the favourites and the main
 /// zone's source as they started.
 #[tokio::test]
@@ -638,8 +636,7 @@ async fn real_receiver_plays_and_saves_a_favourite() {
     }
 }
 
-/// Searches TuneIn, plays the first station found and restores the main zone's source, as the
-/// device probe of 2026-11-15 did.
+/// Searches TuneIn, plays the first station found and restores the main zone's source.
 #[tokio::test]
 #[ignore = "writes to a physical receiver: set DENON_TEST_HOST, DENON_TEST_ALLOW_WRITES and pass --ignored"]
 async fn real_receiver_plays_a_station_found_by_search() {

@@ -1,5 +1,5 @@
 //! The Sources tab of the library dialog: HEOS music sources, their levels and searches. Draws
-//! the model and reports what the user asked, never sends.
+//! the model and reports what the user asked for, never sends.
 
 use denon_core::{BrowseEntry, BrowseLocation, QueueMode, SearchCriterion, is_heos_source};
 use eframe::egui::{ComboBox, Id, Key, ScrollArea, TextEdit, Ui};

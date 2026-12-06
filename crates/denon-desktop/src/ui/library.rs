@@ -1,5 +1,5 @@
 //! The library dialog: favourites, history and playlists of the HEOS account, read when shown
-//! or refreshed. Draws the model and reports what the user asked, never sends.
+//! or refreshed. Draws the model and reports what the user asked for, never sends.
 
 use denon_core::{HistoryKind, LibraryPage, LibrarySection, is_heos_source};
 use eframe::egui::{Context, Id, Modal, ScrollArea, Ui};

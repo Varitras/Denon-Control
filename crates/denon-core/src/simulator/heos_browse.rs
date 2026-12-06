@@ -1,6 +1,6 @@
-//! The simulated HEOS music sources, shaped after the device probes of 2026-11-15: a TuneIn tree
-//! with a search, Local Music with one USB stick (names made up), and Amazon refusing because
-//! nobody signed in.
+//! The simulated HEOS music sources, shaped after the receiver as measured on 2026-11-15: a
+//! TuneIn tree with a search, Local Music with one USB stick (names made up), and Amazon refusing
+//! because nobody signed in.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -121,7 +121,8 @@ impl Default for BrowseModel {
 }
 
 impl BrowseModel {
-    /// Whether `source` belongs to this model rather than to the HEOS library.
+    /// Whether `source` belongs to this model rather than to the HEOS library (favourites,
+    /// history, playlists).
     pub(super) fn knows(&self, source: &str) -> bool {
         self.refusing.contains(source)
             || self.levels.keys().any(|(known, _)| known == source)

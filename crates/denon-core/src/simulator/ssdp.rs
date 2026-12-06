@@ -15,8 +15,8 @@ const DEVICE_TYPES: &[&str] = &[
     "urn:schemas-upnp-org:device:MediaRenderer:1",
     "urn:schemas-upnp-org:device:MediaServer:1",
 ];
-/// Synthetic: after standby the X3800H was measured announcing only its Dirac Live description
-/// on this port; the service type string is a stand-in.
+/// Synthetic: after its UPnP server hung the X3800H was measured announcing only its Dirac Live
+/// description on this port; the service type string is a stand-in.
 const DIRAC_SERVICE_TYPE: &str = "urn:schemas-dirac-com:service:DiracLive:1";
 const DIRAC_LOCATION: &str = "http://127.0.0.1:36756/Device.xml";
 

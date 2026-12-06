@@ -32,8 +32,8 @@ pub struct Customisation {
     /// Tab key → its columns of cards in the user's order.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub columns: BTreeMap<String, Vec<Vec<String>>>,
-    /// Tab key → parts shown on that tab as well, copies of their origin (the
-    /// add parts panel). Home keeps `collected`.
+    /// Tab key → parts shown on that tab as well, copies of their origin, added in
+    /// the add parts panel. Home keeps `collected`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub added: BTreeMap<String, BTreeSet<String>>,
     /// Tab keys whose signal line stands below the cards instead of above.
@@ -206,7 +206,7 @@ impl Customisation {
         }
     }
 
-    /// Nothing hidden and nothing collected: the normal view.
+    /// Nothing hidden, collected, reordered, copied or moved: the normal view.
     pub fn is_empty(&self) -> bool {
         self.hidden.is_empty()
             && self.collected.is_none()

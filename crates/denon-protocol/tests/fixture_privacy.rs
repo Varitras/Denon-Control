@@ -1,5 +1,5 @@
 //! Guards that no device identifier reaches the repository through test fixtures.
-//! Same rules as the fixture sanitiser.
+//! Same rules the recordings are sanitised by before they become fixtures.
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -12,7 +12,7 @@ const AIRPLAY: (&str, &str) = ("GetAirPlay", "airplay");
 const SPOTIFY: (&str, &str) = ("GetSpotify", "spotify");
 const SETUP_LOCK: (&str, &str) = ("GetSetupLock", "lock");
 const MENU_LOCK: (&str, &str) = ("GetMenuLock", "lock");
-/// AirPlay and Spotify off while both read `0` (2026-10-24).
+/// AirPlay and Spotify read `0` while both were switched off (measured 2026-10-24).
 const OFF: &str = "0";
 const ON: &str = "1";
 

@@ -1,5 +1,5 @@
 //! The body below the header for one device: why it cannot be controlled, the last notice, the
-//! tab row and the chosen tab (everyday controls first, the rest on tabs).
+//! tab row and the chosen tab: everyday controls first, the rest on tabs.
 
 use std::collections::BTreeSet;
 

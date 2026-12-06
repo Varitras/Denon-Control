@@ -38,7 +38,7 @@ const PICTURE_SETTLE: Duration = Duration::from_secs(5);
 const REAL_CLOCK_DEADLINE: Duration = Duration::from_secs(30);
 const LIVENESS_TOTAL: Duration = Duration::from_secs(33);
 const LATENCY_GOAL: Duration = Duration::from_millis(150);
-/// Black-box mirror of `POWER_ON_SETTLE`: the protocol sheet's pause after `PWON`.
+/// Black-box mirror of `POWER_ON_SETTLE`: the pause Denon's control protocol asks for after `PWON`.
 const POWER_ON_PAUSE: Duration = Duration::from_secs(1);
 
 fn volume(digits: &str) -> Volume {

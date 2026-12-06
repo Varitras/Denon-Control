@@ -25,7 +25,7 @@ const OFF: &str = "OFF";
 const STANDBY: &str = "STANDBY";
 const VOLUME_UP: &str = "MVUP";
 const VOLUME_DOWN: &str = "MVDOWN";
-/// Audio Delay and Bass Sync sets are not followed by the `MVMAX` pair (probe 2026-10-25).
+/// Audio Delay and Bass Sync sets are not followed by the `MVMAX` pair (measured 2026-10-25).
 const LIMIT_REPORTING_SOUND_DETAILS: [SoundDetailKind; 7] = [
     SoundDetailKind::DialogueEnhancer,
     SoundDetailKind::SpeakerVirtualizer,
@@ -52,10 +52,10 @@ const ZONE2_SLOW_ECHO: Duration = Duration::from_millis(2100);
 /// Measured 2026-11-15 on the X3800H: a main zone source set answered after 0.07-1.2 s
 /// (`SIMPLAY` 1.07 s and 1.2 s, `SINET` up to 1.1 s); the slow end is modelled.
 const MAIN_SOURCE_SLOW_ECHO: Duration = Duration::from_millis(1200);
-/// Write probe 2026-11-15 on the X3800H: `MSQUICK3` answered `SIMPLAY` after 1.82 s and
+/// Measured 2026-11-15 on the X3800H: `MSQUICK3` answered `SIMPLAY` after 1.82 s and
 /// `MSQUICK3` after 1.97 s.
 const MAIN_QUICK_SELECT_SLOW_ECHO: Duration = Duration::from_millis(1970);
-/// Write probe 2026-10-25 on the X3800H: `SPPR <n>` answers after 0.97-1.94 s.
+/// Measured 2026-10-25 on the X3800H: `SPPR <n>` answers after 0.97-1.94 s.
 const SPEAKER_PRESET_ECHO: Duration = Duration::from_millis(1900);
 /// Measured 2026-10-23 on the X3800H: a sound mode set answers after 1.04-1.21 s.
 const SOUND_MODE_SLOW_ECHO: Duration = Duration::from_millis(1100);
@@ -179,7 +179,7 @@ impl TelnetSide {
     }
 
     /// The device loses a command that follows the previous one of the same connection too
-    /// closely (another client's command does not count, probe 2026-10-24), and a lost command
+    /// closely (another client's command does not count, measured 2026-10-24), and a lost command
     /// still counts as the previous one.
     fn handle_line(self: &Arc<Self>, client: ClientId, raw: &[u8], arrival: Arrival) {
         let line = String::from_utf8_lossy(raw).into_owned();
@@ -230,7 +230,7 @@ impl TelnetSide {
             .map(MenuModel::web_page)
     }
 
-    /// Applies a Web Control set at once and pushes its lines like the `MS` echo (probe
+    /// Applies a Web Control set at once and pushes its lines like the `MS` echo (measured
     /// 2026-10-27: one `MS` line ~0.9 s later); false for a set the menu does not have.
     pub(super) fn apply_web_sound_mode(self: &Arc<Self>, set: WebSoundModeSet) -> bool {
         let Some(lines) = lock(&self.inner).state.apply_web_sound_mode(set) else {
@@ -690,7 +690,7 @@ impl TelnetState {
         Some(vec![line.to_owned()])
     }
 
-    /// Write probe 2026-10-25: each settable detail is echoed; `BTTX ON/OFF` is followed by the
+    /// Measured 2026-10-25: each settable detail is echoed; `BTTX ON/OFF` is followed by the
     /// output mode line. A preset switch also re-sends that preset's speaker setup, which the
     /// simulator, holding one preset, leaves out.
     fn apply_device_detail(
@@ -1114,7 +1114,7 @@ mod tests {
         state
     }
 
-    /// Write probe 2026-10-25: a set of a settable read value is echoed and read back; `BTTX ON`
+    /// Measured 2026-10-25: a set of a settable read value is echoed and read back; `BTTX ON`
     /// is followed by the output mode line; the others get no echo.
     #[test]
     fn read_value_sets_are_echoed() {
@@ -1299,7 +1299,7 @@ mod tests {
         assert_eq!(echoes, ["MV50"]);
     }
 
-    /// The connection task stamped a command only once it had finished writing
+    /// The connection task used to stamp a command only once it had finished writing
     /// an answer, so commands sent 150 ms apart during a long answer looked simultaneous and the
     /// second one was dropped (the core's sends were all at least 120 ms apart).
     #[tokio::test(start_paused = true)]

@@ -116,7 +116,7 @@ pub(crate) fn mute_row(
 }
 
 /// One zone 2 tone or level stepper; outside the zone's enabled block: the receiver sets these
-/// while zone 2 is off (probe 2026-10-25).
+/// while zone 2 is off (measured on a receiver).
 pub(crate) fn zone2_stepper_row(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -269,8 +269,7 @@ pub(crate) fn source_row(
     }
 }
 
-/// Only reachable while zone 2 is on (the card disables it otherwise): with zone 2 off, a
-/// source command switches zone 2 on.
+/// The zone 2 source as shown: "follow main zone" translated, otherwise the source name.
 fn zone2_source_name(model: &DeviceModel, language: Language) -> String {
     let follow_main = Source::Known(KnownSource::FollowMainZone).to_string();
     match model.state.zone2.source.as_ref().map(ToString::to_string) {
@@ -280,6 +279,8 @@ fn zone2_source_name(model: &DeviceModel, language: Language) -> String {
     }
 }
 
+/// Only reachable while zone 2 is on (the card disables it otherwise): with zone 2 off, a
+/// source command switches zone 2 on.
 pub(crate) fn zone2_source_row(
     ui: &mut Ui,
     model: &DeviceModel,

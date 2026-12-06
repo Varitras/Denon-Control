@@ -1,4 +1,4 @@
-//! The sound mode menu as the X3800H handled it (probes 2026-10-23/24): `OPSMLALL ?` and
+//! The sound mode menu as the X3800H handled it (measured 2026-10-23/24): `OPSMLALL ?` and
 //! `SSSMG ?` answers, direct sets only for the basic modes, upmixer tokens ignored, `MSRIGHT` /
 //! `MSLEFT` through a cycle across categories, category selectors landing on a fixed default of
 //! the category, and no answer at all when nothing changes. `MSMULTI CH IN` recalls the
@@ -27,9 +27,9 @@ const CATEGORY_LENGTH: usize = 3;
 const NUMBER_END: usize = 5;
 const ACTIVE_END: usize = 6;
 const ACTIVE_FLAG: &str = "1";
-/// Where each selector landed with the fixture's multi-channel PCM signal (probe 2026-10-23):
+/// Where each selector landed with the fixture's multi-channel PCM signal (measured 2026-10-23):
 /// the default depends on the category and the input signal, never on the modes used before
-/// (selector probe 2026-10-24, DD+). A category missing here lands on its first entry.
+/// (selectors measured 2026-10-24, DD+). A category missing here lands on its first entry.
 const SELECTOR_DEFAULTS: &[(&str, &str)] = &[
     ("MOV", "Multi Ch In"),
     ("MUS", "Stereo"),
@@ -315,7 +315,7 @@ mod tests {
         (&entry.category, &entry.name)
     }
 
-    /// Web Control `control` type 9 shows the active entry's category (probe 2026-10-27).
+    /// Web Control `control` type 9 shows the active entry's category (measured 2026-10-27).
     #[test]
     fn web_page_lists_the_active_category() {
         let list = denon_protocol::parse_web_sound_mode_list(&model().web_page()).unwrap();

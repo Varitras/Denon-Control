@@ -263,8 +263,8 @@ pub struct ReceiverHandle {
 
 impl ReceiverHandle {
     /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
-    /// passed (1 s; 3 s for zone 2 power-on, source and quick select, sound mode commands,
-    /// speaker setup lists and the speaker preset). Fails at once while the receiver is not
+    /// passed (1 s; 3 s for source and quick select in either zone, zone 2 power-on, sound mode
+    /// commands, speaker setup lists and the speaker preset). Fails at once while the receiver is not
     /// online. A set whose value the receiver has not reported yet (the command startup reads
     /// only power and volume) reads that value first: the receiver sends no echo for a value
     /// it already has, so the set could only end unconfirmed.
@@ -743,7 +743,7 @@ struct Actor {
     availability_read: Option<AvailabilityRead>,
     /// Read once per connection after going online; these settings rarely change.
     services_read: Option<ServicesRead>,
-    /// Read once per connection after going online; the user renames rarely.
+    /// Read once per connection after going online; zone and quick select names rarely change.
     names_read: Option<NamesRead>,
     /// A `MVMAX 98` and when it is taken, see `WRONG_VOLUME_LIMIT_HOLD`.
     held_volume_limit: Option<(StateChange, Instant)>,
@@ -1138,9 +1138,9 @@ impl Actor {
         }
     }
 
-    /// For values the receiver reports only when asked (2026-11-14): the channel layout (413
-    /// answers, 1 unsolicited line in 66 captures) and the resolution (no line within 10 s of a
-    /// source switch). It sends `OPINFINS` on every audio change; asked after that line it answers
+    /// For values the receiver reports only when asked (measured 2026-11-14): the channel layout
+    /// (practically never sent unsolicited) and the resolution (no line within 10 s of a source
+    /// switch). It sends `OPINFINS` on every audio change; asked after that line it answers
     /// the new layout, asked before it the old one.
     fn schedule_resolution_poll(&mut self, now: Instant) {
         if self.startup == Startup::Commands {

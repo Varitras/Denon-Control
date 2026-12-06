@@ -1,6 +1,6 @@
-//! The simulated HEOS library, shaped after the device probe of 2026-11-14: one favourite,
-//! three history stations, no history tracks, no playlists. Tracks and playlists added by a test
-//! follow the HEOS CLI specification.
+//! The simulated HEOS library, shaped after the receiver as measured on 2026-11-14: one
+//! favourite, three history stations, no history tracks, no playlists; names and ids are made
+//! up. Tracks and playlists added by a test follow the HEOS CLI specification.
 
 use std::collections::BTreeMap;
 

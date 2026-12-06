@@ -468,7 +468,7 @@ mod tests {
         );
     }
 
-    /// Albums and folders both open and play (USB stick, 2026-11-15): a click opens, the menu plays.
+    /// Albums and folders both open and play (measured with a USB stick): a click opens, the menu plays.
     #[test]
     fn a_playable_container_opens_on_click() {
         let album = entry("Album 1", BrowseEntryKind::Album, true, true);

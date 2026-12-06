@@ -16,9 +16,8 @@ use denon_core::{ConnectionState, DeviceConfiguration, Receiver};
 const HOST_VARIABLE: &str = "DENON_TEST_HOST";
 const WRITES_VARIABLE: &str = "DENON_TEST_ALLOW_WRITES";
 const WRITES_ALLOWED: &str = "1";
-/// The only model a check may send a set to: the other receiver in the network is read-only for
-/// every tool and test. Checked against the model the receiver reports;
-/// the core's write checks hold the same rule.
+/// The only model a check may send a set to; other models stay read-only. Checked against the
+/// model the receiver reports; the core's write checks hold the same rule.
 const WRITABLE_MODEL: &str = "AVC-X3800H";
 const DEVICE_NAME: &str = "Real receiver";
 

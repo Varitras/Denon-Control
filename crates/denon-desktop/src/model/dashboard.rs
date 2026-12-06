@@ -125,7 +125,7 @@ mod tests {
 
     use super::*;
 
-    /// The line read "PCM ZERO · NON · 2/0/.0 · 1080p50"; `NON` is the
+    /// The line once read "PCM ZERO · NON · 2/0/.0 · 1080p50"; `NON` is the
     /// receiver's "no signal" sample rate, not a value to read.
     #[test]
     fn the_signal_line_leaves_out_a_missing_sample_rate() {
@@ -142,7 +142,7 @@ mod tests {
         );
     }
 
-    /// "Eingangsauflösung ---" read as a value; `---` is the receiver's
+    /// "Eingangsauflösung ---" once read as a value; `---` is the receiver's
     /// "no video signal".
     #[test]
     fn the_signal_line_leaves_out_a_missing_resolution() {

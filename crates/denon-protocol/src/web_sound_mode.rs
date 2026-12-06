@@ -1,6 +1,6 @@
 //! The Web Control sound mode menu (`control`, type 9) and the app's own requests that set an
-//! entry or a category (the receiver's Web Control script). Unlike `MS`, an entry set reaches the upmixer
-//! entries directly (probes 2026-10-27).
+//! entry or a category (the receiver's Web Control script). Unlike `MS`, an entry set reaches
+//! the upmixer entries directly (measured 2026-10-27).
 
 use crate::change::KnownSoundModeCategory;
 use crate::error::ProtocolError;

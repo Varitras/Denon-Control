@@ -64,7 +64,7 @@ mod tests {
             let parsed = MacAddress::parse(text);
             assert_eq!(parsed.as_ref().map(MacAddress::as_str), expected, "{text}");
         }
-        for text in ["MAC_REDACTED", "02000000000", ""] {
+        for text in ["NOT_A_MAC", "02000000000", ""] {
             assert_eq!(MacAddress::parse(text), None, "{text}");
         }
     }

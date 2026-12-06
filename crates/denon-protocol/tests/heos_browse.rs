@@ -196,7 +196,7 @@ fn back_from_the_top_level_leaves_the_source() {
     assert_eq!(back.back(), None);
 }
 
-/// The shared entry helper must keep the library counts: unplayable entries are not counted as more.
+/// Library pages count only playable entries: unplayable ones are not counted as more.
 #[test]
 fn the_library_page_keeps_its_counts_after_the_shared_helper() {
     let names = heos_music_sources(&fixture("heos_get_music_sources.json")).expect("sources");

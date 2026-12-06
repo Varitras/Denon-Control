@@ -433,7 +433,7 @@ mod tests {
         assert_eq!(line.value, "speaker_preset 2");
     }
 
-    /// The receiver and the sheet call the setting Auto.
+    /// The receiver and Denon's control protocol call the setting Auto.
     #[test]
     fn describe_change_upscaler_auto() {
         let line = describe_change(&Changed::DeviceDetail(DeviceDetail::Upscaler(true)));

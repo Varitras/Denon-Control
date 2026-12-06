@@ -276,8 +276,8 @@ async fn app_drains_bridge_messages_into_model() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_repaint_requested_when_idle() {
     let mut running = Running::online().await;
-    // A fixed number of frames did not outlast the reads
-    // after going online, whose answers rightly ask for a repaint.
+    // A fixed number of frames does not outlast the reads after going online, whose answers
+    // rightly ask for a repaint; wait until the bridge is quiet.
     running.step_until_quiet().await;
     running.harness.run_steps(SETTLE_FRAMES);
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -1228,8 +1228,8 @@ async fn the_setup_screen_switches_the_language() {
     assert_eq!(saved.language, Some(Language::German));
 }
 
-/// On a single-thread test runtime the simulator was not polled while the test
-/// drew a frame, so the speaker setup read stalled. Since 2026-10-30 the simulator no longer
+/// On a single-thread test runtime the simulator was not polled while the test drew a frame,
+/// so the speaker setup read stalled. The simulator no longer
 /// judges the 100 ms rule on the real clock; this test keeps that the read finishes while frames
 /// are drawn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -88,7 +88,7 @@ mod tests {
         assert_eq!(cover.rgba.len(), 224 * 224 * 4);
     }
 
-    /// The cover fills its square box ("erst quadratisch").
+    /// The cover fills its square box: a portrait picture is cropped to a square first.
     #[test]
     fn a_portrait_cover_is_cropped_to_a_square() {
         let cover = decode_cover(&png_bytes(300, 400)).unwrap();

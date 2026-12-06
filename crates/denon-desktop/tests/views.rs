@@ -400,7 +400,7 @@ fn tab_of_a_synchronising_device_says_synchronising_not_connecting() {
     ));
 }
 
-/// The language is chosen in the settings; the header no longer offers it.
+/// The language is chosen in the settings; the header does not offer it.
 #[test]
 fn the_header_has_no_language_switch() {
     let folder = tempfile::tempdir().expect("temporary folder");
@@ -814,7 +814,7 @@ fn sound_shows_lfe_compression_and_loudness_management() {
     );
 }
 
-/// A detail the mode does not offer is left out, no longer greyed.
+/// A detail the mode does not offer is left out, not greyed.
 #[test]
 fn sound_details_hide_what_the_mode_does_not_offer() {
     let mut state = playing_state();
@@ -1112,7 +1112,7 @@ fn audio_delay_step_sends_the_next_value() {
     );
 }
 
-/// Write probe 2026-10-25: the zone 2 settings are taken with zone 2 off.
+/// Measured 2026-10-25: the zone 2 settings are taken with zone 2 off.
 #[test]
 fn zone2_channels_choice_works_while_zone2_is_off() {
     let mut state = playing_state();
@@ -1723,7 +1723,7 @@ fn speaker_setup_dialog_lists_present_speakers() {
     assert!(harness.query_by_label("CEN").is_none());
 }
 
-/// A Full Band group is shown as such; it was never set in a probe, so
+/// A Full Band group is shown as such; it was never seen set on the receiver, so
 /// it offers no frequencies.
 #[test]
 fn full_band_crossover_is_shown_without_choices() {
@@ -1739,7 +1739,7 @@ fn full_band_crossover_is_shown_without_choices() {
     assert!(!has_combo_in_row(&harness, "FRO"));
 }
 
-/// Settable under Dirac, with a warning.
+/// The speaker setup can be changed under Dirac, with a warning.
 #[test]
 fn speaker_setup_dialog_warns_under_dirac() {
     let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);
@@ -3280,7 +3280,7 @@ fn tab_is_chosen(harness: &Harness<'_, Fixture>, tab: Text) -> bool {
         == Some(Toggled::True)
 }
 
-/// The everyday controls first, the rest on tabs.
+/// The everyday controls come first; the rest is on tabs.
 #[test]
 fn the_dashboard_opens_on_listen() {
     let harness = harness_for(playing_state());
@@ -3402,7 +3402,7 @@ fn tab_texts_exist_in_german() {
     }
 }
 
-/// "Library…" sat in the middle of the column's remaining height (device check 2026-11-17),
+/// "Library…" sat in the middle of the column's remaining height (seen on the receiver),
 /// stretching the Now playing card down the whole window.
 const NEAR_BELOW: f32 = 80.0;
 
@@ -3472,7 +3472,7 @@ fn lfe_key() -> CustomKey {
     CustomKey::Item(ItemId::Lfe)
 }
 
-/// What is never needed disappears.
+/// A hidden row is not drawn.
 #[test]
 fn a_hidden_row_is_absent() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
@@ -3681,7 +3681,7 @@ fn a_customisation_belongs_to_its_model() {
     assert!(harness.query_by_label(english(Text::Lfe)).is_some());
 }
 
-/// Hiding is a local choice, it works while the receiver reconnects.
+/// Hiding is a local choice; it works while the receiver reconnects.
 #[test]
 fn customising_works_while_the_receiver_synchronises() {
     let synchronising = DeviceModel::from_snapshot(
@@ -4311,8 +4311,7 @@ fn other_mouse_buttons_leave_the_volume_alone() {
     );
 }
 
-/// While customising, the tab being edited stays on screen; it gives way at
-/// Done.
+/// While customising, the tab being edited stays on screen; it gives way at Done.
 #[test]
 fn edit_mode_stays_on_the_tab_being_edited() {
     let mut harness = harness_for_on(Text::TabDevice, playing_state());
@@ -4518,7 +4517,7 @@ fn the_left_button_moves_the_volume() {
     assert!(volume_sets > 0, "{:?}", harness.state().actions);
 }
 
-/// The Audyssey box sat on the separator line above its text.
+/// The Audyssey box once sat on the separator line above its text.
 #[test]
 fn the_audyssey_checkbox_sits_beside_its_first_row() {
     let mut harness = harness_for_on(Text::TabSound, playing_state());
@@ -5241,7 +5240,7 @@ fn open_settings_tab(harness: &mut Harness<'_, Fixture>, tab: Text) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
-/// The language can be chosen in the settings too.
+/// The language can be chosen in the settings.
 #[test]
 fn the_language_is_chosen_in_the_settings() {
     let mut harness = harness_for(playing_state());
@@ -5263,7 +5262,7 @@ fn the_language_is_chosen_in_the_settings() {
     );
 }
 
-/// The settings in tabs.
+/// The settings are split into tabs.
 #[test]
 fn settings_are_split_into_tabs() {
     let mut harness = harness_for(playing_state());
@@ -5285,7 +5284,7 @@ fn settings_are_split_into_tabs() {
     assert!(!shows(&harness, Text::Zoom));
 }
 
-/// Light/dark, zoom and accent colour for the whole app.
+/// Light/dark, zoom and accent colour apply to the whole app.
 #[test]
 fn the_appearance_menu_stores_a_choice() {
     let mut harness = harness_for(playing_state());
@@ -5331,7 +5330,7 @@ fn row_gap(harness: &Harness<'_, Fixture>) -> f32 {
     top_of(harness, english(Text::Mute)) - top_of(harness, english(Text::Power))
 }
 
-/// No density choice any more; everyone gets the compact spacing.
+/// There is no density choice; everyone gets the compact spacing.
 #[test]
 fn rows_are_compact_by_default() {
     let default = harness_for(playing_state());
@@ -5434,7 +5433,7 @@ fn click_swatch(harness: &mut Harness<'_, Fixture>, label: &str) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
-/// The other colours can be changed too.
+/// Besides the accent, the other colours can be changed too.
 #[test]
 fn the_colours_tab_lists_every_colour() {
     let mut harness = harness_for(playing_state());
@@ -5657,8 +5656,7 @@ fn without_spread(harness: &mut Harness<'_, Fixture>) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
-/// A tab with all its cards in one column spreads them over two when there is
-/// room, unless switched off in Settings.
+/// Whether the cards titled `first` and `second` stand on one line, `first` on the left.
 fn titles_side_by_side(harness: &Harness<'_, Fixture>, first: Text, second: Text) -> bool {
     let first = card_title(harness, first);
     let second = card_title(harness, second);
@@ -5674,6 +5672,8 @@ fn card_title(harness: &Harness<'_, Fixture>, title: Text) -> Rect {
         .rect()
 }
 
+/// A tab with all its cards in one column spreads them over two when there is room, unless
+/// switched off in Settings.
 #[test]
 fn home_cards_stand_side_by_side_when_there_is_room() {
     let harness = home_with_two_cards();

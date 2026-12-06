@@ -347,11 +347,12 @@ pub(crate) async fn fetch_capabilities(http: &DeviceHttp) -> Result<Capabilities
     Ok(parse_device_info(&body)?)
 }
 
+/// Whether the main zone plays what HEOS controls: HEOS starts its streaming module, not the
+/// receiver's source.
+///
 /// Only `NET`: the Telnet sheet folds every network source into it and the X3800H reports
 /// `SINET` for "HEOS Music". Whether Bluetooth or USB playback also shows up as HEOS media is
 /// unverified, so those sources do not open a HEOS connection.
-/// Whether the main zone plays what HEOS controls: HEOS starts its streaming module, not the
-/// receiver's source.
 pub fn is_heos_source(source: Option<&Source>) -> bool {
     matches!(source, Some(Source::Known(KnownSource::Network)))
 }

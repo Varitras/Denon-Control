@@ -18,7 +18,7 @@ const TEMPORARY_SUFFIX: &str = ".tmp";
 /// How `StartTab::LastUsed` is stored; a tab is stored by its own name.
 const LAST_USED: &str = "last_used";
 
-/// The tab the window opens on (chosen in the Settings menu).
+/// The tab the window opens on, chosen in the Settings menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartTab {
     /// The tab shown last.

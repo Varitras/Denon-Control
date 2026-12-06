@@ -28,7 +28,7 @@ const RADIUS_SMALL: u8 = 3;
 const RADIUS_MENU: u8 = 4;
 pub const RADIUS_WINDOW: u8 = 6;
 
-/// Compact spacing for everyone (the density choice was removed).
+/// Compact spacing; there is no density setting.
 const ITEM_SPACING: Vec2 = Vec2::new(6.0, 4.5);
 const BUTTON_PADDING: Vec2 = Vec2::new(7.5, 3.0);
 /// As tall as a padded button (16 points of text and the padding above and below), so a row's
@@ -541,7 +541,7 @@ mod tests {
         assert_ne!(tokens.accent_hover, tokens.accent);
     }
 
-    /// The other colours can be changed too.
+    /// Base colours can be changed per theme, not only the accent.
     #[test]
     fn a_chosen_base_colour_replaces_only_its_themes_colour() {
         let mut appearance = Appearance::default();

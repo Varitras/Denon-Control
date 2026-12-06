@@ -29,7 +29,7 @@ const APP_COMMAND_ERROR: &str = fixture!("http/appcommand_error.xml");
 /// The answer to more than `MAXIMUM_APP_COMMANDS_PER_REQUEST` commands in one body.
 const APP_COMMAND_TOO_MANY: &str = fixture!("http/appcommand_error_too_many.xml");
 const EQ_SETTING: &str = "GetEQSetting";
-/// The X3800H with Dirac off (probe 2026-11-14/15): `eqenable` offered with control 2.
+/// The X3800H with Dirac off (measured 2026-11-14/15): `eqenable` offered with control 2.
 const EQ_SETTING_OFFERED: &str = fixture!("http/appcommand0300_GetEQSetting_offered.xml");
 const APP_COMMAND_FIXTURES: &[(&str, &str)] = &[
     (
@@ -49,7 +49,7 @@ const APP_COMMAND_FIXTURES: &[(&str, &str)] = &[
         "GetSourceRename",
         fixture!("http/appcommand_GetSourceRename.xml"),
     ),
-    // Answers of the X3800H (signal and device read probe 2026-10-24).
+    // Answers of the X3800H (signal and device reads, measured 2026-10-24).
     ("GetAirPlay", fixture!("http/appcommand0300_GetAirPlay.xml")),
     ("GetSpotify", fixture!("http/appcommand0300_GetSpotify.xml")),
     (
@@ -60,7 +60,7 @@ const APP_COMMAND_FIXTURES: &[(&str, &str)] = &[
         "GetMenuLock",
         fixture!("http/appcommand0300_GetMenuLock.xml"),
     ),
-    // Answers of the X3800H in Multi Ch In with Dirac on (sound detail read probe 2026-10-24).
+    // Answers of the X3800H in Multi Ch In with Dirac on (sound detail reads, measured 2026-10-24).
     (
         "GetDialogEnhancer",
         fixture!("http/appcommand0300_GetDialogEnhancer.xml"),

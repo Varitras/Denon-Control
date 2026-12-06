@@ -1,5 +1,6 @@
 //! Display names of the receiver's sound mode menu (`OPSMLALL`) mapped to `MS` tokens. Only
-//! observed pairs, from the X3800H captures //! and the TrueHD and DD+ reads of 2026-10-24: a name is listed when the receiver reported its token
+//! observed pairs, measured on the X3800H on 2026-10-23 and 2026-10-24 (including TrueHD and
+//! DD+ streams): a name is listed when the receiver reported its token
 //! while the name was the active entry, and `direct` only when an `MS<token>` set was echoed.
 //! The upmixer and decoder tokens are reported but ignored as sets; the core selects those
 //! entries over Web Control and falls back to stepping (`Command::StepSoundMode`).

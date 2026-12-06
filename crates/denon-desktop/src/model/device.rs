@@ -367,7 +367,7 @@ impl DeviceModel {
 
     /// Call whenever time has passed. Marks requests nobody answered as unconfirmed and returns
     /// the volumes whose throttle interval is over; the caller sends them and reports each
-    /// result under the returned control.
+    /// result under the returned request id.
     pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
         self.expire_stale(now);
         self.anchor_progress(now);

@@ -1162,7 +1162,7 @@ mod tests {
         assert!(keys.contains("item.queue"), "{keys:?}");
     }
 
-    /// The card keeps the key of the folded list it replaces.
+    /// The card keeps the key of the folded list it replaces, so a stored hide still applies.
     #[test]
     fn a_hidden_queue_part_stays_hidden_in_the_card() {
         let mut customisation = crate::model::customisation::Customisation::default();

@@ -1,5 +1,5 @@
-//! The settings dialog: window settings that are stored between runs, apart from the language
-//! (a dialog of its own, so a choice does not close it).
+//! The settings dialog: window settings that are stored between runs, apart from the language.
+//! A dialog of its own, so a choice does not close it.
 
 use eframe::egui::containers::scroll_area;
 use eframe::egui::{
@@ -292,8 +292,8 @@ impl ColourSlot {
 }
 
 /// The picker of the selected colour at the top, then the accent, the status colours and the
-/// base colours of both themes, each on a swatch that selects it; the changed appearance, if any. The picker stays in one place, so a click on
-/// a swatch does not move the dialog.
+/// base colours of both themes, each on a swatch that selects it; the changed appearance, if any.
+/// The picker stays in one place, so a click on a swatch does not move the dialog.
 fn colours_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     let language = view.language;
     let current = view.appearance;

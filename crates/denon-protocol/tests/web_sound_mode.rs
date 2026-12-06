@@ -36,7 +36,7 @@ fn parses_the_pure_list_with_auto() {
     assert_eq!(names, ["Direct", "Pure Direct", "Auto"]);
 }
 
-/// the receiver's Web Control script sends `type=4&data=` + encodeURIComponent of the element.
+/// The receiver's Web Control script sends `type=4&data=` + encodeURIComponent of the element.
 #[test]
 fn queries_encode_like_the_app() {
     assert_eq!(

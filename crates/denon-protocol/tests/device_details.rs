@@ -181,7 +181,7 @@ fn state_keeps_the_latest_device_detail() {
     );
 }
 
-/// AirPlay and Spotify are off while both read 0 (2026-10-24).
+/// AirPlay and Spotify are off while both read 0 (measured 2026-10-24).
 #[test]
 fn services_from_the_probe_response() {
     let services = services_of(SERVICES_FIXTURE);

@@ -507,7 +507,8 @@ impl Dashboard {
         self.store_state();
     }
 
-    /// A tab the user's hiding took off the screen gives way to the tab shown instead; a tab the receiver lacks (zone 2) or its data left empty stays.
+    /// A tab the user's hiding took off the screen gives way to the tab shown instead;
+    /// a tab the receiver lacks (zone 2) or its data left empty stays.
     /// The tab shown instead is remembered only when the remembered tab itself was taken off: the
     /// "Open at start" choice never replaces the last used tab. A tab picked in edit mode is
     /// remembered now.
@@ -590,7 +591,6 @@ impl Dashboard {
         self.store_state();
     }
 
-    /// Every remembered choice at once, so storing one keeps the others.
     /// Follows where the window is, so the next start opens it there.
     pub fn follow_window(&mut self, ctx: &Context) {
         let info = ctx.input(|input| input.viewport().clone());
@@ -604,6 +604,7 @@ impl Dashboard {
         }
     }
 
+    /// Every remembered choice at once, so storing one keeps the others.
     fn store_state(&self) {
         let state = DesktopState {
             language: Some(self.view.language),

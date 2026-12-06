@@ -1220,8 +1220,9 @@ async fn read_snapshot_keeps_center_spread_derived_from_the_sound_mode() {
     );
 }
 
-/// The HEOS library; HEOS runs over a real loopback socket, so these use the
-/// real clock.
+// The HEOS library: HEOS runs over a real loopback socket, so these tests use the real clock.
+
+/// The library requests that played or queued an item.
 fn played_from_library(receiver: &denon_core::SimulatedReceiver) -> Vec<String> {
     receiver
         .heos_library_requests()
@@ -1466,7 +1467,7 @@ async fn search_lists_numbered_hits() {
     assert_eq!(result.stdout, "1  Jazz FM\n2  Smooth Jazz\n");
 }
 
-/// A search without hits says "No hits"; "No entries" is the library's.
+/// A search without hits says "No hits"; "No entries" belongs to the library.
 #[tokio::test]
 async fn an_empty_search_says_no_hits() {
     let (receivers, environment, _workspace) =

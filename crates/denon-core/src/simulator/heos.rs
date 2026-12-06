@@ -33,7 +33,7 @@ const SUCCESS: &str = "success";
 const FAILURE: &str = "fail";
 /// Error id 1 of the HEOS CLI specification.
 const UNRECOGNISED_COMMAND: &str = "eid=1&text=Unrecognized Command";
-/// What the X3800H answered to `play_next` on a station (probe 2026-10-28).
+/// What the X3800H answered to `play_next` on a station (measured 2026-10-28).
 const SKIP_LIMIT: &str = "eid=17&text=Reached skip limit";
 /// Error id 2 of the HEOS CLI specification ("invalid ID"), used for forced failures.
 const FORCED_FAILURE_ID: &str = "eid=2";
@@ -75,7 +75,7 @@ enum QueueEdit {
     Clear,
 }
 
-/// The receiver's HEOS player as the 2026-10-28 probes showed it on a station; a track source
+/// The receiver's HEOS player as measured on 2026-10-28 on a station; a track source
 /// (`song`) follows the HEOS CLI specification.
 struct PlayerModel {
     now_playing: Value,
@@ -484,7 +484,7 @@ impl HeosSide {
         }
     }
 
-    /// A station cannot pause: HEOS stops it (probe 2026-10-28).
+    /// A station cannot pause: HEOS stops it (measured 2026-10-28).
     fn set_play_state(
         &self,
         player: &mut PlayerModel,
@@ -515,7 +515,7 @@ impl HeosSide {
         }
     }
 
-    /// A station refuses next and accepts previous without effect (probe 2026-10-28); a queue
+    /// A station refuses next and accepts previous without effect (measured 2026-10-28); a queue
     /// moves within its bounds.
     fn skip(&self, player: &mut PlayerModel, query: &str, forward: bool) -> Answer {
         let command = if forward {

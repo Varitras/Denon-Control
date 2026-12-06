@@ -577,8 +577,6 @@ fn with_stale(present: &[String], before: &[String], shown: &[Vec<String>]) -> V
     merged
 }
 
-/// Every tab, card, sub-section and row the user sees outside the edit mode; a card or tab that
-/// hiding emptied is not among them.
 /// The keys drawn on the `shown` tab, and every visible tab. Keys are global and copies show
 /// parts hidden at their origin, so only the shown tab tells what a move there passes over.
 fn visible_keys(

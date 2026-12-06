@@ -105,7 +105,7 @@ fn setup_sections(
     ui.add_space(SECTION_GAP);
     section_label(ui, tr(language, Text::Crossovers));
     for (group, setting) in crossover_groups(setup, layout) {
-        // Full Band was never set in a probe; the group is shown, not offered frequencies.
+        // Setting Full Band was never tested on a receiver; the group is shown, not offered frequencies.
         let CrossoverSetting::Hertz(current) = setting else {
             value_row(ui, group.token(), tr(language, Text::FullBand));
             continue;

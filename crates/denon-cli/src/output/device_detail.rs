@@ -23,7 +23,7 @@ pub fn device_detail_text(detail: &DeviceDetail) -> String {
             VideoProcessing::Movie => "movie",
             VideoProcessing::Bypass => "bypass",
         },
-        // The sheet and the receiver call the switched-on upscaler Auto.
+        // Denon's control protocol and the receiver both call the switched-on upscaler Auto.
         DeviceDetail::Upscaler(true) => "auto",
         DeviceDetail::Upscaler(false) => "off",
         DeviceDetail::BluetoothTransmitter(on) => on_off(*on),

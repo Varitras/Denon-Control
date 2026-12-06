@@ -81,7 +81,7 @@ pub fn distance_step(raw: u16, layout: &SpeakerLayout, up: bool) -> Option<u16> 
 }
 
 /// The receiver takes the setup while a Dirac filter is active, but its calibration then no
-/// longer matches (settable, with this warning).
+/// longer matches; the setup stays settable and shows this warning.
 pub fn dirac_warning(state: &ReceiverState) -> bool {
     matches!(state.audio.dirac_active_slot, Some(Some(_)))
 }
