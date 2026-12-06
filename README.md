@@ -290,8 +290,8 @@ quick select and timer while zone 2 is off).
   station shows the time played only), and **Library…**. Previous and next are greyed out for
   a station; shuffle and repeat are in the accent colour while on, and repeat one shows a
   "1". Covers may be loaded from the internet services the receiver names. While HEOS reports a player, the
-  **Queue** card below it lists the whole queue with a scroll bar (more entries load as you
-  scroll), marks the title playing now with ▶ and plays an entry on a double click. Drag an
+  **Queue** card below it lists the whole queue, five entries at a time with a scroll bar (more
+  entries load as you scroll), marks the title playing now with ▶ and plays an entry on a double click. Drag an
   entry by its handle to move it; its **…** button offers **Play**, **Play next**, **Move to
   end** and **Remove**. **Save…** saves the queue as a HEOS playlist, **Clear** empties it
   after asking. The card waits while a change is on its way, because the receiver renumbers
