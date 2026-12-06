@@ -26,6 +26,7 @@ pub use actor::{
 pub use auxiliary::is_heos_source;
 pub use configuration::{Configuration, DeviceConfiguration};
 pub use connection::ConnectionState;
+pub use cover::fetch_cover;
 /// Applications depend on denon-core only, so every protocol type the documented surface names
 /// (commands, events, the snapshot with state and capabilities, the auxiliary reads) is
 /// re-exported here. Protocol methods that exist for denon-core itself and name types outside
