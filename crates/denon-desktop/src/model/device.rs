@@ -116,6 +116,9 @@ pub struct DeviceModel {
     queue_waits: Vec<(RequestId, u64)>,
     /// The pending page load: its refusal is logged, not shown.
     queue_load: Option<RequestId>,
+    /// The queue revision a page load was refused at; loading is offered again once the queue
+    /// changes, so a page HEOS keeps refusing is not asked for every frame.
+    queue_load_refused_at: Option<u64>,
     library_reread: bool,
     pub connection: ConnectionState,
     /// Always the receiver's own report; a control shows this, never what was clicked.
@@ -140,6 +143,7 @@ impl DeviceModel {
             favourites_change: None,
             queue_waits: Vec::new(),
             queue_load: None,
+            queue_load_refused_at: None,
             library_reread: false,
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
@@ -616,18 +620,27 @@ impl DeviceModel {
             }
             Err(error) if is_page_load => {
                 tracing::warn!(%error, "next queue page not read");
+                self.queue_load_refused_at = Some(self.queue_revision());
                 self.pending.answer(request_id);
             }
             Err(error) => self.on_result(request_id, Err(error)),
         }
     }
 
-    fn end_queue_waits(&mut self) {
-        let shown = self
-            .state
+    /// Whether the last page load was refused and the queue has not changed since.
+    pub fn queue_load_refused(&self) -> bool {
+        self.queue_load_refused_at == Some(self.queue_revision())
+    }
+
+    fn queue_revision(&self) -> u64 {
+        self.state
             .playback
             .as_ref()
-            .map_or(0, |playback| playback.queue_revision);
+            .map_or(0, |playback| playback.queue_revision)
+    }
+
+    fn end_queue_waits(&mut self) {
+        let shown = self.queue_revision();
         let (done, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue_waits)
             .into_iter()
             .partition(|(_, revision)| *revision <= shown);

@@ -374,7 +374,18 @@ pub enum QueueEdit {
     /// Remove every entry; playback stops
     Clear,
     /// Save the queue as a HEOS playlist named <NAME>
-    Save { name: String },
+    Save {
+        #[arg(value_parser = non_blank)]
+        name: String,
+    },
+}
+
+/// A playlist needs a name the HEOS app can show; the desktop app refuses a blank one too.
+fn non_blank(name: &str) -> Result<String, String> {
+    if name.trim().is_empty() {
+        return Err("the name must not be empty".to_owned());
+    }
+    Ok(name.to_owned())
 }
 
 #[derive(Debug, Subcommand)]

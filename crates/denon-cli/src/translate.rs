@@ -127,7 +127,6 @@ pub fn playback_command(action: &Action) -> Option<PlaybackCommand> {
     Some(command)
 }
 
-/// Stations unless the tracks are named, as in the HEOS app.
 pub fn queue_command(edit: &QueueEdit) -> QueueCommand {
     match edit {
         QueueEdit::Play { number } => QueueCommand::Play { queue_id: *number },
@@ -141,6 +140,7 @@ pub fn queue_command(edit: &QueueEdit) -> QueueCommand {
     }
 }
 
+/// Stations unless the tracks are named, as in the HEOS app.
 pub fn history_kind(kind: Option<HistoryArgument>) -> HistoryKind {
     match kind {
         Some(HistoryArgument::Tracks) => HistoryKind::Tracks,

@@ -36,7 +36,7 @@ pub fn queue_view(model: &DeviceModel) -> Option<QueueView> {
         loaded: playback.queue.len(),
         count: playback.queue_count,
         playing: playing_queue_id(model),
-        can_load_more: !playback.queue_complete,
+        can_load_more: !playback.queue_complete && !model.queue_load_refused(),
     })
 }
 

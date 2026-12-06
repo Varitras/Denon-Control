@@ -244,14 +244,18 @@ fn drop_slot(ui: &Ui, row: &QueueRow, rect: eframe::egui::Rect) -> Option<i64> {
     Some(row.queue_id + i64::from(after))
 }
 
-/// On release the dragged entry moves in front of the entry hovered last.
+/// On release the dragged entry moves in front of the entry hovered last; released away from
+/// the rows, it stays where it is.
 fn finish_drop(ui: &Ui, hovered: Option<i64>, actions: &mut Vec<Action>) {
     let Some(dragged) = DragAndDrop::payload::<QueueDrag>(ui.ctx()) else {
         return;
     };
     let id = Id::unique(DROP_TARGET_ID);
+    let pointer_known = ui.ctx().pointer_latest_pos().is_some();
     if let Some(before) = hovered {
         ui.data_mut(|data| data.insert_temp(id, before));
+    } else if pointer_known {
+        ui.data_mut(|data| data.remove_temp::<i64>(id));
     }
     if !ui.input(|input| input.pointer.any_released()) {
         return;
