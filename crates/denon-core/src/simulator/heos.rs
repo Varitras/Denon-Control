@@ -919,6 +919,234 @@ mod tests {
         assert_eq!(heos_queue(&queue).expect("queue").count, 2);
     }
 
+    const UNDER_PROCESS: &str = "command under process";
+
+    /// The final reply to `command`: HEOS answers some commands with "command under process"
+    /// first (measured for `move_queue_item` 2026-12-06).
+    async fn final_exchange(
+        client: &mut HeosClient,
+        command: &str,
+    ) -> (HeosMessage, Vec<HeosMessage>) {
+        let (mut reply, mut events) = exchange(client, command).await;
+        while let HeosMessage::Reply { message, .. } = &reply
+            && message.contains_key(UNDER_PROCESS)
+        {
+            let message = client.message().await;
+            if matches!(message, HeosMessage::Reply { .. }) {
+                reply = message;
+            } else {
+                events.push(message);
+            }
+        }
+        (reply, events)
+    }
+
+    async fn queue_songs(client: &mut HeosClient) -> Vec<(i64, String)> {
+        let queue = client.request("player/get_queue?pid=1&range=0,199").await;
+        heos_queue(&queue)
+            .expect("queue")
+            .entries
+            .into_iter()
+            .map(|entry| (entry.queue_id, entry.song.unwrap_or_default()))
+            .collect()
+    }
+
+    fn numbered(songs: &[&str]) -> Vec<(i64, String)> {
+        songs
+            .iter()
+            .enumerate()
+            .map(|(index, song)| (index as i64 + 1, (*song).to_owned()))
+            .collect()
+    }
+
+    async fn edited(songs: &[&str], command: &str) -> (Vec<(i64, String)>, Vec<HeosMessage>) {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_media_kind("song");
+        receiver.set_heos_queue(songs);
+        let mut client = registered(&receiver).await;
+        let (reply, mut events) = final_exchange(&mut client, command).await;
+        assert_eq!(reply_result(&reply), &HeosResult::Success, "{reply:?}");
+        events.extend(later_events(&mut client).await);
+        (queue_songs(&mut client).await, events)
+    }
+
+    #[tokio::test]
+    async fn moving_an_entry_down_ends_at_the_target_position() {
+        let (queue, _) = edited(
+            &["A", "B", "C", "D"],
+            "player/move_queue_item?pid=1&sqid=1&dqid=3",
+        )
+        .await;
+        assert_eq!(queue, numbered(&["B", "C", "A", "D"]));
+    }
+
+    #[tokio::test]
+    async fn moving_an_entry_up_ends_at_the_target_position() {
+        let (queue, _) = edited(
+            &["A", "B", "C", "D"],
+            "player/move_queue_item?pid=1&sqid=4&dqid=1",
+        )
+        .await;
+        assert_eq!(queue, numbered(&["D", "A", "B", "C"]));
+    }
+
+    #[tokio::test]
+    async fn removing_renumbers_the_queue() {
+        let (queue, _) = edited(&["A", "B", "C"], "player/remove_from_queue?pid=1&qid=2").await;
+        assert_eq!(queue, numbered(&["A", "C"]));
+    }
+
+    #[tokio::test]
+    async fn clearing_empties_and_stops() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_media_kind("song");
+        receiver.set_heos_queue(&["A", "B"]);
+        let mut client = registered(&receiver).await;
+        let (reply, mut events) = final_exchange(&mut client, "player/clear_queue?pid=1").await;
+        assert_eq!(reply_result(&reply), &HeosResult::Success);
+        events.extend(later_events(&mut client).await);
+        assert!(queue_songs(&mut client).await.is_empty());
+        assert!(own_events(&events).contains(&PlaybackEvent::State(PlayState::Stop)));
+        let state = client.request("player/get_play_state?pid=1").await;
+        assert_eq!(heos_play_state(&state), Ok(PlayState::Stop));
+    }
+
+    #[tokio::test]
+    async fn saving_lists_the_queue_as_playlist() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_media_kind("song");
+        receiver.set_heos_queue(&["A", "B"]);
+        let mut client = registered(&receiver).await;
+        for _ in 0..2 {
+            let (reply, _) =
+                final_exchange(&mut client, "player/save_queue?pid=1&name=Rock %26 Roll").await;
+            assert_eq!(reply_result(&reply), &HeosResult::Success);
+        }
+        let reply = client.request("browse/browse?sid=1025&range=0,99").await;
+        let sources = MusicSources::from_names(
+            &heos_music_sources(&parse_heos_line(MUSIC_SOURCES_RESPONSE.trim_end()).expect("line"))
+                .expect("sources"),
+        )
+        .expect("ids");
+        let page = heos_library_page(&reply, LibrarySection::Playlists, &sources).expect("page");
+        let names: Vec<&str> = page.items.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, ["Rock & Roll", "Rock & Roll"]);
+    }
+
+    #[tokio::test]
+    async fn every_queue_edit_raises_queue_changed() {
+        for command in [
+            "player/move_queue_item?pid=1&sqid=1&dqid=2",
+            "player/remove_from_queue?pid=1&qid=1",
+            "player/clear_queue?pid=1",
+            "player/play_queue?pid=1&qid=2",
+        ] {
+            let (_, events) = edited(&["A", "B", "C"], command).await;
+            let changed = own_events(&events).contains(&PlaybackEvent::QueueChanged);
+            let played = own_events(&events).contains(&PlaybackEvent::NowPlayingChanged);
+            assert!(
+                changed || command.contains("play_queue") && played,
+                "{command}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn playing_an_entry_plays_it() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_media_kind("song");
+        receiver.set_heos_queue(&["A", "B", "C"]);
+        let mut client = registered(&receiver).await;
+        final_exchange(&mut client, "player/play_queue?pid=1&qid=3").await;
+        let playing = client.request("player/get_now_playing_media?pid=1").await;
+        let playing = heos_now_playing(&playing).expect("reply").expect("plays");
+        assert_eq!(
+            (playing.song.as_deref(), playing.queue_id),
+            (Some("C"), Some(3))
+        );
+    }
+
+    #[tokio::test]
+    async fn the_queue_reads_in_pages() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let songs: Vec<String> = (1..=120).map(|index| format!("S{index}")).collect();
+        let names: Vec<&str> = songs.iter().map(String::as_str).collect();
+        receiver.set_heos_queue(&names);
+        let mut client = HeosClient::connect(&receiver).await;
+        let page = client.request("player/get_queue?pid=1&range=100,149").await;
+        let page = heos_queue(&page).expect("queue");
+        assert_eq!((page.entries.len(), page.count), (20, 120));
+        assert_eq!(page.entries[0].queue_id, 101);
+        let past = client.request("player/get_queue?pid=1&range=130,179").await;
+        assert_eq!(heos_queue(&past).expect("queue").listed, 0);
+    }
+
+    #[tokio::test]
+    async fn the_playing_track_keeps_playing_after_a_move() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_media_kind("song");
+        receiver.set_heos_queue(&["A", "B", "C", "D"]);
+        let mut client = registered(&receiver).await;
+        final_exchange(&mut client, "player/play_queue?pid=1&qid=2").await;
+        final_exchange(&mut client, "player/move_queue_item?pid=1&sqid=4&dqid=1").await;
+        let playing = client.request("player/get_now_playing_media?pid=1").await;
+        let playing = heos_now_playing(&playing).expect("reply").expect("plays");
+        assert_eq!(
+            (playing.song.as_deref(), playing.queue_id),
+            (Some("B"), Some(3))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_move_answers_command_under_process_first() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_queue(&["A", "B"]);
+        let mut client = HeosClient::connect(&receiver).await;
+        let (first, _) = exchange(&mut client, "player/move_queue_item?pid=1&sqid=2&dqid=1").await;
+        let HeosMessage::Reply { message, .. } = &first else {
+            panic!("reply expected");
+        };
+        assert!(message.contains_key(UNDER_PROCESS));
+        assert_eq!(reply_result(&client.message().await), &HeosResult::Success);
+    }
+
+    #[tokio::test]
+    async fn an_entry_past_the_end_is_refused() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_queue(&["A", "B"]);
+        let mut client = HeosClient::connect(&receiver).await;
+        let reply = client.request("player/remove_from_queue?pid=1&qid=3").await;
+        assert!(
+            matches!(reply_result(&reply), HeosResult::Failure),
+            "{reply:?}"
+        );
+        assert_eq!(queue_songs(&mut client).await, numbered(&["A", "B"]));
+    }
+
+    #[tokio::test]
+    async fn edits_after_the_reply_change_the_queue_with_the_event() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_queue(&["A", "B", "C"]);
+        receiver.set_heos_queue_edits_after_reply(true);
+        let mut client = registered(&receiver).await;
+        later_events(&mut client).await;
+        let (reply, _) = final_exchange(&mut client, "player/remove_from_queue?pid=1&qid=1").await;
+        assert_eq!(reply_result(&reply), &HeosResult::Success);
+        let mut reader = HeosClient::connect(&receiver).await;
+        assert_eq!(
+            queue_songs(&mut reader).await.len(),
+            3,
+            "not yet applied at the reply"
+        );
+        let events = later_events(&mut client).await;
+        assert!(own_events(&events).contains(&PlaybackEvent::QueueChanged));
+        assert_eq!(queue_songs(&mut reader).await, numbered(&["B", "C"]));
+        assert_eq!(
+            receiver.heos_queue_requests(),
+            ["player/remove_from_queue?pid=1&qid=1"]
+        );
+    }
+
     #[tokio::test]
     async fn forced_failure_answers_fail_once() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
