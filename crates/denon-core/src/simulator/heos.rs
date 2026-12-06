@@ -7,7 +7,7 @@ use denon_protocol::{
     GET_NOW_PLAYING_COMMAND, GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND,
     GET_QUEUE_COMMAND, GET_SEARCH_CRITERIA_COMMAND, HEOS_SCHEME, NOW_PLAYING_CHANGED_EVENT,
     PLAY_NEXT_COMMAND, PLAY_PRESET_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_STATE_CHANGED_EVENT,
-    PLAY_STREAM_COMMAND, PLAYER_ID_KEY, PROGRESS_EVENT, QUEUE_CHANGED_EVENT, QUEUE_DISPLAY_LIMIT,
+    PLAY_STREAM_COMMAND, PLAYER_ID_KEY, PROGRESS_EVENT, QUEUE_CHANGED_EVENT, QUEUE_PAGE_SIZE,
     REGISTER_FOR_CHANGE_EVENTS_COMMAND, REPEAT_MODE_CHANGED_EVENT, SEARCH_COMMAND,
     SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND, SET_SERVICE_OPTION_COMMAND,
     SHUFFLE_MODE_CHANGED_EVENT,
@@ -578,7 +578,7 @@ impl HeosSide {
         let entries: Vec<Value> = player
             .queue
             .iter()
-            .take(QUEUE_DISPLAY_LIMIT)
+            .take(QUEUE_PAGE_SIZE)
             .enumerate()
             .map(|(index, song)| {
                 serde_json::json!({
@@ -586,7 +586,7 @@ impl HeosSide {
                 })
             })
             .collect();
-        let last = QUEUE_DISPLAY_LIMIT - 1;
+        let last = QUEUE_PAGE_SIZE - 1;
         let message = format!(
             "{player_field}&range=0,{last}&returned={}&count={}",
             entries.len(),
@@ -916,7 +916,7 @@ mod tests {
         assert_eq!(playing.song.as_deref(), Some("B"));
         assert_eq!(playing.queue_id, Some(2));
         let queue = client.request("player/get_queue?pid=1&range=0,49").await;
-        assert_eq!(heos_queue(&queue).expect("queue").1, 2);
+        assert_eq!(heos_queue(&queue).expect("queue").count, 2);
     }
 
     #[tokio::test]
@@ -1035,7 +1035,7 @@ mod tests {
             .expect("media");
         assert_eq!(media.song.as_deref(), Some("Song 1"));
         let queue = client.request("player/get_queue?pid=1&range=0,49").await;
-        assert_eq!(heos_queue(&queue).expect("queue").1, 2);
+        assert_eq!(heos_queue(&queue).expect("queue").count, 2);
     }
 
     #[tokio::test]

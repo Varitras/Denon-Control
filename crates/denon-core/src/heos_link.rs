@@ -14,7 +14,7 @@ use denon_protocol::{
     PlaybackCommand, QueueEntry, REGISTER_FOR_CHANGE_EVENTS_COMMAND, SearchCriterion,
     heos_browse_page, heos_library_page, heos_music_source_list, heos_music_sources,
     heos_now_playing, heos_play_mode, heos_play_state, heos_players, heos_queue,
-    heos_search_criteria, heos_search_page, parse_heos_line, queue_request,
+    heos_search_criteria, heos_search_page, parse_heos_line, queue_page_request,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -185,8 +185,11 @@ impl HeosLink {
 
     /// The first entries the app shows and the queue's total length.
     pub(crate) async fn queue(&mut self) -> Result<(Vec<QueueEntry>, usize), Error> {
-        let reply = self.request(&queue_request(self.own_player_id()?)).await?;
-        Ok(heos_queue(&reply)?)
+        let reply = self
+            .request(&queue_page_request(self.own_player_id()?, 0))
+            .await?;
+        let page = heos_queue(&reply)?;
+        Ok((page.entries, page.count))
     }
 
     /// HEOS confirms a playback command with its reply; a `fail` becomes

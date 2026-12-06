@@ -198,15 +198,27 @@ fn a_reply_past_the_end_is_an_empty_page() {
 
 #[test]
 fn a_queue_page_starts_where_asked() {
-    assert_eq!(queue_page_request(1, 50), "player/get_queue?pid=1&range=50,99");
-    assert_eq!(queue_page_request(-7, 0), "player/get_queue?pid=-7&range=0,49");
+    assert_eq!(
+        queue_page_request(1, 50),
+        "player/get_queue?pid=1&range=50,99"
+    );
+    assert_eq!(
+        queue_page_request(-7, 0),
+        "player/get_queue?pid=-7&range=0,49"
+    );
 }
 
 #[test]
 fn queue_commands_name_the_player_and_entry() {
     let requests = [
-        (QueueCommand::Play { queue_id: 3 }, "player/play_queue?pid=7&qid=3"),
-        (QueueCommand::Remove { queue_id: 3 }, "player/remove_from_queue?pid=7&qid=3"),
+        (
+            QueueCommand::Play { queue_id: 3 },
+            "player/play_queue?pid=7&qid=3",
+        ),
+        (
+            QueueCommand::Remove { queue_id: 3 },
+            "player/remove_from_queue?pid=7&qid=3",
+        ),
         (
             QueueCommand::Move { queue_id: 4, to: 1 },
             "player/move_queue_item?pid=7&sqid=4&dqid=1",
@@ -249,4 +261,3 @@ fn progress_reads_as_minutes_and_seconds() {
     };
     assert_eq!(station.clock_text(), "3:18");
 }
-
