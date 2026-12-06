@@ -1,5 +1,5 @@
-//! The HEOS playback row inside "Now playing": transport buttons, repeat and shuffle, the
-//! position and the queue. Draws the model and reports actions, never sends.
+//! The HEOS playback rows inside "Now playing": transport buttons, repeat and shuffle, the
+//! position and the queue, each a part of its own. Draws the model and reports actions, never sends.
 
 use denon_core::{
     HeosPlayback, MediaKind, NowPlaying, PlayState, PlaybackCommand, QueueEntry, Repeat,
@@ -16,11 +16,23 @@ use crate::text::{Language, Text, tr};
 
 const QUEUE_ID: &str = "heos-queue";
 
-pub fn show(
+/// One row of the playback group, each a part of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaybackPart {
+    Buttons,
+    Repeat,
+    Shuffle,
+    Position,
+    Queue,
+}
+
+/// Draws one row of the playback group.
+pub fn show_part(
     ui: &mut Ui,
     model: &DeviceModel,
     media: &NowPlaying,
     language: Language,
+    part: PlaybackPart,
     actions: &mut Vec<Action>,
 ) {
     let Some(playback) = &model.state.playback else {
@@ -28,19 +40,36 @@ pub fn show(
     };
     let pending = model.pending().is_pending(ControlId::Playback);
     let on_station = media.kind == Some(MediaKind::Station);
-    let now = ui.input(|input| input.time);
-    ui.add_enabled_ui(!pending, |ui| {
-        transport_row(ui, playback, on_station, language, actions);
-        if on_station {
-            let tokens = Tokens::get(ui.ctx());
-            ui.label(RichText::new(tr(language, Text::NotForStation)).color(tokens.text_dim));
+    match part {
+        PlaybackPart::Buttons => {
+            ui.add_enabled_ui(!pending, |ui| {
+                transport_row(ui, playback, on_station, language, actions);
+                if on_station {
+                    let tokens = Tokens::get(ui.ctx());
+                    let note =
+                        RichText::new(tr(language, Text::NotForStation)).color(tokens.text_dim);
+                    ui.label(note);
+                }
+            });
         }
-        mode_rows(ui, playback, pending, language, actions);
-    });
-    if let Some(progress) = model.shown_progress(now) {
-        value_row(ui, tr(language, Text::Position), &progress.clock_text());
+        PlaybackPart::Repeat => {
+            ui.add_enabled_ui(!pending, |ui| {
+                repeat_button(ui, playback, language, actions)
+            });
+        }
+        PlaybackPart::Shuffle => {
+            ui.add_enabled_ui(!pending, |ui| {
+                shuffle_row(ui, playback, pending, language, actions)
+            });
+        }
+        PlaybackPart::Position => {
+            let now = ui.input(|input| input.time);
+            if let Some(progress) = model.shown_progress(now) {
+                value_row(ui, tr(language, Text::Position), &progress.clock_text());
+            }
+        }
+        PlaybackPart::Queue => queue(ui, playback, media.queue_id, language),
     }
-    queue(ui, playback, media.queue_id, language);
 }
 
 /// "Library…" also off the HEOS source; "Save as favourite" only while a station plays on it,
@@ -99,10 +128,9 @@ fn transport_row(
     });
 }
 
-fn mode_rows(
+fn repeat_button(
     ui: &mut Ui,
     playback: &HeosPlayback,
-    pending: bool,
     language: Language,
     actions: &mut Vec<Action>,
 ) {
@@ -119,6 +147,18 @@ fn mode_rows(
             steps::next_repeat(mode.repeat),
         )));
     }
+}
+
+fn shuffle_row(
+    ui: &mut Ui,
+    playback: &HeosPlayback,
+    pending: bool,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
+    let Some(mode) = playback.mode else {
+        return;
+    };
     if let Some(shuffle) = toggle_row(ui, tr(language, Text::Shuffle), mode.shuffle, pending) {
         actions.push(Action::Playback(PlaybackCommand::SetShuffle(shuffle)));
     }

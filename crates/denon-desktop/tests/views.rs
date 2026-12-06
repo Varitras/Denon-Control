@@ -3690,6 +3690,38 @@ fn checkbox_names_are_unique_on_every_tab() {
     }
 }
 
+/// The track rows are a visible group, and each row is a part of its own.
+#[test]
+fn every_track_row_has_its_own_checkbox_under_its_group() {
+    let mut state = playing_state();
+    state.media = Some(NowPlaying {
+        song: Some("Song".to_owned()),
+        artist: Some("Artist".to_owned()),
+        album: Some("Album".to_owned()),
+        ..NowPlaying::default()
+    });
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    start_customising(&mut harness);
+    let group = format!(
+        "{}: {}",
+        english(Text::ShowSection),
+        english(Text::TrackDetails)
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::CheckBox, &group)
+            .is_some()
+    );
+    for part in [Text::Song, Text::Artist, Text::Album] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::CheckBox, &show_label(english(part)))
+                .is_some(),
+            "{part:?}"
+        );
+    }
+}
+
 #[test]
 fn the_library_part_is_named_without_dots() {
     let mut state = playing_state();
@@ -3697,6 +3729,8 @@ fn the_library_part_is_named_without_dots() {
         song: Some("Song".to_owned()),
         ..NowPlaying::default()
     });
+    // With the buttons beside it the library is one of several playback parts, with its own box.
+    state.playback = Some(HeosPlayback::default());
     let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
     start_customising(&mut harness);
     assert!(

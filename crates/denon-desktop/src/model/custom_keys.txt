@@ -9,6 +9,8 @@ section.main_zone
 section.zone2
 section.listen_sound
 section.now_playing
+section.track_details
+section.playback
 section.sound
 section.audyssey
 section.sound_details
@@ -31,9 +33,16 @@ item.subwoofer_mode
 item.lfe
 item.audyssey_values
 item.audyssey_note
-item.now_playing_info
+item.song
+item.artist
+item.album
+item.station
 item.music_source
-item.playback
+item.playback_buttons
+item.repeat
+item.shuffle
+item.position
+item.queue
 item.library
 item.input_signal_grid
 item.active_speakers_grid

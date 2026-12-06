@@ -41,7 +41,46 @@ pub struct Customisation {
     pub lines_below: BTreeSet<String>,
 }
 
+/// Keys of parts that were split up, with the key of what took their place: the grouped rows of
+/// "Now playing" became sub-sections.
+const RENAMED_KEYS: [(&str, &str); 2] = [
+    ("item.now_playing_info", "section.track_details"),
+    ("item.playback", "section.playback"),
+];
+
 impl Customisation {
+    /// The customisation with keys of parts that were renamed replaced by their new keys.
+    pub fn with_current_keys(&self) -> Self {
+        let current = |key: &String| {
+            RENAMED_KEYS
+                .iter()
+                .find(|(old, _)| old == key)
+                .map_or_else(|| key.clone(), |(_, new)| (*new).to_owned())
+        };
+        let renamed_set = |keys: &BTreeSet<String>| keys.iter().map(current).collect();
+        let renamed_list = |keys: &Vec<String>| keys.iter().map(current).collect();
+        Self {
+            hidden: renamed_set(&self.hidden),
+            collected: self.collected.as_ref().map(renamed_set),
+            order: self
+                .order
+                .iter()
+                .map(|(container, keys)| (current(container), renamed_list(keys)))
+                .collect(),
+            columns: self
+                .columns
+                .iter()
+                .map(|(tab, columns)| (tab.clone(), columns.iter().map(renamed_list).collect()))
+                .collect(),
+            added: self
+                .added
+                .iter()
+                .map(|(tab, keys)| (tab.clone(), renamed_set(keys)))
+                .collect(),
+            lines_below: self.lines_below.clone(),
+        }
+    }
+
     /// Whether the signal line of `tab` stands below its cards.
     pub fn line_below(&self, tab: DashboardTab) -> bool {
         self.lines_below.contains(&CustomKey::Tab(tab).key())
@@ -1310,5 +1349,27 @@ mod tests {
         customisation.hide(&CustomKey::Section(SectionId::MainZone));
         let listen = tab_in(&two_column_layout(), DashboardTab::Listen);
         assert!(!hides_tab(Some(&customisation), &listen));
+    }
+
+    /// The grouped "Now playing" parts became sub-sections: what was stored
+    /// under their old keys keeps working.
+    #[test]
+    fn the_old_now_playing_keys_are_taken_over() {
+        let mut customisation = Customisation::default();
+        customisation.hidden.insert("item.playback".to_owned());
+        customisation.order.insert(
+            "section.now_playing".to_owned(),
+            vec![
+                "item.library".to_owned(),
+                "item.now_playing_info".to_owned(),
+            ],
+        );
+        let renamed = customisation.with_current_keys();
+        assert!(renamed.hidden.contains("section.playback"));
+        assert!(!renamed.hidden.contains("item.playback"));
+        assert_eq!(
+            renamed.order["section.now_playing"],
+            ["item.library", "section.track_details"]
+        );
     }
 }

@@ -319,6 +319,7 @@ texts! {
     ShowTab => ("Tab anzeigen", "Show tab"),
     ShowSection => ("Bereich anzeigen", "Show section"),
     TrackDetails => ("Titelangaben", "Track details"),
+    PlaybackButtons => ("Wiedergabeknöpfe", "Playback buttons"),
     Zone2Line => ("Zone-2-Zeile", "Zone 2 line"),
     CustomiseDefaultQuestion => ("Alle Anpassungen für dieses Modell zurücksetzen?", "Reset all customisations for this model?"),
     CustomiseNeedsModel => ("Erst verfügbar, wenn der Receiver sein Modell gemeldet hat.", "Available once the receiver has reported its model."),
