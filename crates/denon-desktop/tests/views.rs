@@ -3360,7 +3360,8 @@ fn listen_shows_the_signal_line() {
     let mut state = playing_state();
     state.signal.sample_rate = Some("48 kHz".to_owned());
     let harness = harness_for(state);
-    assert!(harness.query_by_label("Dolby Atmos · 48 kHz").is_some());
+    assert!(harness.query_by_label("Dolby Atmos").is_some());
+    assert!(harness.query_by_label("48 kHz").is_some());
 }
 
 /// The signal line can go below the cards, still across the whole width.
@@ -3369,7 +3370,7 @@ fn the_signal_line_moves_below_the_cards() {
     let mut state = playing_state();
     state.signal.sample_rate = Some("48 kHz".to_owned());
     let mut harness = harness_for(state);
-    let line_label = "Dolby Atmos · 48 kHz";
+    let line_label = "Dolby Atmos";
     pick_from_context_menu(&mut harness, line_label, Text::MoveDown);
     let line = rect_of(&harness, line_label);
     let mute = harness
@@ -3768,9 +3769,9 @@ fn the_signal_line_keeps_its_gap_above_the_cards() {
     assert_eq!(heading.top() - line.bottom(), SIGNAL_LINE_TO_HEADING);
 }
 
-/// Item spacing (4.5) and card gap (9) between the line and the card, then the card's frame (1)
-/// and margin (9).
-const SIGNAL_LINE_TO_HEADING: f32 = 23.5;
+/// Below a value: its chip's margin (3) and frame (1), then item spacing (4.5) and card gap (9)
+/// between the line and the card, then the card's frame (1) and margin (9).
+const SIGNAL_LINE_TO_HEADING: f32 = 27.5;
 
 #[test]
 fn a_section_with_one_part_has_one_checkbox() {

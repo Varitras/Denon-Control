@@ -8,7 +8,7 @@ use eframe::egui::{
 };
 
 use super::customise::{DROP_LINE_WIDTH, HANDLE_SIZE, paint_drag_handle};
-use super::theme::Tokens;
+use super::theme::{RADIUS_SMALL, Tokens};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::queue::{
@@ -25,6 +25,9 @@ const POSITION_WIDTH: f32 = 28.0;
 const MARK_WIDTH: f32 = 14.0;
 const MENU_BUTTON_SIZE: Vec2 = Vec2::new(22.0, 22.0);
 const PLAYING_MARK: &str = "▶";
+/// How much of the accent tints the playing entry's row: enough to find it, faint enough to
+/// read the text on it.
+const PLAYING_ROW_TINT: f32 = 0.15;
 const MENU_MARK: &str = "…";
 
 /// The entry being dragged by its handle.
@@ -148,6 +151,11 @@ fn entry_row(
 ) -> Option<i64> {
     let tokens = Tokens::get(ui.ctx());
     let size = vec2(ui.available_width(), row_height);
+    if row.playing {
+        let rect = eframe::egui::Rect::from_min_size(ui.cursor().min, size);
+        let tint = tokens.accent.gamma_multiply(PLAYING_ROW_TINT);
+        ui.painter().rect_filled(rect, RADIUS_SMALL, tint);
+    }
     let response = ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         drag_handle(ui, row, language);
         let position = RichText::new(row.queue_id.to_string()).color(tokens.text_dim);

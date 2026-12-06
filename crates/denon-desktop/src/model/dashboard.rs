@@ -7,8 +7,6 @@ use super::device::DeviceModel;
 use super::layout::{SignalValue, TabLayout};
 use crate::text::Text;
 
-const SIGNAL_LINE_SEPARATOR: &str = " · ";
-
 /// The dashboard's tabs; the window remembers the last one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,19 +65,18 @@ fn means_no_signal(value: &str) -> bool {
     value == NO_SAMPLE_RATE || value == NO_RESOLUTION
 }
 
-/// What arrives, in one line for the Listen tab: the known values only.
-pub fn signal_line(signal: &SignalState) -> Option<String> {
-    let parts: Vec<&str> = [
-        &signal.input_format,
-        &signal.sample_rate,
-        &signal.channel_layout,
-        &signal.output_resolution,
+/// What arrives, for the line on the Listen tab: the known values only, each with what it is.
+pub fn signal_line(signal: &SignalState) -> Vec<(SignalValue, &str)> {
+    [
+        (SignalValue::InputFormat, &signal.input_format),
+        (SignalValue::SampleRate, &signal.sample_rate),
+        (SignalValue::ChannelLayout, &signal.channel_layout),
+        (SignalValue::OutputResolution, &signal.output_resolution),
     ]
     .into_iter()
-    .filter_map(|value| value.as_deref())
-    .filter(|value| !means_no_signal(value))
-    .collect();
-    (!parts.is_empty()).then(|| parts.join(SIGNAL_LINE_SEPARATOR))
+    .filter_map(|(kind, value)| Some((kind, value.as_deref()?)))
+    .filter(|(_, value)| !means_no_signal(value))
+    .collect()
 }
 
 /// The signal values as status chips; `None` is a value not known yet, a "no signal" value is
@@ -137,8 +134,12 @@ mod tests {
             ..SignalState::default()
         };
         assert_eq!(
-            signal_line(&signal).as_deref(),
-            Some("PCM ZERO · 2/0/.0 · 1080p50")
+            signal_line(&signal),
+            vec![
+                (SignalValue::InputFormat, "PCM ZERO"),
+                (SignalValue::ChannelLayout, "2/0/.0"),
+                (SignalValue::OutputResolution, "1080p50"),
+            ]
         );
     }
 
@@ -151,7 +152,10 @@ mod tests {
             output_resolution: Some(NO_RESOLUTION.to_owned()),
             ..SignalState::default()
         };
-        assert_eq!(signal_line(&signal).as_deref(), Some("PCM"));
+        assert_eq!(
+            signal_line(&signal),
+            vec![(SignalValue::InputFormat, "PCM")]
+        );
     }
 
     #[test]

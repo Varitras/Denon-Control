@@ -172,6 +172,24 @@ pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
     response
 }
 
+/// Values as small framed chips in a wrapping line, each naming what it is on hover: the
+/// signal line, whose values are short and read at a glance.
+pub fn value_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
+    let tokens = Tokens::get(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        for (hint, value) in chips {
+            let frame = Frame::new()
+                .stroke(Stroke::new(1.0, tokens.card_border))
+                .corner_radius(RADIUS_WINDOW)
+                .inner_margin(Margin::symmetric(CHIP_MARGIN_X, CHIP_MARGIN_Y));
+            frame.show(ui, |ui| {
+                let text = RichText::new(*value).monospace().color(tokens.text_dim);
+                ui.label(text).on_hover_text(*hint);
+            });
+        }
+    });
+}
+
 /// Read-only values as small framed chips in a wrapping line: the dimmed label with its value
 /// right after it (the zone 2 line beside its switch).
 pub fn status_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
