@@ -458,6 +458,23 @@ impl SimulatedReceiver {
             .inject_progress(position_milliseconds, duration_milliseconds);
     }
 
+    /// Every queue editing line received (play_queue, remove_from_queue, move_queue_item,
+    /// clear_queue, save_queue), in order.
+    pub fn heos_queue_requests(&self) -> Vec<String> {
+        self.heos.queue_requests()
+    }
+
+    /// The simulated queue's songs, in order.
+    pub fn heos_queue(&self) -> Vec<String> {
+        self.heos.queue()
+    }
+
+    /// While `true`, a queue edit takes effect only when its `player_queue_changed` goes out,
+    /// shortly after the success reply, as on the X3800H; by default it is applied before.
+    pub fn set_heos_queue_edits_after_reply(&self, after: bool) {
+        self.heos.set_edits_after_reply(after);
+    }
+
     /// Every playback command line received (set_play_state, play_next, play_previous,
     /// set_play_mode), in order.
     pub fn heos_playback_requests(&self) -> Vec<String> {

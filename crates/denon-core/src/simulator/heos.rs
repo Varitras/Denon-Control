@@ -3,14 +3,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_protocol::{
-    ADD_TO_QUEUE_COMMAND, BROWSE_COMMAND, ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND,
-    GET_NOW_PLAYING_COMMAND, GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND,
-    GET_QUEUE_COMMAND, GET_SEARCH_CRITERIA_COMMAND, HEOS_SCHEME, NOW_PLAYING_CHANGED_EVENT,
-    PLAY_NEXT_COMMAND, PLAY_PRESET_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_STATE_CHANGED_EVENT,
+    ADD_TO_QUEUE_COMMAND, BROWSE_COMMAND, CLEAR_QUEUE_COMMAND, ENABLE_CHANGE_EVENTS,
+    GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAY_MODE_COMMAND,
+    GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND, GET_QUEUE_COMMAND, GET_SEARCH_CRITERIA_COMMAND,
+    HEOS_SCHEME, MOVE_QUEUE_ITEM_COMMAND, NOW_PLAYING_CHANGED_EVENT, PLAY_NEXT_COMMAND,
+    PLAY_PRESET_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_QUEUE_COMMAND, PLAY_STATE_CHANGED_EVENT,
     PLAY_STREAM_COMMAND, PLAYER_ID_KEY, PROGRESS_EVENT, QUEUE_CHANGED_EVENT, QUEUE_PAGE_SIZE,
-    REGISTER_FOR_CHANGE_EVENTS_COMMAND, REPEAT_MODE_CHANGED_EVENT, SEARCH_COMMAND,
-    SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND, SET_SERVICE_OPTION_COMMAND,
-    SHUFFLE_MODE_CHANGED_EVENT,
+    REGISTER_FOR_CHANGE_EVENTS_COMMAND, REMOVE_FROM_QUEUE_COMMAND, REPEAT_MODE_CHANGED_EVENT,
+    SAVE_QUEUE_COMMAND, SEARCH_COMMAND, SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND,
+    SET_SERVICE_OPTION_COMMAND, SHUFFLE_MODE_CHANGED_EVENT,
 };
 use serde_json::Value;
 use tokio::net::TcpStream;
@@ -53,6 +54,26 @@ const PLAY_NEXT_ACTION: &str = "2";
 const ADD_TO_END_ACTION: &str = "3";
 const REPLACE_AND_PLAY_ACTION: &str = "4";
 const REMOVE_FAVOURITE_OPTION: &str = "20";
+/// HEOS CLI specification: a slow command first answers with this message, then for real.
+const UNDER_PROCESS: &str = "command under process";
+/// Measured 2026-12-06: `player_queue_changed` followed the reply after 19-56 ms.
+const QUEUE_EDIT_DELAY: Duration = Duration::from_millis(50);
+const QUEUE_EDIT_COMMANDS: [&str; 5] = [
+    PLAY_QUEUE_COMMAND,
+    REMOVE_FROM_QUEUE_COMMAND,
+    MOVE_QUEUE_ITEM_COMMAND,
+    CLEAR_QUEUE_COMMAND,
+    SAVE_QUEUE_COMMAND,
+];
+
+/// A queue change by place (0-based); qids are places + 1 (measured 2026-12-06).
+#[derive(Debug, Clone, Copy)]
+enum QueueEdit {
+    Play(usize),
+    Remove(usize),
+    Move { from: usize, to: usize },
+    Clear,
+}
 
 /// The receiver's HEOS player as the 2026-10-28 probes showed it on a station; a track source
 /// (`song`) follows the HEOS CLI specification.
@@ -72,6 +93,11 @@ struct PlayerModel {
     library: LibraryModel,
     browse: BrowseModel,
     library_requests: Vec<String>,
+    queue_requests: Vec<String>,
+    /// While set, a queue edit changes the queue only when its event goes out, after the reply.
+    edits_after_reply: bool,
+    /// The edit of the request just answered, applied once the reply has gone out.
+    deferred_edit: Option<QueueEdit>,
 }
 
 impl PlayerModel {
@@ -90,6 +116,9 @@ impl PlayerModel {
             library: LibraryModel::default(),
             browse: BrowseModel::default(),
             library_requests: Vec::new(),
+            queue_requests: Vec::new(),
+            edits_after_reply: false,
+            deferred_edit: None,
         }
     }
 
@@ -272,6 +301,18 @@ impl HeosSide {
         lock(&self.player).browse.set_refusing(source, refusing);
     }
 
+    pub(super) fn queue_requests(&self) -> Vec<String> {
+        lock(&self.player).queue_requests.clone()
+    }
+
+    pub(super) fn queue(&self) -> Vec<String> {
+        lock(&self.player).queue.clone()
+    }
+
+    pub(super) fn set_edits_after_reply(&self, after: bool) {
+        lock(&self.player).edits_after_reply = after;
+    }
+
     pub(super) fn library_requests(&self) -> Vec<String> {
         lock(&self.player).library_requests.clone()
     }
@@ -287,12 +328,10 @@ impl HeosSide {
                 self.subscribers.remove(id);
             }
         }
-        let (answer, delay) = {
+        let (answer, delay, deferred_edit) = {
             let mut player = lock(&self.player);
-            (
-                self.answer(&mut player, request, command, query),
-                player.reply_delay,
-            )
+            let answer = self.answer(&mut player, request, command, query);
+            (answer, player.reply_delay, player.deferred_edit.take())
         };
         let sender = sender.clone();
         let side = Arc::clone(self);
@@ -304,6 +343,15 @@ impl HeosSide {
             for event in answer.events {
                 side.subscribers
                     .broadcast(format!("{event}{LINE_END}").as_bytes());
+            }
+            if let Some(edit) = deferred_edit {
+                tokio::spawn(async move {
+                    tokio::time::sleep(QUEUE_EDIT_DELAY).await;
+                    let events = side.apply_queue_edit(&mut lock(&side.player), edit);
+                    for event in events {
+                        side.inject_event(&event);
+                    }
+                });
             }
         };
         if delay.is_zero() {
@@ -339,6 +387,9 @@ impl HeosSide {
         if is_library_request {
             player.library_requests.push(request.to_owned());
         }
+        if QUEUE_EDIT_COMMANDS.contains(&command) {
+            player.queue_requests.push(request.to_owned());
+        }
         if let Some(text) = player.failures.remove(command) {
             let fields = format!("{FORCED_FAILURE_ID}&text={text}");
             return Answer::reply(status_line(command, FAILURE, &fields));
@@ -367,7 +418,17 @@ impl HeosSide {
                     player.repeat, player.shuffle
                 ),
             )),
-            GET_QUEUE_COMMAND => Answer::reply(self.queue_reply(player, &player_field)),
+            GET_QUEUE_COMMAND => Answer::reply(self.queue_reply(player, &player_field, &fields)),
+            SAVE_QUEUE_COMMAND => {
+                let name = unescape(field(&fields, "name"));
+                let id = format!("saved-{}", player.library.playlists.len() + 1);
+                player.library.playlists.push(LibraryEntry { name, id });
+                Answer::reply(status_line(command, SUCCESS, query))
+            }
+            PLAY_QUEUE_COMMAND
+            | REMOVE_FROM_QUEUE_COMMAND
+            | MOVE_QUEUE_ITEM_COMMAND
+            | CLEAR_QUEUE_COMMAND => self.queue_command(player, command, query, &fields),
             SET_PLAY_STATE_COMMAND => self.set_play_state(player, query, &fields),
             PLAY_NEXT_COMMAND => self.skip(player, query, true),
             PLAY_PREVIOUS_COMMAND => self.skip(player, query, false),
@@ -574,21 +635,28 @@ impl HeosSide {
         Ok(())
     }
 
-    fn queue_reply(&self, player: &PlayerModel, player_field: &str) -> String {
+    fn queue_reply(
+        &self,
+        player: &PlayerModel,
+        player_field: &str,
+        fields: &BTreeMap<&str, &str>,
+    ) -> String {
+        let start = range_start(fields);
         let entries: Vec<Value> = player
             .queue
             .iter()
-            .take(QUEUE_PAGE_SIZE)
             .enumerate()
+            .skip(start)
+            .take(QUEUE_PAGE_SIZE)
             .map(|(index, song)| {
                 serde_json::json!({
                     "song": song, "album": "", "artist": QUEUE_ARTIST, "qid": index + 1
                 })
             })
             .collect();
-        let last = QUEUE_PAGE_SIZE - 1;
+        let last = start + QUEUE_PAGE_SIZE - 1;
         let message = format!(
-            "{player_field}&range=0,{last}&returned={}&count={}",
+            "{player_field}&range={start},{last}&returned={}&count={}",
             entries.len(),
             player.queue.len()
         );
@@ -599,7 +667,106 @@ impl HeosSide {
         .to_string()
     }
 
-    /// An event about the own player; `fields` starts with `&` when it is not empty.
+    /// The edit is checked against the queue as it is now; a qid outside it is refused.
+    fn queue_command(
+        &self,
+        player: &mut PlayerModel,
+        command: &str,
+        query: &str,
+        fields: &BTreeMap<&str, &str>,
+    ) -> Answer {
+        let place = |key: &str| {
+            field(fields, key)
+                .parse::<usize>()
+                .ok()
+                .and_then(|qid| qid.checked_sub(1))
+                .filter(|place| *place < player.queue.len())
+        };
+        let edit = match command {
+            PLAY_QUEUE_COMMAND => place("qid").map(QueueEdit::Play),
+            REMOVE_FROM_QUEUE_COMMAND => place("qid").map(QueueEdit::Remove),
+            MOVE_QUEUE_ITEM_COMMAND => place("sqid")
+                .zip(place("dqid"))
+                .map(|(from, to)| QueueEdit::Move { from, to }),
+            _ => Some(QueueEdit::Clear),
+        };
+        let Some(edit) = edit else {
+            return Answer::reply(status_line(command, FAILURE, INVALID_ARGUMENT));
+        };
+        let done = status_line(command, SUCCESS, query);
+        let reply = if command == MOVE_QUEUE_ITEM_COMMAND {
+            let interim = status_line(command, SUCCESS, &format!("{UNDER_PROCESS}&{query}"));
+            format!("{interim}{LINE_END}{done}")
+        } else {
+            done
+        };
+        if player.edits_after_reply {
+            player.deferred_edit = Some(edit);
+            return Answer::reply(reply);
+        }
+        Answer {
+            reply,
+            events: self.apply_queue_edit(player, edit),
+        }
+    }
+
+    /// Changes the queue as the X3800H did (2026-12-06): the playing track keeps playing and
+    /// its qid follows it; clearing stops playback. Returns the events it causes.
+    fn apply_queue_edit(&self, player: &mut PlayerModel, edit: QueueEdit) -> Vec<String> {
+        let queue_changed = self.event(QUEUE_CHANGED_EVENT, "");
+        let now_playing_changed = self.event(NOW_PLAYING_CHANGED_EVENT, "");
+        match edit {
+            QueueEdit::Play(place) => {
+                player.play_queue_entry(place);
+                player.state = PLAY;
+                return vec![
+                    self.event(PLAY_STATE_CHANGED_EVENT, &format!("&{STATE_KEY}={PLAY}")),
+                    now_playing_changed,
+                ];
+            }
+            QueueEdit::Remove(place) => {
+                player.queue.remove(place);
+                if place < player.position {
+                    player.position -= 1;
+                }
+                player.position = player.position.min(player.queue.len().saturating_sub(1));
+            }
+            QueueEdit::Move { from, to } => {
+                let song = player.queue.remove(from);
+                player.queue.insert(to, song);
+                let playing = player.position;
+                player.position = if playing == from {
+                    to
+                } else if from < playing && playing <= to {
+                    playing - 1
+                } else if to <= playing && playing < from {
+                    playing + 1
+                } else {
+                    playing
+                };
+            }
+            QueueEdit::Clear => {
+                player.queue.clear();
+                player.position = 0;
+                player.state = STOP;
+                let payload = player.payload_mut();
+                payload.remove("qid");
+                payload.insert("song".to_owned(), Value::from(""));
+                return vec![
+                    self.event(PLAY_STATE_CHANGED_EVENT, &format!("&{STATE_KEY}={STOP}")),
+                    queue_changed,
+                ];
+            }
+        }
+        if !player.queue.is_empty() {
+            let qid = player.position + 1;
+            player
+                .payload_mut()
+                .insert("qid".to_owned(), Value::from(qid));
+        }
+        vec![now_playing_changed, queue_changed]
+    }
+
     fn event(&self, name: &str, fields: &str) -> String {
         let message = format!("{PLAYER_ID_KEY}={}{fields}", self.own_player);
         serde_json::json!({ "heos": { "command": name, "message": message } }).to_string()
@@ -1058,7 +1225,9 @@ mod tests {
         receiver.set_heos_queue(&["A", "B", "C"]);
         let mut client = registered(&receiver).await;
         final_exchange(&mut client, "player/play_queue?pid=1&qid=3").await;
-        let playing = client.request("player/get_now_playing_media?pid=1").await;
+        let playing = exchange(&mut client, "player/get_now_playing_media?pid=1")
+            .await
+            .0;
         let playing = heos_now_playing(&playing).expect("reply").expect("plays");
         assert_eq!(
             (playing.song.as_deref(), playing.queue_id),
@@ -1089,7 +1258,9 @@ mod tests {
         let mut client = registered(&receiver).await;
         final_exchange(&mut client, "player/play_queue?pid=1&qid=2").await;
         final_exchange(&mut client, "player/move_queue_item?pid=1&sqid=4&dqid=1").await;
-        let playing = client.request("player/get_now_playing_media?pid=1").await;
+        let playing = exchange(&mut client, "player/get_now_playing_media?pid=1")
+            .await
+            .0;
         let playing = heos_now_playing(&playing).expect("reply").expect("plays");
         assert_eq!(
             (playing.song.as_deref(), playing.queue_id),
