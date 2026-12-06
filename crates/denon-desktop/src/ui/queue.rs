@@ -16,8 +16,8 @@ use crate::model::queue::{
 };
 use crate::text::{Language, Text, tr};
 
-/// About twelve two-line rows; longer queues scroll.
-const QUEUE_LIST_HEIGHT: f32 = 456.0;
+/// Rows shown before the list scrolls; the card stays short beside the player.
+const QUEUE_VISIBLE_ROWS: usize = 5;
 const QUEUE_SCROLL_ID: &str = "queue-list";
 const SAVE_NAME_ID: &str = "queue-save-name";
 const DROP_TARGET_ID: &str = "queue-drop-target";
@@ -113,10 +113,12 @@ fn list(
     actions: &mut Vec<Action>,
 ) {
     let row_height = ui.text_style_height(&TextStyle::Body) * 2.0 + ui.spacing().item_spacing.y;
+    let rows = QUEUE_VISIBLE_ROWS as f32;
+    let list_height = row_height * rows + ui.spacing().item_spacing.y * (rows - 1.0);
     let mut drop_before = None;
     ScrollArea::vertical()
         .id_salt(QUEUE_SCROLL_ID)
-        .max_height(QUEUE_LIST_HEIGHT)
+        .max_height(list_height)
         .auto_shrink([false, true])
         .show_rows(ui, row_height, view.loaded, |ui, rows| {
             for index in rows.clone() {

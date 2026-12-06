@@ -2034,6 +2034,15 @@ fn open_entry_menu(harness: &mut Harness<'_, Fixture>, title: &str) {
     );
 }
 
+/// Five entries show before the list scrolls, so the card stays short beside the player. egui's
+/// row list builds one row beyond the visible ones, so the sixth exists and the seventh does not.
+#[test]
+fn the_queue_shows_five_entries_before_it_scrolls() {
+    let harness = queue_harness(10, 10);
+    assert!(harness.query_by_label("SONG_6").is_some());
+    assert!(harness.query_by_label("SONG_7").is_none());
+}
+
 #[test]
 fn queue_rows_show_position_title_and_details() {
     let harness = queue_harness(3, 3);
