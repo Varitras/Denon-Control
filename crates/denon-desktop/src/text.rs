@@ -120,6 +120,7 @@ texts! {
     MultEqManual => ("Manuell", "Manual"),
     Minutes => ("min", "min"),
     Cover => ("Cover", "Cover"),
+    NoCover => ("Kein Cover", "No cover"),
     Song => ("Titel", "Song"),
     Artist => ("Interpret", "Artist"),
     Album => ("Album", "Album"),
