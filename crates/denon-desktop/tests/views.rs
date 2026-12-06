@@ -3360,7 +3360,8 @@ fn listen_shows_the_signal_line() {
     let mut state = playing_state();
     state.signal.sample_rate = Some("48 kHz".to_owned());
     let harness = harness_for(state);
-    assert!(harness.query_by_label("Dolby Atmos · 48 kHz").is_some());
+    assert!(harness.query_by_label("Dolby Atmos").is_some());
+    assert!(harness.query_by_label("48 kHz").is_some());
 }
 
 /// The signal line can go below the cards, still across the whole width.
@@ -3369,7 +3370,7 @@ fn the_signal_line_moves_below_the_cards() {
     let mut state = playing_state();
     state.signal.sample_rate = Some("48 kHz".to_owned());
     let mut harness = harness_for(state);
-    let line_label = "Dolby Atmos · 48 kHz";
+    let line_label = "Dolby Atmos";
     pick_from_context_menu(&mut harness, line_label, Text::MoveDown);
     let line = rect_of(&harness, line_label);
     let mute = harness
@@ -3768,9 +3769,9 @@ fn the_signal_line_keeps_its_gap_above_the_cards() {
     assert_eq!(heading.top() - line.bottom(), SIGNAL_LINE_TO_HEADING);
 }
 
-/// Item spacing (4.5) and card gap (9) between the line and the card, then the card's frame (1)
-/// and margin (9).
-const SIGNAL_LINE_TO_HEADING: f32 = 23.5;
+/// Below a value: its chip's margin (3) and frame (1), then item spacing (4.5) and card gap (9)
+/// between the line and the card, then the card's frame (1) and margin (9).
+const SIGNAL_LINE_TO_HEADING: f32 = 27.5;
 
 #[test]
 fn a_section_with_one_part_has_one_checkbox() {
@@ -6428,4 +6429,203 @@ fn default_clears_the_copies() {
     harness.run_steps(SETTLE_FRAMES);
     assert!(stored_added(&harness, "tab.listen").is_empty());
     assert!(harness.query_by_label(english(Text::Lfe)).is_none());
+}
+
+/// The volume is what Listen is opened for most; its reading stands out from the row labels.
+#[test]
+fn volume_reading_is_larger_than_the_row_labels() {
+    let harness = harness(vec![living_room()], WIDE);
+    let label = harness
+        .get_all_by_role_and_label(Role::Label, english(Text::Volume))
+        .next()
+        .expect("volume label")
+        .rect();
+    let reading = rect_of(&harness, "-30.0 dB");
+    assert!(
+        reading.height() > 1.5 * label.height(),
+        "reading {reading:?}, label {label:?}"
+    );
+}
+
+/// Play and pause is the button pressed most; shuffle and repeat are settings, not transport.
+#[test]
+fn play_pause_is_the_widest_player_button() {
+    let harness = harness_for(player_state());
+    let width = |label: &str| {
+        harness
+            .get_all_by_role_and_label(Role::Button, label)
+            .next()
+            .expect(label)
+            .rect()
+            .width()
+    };
+    let pause = width(english(Text::Pause));
+    let stop = width(english(Text::Stop));
+    let shuffle = width(&format!("{}: off", english(Text::Shuffle)));
+    assert!(pause > stop, "pause {pause}, stop {stop}");
+    assert!(shuffle < stop, "shuffle {shuffle}, stop {stop}");
+}
+
+/// A slot named only by its number was a narrow strip that read as plain text.
+#[test]
+fn a_numbered_quick_select_slot_is_a_comfortable_target() {
+    const COMFORTABLE_WIDTH: f32 = 36.0;
+    let harness = harness(vec![living_room()], WIDE);
+    let slot = harness
+        .get_all_by_label("1")
+        .find(|node| node.accesskit_node().role() == Role::Button)
+        .expect("quick select 1")
+        .rect();
+    assert!(slot.width() >= COMFORTABLE_WIDTH, "slot {slot:?}");
+}
+
+/// The large reading made the row taller; its label and buttons stayed at the top.
+#[test]
+fn volume_label_and_buttons_are_centred_on_the_reading() {
+    let harness = harness(vec![living_room()], WIDE);
+    let reading = rect_of(&harness, "-30.0 dB").center().y;
+    let label = harness
+        .get_all_by_role_and_label(Role::Label, english(Text::Volume))
+        .next()
+        .expect("volume label")
+        .rect()
+        .center()
+        .y;
+    let plus = harness
+        .get_all_by_role_and_label(Role::Button, "+")
+        .next()
+        .expect("plus")
+        .rect()
+        .center()
+        .y;
+    assert!(
+        (label - reading).abs() < SAME_LINE,
+        "label {label}, reading {reading}"
+    );
+    assert!(
+        (plus - reading).abs() < SAME_LINE,
+        "plus {plus}, reading {reading}"
+    );
+}
+
+/// On a wide window the cards stood at the left edge with the rest of the window empty.
+#[test]
+fn a_wide_window_centres_the_cards() {
+    const BALANCED: f32 = 24.0;
+    let harness = harness(vec![living_room()], WIDE);
+    let left_card = rect_of(&harness, english(Text::MainZone));
+    let right_card = rect_of(&harness, english(Text::NowPlaying));
+    let left_margin = left_card.left();
+    let right_card_right = right_card.left() + (right_card.left() - left_card.left());
+    let right_margin = WIDE.x - right_card_right;
+    assert!(
+        (left_margin - right_margin).abs() < BALANCED,
+        "left {left_margin}, right {right_margin}"
+    );
+}
+
+/// The signal values ran together as one loose line of text.
+#[test]
+fn each_signal_value_stands_on_its_own() {
+    let mut state = playing_state();
+    state.signal.input_format = Some("PCM".to_owned());
+    state.signal.sample_rate = Some("48 kHz".to_owned());
+    state.signal.channel_layout = Some("3/2/.1".to_owned());
+    state.signal.output_resolution = Some("1080p50".to_owned());
+    let harness = harness_for(state);
+    for value in ["PCM", "48 kHz", "3/2/.1", "1080p50"] {
+        assert!(harness.query_by_label(value).is_some(), "{value}");
+    }
+}
+
+/// The card names its parts only while they are being arranged; otherwise the headings
+/// repeated what the card already says.
+#[test]
+fn now_playing_has_no_sub_headings_outside_customising() {
+    let harness = harness_for(player_state());
+    assert!(
+        harness
+            .query_by_label(english(Text::TrackDetails))
+            .is_none()
+    );
+    assert!(harness.query_by_label(english(Text::Playback)).is_none());
+}
+
+/// With nothing playing the card showed only a heading and the library button.
+#[test]
+fn now_playing_says_when_nothing_plays() {
+    const NOTHING_PLAYING: &str = "Nothing is playing.";
+    let idle = harness(vec![living_room()], WIDE);
+    assert!(idle.query_by_label(NOTHING_PLAYING).is_some());
+    let playing = harness_for(player_state());
+    assert!(playing.query_by_label(NOTHING_PLAYING).is_none());
+}
+
+/// The playing entry was marked only by a small triangle.
+#[test]
+fn the_playing_queue_entry_has_a_tinted_row() {
+    fn filled_rects(shape: &eframe::egui::Shape, out: &mut Vec<(Rect, eframe::egui::Color32)>) {
+        match shape {
+            eframe::egui::Shape::Rect(rect) => out.push((rect.rect, rect.fill)),
+            eframe::egui::Shape::Vec(shapes) => {
+                shapes.iter().for_each(|inner| filled_rects(inner, out))
+            }
+            _ => {}
+        }
+    }
+    const ROW_AT_MOST: f32 = 80.0;
+    const ROW_AT_LEAST: f32 = 200.0;
+    let harness = queue_harness(4, 4);
+    let tokens = Tokens::get(&harness.ctx);
+    let title = rect_of(&harness, "SONG_2").center();
+    let mut rects = Vec::new();
+    for clipped in &harness.output().shapes {
+        filled_rects(&clipped.shape, &mut rects);
+    }
+    let tinted = rects.iter().any(|(rect, fill)| {
+        fill.a() > 0
+            && *fill != tokens.card
+            && *fill != tokens.field
+            && rect.contains(title)
+            && rect.height() < ROW_AT_MOST
+            && rect.width() > ROW_AT_LEAST
+    });
+    assert!(tinted, "no tinted row behind the playing entry");
+}
+
+/// Without a connection the app does not know whether anything plays; the card said it did not.
+#[test]
+fn an_unreachable_receiver_does_not_claim_nothing_plays() {
+    let mut model = living_room();
+    model.resync(Snapshot {
+        connection: ConnectionState::Disconnected,
+        state: playing_state(),
+        capabilities: Some(capabilities(2, true)),
+    });
+    let harness = harness(vec![model], WIDE);
+    assert!(harness.query_by_label("Nothing is playing.").is_none());
+}
+
+/// The entry menu button filled its resting background with the card colour, a box on the
+/// playing entry's tinted row.
+#[test]
+fn a_resting_entry_menu_button_paints_no_background() {
+    fn rects(shape: &eframe::egui::Shape, out: &mut Vec<Rect>) {
+        match shape {
+            eframe::egui::Shape::Rect(rect) if rect.fill.a() > 0 => out.push(rect.rect),
+            eframe::egui::Shape::Vec(shapes) => shapes.iter().for_each(|inner| rects(inner, out)),
+            _ => {}
+        }
+    }
+    let harness = queue_harness(4, 4);
+    let label = format!("{}: SONG_2", english(Text::QueueEntryActions));
+    let button = harness.get_by_label(&label).rect();
+    let mut painted = Vec::new();
+    for clipped in &harness.output().shapes {
+        rects(&clipped.shape, &mut painted);
+    }
+    assert!(
+        !painted.contains(&button),
+        "filled background at {button:?}"
+    );
 }

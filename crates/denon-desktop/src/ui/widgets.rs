@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 
 use super::customise::HIDDEN_OPACITY;
-use super::theme::{FAMILY_MEDIUM, RADIUS_WINDOW, Tokens};
+use super::theme::{FAMILY_MEDIUM, RADIUS_SMALL, RADIUS_WINDOW, Tokens};
 use crate::model::action::Action;
 use crate::model::device::{DeviceStatus, Notice};
 use crate::model::setting_control::{Choice, Step};
@@ -27,6 +27,10 @@ const DISABLED_OVERLAY: f32 = 0.5;
 const FOCUS_RING_GAP: f32 = 1.0;
 const FOCUS_RING_WIDTH: f32 = 2.0;
 const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
+/// The chosen tab's accent line.
+const TAB_UNDERLINE_HEIGHT: f32 = 2.0;
+/// Type size of a card's main reading, twice the body text.
+const READING_SIZE: f32 = 26.0;
 const NOTICE_MARKER: &str = "·";
 const PENDING_MARKER: &str = "…";
 const MINUS: &str = "−";
@@ -132,11 +136,58 @@ pub fn check_box(ui: &mut Ui, checkbox: egui::Checkbox<'_>) -> Response {
     .inner
 }
 
-/// One tab of a tab row.
+/// One tab of a tab row: the chosen one in full text colour and underlined in the accent, the
+/// others dimmed. No accent fill: that is kept for what is switched on or playing.
 pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
-    let response = ui.add(Button::selectable(selected, label));
+    let tokens = Tokens::get(ui.ctx());
+    let padding = ui.spacing().button_padding;
+    let galley =
+        egui::WidgetText::from(label).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button);
+    let size = (galley.size() + 2.0 * padding).max(ui.spacing().interact_size);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Tab, ui.is_enabled(), selected, label));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let hovered = response.hovered() && ui.is_enabled();
+    let radius = f32::from(RADIUS_SMALL);
+    let painter = ui.painter();
+    if hovered && !selected {
+        painter.rect_filled(rect, radius, tokens.hover);
+    }
+    let strong = selected || hovered;
+    let colour = if strong { tokens.text } else { tokens.text_dim };
+    let text_position = rect.center() - galley.size() / 2.0;
+    painter.galley(text_position, galley, colour);
+    if selected {
+        let underline = Rect::from_min_max(
+            egui::pos2(rect.left(), rect.bottom() - TAB_UNDERLINE_HEIGHT),
+            rect.right_bottom(),
+        );
+        painter.rect_filled(underline, TAB_UNDERLINE_HEIGHT / 2.0, tokens.accent);
+    }
+    if response.has_focus() {
+        focus_ring(ui, rect, radius);
+    }
     response
+}
+
+/// Values as small framed chips in a wrapping line, each naming what it is on hover: the
+/// signal line, whose values are short and read at a glance.
+pub fn value_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
+    let tokens = Tokens::get(ui.ctx());
+    ui.horizontal_wrapped(|ui| {
+        for (hint, value) in chips {
+            let frame = Frame::new()
+                .stroke(Stroke::new(1.0, tokens.card_border))
+                .corner_radius(RADIUS_WINDOW)
+                .inner_margin(Margin::symmetric(CHIP_MARGIN_X, CHIP_MARGIN_Y));
+            frame.show(ui, |ui| {
+                let text = RichText::new(*value).monospace().color(tokens.text_dim);
+                ui.label(text).on_hover_text(*hint);
+            });
+        }
+    });
 }
 
 /// Read-only values as small framed chips in a wrapping line: the dimmed label with its value
@@ -354,7 +405,12 @@ pub fn limited_stepper_row(
             down: enabled && can_step.down,
             up: enabled && can_step.up,
         };
-        let response = stepper_within(ui, value_text, limits);
+        let response = stepper_within(
+            ui,
+            RichText::new(value_text).monospace(),
+            ui.spacing().interact_size.y,
+            limits,
+        );
         pending_slot(ui, pending);
         response
     })
@@ -379,22 +435,60 @@ impl<T> From<&Neighbours<T>> for StepperLimits {
 /// Minus, value and plus. It only reports clicks; the caller sends and the value shown stays
 /// whatever the receiver last reported.
 pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
-    let limits = StepperLimits {
-        down: enabled,
-        up: enabled,
-    };
-    stepper_within(ui, value_text, limits)
+    let value = RichText::new(value_text).monospace();
+    let height = ui.spacing().interact_size.y;
+    stepper_within(ui, value, height, both_ways(enabled))
 }
 
-fn stepper_within(ui: &mut Ui, value_text: &str, limits: StepperLimits) -> StepperResponse {
-    // `horizontal` inherits a right-to-left parent; adding in reverse there keeps the minus on
-    // the left.
-    let parts = if ui.layout().prefer_right_to_left() {
-        [StepperPart::Plus, StepperPart::Value, StepperPart::Minus]
+/// [`stepper`] with the value in large type, for the one reading a card is opened for.
+pub fn reading_stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
+    let height = reading_row_height(ui);
+    stepper_within(ui, reading_text(value_text), height, both_ways(enabled))
+}
+
+/// How tall a row with a [`reading_stepper`] is; the row is allocated at this height so its label
+/// is centred on the reading.
+pub fn reading_row_height(ui: &Ui) -> f32 {
+    let galley = egui::WidgetText::from(reading_text(PLUS)).into_galley(
+        ui,
+        None,
+        f32::INFINITY,
+        egui::TextStyle::Monospace,
+    );
+    galley.size().y.max(ui.spacing().interact_size.y)
+}
+
+fn reading_text(value_text: &str) -> RichText {
+    RichText::new(value_text).monospace().size(READING_SIZE)
+}
+
+fn both_ways(enabled: bool) -> StepperLimits {
+    StepperLimits {
+        down: enabled,
+        up: enabled,
+    }
+}
+
+fn stepper_within(
+    ui: &mut Ui,
+    value: RichText,
+    height: f32,
+    limits: StepperLimits,
+) -> StepperResponse {
+    // In a right-to-left parent the stepper lays out right to left too; adding in reverse there
+    // keeps the minus on the left.
+    let right_to_left = ui.layout().prefer_right_to_left();
+    let (parts, layout) = if right_to_left {
+        let parts = [StepperPart::Plus, StepperPart::Value, StepperPart::Minus];
+        (parts, Layout::right_to_left(Align::Center))
     } else {
-        [StepperPart::Minus, StepperPart::Value, StepperPart::Plus]
+        let parts = [StepperPart::Minus, StepperPart::Value, StepperPart::Plus];
+        (parts, Layout::left_to_right(Align::Center))
     };
-    ui.horizontal(|ui| {
+    // A plain `horizontal` row starts as tall as a button and centres on that; the full height up
+    // front centres the buttons on a taller value.
+    let row = egui::vec2(ui.available_width(), height);
+    ui.allocate_ui_with_layout(row, layout, |ui| {
         let mut response = StepperResponse::default();
         for part in parts {
             match part {
@@ -403,8 +497,8 @@ fn stepper_within(ui: &mut Ui, value_text: &str, limits: StepperLimits) -> Stepp
                 }
                 StepperPart::Value => {
                     ui.add_sized(
-                        [STEPPER_VALUE_MINIMUM_WIDTH, ui.spacing().interact_size.y],
-                        egui::Label::new(RichText::new(value_text).monospace()),
+                        [STEPPER_VALUE_MINIMUM_WIDTH, height],
+                        egui::Label::new(value.clone()),
                     );
                 }
                 StepperPart::Plus => {
@@ -594,6 +688,49 @@ mod tests {
             },
             None,
         )
+    }
+
+    /// Rectangles filled with `colour`, as their sizes.
+    fn sizes_filled_with(
+        dark: bool,
+        colour: egui::Color32,
+        draw: impl FnMut(&mut Ui),
+    ) -> Vec<Vec2> {
+        fn walk(shape: &Shape, colour: egui::Color32, out: &mut Vec<Vec2>) {
+            match shape {
+                Shape::Rect(rect) if rect.fill == colour => out.push(rect.rect.size()),
+                Shape::Vec(shapes) => shapes.iter().for_each(|inner| walk(inner, colour, out)),
+                _ => {}
+            }
+        }
+        let ctx = Context::default();
+        install_fonts(&ctx);
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        apply(&ctx, dark, &crate::appearance::Appearance::default());
+        let mut output = ctx.run_ui(RawInput::default(), draw);
+        output.textures_delta.clear();
+        let mut sizes = Vec::new();
+        for clipped in &output.shapes {
+            walk(&clipped.shape, colour, &mut sizes);
+        }
+        sizes
+    }
+
+    /// A filled accent behind the chosen tab competed with every switch and slider in the accent.
+    #[test]
+    fn a_selected_tab_is_underlined_not_filled() {
+        for dark in [true, false] {
+            let accent = Tokens::for_mode(dark).accent;
+            let sizes = sizes_filled_with(dark, accent, |ui| {
+                tab(ui, "Listen", true);
+            });
+            assert!(!sizes.is_empty(), "no accent mark, dark={dark}");
+            for size in sizes {
+                assert!(size.y <= 3.0, "accent area {size:?}, dark={dark}");
+            }
+        }
     }
 
     #[test]

@@ -429,7 +429,7 @@ fn columns(model: &DeviceModel, tab: DashboardTab, scope: LayoutScope) -> Vec<Ve
 }
 
 fn signal_line_section(model: &DeviceModel) -> Section {
-    let has_line = signal_line(&model.state.signal).is_some();
+    let has_line = !signal_line(&model.state.signal).is_empty();
     let items = if has_line {
         vec![ItemId::SignalLine]
     } else {

@@ -24,7 +24,7 @@ const SIZE_SMALL: f32 = 11.0;
 const SIZE_BODY: f32 = 13.0;
 const SIZE_HEADING: f32 = 15.0;
 
-const RADIUS_SMALL: u8 = 3;
+pub const RADIUS_SMALL: u8 = 3;
 const RADIUS_MENU: u8 = 4;
 pub const RADIUS_WINDOW: u8 = 6;
 

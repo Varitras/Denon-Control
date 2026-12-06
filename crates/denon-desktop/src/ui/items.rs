@@ -1,7 +1,7 @@
 //! Draws a section or an item of the dashboard layout by its identity; which ones apply is
 //! decided in `model::layout`.
 
-use denon_core::Zone;
+use denon_core::{ConnectionState, Zone};
 use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
 
 use super::cover::cover;
@@ -9,7 +9,9 @@ use super::customise::Edit;
 use super::playback::PlaybackPart;
 use super::theme::RADIUS_WINDOW;
 use super::theme::Tokens;
-use super::widgets::{UNKNOWN_VALUE, card, focus_ring, section_label, value_rows_marked};
+use super::widgets::{
+    UNKNOWN_VALUE, card, focus_ring, section_label, value_chips, value_rows_marked,
+};
 use super::{ViewState, controls, detail_rows, device_settings, signal, sound};
 use crate::model::action::Action;
 use crate::model::dashboard::{signal_chips, signal_line};
@@ -102,6 +104,7 @@ fn section_frame(
 ) {
     let title = section_title(section.id, edit.names_listen_tab(), as_card)
         .map_or("", |title| tr(view.language, title));
+    let named = names_part(section.id, edit.editing);
     let mut contents = |ui: &mut Ui| section_contents(ui, model, view, edit, section, actions);
     // The signal grids sit below the signal rows: a little air before their label.
     let below_rows = matches!(
@@ -115,13 +118,22 @@ fn section_frame(
             if below_rows {
                 ui.add_space(ui.spacing().item_spacing.y);
             }
-            section_label(ui, title);
+            if named {
+                section_label(ui, title);
+            }
             contents(ui);
         }
         SectionLook::Card => {
             card(ui, title, contents);
         }
     }
+}
+
+/// The player's groups are named only while they are arranged: in use the card's title says
+/// what they are.
+fn names_part(id: SectionId, editing: bool) -> bool {
+    let player_group = matches!(id, SectionId::TrackDetails | SectionId::Playback);
+    editing || !player_group
 }
 
 fn section_contents(
@@ -132,6 +144,14 @@ fn section_contents(
     section: &Section,
     actions: &mut Vec<Action>,
 ) {
+    // Only a connected receiver's missing media means nothing plays; otherwise it is not known.
+    let connected = model.connection == ConnectionState::Online;
+    let idle = section.id == SectionId::NowPlaying && connected && model.state.media.is_none();
+    if idle && !edit.editing {
+        let tokens = Tokens::get(ui.ctx());
+        let note = RichText::new(tr(view.language, Text::NothingPlaying)).color(tokens.text_dim);
+        ui.label(note);
+    }
     if section.id == SectionId::TrackDetails && !edit.editing {
         sound::track_header(ui, model, view.language, edit, &section.items);
         return;
@@ -306,11 +326,11 @@ pub fn draw_item(
     let language = view.language;
     match item {
         ItemId::SignalLine => {
-            let Some(line) = signal_line(&model.state.signal) else {
-                return;
-            };
-            let tokens = Tokens::get(ui.ctx());
-            ui.label(RichText::new(line).monospace().color(tokens.text_dim));
+            let chips: Vec<(&str, &str)> = signal_line(&model.state.signal)
+                .into_iter()
+                .map(|(kind, value)| (tr(language, kind.label()), value))
+                .collect();
+            value_chips(ui, &chips);
         }
         ItemId::Power(zone) => controls::power_row(ui, model, language, *zone, actions),
         ItemId::ZoneOffNotice(_) => {

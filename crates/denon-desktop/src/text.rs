@@ -323,6 +323,7 @@ texts! {
     ShowTab => ("Tab anzeigen", "Show tab"),
     ShowSection => ("Bereich anzeigen", "Show section"),
     TrackDetails => ("Titelangaben", "Track details"),
+    NothingPlaying => ("Gerade läuft nichts.", "Nothing is playing."),
     PlaybackButtons => ("Wiedergabeknöpfe", "Playback buttons"),
     Zone2Line => ("Zone-2-Zeile", "Zone 2 line"),
     CustomiseDefaultQuestion => ("Alle Anpassungen für dieses Modell zurücksetzen?", "Reset all customisations for this model?"),
