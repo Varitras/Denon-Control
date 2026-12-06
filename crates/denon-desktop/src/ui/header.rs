@@ -1,6 +1,7 @@
-//! The header: one tab per device with its status, the device menu, "Allow loud" and the
-//! language switch, plus the confirmation before the whole receiver is switched off. It only
-//! reports what was asked for; the dashboard applies it.
+//! The header: one tab per device with its status, the device menu and "Allow loud", plus the
+//! confirmation before the whole receiver is switched off. It only reports what was asked for;
+//! the dashboard applies it. The language is chosen in the settings; only the screens without a
+//! header keep the language switch.
 
 use eframe::egui::{Align, Button, Context, Id, Layout, Modal, Ui};
 
@@ -91,12 +92,11 @@ pub fn show(
         let tab = tabs(ui, devices, selected, view.language);
         let settings = ui
             .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let language = language_switch(ui, view.language).map(HeaderRequest::Language);
                 let loud = loud_switch(ui, view);
                 let settings = settings_button(ui, view.language);
                 let customising = customise_buttons(ui, view.language, customise);
                 let menu = device_menu(ui, devices.get(selected), view.language);
-                language.or(loud).or(settings).or(customising).or(menu)
+                loud.or(settings).or(customising).or(menu)
             })
             .inner;
         tab.or(settings)
