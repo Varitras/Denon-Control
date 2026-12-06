@@ -6522,3 +6522,72 @@ fn a_wide_window_centres_the_cards() {
         "left {left_margin}, right {right_margin}"
     );
 }
+
+/// The signal values ran together as one loose line of text.
+#[test]
+fn each_signal_value_stands_on_its_own() {
+    let mut state = playing_state();
+    state.signal.input_format = Some("PCM".to_owned());
+    state.signal.sample_rate = Some("48 kHz".to_owned());
+    state.signal.channel_layout = Some("3/2/.1".to_owned());
+    state.signal.output_resolution = Some("1080p50".to_owned());
+    let harness = harness_for(state);
+    for value in ["PCM", "48 kHz", "3/2/.1", "1080p50"] {
+        assert!(harness.query_by_label(value).is_some(), "{value}");
+    }
+}
+
+/// The card names its parts only while they are being arranged; otherwise the headings
+/// repeated what the card already says.
+#[test]
+fn now_playing_has_no_sub_headings_outside_customising() {
+    let harness = harness_for(player_state());
+    assert!(
+        harness
+            .query_by_label(english(Text::TrackDetails))
+            .is_none()
+    );
+    assert!(harness.query_by_label(english(Text::Playback)).is_none());
+}
+
+/// With nothing playing the card showed only a heading and the library button.
+#[test]
+fn now_playing_says_when_nothing_plays() {
+    const NOTHING_PLAYING: &str = "Nothing is playing.";
+    let idle = harness(vec![living_room()], WIDE);
+    assert!(idle.query_by_label(NOTHING_PLAYING).is_some());
+    let playing = harness_for(player_state());
+    assert!(playing.query_by_label(NOTHING_PLAYING).is_none());
+}
+
+/// The playing entry was marked only by a small triangle.
+#[test]
+fn the_playing_queue_entry_has_a_tinted_row() {
+    fn filled_rects(shape: &eframe::egui::Shape, out: &mut Vec<(Rect, eframe::egui::Color32)>) {
+        match shape {
+            eframe::egui::Shape::Rect(rect) => out.push((rect.rect, rect.fill)),
+            eframe::egui::Shape::Vec(shapes) => {
+                shapes.iter().for_each(|inner| filled_rects(inner, out))
+            }
+            _ => {}
+        }
+    }
+    const ROW_AT_MOST: f32 = 80.0;
+    const ROW_AT_LEAST: f32 = 200.0;
+    let harness = queue_harness(4, 4);
+    let tokens = Tokens::get(&harness.ctx);
+    let title = rect_of(&harness, "SONG_2").center();
+    let mut rects = Vec::new();
+    for clipped in &harness.output().shapes {
+        filled_rects(&clipped.shape, &mut rects);
+    }
+    let tinted = rects.iter().any(|(rect, fill)| {
+        fill.a() > 0
+            && *fill != tokens.card
+            && *fill != tokens.field
+            && rect.contains(title)
+            && rect.height() < ROW_AT_MOST
+            && rect.width() > ROW_AT_LEAST
+    });
+    assert!(tinted, "no tinted row behind the playing entry");
+}
