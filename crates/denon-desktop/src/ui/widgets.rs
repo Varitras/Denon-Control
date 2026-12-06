@@ -449,7 +449,6 @@ pub fn reading_stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperR
 /// How tall a row with a [`reading_stepper`] is; the row is allocated at this height so its label
 /// is centred on the reading.
 pub fn reading_row_height(ui: &Ui) -> f32 {
-    // Measured on laid out text: the font's nominal height is shorter than its drawn line.
     let galley = egui::WidgetText::from(reading_text(PLUS)).into_galley(
         ui,
         None,
