@@ -1,6 +1,76 @@
 //! The covers the player card shows, kept per device: what was asked for, what arrived and
 //! what failed.
 
+use std::sync::Arc;
+
+use tracing::warn;
+
+use crate::cover_image::CoverImage;
+
+/// How many covers are kept; the oldest goes first.
+pub const COVER_CACHE_SIZE: usize = 8;
+
+#[derive(Debug, Clone)]
+pub enum CoverState {
+    Loading,
+    Ready(Arc<CoverImage>),
+    Failed,
+}
+
+/// Oldest entry first.
+#[derive(Debug, Clone, Default)]
+pub struct CoverCache {
+    entries: Vec<(String, CoverState)>,
+}
+
+impl CoverCache {
+    /// True once per web URL that is not known yet, and marks it as loading. A URL that
+    /// failed is not asked for again while it stays the current one; asking for a different
+    /// URL forgets the failures, so a URL that comes back is tried again.
+    pub fn wants(&mut self, url: &str) -> bool {
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return false;
+        }
+        if self.state(url).is_some() {
+            return false;
+        }
+        self.entries
+            .retain(|(_, state)| !matches!(state, CoverState::Failed));
+        self.entries.push((url.to_string(), CoverState::Loading));
+        self.drop_oldest();
+        true
+    }
+
+    pub fn receive(&mut self, url: &str, result: Result<CoverImage, String>) {
+        let state = match result {
+            Ok(image) => CoverState::Ready(Arc::new(image)),
+            Err(reason) => {
+                warn!(url, reason, "the cover could not be loaded");
+                CoverState::Failed
+            }
+        };
+        match self.entries.iter_mut().find(|(known, _)| known == url) {
+            Some((_, slot)) => *slot = state,
+            None => {
+                self.entries.push((url.to_string(), state));
+                self.drop_oldest();
+            }
+        }
+    }
+
+    pub fn state(&self, url: &str) -> Option<&CoverState> {
+        self.entries
+            .iter()
+            .find(|(known, _)| known == url)
+            .map(|(_, state)| state)
+    }
+
+    fn drop_oldest(&mut self) {
+        let excess = self.entries.len().saturating_sub(COVER_CACHE_SIZE);
+        self.entries.drain(..excess);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

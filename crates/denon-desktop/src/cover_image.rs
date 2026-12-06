@@ -1,5 +1,50 @@
 //! Turns downloaded cover bytes into pixels the window can upload; no egui types here.
 
+use std::io::Cursor;
+
+use image::imageops::FilterType;
+use image::{ImageFormat, ImageReader, Limits};
+
+/// The longest side kept: the cover is drawn 112 pt wide, so this is sharp at 200 % scale.
+pub const COVER_PIXELS: u32 = 224;
+
+/// Refuses a cover that would need more memory than this to decode.
+const DECODE_MEMORY_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoverImage {
+    pub size: [usize; 2],
+    /// Straight (non-premultiplied) RGBA, four bytes per pixel.
+    pub rgba: Vec<u8>,
+}
+
+/// Decodes a PNG or JPEG (format guessed from the bytes) and shrinks it to fit
+/// [`COVER_PIXELS`] square, keeping the aspect ratio; a small cover is not enlarged.
+pub fn decode_cover(bytes: &[u8]) -> Result<CoverImage, String> {
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?;
+    let format = reader.format();
+    if !matches!(format, Some(ImageFormat::Png | ImageFormat::Jpeg)) {
+        return Err("the cover is not a PNG or JPEG picture".to_string());
+    }
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(DECODE_MEMORY_LIMIT_BYTES);
+    reader.limits(limits);
+    let decoded = reader.decode().map_err(|error| error.to_string())?;
+    let fits = decoded.width() <= COVER_PIXELS && decoded.height() <= COVER_PIXELS;
+    let scaled = if fits {
+        decoded
+    } else {
+        decoded.resize(COVER_PIXELS, COVER_PIXELS, FilterType::Triangle)
+    };
+    let rgba = scaled.to_rgba8();
+    Ok(CoverImage {
+        size: [rgba.width() as usize, rgba.height() as usize],
+        rgba: rgba.into_raw(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
