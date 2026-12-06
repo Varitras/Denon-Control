@@ -1,0 +1,264 @@
+//! The queue card: the HEOS queue page by page, each entry playable, movable and removable,
+//! the whole queue clearable and savable. Draws the model and reports actions, never sends.
+
+use denon_core::QueueCommand;
+use eframe::egui::{
+    Align, DragAndDrop, Id, Label, LayerId, Layout, Order, Popup, PopupCloseBehavior, RichText,
+    Role, ScrollArea, Sense, Stroke, TextEdit, TextStyle, Ui, Vec2, WidgetInfo, vec2,
+};
+
+use super::customise::{DROP_LINE_WIDTH, HANDLE_SIZE, paint_drag_handle};
+use super::theme::Tokens;
+use crate::model::action::{Action, ControlId};
+use crate::model::device::DeviceModel;
+use crate::model::queue::{
+    QueueRow, QueueView, move_for_drop, move_to_end, play_next, queue_row, queue_titles, queue_view,
+};
+use crate::text::{Language, Text, tr};
+
+/// About twelve two-line rows; longer queues scroll.
+const QUEUE_LIST_HEIGHT: f32 = 456.0;
+const QUEUE_SCROLL_ID: &str = "queue-list";
+const SAVE_NAME_ID: &str = "queue-save-name";
+const DROP_TARGET_ID: &str = "queue-drop-target";
+const POSITION_WIDTH: f32 = 28.0;
+const MARK_WIDTH: f32 = 14.0;
+const MENU_BUTTON_SIZE: Vec2 = Vec2::new(22.0, 22.0);
+const PLAYING_MARK: &str = "▶";
+const MENU_MARK: &str = "…";
+
+/// The entry being dragged by its handle.
+#[derive(Debug, Clone, Copy)]
+struct QueueDrag(i64);
+
+pub fn show(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
+    let Some(view) = queue_view(model) else {
+        return;
+    };
+    let pending = model.pending().is_pending(ControlId::Queue);
+    ui.add_enabled_ui(!pending, |ui| {
+        header(ui, &view, language, actions);
+        if view.loaded == 0 {
+            ui.label(tr(language, Text::QueueEmpty));
+            return;
+        }
+        let loading = model.pending().is_pending(ControlId::QueueLoad);
+        list(ui, model, &view, loading, language, actions);
+    });
+}
+
+fn header(ui: &mut Ui, view: &QueueView, language: Language, actions: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        ui.label(queue_titles(language, view.count));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_enabled_ui(view.count > 0, |ui| {
+                clear_menu(ui, language, actions);
+                save_menu(ui, language, actions);
+            });
+        });
+    });
+}
+
+/// Clearing cannot be undone, so it asks first.
+fn clear_menu(ui: &mut Ui, language: Language, actions: &mut Vec<Action>) {
+    ui.menu_button(tr(language, Text::QueueClear), |ui| {
+        ui.label(tr(language, Text::QueueClearConfirm));
+        ui.horizontal(|ui| {
+            if ui.button(tr(language, Text::QueueClear)).clicked() {
+                actions.push(Action::Queue(QueueCommand::Clear));
+                ui.close();
+            }
+            if ui.button(tr(language, Text::Cancel)).clicked() {
+                ui.close();
+            }
+        });
+    });
+}
+
+/// Typing into the name field must not close it, so only a click outside does.
+fn save_menu(ui: &mut Ui, language: Language, actions: &mut Vec<Action>) {
+    let button = ui.button(tr(language, Text::QueueSave));
+    let popup = Popup::menu(&button).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    popup.show(|ui| {
+        let id = Id::unique(SAVE_NAME_ID);
+        let mut name = ui
+            .data(|data| data.get_temp::<String>(id))
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            let label = ui.label(tr(language, Text::QueueSaveName));
+            ui.add(TextEdit::singleline(&mut name))
+                .labelled_by(label.id);
+        });
+        let trimmed = name.trim().to_owned();
+        let save = ui.add_enabled(
+            !trimmed.is_empty(),
+            eframe::egui::Button::new(tr(language, Text::QueueSaveConfirm)),
+        );
+        if save.clicked() {
+            actions.push(Action::Queue(QueueCommand::Save { name: trimmed }));
+            name.clear();
+            ui.close();
+        }
+        ui.data_mut(|data| data.insert_temp(id, name));
+    });
+}
+
+/// Only the rows in view are built; reaching the last loaded row asks for the next page.
+fn list(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &QueueView,
+    loading: bool,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
+    let row_height = ui.text_style_height(&TextStyle::Body) * 2.0 + ui.spacing().item_spacing.y;
+    let mut drop_before = None;
+    ScrollArea::vertical()
+        .id_salt(QUEUE_SCROLL_ID)
+        .max_height(QUEUE_LIST_HEIGHT)
+        .auto_shrink([false, true])
+        .show_rows(ui, row_height, view.loaded, |ui, rows| {
+            for index in rows.clone() {
+                let Some(row) = queue_row(model, index, language) else {
+                    continue;
+                };
+                let before = entry_row(ui, &row, view, row_height, language, actions);
+                drop_before = drop_before.or(before);
+            }
+            let reached_end = rows.end >= view.loaded;
+            if reached_end && view.can_load_more && !loading {
+                actions.push(Action::ExtendQueue);
+            }
+        });
+    finish_drop(ui, drop_before, actions);
+}
+
+/// One entry: handle, position, playing mark, title over details, and its menu. Returns where
+/// a dragged entry would land when the pointer is over this row.
+fn entry_row(
+    ui: &mut Ui,
+    row: &QueueRow,
+    view: &QueueView,
+    row_height: f32,
+    language: Language,
+    actions: &mut Vec<Action>,
+) -> Option<i64> {
+    let tokens = Tokens::get(ui.ctx());
+    let size = vec2(ui.available_width(), row_height);
+    let response = ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        drag_handle(ui, row, language);
+        let position = RichText::new(row.queue_id.to_string()).color(tokens.text_dim);
+        ui.add_sized([POSITION_WIDTH, row_height], Label::new(position));
+        let mark = if row.playing { PLAYING_MARK } else { "" };
+        let mark = RichText::new(mark).color(tokens.accent_foreground());
+        ui.add_sized([MARK_WIDTH, row_height], Label::new(mark));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            entry_menu(ui, row, view, language, actions);
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                let title = RichText::new(&row.title);
+                let title = if row.playing { title.strong() } else { title };
+                let title = Label::new(title).truncate().selectable(false);
+                let title = ui.add(title.sense(Sense::click()));
+                if title.double_clicked() {
+                    let queue_id = row.queue_id;
+                    actions.push(Action::Queue(QueueCommand::Play { queue_id }));
+                }
+                if let Some(details) = &row.details {
+                    let details = RichText::new(details).color(tokens.text_dim).small();
+                    ui.add(Label::new(details).truncate());
+                }
+            });
+        });
+    });
+    drop_slot(ui, row, response.response.rect)
+}
+
+/// Drag only; the entry menu's moves serve the keyboard.
+fn drag_handle(ui: &mut Ui, row: &QueueRow, language: Language) {
+    let (rect, response) = ui.allocate_exact_size(HANDLE_SIZE, Sense::DRAG);
+    let label = format!("{}: {}", tr(language, Text::DragHandle), row.title);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &label));
+    paint_drag_handle(ui, rect);
+    if response.drag_started() {
+        DragAndDrop::set_payload(ui.ctx(), QueueDrag(row.queue_id));
+    }
+}
+
+fn entry_menu(
+    ui: &mut Ui,
+    row: &QueueRow,
+    view: &QueueView,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
+    let (rect, response) = ui.allocate_exact_size(MENU_BUTTON_SIZE, Sense::click());
+    let label = format!("{}: {}", tr(language, Text::QueueEntryActions), row.title);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &label));
+    let visuals = ui.style().interact(&response);
+    ui.painter()
+        .rect_filled(rect, visuals.corner_radius, visuals.bg_fill);
+    ui.painter().text(
+        rect.center(),
+        eframe::egui::Align2::CENTER_CENTER,
+        MENU_MARK,
+        TextStyle::Body.resolve(ui.style()),
+        visuals.text_color(),
+    );
+    let queue_id = row.queue_id;
+    Popup::menu(&response).show(|ui| {
+        let mut choice = |ui: &mut Ui, text: Text, command: Option<QueueCommand>| {
+            let button = eframe::egui::Button::new(tr(language, text));
+            if ui.add_enabled(command.is_some(), button).clicked()
+                && let Some(command) = command
+            {
+                actions.push(Action::Queue(command));
+            }
+        };
+        choice(ui, Text::QueuePlay, Some(QueueCommand::Play { queue_id }));
+        choice(ui, Text::PlayNext, play_next(queue_id, view.playing));
+        choice(ui, Text::QueueMoveToEnd, move_to_end(queue_id, view.count));
+        choice(
+            ui,
+            Text::QueueRemove,
+            Some(QueueCommand::Remove { queue_id }),
+        );
+    });
+}
+
+/// While an entry is dragged over `rect`, marks and returns where it would land: in front of
+/// this entry in its upper half, behind it in the lower.
+fn drop_slot(ui: &Ui, row: &QueueRow, rect: eframe::egui::Rect) -> Option<i64> {
+    DragAndDrop::payload::<QueueDrag>(ui.ctx())?;
+    let pointer = ui
+        .ctx()
+        .pointer_latest_pos()
+        .filter(|pointer| rect.contains(*pointer))?;
+    let after = pointer.y > rect.center().y;
+    let stroke = Stroke::new(DROP_LINE_WIDTH, Tokens::get(ui.ctx()).accent_foreground());
+    let painter = ui
+        .ctx()
+        .layer_painter(LayerId::new(Order::Foreground, Id::unique(DROP_TARGET_ID)));
+    let y = if after { rect.bottom() } else { rect.top() };
+    painter.hline(rect.x_range(), y, stroke);
+    Some(row.queue_id + i64::from(after))
+}
+
+/// On release the dragged entry moves in front of the entry hovered last.
+fn finish_drop(ui: &Ui, hovered: Option<i64>, actions: &mut Vec<Action>) {
+    let Some(dragged) = DragAndDrop::payload::<QueueDrag>(ui.ctx()) else {
+        return;
+    };
+    let id = Id::unique(DROP_TARGET_ID);
+    if let Some(before) = hovered {
+        ui.data_mut(|data| data.insert_temp(id, before));
+    }
+    if !ui.input(|input| input.pointer.any_released()) {
+        return;
+    }
+    let before = ui.data_mut(|data| data.remove_temp::<i64>(id));
+    DragAndDrop::clear_payload(ui.ctx());
+    if let Some(command) = before.and_then(|before| move_for_drop(dragged.0, before)) {
+        actions.push(Action::Queue(command));
+    }
+}

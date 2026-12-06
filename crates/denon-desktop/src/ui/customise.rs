@@ -109,10 +109,10 @@ pub struct Edit<'a> {
 }
 
 /// Size of the drag handle beside a part's checkbox in the edit mode.
-const HANDLE_SIZE: Vec2 = Vec2::new(12.0, 18.0);
+pub(crate) const HANDLE_SIZE: Vec2 = Vec2::new(12.0, 18.0);
 const HANDLE_DOT_RADIUS: f32 = 1.5;
 const HANDLE_DOT_GAP: f32 = 5.0;
-const DROP_LINE_WIDTH: f32 = 2.0;
+pub(crate) const DROP_LINE_WIDTH: f32 = 2.0;
 /// An empty column's drop area while customising: about a short card high.
 const DROP_AREA_HEIGHT: f32 = 80.0;
 const DROP_AREA_STROKE: f32 = 1.0;
@@ -232,13 +232,7 @@ impl<'a> Edit<'a> {
             self.name(key)
         );
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
-        let colour = ui.visuals().weak_text_color();
-        for row in [-1.0, 0.0, 1.0] {
-            for column in [-0.5, 0.5] {
-                let dot = rect.center() + Vec2::new(column, row) * HANDLE_DOT_GAP;
-                ui.painter().circle_filled(dot, HANDLE_DOT_RADIUS, colour);
-            }
-        }
+        paint_drag_handle(ui, rect);
         self.start_drag(ui, &response, key);
     }
 
@@ -665,4 +659,15 @@ fn drop_area(ui: &Ui, row: Rect) -> Rect {
 fn part_scope(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) -> Response {
     let builder = UiBuilder::new().layout(Layout::top_down(Align::Min));
     ui.scope_builder(builder, add_contents).response
+}
+
+/// The six dots of a drag handle in `rect`.
+pub(crate) fn paint_drag_handle(ui: &Ui, rect: Rect) {
+    let colour = ui.visuals().weak_text_color();
+    for row in [-1.0, 0.0, 1.0] {
+        for column in [-0.5, 0.5] {
+            let dot = rect.center() + Vec2::new(column, row) * HANDLE_DOT_GAP;
+            ui.painter().circle_filled(dot, HANDLE_DOT_RADIUS, colour);
+        }
+    }
 }

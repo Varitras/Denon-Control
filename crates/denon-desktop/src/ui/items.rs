@@ -349,7 +349,7 @@ pub fn draw_item(
         ItemId::Position => {
             sound::playback_part(ui, model, language, PlaybackPart::Position, actions)
         }
-        ItemId::Queue => sound::playback_part(ui, model, language, PlaybackPart::Queue, actions),
+        ItemId::Queue => super::queue::show(ui, model, language, actions),
         ItemId::Library => sound::library_row(ui, model, language, actions),
         ItemId::InputSignalGrid => signal::input_signal_grid(ui, model),
         ItemId::ActiveSpeakersGrid => signal::active_speakers_grid(ui, model, language),

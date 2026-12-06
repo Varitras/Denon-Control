@@ -416,6 +416,7 @@ texts! {
     QueuePlay => ("Abspielen", "Play"),
     QueueMoveToEnd => ("Ans Ende", "Move to end"),
     QueueRemove => ("Entfernen", "Remove"),
+    QueueEntryActions => ("Aktionen", "Actions"),
     UnknownTitle => ("Unbekannter Titel", "Unknown title"),
 }
 

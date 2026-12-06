@@ -1988,11 +1988,15 @@ fn open_entry_menu(harness: &mut Harness<'_, Fixture>, title: &str) {
 fn queue_rows_show_position_title_and_details() {
     let harness = queue_harness(3, 3);
     assert!(harness.query_by_label("SONG_3").is_some());
-    assert!(harness.query_by_label("ARTIST · ALBUM").is_some());
-    assert!(harness.query_by_label("ARTIST").is_some());
+    assert_eq!(harness.get_all_by_label("ARTIST · ALBUM").count(), 2);
+    assert_eq!(harness.get_all_by_label("ARTIST").count(), 1);
     assert!(harness.query_by_label(&queue_titles_text(3)).is_some());
-    let position = harness.get_by_label("3").rect();
     let title = harness.get_by_label("SONG_3").rect();
+    let position = harness
+        .get_all_by_label("3")
+        .map(|node| node.rect())
+        .find(|rect| rect.y_range().intersects(title.y_range()))
+        .expect("position on the title's row");
     assert!(position.right() <= title.left(), "{position:?} {title:?}");
 }
 
@@ -2019,13 +2023,13 @@ fn double_click_plays_the_entry() {
     let mut harness = queue_harness(3, 3);
     harness.get_by_label("SONG_3").scroll_to_me();
     harness.run_steps(SETTLE_FRAMES);
-    let centre = harness.get_by_label("SONG_3").rect().center();
-    for _ in 0..2 {
-        harness.hover_at(centre);
-        harness.drag_at(centre);
-        harness.drop_at(centre);
-        harness.step();
-    }
+    // The harness advances a quarter second per frame and needs a few frames per click.
+    harness
+        .ctx
+        .options_mut(|options| options.input_options.max_double_click_delay = 2.0);
+    harness.get_by_label("SONG_3").click();
+    harness.step();
+    harness.get_by_label("SONG_3").click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(
         queue_command(&harness),
@@ -2105,9 +2109,9 @@ fn save_needs_a_name() {
     let mut harness = queue_harness(3, 3);
     click_label(&mut harness, english(Text::QueueSave));
     assert!(button_disabled(&harness, english(Text::QueueSaveConfirm)));
-    harness
-        .get_by_label(english(Text::QueueSaveName))
-        .type_text("  Mix ");
+    harness.get_by_role(Role::TextInput).click();
+    harness.run_steps(2);
+    harness.get_by_role(Role::TextInput).type_text("  Mix ");
     harness.run_steps(SETTLE_FRAMES);
     click_label(&mut harness, english(Text::QueueSaveConfirm));
     assert_eq!(
@@ -2136,11 +2140,21 @@ fn scrolling_to_the_end_asks_for_more() {
             .iter()
             .any(|(_, action)| *action == Action::ExtendQueue)
     );
-    for _ in 0..20 {
+    for _ in 0..40 {
         if harness.query_by_label("SONG_50").is_some() {
             break;
         }
-        harness.get_by_label("SONG_1").scroll_down();
+        let lowest = (1..=50)
+            .rev()
+            .find(|index| harness.query_by_label(&format!("SONG_{index}")).is_some())
+            .expect("a row in view");
+        harness
+            .get_by_label(&format!("SONG_{lowest}"))
+            .scroll_to_me();
+        harness.run_steps(2);
+        harness
+            .get_by_label(&format!("SONG_{lowest}"))
+            .scroll_down();
         harness.run_steps(2);
     }
     harness.get_by_label("SONG_50").scroll_to_me();
