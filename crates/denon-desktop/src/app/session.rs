@@ -48,10 +48,41 @@ impl Session {
         for message in self.bridge.drain() {
             self.apply(message);
         }
+        self.request_covers();
+    }
+
+    /// Asks for each cover a device names that is not known yet. A cover the bridge cannot
+    /// take is marked failed, so it is not asked for again.
+    fn request_covers(&mut self) {
+        for model in &mut self.models {
+            let Some(url) = model
+                .state
+                .media
+                .as_ref()
+                .and_then(|media| media.image_url.clone())
+            else {
+                continue;
+            };
+            if !model.covers.wants(&url) {
+                continue;
+            }
+            if let Err(error) = self.bridge.fetch_cover(&model.name, url.clone()) {
+                model.covers.receive(&url, Err(format!("{error:?}")));
+            }
+        }
     }
 
     fn apply(&mut self, message: BridgeMessage) {
         match message {
+            BridgeMessage::Cover {
+                device,
+                url,
+                result,
+            } => {
+                if let Some(model) = model_named(&mut self.models, &device) {
+                    model.covers.receive(&url, result);
+                }
+            }
             BridgeMessage::Event { device, event } => {
                 let Some(snapshot) = self.bridge.snapshot(&device) else {
                     return;

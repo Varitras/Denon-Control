@@ -442,6 +442,11 @@ impl SimulatedReceiver {
         self.heos.set_now_playing_song(song);
     }
 
+    /// Later now-playing answers name `url` as the cover.
+    pub fn set_heos_image_url(&self, url: &str) {
+        self.heos.set_now_playing_image_url(url);
+    }
+
     /// The now-playing `type`: `station` (the fixture's) or `song` for a track source.
     pub fn set_heos_media_kind(&self, kind: &str) {
         self.heos.set_media_kind(kind);

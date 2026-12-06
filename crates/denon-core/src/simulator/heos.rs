@@ -232,6 +232,12 @@ impl HeosSide {
             .insert("song".to_owned(), Value::from(song));
     }
 
+    pub(super) fn set_now_playing_image_url(&self, url: &str) {
+        lock(&self.player)
+            .payload_mut()
+            .insert("image_url".to_owned(), Value::from(url));
+    }
+
     pub(super) fn set_media_kind(&self, kind: &str) {
         lock(&self.player)
             .payload_mut()
