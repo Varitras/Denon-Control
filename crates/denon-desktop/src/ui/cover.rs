@@ -42,14 +42,15 @@ pub fn cover(
     };
     let label = tr(language, name);
     response.widget_info(|| WidgetInfo::labeled(Role::Image, true, label));
-    paint_placeholder(ui, rect);
-    if let Some((url, image)) = ready {
-        let texture = texture(ui, url, image);
-        let fitted = fitted_rect(rect, image.size);
-        Image::new((texture.id(), fitted.size()))
-            .corner_radius(RADIUS_WINDOW)
-            .paint_at(ui, fitted);
-    }
+    let Some((url, image)) = ready else {
+        paint_placeholder(ui, rect);
+        return response;
+    };
+    let texture = texture(ui, url, image);
+    let fitted = fitted_rect(rect, image.size);
+    Image::new((texture.id(), fitted.size()))
+        .corner_radius(RADIUS_WINDOW)
+        .paint_at(ui, fitted);
     response
 }
 
