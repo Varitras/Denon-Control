@@ -281,8 +281,10 @@ quick select and timer while zone 2 is off).
   EQ (while the receiver offers it) changeable
   and the others shown only. On the Listen tab: what is playing, in two groups (track details
   and playback) whose parts you can hide and move one by one when customising. Track details
-  show the cover (a placeholder while there is none) beside the title in large bold type and
-  the artist, album, station and music source in dimmer type; long texts wrap. While HEOS
+  show the cover beside the title in large bold type, then the artist in normal type and the
+  album, station and music source in dimmer type; long texts wrap. A placeholder shows while a cover
+  the receiver names is loading or could not be loaded; when the receiver names none, there is
+  no cover. While HEOS
   plays, Playback has a row of six icon buttons (previous, play/pause, stop, next, shuffle and
   repeat), a progress bar with the time played on the left and the time left on the right (a
   station shows the time played only), and **Library…**. Previous and next are greyed out for
