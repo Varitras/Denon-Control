@@ -3,9 +3,10 @@
 //! the dashboard applies it. The language is chosen in the settings; only the screens without a
 //! header keep the language switch.
 
-use eframe::egui::{Align, Button, Context, Id, Layout, Modal, Ui};
+use eframe::egui::{Align, Button, Color32, Context, Id, Layout, Modal, RichText, Ui};
 
 use super::ViewState;
+use super::theme::Tokens;
 use super::widgets::{status_dot, toggle};
 use crate::appearance::Appearance;
 use crate::model::action::ControlId;
@@ -158,8 +159,13 @@ fn language_switch(ui: &mut Ui, current: Language) -> Option<Language> {
 fn loud_switch(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
     let label = tr(view.language, Text::AllowLoud);
     let requested = toggle(ui, label, view.loud, true);
-    ui.label(label);
+    let colour = loud_label_colour(&Tokens::get(ui.ctx()), view.loud);
+    ui.label(RichText::new(label).color(colour));
     requested.map(HeaderRequest::Loud)
+}
+
+fn loud_label_colour(tokens: &Tokens, _on: bool) -> Color32 {
+    tokens.text
 }
 
 /// "Customise", or in edit mode "Done" and "Default"; disabled until the receiver reported its
@@ -295,4 +301,18 @@ pub(crate) fn confirm(ctx: &Context, language: Language, question: &Question) ->
     });
     let dismissed = modal.should_close().then_some(Answer::Cancelled);
     modal.inner.or(dismissed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Allowing loud volumes lifts the ceiling; while on it is a warning, while off a quiet label.
+    #[test]
+    fn allow_loud_stands_out_only_while_on() {
+        for tokens in [Tokens::dark(), Tokens::light()] {
+            assert_eq!(loud_label_colour(&tokens, true), tokens.warning);
+            assert_eq!(loud_label_colour(&tokens, false), tokens.text_dim);
+        }
+    }
 }

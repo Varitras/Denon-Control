@@ -6506,3 +6506,19 @@ fn volume_label_and_buttons_are_centred_on_the_reading() {
         "plus {plus}, reading {reading}"
     );
 }
+
+/// On a wide window the cards stood at the left edge with the rest of the window empty.
+#[test]
+fn a_wide_window_centres_the_cards() {
+    const BALANCED: f32 = 24.0;
+    let harness = harness(vec![living_room()], WIDE);
+    let left_card = rect_of(&harness, english(Text::MainZone));
+    let right_card = rect_of(&harness, english(Text::NowPlaying));
+    let left_margin = left_card.left();
+    let right_card_right = right_card.left() + (right_card.left() - left_card.left());
+    let right_margin = WIDE.x - right_card_right;
+    assert!(
+        (left_margin - right_margin).abs() < BALANCED,
+        "left {left_margin}, right {right_margin}"
+    );
+}

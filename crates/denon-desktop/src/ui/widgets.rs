@@ -642,6 +642,49 @@ mod tests {
         )
     }
 
+    /// Rectangles filled with `colour`, as their sizes.
+    fn sizes_filled_with(
+        dark: bool,
+        colour: egui::Color32,
+        draw: impl FnMut(&mut Ui),
+    ) -> Vec<Vec2> {
+        fn walk(shape: &Shape, colour: egui::Color32, out: &mut Vec<Vec2>) {
+            match shape {
+                Shape::Rect(rect) if rect.fill == colour => out.push(rect.rect.size()),
+                Shape::Vec(shapes) => shapes.iter().for_each(|inner| walk(inner, colour, out)),
+                _ => {}
+            }
+        }
+        let ctx = Context::default();
+        install_fonts(&ctx);
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        apply(&ctx, dark, &crate::appearance::Appearance::default());
+        let mut output = ctx.run_ui(RawInput::default(), draw);
+        output.textures_delta.clear();
+        let mut sizes = Vec::new();
+        for clipped in &output.shapes {
+            walk(&clipped.shape, colour, &mut sizes);
+        }
+        sizes
+    }
+
+    /// A filled accent behind the chosen tab competed with every switch and slider in the accent.
+    #[test]
+    fn a_selected_tab_is_underlined_not_filled() {
+        for dark in [true, false] {
+            let accent = Tokens::for_mode(dark).accent;
+            let sizes = sizes_filled_with(dark, accent, |ui| {
+                tab(ui, "Listen", true);
+            });
+            assert!(!sizes.is_empty(), "no accent mark, dark={dark}");
+            for size in sizes {
+                assert!(size.y <= 3.0, "accent area {size:?}, dark={dark}");
+            }
+        }
+    }
+
     #[test]
     fn status_dot_has_the_token_colour_of_every_status() {
         for dark in [true, false] {
