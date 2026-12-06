@@ -6435,7 +6435,7 @@ fn default_clears_the_copies() {
 fn volume_reading_is_larger_than_the_row_labels() {
     let harness = harness(vec![living_room()], WIDE);
     let label = harness
-        .get_all_by_label(english(Text::Volume))
+        .get_all_by_role_and_label(Role::Label, english(Text::Volume))
         .next()
         .expect("volume label")
         .rect();
@@ -6476,4 +6476,33 @@ fn a_numbered_quick_select_slot_is_a_comfortable_target() {
         .expect("quick select 1")
         .rect();
     assert!(slot.width() >= COMFORTABLE_WIDTH, "slot {slot:?}");
+}
+
+/// The large reading made the row taller; its label and buttons stayed at the top.
+#[test]
+fn volume_label_and_buttons_are_centred_on_the_reading() {
+    let harness = harness(vec![living_room()], WIDE);
+    let reading = rect_of(&harness, "-30.0 dB").center().y;
+    let label = harness
+        .get_all_by_role_and_label(Role::Label, english(Text::Volume))
+        .next()
+        .expect("volume label")
+        .rect()
+        .center()
+        .y;
+    let plus = harness
+        .get_all_by_role_and_label(Role::Button, "+")
+        .next()
+        .expect("plus")
+        .rect()
+        .center()
+        .y;
+    assert!(
+        (label - reading).abs() < SAME_LINE,
+        "label {label}, reading {reading}"
+    );
+    assert!(
+        (plus - reading).abs() < SAME_LINE,
+        "plus {plus}, reading {reading}"
+    );
 }
