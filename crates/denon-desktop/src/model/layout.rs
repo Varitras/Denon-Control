@@ -1065,7 +1065,9 @@ mod tests {
             song: Some("Song".to_owned()),
             artist: Some("Artist".to_owned()),
             album: Some("Album".to_owned()),
+            station: Some("Station".to_owned()),
             source_name: Some("Local Music".to_owned()),
+            image_url: Some("http://images.example/cover.jpg".to_owned()),
             ..denon_core::NowPlaying::default()
         });
         state.playback = Some(denon_core::HeosPlayback {
@@ -1093,22 +1095,33 @@ mod tests {
         assert_eq!(
             now_playing.subsections[0].items,
             [
+                ItemId::Cover,
                 ItemId::Song,
                 ItemId::Artist,
                 ItemId::Album,
+                ItemId::Station,
                 ItemId::MusicSource
             ]
         );
         assert_eq!(
             now_playing.subsections[1].items,
-            [
-                ItemId::PlaybackButtons,
-                ItemId::Repeat,
-                ItemId::Shuffle,
-                ItemId::Position,
-                ItemId::Library
-            ]
+            [ItemId::PlaybackButtons, ItemId::Position, ItemId::Library]
         );
+    }
+
+    #[test]
+    fn the_cover_is_a_part_only_with_an_image_url() {
+        let mut state = fixture_state();
+        state.media = Some(denon_core::NowPlaying {
+            song: Some("Song".to_owned()),
+            ..denon_core::NowPlaying::default()
+        });
+        let now_playing = card(
+            &model_with(2, true, state),
+            DashboardTab::Listen,
+            SectionId::NowPlaying,
+        );
+        assert_eq!(now_playing.subsections[0].items, [ItemId::Song]);
     }
 
     fn with_heos_player(queue_count: usize) -> DeviceModel {
