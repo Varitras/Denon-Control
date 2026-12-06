@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use denon_core::{
     Command, Configuration, Devices, DiracSlot, Error, Event, KnownSoundModeCategory, LibraryPage,
-    LibrarySection, PlaybackCommand, ReceiverHandle, Snapshot, SpeakerLayout,
+    LibrarySection, PlaybackCommand, QueueCommand, ReceiverHandle, Snapshot, SpeakerLayout,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -70,6 +70,12 @@ pub enum BridgeMessage {
         read: SourcesRead,
         result: Result<SourcesAnswer, Error>,
     },
+    /// The outcome of a queue edit or page load: the queue revision that shows it.
+    QueueResult {
+        device: String,
+        request: RequestId,
+        result: Result<u64, Error>,
+    },
 }
 
 /// A command that was not handed to the bridge: no result will arrive, so the caller releases
@@ -111,6 +117,13 @@ enum Work {
     Library {
         request: RequestId,
         change: LibraryChange,
+    },
+    Queue {
+        request: RequestId,
+        command: QueueCommand,
+    },
+    ExtendQueue {
+        request: RequestId,
     },
 }
 
@@ -230,6 +243,22 @@ impl Bridge {
                 name,
             },
         )
+    }
+
+    /// Edits the HEOS queue; the outcome arrives as `BridgeMessage::QueueResult` carrying
+    /// `request`.
+    pub fn control_queue(
+        &self,
+        device: &str,
+        request: RequestId,
+        command: QueueCommand,
+    ) -> Result<(), SubmitError> {
+        self.queue(device, Work::Queue { request, command })
+    }
+
+    /// Reads the next queue page; the outcome arrives as `BridgeMessage::QueueResult`.
+    pub fn extend_queue(&self, device: &str, request: RequestId) -> Result<(), SubmitError> {
+        self.queue(device, Work::ExtendQueue { request })
     }
 
     /// Sends a HEOS playback command; the HEOS reply arrives as `BridgeMessage::Result`
@@ -396,6 +425,16 @@ async fn run_job(job: Job, outbox: Outbox) {
             device: job.device,
             request,
             result: job.handle.control_playback(command).await,
+        },
+        Work::Queue { request, command } => BridgeMessage::QueueResult {
+            device: job.device,
+            request,
+            result: job.handle.control_queue(command).await,
+        },
+        Work::ExtendQueue { request } => BridgeMessage::QueueResult {
+            device: job.device,
+            request,
+            result: job.handle.extend_queue().await,
         },
         Work::ReadDiracSlots => BridgeMessage::DiracSlots {
             device: job.device,

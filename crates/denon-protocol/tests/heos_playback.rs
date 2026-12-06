@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use denon_protocol::{
     HeosMessage, MediaKind, PlayMode, PlayState, PlaybackCommand, PlaybackEvent, Progress,
-    QUEUE_DISPLAY_LIMIT, Repeat, heos_now_playing, heos_play_mode, heos_play_state, heos_queue,
-    parse_heos_line, playback_event,
+    QueueCommand, QueuePage, Repeat, heos_now_playing, heos_play_mode, heos_play_state, heos_queue,
+    parse_heos_line, playback_event, queue_page_request,
 };
 
 const OWN_PLAYER: i64 = 1;
@@ -70,13 +70,18 @@ fn play_mode_reply_is_parsed() {
 fn empty_queue_reply_is_parsed() {
     assert_eq!(
         heos_queue(&fixture("heos_queue_empty.json")),
-        Ok((Vec::new(), 0))
+        Ok(QueuePage {
+            entries: Vec::new(),
+            listed: 0,
+            count: 0
+        })
     );
 }
 
 #[test]
 fn track_queue_reply_is_parsed() {
-    let (entries, count) = heos_queue(&fixture("heos_queue_tracks.json")).expect("queue");
+    let QueuePage { entries, count, .. } =
+        heos_queue(&fixture("heos_queue_tracks.json")).expect("queue");
     assert_eq!(count, 55);
     let songs: Vec<(i64, Option<&str>)> = entries
         .iter()
@@ -144,19 +149,102 @@ fn now_playing_carries_kind_and_queue_id() {
     assert_eq!(playing.queue_id, Some(1));
 }
 
-/// The display limit holds whatever the peer sends.
+fn queue_reply(range: &str, payload: &[String], count: usize) -> HeosMessage {
+    message(&format!(
+        r#"{{"heos": {{"command": "player/get_queue", "result": "success", "message": "pid=1&range={range}&returned={}&count={count}"}}, "payload": [{}]}}"#,
+        payload.len(),
+        payload.join(",")
+    ))
+}
+
+/// The app pages through long queues itself, so a reply is kept whole.
 #[test]
-fn queue_reply_keeps_at_most_the_display_limit() {
+fn a_full_page_reply_keeps_every_entry() {
     let entries: Vec<String> = (1..=60)
         .map(|index| format!(r#"{{"song": "SONG_{index}", "qid": {index}}}"#))
         .collect();
-    let reply = message(&format!(
-        r#"{{"heos": {{"command": "player/get_queue", "result": "success", "message": "pid=1&range=0,49&returned=60&count=60"}}, "payload": [{}]}}"#,
-        entries.join(",")
-    ));
-    let (queue, count) = heos_queue(&reply).expect("queue");
-    assert_eq!(queue.len(), QUEUE_DISPLAY_LIMIT);
-    assert_eq!(count, 60);
+    let page = heos_queue(&queue_reply("0,49", &entries, 60)).expect("queue");
+    assert_eq!(page.entries.len(), 60);
+    assert_eq!(page.count, 60);
+}
+
+/// Like browse pages: an entry that is left out still occupies its place, so the next page
+/// starts after every listed one.
+#[test]
+fn entries_without_qid_still_count_as_listed() {
+    let entries = [
+        r#"{"song": "A", "qid": 51}"#.to_owned(),
+        r#"{"song": "NO_ID"}"#.to_owned(),
+        r#"{"song": "C", "qid": 53}"#.to_owned(),
+    ];
+    let page = heos_queue(&queue_reply("50,99", &entries, 53)).expect("queue");
+    assert_eq!(page.entries.len(), 2);
+    assert_eq!(page.listed, 3);
+}
+
+/// Measured 2026-12-06: a range past the end answers success with an empty payload.
+#[test]
+fn a_reply_past_the_end_is_an_empty_page() {
+    let page = heos_queue(&queue_reply("14,63", &[], 4)).expect("queue");
+    assert_eq!(
+        page,
+        QueuePage {
+            entries: Vec::new(),
+            listed: 0,
+            count: 4
+        }
+    );
+}
+
+#[test]
+fn a_queue_page_starts_where_asked() {
+    assert_eq!(
+        queue_page_request(1, 50),
+        "player/get_queue?pid=1&range=50,99"
+    );
+    assert_eq!(
+        queue_page_request(-7, 0),
+        "player/get_queue?pid=-7&range=0,49"
+    );
+}
+
+#[test]
+fn queue_commands_name_the_player_and_entry() {
+    let requests = [
+        (
+            QueueCommand::Play { queue_id: 3 },
+            "player/play_queue?pid=7&qid=3",
+        ),
+        (
+            QueueCommand::Remove { queue_id: 3 },
+            "player/remove_from_queue?pid=7&qid=3",
+        ),
+        (
+            QueueCommand::Move { queue_id: 4, to: 1 },
+            "player/move_queue_item?pid=7&sqid=4&dqid=1",
+        ),
+        (QueueCommand::Clear, "player/clear_queue?pid=7"),
+        (
+            QueueCommand::Save {
+                name: "Denon Control probe".to_owned(),
+            },
+            "player/save_queue?pid=7&name=Denon Control probe",
+        ),
+    ];
+    for (command, request) in requests {
+        assert_eq!(command.request(7), request);
+    }
+}
+
+#[test]
+fn save_escapes_the_playlist_name() {
+    let save = QueueCommand::Save {
+        name: "Rock & Roll=100%".to_owned(),
+    };
+    assert_eq!(
+        save.request(7),
+        "player/save_queue?pid=7&name=Rock %26 Roll%3D100%25"
+    );
 }
 
 /// One formatter for the CLI and the app.
@@ -172,17 +260,4 @@ fn progress_reads_as_minutes_and_seconds() {
         duration: None,
     };
     assert_eq!(station.clock_text(), "3:18");
-}
-
-/// Entries without `qid` do not use up the display limit.
-#[test]
-fn entries_without_queue_id_do_not_count_against_the_limit() {
-    let mut entries: Vec<String> = (1..=5).map(|_| r#"{"song": "NO_ID"}"#.to_owned()).collect();
-    entries.extend((1..=50).map(|index| format!(r#"{{"song": "SONG_{index}", "qid": {index}}}"#)));
-    let reply = message(&format!(
-        r#"{{"heos": {{"command": "player/get_queue", "result": "success", "message": "pid=1&range=0,49&returned=55&count=55"}}, "payload": [{}]}}"#,
-        entries.join(",")
-    ));
-    let (queue, _) = heos_queue(&reply).expect("queue");
-    assert_eq!(queue.len(), QUEUE_DISPLAY_LIMIT);
 }

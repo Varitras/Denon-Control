@@ -1572,3 +1572,105 @@ async fn a_refusing_service_names_the_reason() {
     assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
     assert!(result.stderr.contains("HEOS app"), "{}", result.stderr);
 }
+
+fn queue_of(receiver: &denon_core::SimulatedReceiver, count: usize) {
+    let songs: Vec<String> = (1..=count).map(|index| format!("S{index}")).collect();
+    let songs: Vec<&str> = songs.iter().map(String::as_str).collect();
+    receiver.set_heos_queue(&songs);
+}
+
+/// The numbers are the qids the edit commands take, and every page is read.
+#[tokio::test]
+async fn queue_lists_every_entry_numbered() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    queue_of(&receivers[0], 55);
+    let result = run_in(environment, &["queue"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    let lines: Vec<&str> = result.stdout.lines().collect();
+    assert_eq!(lines.len(), 55, "{}", result.stdout);
+    assert_eq!(lines[0], " 1  S1 – ARTIST_NAME");
+    assert_eq!(lines[54], "55  S55 – ARTIST_NAME");
+}
+
+#[tokio::test]
+async fn queue_lists_as_json() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    queue_of(&receivers[0], 1);
+    let result = run_in(environment, &["queue", "--json"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        result.stdout,
+        "[{\"number\":1,\"song\":\"S1\",\"artist\":\"ARTIST_NAME\",\"album\":null}]\n"
+    );
+}
+
+#[tokio::test]
+async fn queue_move_sends_the_target_position() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
+    queue_of(&receivers[0], 4);
+    let result = run_in(environment, &["queue", "move", "4", "1"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        receivers[0].heos_queue_requests(),
+        ["player/move_queue_item?pid=1&sqid=4&dqid=1"]
+    );
+    assert_eq!(result.stdout, "HEOS queue: move 4 to 1 (confirmed)\n");
+}
+
+#[tokio::test]
+async fn queue_save_takes_the_name_as_typed() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
+    queue_of(&receivers[0], 2);
+    let result = run_in(environment, &["queue", "save", "Rock & Roll"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert_eq!(
+        receivers[0].heos_queue_requests(),
+        ["player/save_queue?pid=1&name=Rock %26 Roll"]
+    );
+}
+
+#[tokio::test]
+async fn queue_clear_empties_the_queue() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    receivers[0].inject_line("SINET");
+    queue_of(&receivers[0], 3);
+    let result = run_in(environment, &["queue", "clear"]).await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
+    assert!(receivers[0].heos_queue().is_empty());
+}
+
+#[tokio::test]
+async fn queue_edits_need_the_heos_source() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    queue_of(&receivers[0], 3);
+    let result = run_in(environment, &["queue", "remove", "1"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(receivers[0].heos_queue_requests().is_empty());
+}
+
+#[test]
+fn queue_numbers_start_at_one() {
+    for arguments in [
+        ["denon", "queue", "play", "0"],
+        ["denon", "queue", "remove", "-1"],
+    ] {
+        assert!(arguments::parse(arguments.map(OsString::from)).is_err());
+    }
+}
+
+/// The desktop refuses a blank playlist name; the CLI must not save one either.
+#[test]
+fn queue_save_needs_a_name() {
+    for name in ["", "   "] {
+        let arguments = ["denon", "queue", "save", name].map(OsString::from);
+        assert!(arguments::parse(arguments).is_err(), "{name:?}");
+    }
+}

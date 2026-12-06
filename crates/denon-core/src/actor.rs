@@ -16,9 +16,10 @@ use denon_protocol::{
     Command, ConfirmationRule, DeviceDetail, DeviceDetailKind, DeviceServices, DiracSlot,
     HeosPlayback, Identity, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
     LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, PlaybackCommand,
-    QueryTarget, QueueMode, ReceiverNames, ReceiverState, SearchCriterion, SoundDetailKind, Source,
-    SpeakerLayout, SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone,
-    Zone2SettingKind, encode, parse_line, parse_speaker_layout, unread_value_query,
+    QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames, ReceiverState,
+    SearchCriterion, SoundDetailKind, Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind,
+    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, parse_line,
+    parse_speaker_layout, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -506,6 +507,25 @@ impl ReceiverHandle {
     pub async fn control_playback(&self, command: PlaybackCommand) -> Result<(), Error> {
         self.require_heos_source().await?;
         self.auxiliary.control_playback(command).await
+    }
+
+    /// Plays, removes or moves a queue entry, clears the queue or saves it as a playlist;
+    /// refused off the HEOS source like `control_playback`. Answers with the queue revision
+    /// the snapshot reaches once it shows the edit (0 when no session follows the queue).
+    pub async fn control_queue(&self, command: QueueCommand) -> Result<u64, Error> {
+        self.require_heos_source().await?;
+        self.auxiliary.control_queue(command).await
+    }
+
+    /// Reads the next page of the queue into the snapshot; answers with the revision that
+    /// shows it. Only while a session follows the HEOS source.
+    pub async fn extend_queue(&self) -> Result<u64, Error> {
+        self.auxiliary.extend_queue().await
+    }
+
+    /// Every entry of the HEOS queue; works on any source, like `read_library`.
+    pub async fn read_queue(&self) -> Result<Vec<QueueEntry>, Error> {
+        self.auxiliary.read_queue().await
     }
 
     /// One page of a library section, read when asked: HEOS sends no event when it changes.

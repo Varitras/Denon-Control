@@ -2,13 +2,13 @@
 
 use crate::CliError;
 use crate::arguments::{
-    Action, HistoryArgument, MinutesOrOff, PlayItem, RepeatArgument, SlotOrOff, VolumeSetting,
-    ZoneArgument,
+    Action, HistoryArgument, MinutesOrOff, PlayItem, QueueEdit, RepeatArgument, SlotOrOff,
+    VolumeSetting, ZoneArgument,
 };
 use denon_core::{
     ChannelLevel, Command, HistoryKind, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
-    PlaybackCommand, QueueMode, QuietRefusal, ReceiverState, Repeat, SoundMode, Source, Volume,
-    Zone, check_step, check_volume, is_directly_settable,
+    PlaybackCommand, QueueCommand, QueueMode, QuietRefusal, ReceiverState, Repeat, SoundMode,
+    Source, Volume, Zone, check_step, check_volume, is_directly_settable,
 };
 
 /// The commands of one action, and whether `--loud` lets them raise a zone above
@@ -96,6 +96,7 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
         | Action::Devices
         | Action::Discover { .. }
         | Action::Favourite(_)
+        | Action::Queue { .. }
         | Action::Search { .. }
         | Action::Play { .. }
         | Action::Pause
@@ -124,6 +125,19 @@ pub fn playback_command(action: &Action) -> Option<PlaybackCommand> {
         _ => return None,
     };
     Some(command)
+}
+
+pub fn queue_command(edit: &QueueEdit) -> QueueCommand {
+    match edit {
+        QueueEdit::Play { number } => QueueCommand::Play { queue_id: *number },
+        QueueEdit::Remove { number } => QueueCommand::Remove { queue_id: *number },
+        QueueEdit::Move { number, to } => QueueCommand::Move {
+            queue_id: *number,
+            to: *to,
+        },
+        QueueEdit::Clear => QueueCommand::Clear,
+        QueueEdit::Save { name } => QueueCommand::Save { name: name.clone() },
+    }
 }
 
 /// Stations unless the tracks are named, as in the HEOS app.

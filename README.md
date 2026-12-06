@@ -52,7 +52,8 @@ A Rust library for reading and controlling Denon AV receivers over the local net
   when asked, played, and favourites saved or removed. The HEOS music sources (TuneIn, Local
   Music such as a USB stick or media server, and streaming services) are browsed and searched
   when asked, and an entry is played now, next, at the end of the queue or in place of the
-  queue. The snapshot also carries the receiver's capabilities
+  queue. The whole queue can be read page by page, and an entry played, removed or moved, the
+  queue cleared or saved as a HEOS playlist. The snapshot also carries the receiver's capabilities
   (zone count, Dirac Live, Audyssey) so applications can hide controls the model lacks.
 - Sends typed commands and waits for the receiver's confirming line; a command the receiver
   ignores (for example volume while the zone is in standby) fails with an error after one second,
@@ -149,6 +150,8 @@ denon [-d <name>|all] [--json] [--config <path>] [-v] <command> ...
 | `play search <source> <text> <n> [--criterion <name>] [--next\|--end\|--replace]` | Search the source again and play hit `<n>` of the list that `search` prints: at once, or with `--next` after the current title, `--end` at the end of the queue, `--replace` in place of the queue. A station always plays at once. Refused while the main zone plays another source; with `--switch-to-net` the main zone switches to `NET` first. |
 | `search <source> <text> [--criterion <name>]` | Search a HEOS music source by its name as the receiver lists it, without case and spaces (`tunein`, `local music`), and print the hits numbered; up to 100 are listed and the rest counted. A source that offers no search, or a streaming service not signed in in the HEOS app, is refused with a plain sentence. |
 | `favourite add`, `favourite remove <n>` | Save the station playing now as a HEOS favourite, or remove favourite `<n>`. This changes your HEOS account. |
+| `queue` | The whole HEOS queue, numbered; works on any source. |
+| `queue play <n>`, `queue remove <n>`, `queue move <n> <to>`, `queue clear`, `queue save <name>` | Play, remove or move entry `<n>` of the list `queue` prints (a moved entry becomes entry `<to>`), remove every entry (playback stops), or save the queue as a HEOS playlist (a name that exists already gives a second playlist of that name). The numbers change after every move or removal, so list again first. Refused while the main zone plays another source. |
 | `status` | Overview: power, volume, mute, source, sound mode, input signal, Dirac slot, zone 2. |
 | `watch [--unrecognised]` | Stream changes until Ctrl+C. |
 | `read setup <area> <type>` | Read a setup page. |
@@ -278,8 +281,14 @@ quick select and timer while zone 2 is off).
   EQ (while the receiver offers it) changeable
   and the others shown only. On the Listen tab: what is playing, with the HEOS music source, and while HEOS plays:
   previous, play/pause, stop and next (previous and next not for a station), repeat (off, all,
-  one) and shuffle, the position and the queue, in two groups (track details and playback) whose
-  rows you can hide and move one by one when customising. **Library…** there, also while another source
+  one) and shuffle and the position, in two groups (track details and playback) whose
+  rows you can hide and move one by one when customising. While HEOS reports a player, the
+  **Queue** card below it lists the whole queue with a scroll bar (more entries load as you
+  scroll), marks the title playing now with ▶ and plays an entry on a double click. Drag an
+  entry by its handle to move it; its **…** button offers **Play**, **Play next**, **Move to
+  end** and **Remove**. **Save…** saves the queue as a HEOS playlist, **Clear** empties it
+  after asking. The card waits while a change is on its way, because the receiver renumbers
+  the entries after every change. **Library…** there, also while another source
   plays, opens your HEOS favourites, recently played stations and tracks, and playlists: clicking
   an entry plays it, and while the main zone plays another source the app first asks whether to
   switch to NET. A favourite is removed there after a confirmation. Its **Sources** tab lists

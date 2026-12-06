@@ -81,6 +81,7 @@ fn section_look(id: SectionId, as_card: bool) -> SectionLook {
         SectionId::ListenSound
         | SectionId::Sound
         | SectionId::NowPlaying
+        | SectionId::Queue
         | SectionId::Signal
         | SectionId::Device => SectionLook::Card,
     }
@@ -144,6 +145,7 @@ fn section_title(id: SectionId, names_listen: bool, as_card: bool) -> Option<Tex
         SectionId::ListenSound if names_listen => Some(Text::ListenSoundOnHome),
         SectionId::ListenSound | SectionId::Sound => Some(Text::Sound),
         SectionId::NowPlaying => Some(Text::NowPlaying),
+        SectionId::Queue => Some(Text::Queue),
         SectionId::Signal => Some(Text::Signal),
         SectionId::Device => Some(Text::Device),
         SectionId::SoundDetails => Some(Text::SoundDetails),
@@ -347,7 +349,7 @@ pub fn draw_item(
         ItemId::Position => {
             sound::playback_part(ui, model, language, PlaybackPart::Position, actions)
         }
-        ItemId::Queue => sound::playback_part(ui, model, language, PlaybackPart::Queue, actions),
+        ItemId::Queue => super::queue::show(ui, model, language, actions),
         ItemId::Library => sound::library_row(ui, model, language, actions),
         ItemId::InputSignalGrid => signal::input_signal_grid(ui, model),
         ItemId::ActiveSpeakersGrid => signal::active_speakers_grid(ui, model, language),

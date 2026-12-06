@@ -11,6 +11,7 @@ mod heos;
 mod heos_browse;
 mod heos_library;
 mod heos_playback;
+mod heos_queue;
 mod level;
 mod receiver_names;
 mod sound_detail;
@@ -59,10 +60,14 @@ pub use heos_library::{
 pub use heos_playback::{
     GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_QUEUE_COMMAND, HeosPlayback, MediaKind,
     PLAY_NEXT_COMMAND, PLAY_PREVIOUS_COMMAND, PLAY_STATE_CHANGED_EVENT, PROGRESS_EVENT, PlayMode,
-    PlayState, PlaybackCommand, PlaybackEvent, Progress, QUEUE_CHANGED_EVENT, QUEUE_DISPLAY_LIMIT,
-    QueueEntry, REPEAT_MODE_CHANGED_EVENT, Repeat, SET_PLAY_MODE_COMMAND, SET_PLAY_STATE_COMMAND,
-    SHUFFLE_MODE_CHANGED_EVENT, heos_play_mode, heos_play_state, heos_queue, playback_event,
-    queue_request,
+    PlayState, PlaybackCommand, PlaybackEvent, Progress, QUEUE_CHANGED_EVENT, QUEUE_PAGE_SIZE,
+    QueueEntry, QueuePage, REPEAT_MODE_CHANGED_EVENT, Repeat, SET_PLAY_MODE_COMMAND,
+    SET_PLAY_STATE_COMMAND, SHUFFLE_MODE_CHANGED_EVENT, heos_play_mode, heos_play_state,
+    heos_queue, playback_event, queue_page_request,
+};
+pub use heos_queue::{
+    CLEAR_QUEUE_COMMAND, MOVE_QUEUE_ITEM_COMMAND, PLAY_QUEUE_COMMAND, QueueCommand,
+    REMOVE_FROM_QUEUE_COMMAND, SAVE_QUEUE_COMMAND,
 };
 pub use receiver_names::{
     QuickSelectName, ReceiverNames, parse_receiver_names, receiver_names_request,

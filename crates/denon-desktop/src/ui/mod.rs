@@ -16,6 +16,7 @@ pub mod layout;
 pub mod library;
 pub mod playback;
 pub mod problem;
+pub mod queue;
 pub mod settings;
 pub mod setup;
 pub mod signal;

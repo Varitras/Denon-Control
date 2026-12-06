@@ -14,10 +14,11 @@ use denon_core::{
     KnownChannel, KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
     KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibraryIds, LibraryItem,
     LibraryItemKind, LibraryPage, LibrarySection, MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode,
-    NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, QueueEntry, ReceiverState, Repeat,
-    Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu,
-    SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap, SpeakerPreset,
-    VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
+    NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, QueueCommand, QueueEntry,
+    ReceiverState, Repeat, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
+    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
+    SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio,
+    Zone2Setting,
 };
 use denon_core::{
     BrowseContainer, BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, MusicSourceKind,
@@ -1931,43 +1932,293 @@ fn row_is_locked_while_a_command_is_pending() {
     assert!(button_disabled(&harness, english(Text::Next)));
 }
 
-#[test]
-fn queue_expands_with_more_line() {
+/// Entries `SONG_1`..; odd ones name an album. `SONG_2` plays (`playback_state`).
+fn queue_state(loaded: usize, count: usize) -> ReceiverState {
     let mut state = playback_state(PlayState::Play, MediaKind::Track);
     if let Some(playback) = state.playback.as_mut() {
-        playback.queue = (1..=50)
+        playback.queue = (1..=loaded)
             .map(|index| QueueEntry {
-                queue_id: index,
+                queue_id: index as i64,
                 song: Some(format!("SONG_{index}")),
-                artist: Some("ARTIST_NAME".to_owned()),
-                album: None,
+                artist: Some("ARTIST".to_owned()),
+                album: (index % 2 == 1).then(|| "ALBUM".to_owned()),
             })
             .collect();
-        playback.queue_count = 55;
+        playback.queue_count = count;
+        playback.queue_complete = loaded == count;
     }
-    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
-    let header = format!("{} (55)", english(Text::Queue));
-    harness.get_by_label(&header).scroll_to_me();
+    state
+}
+
+fn queue_harness(loaded: usize, count: usize) -> Harness<'static, Fixture> {
+    harness(
+        vec![device(LIVING_ROOM, 2, true, queue_state(loaded, count))],
+        WIDE,
+    )
+}
+
+fn queue_command(harness: &Harness<'_, Fixture>) -> Option<QueueCommand> {
+    harness
+        .state()
+        .actions
+        .iter()
+        .rev()
+        .find_map(|(_, action)| match action {
+            Action::Queue(command) => Some(command.clone()),
+            _ => None,
+        })
+}
+
+fn click_label(harness: &mut Harness<'_, Fixture>, label: &str) {
+    let node = harness.get_by_label(label);
+    node.scroll_to_me();
     harness.run_steps(SETTLE_FRAMES);
-    harness.get_by_label(&header).click();
+    harness.get_by_label(label).click();
     harness.run_steps(SETTLE_FRAMES);
-    assert!(harness.query_by_label_contains("SONG_50").is_some());
-    assert!(
-        harness
-            .query_by_label(&format!("+ 5 {}", english(Text::QueueMore)))
-            .is_some()
+}
+
+fn open_entry_menu(harness: &mut Harness<'_, Fixture>, title: &str) {
+    click_label(
+        harness,
+        &format!("{}: {title}", english(Text::QueueEntryActions)),
     );
 }
 
 #[test]
-fn no_queue_section_when_the_queue_is_empty() {
-    let state = playback_state(PlayState::Play, MediaKind::Station);
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+fn queue_rows_show_position_title_and_details() {
+    let harness = queue_harness(3, 3);
+    assert!(harness.query_by_label("SONG_3").is_some());
+    assert_eq!(harness.get_all_by_label("ARTIST · ALBUM").count(), 2);
+    assert_eq!(harness.get_all_by_label("ARTIST").count(), 1);
+    assert!(harness.query_by_label(&queue_titles_text(3)).is_some());
+    let title = harness.get_by_label("SONG_3").rect();
+    let position = harness
+        .get_all_by_label("3")
+        .map(|node| node.rect())
+        .find(|rect| rect.y_range().intersects(title.y_range()))
+        .expect("position on the title's row");
+    assert!(position.right() <= title.left(), "{position:?} {title:?}");
+}
+
+fn queue_titles_text(count: usize) -> String {
+    format!("{count} {}", english(Text::QueueTitles))
+}
+
+#[test]
+fn the_playing_entry_is_marked() {
+    let harness = queue_harness(3, 3);
+    let marks: Vec<Rect> = harness
+        .get_all_by_label(QUEUE_PLAYING_MARK)
+        .map(|node| node.rect())
+        .collect();
+    assert_eq!(marks.len(), 1);
+    let playing = harness.get_by_label("SONG_2").rect();
+    assert!(marks[0].y_range().intersects(playing.y_range()));
+}
+
+const QUEUE_PLAYING_MARK: &str = "▶";
+
+#[test]
+fn double_click_plays_the_entry() {
+    let mut harness = queue_harness(3, 3);
+    harness.get_by_label("SONG_3").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    // The harness advances a quarter second per frame and needs a few frames per click.
+    harness
+        .ctx
+        .options_mut(|options| options.input_options.max_double_click_delay = 2.0);
+    harness.get_by_label("SONG_3").click();
+    harness.step();
+    harness.get_by_label("SONG_3").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        queue_command(&harness),
+        Some(QueueCommand::Play { queue_id: 3 })
+    );
+}
+
+#[test]
+fn the_entry_menu_removes_its_entry() {
+    let mut harness = queue_harness(3, 3);
+    open_entry_menu(&mut harness, "SONG_3");
+    click_label(&mut harness, english(Text::QueueRemove));
+    assert_eq!(
+        queue_command(&harness),
+        Some(QueueCommand::Remove { queue_id: 3 })
+    );
+}
+
+#[test]
+fn the_entry_menu_offers_play_next_and_move_to_end() {
+    let mut harness = queue_harness(5, 5);
+    open_entry_menu(&mut harness, "SONG_5");
+    click_label(&mut harness, english(Text::PlayNext));
+    assert_eq!(
+        queue_command(&harness),
+        Some(QueueCommand::Move { queue_id: 5, to: 3 })
+    );
+    open_entry_menu(&mut harness, "SONG_1");
+    click_label(&mut harness, english(Text::QueueMoveToEnd));
+    assert_eq!(
+        queue_command(&harness),
+        Some(QueueCommand::Move { queue_id: 1, to: 5 })
+    );
+}
+
+#[test]
+fn dragging_an_entry_sends_a_move() {
+    let mut harness = queue_harness(4, 4);
+    harness.get_by_label("SONG_4").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let from = harness
+        .get_by_label(&handle_label("SONG_4"))
+        .rect()
+        .center();
+    let target = harness.get_by_label("SONG_1").rect();
+    let to = eframe::egui::pos2(target.center().x, target.top() + 1.0);
+    drag(&mut harness, from, to);
+    assert_eq!(
+        queue_command(&harness),
+        Some(QueueCommand::Move { queue_id: 4, to: 1 })
+    );
+}
+
+/// Releasing outside the list puts the entry back, as dragging a part does.
+#[test]
+fn dropping_an_entry_outside_the_list_moves_nothing() {
+    let mut harness = queue_harness(4, 4);
+    harness.get_by_label("SONG_4").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let from = harness
+        .get_by_label(&handle_label("SONG_4"))
+        .rect()
+        .center();
+    let outside = harness.get_by_label(&queue_titles_text(4)).rect();
+    let to = eframe::egui::pos2(outside.center().x, outside.top() - 40.0);
+    drag(&mut harness, from, to);
+    assert_eq!(queue_command(&harness), None);
+}
+
+#[test]
+fn clear_asks_first_and_cancel_sends_nothing() {
+    let mut harness = queue_harness(3, 3);
+    click_label(&mut harness, english(Text::QueueClear));
     assert!(
         harness
-            .query_by_label_contains(english(Text::Queue))
+            .query_by_label(english(Text::QueueClearConfirm))
+            .is_some()
+    );
+    click_label(&mut harness, english(Text::Cancel));
+    assert_eq!(queue_command(&harness), None);
+    click_label(&mut harness, english(Text::QueueClear));
+    harness
+        .get_all_by_label(english(Text::QueueClear))
+        .last()
+        .expect("confirm button")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(queue_command(&harness), Some(QueueCommand::Clear));
+}
+
+#[test]
+fn save_needs_a_name() {
+    let mut harness = queue_harness(3, 3);
+    click_label(&mut harness, english(Text::QueueSave));
+    assert!(button_disabled(&harness, english(Text::QueueSaveConfirm)));
+    harness.get_by_role(Role::TextInput).click();
+    harness.run_steps(2);
+    harness.get_by_role(Role::TextInput).type_text("  Mix ");
+    harness.run_steps(SETTLE_FRAMES);
+    click_label(&mut harness, english(Text::QueueSaveConfirm));
+    assert_eq!(
+        queue_command(&harness),
+        Some(QueueCommand::Save {
+            name: "Mix".to_owned()
+        })
+    );
+}
+
+#[test]
+fn an_empty_queue_says_so() {
+    let harness = queue_harness(0, 0);
+    assert!(harness.query_by_label(english(Text::QueueEmpty)).is_some());
+    assert!(button_disabled(&harness, english(Text::QueueClear)));
+    assert!(button_disabled(&harness, english(Text::QueueSave)));
+}
+
+#[test]
+fn scrolling_to_the_end_asks_for_more() {
+    let mut harness = queue_harness(50, 120);
+    assert!(
+        !harness
+            .state()
+            .actions
+            .iter()
+            .any(|(_, action)| *action == Action::ExtendQueue)
+    );
+    for _ in 0..40 {
+        if harness.query_by_label("SONG_50").is_some() {
+            break;
+        }
+        let lowest = (1..=50)
+            .rev()
+            .find(|index| harness.query_by_label(&format!("SONG_{index}")).is_some())
+            .expect("a row in view");
+        harness
+            .get_by_label(&format!("SONG_{lowest}"))
+            .scroll_to_me();
+        harness.run_steps(2);
+        harness
+            .get_by_label(&format!("SONG_{lowest}"))
+            .scroll_down();
+        harness.run_steps(2);
+    }
+    harness.get_by_label("SONG_50").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .state()
+            .actions
+            .iter()
+            .any(|(_, action)| *action == Action::ExtendQueue)
+    );
+}
+
+#[test]
+fn the_now_playing_card_has_no_queue() {
+    let harness = queue_harness(3, 55);
+    assert!(
+        harness
+            .query_by_label(&format!("{} (55)", english(Text::Queue)))
             .is_none()
     );
+}
+
+#[test]
+fn the_queue_card_fits_the_card_width() {
+    let mut state = queue_state(1, 1);
+    if let Some(playback) = state.playback.as_mut() {
+        playback.queue[0].song = Some("A VERY LONG TITLE ".repeat(20));
+    }
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    let long = harness
+        .get_all_by_label_contains("A VERY LONG TITLE")
+        .next()
+        .expect("long title")
+        .rect();
+    assert!(long.width() < CARD_WIDTH, "{long:?}");
+}
+
+#[test]
+fn queue_controls_wait_while_a_command_is_pending() {
+    let mut model = device(LIVING_ROOM, 2, true, queue_state(3, 3));
+    model.submit(&Action::Queue(QueueCommand::Clear), 0.0, false);
+    let harness = harness(vec![model], WIDE);
+    assert!(button_disabled(&harness, english(Text::QueueClear)));
+    assert!(button_disabled(
+        &harness,
+        &format!("{}: SONG_1", english(Text::QueueEntryActions))
+    ));
 }
 
 #[test]

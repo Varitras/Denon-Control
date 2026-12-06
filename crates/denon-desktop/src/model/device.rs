@@ -112,6 +112,13 @@ pub struct DeviceModel {
     pub sources: Option<SourcesView>,
     /// The pending request that changes the favourites; its success re-reads a shown list.
     favourites_change: Option<RequestId>,
+    /// Queue requests answered with the revision whose snapshot ends their wait.
+    queue_waits: Vec<(RequestId, u64)>,
+    /// The pending page load: its refusal is logged, not shown.
+    queue_load: Option<RequestId>,
+    /// The queue revision a page load was refused at; loading is offered again once the queue
+    /// changes, so a page HEOS keeps refusing is not asked for every frame.
+    queue_load_refused_at: Option<u64>,
     library_reread: bool,
     pub connection: ConnectionState,
     /// Always the receiver's own report; a control shows this, never what was clicked.
@@ -134,6 +141,9 @@ impl DeviceModel {
             library: None,
             sources: None,
             favourites_change: None,
+            queue_waits: Vec::new(),
+            queue_load: None,
+            queue_load_refused_at: None,
             library_reread: false,
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
@@ -168,7 +178,10 @@ impl DeviceModel {
             self.progress_anchor = None;
         }
         match event {
-            Event::Changed(_) | Event::StateReset => self.resync(snapshot()),
+            Event::Changed(_) | Event::StateReset => {
+                self.resync(snapshot());
+                self.end_queue_waits();
+            }
             Event::Connection(connection) => self.set_connection(*connection),
             Event::UnrecognisedLine(_) => {}
         }
@@ -450,6 +463,22 @@ impl DeviceModel {
             }
             return Outcome::Library { change, request };
         }
+        if let Action::Queue(command) = action {
+            let request =
+                self.pending
+                    .register_with_timeout(ControlId::Queue, now, HEOS_TIMEOUT_SECONDS);
+            return Outcome::Queue {
+                command: command.clone(),
+                request,
+            };
+        }
+        if *action == Action::ExtendQueue {
+            let request =
+                self.pending
+                    .register_with_timeout(ControlId::QueueLoad, now, HEOS_TIMEOUT_SECONDS);
+            self.queue_load = Some(request);
+            return Outcome::ExtendQueue { request };
+        }
         if let Action::Playback(command) = action {
             let request =
                 self.pending
@@ -575,6 +604,50 @@ impl DeviceModel {
     pub fn not_sent(&mut self, request_id: RequestId) {
         self.cancel_pending(request_id);
         self.notice = Some(Notice::Unreachable);
+    }
+
+    /// A queue request is done once the snapshot shows the revision it was answered with, in
+    /// whichever order the answer and the snapshot arrive; a failed page load is only logged.
+    pub fn on_queue_result(&mut self, request_id: RequestId, result: Result<u64, Error>) {
+        let is_page_load = self.queue_load == Some(request_id);
+        if is_page_load {
+            self.queue_load = None;
+        }
+        match result {
+            Ok(revision) => {
+                self.queue_waits.push((request_id, revision));
+                self.end_queue_waits();
+            }
+            Err(error) if is_page_load => {
+                tracing::warn!(%error, "next queue page not read");
+                self.queue_load_refused_at = Some(self.queue_revision());
+                self.pending.answer(request_id);
+            }
+            Err(error) => self.on_result(request_id, Err(error)),
+        }
+    }
+
+    /// Whether the last page load was refused and the queue has not changed since.
+    pub fn queue_load_refused(&self) -> bool {
+        self.queue_load_refused_at == Some(self.queue_revision())
+    }
+
+    fn queue_revision(&self) -> u64 {
+        self.state
+            .playback
+            .as_ref()
+            .map_or(0, |playback| playback.queue_revision)
+    }
+
+    fn end_queue_waits(&mut self) {
+        let shown = self.queue_revision();
+        let (done, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue_waits)
+            .into_iter()
+            .partition(|(_, revision)| *revision <= shown);
+        self.queue_waits = waiting;
+        for (request_id, _) in done {
+            self.on_result(request_id, Ok(()));
+        }
     }
 
     /// Answers one request. The control shows `state` again either way: the receiver's value is
@@ -782,9 +855,9 @@ mod tests {
 
     use denon_core::{
         Capabilities, Changed, ConnectionState, Error, Event, HeosPlayback, KnownSoundMode,
-        KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, PlayState, PlaybackCommand, QuietRefusal,
-        ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
-        SourceInfo, Volume, Zone,
+        KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, PlayState, PlaybackCommand, QueueCommand,
+        QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu,
+        SoundModeMenuEntry, SourceInfo, Volume, Zone,
     };
     use denon_core::{LibraryIds, LibraryItem, LibraryItemKind, LibraryPage};
     use tokio::time::Instant;
@@ -1217,6 +1290,110 @@ mod tests {
         };
         assert_eq!(command, PlaybackCommand::Pause);
         assert!(model.pending().is_pending(ControlId::Playback));
+    }
+
+    fn queue_request(model: &mut DeviceModel, action: Action) -> RequestId {
+        match model.submit(&action, 0.0, false) {
+            Outcome::Queue { request, .. } | Outcome::ExtendQueue { request } => request,
+            other => panic!("a queue request, got {other:?}"),
+        }
+    }
+
+    fn remove_first(model: &mut DeviceModel) -> RequestId {
+        queue_request(model, Action::Queue(QueueCommand::Remove { queue_id: 1 }))
+    }
+
+    /// The snapshot after the session published a queue under `revision`.
+    fn show_queue_revision(model: &mut DeviceModel, revision: u64) {
+        let mut snapshot = snapshot(ConnectionState::Online, 2);
+        snapshot.state = model.state.clone();
+        let playback = HeosPlayback {
+            queue_revision: revision,
+            ..HeosPlayback::default()
+        };
+        snapshot.state.playback = Some(playback.clone());
+        model.apply(&Event::Changed(Changed::Playback(Some(playback))), || {
+            snapshot
+        });
+    }
+
+    #[test]
+    fn queue_controls_wait_until_the_new_queue_arrives() {
+        let mut model = online_model();
+        show_queue_revision(&mut model, 4);
+        let request = remove_first(&mut model);
+        assert!(model.pending().is_pending(ControlId::Queue));
+        model.on_queue_result(request, Ok(5));
+        assert!(model.pending().is_pending(ControlId::Queue));
+        show_queue_revision(&mut model, 5);
+        assert!(!model.pending().is_pending(ControlId::Queue));
+        assert_eq!(model.notice(), None);
+    }
+
+    #[test]
+    fn a_new_queue_before_the_result_ends_the_wait_at_the_result() {
+        let mut model = online_model();
+        let request = remove_first(&mut model);
+        show_queue_revision(&mut model, 5);
+        assert!(model.pending().is_pending(ControlId::Queue));
+        model.on_queue_result(request, Ok(5));
+        assert!(!model.pending().is_pending(ControlId::Queue));
+    }
+
+    #[test]
+    fn an_unrelated_revision_does_not_end_the_wait() {
+        let mut model = online_model();
+        let request = remove_first(&mut model);
+        model.on_queue_result(request, Ok(6));
+        show_queue_revision(&mut model, 5);
+        assert!(model.pending().is_pending(ControlId::Queue));
+    }
+
+    #[test]
+    fn a_failed_queue_command_ends_the_wait() {
+        let mut model = online_model();
+        let request = remove_first(&mut model);
+        model.on_queue_result(request, Err(Error::DeviceReported("refused".to_owned())));
+        assert!(!model.pending().is_pending(ControlId::Queue));
+        assert_eq!(
+            model.notice(),
+            Some(&Notice::Refused(Refusal::DeviceReported))
+        );
+    }
+
+    #[test]
+    fn a_page_load_waits_for_its_revision() {
+        let mut model = online_model();
+        let request = queue_request(&mut model, Action::ExtendQueue);
+        assert!(model.pending().is_pending(ControlId::QueueLoad));
+        assert!(!model.pending().is_pending(ControlId::Queue));
+        model.on_queue_result(request, Ok(2));
+        assert!(model.pending().is_pending(ControlId::QueueLoad));
+        show_queue_revision(&mut model, 2);
+        assert!(!model.pending().is_pending(ControlId::QueueLoad));
+    }
+
+    /// Loading more happens on its own while scrolling; a refusal there is not the user's.
+    #[test]
+    fn a_failed_page_load_shows_no_notice() {
+        let mut model = online_model();
+        let request = queue_request(&mut model, Action::ExtendQueue);
+        model.on_queue_result(request, Err(Error::DeviceReported("refused".to_owned())));
+        assert!(!model.pending().is_pending(ControlId::QueueLoad));
+        assert_eq!(model.notice(), None);
+    }
+
+    /// A page HEOS keeps refusing must not be asked for again every frame.
+    #[test]
+    fn a_refused_page_is_not_asked_for_again_until_the_queue_changes() {
+        let mut model = online_model();
+        show_queue_revision(&mut model, 3);
+        assert!(!model.queue_load_refused());
+        let request = queue_request(&mut model, Action::ExtendQueue);
+        model.on_queue_result(request, Err(Error::DeviceReported("refused".to_owned())));
+        assert!(model.queue_load_refused());
+        show_queue_revision(&mut model, 4);
+        assert!(!model.queue_load_refused());
     }
 
     #[test]

@@ -7,7 +7,7 @@ use denon_core::{
     PlaybackCommand, ReceiverHandle, SearchCriterion, Startup,
 };
 
-use crate::arguments::{FavouriteAction, PlayItem, ReadAction};
+use crate::arguments::{FavouriteAction, PlayItem, QueueEdit, ReadAction};
 use crate::connector::Connector;
 use crate::output::{self, CommandResult, SnapshotReport, StatusReport};
 use crate::settings::Selection;
@@ -67,6 +67,32 @@ pub async fn playback(
         stdout,
         &device.name,
         command,
+        json,
+    )?)
+}
+
+/// Without an edit lists the whole queue, on any source; an edit needs the HEOS source.
+pub async fn queue(
+    connector: &Connector,
+    device: &DeviceConfiguration,
+    edit: Option<&QueueEdit>,
+    json: bool,
+    stdout: &mut impl Write,
+) -> Result<(), CliError> {
+    let handle = connector.connect(device, Startup::Commands).await?;
+    let Some(edit) = edit else {
+        let result = handle.read_queue().await;
+        handle.shutdown().await;
+        return Ok(output::write_queue(stdout, &result?, json)?);
+    };
+    let command = translate::queue_command(edit);
+    let result = handle.control_queue(command.clone()).await;
+    handle.shutdown().await;
+    result?;
+    Ok(output::write_queue_result(
+        stdout,
+        &device.name,
+        &command,
         json,
     )?)
 }

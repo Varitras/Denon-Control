@@ -1,11 +1,10 @@
-//! The HEOS playback rows inside "Now playing": transport buttons, repeat and shuffle, the
-//! position and the queue, each a part of its own. Draws the model and reports actions, never sends.
+//! The HEOS playback rows inside "Now playing": transport buttons, repeat and shuffle and the
+//! position, each a part of its own. Draws the model and reports actions, never sends.
 
 use denon_core::{
-    HeosPlayback, MediaKind, NowPlaying, PlayState, PlaybackCommand, QueueEntry, Repeat,
-    is_heos_source,
+    HeosPlayback, MediaKind, NowPlaying, PlayState, PlaybackCommand, Repeat, is_heos_source,
 };
-use eframe::egui::{CollapsingHeader, RichText, Ui};
+use eframe::egui::{RichText, Ui};
 
 use super::theme::Tokens;
 use super::widgets::{toggle_row, value_row};
@@ -14,8 +13,6 @@ use crate::model::device::DeviceModel;
 use crate::model::steps;
 use crate::text::{Language, Text, tr};
 
-const QUEUE_ID: &str = "heos-queue";
-
 /// One row of the playback group, each a part of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaybackPart {
@@ -23,7 +20,6 @@ pub enum PlaybackPart {
     Repeat,
     Shuffle,
     Position,
-    Queue,
 }
 
 /// Draws one row of the playback group.
@@ -68,7 +64,6 @@ pub fn show_part(
                 value_row(ui, tr(language, Text::Position), &progress.clock_text());
             }
         }
-        PlaybackPart::Queue => queue(ui, playback, media.queue_id, language),
     }
 }
 
@@ -170,32 +165,4 @@ fn repeat_name(repeat: Repeat) -> Text {
         Repeat::All => Text::RepeatAll,
         Repeat::One => Text::RepeatOne,
     }
-}
-
-fn queue(ui: &mut Ui, playback: &HeosPlayback, playing: Option<i64>, language: Language) {
-    if playback.queue_count == 0 {
-        return;
-    }
-    let header = format!("{} ({})", tr(language, Text::Queue), playback.queue_count);
-    CollapsingHeader::new(header)
-        .id_salt(QUEUE_ID)
-        .show(ui, |ui| {
-            for entry in &playback.queue {
-                queue_row(ui, entry, playing == Some(entry.queue_id));
-            }
-            let more = playback.queue_count.saturating_sub(playback.queue.len());
-            if more > 0 {
-                ui.label(format!("+ {more} {}", tr(language, Text::QueueMore)));
-            }
-        });
-}
-
-fn queue_row(ui: &mut Ui, entry: &QueueEntry, is_playing: bool) {
-    let parts: Vec<&str> = [entry.song.as_deref(), entry.artist.as_deref()]
-        .into_iter()
-        .flatten()
-        .collect();
-    let text = RichText::new(parts.join(" – "));
-    let text = if is_playing { text.strong() } else { text };
-    ui.label(text);
 }

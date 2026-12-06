@@ -9,7 +9,8 @@ use denon_core::{
     SimulatedReceiver, SimulatorProfile, Source, Startup,
 };
 use denon_protocol::{
-    Changed, HeosPlayback, MediaKind, PlayMode, PlayState, PlaybackCommand, Progress, Repeat,
+    Changed, HeosPlayback, MediaKind, PlayMode, PlayState, PlaybackCommand, Progress, QueueCommand,
+    Repeat,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -544,6 +545,191 @@ async fn mode_change_recovers_a_refused_initial_mode_read() {
                     shuffle: false,
                 })
         })
+    })
+    .await;
+}
+
+fn songs(playback: &HeosPlayback) -> Vec<String> {
+    playback
+        .queue
+        .iter()
+        .map(|entry| entry.song.clone().unwrap_or_default())
+        .collect()
+}
+
+fn numbered_songs(count: usize) -> Vec<String> {
+    (1..=count).map(|index| format!("S{index}")).collect()
+}
+
+/// Playing with a queue of `count` songs `S1`..; returns once the first page is shown.
+async fn playing_queue(
+    count: usize,
+) -> (
+    SimulatedReceiver,
+    ReceiverHandle,
+    broadcast::Receiver<Event>,
+) {
+    let (receiver, handle, mut events) = start_playing().await;
+    let names = numbered_songs(count);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    receiver.set_heos_queue(&names);
+    wait_for(&mut events, |event| {
+        playback_where(event, |playback| playback.queue_count == count)
+    })
+    .await;
+    (receiver, handle, events)
+}
+
+/// The first published playback whose queue revision reached `revision`.
+async fn published(events: &mut broadcast::Receiver<Event>, revision: u64) -> HeosPlayback {
+    let event = wait_for(events, |event| {
+        playback_where(event, |playback| playback.queue_revision >= revision)
+    })
+    .await;
+    let Event::Changed(Changed::Playback(Some(playback))) = event else {
+        unreachable!("matched a playback change");
+    };
+    playback
+}
+
+/// HEOS changes the queue only shortly after its reply (measured 19-56 ms); a read right
+/// after the reply would publish the old order under the new revision.
+#[tokio::test]
+async fn a_queue_edit_is_read_after_the_device_announces_it() {
+    let (receiver, handle, mut events) = playing_queue(4).await;
+    receiver.set_heos_queue_edits_after_reply(true);
+    let revision = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 })
+        .await
+        .expect("removed");
+    let playback = published(&mut events, revision).await;
+    assert_eq!(songs(&playback), ["S2", "S3", "S4"]);
+}
+
+#[tokio::test]
+async fn a_missing_queue_event_still_rereads_after_the_deadline() {
+    let (receiver, handle, mut events) = playing_queue(3).await;
+    receiver.set_heos_queue_events(false);
+    let revision = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 })
+        .await
+        .expect("removed");
+    assert_eq!(songs(&published(&mut events, revision).await), ["S2", "S3"]);
+}
+
+#[tokio::test]
+async fn a_queue_command_waits_past_command_under_process() {
+    let (receiver, handle, mut events) = playing_queue(4).await;
+    let revision = handle
+        .control_queue(QueueCommand::Move { queue_id: 4, to: 1 })
+        .await
+        .expect("moved");
+    assert_eq!(
+        songs(&published(&mut events, revision).await),
+        ["S4", "S1", "S2", "S3"]
+    );
+    assert_eq!(
+        receiver.heos_queue_requests(),
+        ["player/move_queue_item?pid=1&sqid=4&dqid=1"]
+    );
+}
+
+#[tokio::test]
+async fn queue_commands_are_refused_off_the_heos_source() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let handle = online_for_commands(&receiver).await;
+    assert!(matches!(
+        handle.control_queue(QueueCommand::Clear).await,
+        Err(Error::Unsupported(_))
+    ));
+    assert!(receiver.heos_queue_requests().is_empty());
+}
+
+#[tokio::test]
+async fn extending_appends_the_next_page() {
+    let (receiver, handle, mut events) = playing_queue(120).await;
+    let first = handle.snapshot().state.playback.expect("playback");
+    assert_eq!((first.queue.len(), first.queue_complete), (50, false));
+    let revision = handle.extend_queue().await.expect("extended");
+    assert_eq!(published(&mut events, revision).await.queue.len(), 100);
+    let revision = handle.extend_queue().await.expect("extended");
+    let last = published(&mut events, revision).await;
+    assert_eq!((last.queue.len(), last.queue_complete), (120, true));
+    assert_eq!(last.queue[119].song.as_deref(), Some("S120"));
+    let reads = receiver.heos_command_count("player/get_queue");
+    assert_eq!(handle.extend_queue().await, Ok(revision));
+    assert_eq!(receiver.heos_command_count("player/get_queue"), reads);
+}
+
+#[tokio::test]
+async fn a_queue_change_rereads_every_loaded_page() {
+    let (_receiver, handle, mut events) = playing_queue(120).await;
+    let revision = handle.extend_queue().await.expect("extended");
+    published(&mut events, revision).await;
+    let revision = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 })
+        .await
+        .expect("removed");
+    let playback = published(&mut events, revision).await;
+    assert_eq!(playback.queue.len(), 100);
+    assert_eq!(playback.queue[0].song.as_deref(), Some("S2"));
+    assert_eq!(playback.queue_count, 119);
+}
+
+#[tokio::test]
+async fn clearing_with_pages_loaded_leaves_an_empty_queue() {
+    let (receiver, handle, mut events) = playing_queue(120).await;
+    let revision = handle.extend_queue().await.expect("extended");
+    published(&mut events, revision).await;
+    let reads = receiver.heos_command_count("player/get_queue");
+    let revision = handle
+        .control_queue(QueueCommand::Clear)
+        .await
+        .expect("cleared");
+    let playback = published(&mut events, revision).await;
+    assert!(playback.queue.is_empty());
+    assert_eq!((playback.queue_count, playback.queue_complete), (0, true));
+    assert_eq!(receiver.heos_command_count("player/get_queue"), reads + 1);
+}
+
+#[tokio::test]
+async fn extending_without_a_session_is_unsupported() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let handle = online_for_commands_on_heos(&receiver).await;
+    assert!(matches!(
+        handle.extend_queue().await,
+        Err(Error::Unsupported(_))
+    ));
+}
+
+#[tokio::test]
+async fn the_whole_queue_reads_without_a_session() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let names = numbered_songs(120);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    receiver.set_heos_queue(&names);
+    let handle = online_for_commands(&receiver).await;
+    let queue = handle.read_queue().await.expect("queue");
+    assert_eq!(queue.len(), 120);
+    assert_eq!(queue[119].queue_id, 120);
+}
+
+/// The playing track's qid follows it through a move; the app marks the row by that qid.
+#[tokio::test]
+async fn now_playing_is_reread_after_a_queue_edit() {
+    let (receiver, handle, mut events) = playing_queue(4).await;
+    receiver.set_heos_media_kind("song");
+    handle
+        .control_queue(QueueCommand::Play { queue_id: 2 })
+        .await
+        .expect("played");
+    handle
+        .control_queue(QueueCommand::Move { queue_id: 4, to: 1 })
+        .await
+        .expect("moved");
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Changed(Changed::Media(Some(media)))
+            if media.song.as_deref() == Some("S2") && media.queue_id == Some(3))
     })
     .await;
 }

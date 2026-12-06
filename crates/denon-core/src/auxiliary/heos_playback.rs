@@ -3,10 +3,12 @@
 //! same connection.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use denon_protocol::{
     BrowseRequest, HeosMessage, HeosPlayback, LibraryPage, LibraryRequest, LibrarySection,
-    MediaKind, NowPlaying, PlayMode, PlaybackCommand, PlaybackEvent,
+    MediaKind, NowPlaying, PlayMode, PlaybackCommand, PlaybackEvent, QUEUE_PAGE_SIZE, QueueCommand,
+    QueueEntry,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -19,6 +21,9 @@ use crate::heos_link::{BrowseAnswer, HeosLink};
 const UPDATE_CAPACITY: usize = 1;
 /// One request at a time: the app locks its controls while one is pending.
 const COMMAND_CAPACITY: usize = 1;
+/// Measured 2026-12-06: `player_queue_changed` followed an edit's reply after 19-56 ms. The
+/// queue is read again once it came, or after this long without it.
+const QUEUE_EVENT_DEADLINE: Duration = Duration::from_secs(2);
 
 pub(crate) enum SessionRequest {
     Playback {
@@ -36,6 +41,18 @@ pub(crate) enum SessionRequest {
     Browse {
         request: BrowseRequest,
         reply: oneshot::Sender<Result<BrowseAnswer, Error>>,
+    },
+    /// Answered with the queue revision that shows the edit.
+    Queue {
+        command: QueueCommand,
+        reply: oneshot::Sender<Result<u64, Error>>,
+    },
+    /// Answered with the revision that shows the next page.
+    ExtendQueue {
+        reply: oneshot::Sender<Result<u64, Error>>,
+    },
+    ReadQueue {
+        reply: oneshot::Sender<Result<Vec<QueueEntry>, Error>>,
     },
 }
 
@@ -95,6 +112,77 @@ async fn send_playback(link: &mut HeosLink, command: PlaybackCommand) -> Result<
     link.send_playback(command).await
 }
 
+/// What the session follows: the playback it publishes and where the next queue page starts.
+struct Followed {
+    playback: HeosPlayback,
+    queue_next: usize,
+    player_id: i64,
+}
+
+impl Followed {
+    /// Takes a newly read queue under the next revision.
+    fn take_queue(&mut self, loaded: LoadedQueue, appended: bool) {
+        if !appended {
+            self.playback.queue.clear();
+        }
+        self.playback.queue.extend(loaded.entries);
+        self.playback.queue_count = loaded.count;
+        self.playback.queue_complete = loaded.complete;
+        self.playback.queue_revision += 1;
+        self.queue_next = loaded.next_start;
+    }
+}
+
+struct LoadedQueue {
+    entries: Vec<QueueEntry>,
+    next_start: usize,
+    count: usize,
+    complete: bool,
+}
+
+/// Reads the queue page by page from place `from` until place `until` or its end. Takes no
+/// turn: the caller holds it. A page that lists nothing ends the read, whatever `count` says.
+async fn read_queue_pages(
+    link: &mut HeosLink,
+    from: usize,
+    until: usize,
+) -> Result<LoadedQueue, Error> {
+    let mut entries = Vec::new();
+    let mut start = from;
+    loop {
+        let page = link.queue_page(start).await?;
+        entries.extend(page.entries);
+        start += page.listed;
+        let complete = page.listed == 0 || start >= page.count;
+        if complete || start >= until {
+            return Ok(LoadedQueue {
+                entries,
+                next_start: start,
+                count: page.count,
+                complete,
+            });
+        }
+    }
+}
+
+/// Only removing, moving and clearing change the queue; playing an entry and saving the queue
+/// leave it as it is (playing raised no `player_queue_changed` on the X3800H, 2026-12-06).
+fn changes_queue(command: &QueueCommand) -> bool {
+    matches!(
+        command,
+        QueueCommand::Remove { .. } | QueueCommand::Move { .. } | QueueCommand::Clear
+    )
+}
+
+/// Hands `caused` to the actor; a closed channel ends the session at its next request.
+async fn publish(updates: &mpsc::Sender<HeosUpdate>, caused: Vec<HeosUpdate>) {
+    for update in caused {
+        if updates.send(update).await.is_err() {
+            return;
+        }
+    }
+}
+
 fn ended() -> Error {
     Error::Connection("the HEOS source ended".to_owned())
 }
@@ -125,6 +213,52 @@ impl Auxiliary {
     ) {
         if let Err(error) = self.run_heos(&updates, &mut requests).await {
             tracing::warn!(%error, "HEOS session ended");
+        }
+    }
+
+    /// Runs a queue edit; the answer is the queue revision that shows it, or 0 on a one-shot
+    /// link, which publishes nothing.
+    pub(crate) async fn control_queue(&self, command: QueueCommand) -> Result<u64, Error> {
+        let session_command = command.clone();
+        self.on_heos(
+            |reply| SessionRequest::Queue {
+                command: session_command,
+                reply,
+            },
+            async |link| link.send_queue(&command).await.map(|()| 0),
+        )
+        .await
+    }
+
+    /// Reads the next queue page into the followed playback; only a running session follows
+    /// the queue.
+    pub(crate) async fn extend_queue(&self) -> Result<u64, Error> {
+        let Some(session) = self.session_requests() else {
+            return Err(Error::Unsupported(
+                "the queue is only followed while the HEOS source plays".to_owned(),
+            ));
+        };
+        let (reply, result) = oneshot::channel();
+        session
+            .send(SessionRequest::ExtendQueue { reply })
+            .await
+            .map_err(|_| ended())?;
+        result.await.map_err(|_| ended())?
+    }
+
+    /// Every queue entry, read page by page on one connection.
+    pub(crate) async fn read_queue(&self) -> Result<Vec<QueueEntry>, Error> {
+        let read = async |link: &mut HeosLink| {
+            read_queue_pages(link, 0, usize::MAX)
+                .await
+                .map(|loaded| loaded.entries)
+        };
+        let result = self
+            .on_heos(|reply| SessionRequest::ReadQueue { reply }, read)
+            .await;
+        match result {
+            Err(error) if is_session_end(&error) => self.on_one_shot_link(read).await,
+            other => other,
         }
     }
 
@@ -172,7 +306,7 @@ impl Auxiliary {
         requests: &mut mpsc::Receiver<SessionRequest>,
     ) -> Result<(), Error> {
         let mut link = HeosLink::connect(&self.host, self.ports.heos).await?;
-        let mut playback = {
+        let mut followed = {
             let _turn = self.take_turn().await?;
             link.register_for_events().await?;
             link.find_own_player(&self.host).await?;
@@ -180,34 +314,39 @@ impl Auxiliary {
             if updates.send(HeosUpdate::Media(media)).await.is_err() {
                 return Ok(());
             }
-            let (queue, queue_count) = unless_refused(link.queue().await)?.unwrap_or_default();
-            HeosPlayback {
-                state: unless_refused(link.play_state().await)?.unwrap_or_default(),
-                mode: unless_refused(link.play_mode().await)?,
-                progress: None,
-                queue,
-                queue_count,
+            let mut followed = Followed {
+                playback: HeosPlayback {
+                    state: unless_refused(link.play_state().await)?.unwrap_or_default(),
+                    mode: unless_refused(link.play_mode().await)?,
+                    ..HeosPlayback::default()
+                },
+                queue_next: 0,
+                player_id: link.player_id()?,
+            };
+            let first_page = read_queue_pages(&mut link, 0, QUEUE_PAGE_SIZE).await;
+            if let Some(loaded) = unless_refused(first_page)? {
+                followed.take_queue(loaded, false);
             }
+            followed
         };
         if updates
-            .send(HeosUpdate::Playback(playback.clone()))
+            .send(HeosUpdate::Playback(followed.playback.clone()))
             .await
             .is_err()
         {
             return Ok(());
         }
-        let player_id = link.player_id()?;
         loop {
             let caused = tokio::select! {
                 request = requests.recv() => {
                     let Some(request) = request else {
                         return Ok(());
                     };
-                    self.run_command(&mut link, request).await?;
+                    self.run_command(&mut link, &mut followed, updates, request).await?;
                     continue;
                 }
                 event = link.next_event() => {
-                    self.apply_event(&mut link, &mut playback, &event?, player_id).await?
+                    self.apply_event(&mut link, &mut followed, &event?).await?
                 }
             };
             for update in caused {
@@ -220,36 +359,148 @@ impl Auxiliary {
 
     /// A broken connection ends the session after the caller got its answer, so the actor
     /// reconnects with its backoff.
-    async fn run_command(&self, link: &mut HeosLink, request: SessionRequest) -> Result<(), Error> {
-        let _turn = self.take_turn().await?;
+    async fn run_command(
+        &self,
+        link: &mut HeosLink,
+        followed: &mut Followed,
+        updates: &mpsc::Sender<HeosUpdate>,
+        request: SessionRequest,
+    ) -> Result<(), Error> {
         let broken = match request {
             SessionRequest::Playback { command, reply } => {
+                let _turn = self.take_turn().await?;
                 answer(reply, send_playback(link, command).await)
             }
             SessionRequest::ReadLibrary { section, reply } => {
+                let _turn = self.take_turn().await?;
                 answer(reply, link.library_page(section).await)
             }
             SessionRequest::SendLibrary { request, reply } => {
+                let _turn = self.take_turn().await?;
                 answer(reply, link.send_library(&request).await)
             }
             SessionRequest::Browse { request, reply } => {
+                let _turn = self.take_turn().await?;
                 answer(reply, link.browse_request(&request).await)
+            }
+            SessionRequest::ReadQueue { reply } => {
+                let _turn = self.take_turn().await?;
+                let read = read_queue_pages(link, 0, usize::MAX).await;
+                answer(reply, read.map(|loaded| loaded.entries))
+            }
+            SessionRequest::Queue { command, reply } => {
+                let result = self.edit_queue(link, followed, updates, &command).await;
+                answer(reply, result)
+            }
+            SessionRequest::ExtendQueue { reply } => {
+                let result = self.extend_followed_queue(link, followed, updates).await;
+                answer(reply, result)
             }
         };
         broken.map_or(Ok(()), Err)
+    }
+
+    /// Sends the edit, waits for HEOS to announce the changed queue, then reads it and
+    /// publishes it before answering, so the caller's answer names a revision the actor has.
+    async fn edit_queue(
+        &self,
+        link: &mut HeosLink,
+        followed: &mut Followed,
+        updates: &mpsc::Sender<HeosUpdate>,
+        command: &QueueCommand,
+    ) -> Result<u64, Error> {
+        {
+            let _turn = self.take_turn().await?;
+            link.send_queue(command).await?;
+        }
+        if !changes_queue(command) {
+            return Ok(followed.playback.queue_revision);
+        }
+        self.await_queue_change(link, followed, updates).await?;
+        let caused = self.reread_queue(link, followed).await?;
+        publish(updates, caused).await;
+        Ok(followed.playback.queue_revision)
+    }
+
+    /// Applies the events that come meanwhile as usual; the queue change itself is left to the
+    /// caller's read.
+    async fn await_queue_change(
+        &self,
+        link: &mut HeosLink,
+        followed: &mut Followed,
+        updates: &mpsc::Sender<HeosUpdate>,
+    ) -> Result<(), Error> {
+        let deadline = tokio::time::Instant::now() + QUEUE_EVENT_DEADLINE;
+        loop {
+            let Ok(event) = tokio::time::timeout_at(deadline, link.next_event()).await else {
+                return Ok(());
+            };
+            let event = event?;
+            let announced = denon_protocol::playback_event(&event, followed.player_id)
+                == Some(PlaybackEvent::QueueChanged);
+            if announced {
+                return Ok(());
+            }
+            let caused = self.apply_event(link, followed, &event).await?;
+            publish(updates, caused).await;
+        }
+    }
+
+    /// Reads again every page loaded so far, and now playing, whose qid follows its track.
+    /// A refused read keeps what is shown.
+    async fn reread_queue(
+        &self,
+        link: &mut HeosLink,
+        followed: &mut Followed,
+    ) -> Result<Vec<HeosUpdate>, Error> {
+        let (loaded, media) = {
+            let _turn = self.take_turn().await?;
+            let until = followed.queue_next.max(QUEUE_PAGE_SIZE);
+            let loaded = unless_refused(read_queue_pages(link, 0, until).await)?;
+            (loaded, unless_refused(link.now_playing().await)?)
+        };
+        if let Some(loaded) = loaded {
+            followed.take_queue(loaded, false);
+        }
+        let mut caused: Vec<HeosUpdate> = media.into_iter().map(HeosUpdate::Media).collect();
+        caused.push(HeosUpdate::Playback(followed.playback.clone()));
+        Ok(caused)
+    }
+
+    async fn extend_followed_queue(
+        &self,
+        link: &mut HeosLink,
+        followed: &mut Followed,
+        updates: &mpsc::Sender<HeosUpdate>,
+    ) -> Result<u64, Error> {
+        if followed.playback.queue_complete {
+            return Ok(followed.playback.queue_revision);
+        }
+        let loaded = {
+            let _turn = self.take_turn().await?;
+            let from = followed.queue_next;
+            read_queue_pages(link, from, from + QUEUE_PAGE_SIZE).await?
+        };
+        followed.take_queue(loaded, true);
+        publish(
+            updates,
+            vec![HeosUpdate::Playback(followed.playback.clone())],
+        )
+        .await;
+        Ok(followed.playback.queue_revision)
     }
 
     /// The updates an event of the receiver's player causes; none for others' events.
     async fn apply_event(
         &self,
         link: &mut HeosLink,
-        playback: &mut HeosPlayback,
+        followed: &mut Followed,
         event: &HeosMessage,
-        player_id: i64,
     ) -> Result<Vec<HeosUpdate>, Error> {
-        let Some(event) = denon_protocol::playback_event(event, player_id) else {
+        let Some(event) = denon_protocol::playback_event(event, followed.player_id) else {
             return Ok(Vec::new());
         };
+        let playback = &mut followed.playback;
         match event {
             PlaybackEvent::State(state) => playback.state = state,
             PlaybackEvent::Repeat(repeat) => match playback.mode.as_mut() {
@@ -261,13 +512,7 @@ impl Auxiliary {
                 None => playback.mode = self.read_mode(link).await?,
             },
             PlaybackEvent::Progress(progress) => playback.progress = Some(progress),
-            PlaybackEvent::QueueChanged => {
-                let _turn = self.take_turn().await?;
-                // A refused re-read says nothing new about the queue already shown.
-                if let Some(queue) = unless_refused(link.queue().await)? {
-                    (playback.queue, playback.queue_count) = queue;
-                }
-            }
+            PlaybackEvent::QueueChanged => return self.reread_queue(link, followed).await,
             // The position belongs to the title before; the next progress event names the new
             // one's.
             PlaybackEvent::NowPlayingChanged => {

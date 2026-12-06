@@ -11,10 +11,10 @@ use denon_protocol::{
     GET_NOW_PLAYING_COMMAND, GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND,
     HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, LibraryPage, LibraryRequest, LibrarySection,
     MediaKind, MusicSource, MusicSources, NowPlaying, PLAYER_ID_KEY, PlayMode, PlayState,
-    PlaybackCommand, QueueEntry, REGISTER_FOR_CHANGE_EVENTS_COMMAND, SearchCriterion,
+    PlaybackCommand, QueueCommand, QueuePage, REGISTER_FOR_CHANGE_EVENTS_COMMAND, SearchCriterion,
     heos_browse_page, heos_library_page, heos_music_source_list, heos_music_sources,
     heos_now_playing, heos_play_mode, heos_play_state, heos_players, heos_queue,
-    heos_search_criteria, heos_search_page, parse_heos_line, queue_request,
+    heos_search_criteria, heos_search_page, parse_heos_line, queue_page_request,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -183,10 +183,18 @@ impl HeosLink {
         Ok(heos_play_mode(&reply)?)
     }
 
-    /// The first entries the app shows and the queue's total length.
-    pub(crate) async fn queue(&mut self) -> Result<(Vec<QueueEntry>, usize), Error> {
-        let reply = self.request(&queue_request(self.own_player_id()?)).await?;
+    /// The page of the queue that starts at place `start`.
+    pub(crate) async fn queue_page(&mut self, start: usize) -> Result<QueuePage, Error> {
+        let reply = self
+            .request(&queue_page_request(self.own_player_id()?, start))
+            .await?;
         Ok(heos_queue(&reply)?)
+    }
+
+    /// HEOS confirms a queue edit with its reply; the queue itself changes shortly after.
+    pub(crate) async fn send_queue(&mut self, command: &QueueCommand) -> Result<(), Error> {
+        let request = command.request(self.own_player_id()?);
+        self.request(&request).await.map(drop)
     }
 
     /// HEOS confirms a playback command with its reply; a `fail` becomes

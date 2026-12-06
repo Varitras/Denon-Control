@@ -172,6 +172,7 @@ pub enum SectionId {
     NowPlaying,
     TrackDetails,
     Playback,
+    Queue,
     Sound,
     Audyssey,
     SoundDetails,
@@ -184,7 +185,7 @@ pub enum SectionId {
 
 impl SectionId {
     #[cfg(test)]
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::SignalLine,
         Self::MainZone,
         Self::Zone2,
@@ -192,6 +193,7 @@ impl SectionId {
         Self::NowPlaying,
         Self::TrackDetails,
         Self::Playback,
+        Self::Queue,
         Self::Sound,
         Self::Audyssey,
         Self::SoundDetails,
@@ -413,7 +415,10 @@ fn columns(model: &DeviceModel, tab: DashboardTab, scope: LayoutScope) -> Vec<Ve
                 zone_section(model, Zone::Main, scope),
                 listen_sound_section(model),
             ],
-            vec![now_playing_section(model, scope)],
+            [now_playing_section(model, scope)]
+                .into_iter()
+                .chain(queue_section(model, scope))
+                .collect(),
         ],
         DashboardTab::Sound => vec![vec![sound_section(model, scope)], Vec::new()],
         DashboardTab::Signal => vec![vec![signal_section(model, scope)], Vec::new()],
@@ -531,10 +536,6 @@ fn now_playing_section(model: &DeviceModel, scope: LayoutScope) -> Section {
             playback.is_some_and(|playback| playback.progress.is_some()),
             ItemId::Position,
         ),
-        (
-            playback.is_some_and(|playback| playback.queue_count > 0),
-            ItemId::Queue,
-        ),
         (true, ItemId::Library),
     ];
     let group = |id: SectionId, rows: &[(bool, ItemId)]| {
@@ -557,6 +558,15 @@ fn now_playing_section(model: &DeviceModel, scope: LayoutScope) -> Section {
         items: Vec::new(),
         subsections,
     }
+}
+
+/// The queue as a card of its own, shown while HEOS reports a player, also
+/// when the queue is empty.
+fn queue_section(model: &DeviceModel, scope: LayoutScope) -> Option<Section> {
+    let has_player = model.state.playback.is_some();
+    scope
+        .keeps(has_player)
+        .then(|| Section::new(SectionId::Queue, vec![ItemId::Queue]))
 }
 
 fn sound_section(model: &DeviceModel, scope: LayoutScope) -> Section {
@@ -736,6 +746,7 @@ fn section_name(section: SectionId) -> Text {
         SectionId::NowPlaying => Text::NowPlaying,
         SectionId::TrackDetails => Text::TrackDetails,
         SectionId::Playback => Text::Playback,
+        SectionId::Queue => Text::Queue,
         SectionId::Audyssey => Text::Audyssey,
         SectionId::SoundDetails => Text::SoundDetails,
         SectionId::ChannelLevels => Text::ChannelLevels,
@@ -1067,8 +1078,8 @@ mod tests {
                 position: std::time::Duration::from_secs(1),
                 duration: None,
             }),
-            queue: Vec::new(),
             queue_count: 4,
+            ..denon_core::HeosPlayback::default()
         });
         let now_playing = card(
             &model_with(2, true, state),
@@ -1095,8 +1106,117 @@ mod tests {
                 ItemId::Repeat,
                 ItemId::Shuffle,
                 ItemId::Position,
-                ItemId::Queue,
                 ItemId::Library
+            ]
+        );
+    }
+
+    fn with_heos_player(queue_count: usize) -> DeviceModel {
+        let mut state = fixture_state();
+        state.playback = Some(denon_core::HeosPlayback {
+            queue_count,
+            ..denon_core::HeosPlayback::default()
+        });
+        model_with(2, true, state)
+    }
+
+    fn listen_columns(layout: &[TabLayout]) -> Vec<Vec<SectionId>> {
+        layout
+            .iter()
+            .find(|tab| tab.tab == DashboardTab::Listen)
+            .expect("Listen tab")
+            .columns
+            .iter()
+            .map(|column| ids(column))
+            .collect()
+    }
+
+    /// The queue is a card of its own, below Now playing.
+    #[test]
+    fn the_queue_card_needs_a_heos_player() {
+        assert!(
+            tab(&fixture(), DashboardTab::Listen)
+                .columns
+                .iter()
+                .flatten()
+                .all(|section| section.id != SectionId::Queue)
+        );
+        let empty = with_heos_player(0);
+        assert_eq!(
+            listen_columns(&dashboard_layout(&empty))[1],
+            [SectionId::NowPlaying, SectionId::Queue]
+        );
+        assert_eq!(
+            card(&empty, DashboardTab::Listen, SectionId::Queue).items,
+            [ItemId::Queue]
+        );
+    }
+
+    #[test]
+    fn the_queue_card_is_offered_in_the_parts_catalogue() {
+        let keys = keys_of(&catalogue(&fixture()));
+        assert!(keys.contains("section.queue"), "{keys:?}");
+        assert!(keys.contains("item.queue"), "{keys:?}");
+    }
+
+    /// The card keeps the key of the folded list it replaces.
+    #[test]
+    fn a_hidden_queue_part_stays_hidden_in_the_card() {
+        let mut customisation = crate::model::customisation::Customisation::default();
+        customisation.hide(&CustomKey::Item(ItemId::Queue));
+        let shown = crate::model::customisation::shown_layout(
+            dashboard_layout(&with_heos_player(3)),
+            Some(&customisation),
+            false,
+        );
+        assert_eq!(listen_columns(&shown)[1], [SectionId::NowPlaying]);
+    }
+
+    #[test]
+    fn a_home_copy_of_the_queue_still_shows_it() {
+        let mut customisation = crate::model::customisation::Customisation::default();
+        customisation.collect(&CustomKey::Item(ItemId::Queue));
+        let home = crate::model::customisation::home_tab(
+            &dashboard_layout(&with_heos_player(3)),
+            Some(&customisation),
+        )
+        .expect("home");
+        let queue = home
+            .columns
+            .iter()
+            .flatten()
+            .find(|section| section.id == SectionId::Queue)
+            .expect("queue card on Home");
+        assert_eq!(queue.items, [ItemId::Queue]);
+    }
+
+    #[test]
+    fn stored_listen_columns_place_the_card_after_now_playing() {
+        let mut customisation = crate::model::customisation::Customisation::default();
+        customisation.columns.insert(
+            CustomKey::Tab(DashboardTab::Listen).key(),
+            vec![
+                vec![
+                    "section.signal_line".to_owned(),
+                    "section.main_zone".to_owned(),
+                ],
+                vec![
+                    "section.now_playing".to_owned(),
+                    "section.listen_sound".to_owned(),
+                ],
+            ],
+        );
+        let shown = crate::model::customisation::shown_layout(
+            dashboard_layout(&with_heos_player(3)),
+            Some(&customisation),
+            false,
+        );
+        assert_eq!(
+            listen_columns(&shown)[1],
+            [
+                SectionId::NowPlaying,
+                SectionId::Queue,
+                SectionId::ListenSound
             ]
         );
     }

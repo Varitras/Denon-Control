@@ -6,7 +6,7 @@ use denon_core::{
     BrowseEntry, CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
     DeviceDetailKind, Error, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
     KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW,
-    PlaybackCommand, ProtocolError, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS,
+    PlaybackCommand, ProtocolError, QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS,
     SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SoundDetail, SoundDetailKind, SoundMode,
     Source, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
     ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
@@ -119,6 +119,10 @@ pub enum Action {
     RemoveFavourite(LibraryItem),
     /// Opens the library dialog; the dashboard takes it, it never reaches a device.
     OpenLibrary,
+    /// Edits the HEOS queue; done once the snapshot shows the queue the edit produced.
+    Queue(QueueCommand),
+    /// Reads the next page of the HEOS queue into the snapshot.
+    ExtendQueue,
 }
 
 /// One `CV<ch> UP`/`DOWN` step.
@@ -163,6 +167,10 @@ pub enum ControlId {
     Playback,
     /// The library dialog and the save-as-favourite button: one library request at a time.
     Library,
+    /// The queue card: every qid may change with an edit, so one edit at a time.
+    Queue,
+    /// Loading the next queue page while scrolling.
+    QueueLoad,
 }
 
 impl Action {
@@ -233,6 +241,8 @@ impl Action {
             | Self::AddFavourite
             | Self::RemoveFavourite(_)
             | Self::OpenLibrary => ControlId::Library,
+            Self::Queue(_) => ControlId::Queue,
+            Self::ExtendQueue => ControlId::QueueLoad,
         }
     }
 
@@ -271,6 +281,13 @@ pub enum Outcome {
         change: LibraryChange,
         request: RequestId,
     },
+    /// A HEOS queue edit; the id comes back with the queue revision that shows it.
+    Queue {
+        command: QueueCommand,
+        request: RequestId,
+    },
+    /// The next queue page; the id comes back with the revision that shows it.
+    ExtendQueue { request: RequestId },
     /// A volume that came too soon after the previous one; `DeviceModel::tick` hands it out later.
     Deferred,
     /// The device cannot be controlled right now, or the control still awaits its confirmation.
@@ -394,7 +411,9 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         | Action::PlayBrowseEntry { .. }
         | Action::AddFavourite
         | Action::RemoveFavourite(_)
-        | Action::OpenLibrary => return Err(Refusal::Unsupported),
+        | Action::OpenLibrary
+        | Action::Queue(_)
+        | Action::ExtendQueue => return Err(Refusal::Unsupported),
         Action::ToneControl(on) => Command::ToneControl(*on),
         Action::Bass(decibels) => Command::Bass(*decibels),
         Action::Treble(decibels) => Command::Treble(*decibels),

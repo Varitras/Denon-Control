@@ -548,8 +548,8 @@ mod tests {
                 position: Duration::from_secs(198),
                 duration: Some(Duration::from_secs(245)),
             }),
-            queue: Vec::new(),
             queue_count: 3,
+            ..HeosPlayback::default()
         };
         let line = describe_change(&Changed::Playback(Some(playback)));
         assert_eq!(line.event, "playback");

@@ -22,8 +22,8 @@ pub const REPEAT_MODE_CHANGED_EVENT: &str = "event/repeat_mode_changed";
 pub const SHUFFLE_MODE_CHANGED_EVENT: &str = "event/shuffle_mode_changed";
 pub const PROGRESS_EVENT: &str = "event/player_now_playing_progress";
 pub const QUEUE_CHANGED_EVENT: &str = "event/player_queue_changed";
-/// Entries read per queue request (`range=0,49`); the app shows no more.
-pub const QUEUE_DISPLAY_LIMIT: usize = 50;
+/// Entries read per queue request; longer queues are read page by page.
+pub const QUEUE_PAGE_SIZE: usize = 50;
 
 const STATE_KEY: &str = "state";
 const REPEAT_KEY: &str = "repeat";
@@ -139,9 +139,15 @@ pub struct HeosPlayback {
     pub state: PlayState,
     pub mode: Option<PlayMode>,
     pub progress: Option<Progress>,
-    /// The first `QUEUE_DISPLAY_LIMIT` entries.
+    /// The entries read so far, page by page from the start.
     pub queue: Vec<QueueEntry>,
     pub queue_count: usize,
+    /// Every newly read queue gets the next number, so a client can wait for the queue its
+    /// own edit produced.
+    pub queue_revision: u64,
+    /// Whether `queue` holds everything HEOS lists: it reached `queue_count`, or a page listed
+    /// nothing more.
+    pub queue_complete: bool,
 }
 
 /// The now-playing `type`.
@@ -238,8 +244,18 @@ pub fn heos_play_mode(message: &HeosMessage) -> Result<PlayMode, ProtocolError> 
     })
 }
 
-/// The entries of the reply and the total queue length; entries without `qid` are left out.
-pub fn heos_queue(message: &HeosMessage) -> Result<(Vec<QueueEntry>, usize), ProtocolError> {
+/// One page of the queue as HEOS sent it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QueuePage {
+    /// Entries without `qid` are left out.
+    pub entries: Vec<QueueEntry>,
+    /// Places the reply listed, left-out entries included: the next page starts after them.
+    pub listed: usize,
+    /// The total queue length.
+    pub count: usize,
+}
+
+pub fn heos_queue(message: &HeosMessage) -> Result<QueuePage, ProtocolError> {
     let (fields, payload) = reply_fields(message, GET_QUEUE_COMMAND)?;
     let count = field(fields, COUNT_KEY)?
         .parse()
@@ -264,15 +280,18 @@ pub fn heos_queue(message: &HeosMessage) -> Result<(Vec<QueueEntry>, usize), Pro
                 album: text(entry, "album"),
             })
         })
-        .take(QUEUE_DISPLAY_LIMIT)
         .collect();
-    Ok((queue, count))
+    Ok(QueuePage {
+        entries: queue,
+        listed: entries.len(),
+        count,
+    })
 }
 
-/// The queue read request for `player_id`, limited to what the app shows.
-pub fn queue_request(player_id: i64) -> String {
-    let last = QUEUE_DISPLAY_LIMIT - 1;
-    format!("{GET_QUEUE_COMMAND}?{PLAYER_ID_KEY}={player_id}&{RANGE_KEY}=0,{last}")
+/// The read request for the page of `player_id`'s queue that starts at place `start`.
+pub fn queue_page_request(player_id: i64, start: usize) -> String {
+    let last = start + QUEUE_PAGE_SIZE - 1;
+    format!("{GET_QUEUE_COMMAND}?{PLAYER_ID_KEY}={player_id}&{RANGE_KEY}={start},{last}")
 }
 
 fn milliseconds(fields: &BTreeMap<String, String>, key: &str) -> Option<Duration> {
