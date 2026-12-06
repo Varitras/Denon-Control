@@ -1370,6 +1370,19 @@ mod tests {
         assert_eq!(model.notice(), None);
     }
 
+    /// A page HEOS keeps refusing must not be asked for again every frame.
+    #[test]
+    fn a_refused_page_is_not_asked_for_again_until_the_queue_changes() {
+        let mut model = online_model();
+        show_queue_revision(&mut model, 3);
+        assert!(!model.queue_load_refused());
+        let request = queue_request(&mut model, Action::ExtendQueue);
+        model.on_queue_result(request, Err(Error::DeviceReported("refused".to_owned())));
+        assert!(model.queue_load_refused());
+        show_queue_revision(&mut model, 4);
+        assert!(!model.queue_load_refused());
+    }
+
     #[test]
     fn playback_is_dropped_while_pending() {
         let mut model = online_model();

@@ -2083,6 +2083,22 @@ fn dragging_an_entry_sends_a_move() {
     );
 }
 
+/// Releasing outside the list puts the entry back, as dragging a part does.
+#[test]
+fn dropping_an_entry_outside_the_list_moves_nothing() {
+    let mut harness = queue_harness(4, 4);
+    harness.get_by_label("SONG_4").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let from = harness
+        .get_by_label(&handle_label("SONG_4"))
+        .rect()
+        .center();
+    let outside = harness.get_by_label(&queue_titles_text(4)).rect();
+    let to = eframe::egui::pos2(outside.center().x, outside.top() - 40.0);
+    drag(&mut harness, from, to);
+    assert_eq!(queue_command(&harness), None);
+}
+
 #[test]
 fn clear_asks_first_and_cancel_sends_nothing() {
     let mut harness = queue_harness(3, 3);

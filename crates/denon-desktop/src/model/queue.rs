@@ -229,6 +229,26 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_page_offers_no_more_loading() {
+        let mut model = model(vec![entry(1, Some("Song"), None, None)], None);
+        if let Some(playback) = model.state.playback.as_mut() {
+            playback.queue_count = 80;
+            playback.queue_complete = false;
+        }
+        assert!(queue_view(&model).expect("view").can_load_more);
+        let crate::model::action::Outcome::ExtendQueue { request } =
+            model.submit(&crate::model::action::Action::ExtendQueue, 0.0, false)
+        else {
+            panic!("a page load");
+        };
+        model.on_queue_result(
+            request,
+            Err(denon_core::Error::DeviceReported("no".to_owned())),
+        );
+        assert!(!queue_view(&model).expect("view").can_load_more);
+    }
+
+    #[test]
     fn no_queue_view_without_a_heos_player() {
         let mut model = model(Vec::new(), None);
         model.state.playback = None;

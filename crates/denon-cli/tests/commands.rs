@@ -1665,3 +1665,12 @@ fn queue_numbers_start_at_one() {
         assert!(arguments::parse(arguments.map(OsString::from)).is_err());
     }
 }
+
+/// The desktop refuses a blank playlist name; the CLI must not save one either.
+#[test]
+fn queue_save_needs_a_name() {
+    for name in ["", "   "] {
+        let arguments = ["denon", "queue", "save", name].map(OsString::from);
+        assert!(arguments::parse(arguments).is_err(), "{name:?}");
+    }
+}
