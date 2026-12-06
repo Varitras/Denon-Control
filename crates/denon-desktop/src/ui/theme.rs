@@ -362,7 +362,8 @@ fn visuals(tokens: &Tokens) -> Visuals {
     visuals.popup_shadow = shadow(POPUP_SHADOW_OFFSET, POPUP_SHADOW_BLUR);
     visuals.slider_trailing_fill = true;
     visuals.handle_shape = HandleShape::Circle;
-    visuals.striped = false;
+    visuals.grid.striped = false;
+    visuals.table.striped = false;
     visuals.indent_has_left_vline = false;
     visuals.widgets.noninteractive = widget_visuals(
         tokens.card,
