@@ -487,7 +487,11 @@ async fn load_cover(url: &str) -> Result<CoverImage, String> {
     let bytes = denon_core::fetch_cover(url)
         .await
         .map_err(|error| error.to_string())?;
-    decode_cover(&bytes)
+    // The bridge runtime is single-threaded and carries every receiver connection, so a large
+    // picture must not be decoded on it.
+    tokio::task::spawn_blocking(move || decode_cover(&bytes))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 async fn change_library(handle: &ReceiverHandle, change: LibraryChange) -> Result<(), Error> {
