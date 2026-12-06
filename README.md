@@ -4,6 +4,9 @@ Read and control Denon AV receivers over your home network: a Windows desktop ap
 command-line tool. Both show the receiver's live state and change its settings without the
 remote control or the receiver's on-screen menu.
 
+> **Alpha:** Denon Control is early software. Expect rough edges and changes between versions,
+> and keep the remote control at hand.
+
 Tested on an **AVC-X3800H** (reading and changing settings) and an **AVR-X3600H** (reading only).
 Other Denon receivers of the HEOS generation may work but are not tested.
 
