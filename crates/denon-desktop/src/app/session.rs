@@ -715,6 +715,47 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn queue_actions_reach_the_bridge() {
+        let mut fixture = Fixture::online().await;
+        fixture.simulator.set_heos_queue(&["A", "B", "C"]);
+        fixture.simulator.inject_line("SINET");
+        fixture
+            .receive_until(|session| {
+                session.models()[0]
+                    .state
+                    .playback
+                    .as_ref()
+                    .is_some_and(|playback| playback.queue_count == 3)
+            })
+            .await;
+        let action = Action::Queue(denon_core::QueueCommand::Move { queue_id: 3, to: 1 });
+        fixture
+            .session
+            .dispatch(vec![(DEVICE.to_owned(), action)], FIRST_SEND, false);
+        let is_pending =
+            |session: &Session| session.models()[0].pending().is_pending(ControlId::Queue);
+        fixture.receive_until(|session| !is_pending(session)).await;
+        assert_eq!(fixture.simulator.heos_queue(), ["C", "A", "B"]);
+        let shown: Vec<Option<String>> = fixture.session.models()[0]
+            .state
+            .playback
+            .as_ref()
+            .expect("playback")
+            .queue
+            .iter()
+            .map(|entry| entry.song.clone())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                Some("C".to_owned()),
+                Some("A".to_owned()),
+                Some("B".to_owned())
+            ]
+        );
+    }
+
     #[test]
     fn a_command_the_bridge_cannot_take_is_released_with_a_notice() {
         let bridge = Bridge::start(Configuration { devices: vec![] }, || {});

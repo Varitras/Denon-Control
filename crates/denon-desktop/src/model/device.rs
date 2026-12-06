@@ -782,9 +782,9 @@ mod tests {
 
     use denon_core::{
         Capabilities, Changed, ConnectionState, Error, Event, HeosPlayback, KnownSoundMode,
-        KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, PlayState, PlaybackCommand, QuietRefusal,
-        ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
-        SourceInfo, Volume, Zone,
+        KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, PlayState, PlaybackCommand, QueueCommand,
+        QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu,
+        SoundModeMenuEntry, SourceInfo, Volume, Zone,
     };
     use denon_core::{LibraryIds, LibraryItem, LibraryItemKind, LibraryPage};
     use tokio::time::Instant;
@@ -1217,6 +1217,97 @@ mod tests {
         };
         assert_eq!(command, PlaybackCommand::Pause);
         assert!(model.pending().is_pending(ControlId::Playback));
+    }
+
+    fn queue_request(model: &mut DeviceModel, action: Action) -> RequestId {
+        match model.submit(&action, 0.0, false) {
+            Outcome::Queue { request, .. } | Outcome::ExtendQueue { request } => request,
+            other => panic!("a queue request, got {other:?}"),
+        }
+    }
+
+    fn remove_first(model: &mut DeviceModel) -> RequestId {
+        queue_request(model, Action::Queue(QueueCommand::Remove { queue_id: 1 }))
+    }
+
+    /// The snapshot after the session published a queue under `revision`.
+    fn show_queue_revision(model: &mut DeviceModel, revision: u64) {
+        let mut snapshot = snapshot(ConnectionState::Online, 2);
+        snapshot.state = model.state.clone();
+        let playback = HeosPlayback {
+            queue_revision: revision,
+            ..HeosPlayback::default()
+        };
+        snapshot.state.playback = Some(playback.clone());
+        model.apply(&Event::Changed(Changed::Playback(Some(playback))), || {
+            snapshot
+        });
+    }
+
+    #[test]
+    fn queue_controls_wait_until_the_new_queue_arrives() {
+        let mut model = online_model();
+        show_queue_revision(&mut model, 4);
+        let request = remove_first(&mut model);
+        assert!(model.pending().is_pending(ControlId::Queue));
+        model.on_queue_result(request, Ok(5));
+        assert!(model.pending().is_pending(ControlId::Queue));
+        show_queue_revision(&mut model, 5);
+        assert!(!model.pending().is_pending(ControlId::Queue));
+        assert_eq!(model.notice(), None);
+    }
+
+    #[test]
+    fn a_new_queue_before_the_result_ends_the_wait_at_the_result() {
+        let mut model = online_model();
+        let request = remove_first(&mut model);
+        show_queue_revision(&mut model, 5);
+        assert!(model.pending().is_pending(ControlId::Queue));
+        model.on_queue_result(request, Ok(5));
+        assert!(!model.pending().is_pending(ControlId::Queue));
+    }
+
+    #[test]
+    fn an_unrelated_revision_does_not_end_the_wait() {
+        let mut model = online_model();
+        let request = remove_first(&mut model);
+        model.on_queue_result(request, Ok(6));
+        show_queue_revision(&mut model, 5);
+        assert!(model.pending().is_pending(ControlId::Queue));
+    }
+
+    #[test]
+    fn a_failed_queue_command_ends_the_wait() {
+        let mut model = online_model();
+        let request = remove_first(&mut model);
+        model.on_queue_result(request, Err(Error::DeviceReported("refused".to_owned())));
+        assert!(!model.pending().is_pending(ControlId::Queue));
+        assert_eq!(
+            model.notice(),
+            Some(&Notice::Refused(Refusal::DeviceReported))
+        );
+    }
+
+    #[test]
+    fn a_page_load_waits_for_its_revision() {
+        let mut model = online_model();
+        let request = queue_request(&mut model, Action::ExtendQueue);
+        assert!(model.pending().is_pending(ControlId::QueueLoad));
+        assert!(!model.pending().is_pending(ControlId::Queue));
+        model.on_queue_result(request, Ok(2));
+        assert!(model.pending().is_pending(ControlId::QueueLoad));
+        show_queue_revision(&mut model, 2);
+        assert!(!model.pending().is_pending(ControlId::QueueLoad));
+    }
+
+    /// Loading more happens on its own while scrolling; a refusal there is not the user's.
+    #[test]
+    fn a_failed_page_load_shows_no_notice() {
+        let mut model = online_model();
+        let request = queue_request(&mut model, Action::ExtendQueue);
+        model.on_queue_result(request, Err(Error::DeviceReported("refused".to_owned())));
+        assert!(!model.pending().is_pending(ControlId::QueueLoad));
+        assert_eq!(model.notice(), None);
     }
 
     #[test]
