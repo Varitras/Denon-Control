@@ -6429,3 +6429,51 @@ fn default_clears_the_copies() {
     assert!(stored_added(&harness, "tab.listen").is_empty());
     assert!(harness.query_by_label(english(Text::Lfe)).is_none());
 }
+
+/// The volume is what Listen is opened for most; its reading stands out from the row labels.
+#[test]
+fn volume_reading_is_larger_than_the_row_labels() {
+    let harness = harness(vec![living_room()], WIDE);
+    let label = harness
+        .get_all_by_label(english(Text::Volume))
+        .next()
+        .expect("volume label")
+        .rect();
+    let reading = rect_of(&harness, "-30.0 dB");
+    assert!(
+        reading.height() > 1.5 * label.height(),
+        "reading {reading:?}, label {label:?}"
+    );
+}
+
+/// Play and pause is the button pressed most; shuffle and repeat are settings, not transport.
+#[test]
+fn play_pause_is_the_widest_player_button() {
+    let harness = harness_for(player_state());
+    let width = |label: &str| {
+        harness
+            .get_all_by_role_and_label(Role::Button, label)
+            .next()
+            .expect(label)
+            .rect()
+            .width()
+    };
+    let pause = width(english(Text::Pause));
+    let stop = width(english(Text::Stop));
+    let shuffle = width(&format!("{}: off", english(Text::Shuffle)));
+    assert!(pause > stop, "pause {pause}, stop {stop}");
+    assert!(shuffle < stop, "shuffle {shuffle}, stop {stop}");
+}
+
+/// A slot named only by its number was a narrow strip that read as plain text.
+#[test]
+fn a_numbered_quick_select_slot_is_a_comfortable_target() {
+    const COMFORTABLE_WIDTH: f32 = 36.0;
+    let harness = harness(vec![living_room()], WIDE);
+    let slot = harness
+        .get_all_by_label("1")
+        .find(|node| node.accesskit_node().role() == Role::Button)
+        .expect("quick select 1")
+        .rect();
+    assert!(slot.width() >= COMFORTABLE_WIDTH, "slot {slot:?}");
+}
