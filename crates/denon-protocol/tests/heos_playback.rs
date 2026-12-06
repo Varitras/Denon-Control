@@ -149,6 +149,57 @@ fn now_playing_carries_kind_and_queue_id() {
     assert_eq!(playing.queue_id, Some(1));
 }
 
+#[test]
+fn now_playing_reads_the_cover_url() {
+    let reply = message(
+        r#"{"heos": {"command": "player/get_now_playing_media", "result": "success", "message": "pid=1"}, "payload": {"song": "SONG_TITLE", "image_url": "http://images.example/cover.jpg"}}"#,
+    );
+    let playing = heos_now_playing(&reply)
+        .expect("reply")
+        .expect("something plays");
+    assert_eq!(
+        playing.image_url.as_deref(),
+        Some("http://images.example/cover.jpg")
+    );
+}
+
+#[test]
+fn an_empty_cover_url_is_none() {
+    let playing = heos_now_playing(&fixture("heos_now_playing.json"))
+        .expect("reply")
+        .expect("something plays");
+    assert_eq!(playing.image_url, None);
+}
+
+#[test]
+fn remaining_time_counts_down_to_the_end() {
+    let progress = Progress {
+        position: Duration::from_secs(13),
+        duration: Some(Duration::from_secs(245)),
+    };
+    assert_eq!(progress.elapsed_text(), "0:13");
+    assert_eq!(progress.remaining_text().as_deref(), Some("-3:52"));
+}
+
+#[test]
+fn a_station_has_no_remaining_time() {
+    let progress = Progress {
+        position: Duration::from_secs(75),
+        duration: None,
+    };
+    assert_eq!(progress.elapsed_text(), "1:15");
+    assert_eq!(progress.remaining_text(), None);
+}
+
+#[test]
+fn a_position_past_the_end_shows_no_remaining_time_left() {
+    let progress = Progress {
+        position: Duration::from_secs(250),
+        duration: Some(Duration::from_secs(245)),
+    };
+    assert_eq!(progress.remaining_text().as_deref(), Some("-0:00"));
+}
+
 fn queue_reply(range: &str, payload: &[String], count: usize) -> HeosMessage {
     message(&format!(
         r#"{{"heos": {{"command": "player/get_queue", "result": "success", "message": "pid=1&range={range}&returned={}&count={count}"}}, "payload": [{}]}}"#,

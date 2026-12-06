@@ -279,6 +279,7 @@ fn heos_now_playing_read_from_fixture() {
             source_name: None,
             kind: Some(MediaKind::Station),
             queue_id: Some(1),
+            image_url: None,
         }))
     );
 }
