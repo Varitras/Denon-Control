@@ -2,6 +2,7 @@ mod actor;
 mod auxiliary;
 mod configuration;
 mod connection;
+mod cover;
 mod devices;
 mod discovery;
 mod error;
