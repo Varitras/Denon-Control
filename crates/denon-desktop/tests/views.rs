@@ -6592,3 +6592,40 @@ fn the_playing_queue_entry_has_a_tinted_row() {
     });
     assert!(tinted, "no tinted row behind the playing entry");
 }
+
+/// Without a connection the app does not know whether anything plays; the card said it did not.
+#[test]
+fn an_unreachable_receiver_does_not_claim_nothing_plays() {
+    let mut model = living_room();
+    model.resync(Snapshot {
+        connection: ConnectionState::Disconnected,
+        state: playing_state(),
+        capabilities: Some(capabilities(2, true)),
+    });
+    let harness = harness(vec![model], WIDE);
+    assert!(harness.query_by_label("Nothing is playing.").is_none());
+}
+
+/// The entry menu button filled its resting background with the card colour, a box on the
+/// playing entry's tinted row.
+#[test]
+fn a_resting_entry_menu_button_paints_no_background() {
+    fn rects(shape: &eframe::egui::Shape, out: &mut Vec<Rect>) {
+        match shape {
+            eframe::egui::Shape::Rect(rect) if rect.fill.a() > 0 => out.push(rect.rect),
+            eframe::egui::Shape::Vec(shapes) => shapes.iter().for_each(|inner| rects(inner, out)),
+            _ => {}
+        }
+    }
+    let harness = queue_harness(4, 4);
+    let label = format!("{}: SONG_2", english(Text::QueueEntryActions));
+    let button = harness.get_by_label(&label).rect();
+    let mut painted = Vec::new();
+    for clipped in &harness.output().shapes {
+        rects(&clipped.shape, &mut painted);
+    }
+    assert!(
+        !painted.iter().any(|rect| *rect == button),
+        "filled background at {button:?}"
+    );
+}
