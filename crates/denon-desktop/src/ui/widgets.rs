@@ -356,7 +356,12 @@ pub fn limited_stepper_row(
             down: enabled && can_step.down,
             up: enabled && can_step.up,
         };
-        let response = stepper_within(ui, RichText::new(value_text).monospace(), limits);
+        let response = stepper_within(
+            ui,
+            RichText::new(value_text).monospace(),
+            ui.spacing().interact_size.y,
+            limits,
+        );
         pending_slot(ui, pending);
         response
     })
@@ -381,17 +386,32 @@ impl<T> From<&Neighbours<T>> for StepperLimits {
 /// Minus, value and plus. It only reports clicks; the caller sends and the value shown stays
 /// whatever the receiver last reported.
 pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
-    stepper_within(
-        ui,
-        RichText::new(value_text).monospace(),
-        both_ways(enabled),
-    )
+    let value = RichText::new(value_text).monospace();
+    let height = ui.spacing().interact_size.y;
+    stepper_within(ui, value, height, both_ways(enabled))
 }
 
 /// [`stepper`] with the value in large type, for the one reading a card is opened for.
 pub fn reading_stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
-    let reading = RichText::new(value_text).monospace().size(READING_SIZE);
-    stepper_within(ui, reading, both_ways(enabled))
+    let height = reading_row_height(ui);
+    stepper_within(ui, reading_text(value_text), height, both_ways(enabled))
+}
+
+/// How tall a row with a [`reading_stepper`] is; the row is allocated at this height so its label
+/// is centred on the reading.
+pub fn reading_row_height(ui: &Ui) -> f32 {
+    // Measured on laid out text: the font's nominal height is shorter than its drawn line.
+    let galley = egui::WidgetText::from(reading_text(PLUS)).into_galley(
+        ui,
+        None,
+        f32::INFINITY,
+        egui::TextStyle::Monospace,
+    );
+    galley.size().y.max(ui.spacing().interact_size.y)
+}
+
+fn reading_text(value_text: &str) -> RichText {
+    RichText::new(value_text).monospace().size(READING_SIZE)
 }
 
 fn both_ways(enabled: bool) -> StepperLimits {
@@ -401,15 +421,26 @@ fn both_ways(enabled: bool) -> StepperLimits {
     }
 }
 
-fn stepper_within(ui: &mut Ui, value: RichText, limits: StepperLimits) -> StepperResponse {
-    // `horizontal` inherits a right-to-left parent; adding in reverse there keeps the minus on
-    // the left.
-    let parts = if ui.layout().prefer_right_to_left() {
-        [StepperPart::Plus, StepperPart::Value, StepperPart::Minus]
+fn stepper_within(
+    ui: &mut Ui,
+    value: RichText,
+    height: f32,
+    limits: StepperLimits,
+) -> StepperResponse {
+    // In a right-to-left parent the stepper lays out right to left too; adding in reverse there
+    // keeps the minus on the left.
+    let right_to_left = ui.layout().prefer_right_to_left();
+    let (parts, layout) = if right_to_left {
+        let parts = [StepperPart::Plus, StepperPart::Value, StepperPart::Minus];
+        (parts, Layout::right_to_left(Align::Center))
     } else {
-        [StepperPart::Minus, StepperPart::Value, StepperPart::Plus]
+        let parts = [StepperPart::Minus, StepperPart::Value, StepperPart::Plus];
+        (parts, Layout::left_to_right(Align::Center))
     };
-    ui.horizontal(|ui| {
+    // A plain `horizontal` row starts as tall as a button and centres on that; the full height up
+    // front centres the buttons on a taller value.
+    let row = egui::vec2(ui.available_width(), height);
+    ui.allocate_ui_with_layout(row, layout, |ui| {
         let mut response = StepperResponse::default();
         for part in parts {
             match part {
@@ -418,7 +449,7 @@ fn stepper_within(ui: &mut Ui, value: RichText, limits: StepperLimits) -> Steppe
                 }
                 StepperPart::Value => {
                     ui.add_sized(
-                        [STEPPER_VALUE_MINIMUM_WIDTH, ui.spacing().interact_size.y],
+                        [STEPPER_VALUE_MINIMUM_WIDTH, height],
                         egui::Label::new(value.clone()),
                     );
                 }

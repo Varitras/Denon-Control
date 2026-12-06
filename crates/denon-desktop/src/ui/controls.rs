@@ -12,7 +12,7 @@ use super::ViewState;
 use super::theme::Tokens;
 use super::widgets::{
     StepperLimits, UNKNOWN_VALUE, combo_row, labelled_row, limited_stepper_row, pending_slot,
-    reading_stepper, section_label, slider, status_chips, toggle_row,
+    reading_row_height, reading_stepper, section_label, slider, status_chips, toggle_row,
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
@@ -175,8 +175,11 @@ pub(crate) fn volume_rows(
     );
     let step_pending = model.pending().is_pending(ControlId::Volume(zone));
     let enabled = ui.is_enabled() && !step_pending;
+    // A row starts as tall as a button and centres on that height, so the reading's height is
+    // given up front; otherwise label and buttons sit above the reading's middle.
+    let row = vec2(ui.available_width(), reading_row_height(ui));
     let (label, step) = ui
-        .horizontal(|ui| {
+        .allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
             let label = ui.label(RichText::new(tr(language, Text::Volume)).color(tokens.text_dim));
             let step = ui
                 .with_layout(Layout::right_to_left(Align::Center), |ui| {
