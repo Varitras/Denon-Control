@@ -27,6 +27,8 @@ const DISABLED_OVERLAY: f32 = 0.5;
 const FOCUS_RING_GAP: f32 = 1.0;
 const FOCUS_RING_WIDTH: f32 = 2.0;
 const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
+/// Type size of a card's main reading, twice the body text.
+const READING_SIZE: f32 = 26.0;
 const NOTICE_MARKER: &str = "·";
 const PENDING_MARKER: &str = "…";
 const MINUS: &str = "−";
@@ -354,7 +356,7 @@ pub fn limited_stepper_row(
             down: enabled && can_step.down,
             up: enabled && can_step.up,
         };
-        let response = stepper_within(ui, value_text, limits);
+        let response = stepper_within(ui, RichText::new(value_text).monospace(), limits);
         pending_slot(ui, pending);
         response
     })
@@ -379,14 +381,27 @@ impl<T> From<&Neighbours<T>> for StepperLimits {
 /// Minus, value and plus. It only reports clicks; the caller sends and the value shown stays
 /// whatever the receiver last reported.
 pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
-    let limits = StepperLimits {
-        down: enabled,
-        up: enabled,
-    };
-    stepper_within(ui, value_text, limits)
+    stepper_within(
+        ui,
+        RichText::new(value_text).monospace(),
+        both_ways(enabled),
+    )
 }
 
-fn stepper_within(ui: &mut Ui, value_text: &str, limits: StepperLimits) -> StepperResponse {
+/// [`stepper`] with the value in large type, for the one reading a card is opened for.
+pub fn reading_stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
+    let reading = RichText::new(value_text).monospace().size(READING_SIZE);
+    stepper_within(ui, reading, both_ways(enabled))
+}
+
+fn both_ways(enabled: bool) -> StepperLimits {
+    StepperLimits {
+        down: enabled,
+        up: enabled,
+    }
+}
+
+fn stepper_within(ui: &mut Ui, value: RichText, limits: StepperLimits) -> StepperResponse {
     // `horizontal` inherits a right-to-left parent; adding in reverse there keeps the minus on
     // the left.
     let parts = if ui.layout().prefer_right_to_left() {
@@ -404,7 +419,7 @@ fn stepper_within(ui: &mut Ui, value_text: &str, limits: StepperLimits) -> Stepp
                 StepperPart::Value => {
                     ui.add_sized(
                         [STEPPER_VALUE_MINIMUM_WIDTH, ui.spacing().interact_size.y],
-                        egui::Label::new(RichText::new(value_text).monospace()),
+                        egui::Label::new(value.clone()),
                     );
                 }
                 StepperPart::Plus => {

@@ -85,9 +85,13 @@ pub fn library_row(
     });
 }
 
-/// Six slots share the row, also while HEOS has not reported shuffle and repeat yet, so the
-/// four transport buttons do not jump when those two arrive.
-const BUTTON_SLOTS: usize = 6;
+/// The row is shared out by these weights, also while HEOS has not reported shuffle and repeat
+/// yet, so the four transport buttons do not jump when those two arrive.
+const TRANSPORT_WEIGHT: f32 = 1.0;
+const PRIMARY_WEIGHT: f32 = 1.6;
+const MODE_WEIGHT: f32 = 0.7;
+const BUTTON_COUNT: usize = 6;
+const ROW_WEIGHT: f32 = 3.0 * TRANSPORT_WEIGHT + PRIMARY_WEIGHT + 2.0 * MODE_WEIGHT;
 const BUTTON_HEIGHT: f32 = 32.0;
 const ICON_SIDE: f32 = 14.0;
 /// Marks repeat one, small below and right of the repeat symbol.
@@ -95,8 +99,29 @@ const REPEAT_ONE_MARK: &str = "1";
 const REPEAT_ONE_SIZE: f32 = 9.0;
 const BAR_HEIGHT: f32 = 4.0;
 
+/// How a button of the row is weighted and drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ButtonKind {
+    Transport,
+    /// Play or pause, the one pressed most: wider and filled with the accent.
+    Primary,
+    /// Shuffle and repeat are settings: narrower and without a frame until hovered.
+    Mode,
+}
+
+impl ButtonKind {
+    fn weight(self) -> f32 {
+        match self {
+            Self::Transport => TRANSPORT_WEIGHT,
+            Self::Primary => PRIMARY_WEIGHT,
+            Self::Mode => MODE_WEIGHT,
+        }
+    }
+}
+
 /// One painted button of the transport row; one that is `on` is drawn in the accent.
 struct PlayerButton {
+    kind: ButtonKind,
     icon: PlayerIcon,
     name: String,
     command: PlaybackCommand,
@@ -113,10 +138,11 @@ fn transport_row(
     actions: &mut Vec<Action>,
 ) {
     let buttons = player_buttons(playback, on_station, language);
-    let gaps = ui.spacing().item_spacing.x * (BUTTON_SLOTS - 1) as f32;
-    let width = (ui.available_width() - gaps) / BUTTON_SLOTS as f32;
+    let gaps = ui.spacing().item_spacing.x * (BUTTON_COUNT - 1) as f32;
+    let width_per_weight = (ui.available_width() - gaps) / ROW_WEIGHT;
     ui.horizontal(|ui| {
         for button in buttons {
+            let width = width_per_weight * button.kind.weight();
             let clicked = ui
                 .add_enabled_ui(button.enabled, |ui| icon_button(ui, &button, width))
                 .inner
@@ -141,14 +167,28 @@ fn player_buttons(
     };
     let transport = [
         (
+            ButtonKind::Transport,
             PlayerIcon::Previous,
             Text::Previous,
             PlaybackCommand::Previous,
             !on_station,
         ),
-        (toggle_icon, toggle_text, toggle_command, true),
-        (PlayerIcon::Stop, Text::Stop, PlaybackCommand::Stop, true),
         (
+            ButtonKind::Primary,
+            toggle_icon,
+            toggle_text,
+            toggle_command,
+            true,
+        ),
+        (
+            ButtonKind::Transport,
+            PlayerIcon::Stop,
+            Text::Stop,
+            PlaybackCommand::Stop,
+            true,
+        ),
+        (
+            ButtonKind::Transport,
             PlayerIcon::Next,
             Text::Next,
             PlaybackCommand::Next,
@@ -157,7 +197,8 @@ fn player_buttons(
     ];
     let mut buttons: Vec<PlayerButton> = transport
         .into_iter()
-        .map(|(icon, text, command, enabled)| PlayerButton {
+        .map(|(kind, icon, text, command, enabled)| PlayerButton {
+            kind,
             icon,
             name: tr(language, text).to_owned(),
             command,
@@ -175,6 +216,7 @@ fn player_buttons(
         Text::ShuffleOff
     };
     buttons.push(PlayerButton {
+        kind: ButtonKind::Mode,
         icon: PlayerIcon::Shuffle,
         name: format!(
             "{}: {}",
@@ -188,6 +230,7 @@ fn player_buttons(
     });
     let repeat_one = mode.repeat == Repeat::One;
     buttons.push(PlayerButton {
+        kind: ButtonKind::Mode,
         icon: PlayerIcon::Repeat,
         name: format!(
             "{}: {}",
@@ -217,16 +260,31 @@ fn icon_button(ui: &mut Ui, button: &PlayerButton, width: f32) -> Response {
 
 fn paint_button(ui: &Ui, rect: Rect, response: &Response, button: &PlayerButton) {
     let visuals = ui.style().interact(response);
+    let tokens = Tokens::get(ui.ctx());
     let painter = ui.painter();
-    painter.rect(
-        rect,
-        visuals.corner_radius,
-        visuals.weak_bg_fill,
-        visuals.bg_stroke,
-        StrokeKind::Inside,
-    );
-    let colour = if button.on {
-        Tokens::get(ui.ctx()).accent_foreground()
+    let enabled = ui.is_enabled();
+    let primary = button.kind == ButtonKind::Primary && enabled;
+    let framed = button.kind != ButtonKind::Mode || response.hovered();
+    if primary {
+        let fill = if response.hovered() {
+            tokens.accent_hover
+        } else {
+            tokens.accent
+        };
+        painter.rect_filled(rect, visuals.corner_radius, fill);
+    } else if framed {
+        painter.rect(
+            rect,
+            visuals.corner_radius,
+            visuals.weak_bg_fill,
+            visuals.bg_stroke,
+            StrokeKind::Inside,
+        );
+    }
+    let colour = if primary {
+        tokens.accent_text
+    } else if button.on {
+        tokens.accent_foreground()
     } else {
         visuals.fg_stroke.color
     };

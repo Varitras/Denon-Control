@@ -4,13 +4,15 @@
 use denon_core::{
     KnownSource, MINIMUM_VOLUME_DECIBELS, SleepTimer, Source, Volume, Zone, ZoneState,
 };
-use eframe::egui::{Align, Button, Layout, PointerButton, RichText, Slider, SliderClamping, Ui};
+use eframe::egui::{
+    Align, Button, Layout, PointerButton, RichText, Slider, SliderClamping, Ui, vec2,
+};
 
 use super::ViewState;
 use super::theme::Tokens;
 use super::widgets::{
     StepperLimits, UNKNOWN_VALUE, combo_row, labelled_row, limited_stepper_row, pending_slot,
-    section_label, slider, status_chips, stepper, toggle_row,
+    reading_stepper, section_label, slider, status_chips, toggle_row,
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
@@ -21,6 +23,8 @@ use crate::text::{Language, Text, decibels, tr};
 
 /// Sleep timer choices besides "off".
 const SLEEP_CHOICES_MINUTES: [u16; 4] = [30, 60, 90, 120];
+/// A slot named only by its number still gets a target wider than tall.
+const QUICK_SELECT_MINIMUM_WIDTH: f32 = 36.0;
 
 /// Zone 2 at a glance: its switch, and while it plays its source and volume.
 pub(crate) fn zone2_line(
@@ -176,7 +180,7 @@ pub(crate) fn volume_rows(
             let label = ui.label(RichText::new(tr(language, Text::Volume)).color(tokens.text_dim));
             let step = ui
                 .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let step = stepper(ui, &value_text, enabled);
+                    let step = reading_stepper(ui, &value_text, enabled);
                     pending_slot(ui, step_pending);
                     step
                 })
@@ -338,7 +342,10 @@ pub(crate) fn quick_select_row(
             let text = label
                 .custom_name
                 .map_or_else(|| slot.to_string(), str::to_owned);
-            let button = Button::selectable(current == Some(slot), text);
+            // Framed also when not chosen: unframed digits read as plain text.
+            let button = Button::new(text)
+                .selected(current == Some(slot))
+                .min_size(vec2(QUICK_SELECT_MINIMUM_WIDTH, 0.0));
             let mut response = ui.add_enabled(enabled, button);
             if let Some(details) = &label.details {
                 response = response.on_hover_text(details);
