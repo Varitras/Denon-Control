@@ -21,8 +21,8 @@ const NOTE_LINE_SHARE: f32 = 0.03;
 /// The flag's reach to the right and down relative to the cover's side.
 const NOTE_FLAG_SHARE: f32 = 0.12;
 
-/// A square `side` points wide: the ready cover of `url`, or the placeholder while it loads,
-/// failed or there is none.
+/// A square `side` points wide: the ready cover of `url` (already cut square), or the
+/// placeholder while it loads or after it failed.
 pub fn cover(
     ui: &mut Ui,
     cache: &CoverCache,
@@ -47,10 +47,9 @@ pub fn cover(
         return response;
     };
     let texture = texture(ui, url, image);
-    let fitted = fitted_rect(rect, image.size);
-    Image::new((texture.id(), fitted.size()))
+    Image::new((texture.id(), rect.size()))
         .corner_radius(RADIUS_WINDOW)
-        .paint_at(ui, fitted);
+        .paint_at(ui, rect);
     response
 }
 
@@ -79,13 +78,6 @@ fn texture(ui: &Ui, url: &str, image: &Arc<CoverImage>) -> TextureHandle {
         data.insert_temp(id, (url.to_owned(), Arc::clone(image), texture.clone()));
     });
     texture
-}
-
-/// The largest rect of the picture's shape centred in `rect`.
-fn fitted_rect(rect: Rect, size: [usize; 2]) -> Rect {
-    let [width, height] = size.map(|pixels| pixels.max(1) as f32);
-    let scale = (rect.width() / width).min(rect.height() / height);
-    Rect::from_center_size(rect.center(), vec2(width, height) * scale)
 }
 
 fn paint_placeholder(ui: &Ui, rect: Rect) {

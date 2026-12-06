@@ -5,7 +5,7 @@ use std::io::Cursor;
 use image::imageops::FilterType;
 use image::{ImageFormat, ImageReader, Limits};
 
-/// The longest side kept: the cover is drawn 112 pt wide, so this is sharp at 200 % scale.
+/// The side kept: the cover is drawn 112 pt square, so this is sharp at 200 % scale.
 pub const COVER_PIXELS: u32 = 224;
 
 /// Refuses a cover that would need more memory than this to decode.
@@ -18,8 +18,9 @@ pub struct CoverImage {
     pub rgba: Vec<u8>,
 }
 
-/// Decodes a PNG or JPEG (format guessed from the bytes) and shrinks it to fit
-/// [`COVER_PIXELS`] square, keeping the aspect ratio; a small cover is not enlarged.
+/// Decodes a PNG or JPEG (format guessed from the bytes), cuts the largest centred square out of
+/// it so it fills the square box, and shrinks that to [`COVER_PIXELS`]; a small cover is not
+/// enlarged.
 pub fn decode_cover(bytes: &[u8]) -> Result<CoverImage, String> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -32,11 +33,14 @@ pub fn decode_cover(bytes: &[u8]) -> Result<CoverImage, String> {
     limits.max_alloc = Some(DECODE_MEMORY_LIMIT_BYTES);
     reader.limits(limits);
     let decoded = reader.decode().map_err(|error| error.to_string())?;
-    let fits = decoded.width() <= COVER_PIXELS && decoded.height() <= COVER_PIXELS;
-    let scaled = if fits {
-        decoded
+    let side = decoded.width().min(decoded.height());
+    let left = (decoded.width() - side) / 2;
+    let top = (decoded.height() - side) / 2;
+    let square = decoded.crop_imm(left, top, side, side);
+    let scaled = if side <= COVER_PIXELS {
+        square
     } else {
-        decoded.resize(COVER_PIXELS, COVER_PIXELS, FilterType::Triangle)
+        square.resize_exact(COVER_PIXELS, COVER_PIXELS, FilterType::Triangle)
     };
     let rgba = scaled.to_rgba8();
     Ok(CoverImage {
