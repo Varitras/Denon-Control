@@ -85,7 +85,9 @@ fn cover_client(deadline: Duration) -> Result<reqwest::Client, Error> {
         .map_err(|error| Error::Connection(format!("TLS setup: {error}")))?
         .with_no_client_auth();
     let redirects = Policy::custom(|attempt| {
-        if attempt.previous().len() >= MAX_COVER_REDIRECTS {
+        if
+        // previous() includes the start URL, so it is one longer than the redirects followed.
+        attempt.previous().len() > MAX_COVER_REDIRECTS {
             return attempt.error("too many redirects");
         }
         if is_web_scheme(attempt.url().scheme()) {
@@ -108,7 +110,13 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    use super::{CoverLimits, fetch_cover, fetch_within};
+    use std::sync::Arc;
+
+    use tokio_rustls::TlsAcceptor;
+    use tokio_rustls::rustls::ServerConfig;
+    use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+
+    use super::{CoverLimits, MAX_COVER_REDIRECTS, fetch_cover, fetch_within};
     use crate::error::Error;
 
     const LIMITS: CoverLimits = CoverLimits {
@@ -213,6 +221,86 @@ mod tests {
                 .to_vec();
         let url = serve_once(response, Duration::ZERO).await;
         let result = fetch_within(&url, LIMITS).await;
-        assert!(result.is_err(), "{result:?}");
+        let Err(Error::Connection(text)) = result else {
+            panic!("expected a connection error, got {result:?}");
+        };
+        assert!(text.contains("302"), "{text}");
+    }
+
+    /// Serves `hops` redirects in a row on one port, then the cover.
+    async fn serve_redirect_chain(hops: usize) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            for _ in 0..=hops {
+                let (mut stream, _) = listener.accept().await.expect("accept");
+                let mut buffer = [0_u8; 1024];
+                let read = stream.read(&mut buffer).await.expect("read");
+                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                let step: usize = request
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|path| path.trim_start_matches('/').parse().ok())
+                    .unwrap_or(0);
+                let response = if step < hops {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://{address}/{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        step + 1
+                    )
+                    .into_bytes()
+                } else {
+                    ok_response(b"cover-data")
+                };
+                let _ = stream.write_all(&response).await;
+            }
+        });
+        format!("http://{address}/0")
+    }
+
+    #[tokio::test]
+    async fn five_redirects_are_followed() {
+        let url = serve_redirect_chain(MAX_COVER_REDIRECTS).await;
+        let bytes = fetch_within(&url, LIMITS).await.expect("fetch");
+        assert_eq!(bytes, b"cover-data");
+    }
+
+    #[tokio::test]
+    async fn six_redirects_are_refused() {
+        let url = serve_redirect_chain(MAX_COVER_REDIRECTS + 1).await;
+        let result = fetch_within(&url, LIMITS).await;
+        assert!(matches!(result, Err(Error::Connection(_))), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn a_self_signed_certificate_is_refused() {
+        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
+            .expect("self-signed certificate");
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+            certified.signing_key.serialize_der(),
+        ));
+        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+        let configuration = ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
+            .with_no_client_auth()
+            .with_single_cert(vec![certified.cert.der().clone()], key)
+            .expect("certificate matches key");
+        let acceptor = TlsAcceptor::from(Arc::new(configuration));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            acceptor.accept(stream).await.is_ok()
+        });
+        let result = fetch_within(
+            &format!("https://localhost:{}/cover.jpg", address.port()),
+            LIMITS,
+        )
+        .await;
+        assert!(matches!(result, Err(Error::Connection(_))), "{result:?}");
+        assert!(
+            !server.await.expect("server task"),
+            "the client finished the handshake"
+        );
     }
 }
