@@ -4,6 +4,7 @@
 use denon_core::Zone;
 use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
 
+use super::cover::cover;
 use super::customise::Edit;
 use super::playback::PlaybackPart;
 use super::theme::RADIUS_WINDOW;
@@ -18,6 +19,9 @@ use crate::model::layout::{
     CustomKey, ItemId, Section, SectionId, Zone2Row, detail_row, is_chip, parent_card,
 };
 use crate::text::{Language, Text, tr};
+
+/// The cover's preview on its row in Customise mode.
+const COVER_THUMBNAIL_SIDE: f32 = 32.0;
 
 /// A section placed in a column: a card, or a sub-section detached from its card.
 pub fn draw_section(
@@ -128,6 +132,10 @@ fn section_contents(
     section: &Section,
     actions: &mut Vec<Action>,
 ) {
+    if section.id == SectionId::TrackDetails && !edit.editing {
+        sound::track_header(ui, model, view.language, edit, &section.items);
+        return;
+    }
     // A section of one part needs no second checkbox for that part.
     let single_part = section.items.len() == 1 && section.subsections.is_empty();
     draw_items(ui, model, view, edit, &section.items, !single_part, actions);
@@ -337,7 +345,15 @@ pub fn draw_item(
         ItemId::ChannelLevel(key) => sound::channel_level_row(ui, model, language, key, actions),
         ItemId::MusicSource => sound::music_source_row(ui, model, language),
         ItemId::Cover => {
-            ui.label(tr(language, Text::Cover));
+            ui.horizontal(|ui| {
+                ui.label(tr(language, Text::Cover));
+                let url = model
+                    .state
+                    .media
+                    .as_ref()
+                    .and_then(|media| media.image_url.as_deref());
+                cover(ui, &model.covers, url, COVER_THUMBNAIL_SIDE, language);
+            });
         }
         ItemId::Song | ItemId::Artist | ItemId::Album | ItemId::Station => {
             sound::track_row(ui, model, language, item);
