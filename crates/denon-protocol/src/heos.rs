@@ -68,6 +68,8 @@ pub struct NowPlaying {
     pub kind: Option<MediaKind>,
     /// The playing entry of the queue (`qid`).
     pub queue_id: Option<i64>,
+    /// Cover art URL (`image_url`); HEOS sends `""` when there is none.
+    pub image_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -251,6 +253,7 @@ pub fn heos_now_playing(message: &HeosMessage) -> Result<Option<NowPlaying>, Pro
             .and_then(Value::as_str)
             .map(MediaKind::from_type),
         queue_id: fields.get("qid").and_then(Value::as_i64),
+        image_url: text("image_url"),
     };
     let is_empty = playing.song.is_none()
         && playing.artist.is_none()

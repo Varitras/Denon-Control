@@ -114,6 +114,18 @@ impl Progress {
             None => position,
         }
     }
+
+    /// `m:ss` of the position.
+    pub fn elapsed_text(&self) -> String {
+        minutes_and_seconds(self.position)
+    }
+
+    /// `-m:ss` until the end; `None` without a duration. Never below `-0:00`.
+    pub fn remaining_text(&self) -> Option<String> {
+        let duration = self.duration?;
+        let remaining = duration.saturating_sub(self.position);
+        Some(format!("-{}", minutes_and_seconds(remaining)))
+    }
 }
 
 fn minutes_and_seconds(duration: Duration) -> String {

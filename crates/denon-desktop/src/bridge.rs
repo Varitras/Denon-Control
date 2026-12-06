@@ -19,6 +19,7 @@ use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc as tokio_mpsc;
 
+use crate::cover_image::{CoverImage, decode_cover};
 use crate::model::library::LibraryChange;
 use crate::model::pending::RequestId;
 use crate::model::sources::{SourcesAnswer, SourcesRead};
@@ -76,6 +77,12 @@ pub enum BridgeMessage {
         request: RequestId,
         result: Result<u64, Error>,
     },
+    /// The answer to `fetch_cover` for `url`: the decoded cover or the reason it failed.
+    Cover {
+        device: String,
+        url: String,
+        result: Result<CoverImage, String>,
+    },
 }
 
 /// A command that was not handed to the bridge: no result will arrive, so the caller releases
@@ -124,6 +131,9 @@ enum Work {
     },
     ExtendQueue {
         request: RequestId,
+    },
+    FetchCover {
+        url: String,
     },
 }
 
@@ -306,6 +316,11 @@ impl Bridge {
         self.queue(device, Work::Library { request, change })
     }
 
+    /// Downloads and decodes the cover at `url`; the answer arrives as `BridgeMessage::Cover`.
+    pub fn fetch_cover(&self, device: &str, url: String) -> Result<(), SubmitError> {
+        self.queue(device, Work::FetchCover { url })
+    }
+
     fn queue(&self, device: &str, work: Work) -> Result<(), SubmitError> {
         let handle = self.handles.get(device).ok_or(SubmitError::UnknownDevice)?;
         let job = Job {
@@ -436,6 +451,11 @@ async fn run_job(job: Job, outbox: Outbox) {
             request,
             result: job.handle.extend_queue().await,
         },
+        Work::FetchCover { url } => BridgeMessage::Cover {
+            device: job.device,
+            result: load_cover(&url).await,
+            url,
+        },
         Work::ReadDiracSlots => BridgeMessage::DiracSlots {
             device: job.device,
             result: job.handle.read_dirac_slots().await,
@@ -461,6 +481,17 @@ async fn run_job(job: Job, outbox: Outbox) {
         },
     };
     outbox.post(message);
+}
+
+async fn load_cover(url: &str) -> Result<CoverImage, String> {
+    let bytes = denon_core::fetch_cover(url)
+        .await
+        .map_err(|error| error.to_string())?;
+    // The bridge runtime is single-threaded and carries every receiver connection, so a large
+    // picture must not be decoded on it.
+    tokio::task::spawn_blocking(move || decode_cover(&bytes))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 async fn change_library(handle: &ReceiverHandle, change: LibraryChange) -> Result<(), Error> {

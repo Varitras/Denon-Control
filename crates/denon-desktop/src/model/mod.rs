@@ -3,6 +3,7 @@
 
 pub mod action;
 pub mod auto_columns;
+pub mod cover;
 pub mod customisation;
 pub mod dashboard;
 pub mod device;

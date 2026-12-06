@@ -16,6 +16,7 @@ test-support = ["denon-core/test-support"]
 [dependencies]
 denon-core = { path = "../denon-core" }
 eframe.workspace = true
+image.workspace = true
 serde.workspace = true
 tokio.workspace = true
 toml.workspace = true

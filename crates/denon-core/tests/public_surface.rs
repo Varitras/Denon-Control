@@ -160,6 +160,7 @@ async fn an_application_needs_only_denon_core() {
     assert_eq!(players.len(), 2);
     // Applications discover on the receiver's fixed HEOS port.
     let _discover = discover_via_heos;
+    let _fetch_cover = denon_core::fetch_cover;
     let configuration = Configuration {
         devices: vec![DeviceConfiguration {
             name: "Listed".to_owned(),

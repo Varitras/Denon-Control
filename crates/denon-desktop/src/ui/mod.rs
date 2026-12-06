@@ -3,6 +3,7 @@
 
 mod add_parts;
 pub mod controls;
+pub mod cover;
 pub mod customise;
 pub mod detail_rows;
 pub mod device_dialog;
@@ -15,6 +16,7 @@ pub mod items;
 pub mod layout;
 pub mod library;
 pub mod playback;
+pub mod player_icons;
 pub mod problem;
 pub mod queue;
 pub mod settings;

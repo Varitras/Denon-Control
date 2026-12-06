@@ -26,6 +26,7 @@ use denon_core::{
 };
 use denon_desktop::Dashboard;
 use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
+use denon_desktop::cover_image::CoverImage;
 use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::customisation::DEFAULT_HOME;
 use denon_desktop::model::dashboard::DashboardTab;
@@ -934,7 +935,6 @@ fn now_playing_names_its_music_source() {
     });
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
 
-    assert!(harness.query_by_label(english(Text::MusicSource)).is_some());
     assert!(harness.query_by_label("TuneIn").is_some());
 }
 
@@ -1946,6 +1946,32 @@ fn repeat_cycles_off_all_one() {
 }
 
 #[test]
+fn shuffle_button_toggles_the_mode() {
+    for (current, shown, next) in [(false, "off", true), (true, "on", false)] {
+        let mut state = playback_state(PlayState::Play, MediaKind::Track);
+        if let Some(playback) = state.playback.as_mut() {
+            playback.mode = Some(PlayMode {
+                repeat: Repeat::Off,
+                shuffle: current,
+            });
+        }
+        let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+        harness
+            .get_by_label(&format!("{}: {shown}", english(Text::Shuffle)))
+            .click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(
+            harness.state().actions.last(),
+            Some(&(
+                LIVING_ROOM.to_owned(),
+                Action::Playback(PlaybackCommand::SetShuffle(next))
+            )),
+            "{current}"
+        );
+    }
+}
+
+#[test]
 fn row_is_locked_while_a_command_is_pending() {
     let state = playback_state(PlayState::Play, MediaKind::Track);
     let mut model = device(LIVING_ROOM, 2, true, state);
@@ -1953,6 +1979,7 @@ fn row_is_locked_while_a_command_is_pending() {
     let harness = harness(vec![model], WIDE);
     assert!(button_disabled(&harness, english(Text::Pause)));
     assert!(button_disabled(&harness, english(Text::Next)));
+    assert!(button_disabled(&harness, &repeat_label(Text::RepeatOff)));
 }
 
 /// Entries `SONG_1`..; odd ones name an album. `SONG_2` plays (`playback_state`).
@@ -2248,7 +2275,8 @@ fn queue_controls_wait_while_a_command_is_pending() {
 fn position_shows_minutes_and_seconds() {
     let state = playback_state(PlayState::Pause, MediaKind::Track);
     let track = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
-    assert!(track.query_by_label("3:18 / 4:05").is_some());
+    assert!(track.query_by_label("3:18").is_some());
+    assert!(track.query_by_label("-0:47").is_some());
     let mut station = playback_state(PlayState::Pause, MediaKind::Station);
     if let Some(playback) = station.playback.as_mut() {
         playback.progress = Some(Progress {
@@ -2267,6 +2295,181 @@ fn playback_row_shows_without_now_playing_fields() {
     state.media = None;
     let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
     assert!(harness.query_by_label(english(Text::Play)).is_some());
+}
+
+const COVER_URL: &str = "http://covers.test/song-a.jpg";
+
+/// "Song A" by "Artist B", 13 s into 245 s, with a cover URL but no cover loaded yet.
+fn player_state() -> ReceiverState {
+    let mut state = playback_state(PlayState::Play, MediaKind::Track);
+    state.media = Some(NowPlaying {
+        song: Some("Song A".to_owned()),
+        artist: Some("Artist B".to_owned()),
+        kind: Some(MediaKind::Track),
+        queue_id: Some(2),
+        image_url: Some(COVER_URL.to_owned()),
+        ..NowPlaying::default()
+    });
+    if let Some(playback) = state.playback.as_mut() {
+        playback.progress = Some(Progress {
+            position: Duration::from_secs(13),
+            duration: Some(Duration::from_secs(245)),
+        });
+    }
+    state
+}
+
+/// The painted buttons carry a tooltip with their name, so the button is picked by role.
+fn click_button(harness: &mut Harness<'_, Fixture>, label: &str) {
+    harness
+        .get_all_by_role_and_label(Role::Button, label)
+        .next()
+        .expect(label)
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn the_title_is_large_and_without_its_label() {
+    let harness = harness_for(player_state());
+    assert!(harness.query_by_label(english(Text::Song)).is_none());
+    let song = rect_of(&harness, "Song A");
+    let artist = rect_of(&harness, "Artist B");
+    assert!(song.height() > artist.height(), "{song:?} {artist:?}");
+}
+
+#[test]
+fn the_player_shows_a_bar_and_both_times() {
+    let harness = harness_for(player_state());
+    assert!(harness.query_by_label("0:13").is_some());
+    assert!(harness.query_by_label("-3:52").is_some());
+}
+
+#[test]
+fn a_station_shows_only_the_elapsed_time() {
+    let mut state = player_state();
+    if let Some(media) = state.media.as_mut() {
+        media.kind = Some(MediaKind::Station);
+    }
+    if let Some(playback) = state.playback.as_mut() {
+        playback.progress = Some(Progress {
+            position: Duration::from_secs(13),
+            duration: None,
+        });
+    }
+    let harness = harness_for(state);
+    assert!(harness.query_by_label("0:13").is_some());
+    assert!(harness.query_by_label_contains("-0:").is_none());
+    assert!(harness.query_by_label_contains("-3:").is_none());
+}
+
+#[test]
+fn every_player_button_sends_its_command() {
+    let shuffle = format!("{}: off", english(Text::Shuffle));
+    let presses = [
+        (
+            english(Text::Previous).to_owned(),
+            PlaybackCommand::Previous,
+        ),
+        (english(Text::Pause).to_owned(), PlaybackCommand::Pause),
+        (english(Text::Stop).to_owned(), PlaybackCommand::Stop),
+        (english(Text::Next).to_owned(), PlaybackCommand::Next),
+        (shuffle, PlaybackCommand::SetShuffle(true)),
+        (
+            repeat_label(Text::RepeatOff),
+            PlaybackCommand::SetRepeat(Repeat::All),
+        ),
+    ];
+    let mut harness = harness_for(player_state());
+    for (label, command) in presses {
+        click_button(&mut harness, &label);
+        assert_eq!(
+            harness.state().actions.last(),
+            Some(&(LIVING_ROOM.to_owned(), Action::Playback(command))),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn shuffle_and_repeat_announce_their_state() {
+    let mut state = player_state();
+    if let Some(playback) = state.playback.as_mut() {
+        playback.mode = Some(PlayMode {
+            repeat: Repeat::One,
+            shuffle: true,
+        });
+    }
+    let harness = harness_for(state);
+    let shuffle = format!("{}: on", english(Text::Shuffle));
+    for label in [shuffle, repeat_label(Text::RepeatOne)] {
+        assert!(
+            harness
+                .query_all_by_role_and_label(Role::Button, &label)
+                .next()
+                .is_some(),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn the_placeholder_shows_without_a_cover() {
+    let mut harness = harness_for(player_state());
+    assert!(harness.query_by_label(english(Text::NoCover)).is_some());
+    assert!(harness.query_by_label(english(Text::Cover)).is_none());
+    let picture = CoverImage {
+        size: [2, 2],
+        rgba: vec![u8::MAX; 16],
+    };
+    harness.state_mut().devices[0]
+        .covers
+        .receive(COVER_URL, Ok(picture));
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(english(Text::Cover)).is_some());
+    assert!(harness.query_by_label(english(Text::NoCover)).is_none());
+}
+
+#[test]
+fn in_customise_every_now_playing_row_has_its_check_box() {
+    let mut harness = harness_for(player_state());
+    start_customising(&mut harness);
+    for part in [
+        Text::Cover,
+        Text::Song,
+        Text::Artist,
+        Text::PlaybackButtons,
+        Text::Position,
+    ] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::CheckBox, &show_label(english(part)))
+                .is_some(),
+            "{part:?}"
+        );
+    }
+}
+
+/// A long title wraps instead of widening the card past `CARD_WIDTH`.
+#[test]
+fn a_long_title_wraps_inside_the_card() {
+    let mut state = player_state();
+    let title: String = "Long title ".repeat(30).chars().take(300).collect();
+    if let Some(media) = state.media.as_mut() {
+        media.song = Some(title.clone());
+        media.album = Some(format!("{title} (album)"));
+    }
+    let harness = harness_for(state);
+    let card_left = rect_of(&harness, english(Text::NowPlaying)).left();
+    let card_right_limit = card_left + CARD_WIDTH;
+    let song = rect_of(&harness, &title);
+    assert!(song.right() <= card_right_limit, "{song:?}");
+    let repeat = harness
+        .get_all_by_role_and_label(Role::Button, &repeat_label(Text::RepeatOff))
+        .next()
+        .expect("repeat button")
+        .rect();
+    assert!(repeat.right() <= card_right_limit, "{repeat:?}");
 }
 
 fn favourite_item(name: &str, place: usize) -> LibraryItem {

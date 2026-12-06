@@ -279,10 +279,17 @@ quick select and timer while zone 2 is off).
   only where the receiver says they cannot be adjusted now), with Dialogue Enhancer, Audio Delay, Bass Sync, Speaker
   Virtualizer, the IMAX settings, Effect Level, Delay Time, Restorer, Center Spread and Graphic
   EQ (while the receiver offers it) changeable
-  and the others shown only. On the Listen tab: what is playing, with the HEOS music source, and while HEOS plays:
-  previous, play/pause, stop and next (previous and next not for a station), repeat (off, all,
-  one) and shuffle and the position, in two groups (track details and playback) whose
-  rows you can hide and move one by one when customising. While HEOS reports a player, the
+  and the others shown only. On the Listen tab: what is playing, in two groups (track details
+  and playback) whose parts you can hide and move one by one when customising. Track details
+  show the cover beside the title in large bold type, then the artist in normal type and the
+  album, station and music source in dimmer type; long texts wrap. A placeholder shows while a cover
+  the receiver names is loading or could not be loaded; when the receiver names none, there is
+  no cover. While HEOS
+  plays, Playback has a row of six icon buttons (previous, play/pause, stop, next, shuffle and
+  repeat), a progress bar with the time played on the left and the time left on the right (a
+  station shows the time played only), and **Library…**. Previous and next are greyed out for
+  a station; shuffle and repeat are in the accent colour while on, and repeat one shows a
+  "1". Covers may be loaded from the internet services the receiver names. While HEOS reports a player, the
   **Queue** card below it lists the whole queue with a scroll bar (more entries load as you
   scroll), marks the title playing now with ▶ and plays an entry on a double click. Drag an
   entry by its handle to move it; its **…** button offers **Play**, **Play next**, **Move to

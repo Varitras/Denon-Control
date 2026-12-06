@@ -140,14 +140,13 @@ pub enum ItemId {
     AudysseyNote,
     SoundDetail(SoundDetailKind),
     ChannelLevel(ChannelKey),
+    Cover,
     Song,
     Artist,
     Album,
     Station,
     MusicSource,
     PlaybackButtons,
-    Repeat,
-    Shuffle,
     Position,
     Queue,
     Library,
@@ -515,6 +514,7 @@ fn now_playing_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let reported = |value: fn(&denon_core::NowPlaying) -> bool| media.is_some_and(value);
     let has_source = reported(|media| media.source_name.is_some() || media.source_id.is_some());
     let track = [
+        (reported(|media| media.image_url.is_some()), ItemId::Cover),
         (reported(|media| media.song.is_some()), ItemId::Song),
         (reported(|media| media.artist.is_some()), ItemId::Artist),
         (reported(|media| media.album.is_some()), ItemId::Album),
@@ -524,14 +524,6 @@ fn now_playing_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let playback = model.state.playback.as_ref();
     let controls = [
         (playback.is_some(), ItemId::PlaybackButtons),
-        (
-            playback.is_some_and(|playback| playback.mode.is_some()),
-            ItemId::Repeat,
-        ),
-        (
-            playback.is_some_and(|playback| playback.mode.is_some()),
-            ItemId::Shuffle,
-        ),
         (
             playback.is_some_and(|playback| playback.progress.is_some()),
             ItemId::Position,
@@ -783,14 +775,13 @@ fn item_name(item: &ItemId) -> PartName {
         ItemId::Lfe => Text::Lfe,
         ItemId::AudysseyValues | ItemId::AudysseyNote => Text::Audyssey,
         ItemId::SoundDetail(kind) => sound_detail_label(*kind),
+        ItemId::Cover => Text::Cover,
         ItemId::Song => Text::Song,
         ItemId::Artist => Text::Artist,
         ItemId::Album => Text::Album,
         ItemId::Station => Text::Station,
         ItemId::MusicSource => Text::MusicSource,
         ItemId::PlaybackButtons => Text::PlaybackButtons,
-        ItemId::Repeat => Text::Repeat,
-        ItemId::Shuffle => Text::Shuffle,
         ItemId::Position => Text::Position,
         ItemId::Queue => Text::Queue,
         ItemId::Library => Text::LibraryPart,
@@ -847,14 +838,13 @@ fn every_item() -> Vec<ItemId> {
         ItemId::Lfe,
         ItemId::AudysseyValues,
         ItemId::AudysseyNote,
+        ItemId::Cover,
         ItemId::Song,
         ItemId::Artist,
         ItemId::Album,
         ItemId::Station,
         ItemId::MusicSource,
         ItemId::PlaybackButtons,
-        ItemId::Repeat,
-        ItemId::Shuffle,
         ItemId::Position,
         ItemId::Queue,
         ItemId::Library,
@@ -1065,7 +1055,9 @@ mod tests {
             song: Some("Song".to_owned()),
             artist: Some("Artist".to_owned()),
             album: Some("Album".to_owned()),
+            station: Some("Station".to_owned()),
             source_name: Some("Local Music".to_owned()),
+            image_url: Some("http://images.example/cover.jpg".to_owned()),
             ..denon_core::NowPlaying::default()
         });
         state.playback = Some(denon_core::HeosPlayback {
@@ -1093,22 +1085,33 @@ mod tests {
         assert_eq!(
             now_playing.subsections[0].items,
             [
+                ItemId::Cover,
                 ItemId::Song,
                 ItemId::Artist,
                 ItemId::Album,
+                ItemId::Station,
                 ItemId::MusicSource
             ]
         );
         assert_eq!(
             now_playing.subsections[1].items,
-            [
-                ItemId::PlaybackButtons,
-                ItemId::Repeat,
-                ItemId::Shuffle,
-                ItemId::Position,
-                ItemId::Library
-            ]
+            [ItemId::PlaybackButtons, ItemId::Position, ItemId::Library]
         );
+    }
+
+    #[test]
+    fn the_cover_is_a_part_only_with_an_image_url() {
+        let mut state = fixture_state();
+        state.media = Some(denon_core::NowPlaying {
+            song: Some("Song".to_owned()),
+            ..denon_core::NowPlaying::default()
+        });
+        let now_playing = card(
+            &model_with(2, true, state),
+            DashboardTab::Listen,
+            SectionId::NowPlaying,
+        );
+        assert_eq!(now_playing.subsections[0].items, [ItemId::Song]);
     }
 
     fn with_heos_player(queue_count: usize) -> DeviceModel {

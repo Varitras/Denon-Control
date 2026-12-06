@@ -48,10 +48,41 @@ impl Session {
         for message in self.bridge.drain() {
             self.apply(message);
         }
+        self.request_covers();
+    }
+
+    /// Asks for each cover a device names that is not known yet. A cover the bridge cannot
+    /// take is marked failed, so it is not asked for again.
+    fn request_covers(&mut self) {
+        for model in &mut self.models {
+            let Some(url) = model
+                .state
+                .media
+                .as_ref()
+                .and_then(|media| media.image_url.clone())
+            else {
+                continue;
+            };
+            if !model.covers.wants(&url) {
+                continue;
+            }
+            if let Err(error) = self.bridge.fetch_cover(&model.name, url.clone()) {
+                model.covers.receive(&url, Err(format!("{error:?}")));
+            }
+        }
     }
 
     fn apply(&mut self, message: BridgeMessage) {
         match message {
+            BridgeMessage::Cover {
+                device,
+                url,
+                result,
+            } => {
+                if let Some(model) = model_named(&mut self.models, &device) {
+                    model.covers.receive(&url, result);
+                }
+            }
             BridgeMessage::Event { device, event } => {
                 let Some(snapshot) = self.bridge.snapshot(&device) else {
                     return;
@@ -336,6 +367,8 @@ fn change_library(
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
     use denon_core::{
@@ -347,6 +380,7 @@ mod tests {
 
     use super::*;
     use crate::model::action::{ControlId, Refusal};
+    use crate::model::cover::CoverState;
     use crate::model::device::Notice;
     use crate::model::library::{LibraryFailure, LibraryView};
     use crate::model::pending::PENDING_TIMEOUT_SECONDS;
@@ -778,6 +812,73 @@ mod tests {
                 Some("B".to_owned())
             ]
         );
+    }
+
+    const NOW_PLAYING_CHANGED: &str =
+        r#"{"heos":{"command":"event/player_now_playing_changed","message":"pid=1"}}"#;
+
+    /// Serves one small PNG to every request and counts the requests.
+    fn serve_cover() -> (String, Arc<AtomicUsize>) {
+        use image::codecs::png::PngEncoder;
+        use image::{ExtendedColorType, ImageEncoder};
+        use std::io::{Read, Write};
+
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(&[200_u8; 16], 2, 2, ExtendedColorType::Rgba8)
+            .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/cover.png", listener.local_addr().unwrap());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let counter = requests.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut buffer = [0_u8; 2048];
+                let _ = stream.read(&mut buffer);
+                counter.fetch_add(1, Ordering::SeqCst);
+                let head = format!(
+                    "HTTP/1.1 200 OK
+Content-Type: image/png
+Content-Length: {}
+Connection: close
+
+",
+                    png.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&png);
+            }
+        });
+        (url, requests)
+    }
+
+    #[tokio::test]
+    async fn a_named_cover_is_fetched_once_and_kept() {
+        let (url, requests) = serve_cover();
+        let mut fixture = Fixture::online().await;
+        fixture.simulator.inject_line("SINET");
+        fixture
+            .receive_until(|session| session.models()[0].state.media.is_some())
+            .await;
+
+        fixture.simulator.set_heos_image_url(&url);
+        fixture.simulator.inject_heos_event(NOW_PLAYING_CHANGED);
+        let is_ready = |session: &Session| {
+            matches!(
+                session.models()[0].covers.state(&url),
+                Some(CoverState::Ready(_))
+            )
+        };
+        fixture.receive_until(is_ready).await;
+
+        fixture.simulator.inject_heos_event(NOW_PLAYING_CHANGED);
+        for _ in 0..10 {
+            fixture.session.receive();
+            tokio::time::sleep(WAIT_SLICE).await;
+        }
+        assert!(is_ready(&fixture.session));
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
     }
 
     #[test]

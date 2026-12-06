@@ -14,6 +14,7 @@ use denon_core::{
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
+use super::cover::CoverCache;
 use super::library::LibraryView;
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
@@ -120,6 +121,8 @@ pub struct DeviceModel {
     /// changes, so a page HEOS keeps refusing is not asked for every frame.
     queue_load_refused_at: Option<u64>,
     library_reread: bool,
+    /// The covers of the titles shown, by URL.
+    pub covers: CoverCache,
     pub connection: ConnectionState,
     /// Always the receiver's own report; a control shows this, never what was clicked.
     pub state: ReceiverState,
@@ -145,6 +148,7 @@ impl DeviceModel {
             queue_load: None,
             queue_load_refused_at: None,
             library_reread: false,
+            covers: CoverCache::default(),
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,
