@@ -399,14 +399,37 @@ fn tab_of_a_synchronising_device_says_synchronising_not_connecting() {
     ));
 }
 
+/// The language is chosen in the settings; the header no longer offers it.
 #[test]
-fn language_switch_changes_labels() {
+fn the_header_has_no_language_switch() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let harness = harness_in(vec![living_room()], Language::German, WIDE, folder.path());
+    assert!(
+        harness
+            .query_by_label(tr(Language::German, Text::LanguageGerman))
+            .is_none()
+    );
+    assert!(
+        harness
+            .query_by_label(tr(Language::German, Text::LanguageEnglish))
+            .is_none()
+    );
+}
+
+#[test]
+fn changing_the_language_in_the_settings_changes_labels() {
     let folder = tempfile::tempdir().expect("temporary folder");
     let mut harness = harness_in(vec![living_room()], Language::German, WIDE, folder.path());
     let german = tr(Language::German, Text::MainZone);
     assert!(harness.query_by_label(german).is_some());
 
-    harness.get_by_label(english(Text::LanguageEnglish)).click();
+    harness
+        .get_by_label(tr(Language::German, Text::Settings))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_label(tr(Language::German, Text::LanguageNameEnglish))
+        .click();
     harness.run_steps(SETTLE_FRAMES);
 
     assert!(harness.query_by_label(english(Text::MainZone)).is_some());

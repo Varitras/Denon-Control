@@ -238,8 +238,8 @@ and keeps its files next to the executable:
 | `denon-desktop.log` | Log; when the app starts, a file above 1 MB is first rolled to `denon-desktop.log.1`. |
 | `denon-desktop.state.toml` | The chosen language, whether names from the receiver are shown, the dashboard tab shown last, the tab to open at start, the appearance, and what you hid, put on Home or reordered (per receiver model). |
 
-The app needs no file editing, and the setup and message screens have the **DE | EN** switch
-too. Without a `config.toml` it opens the setup screen, which searches the local network by
+The app needs no file editing, and the setup and message screens have a **DE | EN** language
+switch. Without a `config.toml` it opens the setup screen, which searches the local network by
 itself and lists the receivers found with check boxes (all checked); **Apply** creates
 `config.toml` from the checked ones and starts the dashboard. When nothing is found, the screen
 offers **Search again**, reminds you to allow the firewall request Windows may have shown, and
@@ -417,8 +417,8 @@ reachable its tab shows a grey status dot (hover it for the status), its last va
 visible but dimmed with the note "Reconnecting…", and nothing is sent until the connection returns.
 
 Volume above 0 dB is refused unless **Allow loud** is on. The switch applies to the open window
-only and is never stored. The language switch **DE | EN** in the header changes the language at
-once and remembers it; the first start follows the Windows display language. **Settings** →
+only and is never stored. **Settings** → **Language** changes the language at once and
+remembers it; the first start follows the Windows display language. **Settings** →
 **Show names from the receiver** (on unless switched off, remembered like the language) shows
 the names given on the receiver: a renamed zone titles its card ("Living room (Main zone)"), a
 renamed main zone quick select slot labels its button, and hovering a slot shows its name and
