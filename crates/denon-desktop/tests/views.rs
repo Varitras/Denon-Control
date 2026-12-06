@@ -1946,6 +1946,32 @@ fn repeat_cycles_off_all_one() {
 }
 
 #[test]
+fn shuffle_button_toggles_the_mode() {
+    for (current, shown, next) in [(false, "off", true), (true, "on", false)] {
+        let mut state = playback_state(PlayState::Play, MediaKind::Track);
+        if let Some(playback) = state.playback.as_mut() {
+            playback.mode = Some(PlayMode {
+                repeat: Repeat::Off,
+                shuffle: current,
+            });
+        }
+        let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+        harness
+            .get_by_label(&format!("{}: {shown}", english(Text::Shuffle)))
+            .click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(
+            harness.state().actions.last(),
+            Some(&(
+                LIVING_ROOM.to_owned(),
+                Action::Playback(PlaybackCommand::SetShuffle(next))
+            )),
+            "{current}"
+        );
+    }
+}
+
+#[test]
 fn row_is_locked_while_a_command_is_pending() {
     let state = playback_state(PlayState::Play, MediaKind::Track);
     let mut model = device(LIVING_ROOM, 2, true, state);
@@ -1953,6 +1979,7 @@ fn row_is_locked_while_a_command_is_pending() {
     let harness = harness(vec![model], WIDE);
     assert!(button_disabled(&harness, english(Text::Pause)));
     assert!(button_disabled(&harness, english(Text::Next)));
+    assert!(button_disabled(&harness, &repeat_label(Text::RepeatOff)));
 }
 
 /// Entries `SONG_1`..; odd ones name an album. `SONG_2` plays (`playback_state`).

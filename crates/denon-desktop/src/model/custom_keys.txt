@@ -34,14 +34,13 @@ item.subwoofer_mode
 item.lfe
 item.audyssey_values
 item.audyssey_note
+item.cover
 item.song
 item.artist
 item.album
 item.station
 item.music_source
 item.playback_buttons
-item.repeat
-item.shuffle
 item.position
 item.queue
 item.library

@@ -1,4 +1,4 @@
-//! The HEOS playback rows inside "Now playing": transport buttons, repeat and shuffle and the
+//! The HEOS playback rows inside "Now playing": transport buttons (with repeat and shuffle) and the
 //! position, each a part of its own. Draws the model and reports actions, never sends.
 
 use denon_core::{
@@ -7,7 +7,7 @@ use denon_core::{
 use eframe::egui::{RichText, Ui};
 
 use super::theme::Tokens;
-use super::widgets::{toggle_row, value_row};
+use super::widgets::value_row;
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::steps;
@@ -17,8 +17,6 @@ use crate::text::{Language, Text, tr};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaybackPart {
     Buttons,
-    Repeat,
-    Shuffle,
     Position,
 }
 
@@ -46,16 +44,6 @@ pub fn show_part(
                         RichText::new(tr(language, Text::NotForStation)).color(tokens.text_dim);
                     ui.label(note);
                 }
-            });
-        }
-        PlaybackPart::Repeat => {
-            ui.add_enabled_ui(!pending, |ui| {
-                repeat_button(ui, playback, language, actions)
-            });
-        }
-        PlaybackPart::Shuffle => {
-            ui.add_enabled_ui(!pending, |ui| {
-                shuffle_row(ui, playback, pending, language, actions)
             });
         }
         PlaybackPart::Position => {
@@ -120,43 +108,33 @@ fn transport_row(
                 actions.push(Action::Playback(command));
             }
         }
+        let Some(mode) = playback.mode else {
+            return;
+        };
+        let shuffle_value = if mode.shuffle {
+            Text::ShuffleOn
+        } else {
+            Text::ShuffleOff
+        };
+        let shuffle_text = format!(
+            "{}: {}",
+            tr(language, Text::Shuffle),
+            tr(language, shuffle_value)
+        );
+        if ui.button(shuffle_text).clicked() {
+            actions.push(Action::Playback(PlaybackCommand::SetShuffle(!mode.shuffle)));
+        }
+        let repeat_text = format!(
+            "{}: {}",
+            tr(language, Text::Repeat),
+            tr(language, repeat_name(mode.repeat))
+        );
+        if ui.button(repeat_text).clicked() {
+            actions.push(Action::Playback(PlaybackCommand::SetRepeat(
+                steps::next_repeat(mode.repeat),
+            )));
+        }
     });
-}
-
-fn repeat_button(
-    ui: &mut Ui,
-    playback: &HeosPlayback,
-    language: Language,
-    actions: &mut Vec<Action>,
-) {
-    let Some(mode) = playback.mode else {
-        return;
-    };
-    let repeat_text = format!(
-        "{}: {}",
-        tr(language, Text::Repeat),
-        tr(language, repeat_name(mode.repeat))
-    );
-    if ui.button(repeat_text).clicked() {
-        actions.push(Action::Playback(PlaybackCommand::SetRepeat(
-            steps::next_repeat(mode.repeat),
-        )));
-    }
-}
-
-fn shuffle_row(
-    ui: &mut Ui,
-    playback: &HeosPlayback,
-    pending: bool,
-    language: Language,
-    actions: &mut Vec<Action>,
-) {
-    let Some(mode) = playback.mode else {
-        return;
-    };
-    if let Some(shuffle) = toggle_row(ui, tr(language, Text::Shuffle), mode.shuffle, pending) {
-        actions.push(Action::Playback(PlaybackCommand::SetShuffle(shuffle)));
-    }
 }
 
 fn repeat_name(repeat: Repeat) -> Text {

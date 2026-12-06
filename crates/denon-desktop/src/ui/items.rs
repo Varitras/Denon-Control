@@ -336,15 +336,14 @@ pub fn draw_item(
         ItemId::SoundDetail(_) => sound::sound_detail_row(ui, model, language, item, actions),
         ItemId::ChannelLevel(key) => sound::channel_level_row(ui, model, language, key, actions),
         ItemId::MusicSource => sound::music_source_row(ui, model, language),
+        ItemId::Cover => {
+            ui.label(tr(language, Text::Cover));
+        }
         ItemId::Song | ItemId::Artist | ItemId::Album | ItemId::Station => {
             sound::track_row(ui, model, language, item);
         }
         ItemId::PlaybackButtons => {
             sound::playback_part(ui, model, language, PlaybackPart::Buttons, actions)
-        }
-        ItemId::Repeat => sound::playback_part(ui, model, language, PlaybackPart::Repeat, actions),
-        ItemId::Shuffle => {
-            sound::playback_part(ui, model, language, PlaybackPart::Shuffle, actions)
         }
         ItemId::Position => {
             sound::playback_part(ui, model, language, PlaybackPart::Position, actions)
