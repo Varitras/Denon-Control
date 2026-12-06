@@ -206,8 +206,12 @@ fn entry_menu(
     let label = format!("{}: {}", tr(language, Text::QueueEntryActions), row.title);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &label));
     let visuals = ui.style().interact(&response);
-    ui.painter()
-        .rect_filled(rect, visuals.corner_radius, visuals.bg_fill);
+    // Only under the pointer: a resting fill in the card colour stood out on the playing row.
+    let active = response.hovered() || response.is_pointer_button_down_on();
+    if active {
+        ui.painter()
+            .rect_filled(rect, visuals.corner_radius, visuals.bg_fill);
+    }
     ui.painter().text(
         rect.center(),
         eframe::egui::Align2::CENTER_CENTER,

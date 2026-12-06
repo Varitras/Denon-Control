@@ -1,7 +1,7 @@
 //! Draws a section or an item of the dashboard layout by its identity; which ones apply is
 //! decided in `model::layout`.
 
-use denon_core::Zone;
+use denon_core::{ConnectionState, Zone};
 use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
 
 use super::cover::cover;
@@ -144,7 +144,9 @@ fn section_contents(
     section: &Section,
     actions: &mut Vec<Action>,
 ) {
-    let idle = section.id == SectionId::NowPlaying && model.state.media.is_none();
+    // Only a connected receiver's missing media means nothing plays; otherwise it is not known.
+    let connected = model.connection == ConnectionState::Online;
+    let idle = section.id == SectionId::NowPlaying && connected && model.state.media.is_none();
     if idle && !edit.editing {
         let tokens = Tokens::get(ui.ctx());
         let note = RichText::new(tr(view.language, Text::NothingPlaying)).color(tokens.text_dim);

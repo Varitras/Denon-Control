@@ -6625,7 +6625,7 @@ fn a_resting_entry_menu_button_paints_no_background() {
         rects(&clipped.shape, &mut painted);
     }
     assert!(
-        !painted.iter().any(|rect| *rect == button),
+        !painted.contains(&button),
         "filled background at {button:?}"
     );
 }
