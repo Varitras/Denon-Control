@@ -36,7 +36,7 @@ pub(crate) struct DeviceHttp {
 
 impl DeviceHttp {
     pub(crate) fn new(host: &str, ports: DevicePorts) -> Result<Self, Error> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(crate::tls::ring_provider());
         let verifier = ConfiguredHostVerifier {
             host: host.to_owned(),
             provider: Arc::clone(&provider),

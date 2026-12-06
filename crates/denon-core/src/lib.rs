@@ -15,6 +15,7 @@ mod queue;
 mod simulator;
 mod tcp_connect;
 mod telnet_io;
+mod tls;
 mod volume_guard;
 
 #[cfg(feature = "test-support")]
