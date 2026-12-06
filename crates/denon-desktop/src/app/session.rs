@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use denon_core::{Command, KnownSoundModeCategory, LibrarySection, PlaybackCommand};
 
-use crate::bridge::{Bridge, BridgeMessage};
+use crate::bridge::{Bridge, BridgeMessage, SubmitError};
 use crate::model::action::{Action, Outcome};
 use crate::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
@@ -83,6 +83,15 @@ impl Session {
                 model.on_result(request, result);
                 if let Some(section) = model.take_library_reread() {
                     self.read_library(&device, section);
+                }
+            }
+            BridgeMessage::QueueResult {
+                device,
+                request,
+                result,
+            } => {
+                if let Some(model) = model_named(&mut self.models, &device) {
+                    model.on_queue_result(request, result);
                 }
             }
             BridgeMessage::Library {
@@ -239,6 +248,14 @@ impl Session {
                 Outcome::Library { change, request } => {
                     change_library(&self.bridge, model, request, change);
                 }
+                Outcome::Queue { command, request } => {
+                    let handed = self.bridge.control_queue(&model.name, request, command);
+                    hand_over(model, request, handed);
+                }
+                Outcome::ExtendQueue { request } => {
+                    let handed = self.bridge.extend_queue(&model.name, request);
+                    hand_over(model, request, handed);
+                }
                 Outcome::Deferred | Outcome::Dropped | Outcome::Refused => {}
             }
         }
@@ -281,6 +298,13 @@ fn select_entry(
 ) {
     if let Err(error) = bridge.select_sound_mode_entry(&model.name, request, category, name) {
         tracing::warn!(device = %model.name, ?error, "menu selection not handed to the bridge");
+        model.not_sent(request);
+    }
+}
+
+fn hand_over(model: &mut DeviceModel, request: RequestId, handed: Result<(), SubmitError>) {
+    if let Err(error) = handed {
+        tracing::warn!(device = %model.name, ?error, "queue request not handed to the bridge");
         model.not_sent(request);
     }
 }

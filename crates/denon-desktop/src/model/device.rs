@@ -112,6 +112,10 @@ pub struct DeviceModel {
     pub sources: Option<SourcesView>,
     /// The pending request that changes the favourites; its success re-reads a shown list.
     favourites_change: Option<RequestId>,
+    /// Queue requests answered with the revision whose snapshot ends their wait.
+    queue_waits: Vec<(RequestId, u64)>,
+    /// The pending page load: its refusal is logged, not shown.
+    queue_load: Option<RequestId>,
     library_reread: bool,
     pub connection: ConnectionState,
     /// Always the receiver's own report; a control shows this, never what was clicked.
@@ -134,6 +138,8 @@ impl DeviceModel {
             library: None,
             sources: None,
             favourites_change: None,
+            queue_waits: Vec::new(),
+            queue_load: None,
             library_reread: false,
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
@@ -168,7 +174,10 @@ impl DeviceModel {
             self.progress_anchor = None;
         }
         match event {
-            Event::Changed(_) | Event::StateReset => self.resync(snapshot()),
+            Event::Changed(_) | Event::StateReset => {
+                self.resync(snapshot());
+                self.end_queue_waits();
+            }
             Event::Connection(connection) => self.set_connection(*connection),
             Event::UnrecognisedLine(_) => {}
         }
@@ -450,6 +459,22 @@ impl DeviceModel {
             }
             return Outcome::Library { change, request };
         }
+        if let Action::Queue(command) = action {
+            let request =
+                self.pending
+                    .register_with_timeout(ControlId::Queue, now, HEOS_TIMEOUT_SECONDS);
+            return Outcome::Queue {
+                command: command.clone(),
+                request,
+            };
+        }
+        if *action == Action::ExtendQueue {
+            let request =
+                self.pending
+                    .register_with_timeout(ControlId::QueueLoad, now, HEOS_TIMEOUT_SECONDS);
+            self.queue_load = Some(request);
+            return Outcome::ExtendQueue { request };
+        }
         if let Action::Playback(command) = action {
             let request =
                 self.pending
@@ -575,6 +600,41 @@ impl DeviceModel {
     pub fn not_sent(&mut self, request_id: RequestId) {
         self.cancel_pending(request_id);
         self.notice = Some(Notice::Unreachable);
+    }
+
+    /// A queue request is done once the snapshot shows the revision it was answered with, in
+    /// whichever order the answer and the snapshot arrive; a failed page load is only logged.
+    pub fn on_queue_result(&mut self, request_id: RequestId, result: Result<u64, Error>) {
+        let is_page_load = self.queue_load == Some(request_id);
+        if is_page_load {
+            self.queue_load = None;
+        }
+        match result {
+            Ok(revision) => {
+                self.queue_waits.push((request_id, revision));
+                self.end_queue_waits();
+            }
+            Err(error) if is_page_load => {
+                tracing::warn!(%error, "next queue page not read");
+                self.pending.answer(request_id);
+            }
+            Err(error) => self.on_result(request_id, Err(error)),
+        }
+    }
+
+    fn end_queue_waits(&mut self) {
+        let shown = self
+            .state
+            .playback
+            .as_ref()
+            .map_or(0, |playback| playback.queue_revision);
+        let (done, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue_waits)
+            .into_iter()
+            .partition(|(_, revision)| *revision <= shown);
+        self.queue_waits = waiting;
+        for (request_id, _) in done {
+            self.on_result(request_id, Ok(()));
+        }
     }
 
     /// Answers one request. The control shows `state` again either way: the receiver's value is

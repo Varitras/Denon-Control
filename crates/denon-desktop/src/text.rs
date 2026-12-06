@@ -405,6 +405,18 @@ texts! {
     AddToQueue => ("Ans Ende der Warteschlange", "Add to queue"),
     ReplaceQueue => ("Warteschlange ersetzen", "Replace queue"),
     MoreActions => ("…", "…"),
+    QueueTitle => ("Titel", "title"),
+    QueueTitles => ("Titel", "titles"),
+    QueueEmpty => ("Die Warteschlange ist leer.", "The queue is empty."),
+    QueueSave => ("Speichern …", "Save…"),
+    QueueSaveName => ("Name der Playlist", "Playlist name"),
+    QueueSaveConfirm => ("Speichern", "Save"),
+    QueueClear => ("Leeren", "Clear"),
+    QueueClearConfirm => ("Warteschlange leeren?", "Clear the queue?"),
+    QueuePlay => ("Abspielen", "Play"),
+    QueueMoveToEnd => ("Ans Ende", "Move to end"),
+    QueueRemove => ("Entfernen", "Remove"),
+    UnknownTitle => ("Unbekannter Titel", "Unknown title"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {

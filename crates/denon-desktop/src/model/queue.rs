@@ -1,3 +1,109 @@
+//! The queue card's view of the HEOS queue and the edits its gestures mean. qids are the
+//! places in the queue (measured 2026-12-06), so move targets come from qids, never from the
+//! row a list happens to show.
+
+use denon_core::{MediaKind, QueueCommand};
+
+use super::device::DeviceModel;
+use crate::text::{Language, Text, tr};
+
+const DETAIL_SEPARATOR: &str = " · ";
+const SINGLE: usize = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueRow {
+    pub queue_id: i64,
+    pub title: String,
+    /// "artist · album", the parts HEOS named.
+    pub details: Option<String>,
+    pub playing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueView {
+    /// Entries read so far; rows are built only for those drawn.
+    pub loaded: usize,
+    pub count: usize,
+    /// The qid of the entry playing now.
+    pub playing: Option<i64>,
+    pub can_load_more: bool,
+}
+
+/// `None` while HEOS reports no player of the receiver.
+pub fn queue_view(model: &DeviceModel) -> Option<QueueView> {
+    let playback = model.state.playback.as_ref()?;
+    Some(QueueView {
+        loaded: playback.queue.len(),
+        count: playback.queue_count,
+        playing: playing_queue_id(model),
+        can_load_more: !playback.queue_complete,
+    })
+}
+
+pub fn queue_row(model: &DeviceModel, index: usize, language: Language) -> Option<QueueRow> {
+    let entry = model.state.playback.as_ref()?.queue.get(index)?;
+    let title = entry
+        .song
+        .clone()
+        .unwrap_or_else(|| tr(language, Text::UnknownTitle).to_owned());
+    let details: Vec<&str> = [entry.artist.as_deref(), entry.album.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    Some(QueueRow {
+        queue_id: entry.queue_id,
+        title,
+        details: (!details.is_empty()).then(|| details.join(DETAIL_SEPARATOR)),
+        playing: playing_queue_id(model) == Some(entry.queue_id),
+    })
+}
+
+/// A station reports a qid too (fixture `heos_now_playing.json`) while no queue entry plays.
+fn playing_queue_id(model: &DeviceModel) -> Option<i64> {
+    let media = model.state.media.as_ref()?;
+    if media.kind == Some(MediaKind::Station) {
+        return None;
+    }
+    media.queue_id
+}
+
+/// Dropping entry `queue_id` in front of the entry `before` (the last qid + 1 for the end).
+pub fn move_for_drop(queue_id: i64, before: i64) -> Option<QueueCommand> {
+    let gap = before - 1;
+    let to = if queue_id <= gap { gap } else { gap + 1 };
+    moved(queue_id, to)
+}
+
+/// Behind the entry playing now.
+pub fn play_next(queue_id: i64, playing: Option<i64>) -> Option<QueueCommand> {
+    let playing = playing?;
+    let to = if queue_id > playing {
+        playing + 1
+    } else {
+        playing
+    };
+    moved(queue_id, to)
+}
+
+pub fn move_to_end(queue_id: i64, count: usize) -> Option<QueueCommand> {
+    moved(queue_id, i64::try_from(count).ok()?)
+}
+
+/// The moved entry ends at position `to`; staying in place is no command.
+fn moved(queue_id: i64, to: i64) -> Option<QueueCommand> {
+    (to != queue_id).then_some(QueueCommand::Move { queue_id, to })
+}
+
+/// "1 title", "12 titles".
+pub fn queue_titles(language: Language, count: usize) -> String {
+    let noun = if count == SINGLE {
+        Text::QueueTitle
+    } else {
+        Text::QueueTitles
+    };
+    format!("{count} {}", tr(language, noun))
+}
+
 #[cfg(test)]
 mod tests {
     use denon_core::{
@@ -56,14 +162,16 @@ mod tests {
     }
 
     fn model(queue: Vec<QueueEntry>, media: Option<NowPlaying>) -> DeviceModel {
-        let mut state = ReceiverState::default();
-        state.media = media;
-        state.playback = Some(HeosPlayback {
-            queue_count: queue.len(),
-            queue_complete: true,
-            queue,
-            ..HeosPlayback::default()
-        });
+        let state = ReceiverState {
+            media,
+            playback: Some(HeosPlayback {
+                queue_count: queue.len(),
+                queue_complete: true,
+                queue,
+                ..HeosPlayback::default()
+            }),
+            ..ReceiverState::default()
+        };
         DeviceModel::from_snapshot(
             "Test",
             Snapshot {

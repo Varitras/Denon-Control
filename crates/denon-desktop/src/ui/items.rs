@@ -81,6 +81,7 @@ fn section_look(id: SectionId, as_card: bool) -> SectionLook {
         SectionId::ListenSound
         | SectionId::Sound
         | SectionId::NowPlaying
+        | SectionId::Queue
         | SectionId::Signal
         | SectionId::Device => SectionLook::Card,
     }
@@ -144,6 +145,7 @@ fn section_title(id: SectionId, names_listen: bool, as_card: bool) -> Option<Tex
         SectionId::ListenSound if names_listen => Some(Text::ListenSoundOnHome),
         SectionId::ListenSound | SectionId::Sound => Some(Text::Sound),
         SectionId::NowPlaying => Some(Text::NowPlaying),
+        SectionId::Queue => Some(Text::Queue),
         SectionId::Signal => Some(Text::Signal),
         SectionId::Device => Some(Text::Device),
         SectionId::SoundDetails => Some(Text::SoundDetails),

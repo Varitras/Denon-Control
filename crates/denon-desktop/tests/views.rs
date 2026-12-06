@@ -1960,17 +1960,6 @@ fn queue_expands_with_more_line() {
 }
 
 #[test]
-fn no_queue_section_when_the_queue_is_empty() {
-    let state = playback_state(PlayState::Play, MediaKind::Station);
-    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
-    assert!(
-        harness
-            .query_by_label_contains(english(Text::Queue))
-            .is_none()
-    );
-}
-
-#[test]
 fn position_shows_minutes_and_seconds() {
     let state = playback_state(PlayState::Pause, MediaKind::Track);
     let track = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);

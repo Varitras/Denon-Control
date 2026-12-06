@@ -11,6 +11,7 @@ section.listen_sound
 section.now_playing
 section.track_details
 section.playback
+section.queue
 section.sound
 section.audyssey
 section.sound_details

@@ -172,6 +172,7 @@ pub enum SectionId {
     NowPlaying,
     TrackDetails,
     Playback,
+    Queue,
     Sound,
     Audyssey,
     SoundDetails,
@@ -184,7 +185,7 @@ pub enum SectionId {
 
 impl SectionId {
     #[cfg(test)]
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::SignalLine,
         Self::MainZone,
         Self::Zone2,
@@ -192,6 +193,7 @@ impl SectionId {
         Self::NowPlaying,
         Self::TrackDetails,
         Self::Playback,
+        Self::Queue,
         Self::Sound,
         Self::Audyssey,
         Self::SoundDetails,
@@ -413,7 +415,10 @@ fn columns(model: &DeviceModel, tab: DashboardTab, scope: LayoutScope) -> Vec<Ve
                 zone_section(model, Zone::Main, scope),
                 listen_sound_section(model),
             ],
-            vec![now_playing_section(model, scope)],
+            [now_playing_section(model, scope)]
+                .into_iter()
+                .chain(queue_section(model, scope))
+                .collect(),
         ],
         DashboardTab::Sound => vec![vec![sound_section(model, scope)], Vec::new()],
         DashboardTab::Signal => vec![vec![signal_section(model, scope)], Vec::new()],
@@ -531,10 +536,6 @@ fn now_playing_section(model: &DeviceModel, scope: LayoutScope) -> Section {
             playback.is_some_and(|playback| playback.progress.is_some()),
             ItemId::Position,
         ),
-        (
-            playback.is_some_and(|playback| playback.queue_count > 0),
-            ItemId::Queue,
-        ),
         (true, ItemId::Library),
     ];
     let group = |id: SectionId, rows: &[(bool, ItemId)]| {
@@ -557,6 +558,15 @@ fn now_playing_section(model: &DeviceModel, scope: LayoutScope) -> Section {
         items: Vec::new(),
         subsections,
     }
+}
+
+/// The queue as a card of its own, shown while HEOS reports a player, also
+/// when the queue is empty.
+fn queue_section(model: &DeviceModel, scope: LayoutScope) -> Option<Section> {
+    let has_player = model.state.playback.is_some();
+    scope
+        .keeps(has_player)
+        .then(|| Section::new(SectionId::Queue, vec![ItemId::Queue]))
 }
 
 fn sound_section(model: &DeviceModel, scope: LayoutScope) -> Section {
@@ -736,6 +746,7 @@ fn section_name(section: SectionId) -> Text {
         SectionId::NowPlaying => Text::NowPlaying,
         SectionId::TrackDetails => Text::TrackDetails,
         SectionId::Playback => Text::Playback,
+        SectionId::Queue => Text::Queue,
         SectionId::Audyssey => Text::Audyssey,
         SectionId::SoundDetails => Text::SoundDetails,
         SectionId::ChannelLevels => Text::ChannelLevels,
