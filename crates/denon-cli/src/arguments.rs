@@ -250,6 +250,11 @@ pub enum Action {
     /// Save the playing station as a HEOS favourite, or remove one
     #[command(subcommand)]
     Favourite(FavouriteAction),
+    /// Show the HEOS queue, or play, remove, move, clear or save it
+    Queue {
+        #[command(subcommand)]
+        action: Option<QueueEdit>,
+    },
     /// Read-only queries
     #[command(subcommand)]
     Read(ReadAction),
@@ -344,6 +349,32 @@ pub enum PlayItem {
         #[arg(long)]
         replace: bool,
     },
+}
+
+/// The numbers are those `queue` lists; they change after every move or removal.
+#[derive(Debug, Subcommand)]
+pub enum QueueEdit {
+    /// Play entry <NUMBER>
+    Play {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+    },
+    /// Remove entry <NUMBER>
+    Remove {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+    },
+    /// Move entry <NUMBER> so it becomes entry <TO>
+    Move {
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        number: i64,
+        #[arg(value_parser = clap::value_parser!(i64).range(1..))]
+        to: i64,
+    },
+    /// Remove every entry; playback stops
+    Clear,
+    /// Save the queue as a HEOS playlist named <NAME>
+    Save { name: String },
 }
 
 #[derive(Debug, Subcommand)]

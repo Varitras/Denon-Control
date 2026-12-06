@@ -208,6 +208,11 @@ async fn execute(
             )
             .await?;
         }
+        Action::Queue { action } => {
+            let (_, _, selection) = configured(cli, environment)?;
+            let device = single_device(selection)?;
+            execute::queue(connector, &device, action.as_ref(), cli.json, stdout).await?;
+        }
         Action::Favourite(action) => {
             let (_, _, selection) = configured(cli, environment)?;
             let device = single_device(selection)?;
