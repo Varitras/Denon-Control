@@ -7110,3 +7110,17 @@ fn the_reading_spinner_is_named() {
             .all(|node| node.accesskit_node().label().as_deref() == Some(note))
     );
 }
+
+/// A greyed-out part is not in the arrangement, so once hidden it could not be shown again until
+/// it applies; its menu offers no Hide.
+#[test]
+fn a_greyed_out_part_offers_no_hide() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut harness = harness_with_appearance(device, "show_unavailable = true");
+    open_tab(&mut harness, Text::TabZone2);
+    right_click(&mut harness, english(Text::Mute));
+    assert!(harness.query_by_label(english(Text::CustomiseMenu)).is_some());
+    assert!(harness.query_by_label(english(Text::Hide)).is_none());
+}
