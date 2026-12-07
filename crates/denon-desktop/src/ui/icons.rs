@@ -46,9 +46,20 @@ const LOCK: char = '\u{EAE2}';
 const DIALOGUE: char = '\u{EAED}';
 const DELAY: char = '\u{EA70}';
 const RESTORER: char = '\u{F6D7}';
+const BASS: char = '\u{EC88}';
+const TREBLE: char = '\u{EC8B}';
+const LOW_FREQUENCY: char = '\u{ECD5}';
+const LOUDNESS: char = '\u{EB4F}';
+const MOVIE: char = '\u{EAFA}';
+const SPREAD: char = '\u{EB59}';
+const VIRTUAL: char = '\u{FA97}';
+const EQUALISER: char = '\u{EC37}';
+const CURVE: char = '\u{EA5C}';
+const COMPRESSION: char = '\u{EA29}';
+const LEVEL: char = '\u{EED2}';
 
 /// Every symbol above, for the subset font and its test.
-pub const ALL: [char; 38] = [
+pub const ALL: [char; 49] = [
     DEVICE_MENU,
     CUSTOMISE,
     SETTINGS,
@@ -87,10 +98,21 @@ pub const ALL: [char; 38] = [
     DIALOGUE,
     DELAY,
     RESTORER,
+    BASS,
+    TREBLE,
+    LOW_FREQUENCY,
+    LOUDNESS,
+    MOVIE,
+    SPREAD,
+    VIRTUAL,
+    EQUALISER,
+    CURVE,
+    COMPRESSION,
+    LEVEL,
 ];
 
-/// The symbol of a row label. Only labels whose symbol says something get one; the others
-/// (bass, treble, levels, the Audyssey and surround parameters) keep the symbol's room empty.
+/// The symbol of a row label. Rows named by data (a channel, a speaker) get none; so does the
+/// Audyssey LFC switch, whose name says nothing a symbol could.
 pub fn for_text(text: Text) -> Option<char> {
     let symbol = match text {
         Text::Power => POWER,
@@ -100,8 +122,11 @@ pub fn for_text(text: Text) -> Option<char> {
         Text::QuickSelect => QUICK_SELECT,
         Text::SleepTimer => SLEEP,
         Text::SoundMode | Text::MusicSource => MUSIC,
-        Text::DiracSlot => ROOM,
+        Text::DiracSlot | Text::ContainmentAmount => ROOM,
         Text::ToneControl => SOUND,
+        Text::Bass => BASS,
+        Text::Treble => TREBLE,
+        Text::Lfe => LOW_FREQUENCY,
         Text::Zone2
         | Text::Zone2Channels
         | Text::Subwoofer
@@ -109,20 +134,33 @@ pub fn for_text(text: Text) -> Option<char> {
         | Text::ChannelLayout
         | Text::FrontLeft
         | Text::FrontRight => SPEAKER,
-        Text::DiracFilter | Text::HighPassFilter => FILTER,
+        Text::DiracFilter | Text::HighPassFilter | Text::ImaxHighPass | Text::ImaxLowPass => FILTER,
         Text::EcoMode => ECO,
         Text::Dimmer => DIMMER,
         Text::AutoStandby => STANDBY,
         Text::InputFormat => SIGNAL,
         Text::InputResolution | Text::OutputResolution => PICTURE,
+        Text::HdmiAudio | Text::HdmiAudioOutput => PLUG,
         Text::AirPlay => CAST,
         Text::SpotifyConnect => SPOTIFY,
         Text::BluetoothOutput => BLUETOOTH,
         Text::MenuLock | Text::SetupLock => LOCK,
-        Text::DialogueEnhancer => DIALOGUE,
-        Text::AudioDelay => DELAY,
+        Text::DialogueEnhancer | Text::DialogControl => DIALOGUE,
+        Text::AudioDelay | Text::BassSync | Text::DelayTime => DELAY,
         Text::HeadphoneEq => LISTEN,
         Text::Restorer => RESTORER,
+        Text::DynamicEq => CURVE,
+        Text::DynamicVolume | Text::LoudnessManagement => LOUDNESS,
+        Text::MultEq | Text::GraphicEq => EQUALISER,
+        Text::ReferenceLevel | Text::EffectLevel => LEVEL,
+        Text::CinemaEq | Text::Imax | Text::ImaxAudio | Text::ImaxSubwooferOutput => MOVIE,
+        Text::DynamicCompression => COMPRESSION,
+        Text::CenterSpread => SPREAD,
+        Text::SpeakerVirtualizer
+        | Text::NeuralX
+        | Text::AuroMaticPreset
+        | Text::AuroMaticStrength
+        | Text::AuroMaticMode => VIRTUAL,
         _ => return None,
     };
     Some(symbol)
