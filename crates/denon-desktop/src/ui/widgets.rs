@@ -679,7 +679,8 @@ impl<'a> From<&'a String> for RowLabel<'a> {
 }
 
 /// The dimmed label of a row as the label style asks: symbol and text, the symbol alone (named
-/// and explained by its text), or the text alone. A row without a symbol always shows its text.
+/// and explained by its text), or the text alone. A dashboard row without a symbol of its own
+/// gets the generic one; any other row without a symbol always shows its text.
 pub fn row_label(ui: &mut Ui, label: RowLabel) -> Response {
     let tokens = Tokens::get(ui.ctx());
     let style = labels(ui.ctx());
@@ -795,7 +796,6 @@ mod tests {
     /// A setting row without a symbol of its own showed an empty gap; it gets a plain point.
     #[test]
     fn a_row_without_its_own_symbol_draws_the_generic_one() {
-        const GENERIC: char = '\u{EB0C}';
         fn texts(shape: &Shape, out: &mut String) {
             match shape {
                 Shape::Text(text) => out.push_str(text.galley.text()),
@@ -817,7 +817,7 @@ mod tests {
         for clipped in &output.shapes {
             texts(&clipped.shape, &mut painted);
         }
-        assert!(painted.contains(GENERIC), "{painted:?}");
+        assert!(painted.contains(icons::GENERIC), "{painted:?}");
     }
 
     #[test]

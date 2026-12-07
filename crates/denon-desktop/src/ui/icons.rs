@@ -234,26 +234,7 @@ pub fn signal(value: SignalValue) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{Context, FontId, RawInput};
-
     use super::*;
-    use crate::ui::theme::install_fonts;
-
-    /// The subset holds only the listed codepoints; a symbol added here without rebuilding it
-    /// would draw as an empty box.
-    #[test]
-    fn every_symbol_has_its_glyph_in_the_subset() {
-        let ctx = Context::default();
-        install_fonts(&ctx);
-        ctx.run_ui(RawInput::default(), |_| {})
-            .textures_delta
-            .clear();
-        let font = FontId::proportional(13.0);
-        for symbol in ALL {
-            let found = ctx.fonts_mut(|fonts| fonts.has_glyph(&font, symbol));
-            assert!(found, "U+{:04X}", u32::from(symbol));
-        }
-    }
 
     #[test]
     fn a_renamed_or_unknown_source_keeps_a_symbol_by_its_token() {

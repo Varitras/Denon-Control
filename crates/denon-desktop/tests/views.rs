@@ -36,6 +36,7 @@ use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::{StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
+use denon_desktop::ui::icons;
 use denon_desktop::ui::layout::CARD_WIDTH;
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::Tokens;
@@ -6690,8 +6691,8 @@ fn the_tabs_draw_their_symbols() {
 
 #[test]
 fn zone_rows_draw_their_symbols() {
-    const POWER: char = '\u{EB0D}';
-    const SLEEP: char = '\u{EAF8}';
+    const POWER: char = icons::POWER;
+    const SLEEP: char = icons::SLEEP;
     let harness = harness(vec![living_room()], WIDE);
     let texts = painted_texts(&harness);
     assert!(texts.contains(POWER) && texts.contains(SLEEP), "{texts:?}");
@@ -6706,12 +6707,19 @@ fn the_source_shows_the_symbol_of_its_kind() {
     assert!(painted_texts(&harness).contains(DISC));
 }
 
+/// The Signal tab draws the same symbol, so the chip is told apart by the count.
 #[test]
 fn signal_chips_draw_the_kind_of_value() {
-    const INPUT_FORMAT: char = '\u{ECD4}';
-    let harness = harness_for(playing_state());
-    assert!(painted_texts(&harness).contains(INPUT_FORMAT));
-    assert!(harness.query_by_label("Dolby Atmos").is_some());
+    let symbols = |state: ReceiverState| {
+        let harness = harness_for(state);
+        painted_texts(&harness)
+            .chars()
+            .filter(|c| Some(*c) == icons::signal(SignalValue::InputFormat))
+            .count()
+    };
+    let mut without = playing_state();
+    without.signal.input_format = None;
+    assert_eq!(symbols(playing_state()), symbols(without) + 1);
 }
 
 /// With a symbol before each source the choices shrank to their text, and the chosen one was
@@ -6776,8 +6784,8 @@ fn settings_button_width(harness: &Harness<'_, Fixture>) -> f32 {
 #[test]
 fn text_labels_draw_no_symbols() {
     const LISTEN: char = '\u{EABD}';
-    const POWER: char = '\u{EB0D}';
-    const SETTINGS: char = '\u{EB20}';
+    const POWER: char = icons::POWER;
+    const SETTINGS: char = icons::SETTINGS;
     let harness = harness_with_labels("text");
     let texts = painted_texts(&harness);
     for symbol in [LISTEN, POWER, SETTINGS] {

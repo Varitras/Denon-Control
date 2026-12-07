@@ -272,6 +272,26 @@ fn contrast(first: f32, second: f32) -> f32 {
     (first.max(second) + CONTRAST_OFFSET) / (first.min(second) + CONTRAST_OFFSET)
 }
 
+const TEXT_FONTS: [(&str, &[u8]); 4] = [
+    (
+        FONT_REGULAR,
+        include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
+    ),
+    (
+        FONT_MEDIUM,
+        include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
+    ),
+    (
+        FONT_SEMI_BOLD,
+        include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+    ),
+    (
+        FONT_MONOSPACE,
+        include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
+    ),
+];
+const ICON_FONT: &[u8] = include_bytes!("../../assets/fonts/TablerIcons-subset.ttf");
+
 fn embedded(name: &str, bytes: &'static [u8], fonts: &mut FontDefinitions) {
     fonts
         .font_data
@@ -283,31 +303,10 @@ fn embedded(name: &str, bytes: &'static [u8], fonts: &mut FontDefinitions) {
 /// the next pass.
 pub fn install_fonts(ctx: &Context) {
     let mut fonts = FontDefinitions::empty();
-    embedded(
-        FONT_REGULAR,
-        include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
-        &mut fonts,
-    );
-    embedded(
-        FONT_MEDIUM,
-        include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
-        &mut fonts,
-    );
-    embedded(
-        FONT_SEMI_BOLD,
-        include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
-        &mut fonts,
-    );
-    embedded(
-        FONT_MONOSPACE,
-        include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
-        &mut fonts,
-    );
-    embedded(
-        FONT_ICONS,
-        include_bytes!("../../assets/fonts/TablerIcons-subset.ttf"),
-        &mut fonts,
-    );
+    for (name, bytes) in TEXT_FONTS {
+        embedded(name, bytes, &mut fonts);
+    }
+    embedded(FONT_ICONS, ICON_FONT, &mut fonts);
     let families = [
         (FontFamily::Proportional, FONT_REGULAR),
         (FontFamily::Monospace, FONT_MONOSPACE),
@@ -469,6 +468,37 @@ mod tests {
 
     use super::*;
     use crate::text::{Language, Text, tr};
+
+    /// Whether the font `bytes` alone draws `symbol`.
+    fn draws(bytes: &'static [u8], symbol: char) -> bool {
+        let mut fonts = FontDefinitions::empty();
+        embedded("only", bytes, &mut fonts);
+        fonts
+            .families
+            .insert(FontFamily::Proportional, vec!["only".to_owned()]);
+        let ctx = Context::default();
+        ctx.set_fonts(fonts);
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        ctx.fonts_mut(|all| all.has_glyph(&FontId::proportional(13.0), symbol))
+    }
+
+    /// The symbol font comes last in every family; a text font that also had one of the
+    /// private-use codepoints would draw its own glyph instead. Inter has some in the same range.
+    #[test]
+    fn only_the_symbol_font_draws_the_symbols() {
+        for symbol in crate::ui::icons::ALL {
+            let code = u32::from(symbol);
+            for (name, bytes) in TEXT_FONTS {
+                assert!(!draws(bytes, symbol), "U+{code:04X} also in {name}");
+            }
+            assert!(
+                draws(ICON_FONT, symbol),
+                "U+{code:04X} missing in the subset"
+            );
+        }
+    }
 
     /// Symbols the widgets draw themselves, outside the translated texts.
     const WIDGET_SYMBOLS: &str = "−+…·°|–";
