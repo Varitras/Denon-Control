@@ -7121,6 +7121,43 @@ fn a_greyed_out_part_offers_no_hide() {
     let mut harness = harness_with_appearance(device, "show_unavailable = true");
     open_tab(&mut harness, Text::TabZone2);
     right_click(&mut harness, english(Text::Mute));
-    assert!(harness.query_by_label(english(Text::CustomiseMenu)).is_some());
+    assert!(
+        harness
+            .query_by_label(english(Text::CustomiseMenu))
+            .is_some()
+    );
     assert!(harness.query_by_label(english(Text::Hide)).is_none());
+}
+
+/// Greyed out or not, the same tabs stand: a tab holding only greyed-out parts would count as
+/// empty for a menu move and be passed over while it stood on screen.
+#[test]
+fn unavailable_settings_add_no_tab() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let tabs = |harness: &Harness<'_, Fixture>| -> Vec<String> {
+        harness
+            .get_all_by_role(Role::Tab)
+            .filter_map(|node| node.accesskit_node().label())
+            .collect()
+    };
+    let state_with = |appearance: &str| {
+        format!(
+            "start_tab = \"last_used\"
+
+[customisations.Test]
+collected = []
+             hidden = [\"item.power.zone2\", \"item.zone_off_notice.zone2\"]
+
+             [appearance]
+{appearance}
+"
+        )
+    };
+    let normal = harness_with_state_for(vec![device.clone()], &state_with(""));
+    let greyed = harness_with_state_for(vec![device], &state_with("show_unavailable = true"));
+    let zone2 = english(Text::TabZone2).to_owned();
+    assert!(!tabs(&normal).contains(&zone2), "{:?}", tabs(&normal));
+    assert_eq!(tabs(&greyed), tabs(&normal));
 }
