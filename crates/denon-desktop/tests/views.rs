@@ -7055,3 +7055,48 @@ fn the_part_menu_counts_only_what_applies_now() {
     let move_down = harness.get_by_label(english(Text::MoveDown));
     assert!(move_down.accesskit_node().is_disabled());
 }
+
+/// The maximum volume follows the chosen scale like the zone volumes.
+#[test]
+fn the_maximum_volume_shows_on_the_chosen_scale() {
+    let mut state = playing_state();
+    state.maximum_volume = Some(volume(10.0));
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut harness = harness_with_appearance(device, "volume_scale = \"absolute\"");
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::DeviceInfo)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("90.0").is_some());
+}
+
+/// The symbol before the shown source is drawn only; a screen reader hears the source's name.
+#[test]
+fn the_source_choice_reads_its_name_without_the_symbol() {
+    let harness = harness_for(playing_state());
+    let values: Vec<String> = harness
+        .get_all_by_role(Role::ComboBox)
+        .filter_map(|node| node.accesskit_node().value())
+        .collect();
+    assert!(values.iter().any(|value| value == "Blu-ray"), "{values:?}");
+    let private_use = |value: &String| {
+        value
+            .chars()
+            .any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c))
+    };
+    assert!(!values.iter().any(private_use), "{values:?}");
+}
+
+/// The spinner of a grid being read is named by its note, not an unnamed progress node.
+#[test]
+fn the_reading_spinner_is_named() {
+    let harness = harness_on(Text::TabSignal, vec![expecting_speaker_map(true)], WIDE);
+    let note = english(Text::BeingRead);
+    let spinners: Vec<_> = harness.get_all_by_role(Role::ProgressIndicator).collect();
+    assert!(!spinners.is_empty());
+    assert!(
+        spinners
+            .iter()
+            .all(|node| node.accesskit_node().label().as_deref() == Some(note))
+    );
+}
