@@ -19,5 +19,5 @@ jobs:
       # Same cargo-audit as ci.yml, so both runs judge the lockfile alike.
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-audit@0.22
+          tool: cargo-audit
       - run: cargo audit
