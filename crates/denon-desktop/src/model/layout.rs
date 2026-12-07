@@ -1640,4 +1640,25 @@ mod tests {
         assert!(!grids(layout_with_unavailable(&model)));
         assert!(grids(catalogue(&model)));
     }
+
+    /// A detail that stops being offered keeps its place greyed out instead of moving to the end.
+    #[test]
+    fn greyed_out_sound_details_keep_their_place() {
+        let mut state = fixture_state();
+        state.audio.sound_details = BTreeMap::from([
+            (SoundDetailKind::BassSync, SoundDetail::BassSync(0)),
+            (SoundDetailKind::GraphicEq, SoundDetail::GraphicEq(false)),
+        ]);
+        state.audio.sound_detail_availability =
+            BTreeMap::from([(SoundDetailKind::BassSync, Availability::NotAvailable)]);
+        let model = model_with(2, true, state);
+        let details = layout_with_unavailable(&model)
+            .into_iter()
+            .flat_map(|tab| tab.columns.into_iter().flatten())
+            .flat_map(|section| section.subsections)
+            .find(|section| section.id == SectionId::SoundDetails)
+            .expect("sound details")
+            .items;
+        assert_eq!(details, SoundDetailKind::ALL.map(ItemId::SoundDetail));
+    }
 }
