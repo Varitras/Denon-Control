@@ -6,6 +6,7 @@ use denon_core::{KnownSource, Source};
 
 use crate::model::dashboard::DashboardTab;
 use crate::model::layout::SignalValue;
+use crate::text::Text;
 
 pub const DEVICE_MENU: char = '\u{EA94}';
 pub const CUSTOMISE: char = '\u{F02C}';
@@ -33,9 +34,21 @@ const RADIO: char = '\u{EF2D}';
 const NETWORK: char = '\u{EB54}';
 const BLUETOOTH: char = '\u{EA37}';
 const PICTURE: char = '\u{EA89}';
+const MUSIC: char = '\u{EAFC}';
+const ROOM: char = '\u{F338}';
+const FILTER: char = '\u{EAA5}';
+const ECO: char = '\u{ED4F}';
+const DIMMER: char = '\u{EE1A}';
+const STANDBY: char = '\u{F548}';
+const CAST: char = '\u{EA56}';
+const SPOTIFY: char = '\u{ED03}';
+const LOCK: char = '\u{EAE2}';
+const DIALOGUE: char = '\u{EAED}';
+const DELAY: char = '\u{EA70}';
+const RESTORER: char = '\u{F6D7}';
 
 /// Every symbol above, for the subset font and its test.
-pub const ALL: [char; 26] = [
+pub const ALL: [char; 38] = [
     DEVICE_MENU,
     CUSTOMISE,
     SETTINGS,
@@ -62,7 +75,58 @@ pub const ALL: [char; 26] = [
     NETWORK,
     BLUETOOTH,
     PICTURE,
+    MUSIC,
+    ROOM,
+    FILTER,
+    ECO,
+    DIMMER,
+    STANDBY,
+    CAST,
+    SPOTIFY,
+    LOCK,
+    DIALOGUE,
+    DELAY,
+    RESTORER,
 ];
+
+/// The symbol of a row label. Only labels whose symbol says something get one; the others
+/// (bass, treble, levels, the Audyssey and surround parameters) keep the symbol's room empty.
+pub fn for_text(text: Text) -> Option<char> {
+    let symbol = match text {
+        Text::Power => POWER,
+        Text::Volume => VOLUME,
+        Text::Mute => MUTE,
+        Text::Source => SOURCE,
+        Text::QuickSelect => QUICK_SELECT,
+        Text::SleepTimer => SLEEP,
+        Text::SoundMode | Text::MusicSource => MUSIC,
+        Text::DiracSlot => ROOM,
+        Text::ToneControl => SOUND,
+        Text::Zone2
+        | Text::Zone2Channels
+        | Text::Subwoofer
+        | Text::SubwooferMode
+        | Text::ChannelLayout
+        | Text::FrontLeft
+        | Text::FrontRight => SPEAKER,
+        Text::DiracFilter | Text::HighPassFilter => FILTER,
+        Text::EcoMode => ECO,
+        Text::Dimmer => DIMMER,
+        Text::AutoStandby => STANDBY,
+        Text::InputFormat => SIGNAL,
+        Text::InputResolution | Text::OutputResolution => PICTURE,
+        Text::AirPlay => CAST,
+        Text::SpotifyConnect => SPOTIFY,
+        Text::BluetoothOutput => BLUETOOTH,
+        Text::MenuLock | Text::SetupLock => LOCK,
+        Text::DialogueEnhancer => DIALOGUE,
+        Text::AudioDelay => DELAY,
+        Text::HeadphoneEq => LISTEN,
+        Text::Restorer => RESTORER,
+        _ => return None,
+    };
+    Some(symbol)
+}
 
 pub fn tab(tab: DashboardTab) -> char {
     match tab {

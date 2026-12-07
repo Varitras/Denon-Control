@@ -6,7 +6,7 @@ use denon_core::{
 };
 use eframe::egui::{Align, Button, Layout, PointerButton, Slider, SliderClamping, Ui, vec2};
 
-use super::theme::Tokens;
+use super::theme::{Tokens, labels};
 use super::widgets::{
     RowLabel, StepperLimits, UNKNOWN_VALUE, combo_row, labelled_row, limited_stepper_row,
     painted_icon, pending_slot, reading_row_height, reading_stepper, row_label, section_label,
@@ -43,7 +43,8 @@ pub(crate) fn zone2_line(
         .is_pending(ControlId::ZonePower(Zone::Zone2));
     let heading = zone_heading(model, view, Zone::Zone2);
     let on = state.power.unwrap_or(false);
-    if let Some(on) = toggle_row(ui, &heading, on, pending) {
+    let label = RowLabel::dashboard(icons::for_text(Text::Zone2), &heading);
+    if let Some(on) = toggle_row(ui, label, on, pending) {
         actions.push(Action::ZonePower {
             zone: Zone::Zone2,
             on,
@@ -144,9 +145,9 @@ pub(crate) fn zone2_stepper_row(
         up: stepper.can_step_up,
     };
     let pending = model.pending().is_pending(stepper.target.control());
-    let label = tr(language, stepper.label);
+    let label = RowLabel::of(language, stepper.label);
     let step = ui
-        .push_id(("zone2-setting", label), |ui| {
+        .push_id(("zone2-setting", label.text), |ui| {
             limited_stepper_row(ui, label, &value_text, pending, can_step)
         })
         .inner;
@@ -248,7 +249,7 @@ pub(crate) fn source_row(
         |token| model.source_name(token),
     );
     let pending = model.pending().is_pending(ControlId::Source);
-    let shown = with_source_icon(current.as_deref(), &current_name);
+    let shown = with_source_icon(ui, current.as_deref(), &current_name);
     let label = RowLabel::with_icon(icons::SOURCE, tr(language, Text::Source));
     let chosen = combo_row(ui, label, "source", shown, pending, |ui| {
         let mut chosen = source_choices(ui, &sources, current.as_deref());
@@ -267,7 +268,8 @@ pub(crate) fn source_row(
 
 /// The shown source after the symbol of its kind; the symbol is part of the value text only,
 /// the choices in the list keep plain names.
-fn with_source_icon(token: Option<&str>, name: &str) -> String {
+fn with_source_icon(ui: &Ui, token: Option<&str>, name: &str) -> String {
+    let token = token.filter(|_| labels(ui.ctx()).shows_symbols());
     match token {
         Some(token) => format!("{}  {name}", icons::source(token)),
         None => name.to_owned(),
@@ -281,10 +283,13 @@ fn source_choices(
     current: Option<&str>,
 ) -> Option<String> {
     let tokens = Tokens::get(ui.ctx());
+    let symbols = labels(ui.ctx()).shows_symbols();
     let mut chosen = None;
     for (token, name) in sources {
         ui.horizontal(|ui| {
-            painted_icon(ui, icons::source(token), tokens.text_dim);
+            if symbols {
+                painted_icon(ui, icons::source(token), tokens.text_dim);
+            }
             let selected = current == Some(token.as_str());
             // Justified again inside the row, so the choice spans the list as without a symbol.
             let justified = Layout::top_down_justified(Align::Min);
@@ -326,7 +331,7 @@ pub(crate) fn zone2_source_row(
     let current = model.state.zone2.source.as_ref().map(ToString::to_string);
     let current_name = zone2_source_name(model, language);
     let pending = model.pending().is_pending(ControlId::Zone2Source);
-    let shown = with_source_icon(current.as_deref(), &current_name);
+    let shown = with_source_icon(ui, current.as_deref(), &current_name);
     let label = RowLabel::with_icon(icons::SOURCE, tr(language, Text::Source));
     let chosen = combo_row(ui, label, "zone2-source", shown, pending, |ui| {
         source_choices(ui, &choices, current.as_deref())

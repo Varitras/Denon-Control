@@ -24,6 +24,29 @@ pub enum ThemeChoice {
     Dark,
 }
 
+/// How the dashboard labels its buttons, tabs and rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelStyle {
+    /// A symbol before each label; the header shows symbols only.
+    #[default]
+    SymbolsAndText,
+    /// Symbols without words where a symbol exists; the words stay as names and tooltips.
+    Symbols,
+    /// Words only, as before the symbols existed.
+    Text,
+}
+
+impl LabelStyle {
+    pub fn shows_symbols(self) -> bool {
+        self != Self::Text
+    }
+
+    pub fn shows_text(self) -> bool {
+        self != Self::Symbols
+    }
+}
+
 /// A colour as red, green and blue, stored as `"#rrggbb"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb(pub [u8; 3]);
@@ -74,6 +97,8 @@ pub struct Appearance {
         skip_serializing_if = "ColourChoices::is_empty"
     )]
     pub colours: ColourChoices,
+    #[serde(default, deserialize_with = "lenient")]
+    pub labels: LabelStyle,
 }
 
 /// A colour of the light or dark theme the user can change.
@@ -254,6 +279,7 @@ impl Default for Appearance {
             accent: None,
             auto_columns: spread_by_default(),
             colours: ColourChoices::default(),
+            labels: LabelStyle::default(),
         }
     }
 }

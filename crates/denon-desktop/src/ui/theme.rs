@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::appearance::{Appearance, BaseColour, ColourChoices, Rgb, StatusColour};
+use crate::appearance::{Appearance, BaseColour, ColourChoices, LabelStyle, Rgb, StatusColour};
 
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
@@ -45,6 +45,7 @@ const POPUP_SHADOW_BLUR: u8 = 20;
 const SHADOW_ALPHA: u8 = 90;
 
 const TOKENS_ID: &str = "denon-desktop-tokens";
+const LABELS_ID: &str = "denon-desktop-labels";
 
 /// How far an accent's hover shade moves towards white (dark theme) or black (light theme).
 const ACCENT_HOVER_MIX: f32 = 0.25;
@@ -446,7 +447,16 @@ pub fn apply(ctx: &Context, dark: bool, appearance: &Appearance) {
     ctx.set_theme(ThemePreference::System);
     ctx.set_style_of(Theme::Light, Arc::clone(&style));
     ctx.set_style_of(Theme::Dark, style);
-    ctx.data_mut(|data| data.insert_temp(Id::unique(TOKENS_ID), tokens));
+    ctx.data_mut(|data| {
+        data.insert_temp(Id::unique(TOKENS_ID), tokens);
+        data.insert_temp(Id::unique(LABELS_ID), appearance.labels);
+    });
+}
+
+/// How labels are shown, as last applied; symbols and text before the first `apply`.
+pub fn labels(ctx: &Context) -> LabelStyle {
+    ctx.data(|data| data.get_temp(Id::unique(LABELS_ID)))
+        .unwrap_or_default()
 }
 
 pub(crate) fn colour_of(Rgb([red, green, blue]): Rgb) -> Color32 {

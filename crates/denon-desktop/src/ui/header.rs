@@ -8,7 +8,7 @@ use eframe::egui::{
     WidgetInfo, containers::menu::MenuButton,
 };
 
-use super::theme::Tokens;
+use super::theme::{Tokens, labels};
 use super::widgets::{painted_icon, status_dot, tab, toggle};
 use super::{ViewState, icons};
 use crate::appearance::Appearance;
@@ -166,7 +166,11 @@ fn loud_switch(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
     let label = tr(view.language, Text::AllowLoud);
     let requested = toggle(ui, label, view.loud, true);
     let colour = loud_colour(&Tokens::get(ui.ctx()), view.loud);
-    painted_icon(ui, icons::VOLUME, colour).on_hover_text(label);
+    if labels(ui.ctx()).shows_symbols() {
+        painted_icon(ui, icons::VOLUME, colour).on_hover_text(label);
+    } else {
+        ui.label(RichText::new(label).color(colour));
+    }
     requested.map(HeaderRequest::Loud)
 }
 
@@ -197,8 +201,8 @@ fn customise_buttons(
         .find_map(|(clicked, request)| clicked.then_some(request));
     }
     let name = tr(language, Text::Customise);
-    let start = ui.add_enabled(customise.available, symbol_button(icons::CUSTOMISE));
-    let start = named(start, name).on_disabled_hover_text(tr(language, Text::CustomiseNeedsModel));
+    let start = header_button(ui, customise.available, icons::CUSTOMISE, name);
+    let start = start.on_disabled_hover_text(tr(language, Text::CustomiseNeedsModel));
     start.clicked().then_some(HeaderRequest::Customise(true))
 }
 
@@ -214,8 +218,7 @@ pub fn confirm_customise_default(ctx: &Context, language: Language) -> Option<An
 
 /// Opens the settings dialog: window settings stored between runs, apart from the language.
 fn settings_button(ui: &mut Ui, language: Language) -> Option<HeaderRequest> {
-    let button = ui.add(symbol_button(icons::SETTINGS));
-    let open = named(button, tr(language, Text::Settings)).clicked();
+    let open = header_button(ui, true, icons::SETTINGS, tr(language, Text::Settings)).clicked();
     open.then_some(HeaderRequest::OpenSettings)
 }
 
@@ -228,7 +231,14 @@ fn device_menu(
         model.status() == DeviceStatus::Online
             && !model.pending().is_pending(ControlId::SystemPower)
     });
-    let menu = MenuButton::from_button(symbol_button(icons::DEVICE_MENU));
+    let name = tr(language, Text::DeviceMenu);
+    let symbols = labels(ui.ctx()).shows_symbols();
+    let button = if symbols {
+        symbol_button(icons::DEVICE_MENU)
+    } else {
+        quiet_button(name)
+    };
+    let menu = MenuButton::from_button(button);
     let (button, opened) = menu.ui(ui, |ui| {
         let search = ui.button(tr(language, Text::SearchFromMenu)).clicked();
         let has_device = model.is_some();
@@ -263,7 +273,9 @@ fn device_menu(
             .into_iter()
             .find_map(|(clicked, request)| clicked.then_some(request))
     });
-    named(button, tr(language, Text::DeviceMenu));
+    if symbols {
+        named(button, name);
+    }
     opened.and_then(|inner| inner.inner)
 }
 
@@ -275,6 +287,16 @@ fn quiet_button<'a>(content: impl IntoAtoms<'a>) -> Button<'a> {
 /// A quiet button showing only a symbol; [`named`] gives it its name.
 fn symbol_button(icon: char) -> Button<'static> {
     quiet_button(RichText::new(icon.to_string()).size(HEADER_ICON_SIZE))
+}
+
+/// A header button as the label style asks: its symbol (named for a screen reader and the
+/// tooltip), or its word when the style is text only.
+fn header_button(ui: &mut Ui, enabled: bool, icon: char, name: &str) -> Response {
+    if !labels(ui.ctx()).shows_symbols() {
+        return ui.add_enabled(enabled, quiet_button(name));
+    }
+    let button = ui.add_enabled(enabled, symbol_button(icon));
+    named(button, name)
 }
 
 /// The name a screen reader says and the tooltip, for a button that shows only a symbol.

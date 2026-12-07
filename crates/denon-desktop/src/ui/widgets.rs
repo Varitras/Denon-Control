@@ -7,12 +7,14 @@ use eframe::egui::{
 };
 
 use super::customise::HIDDEN_OPACITY;
-use super::theme::{FAMILY_MEDIUM, RADIUS_SMALL, RADIUS_WINDOW, Tokens};
+use super::icons;
+use super::theme::{FAMILY_MEDIUM, RADIUS_SMALL, RADIUS_WINDOW, Tokens, labels};
+use crate::appearance::LabelStyle;
 use crate::model::action::Action;
 use crate::model::device::{DeviceStatus, Notice};
 use crate::model::setting_control::{Choice, Step};
 use crate::model::steps::Neighbours;
-use crate::text::{Language, tr};
+use crate::text::{Language, Text, tr};
 
 const CARD_MARGIN: i8 = 9;
 const CHIP_MARGIN_X: i8 = 8;
@@ -145,15 +147,24 @@ pub fn check_box(ui: &mut Ui, checkbox: egui::Checkbox<'_>) -> Response {
 pub fn tab(ui: &mut Ui, icon: Option<char>, label: &str, selected: bool) -> Response {
     let tokens = Tokens::get(ui.ctx());
     let padding = ui.spacing().button_padding;
-    let shown = match icon {
-        Some(icon) => format!("{icon}  {label}"),
-        None => label.to_owned(),
+    let style = labels(ui.ctx());
+    let icon = icon.filter(|_| style.shows_symbols());
+    let shown = match (icon, style.shows_text()) {
+        (Some(icon), true) => format!("{icon}  {label}"),
+        (Some(icon), false) => icon.to_string(),
+        (None, _) => label.to_owned(),
     };
+    let tooltip = icon.is_some() && !style.shows_text();
     let galley =
         egui::WidgetText::from(shown).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button);
     let size = (galley.size() + 2.0 * padding).max(ui.spacing().interact_size);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Tab, ui.is_enabled(), selected, label));
+    let response = if tooltip {
+        response.on_hover_text(label)
+    } else {
+        response
+    };
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -192,9 +203,10 @@ pub fn value_chips(ui: &mut Ui, chips: &[(Option<char>, &str, &str)]) {
                 .inner_margin(Margin::symmetric(CHIP_MARGIN_X, CHIP_MARGIN_Y));
             frame.show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = CHIP_LABEL_GAP;
-                if let Some(icon) = icon {
+                let symbol = icon.filter(|_| labels(ui.ctx()).shows_symbols());
+                if let Some(icon) = symbol {
                     let height = ui.text_style_height(&egui::TextStyle::Body);
-                    painted_icon_sized(ui, *icon, tokens.text_faint, height);
+                    painted_icon_sized(ui, icon, tokens.text_faint, height);
                 }
                 let text = RichText::new(*value).monospace().color(tokens.text_dim);
                 ui.label(text).on_hover_text(*hint);
@@ -244,14 +256,14 @@ pub fn status_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
 /// Read-only values as [`value_row`]s, one below the other (boxes beside each
 /// other looked untidy); `faint` marks a hidden one in edit mode. One response per row, for its
 /// context menu.
-pub fn value_rows_marked(ui: &mut Ui, rows: &[(&str, &str, bool)]) -> Vec<Response> {
+pub fn value_rows_marked(ui: &mut Ui, rows: &[(RowLabel, &str, bool)]) -> Vec<Response> {
     rows.iter()
         .map(|(label, value, faint)| {
             ui.scope(|ui| {
                 if *faint {
                     ui.multiply_opacity(HIDDEN_OPACITY);
                 }
-                value_row(ui, label, value);
+                value_row(ui, *label, value);
             })
             .response
         })
@@ -271,7 +283,7 @@ fn text_width(ui: &Ui, text: RichText) -> f32 {
 }
 
 /// A dimmed label on the left, the value in the monospace font on the right.
-pub fn value_row(ui: &mut Ui, label: &str, value: &str) {
+pub fn value_row<'a>(ui: &mut Ui, label: impl Into<RowLabel<'a>>, value: &str) {
     labelled_row(ui, label, |ui| {
         ui.label(RichText::new(value).monospace());
     });
@@ -295,7 +307,12 @@ pub fn toggle_row<'a>(
 }
 
 /// A stepper row for a receiver setting, disabled like [`toggle_row`].
-pub fn stepper_row(ui: &mut Ui, label: &str, value_text: &str, pending: bool) -> StepperResponse {
+pub fn stepper_row<'a>(
+    ui: &mut Ui,
+    label: impl Into<RowLabel<'a>>,
+    value_text: &str,
+    pending: bool,
+) -> StepperResponse {
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, label, |ui| {
         let response = stepper(ui, value_text, enabled);
@@ -365,15 +382,16 @@ pub fn combo_row_with<'a, R>(
 
 /// A drop-down row over a value's choices, disabled like [`toggle_row`]. Picking the current
 /// value sends nothing.
-pub fn choice_row<T>(
+pub fn choice_row<'a, T>(
     ui: &mut Ui,
-    label: &str,
+    label: impl Into<RowLabel<'a>>,
     selected_text: &str,
     choices: &[Choice<T>],
     text: impl Fn(&T) -> String,
     pending: bool,
 ) -> Option<Action> {
-    combo_row(ui, label, label, selected_text, pending, |ui| {
+    let label = label.into();
+    combo_row(ui, label, label.text, selected_text, pending, |ui| {
         let mut picked = None;
         for choice in choices {
             let clicked = ui
@@ -388,9 +406,9 @@ pub fn choice_row<T>(
 }
 
 /// A stepper row over a stepped value's neighbours, its ends disabled where there is none.
-pub fn step_row(
+pub fn step_row<'a>(
     ui: &mut Ui,
-    label: &str,
+    label: impl Into<RowLabel<'a>>,
     value_text: &str,
     step: &Step,
     pending: bool,
@@ -411,9 +429,9 @@ pub fn step_row(
 
 /// A stepper row whose ends are disabled at the receiver's range, otherwise like
 /// [`stepper_row`].
-pub fn limited_stepper_row(
+pub fn limited_stepper_row<'a>(
     ui: &mut Ui,
-    label: &str,
+    label: impl Into<RowLabel<'a>>,
     value_text: &str,
     pending: bool,
     can_step: StepperLimits,
@@ -598,10 +616,12 @@ pub fn labelled_row<'a, R>(
 
 /// A row's label, optionally with a symbol in front of it. Only the text is the label's
 /// name: the symbol is painted, so a screen reader does not read a private-use character.
+/// A dashboard row keeps the symbol's room even without one, so the labels of a card line up.
 #[derive(Clone, Copy, Debug)]
 pub struct RowLabel<'a> {
     pub icon: Option<char>,
     pub text: &'a str,
+    keeps_symbol_room: bool,
 }
 
 impl<'a> RowLabel<'a> {
@@ -609,13 +629,36 @@ impl<'a> RowLabel<'a> {
         Self {
             icon: Some(icon),
             text,
+            keeps_symbol_room: true,
+        }
+    }
+
+    /// A dashboard row named by `text`, with its symbol if it has one.
+    pub fn of(language: Language, text: Text) -> RowLabel<'static> {
+        RowLabel {
+            icon: icons::for_text(text),
+            text: tr(language, text),
+            keeps_symbol_room: true,
+        }
+    }
+
+    /// A dashboard row with a label of its own (a receiver's name, a numbered part).
+    pub fn dashboard(icon: Option<char>, text: &'a str) -> Self {
+        Self {
+            icon,
+            text,
+            keeps_symbol_room: true,
         }
     }
 }
 
 impl<'a> From<&'a str> for RowLabel<'a> {
     fn from(text: &'a str) -> Self {
-        Self { icon: None, text }
+        Self {
+            icon: None,
+            text,
+            keeps_symbol_room: false,
+        }
     }
 }
 
@@ -625,13 +668,24 @@ impl<'a> From<&'a String> for RowLabel<'a> {
     }
 }
 
-/// The dimmed label of a row, after its symbol if it has one.
+/// The dimmed label of a row as the label style asks: symbol and text, the symbol alone (named
+/// and explained by its text), or the text alone. A row without a symbol always shows its text.
 pub fn row_label(ui: &mut Ui, label: RowLabel) -> Response {
     let tokens = Tokens::get(ui.ctx());
-    if let Some(icon) = label.icon {
-        painted_icon(ui, icon, tokens.text_faint);
+    let style = labels(ui.ctx());
+    let text = || RichText::new(label.text).color(tokens.text_dim);
+    let Some(icon) = label.icon.filter(|_| style.shows_symbols()) else {
+        if label.keeps_symbol_room && style == LabelStyle::SymbolsAndText {
+            ui.add_space(ROW_ICON_WIDTH + ui.spacing().item_spacing.x);
+        }
+        return ui.label(text());
+    };
+    let symbol = painted_icon(ui, icon, tokens.text_faint);
+    if style.shows_text() {
+        return ui.label(text());
     }
-    ui.label(RichText::new(label.text).color(tokens.text_dim))
+    symbol.widget_info(|| WidgetInfo::labeled(Role::Label, true, label.text));
+    symbol.on_hover_text(label.text)
 }
 
 /// A symbol painted in a slot of its own, without a name of its own: the widget beside it

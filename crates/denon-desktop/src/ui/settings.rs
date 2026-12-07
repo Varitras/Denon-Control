@@ -12,8 +12,8 @@ use super::header::HeaderRequest;
 use super::theme::{Tokens, colour_of};
 use super::widgets::{check_box, slider};
 use crate::appearance::{
-    Appearance, BaseColour, ColourChoices, Rgb, StatusColour, ThemeChoice, ZOOM_MAX_PERCENT,
-    ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
+    Appearance, BaseColour, ColourChoices, LabelStyle, Rgb, StatusColour, ThemeChoice,
+    ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
 };
 use crate::colour::{Hsv, hex_of, hsv_of, parse_hex, rgb_of, wheel_pick, wheel_point};
 use crate::model::dashboard::DashboardTab;
@@ -189,6 +189,23 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
                 .clicked()
             {
                 chosen.zoom_percent = percent;
+            }
+        }
+    });
+    ui.separator();
+    ui.label(tr(language, Text::Labels));
+    let label_styles = [
+        (LabelStyle::SymbolsAndText, Text::LabelsSymbolsAndText),
+        (LabelStyle::Symbols, Text::LabelsSymbols),
+        (LabelStyle::Text, Text::LabelsText),
+    ];
+    ui.horizontal_wrapped(|ui| {
+        for (style, text) in label_styles {
+            if ui
+                .selectable_label(current.labels == style, tr(language, text))
+                .clicked()
+            {
+                chosen.labels = style;
             }
         }
     });

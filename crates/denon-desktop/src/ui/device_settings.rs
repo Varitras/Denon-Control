@@ -6,7 +6,7 @@ use denon_core::{
 };
 use eframe::egui::Ui;
 
-use super::widgets::{UNKNOWN_VALUE, combo_row};
+use super::widgets::{RowLabel, UNKNOWN_VALUE, combo_row};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::text::{Language, Text, tr};
@@ -98,7 +98,7 @@ fn setting_row<Value: Copy + PartialEq>(
     let current = setting.current.and_then(Result::ok);
     combo_row(
         ui,
-        tr(language, setting.label),
+        RowLabel::of(language, setting.label),
         setting.id_salt,
         &current_text,
         model.pending().is_pending(setting.control),

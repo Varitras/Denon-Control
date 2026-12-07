@@ -10,7 +10,7 @@ use super::playback::PlaybackPart;
 use super::theme::RADIUS_WINDOW;
 use super::theme::Tokens;
 use super::widgets::{
-    UNKNOWN_VALUE, card, focus_ring, section_label, value_chips, value_rows_marked,
+    RowLabel, UNKNOWN_VALUE, card, focus_ring, section_label, value_chips, value_rows_marked,
 };
 use super::{ViewState, controls, detail_rows, device_settings, icons, signal, sound};
 use crate::model::action::Action;
@@ -212,7 +212,7 @@ fn draw_items(
     actions: &mut Vec<Action>,
 ) {
     let controllable = model.can_control();
-    let mut chips: Vec<(CustomKey, &str, String)> = Vec::new();
+    let mut chips: Vec<(CustomKey, RowLabel<'static>, String)> = Vec::new();
     for item in items {
         let key = CustomKey::Item(item.clone());
         if let Some((label, value)) = chip(model, view.language, item) {
@@ -235,12 +235,12 @@ fn flush_chips(
     ui: &mut Ui,
     edit: &mut Edit,
     controllable: bool,
-    chips: &mut Vec<(CustomKey, &str, String)>,
+    chips: &mut Vec<(CustomKey, RowLabel<'static>, String)>,
 ) {
     if chips.is_empty() {
         return;
     }
-    let marked: Vec<(&str, &str, bool)> = chips
+    let marked: Vec<(RowLabel, &str, bool)> = chips
         .iter()
         .map(|(key, label, value)| (*label, value.as_str(), edit.fades(key)))
         .collect();
@@ -290,7 +290,11 @@ fn edit_mode_chip(
 }
 
 /// Label and value of an item that is drawn as a status chip.
-fn chip(model: &DeviceModel, language: Language, item: &ItemId) -> Option<(&'static str, String)> {
+fn chip(
+    model: &DeviceModel,
+    language: Language,
+    item: &ItemId,
+) -> Option<(RowLabel<'static>, String)> {
     if !is_chip(model, item) {
         return None;
     }
@@ -300,17 +304,17 @@ fn chip(model: &DeviceModel, language: Language, item: &ItemId) -> Option<(&'sta
             .find(|(value_kind, _)| value_kind == wanted)
             .map(|(value_kind, value)| {
                 let value = value.unwrap_or(UNKNOWN_VALUE).to_owned();
-                (tr(language, value_kind.label()), value)
+                (RowLabel::of(language, value_kind.label()), value)
             }),
         ItemId::EcoChip => {
             let eco = device_settings::eco_text(language, model.state.device.eco.as_ref());
-            Some((tr(language, Text::EcoMode), eco))
+            Some((RowLabel::of(language, Text::EcoMode), eco))
         }
         ItemId::DiracFilter => sound::dirac_filter_text(model, language)
-            .map(|filter| (tr(language, Text::DiracFilter), filter)),
+            .map(|filter| (RowLabel::of(language, Text::DiracFilter), filter)),
         _ => detail_row(model, item).map(|row| {
             let value = row.value.map_or(UNKNOWN_VALUE, |value| tr(language, value));
-            (tr(language, row.label), value.to_owned())
+            (RowLabel::of(language, row.label), value.to_owned())
         }),
     }
 }
