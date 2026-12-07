@@ -6629,3 +6629,74 @@ fn a_resting_entry_menu_button_paints_no_background() {
         "filled background at {button:?}"
     );
 }
+
+/// Every piece of text the last frame painted, for checks on symbols drawn inside text.
+fn painted_texts(harness: &Harness<'_, Fixture>) -> String {
+    fn walk(shape: &eframe::egui::Shape, out: &mut String) {
+        match shape {
+            eframe::egui::Shape::Text(text) => out.push_str(text.galley.text()),
+            eframe::egui::Shape::Vec(shapes) => shapes.iter().for_each(|inner| walk(inner, out)),
+            _ => {}
+        }
+    }
+    let mut texts = String::new();
+    for clipped in &harness.output().shapes {
+        walk(&clipped.shape, &mut texts);
+    }
+    texts
+}
+
+/// The header's words took more room than the receiver tabs; its buttons are symbols now, and
+/// a screen reader still hears their names.
+#[test]
+fn header_buttons_are_symbols_with_their_names() {
+    const SYMBOL_BUTTON_AT_MOST: f32 = 34.0;
+    let harness = harness(vec![living_room()], WIDE);
+    for text in [Text::Settings, Text::Customise, Text::DeviceMenu] {
+        let button = harness.get_by_label(english(text)).rect();
+        assert!(
+            button.width() <= SYMBOL_BUTTON_AT_MOST,
+            "{text:?}: {button:?}"
+        );
+    }
+}
+
+#[test]
+fn the_tabs_draw_their_symbols() {
+    const LISTEN: char = '\u{EABD}';
+    const SOUND: char = '\u{EC38}';
+    let harness = harness(vec![living_room()], WIDE);
+    let texts = painted_texts(&harness);
+    assert!(texts.contains(LISTEN) && texts.contains(SOUND), "{texts:?}");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Tab, english(Text::TabListen))
+            .is_some()
+    );
+}
+
+#[test]
+fn zone_rows_draw_their_symbols() {
+    const POWER: char = '\u{EB0D}';
+    const SLEEP: char = '\u{EAF8}';
+    let harness = harness(vec![living_room()], WIDE);
+    let texts = painted_texts(&harness);
+    assert!(texts.contains(POWER) && texts.contains(SLEEP), "{texts:?}");
+    assert!(!first_switch_disabled(&harness, english(Text::Power)));
+}
+
+/// The symbol follows the receiver's token, so a renamed source keeps it.
+#[test]
+fn the_source_shows_the_symbol_of_its_kind() {
+    const DISC: char = '\u{EA90}';
+    let harness = harness(vec![living_room()], WIDE);
+    assert!(painted_texts(&harness).contains(DISC));
+}
+
+#[test]
+fn signal_chips_draw_the_kind_of_value() {
+    const INPUT_FORMAT: char = '\u{ECD4}';
+    let harness = harness_for(playing_state());
+    assert!(painted_texts(&harness).contains(INPUT_FORMAT));
+    assert!(harness.query_by_label("Dolby Atmos").is_some());
+}
