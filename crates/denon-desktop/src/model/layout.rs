@@ -606,15 +606,14 @@ fn sound_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     if scope.keeps(calibrated) {
         audyssey.push(ItemId::AudysseyValues);
     }
-    let now: Vec<ItemId> = sound_detail_rows(audio)
-        .into_iter()
-        .map(|row| row.item)
-        .collect();
-    let every = SoundDetailKind::ALL.map(ItemId::SoundDetail);
-    let details = match scope {
-        LayoutScope::Now => now,
-        LayoutScope::Possible => every.to_vec(),
-        LayoutScope::NowAndPossible => with_missing(now, every),
+    // The rows that apply are `ALL` filtered, so every part in `ALL` order keeps each in place.
+    let details = if scope.lists_every_part() {
+        SoundDetailKind::ALL.map(ItemId::SoundDetail).to_vec()
+    } else {
+        sound_detail_rows(audio)
+            .into_iter()
+            .map(|row| row.item)
+            .collect()
     };
     let levels = audio
         .channel_volumes
@@ -687,8 +686,8 @@ fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     Section::new(SectionId::Device, items)
 }
 
-/// The parts shown now in their usual order, then every other possible one: the catalogue keeps
-/// a card's order where it knows it.
+/// The parts shown now in their usual order, then every other possible one: the catalogue and the
+/// greyed-out dashboard keep a card's order where it knows it.
 fn with_missing(now: Vec<ItemId>, every: impl IntoIterator<Item = ItemId>) -> Vec<ItemId> {
     let mut items = now;
     for item in every {
