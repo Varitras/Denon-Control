@@ -889,6 +889,7 @@ mod tests {
             connection,
             state: ReceiverState::default(),
             capabilities: Some(capabilities(zones)),
+            speaker_map_expected: false,
         }
     }
 
@@ -967,6 +968,7 @@ mod tests {
                 connection: ConnectionState::Online,
                 state: state.clone(),
                 capabilities: Some(capabilities(2)),
+                speaker_map_expected: false,
             });
             let shown = model.shown_progress(13.0).expect("progress");
             assert_eq!(

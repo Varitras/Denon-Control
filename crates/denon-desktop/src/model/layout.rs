@@ -957,6 +957,7 @@ mod tests {
                 connection: ConnectionState::Online,
                 state,
                 capabilities: Some(capabilities(zones, has_dirac)),
+                speaker_map_expected: false,
             },
         )
     }

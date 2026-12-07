@@ -220,6 +220,7 @@ mod tests {
                 sources: Vec::new(),
                 quick_select_slots: None,
             }),
+            speaker_map_expected: false,
         }
     }
 
@@ -265,6 +266,7 @@ mod tests {
             connection: ConnectionState::Online,
             state: ReceiverState::default(),
             capabilities: None,
+            speaker_map_expected: false,
         };
         let report = StatusReport::from_snapshot("Living room", &unknown);
         let mut text = Vec::new();

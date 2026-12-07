@@ -407,6 +407,7 @@ texts! {
     VolumeScaleDecibels => ("in dB", "in dB"),
     VolumeScaleAbsolute => ("0–98 wie am Receiver", "0–98 as on the receiver"),
     ShowUnavailable => ("Nicht verfügbare Einstellungen ausgegraut zeigen", "Show unavailable settings greyed out"),
+    BeingRead => ("Wird vom Receiver gelesen…", "Being read from the receiver…"),
     AppearanceDefault => ("Standard", "Default"),
     OpenAtStart => ("Beim Start öffnen", "Open at start"),
     LastUsedTab => ("Zuletzt benutzt", "Last used"),

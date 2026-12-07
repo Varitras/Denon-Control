@@ -201,6 +201,7 @@ mod tests {
             connection: ConnectionState::Online,
             state: ReceiverState::default(),
             capabilities: None,
+            speaker_map_expected: false,
         };
         let mut model = DeviceModel::from_snapshot("Test", snapshot);
         assert!(shows_zone2_controls(&model), "unknown keeps them");

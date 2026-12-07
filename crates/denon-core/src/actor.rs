@@ -116,6 +116,10 @@ pub struct Snapshot {
     /// succeeded on the current connection. Its `maximum_volume` stays `None`; the live limit
     /// is `state.maximum_volume`.
     pub capabilities: Option<Capabilities>,
+    /// The speaker map is still to come on this connection: from the start until its first read
+    /// ends, with a map, a failure or the answer that the model has none. Lets an application
+    /// keep room for the grids instead of adding them when they arrive.
+    pub speaker_map_expected: bool,
 }
 
 /// Ports other than the receiver's fixed ones exist only for the simulator.
@@ -196,6 +200,7 @@ impl Receiver {
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,
+            speaker_map_expected: false,
         });
         let (queue_idle, queue_idle_receiver) = watch::channel(true);
         let (published_capabilities, capabilities_receiver) = watch::channel(None);

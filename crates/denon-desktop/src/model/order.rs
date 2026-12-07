@@ -1009,6 +1009,7 @@ mod tests {
                 connection: ConnectionState::Online,
                 state: ReceiverState::default(),
                 capabilities: None,
+                speaker_map_expected: false,
             },
         )
     }

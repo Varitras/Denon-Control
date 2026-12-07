@@ -128,6 +128,7 @@ fn device(name: &str, zones: u8, has_dirac: bool, state: ReceiverState) -> Devic
             connection: ConnectionState::Online,
             state,
             capabilities: Some(capabilities(zones, has_dirac)),
+            speaker_map_expected: false,
         },
     )
 }
@@ -282,6 +283,7 @@ fn offline_device_shows_reconnecting() {
         connection: ConnectionState::Disconnected,
         state: playing_state(),
         capabilities: Some(capabilities(2, true)),
+        speaker_map_expected: false,
     });
     let mut harness = harness(vec![model], WIDE);
 
@@ -314,6 +316,7 @@ fn status_dot_describes_the_status_on_hover() {
         connection: ConnectionState::Disconnected,
         state: playing_state(),
         capabilities: Some(capabilities(2, true)),
+        speaker_map_expected: false,
     });
     let mut harness = harness(vec![model], WIDE);
     let tooltip = |harness: &Harness<'_, Fixture>| {
@@ -363,6 +366,7 @@ fn synchronising_device_says_so_and_waits() {
             connection: ConnectionState::Synchronising,
             state: playing_state(),
             capabilities: Some(capabilities(2, true)),
+            speaker_map_expected: false,
         },
     );
     let harness = harness(vec![model], WIDE);
@@ -383,6 +387,7 @@ fn tab_of_a_synchronising_device_says_synchronising_not_connecting() {
                 connection,
                 state: playing_state(),
                 capabilities: Some(capabilities(2, true)),
+                speaker_map_expected: false,
             },
         );
         let harness = harness(vec![model], WIDE);
@@ -3624,6 +3629,7 @@ fn customise_is_disabled_without_a_model() {
             connection: ConnectionState::Online,
             state: playing_state(),
             capabilities: None,
+            speaker_map_expected: false,
         },
     );
     let harness = harness(vec![unknown], WIDE);
@@ -3681,6 +3687,7 @@ fn a_customisation_belongs_to_its_model() {
             connection: ConnectionState::Online,
             state: playing_state(),
             capabilities: Some(other_capabilities),
+            speaker_map_expected: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![living_room(), other], WIDE);
@@ -3700,6 +3707,7 @@ fn customising_works_while_the_receiver_synchronises() {
             connection: ConnectionState::Synchronising,
             state: playing_state(),
             capabilities: Some(capabilities(2, true)),
+            speaker_map_expected: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![synchronising], WIDE);
@@ -3807,6 +3815,7 @@ fn bedroom_of_another_model() -> DeviceModel {
             connection: ConnectionState::Online,
             state: playing_state(),
             capabilities: Some(other_capabilities),
+            speaker_map_expected: false,
         },
     )
 }
@@ -4020,6 +4029,7 @@ fn no_context_menu_without_a_model() {
             connection: ConnectionState::Online,
             state: playing_state(),
             capabilities: None,
+            speaker_map_expected: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![unknown], WIDE);
@@ -4043,6 +4053,7 @@ fn a_model_with_surrounding_spaces_finds_its_customisation() {
             connection: ConnectionState::Online,
             state: playing_state(),
             capabilities: Some(spaced),
+            speaker_map_expected: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![device], WIDE);
@@ -6602,6 +6613,7 @@ fn an_unreachable_receiver_does_not_claim_nothing_plays() {
         connection: ConnectionState::Disconnected,
         state: playing_state(),
         capabilities: Some(capabilities(2, true)),
+        speaker_map_expected: false,
     });
     let harness = harness(vec![model], WIDE);
     assert!(harness.query_by_label("Nothing is playing.").is_none());
@@ -6971,4 +6983,35 @@ fn device_and_signal_rows_draw_their_symbols() {
     let mut signal_tab = harness_with_appearance(with_video, "show_unavailable = true");
     open_tab(&mut signal_tab, Text::TabSignal);
     assert!(painted_texts(&signal_tab).contains(VIDEO));
+}
+
+fn expecting_speaker_map(expected: bool) -> DeviceModel {
+    DeviceModel::from_snapshot(
+        LIVING_ROOM,
+        Snapshot {
+            connection: ConnectionState::Online,
+            state: playing_state(),
+            capabilities: Some(capabilities(2, true)),
+            speaker_map_expected: expected,
+        },
+    )
+}
+
+/// The grids' cards appeared only when the map arrived and pushed the tab around; while it is
+/// still to come they stand at their place with a note.
+#[test]
+fn the_grid_cards_wait_in_place_while_the_map_is_read() {
+    let reading = harness_on(Text::TabSignal, vec![expecting_speaker_map(true)], WIDE);
+    assert!(
+        reading
+            .query_by_label(english(Text::ActiveSpeakers))
+            .is_some()
+    );
+    assert!(reading.query_by_label(english(Text::BeingRead)).is_some());
+    let none_coming = harness_on(Text::TabSignal, vec![expecting_speaker_map(false)], WIDE);
+    assert!(
+        none_coming
+            .query_by_label(english(Text::ActiveSpeakers))
+            .is_none()
+    );
 }

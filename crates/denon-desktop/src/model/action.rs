@@ -540,6 +540,7 @@ mod tests {
                 connection: ConnectionState::Online,
                 state,
                 capabilities: None,
+                speaker_map_expected: false,
             },
         )
     }

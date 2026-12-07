@@ -812,6 +812,7 @@ mod tests {
                 connection: ConnectionState::Online,
                 state,
                 capabilities: Some(capabilities),
+                speaker_map_expected: false,
             },
         );
         assert_eq!(reported_model(&model).as_deref(), Some("AVC-X3800H"));
