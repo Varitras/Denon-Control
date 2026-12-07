@@ -1,12 +1,13 @@
 //! The device menu's "Device info": what identifies the receiver and how its volume is limited
 //! and displayed. Shows the model only; nothing here sends.
 
-use denon_core::{Volume, VolumeDisplay};
+use denon_core::VolumeDisplay;
 use eframe::egui::{Context, Id, Modal};
 
 use super::widgets::{UNKNOWN_VALUE, value_row};
+use crate::appearance::VolumeScale;
 use crate::model::device::DeviceModel;
-use crate::text::{Language, Text, decibels, tr};
+use crate::text::{Language, Text, tr, volume};
 
 const MODAL_ID: &str = "device-info";
 /// A modal is as wide as its content; this keeps label and value apart.
@@ -22,7 +23,7 @@ fn volume_display_text(language: Language, display: Option<VolumeDisplay>) -> &'
 }
 
 /// Draws the dialog over the window; `true` once it was closed.
-pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> bool {
+pub fn show(ctx: &Context, language: Language, model: &DeviceModel, scale: VolumeScale) -> bool {
     let state = &model.state;
     let identity = state.identity.as_ref();
     let known = |value: Option<&String>| value.map_or(UNKNOWN_VALUE, String::as_str).to_owned();
@@ -47,7 +48,7 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> bool {
         }
         let maximum = state.maximum_volume.map_or_else(
             || UNKNOWN_VALUE.to_owned(),
-            |volume| decibels(language, Volume::decibels(volume)),
+            |maximum| volume(language, maximum, scale),
         );
         value_row(ui, tr(language, Text::MaximumVolume), &maximum);
         let display = volume_display_text(language, state.main.volume_display);

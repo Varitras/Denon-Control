@@ -108,7 +108,8 @@ pub fn reading(ui: &mut Ui, note: &str) {
     );
     let spinner_centre = rect.center() - vec2(0.0, READING_SPINNER_SIZE / 2.0 + CELL_GAP / 2.0);
     let spinner = Rect::from_center_size(spinner_centre, Vec2::splat(READING_SPINNER_SIZE));
-    ui.put(spinner, Spinner::new().size(READING_SPINNER_SIZE));
+    ui.put(spinner, Spinner::new().size(READING_SPINNER_SIZE))
+        .widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, note));
     // A label, not painted text: a screen reader reads the note too.
     let note_centre = rect.center() + vec2(0.0, READING_NOTE_SIZE / 2.0 + CELL_GAP / 2.0);
     let note_rect =

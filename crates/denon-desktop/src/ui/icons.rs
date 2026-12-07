@@ -122,6 +122,14 @@ pub const ALL: [char; 54] = [
     PRESET,
 ];
 
+/// `text` without the symbols in it, for what a screen reader reads: the symbols are
+/// private-use characters it would spell out.
+pub fn without_symbols(text: &str) -> String {
+    let symbols = '\u{E000}'..='\u{F8FF}';
+    let kept: String = text.chars().filter(|c| !symbols.contains(c)).collect();
+    kept.trim().to_owned()
+}
+
 /// The symbol of a row label; a setting without one here gets [`GENERIC`]. Rows named by data
 /// (a channel, a speaker) get none.
 pub fn for_text(text: Text) -> Option<char> {

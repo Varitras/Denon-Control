@@ -354,6 +354,8 @@ pub fn combo_row_with<'a, R>(
     add_choices: impl FnOnce(&mut Ui) -> Option<R>,
 ) -> Option<R> {
     let label = label.into();
+    let selected_text = selected_text.into();
+    let spoken = icons::without_symbols(selected_text.text());
     ui.horizontal(|ui| {
         let label_response = row_label(ui, label);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -367,6 +369,14 @@ pub fn combo_row_with<'a, R>(
                         .height(ui.ctx().content_rect().height())
                         .selected_text(selected_text)
                         .show_ui(ui, add_choices);
+                    // egui reports the shown text as the value, symbol included.
+                    let enabled = ui.is_enabled();
+                    combo.response.widget_info(|| {
+                        let mut info = WidgetInfo::new(Role::ComboBox);
+                        info.enabled = enabled;
+                        info.current_text_value = Some(spoken.clone());
+                        info
+                    });
                     combo.response.labelled_by(label_response.id);
                     combo.inner.flatten()
                 })

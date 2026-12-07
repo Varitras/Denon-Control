@@ -7008,7 +7008,9 @@ fn the_grid_cards_wait_in_place_while_the_map_is_read() {
             .is_some()
     );
     assert_eq!(
-        reading.query_all_by_label(english(Text::BeingRead)).count(),
+        reading
+            .query_all_by_role_and_label(Role::Label, english(Text::BeingRead))
+            .count(),
         2
     );
     let none_coming = harness_on(Text::TabSignal, vec![expecting_speaker_map(false)], WIDE);
