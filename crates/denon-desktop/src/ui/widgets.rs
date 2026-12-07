@@ -9,7 +9,6 @@ use eframe::egui::{
 use super::customise::HIDDEN_OPACITY;
 use super::icons;
 use super::theme::{FAMILY_MEDIUM, RADIUS_SMALL, RADIUS_WINDOW, Tokens, labels};
-use crate::appearance::LabelStyle;
 use crate::model::action::Action;
 use crate::model::device::{DeviceStatus, Notice};
 use crate::model::setting_control::{Choice, Step};
@@ -616,7 +615,8 @@ pub fn labelled_row<'a, R>(
 
 /// A row's label, optionally with a symbol in front of it. Only the text is the label's
 /// name: the symbol is painted, so a screen reader does not read a private-use character.
-/// A dashboard row keeps the symbol's room even without one, so the labels of a card line up.
+/// A dashboard row without a symbol of its own shows the generic one, so the labels of a card
+/// line up.
 #[derive(Clone, Copy, Debug)]
 pub struct RowLabel<'a> {
     pub icon: Option<char>,
@@ -674,10 +674,9 @@ pub fn row_label(ui: &mut Ui, label: RowLabel) -> Response {
     let tokens = Tokens::get(ui.ctx());
     let style = labels(ui.ctx());
     let text = || RichText::new(label.text).color(tokens.text_dim);
-    let Some(icon) = label.icon.filter(|_| style.shows_symbols()) else {
-        if label.keeps_symbol_room && style == LabelStyle::SymbolsAndText {
-            ui.add_space(ROW_ICON_WIDTH + ui.spacing().item_spacing.x);
-        }
+    // A dashboard row without a symbol of its own takes the generic one, so none looks empty.
+    let generic = label.keeps_symbol_room.then_some(icons::GENERIC);
+    let Some(icon) = label.icon.or(generic).filter(|_| style.shows_symbols()) else {
         return ui.label(text());
     };
     let symbol = painted_icon(ui, icon, tokens.text_faint);

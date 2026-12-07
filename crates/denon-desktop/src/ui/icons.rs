@@ -57,9 +57,15 @@ const EQUALISER: char = '\u{EC37}';
 const CURVE: char = '\u{EA5C}';
 const COMPRESSION: char = '\u{EA29}';
 const LEVEL: char = '\u{EAB1}';
+/// For a setting row without a symbol of its own, so no row shows an empty gap.
+pub const GENERIC: char = '\u{EB0C}';
+const SAMPLE_RATE: char = '\u{EA59}';
+const VIDEO: char = '\u{ED22}';
+const UPSCALE: char = '\u{EA28}';
+const PRESET: char = '\u{EF11}';
 
 /// Every symbol above, for the subset font and its test.
-pub const ALL: [char; 49] = [
+pub const ALL: [char; 54] = [
     DEVICE_MENU,
     CUSTOMISE,
     SETTINGS,
@@ -109,10 +115,15 @@ pub const ALL: [char; 49] = [
     CURVE,
     COMPRESSION,
     LEVEL,
+    GENERIC,
+    SAMPLE_RATE,
+    VIDEO,
+    UPSCALE,
+    PRESET,
 ];
 
-/// The symbol of a row label. Rows named by data (a channel, a speaker) get none; so does the
-/// Audyssey LFC switch, whose name says nothing a symbol could.
+/// The symbol of a row label; a setting without one here gets [`GENERIC`]. Rows named by data
+/// (a channel, a speaker) get none.
 pub fn for_text(text: Text) -> Option<char> {
     let symbol = match text {
         Text::Power => POWER,
@@ -122,13 +133,15 @@ pub fn for_text(text: Text) -> Option<char> {
         Text::QuickSelect => QUICK_SELECT,
         Text::SleepTimer => SLEEP,
         Text::SoundMode | Text::MusicSource => MUSIC,
-        Text::DiracSlot | Text::ContainmentAmount => ROOM,
+        Text::DiracSlot | Text::ContainmentAmount | Text::AudysseyLfc => ROOM,
         Text::ToneControl => SOUND,
         Text::Bass => BASS,
         Text::Treble => TREBLE,
         Text::Lfe => LOW_FREQUENCY,
         Text::Zone2
         | Text::Zone2Channels
+        | Text::SpeakerSelection
+        | Text::FrontSpeakers
         | Text::Subwoofer
         | Text::SubwooferMode
         | Text::ChannelLayout
@@ -139,11 +152,16 @@ pub fn for_text(text: Text) -> Option<char> {
         Text::Dimmer => DIMMER,
         Text::AutoStandby => STANDBY,
         Text::InputFormat => SIGNAL,
-        Text::InputResolution | Text::OutputResolution => PICTURE,
+        Text::InputResolution | Text::OutputResolution | Text::HdmiMonitor => PICTURE,
+        Text::SampleRate => SAMPLE_RATE,
+        Text::VideoProcessing => VIDEO,
+        Text::Upscaler => UPSCALE,
+        Text::SpeakerPreset => PRESET,
+        Text::InputMode => SOURCE,
         Text::HdmiAudio | Text::HdmiAudioOutput => PLUG,
         Text::AirPlay => CAST,
         Text::SpotifyConnect => SPOTIFY,
-        Text::BluetoothOutput => BLUETOOTH,
+        Text::BluetoothOutput | Text::BluetoothTransmitter => BLUETOOTH,
         Text::MenuLock | Text::SetupLock => LOCK,
         Text::DialogueEnhancer | Text::DialogControl => DIALOGUE,
         Text::AudioDelay | Text::BassSync | Text::DelayTime => DELAY,

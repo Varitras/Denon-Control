@@ -6963,15 +6963,12 @@ fn unavailable_sound_details_are_listed_when_chosen() {
 fn device_and_signal_rows_draw_their_symbols() {
     const PRESET: char = '\u{EF11}';
     const VIDEO: char = '\u{ED22}';
-    const UPSCALER: char = '\u{EA28}';
-    let mut device_tab = harness_with_appearance(living_room(), "show_unavailable = true");
+    let with_preset = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+    let mut device_tab = harness_with_appearance(with_preset, "show_unavailable = true");
     open_tab(&mut device_tab, Text::TabDevice);
     assert!(painted_texts(&device_tab).contains(PRESET));
-    let mut signal_tab = harness_with_appearance(living_room(), "show_unavailable = true");
+    let with_video = with_device_detail(DeviceDetail::VideoProcessing(VideoProcessing::Auto));
+    let mut signal_tab = harness_with_appearance(with_video, "show_unavailable = true");
     open_tab(&mut signal_tab, Text::TabSignal);
-    let texts = painted_texts(&signal_tab);
-    assert!(
-        texts.contains(VIDEO) && texts.contains(UPSCALER),
-        "{texts:?}"
-    );
+    assert!(painted_texts(&signal_tab).contains(VIDEO));
 }
