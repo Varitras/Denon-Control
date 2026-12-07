@@ -18,8 +18,8 @@ use crate::model::customisation::shown_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
 use crate::model::layout::{
-    CustomKey, ItemId, Section, SectionId, TAB_COLUMNS, TabLayout, catalogue, dashboard_layout,
-    spans_columns,
+    CustomKey, ItemId, Section, SectionId, TAB_COLUMNS, TabLayout, dashboard_layout,
+    layout_with_unavailable, spans_columns,
 };
 use crate::text::{Text, tr};
 
@@ -46,25 +46,26 @@ pub fn show<'a>(
     // Customising works on what applies now; the greyed-out extras are only for reading.
     let greyed = view.appearance.show_unavailable && !edit.editing;
     let full = if greyed {
-        catalogue(model)
+        layout_with_unavailable(model)
     } else {
         now.clone()
     };
     edit.unavailable = missing_items(&full, &now);
-    edit.layout = full.clone();
     edit.model = Some(model);
     edit.spread = view.appearance.auto_columns && ui.available_width() >= STACK_BELOW_WIDTH;
+    // The part menu and the add parts panel work on `now`: the app applies their requests to it.
     edit.move_layout = spread_if(
-        shown_layout(full.clone(), edit.customisation, true),
+        shown_layout(now.clone(), edit.customisation, true),
         edit.spread,
     );
+    edit.layout = now;
     let layout = spread_if(
-        shown_layout(full, edit.customisation, edit.editing),
+        shown_layout(full.clone(), edit.customisation, edit.editing),
         edit.spread,
     );
     let shown = shown_tab(view.tab, &layout);
     edit.shown = shown;
-    let copies = copy_cards(&edit.layout, &layout, shown);
+    let copies = copy_cards(&full, &layout, shown);
     edit.copy_cards = copies;
     // Beside the tab only where the tab keeps its two columns next to the panel; changing the
     // arrangement on entering Customise would change what the user is arranging.
