@@ -566,7 +566,11 @@ async fn the_end_of_a_read_without_a_map_is_announced() {
 #[tokio::test]
 async fn the_speaker_map_is_expected_again_after_a_reconnect() {
     let (receiver, _handle, mut events) = start_online(SimulatorProfile::X3600h, None).await;
-    wait_for_info_reads(&receiver, 1).await;
+    // The first read must have ended: one cut off by the disconnect would leave the flag set.
+    wait_for(&mut events, |event| {
+        *event == Event::SpeakerMapExpected(false)
+    })
+    .await;
     receiver.drop_connections();
     wait_for(&mut events, |event| {
         matches!(event, Event::Connection(ConnectionState::Waiting { .. }))

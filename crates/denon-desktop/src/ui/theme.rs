@@ -679,6 +679,10 @@ mod tests {
                 if !fonts.has_glyphs(&font, WIDGET_SYMBOLS) {
                     missing.push(format!("widget symbols in {:?}", font.family));
                 }
+                let symbols: String = crate::ui::icons::ALL.iter().collect();
+                if !fonts.has_glyphs(&font, &symbols) {
+                    missing.push(format!("icon symbols in {:?}", font.family));
+                }
             }
         });
         assert!(missing.is_empty(), "missing glyphs: {missing:?}");
