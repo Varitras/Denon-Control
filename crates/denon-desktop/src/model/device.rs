@@ -170,7 +170,7 @@ impl DeviceModel {
     pub fn awaits_speaker_map(&self) -> bool {
         let answering = matches!(
             self.connection,
-            ConnectionState::Connecting | ConnectionState::Synchronising | ConnectionState::Online
+            ConnectionState::Synchronising | ConnectionState::Online
         );
         self.state.speaker_map.is_none() && self.speaker_map_expected && answering
     }
