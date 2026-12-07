@@ -14,7 +14,7 @@ use super::items::draw_section;
 use super::widgets::{CARD_GAP, notice_line, tab};
 use crate::model::action::Action;
 use crate::model::auto_columns::spread_if;
-use crate::model::customisation::shown_layout;
+use crate::model::customisation::{Customisation, shown_layout, visible_layout};
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
 use crate::model::layout::{
@@ -46,7 +46,7 @@ pub fn show<'a>(
     // Customising works on what applies now; the greyed-out extras are only for reading.
     let greyed = view.appearance.show_unavailable && !edit.editing;
     let full = if greyed {
-        layout_with_unavailable(model)
+        tabs_shown_in(layout_with_unavailable(model), &now, edit.customisation)
     } else {
         now.clone()
     };
@@ -386,6 +386,22 @@ fn column(ui: &mut Ui, width: f32, add_contents: impl FnOnce(&mut Ui)) {
         ui.set_width(width);
         add_contents(ui);
     });
+}
+
+/// The tabs of `full` that `now` shows too. A tab with only greyed-out parts would stand on screen
+/// while menu moves, worked out on `now`, pass over it as empty.
+fn tabs_shown_in(
+    full: Vec<TabLayout>,
+    now: &[TabLayout],
+    customisation: Option<&Customisation>,
+) -> Vec<TabLayout> {
+    let shown: Vec<DashboardTab> = visible_layout(now.to_vec(), customisation)
+        .iter()
+        .map(|tab| tab.tab)
+        .collect();
+    full.into_iter()
+        .filter(|tab| shown.contains(&tab.tab))
+        .collect()
 }
 
 /// The items of `full` that `now` does not have.
