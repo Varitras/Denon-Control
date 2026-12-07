@@ -437,7 +437,16 @@ impl<'a> Edit<'a> {
 
     /// Hiding is offered on the receiver tabs only; Home goes once it is emptied.
     fn offers_hide(&self, key: &CustomKey) -> bool {
-        !self.on_home && self.copy_part.is_none() && *key != CustomKey::Tab(DashboardTab::Home)
+        !self.on_home
+            && self.copy_part.is_none()
+            && *key != CustomKey::Tab(DashboardTab::Home)
+            && !self.is_greyed(key)
+    }
+
+    /// A greyed-out part is not in the arrangement: hidden, it could not be shown again until it
+    /// applies.
+    fn is_greyed(&self, key: &CustomKey) -> bool {
+        matches!(key, CustomKey::Item(item) if self.unavailable.contains(item))
     }
 
     pub fn is_hidden(&self, key: &CustomKey) -> bool {
