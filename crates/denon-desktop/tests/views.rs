@@ -6822,3 +6822,36 @@ fn a_card_without_symbols_keeps_its_labels_flush() {
         "label {label:?}, heading {heading:?}"
     );
 }
+
+/// The quick select slots ended under the drop-downs' right edge but started further in; they
+/// share out the drop-downs' width.
+#[test]
+fn quick_select_slots_span_the_drop_down_width() {
+    let harness = harness(vec![living_room()], WIDE);
+    let source = harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label == english(Text::Source))
+        })
+        .expect("source drop-down")
+        .rect();
+    let slot = |name: &str| {
+        harness
+            .get_all_by_label(name)
+            .find(|node| node.accesskit_node().role() == Role::Button)
+            .expect(name)
+            .rect()
+    };
+    let first = slot("1");
+    let last = slot("5");
+    assert!(
+        (first.left() - source.left()).abs() < SAME_LINE,
+        "{first:?} {source:?}"
+    );
+    assert!(
+        (last.right() - source.right()).abs() < SAME_LINE,
+        "{last:?} {source:?}"
+    );
+}
