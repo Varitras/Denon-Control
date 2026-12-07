@@ -548,3 +548,32 @@ async fn a_model_without_a_speaker_map_stops_expecting_one() {
         .await
         .expect("no longer expected before the deadline");
 }
+
+/// Applications re-read the snapshot only after change events, so the end of an unanswered
+/// read has to arrive as one.
+#[tokio::test]
+async fn the_end_of_a_read_without_a_map_is_announced() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3600h).await;
+    let handle = Receiver::spawn_with_ports(device(&receiver, None), receiver.device_ports());
+    let mut events = handle.subscribe();
+    wait_for(&mut events, |event| {
+        *event == Event::SpeakerMapExpected(false)
+    })
+    .await;
+}
+
+/// After a reconnect the map is read anew, so applications wait for it again.
+#[tokio::test]
+async fn the_speaker_map_is_expected_again_after_a_reconnect() {
+    let (receiver, _handle, mut events) = start_online(SimulatorProfile::X3600h, None).await;
+    wait_for_info_reads(&receiver, 1).await;
+    receiver.drop_connections();
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Connection(ConnectionState::Waiting { .. }))
+    })
+    .await;
+    wait_for(&mut events, |event| {
+        *event == Event::SpeakerMapExpected(false)
+    })
+    .await;
+}
