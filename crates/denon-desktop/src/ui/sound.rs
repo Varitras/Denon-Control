@@ -476,8 +476,9 @@ pub(crate) fn audyssey_value_rows(ui: &mut Ui, model: &DeviceModel, language: La
             on_off(language, audio.loudness_management).to_owned(),
         ),
     ];
+    // None of these values has a symbol, so the card keeps no room for one.
     for (label, value) in rows {
-        value_row(ui, RowLabel::of(language, label), &value);
+        value_row(ui, tr(language, label), &value);
     }
 }
 
