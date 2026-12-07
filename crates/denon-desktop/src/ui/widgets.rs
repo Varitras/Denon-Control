@@ -783,6 +783,34 @@ mod tests {
         fills
     }
 
+    /// A setting row without a symbol of its own showed an empty gap; it gets a plain point.
+    #[test]
+    fn a_row_without_its_own_symbol_draws_the_generic_one() {
+        const GENERIC: char = '\u{EB0C}';
+        fn texts(shape: &Shape, out: &mut String) {
+            match shape {
+                Shape::Text(text) => out.push_str(text.galley.text()),
+                Shape::Vec(shapes) => shapes.iter().for_each(|inner| texts(inner, out)),
+                _ => {}
+            }
+        }
+        let ctx = Context::default();
+        install_fonts(&ctx);
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        apply(&ctx, true, &crate::appearance::Appearance::default());
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            row_label(ui, RowLabel::dashboard(None, "Upscaler"));
+        });
+        output.textures_delta.clear();
+        let mut painted = String::new();
+        for clipped in &output.shapes {
+            texts(&clipped.shape, &mut painted);
+        }
+        assert!(painted.contains(GENERIC), "{painted:?}");
+    }
+
     #[test]
     fn widgets_use_token_colours() {
         for dark in [true, false] {

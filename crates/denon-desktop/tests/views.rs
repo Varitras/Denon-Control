@@ -6957,3 +6957,21 @@ fn unavailable_sound_details_are_listed_when_chosen() {
             .is_some()
     );
 }
+
+/// The Device and Signal cards had rows without a symbol; they have their own now.
+#[test]
+fn device_and_signal_rows_draw_their_symbols() {
+    const PRESET: char = '\u{EF11}';
+    const VIDEO: char = '\u{ED22}';
+    const UPSCALER: char = '\u{EA28}';
+    let mut device_tab = harness_with_appearance(living_room(), "show_unavailable = true");
+    open_tab(&mut device_tab, Text::TabDevice);
+    assert!(painted_texts(&device_tab).contains(PRESET));
+    let mut signal_tab = harness_with_appearance(living_room(), "show_unavailable = true");
+    open_tab(&mut signal_tab, Text::TabSignal);
+    let texts = painted_texts(&signal_tab);
+    assert!(
+        texts.contains(VIDEO) && texts.contains(UPSCALER),
+        "{texts:?}"
+    );
+}
