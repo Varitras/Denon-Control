@@ -6700,3 +6700,45 @@ fn signal_chips_draw_the_kind_of_value() {
     assert!(painted_texts(&harness).contains(INPUT_FORMAT));
     assert!(harness.query_by_label("Dolby Atmos").is_some());
 }
+
+/// With a symbol before each source the choices shrank to their text, and the chosen one was
+/// marked only behind its name instead of across the list.
+#[test]
+fn source_choices_span_the_list() {
+    let mut state = playing_state();
+    state.sources = [("BD", "Blu-ray"), ("TV", "TV Audio")]
+        .into_iter()
+        .map(|(token, name)| {
+            let info = SourceInfo {
+                name: Some(name.to_owned()),
+                used: Some(true),
+            };
+            (token.to_owned(), info)
+        })
+        .collect();
+    let mut harness = harness_for(state);
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label == english(Text::Source))
+        })
+        .expect("source drop-down")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let width = |name: &str| {
+        harness
+            .get_all_by_label(name)
+            .last()
+            .expect(name)
+            .rect()
+            .width()
+    };
+    assert!(
+        (width("Blu-ray") - width("TV Audio")).abs() < SAME_LINE,
+        "Blu-ray {}, TV Audio {}",
+        width("Blu-ray"),
+        width("TV Audio")
+    );
+}
