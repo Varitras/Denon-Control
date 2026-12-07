@@ -6807,20 +6807,40 @@ fn sound_rows_draw_their_symbols() {
     assert!(painted_texts(&harness).contains(SOUND_MODE));
 }
 
-/// A card without any symbol (the Audyssey values) kept an empty symbol column and looked
-/// indented; its labels start where its heading does.
+/// A card without any symbol (the channel levels, named by their channels) keeps no empty
+/// symbol column; its labels start where its heading does.
 #[test]
 fn a_card_without_symbols_keeps_its_labels_flush() {
-    let harness = harness_for_on(Text::TabSound, playing_state());
-    let heading = rect_of(&harness, english(Text::Audyssey));
+    let mut state = playing_state();
+    state.audio.channel_volumes.insert(
+        Channel::Known(KnownChannel::FrontLeft),
+        ChannelLevel::from_decibels(0.0).unwrap(),
+    );
+    let harness = harness_for_on(Text::TabSound, state);
+    let heading = rect_of(&harness, english(Text::ChannelLevels));
     let label = harness
-        .get_all_by_role_and_label(Role::Label, english(Text::DynamicEq))
+        .get_all_by_role_and_label(Role::Label, "FL")
         .next()
-        .expect("dynamic EQ")
+        .expect("front left")
         .rect();
     assert!(
         (label.left() - heading.left()).abs() < SAME_LINE,
         "label {label:?}, heading {heading:?}"
+    );
+}
+
+/// Bass, treble and the Audyssey values had no symbol and stood out among rows that had one.
+#[test]
+fn tone_and_audyssey_rows_draw_their_symbols() {
+    const BASS: char = '\u{EC88}';
+    const DYNAMIC_EQ: char = '\u{EA5C}';
+    let mut state = playing_state();
+    state.audio.tone_control = Some(true);
+    let harness = harness_for_on(Text::TabSound, state);
+    let texts = painted_texts(&harness);
+    assert!(
+        texts.contains(BASS) && texts.contains(DYNAMIC_EQ),
+        "{texts:?}"
     );
 }
 
