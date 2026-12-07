@@ -286,7 +286,14 @@ fn source_choices(
         ui.horizontal(|ui| {
             painted_icon(ui, icons::source(token), tokens.text_dim);
             let selected = current == Some(token.as_str());
-            if ui.selectable_label(selected, name).clicked() {
+            // Justified again inside the row, so the choice spans the list as without a symbol.
+            let justified = Layout::top_down_justified(Align::Min);
+            let clicked = ui
+                .with_layout(justified, |ui| {
+                    ui.selectable_label(selected, name).clicked()
+                })
+                .inner;
+            if clicked {
                 chosen = Some(token.clone());
             }
         });
