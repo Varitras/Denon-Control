@@ -7018,3 +7018,40 @@ fn the_grid_cards_wait_in_place_while_the_map_is_read() {
             .is_none()
     );
 }
+
+/// Greyed-out extras come on top of what applies now: the note why a zone's controls are off
+/// stays.
+#[test]
+fn the_zone_off_note_stays_with_unavailable_settings_shown() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut harness = harness_with_appearance(device, "show_unavailable = true");
+    open_tab(&mut harness, Text::TabZone2);
+    assert!(harness.query_by_label(english(Text::ZoneIsOff)).is_some());
+}
+
+#[test]
+fn the_audyssey_note_stays_with_unavailable_settings_shown() {
+    let mut state = playing_state();
+    state.audio.audyssey_calibrated = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut harness = harness_with_appearance(device, "show_unavailable = true");
+    open_tab(&mut harness, Text::TabSound);
+    let note = english(Text::AudysseyNotCalibrated);
+    assert!(harness.query_by_label(note).is_some());
+}
+
+/// The part menu offers moves within what applies now, the arrangement the app applies them to;
+/// greyed rows after the last part do not count as a place to move to.
+#[test]
+fn the_part_menu_counts_only_what_applies_now() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut harness = harness_with_appearance(device, "show_unavailable = true");
+    open_tab(&mut harness, Text::TabZone2);
+    right_click(&mut harness, english(Text::ZoneIsOff));
+    let move_down = harness.get_by_label(english(Text::MoveDown));
+    assert!(move_down.accesskit_node().is_disabled());
+}
