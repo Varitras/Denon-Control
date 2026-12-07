@@ -6856,3 +6856,69 @@ fn quick_select_slots_span_the_drop_down_width() {
         "{last:?} {source:?}"
     );
 }
+
+fn harness_with_appearance(device: DeviceModel, appearance: &str) -> Harness<'static, Fixture> {
+    harness_with_state_for(
+        vec![device],
+        &format!("{RECEIVER_TABS_STATE}\n[appearance]\n{appearance}\n"),
+    )
+}
+
+/// The receiver itself can show 0–98 instead of dB; the app follows the choice.
+#[test]
+fn the_volume_shows_on_the_receivers_scale_when_chosen() {
+    let harness = harness_with_appearance(living_room(), "volume_scale = \"absolute\"");
+    assert!(harness.query_by_label("50.0").is_some());
+    assert!(harness.query_by_label("-30.0 dB").is_none());
+}
+
+#[test]
+fn the_volume_scale_is_chosen_in_the_settings() {
+    let mut harness = harness_for(playing_state());
+    harness
+        .get_all_by_role_and_label(Role::Button, english(Text::Settings))
+        .next()
+        .expect("settings")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_label(english(Text::VolumeScaleAbsolute))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("50.0").is_some());
+}
+
+/// With zone 2 off its volume is left out; with the option it stays, greyed out and inert.
+#[test]
+fn unavailable_settings_show_greyed_out_when_chosen() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut hidden = harness_with_appearance(device.clone(), "");
+    open_tab(&mut hidden, Text::TabZone2);
+    assert!(hidden.query_by_role(Role::Slider).is_none());
+    let mut shown = harness_with_appearance(device, "show_unavailable = true");
+    open_tab(&mut shown, Text::TabZone2);
+    let slider = shown.get_by_role(Role::Slider);
+    assert!(slider.accesskit_node().is_disabled());
+}
+
+#[test]
+fn showing_unavailable_settings_is_chosen_in_the_settings() {
+    let mut state = playing_state();
+    state.audio.tone_control = Some(false);
+    let mut harness = harness_for(state);
+    assert!(harness.query_by_label(english(Text::Bass)).is_none());
+    harness
+        .get_all_by_role_and_label(Role::Button, english(Text::Settings))
+        .next()
+        .expect("settings")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_role_and_label(Role::CheckBox, english(Text::ShowUnavailable))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    open_tab(&mut harness, Text::TabSound);
+    assert!(harness.query_by_label(english(Text::Bass)).is_some());
+}
