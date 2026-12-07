@@ -6742,3 +6742,66 @@ fn source_choices_span_the_list() {
         width("TV Audio")
     );
 }
+
+/// The receiver tabs' state with the given choice for how labels are shown.
+fn harness_with_labels(labels: &str) -> Harness<'static, Fixture> {
+    harness_with_state(&format!(
+        "{RECEIVER_TABS_STATE}\n[appearance]\nlabels = \"{labels}\"\n"
+    ))
+}
+
+fn settings_button_width(harness: &Harness<'_, Fixture>) -> f32 {
+    harness
+        .get_all_by_role_and_label(Role::Button, english(Text::Settings))
+        .next()
+        .expect("settings button")
+        .rect()
+        .width()
+}
+
+/// "Text only" brings back the words everywhere and draws no symbol.
+#[test]
+fn text_labels_draw_no_symbols() {
+    const LISTEN: char = '\u{EABD}';
+    const POWER: char = '\u{EB0D}';
+    const SETTINGS: char = '\u{EB20}';
+    let harness = harness_with_labels("text");
+    let texts = painted_texts(&harness);
+    for symbol in [LISTEN, POWER, SETTINGS] {
+        assert!(!texts.contains(symbol), "U+{:04X}", u32::from(symbol));
+    }
+    assert!(settings_button_width(&harness) > 34.0);
+}
+
+/// "Symbols only" hides the words but keeps them as names for a screen reader.
+#[test]
+fn symbol_labels_keep_their_names() {
+    let harness = harness_with_labels("symbols");
+    let texts = painted_texts(&harness);
+    assert!(!texts.contains(english(Text::TabListen)), "{texts:?}");
+    assert!(!texts.contains(english(Text::Power)), "{texts:?}");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Tab, english(Text::TabListen))
+            .is_some()
+    );
+    assert!(!first_switch_disabled(&harness, english(Text::Power)));
+}
+
+#[test]
+fn the_labels_are_chosen_in_the_settings() {
+    let mut harness = harness_for(playing_state());
+    assert!(settings_button_width(&harness) <= 34.0);
+    open_settings_tab(&mut harness, Text::Appearance);
+    harness.get_by_label("Text only").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(settings_button_width(&harness) > 34.0);
+}
+
+/// The other cards' rows carry symbols too, not only the zone card's.
+#[test]
+fn sound_rows_draw_their_symbols() {
+    const SOUND_MODE: char = '\u{EAFC}';
+    let harness = harness_for(playing_state());
+    assert!(painted_texts(&harness).contains(SOUND_MODE));
+}
