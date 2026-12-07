@@ -1,0 +1,23 @@
+# New RustSec advisories land without any push; the ci workflow only sees them on the
+# next push or pull request. This run checks the committed Cargo.lock once a week.
+name: rustsec
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rustsec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # Same cargo-audit as ci.yml, so both runs judge the lockfile alike.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit@0.22
+      - run: cargo audit
