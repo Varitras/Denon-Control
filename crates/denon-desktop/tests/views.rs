@@ -6466,10 +6466,11 @@ fn play_pause_is_the_widest_player_button() {
     assert!(shuffle < stop, "shuffle {shuffle}, stop {stop}");
 }
 
-/// A slot named only by its number was a narrow strip that read as plain text.
+/// A slot named only by its number was a narrow strip that read as plain text; sharing out a
+/// drop-down's width, five slots still stay wider than tall.
 #[test]
 fn a_numbered_quick_select_slot_is_a_comfortable_target() {
-    const COMFORTABLE_WIDTH: f32 = 36.0;
+    const COMFORTABLE_WIDTH: f32 = 28.0;
     let harness = harness(vec![living_room()], WIDE);
     let slot = harness
         .get_all_by_label("1")

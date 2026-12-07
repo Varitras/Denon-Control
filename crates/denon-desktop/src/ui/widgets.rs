@@ -35,13 +35,13 @@ const ROW_ICON_SIZE: f32 = 15.0;
 const ROW_ICON_WIDTH: f32 = 18.0;
 /// The chosen tab's accent line.
 const TAB_UNDERLINE_HEIGHT: f32 = 2.0;
-/// Type size of a card's main reading, twice the body text.
-const READING_SIZE: f32 = 26.0;
+/// Type size of a card's main reading; at twice the body text it looked too big beside the rows.
+const READING_SIZE: f32 = 22.0;
 const NOTICE_MARKER: &str = "·";
 const PENDING_MARKER: &str = "…";
 const MINUS: &str = "−";
 const PLUS: &str = "+";
-const COMBO_WIDTH: f32 = 170.0;
+pub const COMBO_WIDTH: f32 = 170.0;
 
 /// Shown where the receiver has not reported a value yet.
 pub const UNKNOWN_VALUE: &str = "–";

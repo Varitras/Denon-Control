@@ -8,9 +8,9 @@ use eframe::egui::{Align, Button, Layout, PointerButton, Slider, SliderClamping,
 
 use super::theme::{Tokens, labels};
 use super::widgets::{
-    RowLabel, StepperLimits, UNKNOWN_VALUE, combo_row, labelled_row, limited_stepper_row,
-    painted_icon, pending_slot, reading_row_height, reading_stepper, row_label, section_label,
-    slider, status_chips, toggle_row,
+    COMBO_WIDTH, RowLabel, StepperLimits, UNKNOWN_VALUE, combo_row, labelled_row,
+    limited_stepper_row, painted_icon, pending_slot, reading_row_height, reading_stepper,
+    row_label, section_label, slider, status_chips, toggle_row,
 };
 use super::{ViewState, icons};
 use crate::model::action::{Action, ControlId};
@@ -22,8 +22,6 @@ use crate::text::{Language, Text, decibels, tr};
 
 /// Sleep timer choices besides "off".
 const SLEEP_CHOICES_MINUTES: [u16; 4] = [30, 60, 90, 120];
-/// A slot named only by its number still gets a target wider than tall.
-const QUICK_SELECT_MINIMUM_WIDTH: f32 = 36.0;
 
 /// Zone 2 at a glance: its switch, and while it plays its source and volume.
 pub(crate) fn zone2_line(
@@ -357,9 +355,14 @@ pub(crate) fn quick_select_row(
     let current = zone_state(model, zone).quick_select;
     let enabled = ui.is_enabled() && !pending;
     let label = RowLabel::with_icon(icons::QUICK_SELECT, tr(language, Text::QuickSelect));
+    let slots = model.quick_select_slots();
     labelled_row(ui, label, |ui| {
+        // The slots share out a drop-down's width, so they line up with the rows above and below.
+        let count = slots.clone().count().max(1) as f32;
+        let gaps = ui.spacing().item_spacing.x * (count - 1.0);
+        let slot_width = (COMBO_WIDTH - gaps) / count;
         // The row lays out right to left, so the last slot goes first.
-        for slot in model.quick_select_slots().rev() {
+        for slot in slots.rev() {
             let label = quick_select_label(model, zone, slot, view.receiver_names);
             let text = label
                 .custom_name
@@ -367,7 +370,7 @@ pub(crate) fn quick_select_row(
             // Framed also when not chosen: unframed digits read as plain text.
             let button = Button::new(text)
                 .selected(current == Some(slot))
-                .min_size(vec2(QUICK_SELECT_MINIMUM_WIDTH, 0.0));
+                .min_size(vec2(slot_width, 0.0));
             let mut response = ui.add_enabled(enabled, button);
             if let Some(details) = &label.details {
                 response = response.on_hover_text(details);
