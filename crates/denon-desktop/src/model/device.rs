@@ -127,6 +127,8 @@ pub struct DeviceModel {
     /// Always the receiver's own report; a control shows this, never what was clicked.
     pub state: ReceiverState,
     pub capabilities: Option<Capabilities>,
+    /// The core still reads the speaker map on this connection.
+    pub speaker_map_expected: bool,
     pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
     notice: Option<Notice>,
@@ -152,6 +154,7 @@ impl DeviceModel {
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,
+            speaker_map_expected: false,
             pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
             notice: None,
@@ -162,10 +165,21 @@ impl DeviceModel {
         model
     }
 
+    /// The speaker map is still to come while the receiver is being reached or is online; an
+    /// unreachable receiver keeps its last values instead of a promise.
+    pub fn awaits_speaker_map(&self) -> bool {
+        let reachable = matches!(
+            self.connection,
+            ConnectionState::Connecting | ConnectionState::Synchronising | ConnectionState::Online
+        );
+        self.state.speaker_map.is_none() && self.speaker_map_expected && reachable
+    }
+
     /// Replaces everything with a fresh snapshot; also the recovery after the event stream lagged.
     pub fn resync(&mut self, snapshot: Snapshot) {
         self.state = snapshot.state;
         self.capabilities = snapshot.capabilities;
+        self.speaker_map_expected = snapshot.speaker_map_expected;
         self.set_connection(snapshot.connection);
     }
 
@@ -187,6 +201,7 @@ impl DeviceModel {
                 self.end_queue_waits();
             }
             Event::Connection(connection) => self.set_connection(*connection),
+            Event::SpeakerMapExpected(expected) => self.speaker_map_expected = *expected,
             Event::UnrecognisedLine(_) => {}
         }
     }
@@ -838,7 +853,7 @@ fn ends_connection(event: &Event) -> bool {
     match event {
         Event::StateReset => true,
         Event::Connection(connection) => *connection != ConnectionState::Online,
-        Event::Changed(_) | Event::UnrecognisedLine(_) => false,
+        Event::Changed(_) | Event::UnrecognisedLine(_) | Event::SpeakerMapExpected(_) => false,
     }
 }
 

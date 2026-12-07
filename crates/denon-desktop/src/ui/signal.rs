@@ -6,8 +6,9 @@ use super::speaker_grid;
 use crate::model::device::DeviceModel;
 use crate::text::{Language, Text, tr};
 
-pub(crate) fn input_signal_grid(ui: &mut Ui, model: &DeviceModel) {
+pub(crate) fn input_signal_grid(ui: &mut Ui, model: &DeviceModel, language: Language) {
     let Some(map) = &model.state.speaker_map else {
+        reading_placeholder(ui, model, language);
         return;
     };
     speaker_grid::show(ui, &map.input_signal, "input-signal");
@@ -16,6 +17,7 @@ pub(crate) fn input_signal_grid(ui: &mut Ui, model: &DeviceModel) {
 /// The active speakers, then how many entries of both grids were left out.
 pub(crate) fn active_speakers_grid(ui: &mut Ui, model: &DeviceModel, language: Language) {
     let Some(map) = &model.state.speaker_map else {
+        reading_placeholder(ui, model, language);
         return;
     };
     let skipped_active = speaker_grid::show(ui, &map.active_speakers, "active-speakers");
@@ -24,5 +26,12 @@ pub(crate) fn active_speakers_grid(ui: &mut Ui, model: &DeviceModel, language: L
     if skipped_entries > 0 {
         let skipped = tr(language, Text::SkippedEntries);
         ui.label(format!("{skipped}: {skipped_entries}"));
+    }
+}
+
+/// While the map is read, the grid's room with a note, so nothing moves when it arrives.
+fn reading_placeholder(ui: &mut Ui, model: &DeviceModel, language: Language) {
+    if model.awaits_speaker_map() {
+        speaker_grid::reading(ui, tr(language, Text::BeingRead));
     }
 }

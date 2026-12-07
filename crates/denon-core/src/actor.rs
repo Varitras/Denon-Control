@@ -92,6 +92,8 @@ pub enum Event {
     UnrecognisedLine(String),
     /// Published at the start of every synchronisation, before its `Changed` events.
     StateReset,
+    /// `Snapshot::speaker_map_expected` changed outside a synchronisation.
+    SpeakerMapExpected(bool),
 }
 
 /// A command the receiver carried out.
@@ -200,7 +202,7 @@ impl Receiver {
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,
-            speaker_map_expected: false,
+            speaker_map_expected: startup != Startup::Commands,
         });
         let (queue_idle, queue_idle_receiver) = watch::channel(true);
         let (published_capabilities, capabilities_receiver) = watch::channel(None);
@@ -872,6 +874,7 @@ impl Actor {
     /// connection state; the diagnostics buffer is history, not state, and is kept.
     fn forget_previous_connection(&mut self) {
         self.speaker_map_unsupported = false;
+        let expects_speaker_map = self.startup != Startup::Commands;
         self.set_capabilities(None);
         self.clear_heos();
         self.device_info_failures = 0;
@@ -881,6 +884,7 @@ impl Actor {
                 unrecognised,
                 ..ReceiverState::default()
             };
+            snapshot.speaker_map_expected = expects_speaker_map;
         });
         self.publish(Event::StateReset);
     }
@@ -1118,6 +1122,8 @@ impl Actor {
 
     /// A failed read keeps the map the snapshot already has.
     fn on_speaker_map(&mut self, result: Result<SpeakerMap, Error>) {
+        // Before the map itself, so the snapshot its change event leads to is already final.
+        self.set_speaker_map_expected(false);
         match result {
             Ok(map) => self.set_speaker_map(map),
             Err(Error::Unsupported(reason)) => {
@@ -1129,6 +1135,17 @@ impl Actor {
         }
         if std::mem::take(&mut self.speaker_map_outdated) {
             self.refresh_speaker_map();
+        }
+    }
+
+    fn set_speaker_map_expected(&mut self, expected: bool) {
+        let changed = self.snapshot.send_if_modified(|snapshot| {
+            let changed = snapshot.speaker_map_expected != expected;
+            snapshot.speaker_map_expected = expected;
+            changed
+        });
+        if changed {
+            self.publish(Event::SpeakerMapExpected(expected));
         }
     }
 

@@ -391,7 +391,7 @@ pub fn draw_item(
         }
         ItemId::Queue => super::queue::show(ui, model, language, actions),
         ItemId::Library => sound::library_row(ui, model, language, actions),
-        ItemId::InputSignalGrid => signal::input_signal_grid(ui, model),
+        ItemId::InputSignalGrid => signal::input_signal_grid(ui, model, language),
         ItemId::ActiveSpeakersGrid => signal::active_speakers_grid(ui, model, language),
         ItemId::Zone2Setting(
             row @ (Zone2Row::Bass | Zone2Row::Treble | Zone2Row::FrontLeft | Zone2Row::FrontRight),

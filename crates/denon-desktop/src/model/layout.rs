@@ -630,7 +630,8 @@ fn signal_section(model: &DeviceModel, scope: LayoutScope) -> Section {
                 .chain(SIGNAL_KINDS.map(ItemId::DeviceDetail)),
         ),
     };
-    let grids = if scope.keeps(model.state.speaker_map.is_some()) {
+    let grids_apply = model.state.speaker_map.is_some() || model.awaits_speaker_map();
+    let grids = if scope.keeps(grids_apply) {
         vec![
             Section::new(SectionId::InputSignal, vec![ItemId::InputSignalGrid]),
             Section::new(SectionId::ActiveSpeakers, vec![ItemId::ActiveSpeakersGrid]),
