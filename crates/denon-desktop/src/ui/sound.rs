@@ -21,7 +21,7 @@ use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, settable_sound_mode_groups, sound_mode_menu_view};
 use crate::model::layout::{ChannelKey, CustomKey, ItemId};
 use crate::model::sound_details::{
-    SoundDetailRow, SoundDetailText, Unit, sound_detail_rows as detail_rows,
+    SoundDetailRow, SoundDetailText, Unit, label as detail_label, sound_detail_rows as detail_rows,
 };
 use crate::model::steps;
 use crate::text::{Language, Text, decibels, tr};
@@ -493,6 +493,14 @@ pub(crate) fn sound_detail_row(
         .into_iter()
         .find(|row| &row.item == item)
     else {
+        // Only reached with greyed-out settings shown: a detail the mode does not offer.
+        if let ItemId::SoundDetail(kind) = item {
+            value_row(
+                ui,
+                RowLabel::of(language, detail_label(*kind)),
+                UNKNOWN_VALUE,
+            );
+        }
         return;
     };
     let label = RowLabel::of(language, row.label);

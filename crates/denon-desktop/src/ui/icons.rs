@@ -56,7 +56,7 @@ const VIRTUAL: char = '\u{FA97}';
 const EQUALISER: char = '\u{EC37}';
 const CURVE: char = '\u{EA5C}';
 const COMPRESSION: char = '\u{EA29}';
-const LEVEL: char = '\u{EED2}';
+const LEVEL: char = '\u{EAB1}';
 
 /// Every symbol above, for the subset font and its test.
 pub const ALL: [char; 49] = [
