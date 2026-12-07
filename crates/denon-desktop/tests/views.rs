@@ -6944,3 +6944,16 @@ fn showing_unavailable_settings_is_chosen_in_the_settings() {
     open_tab(&mut harness, Text::TabSound);
     assert!(harness.query_by_label(english(Text::Bass)).is_some());
 }
+
+/// With the option on, a sound detail the current mode does not offer is listed greyed out
+/// instead of leaving the card empty.
+#[test]
+fn unavailable_sound_details_are_listed_when_chosen() {
+    let mut harness = harness_with_appearance(living_room(), "show_unavailable = true");
+    open_tab(&mut harness, Text::TabSound);
+    assert!(
+        harness
+            .query_by_label(english(Text::DialogueEnhancer))
+            .is_some()
+    );
+}
