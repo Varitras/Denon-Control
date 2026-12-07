@@ -12,7 +12,7 @@ use super::theme::Tokens;
 use super::widgets::{
     UNKNOWN_VALUE, card, focus_ring, section_label, value_chips, value_rows_marked,
 };
-use super::{ViewState, controls, detail_rows, device_settings, signal, sound};
+use super::{ViewState, controls, detail_rows, device_settings, icons, signal, sound};
 use crate::model::action::Action;
 use crate::model::dashboard::{signal_chips, signal_line};
 use crate::model::device::DeviceModel;
@@ -326,9 +326,9 @@ pub fn draw_item(
     let language = view.language;
     match item {
         ItemId::SignalLine => {
-            let chips: Vec<(&str, &str)> = signal_line(&model.state.signal)
+            let chips: Vec<(Option<char>, &str, &str)> = signal_line(&model.state.signal)
                 .into_iter()
-                .map(|(kind, value)| (tr(language, kind.label()), value))
+                .map(|(kind, value)| (icons::signal(kind), tr(language, kind.label()), value))
                 .collect();
             value_chips(ui, &chips);
         }

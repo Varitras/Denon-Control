@@ -4,12 +4,13 @@
 //! header keep the language switch.
 
 use eframe::egui::{
-    Align, Button, Color32, Context, Id, Layout, Modal, RichText, Ui, containers::menu::MenuButton,
+    Align, Button, Color32, Context, Id, IntoAtoms, Layout, Modal, Response, RichText, Role, Ui,
+    WidgetInfo, containers::menu::MenuButton,
 };
 
-use super::ViewState;
 use super::theme::Tokens;
-use super::widgets::{status_dot, tab, toggle};
+use super::widgets::{painted_icon, status_dot, tab, toggle};
+use super::{ViewState, icons};
 use crate::appearance::Appearance;
 use crate::model::action::ControlId;
 use crate::model::device::{DeviceModel, DeviceStatus};
@@ -23,6 +24,8 @@ const CUSTOMISE_DEFAULT_CONFIRMATION_ID: &str = "customise-default-confirmation"
 /// A label-only modal is as wide as its text; this keeps the question readable.
 const CONFIRMATION_MINIMUM_WIDTH: f32 = 320.0;
 const CONFIRMATION_BUTTON_GAP: f32 = 12.0;
+/// The header's symbols, larger than the 13 point text: thin outlines read small at text size.
+const HEADER_ICON_SIZE: f32 = 16.0;
 
 /// What a click in the header asks the dashboard to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +121,7 @@ fn tabs(
         ui.push_id(("tab", model.name.as_str()), |ui| {
             let status = model.status();
             status_dot(ui, status, tr(language, status_text(status)));
-            let response = tab(ui, &model.name, index == selected);
+            let response = tab(ui, None, &model.name, index == selected);
             if response.clicked() {
                 request = Some(HeaderRequest::Select(index));
             }
@@ -158,16 +161,17 @@ fn language_switch(ui: &mut Ui, current: Language) -> Option<Language> {
     request
 }
 
+/// The switch with a loudspeaker symbol before it; the switch carries the name.
 fn loud_switch(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
     let label = tr(view.language, Text::AllowLoud);
     let requested = toggle(ui, label, view.loud, true);
-    let colour = loud_label_colour(&Tokens::get(ui.ctx()), view.loud);
-    ui.label(RichText::new(label).color(colour));
+    let colour = loud_colour(&Tokens::get(ui.ctx()), view.loud);
+    painted_icon(ui, icons::VOLUME, colour).on_hover_text(label);
     requested.map(HeaderRequest::Loud)
 }
 
 /// Allowing loud volumes lifts the volume ceiling, so while on it reads as a warning.
-fn loud_label_colour(tokens: &Tokens, on: bool) -> Color32 {
+fn loud_colour(tokens: &Tokens, on: bool) -> Color32 {
     if on { tokens.warning } else { tokens.text_dim }
 }
 
@@ -192,12 +196,9 @@ fn customise_buttons(
         .into_iter()
         .find_map(|(clicked, request)| clicked.then_some(request));
     }
-    let start = ui
-        .add_enabled(
-            customise.available,
-            quiet_button(tr(language, Text::Customise)),
-        )
-        .on_disabled_hover_text(tr(language, Text::CustomiseNeedsModel));
+    let name = tr(language, Text::Customise);
+    let start = ui.add_enabled(customise.available, symbol_button(icons::CUSTOMISE));
+    let start = named(start, name).on_disabled_hover_text(tr(language, Text::CustomiseNeedsModel));
     start.clicked().then_some(HeaderRequest::Customise(true))
 }
 
@@ -213,7 +214,8 @@ pub fn confirm_customise_default(ctx: &Context, language: Language) -> Option<An
 
 /// Opens the settings dialog: window settings stored between runs, apart from the language.
 fn settings_button(ui: &mut Ui, language: Language) -> Option<HeaderRequest> {
-    let open = ui.add(quiet_button(tr(language, Text::Settings))).clicked();
+    let button = ui.add(symbol_button(icons::SETTINGS));
+    let open = named(button, tr(language, Text::Settings)).clicked();
     open.then_some(HeaderRequest::OpenSettings)
 }
 
@@ -226,8 +228,8 @@ fn device_menu(
         model.status() == DeviceStatus::Online
             && !model.pending().is_pending(ControlId::SystemPower)
     });
-    let menu = MenuButton::from_button(quiet_button(tr(language, Text::DeviceMenu)));
-    let (_, opened) = menu.ui(ui, |ui| {
+    let menu = MenuButton::from_button(symbol_button(icons::DEVICE_MENU));
+    let (button, opened) = menu.ui(ui, |ui| {
         let search = ui.button(tr(language, Text::SearchFromMenu)).clicked();
         let has_device = model.is_some();
         let info = Button::new(tr(language, Text::DeviceInfo));
@@ -261,12 +263,24 @@ fn device_menu(
             .into_iter()
             .find_map(|(clicked, request)| clicked.then_some(request))
     });
+    named(button, tr(language, Text::DeviceMenu));
     opened.and_then(|inner| inner.inner)
 }
 
 /// The header's buttons get a frame only under the pointer, so the receiver tabs lead the row.
-fn quiet_button(text: &str) -> Button<'_> {
-    Button::new(text).frame_when_inactive(false)
+fn quiet_button<'a>(content: impl IntoAtoms<'a>) -> Button<'a> {
+    Button::new(content).frame_when_inactive(false)
+}
+
+/// A quiet button showing only a symbol; [`named`] gives it its name.
+fn symbol_button(icon: char) -> Button<'static> {
+    quiet_button(RichText::new(icon.to_string()).size(HEADER_ICON_SIZE))
+}
+
+/// The name a screen reader says and the tooltip, for a button that shows only a symbol.
+fn named(response: Response, name: &str) -> Response {
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, response.enabled(), name));
+    response.on_hover_text(name)
 }
 
 /// The modal asking before the whole receiver goes off; `None` while it stays open.
@@ -323,8 +337,8 @@ mod tests {
     #[test]
     fn allow_loud_stands_out_only_while_on() {
         for tokens in [Tokens::dark(), Tokens::light()] {
-            assert_eq!(loud_label_colour(&tokens, true), tokens.warning);
-            assert_eq!(loud_label_colour(&tokens, false), tokens.text_dim);
+            assert_eq!(loud_colour(&tokens, true), tokens.warning);
+            assert_eq!(loud_colour(&tokens, false), tokens.text_dim);
         }
     }
 }

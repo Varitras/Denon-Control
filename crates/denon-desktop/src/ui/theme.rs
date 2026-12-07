@@ -15,6 +15,7 @@ const FONT_REGULAR: &str = "Inter-Regular";
 const FONT_MEDIUM: &str = "Inter-Medium";
 const FONT_SEMI_BOLD: &str = "Inter-SemiBold";
 const FONT_MONOSPACE: &str = "JetBrainsMono-Regular";
+const FONT_ICONS: &str = "TablerIcons-subset";
 
 /// Named families for the heavier Inter weights; egui only knows the regular one by default.
 pub const FAMILY_MEDIUM: &str = FONT_MEDIUM;
@@ -277,7 +278,8 @@ fn embedded(name: &str, bytes: &'static [u8], fonts: &mut FontDefinitions) {
 }
 
 /// The app's own fonts are the only fonts (eframe is built without the default ones), so every
-/// glyph the UI shows must exist in Inter or JetBrains Mono. Takes effect from the next pass.
+/// glyph the UI shows must exist in Inter, JetBrains Mono or the symbol subset. Takes effect from
+/// the next pass.
 pub fn install_fonts(ctx: &Context) {
     let mut fonts = FontDefinitions::empty();
     embedded(
@@ -300,14 +302,22 @@ pub fn install_fonts(ctx: &Context) {
         include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
         &mut fonts,
     );
+    embedded(
+        FONT_ICONS,
+        include_bytes!("../../assets/fonts/TablerIcons-subset.ttf"),
+        &mut fonts,
+    );
     let families = [
         (FontFamily::Proportional, FONT_REGULAR),
         (FontFamily::Monospace, FONT_MONOSPACE),
         (FontFamily::Name(FAMILY_MEDIUM.into()), FONT_MEDIUM),
         (FontFamily::Name(FAMILY_SEMI_BOLD.into()), FONT_SEMI_BOLD),
     ];
+    // The symbols come last in every family, so any text can carry one (see `icons`).
     for (family, font) in families {
-        fonts.families.insert(family, vec![font.to_owned()]);
+        fonts
+            .families
+            .insert(family, vec![font.to_owned(), FONT_ICONS.to_owned()]);
     }
     ctx.set_fonts(fonts);
 }

@@ -27,6 +27,10 @@ const DISABLED_OVERLAY: f32 = 0.5;
 const FOCUS_RING_GAP: f32 = 1.0;
 const FOCUS_RING_WIDTH: f32 = 2.0;
 const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
+/// A row symbol is a little larger than the 13 point text: Tabler draws inside padding on a
+/// thin stroke, so at the text's size it looked small beside it.
+const ROW_ICON_SIZE: f32 = 15.0;
+const ROW_ICON_WIDTH: f32 = 18.0;
 /// The chosen tab's accent line.
 const TAB_UNDERLINE_HEIGHT: f32 = 2.0;
 /// Type size of a card's main reading, twice the body text.
@@ -138,11 +142,15 @@ pub fn check_box(ui: &mut Ui, checkbox: egui::Checkbox<'_>) -> Response {
 
 /// One tab of a tab row: the chosen one in full text colour and underlined in the accent, the
 /// others dimmed. No accent fill: that is kept for what is switched on or playing.
-pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
+pub fn tab(ui: &mut Ui, icon: Option<char>, label: &str, selected: bool) -> Response {
     let tokens = Tokens::get(ui.ctx());
     let padding = ui.spacing().button_padding;
+    let shown = match icon {
+        Some(icon) => format!("{icon}  {label}"),
+        None => label.to_owned(),
+    };
     let galley =
-        egui::WidgetText::from(label).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button);
+        egui::WidgetText::from(shown).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button);
     let size = (galley.size() + 2.0 * padding).max(ui.spacing().interact_size);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Tab, ui.is_enabled(), selected, label));
@@ -174,15 +182,20 @@ pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
 
 /// Values as small framed chips in a wrapping line, each naming what it is on hover: the
 /// signal line, whose values are short and read at a glance.
-pub fn value_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
+pub fn value_chips(ui: &mut Ui, chips: &[(Option<char>, &str, &str)]) {
     let tokens = Tokens::get(ui.ctx());
     ui.horizontal_wrapped(|ui| {
-        for (hint, value) in chips {
+        for (icon, hint, value) in chips {
             let frame = Frame::new()
                 .stroke(Stroke::new(1.0, tokens.card_border))
                 .corner_radius(RADIUS_WINDOW)
                 .inner_margin(Margin::symmetric(CHIP_MARGIN_X, CHIP_MARGIN_Y));
             frame.show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = CHIP_LABEL_GAP;
+                if let Some(icon) = icon {
+                    let height = ui.text_style_height(&egui::TextStyle::Body);
+                    painted_icon_sized(ui, *icon, tokens.text_faint, height);
+                }
                 let text = RichText::new(*value).monospace().color(tokens.text_dim);
                 ui.label(text).on_hover_text(*hint);
             });
@@ -266,10 +279,16 @@ pub fn value_row(ui: &mut Ui, label: &str, value: &str) {
 
 /// A switch row for a receiver setting. `pending` disables the switch and shows the marker
 /// until the receiver confirms; a disabled `ui` disables it too.
-pub fn toggle_row(ui: &mut Ui, label: &str, on: bool, pending: bool) -> Option<bool> {
+pub fn toggle_row<'a>(
+    ui: &mut Ui,
+    label: impl Into<RowLabel<'a>>,
+    on: bool,
+    pending: bool,
+) -> Option<bool> {
+    let label = label.into();
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, label, |ui| {
-        let requested = toggle(ui, label, on, enabled);
+        let requested = toggle(ui, label.text, on, enabled);
         pending_slot(ui, pending);
         requested
     })
@@ -287,11 +306,11 @@ pub fn stepper_row(ui: &mut Ui, label: &str, value_text: &str, pending: bool) ->
 
 /// A drop-down row named by its label, disabled like [`toggle_row`]. `add_choices` draws the
 /// entries and returns what was picked.
-pub fn combo_row<R>(
+pub fn combo_row<'a, R>(
     ui: &mut Ui,
-    label: &str,
+    label: impl Into<RowLabel<'a>>,
     id_salt: &str,
-    selected_text: &str,
+    selected_text: impl Into<egui::WidgetText>,
     pending: bool,
     add_choices: impl FnOnce(&mut Ui) -> Option<R>,
 ) -> Option<R> {
@@ -309,18 +328,18 @@ pub fn combo_row<R>(
 
 /// Like [`combo_row`], with a choice of when the drop-down closes: one with buttons that only
 /// change what it shows stays open on clicks inside and closes itself with `Ui::close`.
-pub fn combo_row_with<R>(
+pub fn combo_row_with<'a, R>(
     ui: &mut Ui,
-    label: &str,
+    label: impl Into<RowLabel<'a>>,
     id_salt: &str,
-    selected_text: &str,
+    selected_text: impl Into<egui::WidgetText>,
     pending: bool,
     close: PopupCloseBehavior,
     add_choices: impl FnOnce(&mut Ui) -> Option<R>,
 ) -> Option<R> {
-    let tokens = Tokens::get(ui.ctx());
+    let label = label.into();
     ui.horizontal(|ui| {
-        let label_response = ui.label(RichText::new(label).color(tokens.text_dim));
+        let label_response = row_label(ui, label);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let picked = ui
                 .add_enabled_ui(!pending, |ui| {
@@ -563,14 +582,76 @@ pub fn toggle(ui: &mut Ui, label: &str, on: bool, enabled: bool) -> Option<bool>
 
 /// A dimmed label on the left and the caller's control on the right; the control is added
 /// right to left, so the first widget added ends up at the far right.
-pub fn labelled_row<R>(ui: &mut Ui, label: &str, add_control: impl FnOnce(&mut Ui) -> R) -> R {
-    let tokens = Tokens::get(ui.ctx());
+pub fn labelled_row<'a, R>(
+    ui: &mut Ui,
+    label: impl Into<RowLabel<'a>>,
+    add_control: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let label = label.into();
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).color(tokens.text_dim));
+        row_label(ui, label);
         ui.with_layout(Layout::right_to_left(Align::Center), add_control)
             .inner
     })
     .inner
+}
+
+/// A row's label, optionally with a symbol in front of it. Only the text is the label's
+/// name: the symbol is painted, so a screen reader does not read a private-use character.
+#[derive(Clone, Copy, Debug)]
+pub struct RowLabel<'a> {
+    pub icon: Option<char>,
+    pub text: &'a str,
+}
+
+impl<'a> RowLabel<'a> {
+    pub fn with_icon(icon: char, text: &'a str) -> Self {
+        Self {
+            icon: Some(icon),
+            text,
+        }
+    }
+}
+
+impl<'a> From<&'a str> for RowLabel<'a> {
+    fn from(text: &'a str) -> Self {
+        Self { icon: None, text }
+    }
+}
+
+impl<'a> From<&'a String> for RowLabel<'a> {
+    fn from(text: &'a String) -> Self {
+        Self::from(text.as_str())
+    }
+}
+
+/// The dimmed label of a row, after its symbol if it has one.
+pub fn row_label(ui: &mut Ui, label: RowLabel) -> Response {
+    let tokens = Tokens::get(ui.ctx());
+    if let Some(icon) = label.icon {
+        painted_icon(ui, icon, tokens.text_faint);
+    }
+    ui.label(RichText::new(label.text).color(tokens.text_dim))
+}
+
+/// A symbol painted in a slot of its own, without a name of its own: the widget beside it
+/// names what it stands for.
+pub fn painted_icon(ui: &mut Ui, icon: char, colour: egui::Color32) -> Response {
+    let height = ui.spacing().interact_size.y;
+    painted_icon_sized(ui, icon, colour, height)
+}
+
+fn painted_icon_sized(ui: &mut Ui, icon: char, colour: egui::Color32, height: f32) -> Response {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ROW_ICON_WIDTH, height), Sense::hover());
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        egui::FontId::proportional(ROW_ICON_SIZE),
+        colour,
+    );
+    response
 }
 
 /// A slider whose rail shows the whole range, not only the part up to the handle: egui paints
@@ -724,7 +805,7 @@ mod tests {
         for dark in [true, false] {
             let accent = Tokens::for_mode(dark).accent;
             let sizes = sizes_filled_with(dark, accent, |ui| {
-                tab(ui, "Listen", true);
+                tab(ui, None, "Listen", true);
             });
             assert!(!sizes.is_empty(), "no accent mark, dark={dark}");
             for size in sizes {

@@ -9,6 +9,7 @@ use eframe::egui::{Align, Layout, ScrollArea, Sense, Ui, vec2};
 use super::ViewState;
 use super::add_parts::{self, PANEL_WIDTH};
 use super::customise::{Edit, HIDDEN_OPACITY};
+use super::icons;
 use super::items::draw_section;
 use super::widgets::{CARD_GAP, notice_line, tab};
 use crate::model::action::Action;
@@ -140,7 +141,7 @@ fn tab_row(
                     if faint {
                         ui.multiply_opacity(HIDDEN_OPACITY);
                     }
-                    tab(ui, label, candidate == shown)
+                    tab(ui, Some(icons::tab(candidate)), label, candidate == shown)
                 })
                 .inner;
             if response.clicked() {
