@@ -6919,6 +6919,8 @@ fn showing_unavailable_settings_is_chosen_in_the_settings() {
         .get_by_role_and_label(Role::CheckBox, english(Text::ShowUnavailable))
         .click();
     harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
     open_tab(&mut harness, Text::TabSound);
     assert!(harness.query_by_label(english(Text::Bass)).is_some());
 }

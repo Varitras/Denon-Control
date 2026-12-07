@@ -223,8 +223,9 @@ fn draw_items(
         // A hidden only row keeps its own checkbox, or it could not be ticked back.
         let checkbox = checkboxes || edit.is_hidden(&key);
         // Only the receiver's controls follow its connection; hiding stays possible meanwhile.
+        let available = controllable && !edit.unavailable.contains(item);
         edit.part(ui, &key, checkbox, |ui, _| {
-            ui.add_enabled_ui(controllable, |ui| draw_item(ui, model, view, item, actions));
+            ui.add_enabled_ui(available, |ui| draw_item(ui, model, view, item, actions));
         });
     }
     flush_chips(ui, edit, controllable, &mut chips);

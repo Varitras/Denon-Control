@@ -18,7 +18,7 @@ use crate::model::device::DeviceModel;
 use crate::model::layout::Zone2Row;
 use crate::model::names::{custom_zone_name, quick_select_label};
 use crate::model::zone2_settings::zone2_steppers;
-use crate::text::{Language, Text, decibels, tr};
+use crate::text::{Language, Text, decibels, tr, volume};
 
 /// Sleep timer choices besides "off".
 const SLEEP_CHOICES_MINUTES: [u16; 4] = [30, 60, 90, 120];
@@ -54,7 +54,7 @@ pub(crate) fn zone2_line(
     let source = zone2_source_name(model, language);
     let volume = state.volume.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
-        |volume| decibels(language, volume.decibels()),
+        |level| volume(language, level, view.appearance.volume_scale),
     );
     status_chips(
         ui,
@@ -167,10 +167,11 @@ pub(crate) fn volume_rows(
     actions: &mut Vec<Action>,
 ) {
     let language = view.language;
-    let current = zone_state(model, zone).volume.map(Volume::decibels);
-    let value_text = current.map_or_else(
+    let reported = zone_state(model, zone).volume;
+    let current = reported.map(Volume::decibels);
+    let value_text = reported.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
-        |level| decibels(language, level),
+        |level| volume(language, level, view.appearance.volume_scale),
     );
     let step_pending = model.pending().is_pending(ControlId::Volume(zone));
     let enabled = ui.is_enabled() && !step_pending;

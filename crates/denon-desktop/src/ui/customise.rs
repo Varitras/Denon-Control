@@ -14,7 +14,9 @@ use super::widgets::check_box;
 use crate::model::customisation::{Customisation, can_collect, can_hide, can_remove_copy};
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::DeviceModel;
-use crate::model::layout::{CustomKey, PartName, SectionId, TabLayout, parent_card, part_name};
+use crate::model::layout::{
+    CustomKey, ItemId, PartName, SectionId, TabLayout, parent_card, part_name,
+};
 use crate::model::order::{
     Container, Placement, Step, accepts, accepts_column, can_change_column, can_move, container_of,
     is_detached, slot_of, spans_on,
@@ -99,6 +101,8 @@ pub struct Edit<'a> {
     /// Whether one-column tabs are spread over two this frame (the setting and room for it), so
     /// moves work on the columns the user sees.
     pub spread: bool,
+    /// Parts drawn although they do not apply right now (the setting to show them greyed out).
+    pub unavailable: Vec<ItemId>,
     /// The slot a dragged part hovers in this frame.
     drop_target: Option<Placement>,
     /// The cards on the shown tab that are copies from another tab.
@@ -166,6 +170,7 @@ impl<'a> Edit<'a> {
             model: None,
             shown: DashboardTab::default(),
             move_layout: Vec::new(),
+            unavailable: Vec::new(),
             spread: false,
             drop_target: None,
             copy_cards: BTreeSet::new(),

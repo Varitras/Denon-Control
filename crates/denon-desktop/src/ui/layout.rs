@@ -18,7 +18,8 @@ use crate::model::customisation::shown_layout;
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
 use crate::model::layout::{
-    CustomKey, Section, SectionId, TAB_COLUMNS, TabLayout, dashboard_layout, spans_columns,
+    CustomKey, ItemId, Section, SectionId, TAB_COLUMNS, TabLayout, catalogue, dashboard_layout,
+    spans_columns,
 };
 use crate::text::{Text, tr};
 
@@ -41,7 +42,15 @@ pub fn show<'a>(
     if let Some(notice) = model.notice() {
         notice_line(ui, tr(view.language, notice.text()));
     }
-    let full = dashboard_layout(model);
+    let now = dashboard_layout(model);
+    // Customising works on what applies now; the greyed-out extras are only for reading.
+    let greyed = view.appearance.show_unavailable && !edit.editing;
+    let full = if greyed {
+        catalogue(model)
+    } else {
+        now.clone()
+    };
+    edit.unavailable = missing_items(&full, &now);
     edit.layout = full.clone();
     edit.model = Some(model);
     edit.spread = view.appearance.auto_columns && ui.available_width() >= STACK_BELOW_WIDTH;
@@ -376,6 +385,30 @@ fn column(ui: &mut Ui, width: f32, add_contents: impl FnOnce(&mut Ui)) {
         ui.set_width(width);
         add_contents(ui);
     });
+}
+
+/// The items of `full` that `now` does not have.
+fn missing_items(full: &[TabLayout], now: &[TabLayout]) -> Vec<ItemId> {
+    let present = items_of(now);
+    items_of(full)
+        .into_iter()
+        .filter(|item| !present.contains(item))
+        .collect()
+}
+
+fn items_of(layout: &[TabLayout]) -> Vec<ItemId> {
+    fn walk(section: &Section, out: &mut Vec<ItemId>) {
+        out.extend(section.items.iter().cloned());
+        section
+            .subsections
+            .iter()
+            .for_each(|inner| walk(inner, out));
+    }
+    let mut items = Vec::new();
+    for section in layout.iter().flat_map(|tab| tab.columns.iter().flatten()) {
+        walk(section, &mut items);
+    }
+    items
 }
 
 fn unavailable_reason(connection: ConnectionState) -> Option<Text> {

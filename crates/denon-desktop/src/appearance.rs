@@ -47,6 +47,15 @@ impl LabelStyle {
     }
 }
 
+/// How the app writes a volume: as decibels, or on the receiver's own 0–98 scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VolumeScale {
+    #[default]
+    Decibels,
+    Absolute,
+}
+
 /// A colour as red, green and blue, stored as `"#rrggbb"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb(pub [u8; 3]);
@@ -99,6 +108,11 @@ pub struct Appearance {
     pub colours: ColourChoices,
     #[serde(default, deserialize_with = "lenient")]
     pub labels: LabelStyle,
+    #[serde(default, deserialize_with = "lenient")]
+    pub volume_scale: VolumeScale,
+    /// Settings that do not apply right now are shown greyed out instead of left out.
+    #[serde(default, deserialize_with = "lenient")]
+    pub show_unavailable: bool,
 }
 
 /// A colour of the light or dark theme the user can change.
@@ -280,6 +294,8 @@ impl Default for Appearance {
             auto_columns: spread_by_default(),
             colours: ColourChoices::default(),
             labels: LabelStyle::default(),
+            volume_scale: VolumeScale::default(),
+            show_unavailable: false,
         }
     }
 }
