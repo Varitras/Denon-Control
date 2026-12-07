@@ -6805,3 +6805,20 @@ fn sound_rows_draw_their_symbols() {
     let harness = harness_for(playing_state());
     assert!(painted_texts(&harness).contains(SOUND_MODE));
 }
+
+/// A card without any symbol (the Audyssey values) kept an empty symbol column and looked
+/// indented; its labels start where its heading does.
+#[test]
+fn a_card_without_symbols_keeps_its_labels_flush() {
+    let harness = harness_for_on(Text::TabSound, playing_state());
+    let heading = rect_of(&harness, english(Text::Audyssey));
+    let label = harness
+        .get_all_by_role_and_label(Role::Label, english(Text::DynamicEq))
+        .next()
+        .expect("dynamic EQ")
+        .rect();
+    assert!(
+        (label.left() - heading.left()).abs() < SAME_LINE,
+        "label {label:?}, heading {heading:?}"
+    );
+}
