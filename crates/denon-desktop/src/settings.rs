@@ -190,7 +190,7 @@ dashboard_tab = \"sound\"
 
     #[test]
     fn the_appearance_round_trips() {
-        use crate::appearance::{Rgb, ThemeChoice};
+        use crate::appearance::{LabelStyle, Rgb, ThemeChoice, VolumeScale};
         let folder = tempfile::tempdir().expect("temporary folder");
         let state = DesktopState {
             appearance: Appearance {
@@ -199,6 +199,9 @@ dashboard_tab = \"sound\"
                 accent: Some(Rgb([0xff, 0xd4, 0x00])),
                 auto_columns: false,
                 colours: Default::default(),
+                labels: LabelStyle::Text,
+                volume_scale: VolumeScale::Absolute,
+                show_unavailable: true,
             },
             ..DesktopState::default()
         };
@@ -206,6 +209,9 @@ dashboard_tab = \"sound\"
         assert_eq!(load_state(folder.path()), state);
         let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");
         assert!(stored.contains("accent = \"#ffd400\""), "{stored}");
+        assert!(stored.contains("labels = \"text\""), "{stored}");
+        assert!(stored.contains("volume_scale = \"absolute\""), "{stored}");
+        assert!(stored.contains("show_unavailable = true"), "{stored}");
     }
 
     #[test]

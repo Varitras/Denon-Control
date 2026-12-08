@@ -12,8 +12,8 @@ use super::header::HeaderRequest;
 use super::theme::{Tokens, colour_of};
 use super::widgets::{check_box, slider};
 use crate::appearance::{
-    Appearance, BaseColour, ColourChoices, Rgb, StatusColour, ThemeChoice, ZOOM_MAX_PERCENT,
-    ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
+    Appearance, BaseColour, ColourChoices, LabelStyle, Rgb, StatusColour, ThemeChoice, VolumeScale,
+    ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
 };
 use crate::colour::{Hsv, hex_of, hsv_of, parse_hex, rgb_of, wheel_pick, wheel_point};
 use crate::model::dashboard::DashboardTab;
@@ -150,11 +150,42 @@ fn general(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
         request = Some(HeaderRequest::ReceiverNames(shown));
     }
     ui.add_space(SECTION_GAP);
+    if let Some(appearance) = receiver_value_choices(ui, view) {
+        request = Some(HeaderRequest::Appearance(appearance));
+    }
+    ui.add_space(SECTION_GAP);
     ui.label(tr(language, Text::OpenAtStart));
     if let Some(start_tab) = start_tab_choice(ui, view) {
         request = Some(HeaderRequest::StartTab(start_tab));
     }
     request
+}
+
+/// How the receiver's values are shown: the volume scale and whether settings that do not
+/// apply right now stay visible, greyed out. Stored with the appearance.
+fn receiver_value_choices(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
+    let language = view.language;
+    let current = view.appearance;
+    let mut chosen = current;
+    ui.label(tr(language, Text::VolumeScale));
+    let scales = [
+        (VolumeScale::Decibels, Text::VolumeScaleDecibels),
+        (VolumeScale::Absolute, Text::VolumeScaleAbsolute),
+    ];
+    ui.horizontal_wrapped(|ui| {
+        for (scale, text) in scales {
+            if ui
+                .selectable_label(current.volume_scale == scale, tr(language, text))
+                .clicked()
+            {
+                chosen.volume_scale = scale;
+            }
+        }
+    });
+    ui.add_space(SECTION_GAP);
+    let label = tr(language, Text::ShowUnavailable);
+    check_box(ui, Checkbox::new(&mut chosen.show_unavailable, label));
+    (chosen != current).then_some(chosen)
 }
 
 /// Light or dark, zoom and two columns; the changed appearance, if any. Its Default resets the
@@ -189,6 +220,23 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
                 .clicked()
             {
                 chosen.zoom_percent = percent;
+            }
+        }
+    });
+    ui.separator();
+    ui.label(tr(language, Text::Labels));
+    let label_styles = [
+        (LabelStyle::SymbolsAndText, Text::LabelsSymbolsAndText),
+        (LabelStyle::Symbols, Text::LabelsSymbols),
+        (LabelStyle::Text, Text::LabelsText),
+    ];
+    ui.horizontal_wrapped(|ui| {
+        for (style, text) in label_styles {
+            if ui
+                .selectable_label(current.labels == style, tr(language, text))
+                .clicked()
+            {
+                chosen.labels = style;
             }
         }
     });

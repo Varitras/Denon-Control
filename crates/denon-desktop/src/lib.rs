@@ -673,7 +673,12 @@ impl Dashboard {
             self.showing_info = None;
             return;
         };
-        if ui::device_info::show(ctx, self.view.language, model) {
+        if ui::device_info::show(
+            ctx,
+            self.view.language,
+            model,
+            self.view.appearance.volume_scale,
+        ) {
             self.showing_info = None;
         }
     }

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::appearance::{Appearance, BaseColour, ColourChoices, Rgb, StatusColour};
+use crate::appearance::{Appearance, BaseColour, ColourChoices, LabelStyle, Rgb, StatusColour};
 
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
@@ -15,6 +15,7 @@ const FONT_REGULAR: &str = "Inter-Regular";
 const FONT_MEDIUM: &str = "Inter-Medium";
 const FONT_SEMI_BOLD: &str = "Inter-SemiBold";
 const FONT_MONOSPACE: &str = "JetBrainsMono-Regular";
+const FONT_ICONS: &str = "TablerIcons-subset";
 
 /// Named families for the heavier Inter weights; egui only knows the regular one by default.
 pub const FAMILY_MEDIUM: &str = FONT_MEDIUM;
@@ -44,6 +45,7 @@ const POPUP_SHADOW_BLUR: u8 = 20;
 const SHADOW_ALPHA: u8 = 90;
 
 const TOKENS_ID: &str = "denon-desktop-tokens";
+const LABELS_ID: &str = "denon-desktop-labels";
 
 /// How far an accent's hover shade moves towards white (dark theme) or black (light theme).
 const ACCENT_HOVER_MIX: f32 = 0.25;
@@ -270,6 +272,26 @@ fn contrast(first: f32, second: f32) -> f32 {
     (first.max(second) + CONTRAST_OFFSET) / (first.min(second) + CONTRAST_OFFSET)
 }
 
+const TEXT_FONTS: [(&str, &[u8]); 4] = [
+    (
+        FONT_REGULAR,
+        include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
+    ),
+    (
+        FONT_MEDIUM,
+        include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
+    ),
+    (
+        FONT_SEMI_BOLD,
+        include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+    ),
+    (
+        FONT_MONOSPACE,
+        include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
+    ),
+];
+const ICON_FONT: &[u8] = include_bytes!("../../assets/fonts/TablerIcons-subset.ttf");
+
 fn embedded(name: &str, bytes: &'static [u8], fonts: &mut FontDefinitions) {
     fonts
         .font_data
@@ -277,37 +299,25 @@ fn embedded(name: &str, bytes: &'static [u8], fonts: &mut FontDefinitions) {
 }
 
 /// The app's own fonts are the only fonts (eframe is built without the default ones), so every
-/// glyph the UI shows must exist in Inter or JetBrains Mono. Takes effect from the next pass.
+/// glyph the UI shows must exist in Inter, JetBrains Mono or the symbol subset. Takes effect from
+/// the next pass.
 pub fn install_fonts(ctx: &Context) {
     let mut fonts = FontDefinitions::empty();
-    embedded(
-        FONT_REGULAR,
-        include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
-        &mut fonts,
-    );
-    embedded(
-        FONT_MEDIUM,
-        include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
-        &mut fonts,
-    );
-    embedded(
-        FONT_SEMI_BOLD,
-        include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
-        &mut fonts,
-    );
-    embedded(
-        FONT_MONOSPACE,
-        include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
-        &mut fonts,
-    );
+    for (name, bytes) in TEXT_FONTS {
+        embedded(name, bytes, &mut fonts);
+    }
+    embedded(FONT_ICONS, ICON_FONT, &mut fonts);
     let families = [
         (FontFamily::Proportional, FONT_REGULAR),
         (FontFamily::Monospace, FONT_MONOSPACE),
         (FontFamily::Name(FAMILY_MEDIUM.into()), FONT_MEDIUM),
         (FontFamily::Name(FAMILY_SEMI_BOLD.into()), FONT_SEMI_BOLD),
     ];
+    // The symbols come last in every family, so any text can carry one (see `icons`).
     for (family, font) in families {
-        fonts.families.insert(family, vec![font.to_owned()]);
+        fonts
+            .families
+            .insert(family, vec![font.to_owned(), FONT_ICONS.to_owned()]);
     }
     ctx.set_fonts(fonts);
 }
@@ -436,7 +446,16 @@ pub fn apply(ctx: &Context, dark: bool, appearance: &Appearance) {
     ctx.set_theme(ThemePreference::System);
     ctx.set_style_of(Theme::Light, Arc::clone(&style));
     ctx.set_style_of(Theme::Dark, style);
-    ctx.data_mut(|data| data.insert_temp(Id::unique(TOKENS_ID), tokens));
+    ctx.data_mut(|data| {
+        data.insert_temp(Id::unique(TOKENS_ID), tokens);
+        data.insert_temp(Id::unique(LABELS_ID), appearance.labels);
+    });
+}
+
+/// How labels are shown, as last applied; symbols and text before the first `apply`.
+pub fn labels(ctx: &Context) -> LabelStyle {
+    ctx.data(|data| data.get_temp(Id::unique(LABELS_ID)))
+        .unwrap_or_default()
 }
 
 pub(crate) fn colour_of(Rgb([red, green, blue]): Rgb) -> Color32 {
@@ -449,6 +468,37 @@ mod tests {
 
     use super::*;
     use crate::text::{Language, Text, tr};
+
+    /// Whether the font `bytes` alone draws `symbol`.
+    fn draws(bytes: &'static [u8], symbol: char) -> bool {
+        let mut fonts = FontDefinitions::empty();
+        embedded("only", bytes, &mut fonts);
+        fonts
+            .families
+            .insert(FontFamily::Proportional, vec!["only".to_owned()]);
+        let ctx = Context::default();
+        ctx.set_fonts(fonts);
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        ctx.fonts_mut(|all| all.has_glyph(&FontId::proportional(13.0), symbol))
+    }
+
+    /// The symbol font comes last in every family; a text font that also had one of the
+    /// private-use codepoints would draw its own glyph instead. Inter has some in the same range.
+    #[test]
+    fn only_the_symbol_font_draws_the_symbols() {
+        for symbol in crate::ui::icons::ALL {
+            let code = u32::from(symbol);
+            for (name, bytes) in TEXT_FONTS {
+                assert!(!draws(bytes, symbol), "U+{code:04X} also in {name}");
+            }
+            assert!(
+                draws(ICON_FONT, symbol),
+                "U+{code:04X} missing in the subset"
+            );
+        }
+    }
 
     /// Symbols the widgets draw themselves, outside the translated texts.
     const WIDGET_SYMBOLS: &str = "−+…·°|–";
@@ -628,6 +678,10 @@ mod tests {
                 }
                 if !fonts.has_glyphs(&font, WIDGET_SYMBOLS) {
                     missing.push(format!("widget symbols in {:?}", font.family));
+                }
+                let symbols: String = crate::ui::icons::ALL.iter().collect();
+                if !fonts.has_glyphs(&font, &symbols) {
+                    missing.push(format!("icon symbols in {:?}", font.family));
                 }
             }
         });

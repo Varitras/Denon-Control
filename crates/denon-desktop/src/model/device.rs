@@ -127,6 +127,8 @@ pub struct DeviceModel {
     /// Always the receiver's own report; a control shows this, never what was clicked.
     pub state: ReceiverState,
     pub capabilities: Option<Capabilities>,
+    /// The core still reads the speaker map on this connection.
+    pub speaker_map_expected: bool,
     pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
     notice: Option<Notice>,
@@ -152,6 +154,7 @@ impl DeviceModel {
             connection: ConnectionState::Disconnected,
             state: ReceiverState::default(),
             capabilities: None,
+            speaker_map_expected: false,
             pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
             notice: None,
@@ -162,10 +165,21 @@ impl DeviceModel {
         model
     }
 
+    /// The speaker map is still to come once the receiver answers. Not while it is dialled:
+    /// against an unreachable receiver that would show and hide the note with every retry.
+    pub fn awaits_speaker_map(&self) -> bool {
+        let answering = matches!(
+            self.connection,
+            ConnectionState::Synchronising | ConnectionState::Online
+        );
+        self.state.speaker_map.is_none() && self.speaker_map_expected && answering
+    }
+
     /// Replaces everything with a fresh snapshot; also the recovery after the event stream lagged.
     pub fn resync(&mut self, snapshot: Snapshot) {
         self.state = snapshot.state;
         self.capabilities = snapshot.capabilities;
+        self.speaker_map_expected = snapshot.speaker_map_expected;
         self.set_connection(snapshot.connection);
     }
 
@@ -187,6 +201,7 @@ impl DeviceModel {
                 self.end_queue_waits();
             }
             Event::Connection(connection) => self.set_connection(*connection),
+            Event::SpeakerMapExpected(expected) => self.speaker_map_expected = *expected,
             Event::UnrecognisedLine(_) => {}
         }
     }
@@ -838,7 +853,7 @@ fn ends_connection(event: &Event) -> bool {
     match event {
         Event::StateReset => true,
         Event::Connection(connection) => *connection != ConnectionState::Online,
-        Event::Changed(_) | Event::UnrecognisedLine(_) => false,
+        Event::Changed(_) | Event::UnrecognisedLine(_) | Event::SpeakerMapExpected(_) => false,
     }
 }
 
@@ -889,6 +904,7 @@ mod tests {
             connection,
             state: ReceiverState::default(),
             capabilities: Some(capabilities(zones)),
+            speaker_map_expected: false,
         }
     }
 
@@ -967,6 +983,7 @@ mod tests {
                 connection: ConnectionState::Online,
                 state: state.clone(),
                 capabilities: Some(capabilities(2)),
+                speaker_map_expected: false,
             });
             let shown = model.shown_progress(13.0).expect("progress");
             assert_eq!(
@@ -2299,5 +2316,35 @@ mod tests {
                 assert!(!tr(language, notice.text()).is_empty(), "{notice:?}");
             }
         }
+    }
+
+    /// While the receiver is still being dialled nothing is read yet; a note there would blink
+    /// with every retry against an unreachable receiver.
+    #[test]
+    fn the_map_is_awaited_only_once_the_receiver_answers() {
+        let retry_at = Instant::now();
+        let cases = [
+            (ConnectionState::Disconnected, false),
+            (ConnectionState::Connecting, false),
+            (ConnectionState::Waiting { retry_at }, false),
+            (ConnectionState::Synchronising, true),
+            (ConnectionState::Online, true),
+        ];
+        for (connection, awaited) in cases {
+            let mut snapshot = snapshot(connection, 1);
+            snapshot.speaker_map_expected = true;
+            let model = DeviceModel::from_snapshot("Living room", snapshot);
+            assert_eq!(model.awaits_speaker_map(), awaited, "{connection:?}");
+        }
+    }
+
+    #[test]
+    fn the_end_of_the_map_read_reaches_the_model_by_event() {
+        let mut snapshot = snapshot(ConnectionState::Online, 1);
+        snapshot.speaker_map_expected = true;
+        let mut model = DeviceModel::from_snapshot("Living room", snapshot.clone());
+        assert!(model.awaits_speaker_map());
+        model.apply(&Event::SpeakerMapExpected(false), || snapshot.clone());
+        assert!(!model.awaits_speaker_map());
     }
 }

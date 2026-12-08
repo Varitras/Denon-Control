@@ -3,7 +3,7 @@
 
 use eframe::egui::Ui;
 
-use super::widgets::{UNKNOWN_VALUE, choice_row, value_row};
+use super::widgets::{RowLabel, UNKNOWN_VALUE, choice_row, value_row};
 use crate::model::action::Action;
 use crate::model::device::DeviceModel;
 use crate::model::device_details::DetailRow;
@@ -18,7 +18,7 @@ pub fn show(
     actions: &mut Vec<Action>,
 ) {
     for row in rows {
-        let label = tr(language, row.label);
+        let label = RowLabel::of(language, row.label);
         let value = row.value.map_or(UNKNOWN_VALUE, |value| tr(language, value));
         let Some(control) = row.control else {
             value_row(ui, label, value);

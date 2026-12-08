@@ -346,12 +346,14 @@ pub fn spans_columns(id: SectionId) -> bool {
     id == SectionId::SignalLine
 }
 
-/// Which parts a layout holds: those that apply right now, or every part the model can show
-/// (the catalogue of the add parts panel).
+/// Which parts a layout holds: those that apply right now, every part the model can show (the
+/// catalogue of the add parts panel), or both together, for the dashboard that shows what does
+/// not apply greyed out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutScope {
     Now,
     Possible,
+    NowAndPossible,
 }
 
 /// Every part the model can show, also what does not apply right now; notices are left out.
@@ -359,10 +361,24 @@ pub fn catalogue(model: &DeviceModel) -> Vec<TabLayout> {
     dashboard_layout_in(model, LayoutScope::Possible)
 }
 
+/// What applies now with every other part the model can show; the notes that explain the current
+/// state stay.
+pub fn layout_with_unavailable(model: &DeviceModel) -> Vec<TabLayout> {
+    dashboard_layout_in(model, LayoutScope::NowAndPossible)
+}
+
 impl LayoutScope {
     /// Whether a part whose condition is `applies` belongs to the layout.
     fn keeps(self, applies: bool) -> bool {
-        applies || self == LayoutScope::Possible
+        applies || self.lists_every_part()
+    }
+
+    fn lists_every_part(self) -> bool {
+        self != LayoutScope::Now
+    }
+
+    fn keeps_notices(self) -> bool {
+        self != LayoutScope::Possible
     }
 }
 
@@ -460,7 +476,7 @@ fn has_dirac_filter(model: &DeviceModel) -> bool {
 fn zone_section(model: &DeviceModel, zone: Zone, scope: LayoutScope) -> Section {
     let mut items = vec![ItemId::Power(zone)];
     let switched_off = model.zone_is_on(zone) == Some(false);
-    if switched_off && scope == LayoutScope::Now {
+    if switched_off && scope.keeps_notices() {
         items.push(ItemId::ZoneOffNotice(zone));
     }
     let controls_apply = zone == Zone::Main || shows_zone2_controls(model);
@@ -487,7 +503,7 @@ fn zone_section(model: &DeviceModel, zone: Zone, scope: LayoutScope) -> Section 
 
 /// The settings the receiver reported: a model that never answers shows no empty steppers.
 fn zone2_setting_items(model: &DeviceModel, scope: LayoutScope) -> Vec<ItemId> {
-    if scope == LayoutScope::Possible {
+    if scope.lists_every_part() {
         return Zone2Row::ALL.map(ItemId::Zone2Setting).to_vec();
     }
     let settings = &model.state.zone2_settings;
@@ -582,17 +598,22 @@ fn sound_section(model: &DeviceModel, scope: LayoutScope) -> Section {
             .map(ItemId::Subwoofer),
     );
     items.extend([ItemId::SubwooferMode, ItemId::Lfe]);
-    let audyssey = if scope.keeps(shows_audyssey_values(audio)) {
-        ItemId::AudysseyValues
+    let calibrated = shows_audyssey_values(audio);
+    let mut audyssey = Vec::new();
+    if !calibrated && scope.keeps_notices() {
+        audyssey.push(ItemId::AudysseyNote);
+    }
+    if scope.keeps(calibrated) {
+        audyssey.push(ItemId::AudysseyValues);
+    }
+    // The rows that apply are `ALL` filtered, so every part in `ALL` order keeps each in place.
+    let details = if scope.lists_every_part() {
+        SoundDetailKind::ALL.map(ItemId::SoundDetail).to_vec()
     } else {
-        ItemId::AudysseyNote
-    };
-    let details = match scope {
-        LayoutScope::Now => sound_detail_rows(audio)
+        sound_detail_rows(audio)
             .into_iter()
             .map(|row| row.item)
-            .collect(),
-        LayoutScope::Possible => SoundDetailKind::ALL.map(ItemId::SoundDetail).to_vec(),
+            .collect()
     };
     let levels = audio
         .channel_volumes
@@ -600,7 +621,7 @@ fn sound_section(model: &DeviceModel, scope: LayoutScope) -> Section {
         .map(|channel| ItemId::ChannelLevel(channel_key(channel)))
         .collect();
     Section::new(SectionId::Sound, items).with_subsections(vec![
-        Section::new(SectionId::Audyssey, vec![audyssey]),
+        Section::new(SectionId::Audyssey, audyssey),
         Section::new(SectionId::SoundDetails, details),
         Section::new(SectionId::ChannelLevels, levels),
     ])
@@ -622,7 +643,7 @@ fn signal_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let now: Vec<ItemId> = chips.chain(read_only).chain(settable).collect();
     let items = match scope {
         LayoutScope::Now => now,
-        LayoutScope::Possible => with_missing(
+        LayoutScope::Possible | LayoutScope::NowAndPossible => with_missing(
             now,
             SignalValue::ALL
                 .map(ItemId::SignalChip)
@@ -630,7 +651,9 @@ fn signal_section(model: &DeviceModel, scope: LayoutScope) -> Section {
                 .chain(SIGNAL_KINDS.map(ItemId::DeviceDetail)),
         ),
     };
-    let grids = if scope.keeps(model.state.speaker_map.is_some()) {
+    let grids_apply = model.state.speaker_map.is_some() || model.awaits_speaker_map();
+    // Without a map there is nothing to grey out, only empty cards; the catalogue still offers them.
+    let grids = if grids_apply || scope == LayoutScope::Possible {
         vec![
             Section::new(SectionId::InputSignal, vec![ItemId::InputSignalGrid]),
             Section::new(SectionId::ActiveSpeakers, vec![ItemId::ActiveSpeakersGrid]),
@@ -652,7 +675,7 @@ fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
         .collect();
     let items = match scope {
         LayoutScope::Now => now,
-        LayoutScope::Possible => with_missing(
+        LayoutScope::Possible | LayoutScope::NowAndPossible => with_missing(
             now,
             DEVICE_KINDS
                 .map(ItemId::DeviceDetail)
@@ -663,8 +686,8 @@ fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     Section::new(SectionId::Device, items)
 }
 
-/// The parts shown now in their usual order, then every other possible one: the catalogue keeps
-/// a card's order where it knows it.
+/// The parts shown now in their usual order, then every other possible one: the catalogue and the
+/// greyed-out dashboard keep a card's order where it knows it.
 fn with_missing(now: Vec<ItemId>, every: impl IntoIterator<Item = ItemId>) -> Vec<ItemId> {
     let mut items = now;
     for item in every {
@@ -957,6 +980,7 @@ mod tests {
                 connection: ConnectionState::Online,
                 state,
                 capabilities: Some(capabilities(zones, has_dirac)),
+                speaker_map_expected: false,
             },
         )
     }
@@ -1597,5 +1621,43 @@ mod tests {
                 "{wanted:?}"
             );
         }
+    }
+
+    /// Greyed out, a grid without a map would be an empty card; the catalogue still offers it.
+    #[test]
+    fn without_a_map_the_greyed_out_dashboard_has_no_empty_grids() {
+        let mut state = fixture_state();
+        state.speaker_map = None;
+        let model = model_with(2, true, state);
+        let grids = |layout: Vec<TabLayout>| {
+            layout
+                .iter()
+                .flat_map(|tab| tab.columns.iter().flatten())
+                .flat_map(|section| section.subsections.iter())
+                .any(|section| section.id == SectionId::InputSignal)
+        };
+        assert!(!grids(layout_with_unavailable(&model)));
+        assert!(grids(catalogue(&model)));
+    }
+
+    /// A detail that stops being offered keeps its place greyed out instead of moving to the end.
+    #[test]
+    fn greyed_out_sound_details_keep_their_place() {
+        let mut state = fixture_state();
+        state.audio.sound_details = BTreeMap::from([
+            (SoundDetailKind::BassSync, SoundDetail::BassSync(0)),
+            (SoundDetailKind::GraphicEq, SoundDetail::GraphicEq(false)),
+        ]);
+        state.audio.sound_detail_availability =
+            BTreeMap::from([(SoundDetailKind::BassSync, Availability::NotAvailable)]);
+        let model = model_with(2, true, state);
+        let details = layout_with_unavailable(&model)
+            .into_iter()
+            .flat_map(|tab| tab.columns.into_iter().flatten())
+            .flat_map(|section| section.subsections)
+            .find(|section| section.id == SectionId::SoundDetails)
+            .expect("sound details")
+            .items;
+        assert_eq!(details, SoundDetailKind::ALL.map(ItemId::SoundDetail));
     }
 }

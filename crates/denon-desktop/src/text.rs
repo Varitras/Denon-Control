@@ -1,7 +1,10 @@
 //! User-visible strings in German and English. Presentation data only: no egui types, so the
 //! model stays testable without a window. Denon tokens (STEREO, MULTI CH IN) are never translated.
 
+use denon_core::Volume;
 use serde::{Deserialize, Serialize};
+
+use crate::appearance::VolumeScale;
 
 /// Low ten bits of a Windows language identifier; the rest is the sublanguage.
 #[cfg(windows)]
@@ -396,6 +399,15 @@ texts! {
     Present => ("vorhanden", "present"),
     NotAvailableNow => ("(gerade nicht verfügbar)", "(not available right now)"),
     AutoColumns => ("Zwei Spalten, wenn Platz ist", "Two columns when there is room"),
+    Labels => ("Beschriftung", "Labels"),
+    LabelsSymbolsAndText => ("Symbole und Text", "Symbols and text"),
+    LabelsSymbols => ("Nur Symbole", "Symbols only"),
+    LabelsText => ("Nur Text", "Text only"),
+    VolumeScale => ("Lautstärke anzeigen", "Show the volume"),
+    VolumeScaleDecibels => ("in dB", "in dB"),
+    VolumeScaleAbsolute => ("0–98 wie am Receiver", "0–98 as on the receiver"),
+    ShowUnavailable => ("Nicht verfügbare Einstellungen ausgegraut zeigen", "Show unavailable settings greyed out"),
+    BeingRead => ("Wird vom Receiver gelesen…", "Being read from the receiver…"),
     AppearanceDefault => ("Standard", "Default"),
     OpenAtStart => ("Beim Start öffnen", "Open at start"),
     LastUsedTab => ("Zuletzt benutzt", "Last used"),
@@ -429,6 +441,23 @@ pub fn tr(language: Language, text: Text) -> &'static str {
     match language {
         Language::German => german(text),
         Language::English => english(text),
+    }
+}
+
+/// A volume as the user chose to read it: decibels, or the receiver's 0–98 scale without unit.
+pub fn volume(language: Language, volume: Volume, scale: VolumeScale) -> String {
+    match scale {
+        VolumeScale::Decibels => decibels(language, volume.decibels()),
+        VolumeScale::Absolute => one_decimal(language, volume.absolute()),
+    }
+}
+
+/// One decimal place with the language's separator.
+fn one_decimal(language: Language, value: f32) -> String {
+    let formatted = format!("{value:.1}");
+    match language {
+        Language::German => formatted.replace('.', ","),
+        Language::English => formatted,
     }
 }
 

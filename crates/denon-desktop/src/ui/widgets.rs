@@ -7,12 +7,13 @@ use eframe::egui::{
 };
 
 use super::customise::HIDDEN_OPACITY;
-use super::theme::{FAMILY_MEDIUM, RADIUS_SMALL, RADIUS_WINDOW, Tokens};
+use super::icons;
+use super::theme::{FAMILY_MEDIUM, RADIUS_SMALL, RADIUS_WINDOW, Tokens, labels};
 use crate::model::action::Action;
 use crate::model::device::{DeviceStatus, Notice};
 use crate::model::setting_control::{Choice, Step};
 use crate::model::steps::Neighbours;
-use crate::text::{Language, tr};
+use crate::text::{Language, Text, tr};
 
 const CARD_MARGIN: i8 = 9;
 const CHIP_MARGIN_X: i8 = 8;
@@ -27,15 +28,19 @@ const DISABLED_OVERLAY: f32 = 0.5;
 const FOCUS_RING_GAP: f32 = 1.0;
 const FOCUS_RING_WIDTH: f32 = 2.0;
 const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
+/// A row symbol is a little larger than the 13 point text: Tabler draws inside padding on a
+/// thin stroke, so at the text's size it looked small beside it.
+const ROW_ICON_SIZE: f32 = 15.0;
+const ROW_ICON_WIDTH: f32 = 18.0;
 /// The chosen tab's accent line.
 const TAB_UNDERLINE_HEIGHT: f32 = 2.0;
-/// Type size of a card's main reading, twice the body text.
-const READING_SIZE: f32 = 26.0;
+/// Type size of a card's main reading; at twice the body text it looked too big beside the rows.
+const READING_SIZE: f32 = 22.0;
 const NOTICE_MARKER: &str = "·";
 const PENDING_MARKER: &str = "…";
 const MINUS: &str = "−";
 const PLUS: &str = "+";
-const COMBO_WIDTH: f32 = 170.0;
+pub const COMBO_WIDTH: f32 = 170.0;
 
 /// Shown where the receiver has not reported a value yet.
 pub const UNKNOWN_VALUE: &str = "–";
@@ -138,14 +143,27 @@ pub fn check_box(ui: &mut Ui, checkbox: egui::Checkbox<'_>) -> Response {
 
 /// One tab of a tab row: the chosen one in full text colour and underlined in the accent, the
 /// others dimmed. No accent fill: that is kept for what is switched on or playing.
-pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
+pub fn tab(ui: &mut Ui, icon: Option<char>, label: &str, selected: bool) -> Response {
     let tokens = Tokens::get(ui.ctx());
     let padding = ui.spacing().button_padding;
+    let style = labels(ui.ctx());
+    let icon = icon.filter(|_| style.shows_symbols());
+    let shown = match (icon, style.shows_text()) {
+        (Some(icon), true) => format!("{icon}  {label}"),
+        (Some(icon), false) => icon.to_string(),
+        (None, _) => label.to_owned(),
+    };
+    let tooltip = icon.is_some() && !style.shows_text();
     let galley =
-        egui::WidgetText::from(label).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button);
+        egui::WidgetText::from(shown).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button);
     let size = (galley.size() + 2.0 * padding).max(ui.spacing().interact_size);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Tab, ui.is_enabled(), selected, label));
+    let response = if tooltip {
+        response.on_hover_text(label)
+    } else {
+        response
+    };
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -174,15 +192,21 @@ pub fn tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
 
 /// Values as small framed chips in a wrapping line, each naming what it is on hover: the
 /// signal line, whose values are short and read at a glance.
-pub fn value_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
+pub fn value_chips(ui: &mut Ui, chips: &[(Option<char>, &str, &str)]) {
     let tokens = Tokens::get(ui.ctx());
     ui.horizontal_wrapped(|ui| {
-        for (hint, value) in chips {
+        for (icon, hint, value) in chips {
             let frame = Frame::new()
                 .stroke(Stroke::new(1.0, tokens.card_border))
                 .corner_radius(RADIUS_WINDOW)
                 .inner_margin(Margin::symmetric(CHIP_MARGIN_X, CHIP_MARGIN_Y));
             frame.show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = CHIP_LABEL_GAP;
+                let symbol = icon.filter(|_| labels(ui.ctx()).shows_symbols());
+                if let Some(icon) = symbol {
+                    let height = ui.text_style_height(&egui::TextStyle::Body);
+                    painted_icon_sized(ui, icon, tokens.text_faint, height);
+                }
                 let text = RichText::new(*value).monospace().color(tokens.text_dim);
                 ui.label(text).on_hover_text(*hint);
             });
@@ -231,14 +255,14 @@ pub fn status_chips(ui: &mut Ui, chips: &[(&str, &str)]) {
 /// Read-only values as [`value_row`]s, one below the other (boxes beside each
 /// other looked untidy); `faint` marks a hidden one in edit mode. One response per row, for its
 /// context menu.
-pub fn value_rows_marked(ui: &mut Ui, rows: &[(&str, &str, bool)]) -> Vec<Response> {
+pub fn value_rows_marked(ui: &mut Ui, rows: &[(RowLabel, &str, bool)]) -> Vec<Response> {
     rows.iter()
         .map(|(label, value, faint)| {
             ui.scope(|ui| {
                 if *faint {
                     ui.multiply_opacity(HIDDEN_OPACITY);
                 }
-                value_row(ui, label, value);
+                value_row(ui, *label, value);
             })
             .response
         })
@@ -258,7 +282,7 @@ fn text_width(ui: &Ui, text: RichText) -> f32 {
 }
 
 /// A dimmed label on the left, the value in the monospace font on the right.
-pub fn value_row(ui: &mut Ui, label: &str, value: &str) {
+pub fn value_row<'a>(ui: &mut Ui, label: impl Into<RowLabel<'a>>, value: &str) {
     labelled_row(ui, label, |ui| {
         ui.label(RichText::new(value).monospace());
     });
@@ -266,17 +290,28 @@ pub fn value_row(ui: &mut Ui, label: &str, value: &str) {
 
 /// A switch row for a receiver setting. `pending` disables the switch and shows the marker
 /// until the receiver confirms; a disabled `ui` disables it too.
-pub fn toggle_row(ui: &mut Ui, label: &str, on: bool, pending: bool) -> Option<bool> {
+pub fn toggle_row<'a>(
+    ui: &mut Ui,
+    label: impl Into<RowLabel<'a>>,
+    on: bool,
+    pending: bool,
+) -> Option<bool> {
+    let label = label.into();
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, label, |ui| {
-        let requested = toggle(ui, label, on, enabled);
+        let requested = toggle(ui, label.text, on, enabled);
         pending_slot(ui, pending);
         requested
     })
 }
 
 /// A stepper row for a receiver setting, disabled like [`toggle_row`].
-pub fn stepper_row(ui: &mut Ui, label: &str, value_text: &str, pending: bool) -> StepperResponse {
+pub fn stepper_row<'a>(
+    ui: &mut Ui,
+    label: impl Into<RowLabel<'a>>,
+    value_text: &str,
+    pending: bool,
+) -> StepperResponse {
     let enabled = ui.is_enabled() && !pending;
     labelled_row(ui, label, |ui| {
         let response = stepper(ui, value_text, enabled);
@@ -287,11 +322,11 @@ pub fn stepper_row(ui: &mut Ui, label: &str, value_text: &str, pending: bool) ->
 
 /// A drop-down row named by its label, disabled like [`toggle_row`]. `add_choices` draws the
 /// entries and returns what was picked.
-pub fn combo_row<R>(
+pub fn combo_row<'a, R>(
     ui: &mut Ui,
-    label: &str,
+    label: impl Into<RowLabel<'a>>,
     id_salt: &str,
-    selected_text: &str,
+    selected_text: impl Into<egui::WidgetText>,
     pending: bool,
     add_choices: impl FnOnce(&mut Ui) -> Option<R>,
 ) -> Option<R> {
@@ -309,18 +344,20 @@ pub fn combo_row<R>(
 
 /// Like [`combo_row`], with a choice of when the drop-down closes: one with buttons that only
 /// change what it shows stays open on clicks inside and closes itself with `Ui::close`.
-pub fn combo_row_with<R>(
+pub fn combo_row_with<'a, R>(
     ui: &mut Ui,
-    label: &str,
+    label: impl Into<RowLabel<'a>>,
     id_salt: &str,
-    selected_text: &str,
+    selected_text: impl Into<egui::WidgetText>,
     pending: bool,
     close: PopupCloseBehavior,
     add_choices: impl FnOnce(&mut Ui) -> Option<R>,
 ) -> Option<R> {
-    let tokens = Tokens::get(ui.ctx());
+    let label = label.into();
+    let selected_text = selected_text.into();
+    let spoken = icons::without_symbols(selected_text.text());
     ui.horizontal(|ui| {
-        let label_response = ui.label(RichText::new(label).color(tokens.text_dim));
+        let label_response = row_label(ui, label);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let picked = ui
                 .add_enabled_ui(!pending, |ui| {
@@ -332,6 +369,14 @@ pub fn combo_row_with<R>(
                         .height(ui.ctx().content_rect().height())
                         .selected_text(selected_text)
                         .show_ui(ui, add_choices);
+                    // egui reports the shown text as the value, symbol included.
+                    let enabled = ui.is_enabled();
+                    combo.response.widget_info(|| {
+                        let mut info = WidgetInfo::new(Role::ComboBox);
+                        info.enabled = enabled;
+                        info.current_text_value = Some(spoken.clone());
+                        info
+                    });
                     combo.response.labelled_by(label_response.id);
                     combo.inner.flatten()
                 })
@@ -346,15 +391,16 @@ pub fn combo_row_with<R>(
 
 /// A drop-down row over a value's choices, disabled like [`toggle_row`]. Picking the current
 /// value sends nothing.
-pub fn choice_row<T>(
+pub fn choice_row<'a, T>(
     ui: &mut Ui,
-    label: &str,
+    label: impl Into<RowLabel<'a>>,
     selected_text: &str,
     choices: &[Choice<T>],
     text: impl Fn(&T) -> String,
     pending: bool,
 ) -> Option<Action> {
-    combo_row(ui, label, label, selected_text, pending, |ui| {
+    let label = label.into();
+    combo_row(ui, label, label.text, selected_text, pending, |ui| {
         let mut picked = None;
         for choice in choices {
             let clicked = ui
@@ -369,9 +415,9 @@ pub fn choice_row<T>(
 }
 
 /// A stepper row over a stepped value's neighbours, its ends disabled where there is none.
-pub fn step_row(
+pub fn step_row<'a>(
     ui: &mut Ui,
-    label: &str,
+    label: impl Into<RowLabel<'a>>,
     value_text: &str,
     step: &Step,
     pending: bool,
@@ -392,9 +438,9 @@ pub fn step_row(
 
 /// A stepper row whose ends are disabled at the receiver's range, otherwise like
 /// [`stepper_row`].
-pub fn limited_stepper_row(
+pub fn limited_stepper_row<'a>(
     ui: &mut Ui,
-    label: &str,
+    label: impl Into<RowLabel<'a>>,
     value_text: &str,
     pending: bool,
     can_step: StepperLimits,
@@ -563,14 +609,113 @@ pub fn toggle(ui: &mut Ui, label: &str, on: bool, enabled: bool) -> Option<bool>
 
 /// A dimmed label on the left and the caller's control on the right; the control is added
 /// right to left, so the first widget added ends up at the far right.
-pub fn labelled_row<R>(ui: &mut Ui, label: &str, add_control: impl FnOnce(&mut Ui) -> R) -> R {
-    let tokens = Tokens::get(ui.ctx());
+pub fn labelled_row<'a, R>(
+    ui: &mut Ui,
+    label: impl Into<RowLabel<'a>>,
+    add_control: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let label = label.into();
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).color(tokens.text_dim));
+        row_label(ui, label);
         ui.with_layout(Layout::right_to_left(Align::Center), add_control)
             .inner
     })
     .inner
+}
+
+/// A row's label, optionally with a symbol in front of it. Only the text is the label's
+/// name: the symbol is painted, so a screen reader does not read a private-use character.
+/// A dashboard row without a symbol of its own shows the generic one, so the labels of a card
+/// line up.
+#[derive(Clone, Copy, Debug)]
+pub struct RowLabel<'a> {
+    pub icon: Option<char>,
+    pub text: &'a str,
+    keeps_symbol_room: bool,
+}
+
+impl<'a> RowLabel<'a> {
+    pub fn with_icon(icon: char, text: &'a str) -> Self {
+        Self {
+            icon: Some(icon),
+            text,
+            keeps_symbol_room: true,
+        }
+    }
+
+    /// A dashboard row named by `text`, with its symbol if it has one.
+    pub fn of(language: Language, text: Text) -> RowLabel<'static> {
+        RowLabel {
+            icon: icons::for_text(text),
+            text: tr(language, text),
+            keeps_symbol_room: true,
+        }
+    }
+
+    /// A dashboard row with a label of its own (a receiver's name, a numbered part).
+    pub fn dashboard(icon: Option<char>, text: &'a str) -> Self {
+        Self {
+            icon,
+            text,
+            keeps_symbol_room: true,
+        }
+    }
+}
+
+impl<'a> From<&'a str> for RowLabel<'a> {
+    fn from(text: &'a str) -> Self {
+        Self {
+            icon: None,
+            text,
+            keeps_symbol_room: false,
+        }
+    }
+}
+
+impl<'a> From<&'a String> for RowLabel<'a> {
+    fn from(text: &'a String) -> Self {
+        Self::from(text.as_str())
+    }
+}
+
+/// The dimmed label of a row as the label style asks: symbol and text, the symbol alone (named
+/// and explained by its text), or the text alone. A dashboard row without a symbol of its own
+/// gets the generic one; any other row without a symbol always shows its text.
+pub fn row_label(ui: &mut Ui, label: RowLabel) -> Response {
+    let tokens = Tokens::get(ui.ctx());
+    let style = labels(ui.ctx());
+    let text = || RichText::new(label.text).color(tokens.text_dim);
+    // A dashboard row without a symbol of its own takes the generic one, so none looks empty.
+    let generic = label.keeps_symbol_room.then_some(icons::GENERIC);
+    let Some(icon) = label.icon.or(generic).filter(|_| style.shows_symbols()) else {
+        return ui.label(text());
+    };
+    let symbol = painted_icon(ui, icon, tokens.text_faint);
+    if style.shows_text() {
+        return ui.label(text());
+    }
+    symbol.widget_info(|| WidgetInfo::labeled(Role::Label, true, label.text));
+    symbol.on_hover_text(label.text)
+}
+
+/// A symbol painted in a slot of its own, without a name of its own: the widget beside it
+/// names what it stands for.
+pub fn painted_icon(ui: &mut Ui, icon: char, colour: egui::Color32) -> Response {
+    let height = ui.spacing().interact_size.y;
+    painted_icon_sized(ui, icon, colour, height)
+}
+
+fn painted_icon_sized(ui: &mut Ui, icon: char, colour: egui::Color32, height: f32) -> Response {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ROW_ICON_WIDTH, height), Sense::hover());
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        egui::FontId::proportional(ROW_ICON_SIZE),
+        colour,
+    );
+    response
 }
 
 /// A slider whose rail shows the whole range, not only the part up to the handle: egui paints
@@ -646,6 +791,33 @@ mod tests {
             .iter()
             .for_each(|clipped| collect(&clipped.shape, &mut fills));
         fills
+    }
+
+    /// A setting row without a symbol of its own showed an empty gap; it gets a plain point.
+    #[test]
+    fn a_row_without_its_own_symbol_draws_the_generic_one() {
+        fn texts(shape: &Shape, out: &mut String) {
+            match shape {
+                Shape::Text(text) => out.push_str(text.galley.text()),
+                Shape::Vec(shapes) => shapes.iter().for_each(|inner| texts(inner, out)),
+                _ => {}
+            }
+        }
+        let ctx = Context::default();
+        install_fonts(&ctx);
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        apply(&ctx, true, &crate::appearance::Appearance::default());
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            row_label(ui, RowLabel::dashboard(None, "Upscaler"));
+        });
+        output.textures_delta.clear();
+        let mut painted = String::new();
+        for clipped in &output.shapes {
+            texts(&clipped.shape, &mut painted);
+        }
+        assert!(painted.contains(icons::GENERIC), "{painted:?}");
     }
 
     #[test]
@@ -724,7 +896,7 @@ mod tests {
         for dark in [true, false] {
             let accent = Tokens::for_mode(dark).accent;
             let sizes = sizes_filled_with(dark, accent, |ui| {
-                tab(ui, "Listen", true);
+                tab(ui, None, "Listen", true);
             });
             assert!(!sizes.is_empty(), "no accent mark, dark={dark}");
             for size in sizes {

@@ -12,6 +12,7 @@ pub mod device_settings;
 pub mod dirac_details;
 pub mod discovery;
 pub mod header;
+pub mod icons;
 pub mod items;
 pub mod layout;
 pub mod library;

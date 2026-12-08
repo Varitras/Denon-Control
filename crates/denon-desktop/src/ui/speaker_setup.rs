@@ -115,7 +115,7 @@ fn setup_sections(
             ui,
             group.token(),
             group.token(),
-            &hertz(current),
+            hertz(current),
             pending,
             |ui| hertz_choices(ui, current),
         );
@@ -232,7 +232,7 @@ fn tactile_transducer(
         ui,
         tr(language, Text::LowPass),
         "tactile-low-pass",
-        &hertz(low_pass),
+        hertz(low_pass),
         pending,
         |ui| hertz_choices(ui, low_pass),
     );

@@ -898,6 +898,7 @@ Connection: close
                 sources: Vec::new(),
                 quick_select_slots: None,
             }),
+            speaker_map_expected: false,
         };
         let mut session = Session {
             bridge,

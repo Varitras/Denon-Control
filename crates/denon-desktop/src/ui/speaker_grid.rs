@@ -4,7 +4,8 @@
 
 use denon_core::{ChannelCell, ChannelPresence};
 use eframe::egui::{
-    Align2, FontId, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, vec2,
+    Align2, FontId, Label, Pos2, Rect, RichText, Role, Sense, Spinner, Stroke, StrokeKind, Ui,
+    Vec2, WidgetInfo, vec2,
 };
 
 use super::theme::Tokens;
@@ -15,6 +16,11 @@ const CELL_SIZE: Vec2 = Vec2::new(52.0, 28.0);
 const CELL_GAP: f32 = 6.0;
 const CELL_RADIUS: f32 = 3.0;
 const CELL_TEXT_SIZE: f32 = 11.0;
+/// Rows kept for a grid that is still read: the front, middle and surround rows most layouts
+/// use, so the card rarely changes height when the cells arrive.
+const READING_ROWS: u8 = 3;
+const READING_SPINNER_SIZE: f32 = 16.0;
+const READING_NOTE_SIZE: f32 = 12.0;
 
 /// Cells outside the five columns, which [`show`] leaves out.
 pub fn off_grid_count(cells: &[ChannelCell]) -> usize {
@@ -84,6 +90,34 @@ fn draw_cell(ui: &Ui, origin: Pos2, cell: &ChannelCell, id_salt: &str) {
         FontId::monospace(CELL_TEXT_SIZE),
         text_colour,
     );
+}
+
+/// The room of a grid of `READING_ROWS` rows, framed, with a spinner and `note` in its middle.
+pub fn reading(ui: &mut Ui, note: &str) {
+    let tokens = Tokens::get(ui.ctx());
+    let size = vec2(
+        span(GRID_COLUMNS, CELL_SIZE.x),
+        span(READING_ROWS, CELL_SIZE.y),
+    );
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_stroke(
+        rect,
+        CELL_RADIUS,
+        Stroke::new(1.0, tokens.card_border),
+        StrokeKind::Inside,
+    );
+    let spinner_centre = rect.center() - vec2(0.0, READING_SPINNER_SIZE / 2.0 + CELL_GAP / 2.0);
+    let spinner = Rect::from_center_size(spinner_centre, Vec2::splat(READING_SPINNER_SIZE));
+    ui.put(spinner, Spinner::new().size(READING_SPINNER_SIZE))
+        .widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, note));
+    // A label, not painted text: a screen reader reads the note too.
+    let note_centre = rect.center() + vec2(0.0, READING_NOTE_SIZE / 2.0 + CELL_GAP / 2.0);
+    let note_rect =
+        Rect::from_center_size(note_centre, vec2(rect.width(), READING_NOTE_SIZE * 2.0));
+    let text = RichText::new(note)
+        .size(READING_NOTE_SIZE)
+        .color(tokens.text_faint);
+    ui.put(note_rect, Label::new(text));
 }
 
 #[cfg(test)]

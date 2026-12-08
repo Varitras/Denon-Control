@@ -523,3 +523,61 @@ fn same_file(first: &Path, second: &Path) -> bool {
         _ => false,
     }
 }
+
+/// An application keeps room for the grids from the start and learns when no map will come.
+#[tokio::test]
+async fn the_speaker_map_is_expected_until_its_first_read_ends() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let handle = Receiver::spawn_with_ports(device(&receiver, None), receiver.device_ports());
+    let mut events = handle.subscribe();
+    assert!(handle.snapshot().speaker_map_expected);
+    wait_for_speaker_map(&mut events).await;
+    assert!(!handle.snapshot().speaker_map_expected);
+}
+
+#[tokio::test]
+async fn a_model_without_a_speaker_map_stops_expecting_one() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3600h, None).await;
+    wait_for_info_reads(&receiver, 1).await;
+    let settled = async {
+        while handle.snapshot().speaker_map_expected {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    };
+    tokio::time::timeout(DEADLINE, settled)
+        .await
+        .expect("no longer expected before the deadline");
+}
+
+/// Applications re-read the snapshot only after change events, so the end of an unanswered
+/// read has to arrive as one.
+#[tokio::test]
+async fn the_end_of_a_read_without_a_map_is_announced() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3600h).await;
+    let handle = Receiver::spawn_with_ports(device(&receiver, None), receiver.device_ports());
+    let mut events = handle.subscribe();
+    wait_for(&mut events, |event| {
+        *event == Event::SpeakerMapExpected(false)
+    })
+    .await;
+}
+
+/// After a reconnect the map is read anew, so applications wait for it again.
+#[tokio::test]
+async fn the_speaker_map_is_expected_again_after_a_reconnect() {
+    let (receiver, _handle, mut events) = start_online(SimulatorProfile::X3600h, None).await;
+    // The first read must have ended: one cut off by the disconnect would leave the flag set.
+    wait_for(&mut events, |event| {
+        *event == Event::SpeakerMapExpected(false)
+    })
+    .await;
+    receiver.drop_connections();
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Connection(ConnectionState::Waiting { .. }))
+    })
+    .await;
+    wait_for(&mut events, |event| {
+        *event == Event::SpeakerMapExpected(false)
+    })
+    .await;
+}

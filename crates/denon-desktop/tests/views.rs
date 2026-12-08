@@ -36,6 +36,7 @@ use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::{StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
+use denon_desktop::ui::icons;
 use denon_desktop::ui::layout::CARD_WIDTH;
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::Tokens;
@@ -128,6 +129,7 @@ fn device(name: &str, zones: u8, has_dirac: bool, state: ReceiverState) -> Devic
             connection: ConnectionState::Online,
             state,
             capabilities: Some(capabilities(zones, has_dirac)),
+            speaker_map_expected: false,
         },
     )
 }
@@ -282,6 +284,7 @@ fn offline_device_shows_reconnecting() {
         connection: ConnectionState::Disconnected,
         state: playing_state(),
         capabilities: Some(capabilities(2, true)),
+        speaker_map_expected: false,
     });
     let mut harness = harness(vec![model], WIDE);
 
@@ -314,6 +317,7 @@ fn status_dot_describes_the_status_on_hover() {
         connection: ConnectionState::Disconnected,
         state: playing_state(),
         capabilities: Some(capabilities(2, true)),
+        speaker_map_expected: false,
     });
     let mut harness = harness(vec![model], WIDE);
     let tooltip = |harness: &Harness<'_, Fixture>| {
@@ -363,6 +367,7 @@ fn synchronising_device_says_so_and_waits() {
             connection: ConnectionState::Synchronising,
             state: playing_state(),
             capabilities: Some(capabilities(2, true)),
+            speaker_map_expected: false,
         },
     );
     let harness = harness(vec![model], WIDE);
@@ -383,6 +388,7 @@ fn tab_of_a_synchronising_device_says_synchronising_not_connecting() {
                 connection,
                 state: playing_state(),
                 capabilities: Some(capabilities(2, true)),
+                speaker_map_expected: false,
             },
         );
         let harness = harness(vec![model], WIDE);
@@ -3624,6 +3630,7 @@ fn customise_is_disabled_without_a_model() {
             connection: ConnectionState::Online,
             state: playing_state(),
             capabilities: None,
+            speaker_map_expected: false,
         },
     );
     let harness = harness(vec![unknown], WIDE);
@@ -3681,6 +3688,7 @@ fn a_customisation_belongs_to_its_model() {
             connection: ConnectionState::Online,
             state: playing_state(),
             capabilities: Some(other_capabilities),
+            speaker_map_expected: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![living_room(), other], WIDE);
@@ -3700,6 +3708,7 @@ fn customising_works_while_the_receiver_synchronises() {
             connection: ConnectionState::Synchronising,
             state: playing_state(),
             capabilities: Some(capabilities(2, true)),
+            speaker_map_expected: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![synchronising], WIDE);
@@ -3807,6 +3816,7 @@ fn bedroom_of_another_model() -> DeviceModel {
             connection: ConnectionState::Online,
             state: playing_state(),
             capabilities: Some(other_capabilities),
+            speaker_map_expected: false,
         },
     )
 }
@@ -4020,6 +4030,7 @@ fn no_context_menu_without_a_model() {
             connection: ConnectionState::Online,
             state: playing_state(),
             capabilities: None,
+            speaker_map_expected: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![unknown], WIDE);
@@ -4043,6 +4054,7 @@ fn a_model_with_surrounding_spaces_finds_its_customisation() {
             connection: ConnectionState::Online,
             state: playing_state(),
             capabilities: Some(spaced),
+            speaker_map_expected: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![device], WIDE);
@@ -6466,10 +6478,11 @@ fn play_pause_is_the_widest_player_button() {
     assert!(shuffle < stop, "shuffle {shuffle}, stop {stop}");
 }
 
-/// A slot named only by its number was a narrow strip that read as plain text.
+/// A slot named only by its number was a narrow strip that read as plain text; sharing out a
+/// drop-down's width, five slots still stay wider than tall.
 #[test]
 fn a_numbered_quick_select_slot_is_a_comfortable_target() {
-    const COMFORTABLE_WIDTH: f32 = 36.0;
+    const COMFORTABLE_WIDTH: f32 = 28.0;
     let harness = harness(vec![living_room()], WIDE);
     let slot = harness
         .get_all_by_label("1")
@@ -6601,6 +6614,7 @@ fn an_unreachable_receiver_does_not_claim_nothing_plays() {
         connection: ConnectionState::Disconnected,
         state: playing_state(),
         capabilities: Some(capabilities(2, true)),
+        speaker_map_expected: false,
     });
     let harness = harness(vec![model], WIDE);
     assert!(harness.query_by_label("Nothing is playing.").is_none());
@@ -6628,4 +6642,534 @@ fn a_resting_entry_menu_button_paints_no_background() {
         !painted.contains(&button),
         "filled background at {button:?}"
     );
+}
+
+/// Every piece of text the last frame painted, for checks on symbols drawn inside text.
+fn painted_texts(harness: &Harness<'_, Fixture>) -> String {
+    fn walk(shape: &eframe::egui::Shape, out: &mut String) {
+        match shape {
+            eframe::egui::Shape::Text(text) => out.push_str(text.galley.text()),
+            eframe::egui::Shape::Vec(shapes) => shapes.iter().for_each(|inner| walk(inner, out)),
+            _ => {}
+        }
+    }
+    let mut texts = String::new();
+    for clipped in &harness.output().shapes {
+        walk(&clipped.shape, &mut texts);
+    }
+    texts
+}
+
+/// The header's words took more room than the receiver tabs; its buttons are symbols now, and
+/// a screen reader still hears their names.
+#[test]
+fn header_buttons_are_symbols_with_their_names() {
+    const SYMBOL_BUTTON_AT_MOST: f32 = 34.0;
+    let harness = harness(vec![living_room()], WIDE);
+    for text in [Text::Settings, Text::Customise, Text::DeviceMenu] {
+        let button = harness.get_by_label(english(text)).rect();
+        assert!(
+            button.width() <= SYMBOL_BUTTON_AT_MOST,
+            "{text:?}: {button:?}"
+        );
+    }
+}
+
+#[test]
+fn the_tabs_draw_their_symbols() {
+    const LISTEN: char = '\u{EABD}';
+    const SOUND: char = '\u{EC38}';
+    let harness = harness(vec![living_room()], WIDE);
+    let texts = painted_texts(&harness);
+    assert!(texts.contains(LISTEN) && texts.contains(SOUND), "{texts:?}");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Tab, english(Text::TabListen))
+            .is_some()
+    );
+}
+
+#[test]
+fn zone_rows_draw_their_symbols() {
+    const POWER: char = icons::POWER;
+    const SLEEP: char = icons::SLEEP;
+    let harness = harness(vec![living_room()], WIDE);
+    let texts = painted_texts(&harness);
+    assert!(texts.contains(POWER) && texts.contains(SLEEP), "{texts:?}");
+    assert!(!first_switch_disabled(&harness, english(Text::Power)));
+}
+
+/// The symbol follows the receiver's token, so a renamed source keeps it.
+#[test]
+fn the_source_shows_the_symbol_of_its_kind() {
+    const DISC: char = '\u{EA90}';
+    let harness = harness(vec![living_room()], WIDE);
+    assert!(painted_texts(&harness).contains(DISC));
+}
+
+/// The Signal tab draws the same symbol, so the chip is told apart by the count.
+#[test]
+fn signal_chips_draw_the_kind_of_value() {
+    let symbols = |state: ReceiverState| {
+        let harness = harness_for(state);
+        painted_texts(&harness)
+            .chars()
+            .filter(|c| Some(*c) == icons::signal(SignalValue::InputFormat))
+            .count()
+    };
+    let mut without = playing_state();
+    without.signal.input_format = None;
+    assert_eq!(symbols(playing_state()), symbols(without) + 1);
+}
+
+/// With a symbol before each source the choices shrank to their text, and the chosen one was
+/// marked only behind its name instead of across the list.
+#[test]
+fn source_choices_span_the_list() {
+    let mut state = playing_state();
+    state.sources = [("BD", "Blu-ray"), ("TV", "TV Audio")]
+        .into_iter()
+        .map(|(token, name)| {
+            let info = SourceInfo {
+                name: Some(name.to_owned()),
+                used: Some(true),
+            };
+            (token.to_owned(), info)
+        })
+        .collect();
+    let mut harness = harness_for(state);
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label == english(Text::Source))
+        })
+        .expect("source drop-down")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let width = |name: &str| {
+        harness
+            .get_all_by_label(name)
+            .last()
+            .expect(name)
+            .rect()
+            .width()
+    };
+    assert!(
+        (width("Blu-ray") - width("TV Audio")).abs() < SAME_LINE,
+        "Blu-ray {}, TV Audio {}",
+        width("Blu-ray"),
+        width("TV Audio")
+    );
+}
+
+/// The receiver tabs' state with the given choice for how labels are shown.
+fn harness_with_labels(labels: &str) -> Harness<'static, Fixture> {
+    harness_with_state(&format!(
+        "{RECEIVER_TABS_STATE}\n[appearance]\nlabels = \"{labels}\"\n"
+    ))
+}
+
+fn settings_button_width(harness: &Harness<'_, Fixture>) -> f32 {
+    harness
+        .get_all_by_role_and_label(Role::Button, english(Text::Settings))
+        .next()
+        .expect("settings button")
+        .rect()
+        .width()
+}
+
+/// "Text only" brings back the words everywhere and draws no symbol.
+#[test]
+fn text_labels_draw_no_symbols() {
+    const LISTEN: char = '\u{EABD}';
+    const POWER: char = icons::POWER;
+    const SETTINGS: char = icons::SETTINGS;
+    let harness = harness_with_labels("text");
+    let texts = painted_texts(&harness);
+    for symbol in [LISTEN, POWER, SETTINGS] {
+        assert!(!texts.contains(symbol), "U+{:04X}", u32::from(symbol));
+    }
+    assert!(settings_button_width(&harness) > 34.0);
+}
+
+/// "Symbols only" hides the words but keeps them as names for a screen reader.
+#[test]
+fn symbol_labels_keep_their_names() {
+    let harness = harness_with_labels("symbols");
+    let texts = painted_texts(&harness);
+    assert!(!texts.contains(english(Text::TabListen)), "{texts:?}");
+    assert!(!texts.contains(english(Text::Power)), "{texts:?}");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Tab, english(Text::TabListen))
+            .is_some()
+    );
+    assert!(!first_switch_disabled(&harness, english(Text::Power)));
+}
+
+#[test]
+fn the_labels_are_chosen_in_the_settings() {
+    let mut harness = harness_for(playing_state());
+    assert!(settings_button_width(&harness) <= 34.0);
+    open_settings_tab(&mut harness, Text::Appearance);
+    harness.get_by_label("Text only").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(settings_button_width(&harness) > 34.0);
+}
+
+/// The other cards' rows carry symbols too, not only the zone card's.
+#[test]
+fn sound_rows_draw_their_symbols() {
+    const SOUND_MODE: char = '\u{EAFC}';
+    let harness = harness_for(playing_state());
+    assert!(painted_texts(&harness).contains(SOUND_MODE));
+}
+
+/// A card without any symbol (the channel levels, named by their channels) keeps no empty
+/// symbol column; its labels start where its heading does.
+#[test]
+fn a_card_without_symbols_keeps_its_labels_flush() {
+    let mut state = playing_state();
+    state.audio.channel_volumes.insert(
+        Channel::Known(KnownChannel::FrontLeft),
+        ChannelLevel::from_decibels(0.0).unwrap(),
+    );
+    let harness = harness_for_on(Text::TabSound, state);
+    let heading = rect_of(&harness, english(Text::ChannelLevels));
+    let label = harness
+        .get_all_by_role_and_label(Role::Label, "FL")
+        .next()
+        .expect("front left")
+        .rect();
+    assert!(
+        (label.left() - heading.left()).abs() < SAME_LINE,
+        "label {label:?}, heading {heading:?}"
+    );
+}
+
+/// Bass, treble and the Audyssey values had no symbol and stood out among rows that had one.
+#[test]
+fn tone_and_audyssey_rows_draw_their_symbols() {
+    const BASS: char = '\u{EC88}';
+    const DYNAMIC_EQ: char = '\u{EA5C}';
+    let mut state = playing_state();
+    state.audio.tone_control = Some(true);
+    let harness = harness_for_on(Text::TabSound, state);
+    let texts = painted_texts(&harness);
+    assert!(
+        texts.contains(BASS) && texts.contains(DYNAMIC_EQ),
+        "{texts:?}"
+    );
+}
+
+/// The quick select slots ended under the drop-downs' right edge but started further in; they
+/// share out the drop-downs' width.
+#[test]
+fn quick_select_slots_span_the_drop_down_width() {
+    let harness = harness(vec![living_room()], WIDE);
+    let source = harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label == english(Text::Source))
+        })
+        .expect("source drop-down")
+        .rect();
+    let slot = |name: &str| {
+        harness
+            .get_all_by_label(name)
+            .find(|node| node.accesskit_node().role() == Role::Button)
+            .expect(name)
+            .rect()
+    };
+    let first = slot("1");
+    let last = slot("5");
+    assert!(
+        (first.left() - source.left()).abs() < SAME_LINE,
+        "{first:?} {source:?}"
+    );
+    assert!(
+        (last.right() - source.right()).abs() < SAME_LINE,
+        "{last:?} {source:?}"
+    );
+}
+
+fn harness_with_appearance(device: DeviceModel, appearance: &str) -> Harness<'static, Fixture> {
+    harness_with_state_for(
+        vec![device],
+        &format!("{RECEIVER_TABS_STATE}\n[appearance]\n{appearance}\n"),
+    )
+}
+
+/// The receiver itself can show 0–98 instead of dB; the app follows the choice.
+#[test]
+fn the_volume_shows_on_the_receivers_scale_when_chosen() {
+    let harness = harness_with_appearance(living_room(), "volume_scale = \"absolute\"");
+    assert!(harness.query_by_label("50.0").is_some());
+    assert!(harness.query_by_label("-30.0 dB").is_none());
+}
+
+#[test]
+fn the_volume_scale_is_chosen_in_the_settings() {
+    let mut harness = harness_for(playing_state());
+    harness
+        .get_all_by_role_and_label(Role::Button, english(Text::Settings))
+        .next()
+        .expect("settings")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_label(english(Text::VolumeScaleAbsolute))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("50.0").is_some());
+}
+
+/// With zone 2 off its volume is left out; with the option it stays, greyed out and inert.
+#[test]
+fn unavailable_settings_show_greyed_out_when_chosen() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut hidden = harness_with_appearance(device.clone(), "");
+    open_tab(&mut hidden, Text::TabZone2);
+    assert!(hidden.query_by_role(Role::Slider).is_none());
+    let mut shown = harness_with_appearance(device, "show_unavailable = true");
+    open_tab(&mut shown, Text::TabZone2);
+    let slider = shown.get_by_role(Role::Slider);
+    assert!(slider.accesskit_node().is_disabled());
+}
+
+#[test]
+fn showing_unavailable_settings_is_chosen_in_the_settings() {
+    let mut state = playing_state();
+    state.audio.tone_control = Some(false);
+    let mut harness = harness_for(state);
+    assert!(harness.query_by_label(english(Text::Bass)).is_none());
+    harness
+        .get_all_by_role_and_label(Role::Button, english(Text::Settings))
+        .next()
+        .expect("settings")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+        .get_by_role_and_label(Role::CheckBox, english(Text::ShowUnavailable))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    open_tab(&mut harness, Text::TabSound);
+    assert!(harness.query_by_label(english(Text::Bass)).is_some());
+}
+
+/// With the option on, a sound detail the current mode does not offer is listed greyed out
+/// instead of leaving the card empty.
+#[test]
+fn unavailable_sound_details_are_listed_when_chosen() {
+    let mut harness = harness_with_appearance(living_room(), "show_unavailable = true");
+    open_tab(&mut harness, Text::TabSound);
+    assert!(
+        harness
+            .query_by_label(english(Text::DialogueEnhancer))
+            .is_some()
+    );
+}
+
+/// The Device and Signal cards had rows without a symbol; they have their own now.
+#[test]
+fn device_and_signal_rows_draw_their_symbols() {
+    const PRESET: char = '\u{EF11}';
+    const VIDEO: char = '\u{ED22}';
+    let with_preset = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+    let mut device_tab = harness_with_appearance(with_preset, "show_unavailable = true");
+    open_tab(&mut device_tab, Text::TabDevice);
+    assert!(painted_texts(&device_tab).contains(PRESET));
+    let with_video = with_device_detail(DeviceDetail::VideoProcessing(VideoProcessing::Auto));
+    let mut signal_tab = harness_with_appearance(with_video, "show_unavailable = true");
+    open_tab(&mut signal_tab, Text::TabSignal);
+    assert!(painted_texts(&signal_tab).contains(VIDEO));
+}
+
+fn expecting_speaker_map(expected: bool) -> DeviceModel {
+    DeviceModel::from_snapshot(
+        LIVING_ROOM,
+        Snapshot {
+            connection: ConnectionState::Online,
+            state: playing_state(),
+            capabilities: Some(capabilities(2, true)),
+            speaker_map_expected: expected,
+        },
+    )
+}
+
+/// The grids' cards appeared only when the map arrived and pushed the tab around; while it is
+/// still to come they stand at their place with a note.
+#[test]
+fn the_grid_cards_wait_in_place_while_the_map_is_read() {
+    let reading = harness_on(Text::TabSignal, vec![expecting_speaker_map(true)], WIDE);
+    assert!(
+        reading
+            .query_by_label(english(Text::ActiveSpeakers))
+            .is_some()
+    );
+    assert_eq!(
+        reading
+            .query_all_by_role_and_label(Role::Label, english(Text::BeingRead))
+            .count(),
+        2
+    );
+    let none_coming = harness_on(Text::TabSignal, vec![expecting_speaker_map(false)], WIDE);
+    assert!(
+        none_coming
+            .query_by_label(english(Text::ActiveSpeakers))
+            .is_none()
+    );
+}
+
+/// Greyed-out extras come on top of what applies now: the note why a zone's controls are off
+/// stays.
+#[test]
+fn the_zone_off_note_stays_with_unavailable_settings_shown() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut harness = harness_with_appearance(device, "show_unavailable = true");
+    open_tab(&mut harness, Text::TabZone2);
+    assert!(harness.query_by_label(english(Text::ZoneIsOff)).is_some());
+}
+
+#[test]
+fn the_audyssey_note_stays_with_unavailable_settings_shown() {
+    let mut state = playing_state();
+    state.audio.audyssey_calibrated = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut harness = harness_with_appearance(device, "show_unavailable = true");
+    open_tab(&mut harness, Text::TabSound);
+    let note = english(Text::AudysseyNotCalibrated);
+    assert!(harness.query_by_label(note).is_some());
+}
+
+/// The part menu offers moves within what applies now, the arrangement the app applies them to;
+/// greyed rows after the last part do not count as a place to move to.
+#[test]
+fn the_part_menu_counts_only_what_applies_now() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut harness = harness_with_appearance(device, "show_unavailable = true");
+    open_tab(&mut harness, Text::TabZone2);
+    right_click(&mut harness, english(Text::ZoneIsOff));
+    let move_down = harness.get_by_label(english(Text::MoveDown));
+    assert!(move_down.accesskit_node().is_disabled());
+}
+
+/// The maximum volume follows the chosen scale like the zone volumes.
+#[test]
+fn the_maximum_volume_shows_on_the_chosen_scale() {
+    let mut state = playing_state();
+    state.maximum_volume = Some(volume(10.0));
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut harness = harness_with_appearance(device, "volume_scale = \"absolute\"");
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::DeviceInfo)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("90.0").is_some());
+}
+
+/// The symbol before the shown source is drawn only; a screen reader hears the source's name.
+#[test]
+fn the_source_choice_reads_its_name_without_the_symbol() {
+    let harness = harness_for(playing_state());
+    let values: Vec<String> = harness
+        .get_all_by_role(Role::ComboBox)
+        .filter_map(|node| node.accesskit_node().value())
+        .collect();
+    assert!(values.iter().any(|value| value == "Blu-ray"), "{values:?}");
+    let private_use = |value: &String| {
+        value
+            .chars()
+            .any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c))
+    };
+    assert!(!values.iter().any(private_use), "{values:?}");
+}
+
+/// The spinner of a grid being read is named by its note, not an unnamed progress node.
+#[test]
+fn the_reading_spinner_is_named() {
+    let harness = harness_on(Text::TabSignal, vec![expecting_speaker_map(true)], WIDE);
+    let note = english(Text::BeingRead);
+    let spinners: Vec<_> = harness.get_all_by_role(Role::ProgressIndicator).collect();
+    assert!(!spinners.is_empty());
+    assert!(
+        spinners
+            .iter()
+            .all(|node| node.accesskit_node().label().as_deref() == Some(note))
+    );
+}
+
+/// A greyed-out part is not in the arrangement, so once hidden it could not be shown again until
+/// it applies; its menu offers no Hide.
+#[test]
+fn a_greyed_out_part_offers_no_hide() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut harness = harness_with_appearance(device, "show_unavailable = true");
+    open_tab(&mut harness, Text::TabZone2);
+    right_click(&mut harness, english(Text::Mute));
+    assert!(
+        harness
+            .query_by_label(english(Text::CustomiseMenu))
+            .is_some()
+    );
+    assert!(harness.query_by_label(english(Text::Hide)).is_none());
+}
+
+/// Greyed out or not, the same tabs stand: a tab holding only greyed-out parts would count as
+/// empty for a menu move and be passed over while it stood on screen.
+#[test]
+fn unavailable_settings_add_no_tab() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let tabs = |harness: &Harness<'_, Fixture>| -> Vec<String> {
+        harness
+            .get_all_by_role(Role::Tab)
+            .filter_map(|node| node.accesskit_node().label())
+            .collect()
+    };
+    let state_with = |appearance: &str| {
+        format!(
+            "start_tab = \"last_used\"
+
+[customisations.Test]
+collected = []
+             hidden = [\"item.power.zone2\", \"item.zone_off_notice.zone2\"]
+
+             [appearance]
+{appearance}
+"
+        )
+    };
+    let normal = harness_with_state_for(vec![device.clone()], &state_with(""));
+    let greyed = harness_with_state_for(vec![device], &state_with("show_unavailable = true"));
+    let zone2 = english(Text::TabZone2).to_owned();
+    assert!(!tabs(&normal).contains(&zone2), "{:?}", tabs(&normal));
+    assert_eq!(tabs(&greyed), tabs(&normal));
+}
+
+/// Allowing loud volumes lifts the volume limit; with symbols and text the switch keeps its word,
+/// a loudspeaker alone did not say what it does.
+#[test]
+fn the_loud_switch_keeps_its_word_beside_the_symbol() {
+    let harness = harness_with_labels("symbols_and_text");
+    let texts = painted_texts(&harness);
+    assert!(texts.contains(english(Text::AllowLoud)), "{texts:?}");
+    assert!(texts.contains(icons::VOLUME), "{texts:?}");
+    let symbols_only = harness_with_labels("symbols");
+    assert!(!painted_texts(&symbols_only).contains(english(Text::AllowLoud)));
 }

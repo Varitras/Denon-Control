@@ -9,15 +9,17 @@ use eframe::egui::{Align, Layout, ScrollArea, Sense, Ui, vec2};
 use super::ViewState;
 use super::add_parts::{self, PANEL_WIDTH};
 use super::customise::{Edit, HIDDEN_OPACITY};
+use super::icons;
 use super::items::draw_section;
 use super::widgets::{CARD_GAP, notice_line, tab};
 use crate::model::action::Action;
 use crate::model::auto_columns::spread_if;
-use crate::model::customisation::shown_layout;
+use crate::model::customisation::{Customisation, shown_layout, visible_layout};
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
 use crate::model::layout::{
-    CustomKey, Section, SectionId, TAB_COLUMNS, TabLayout, dashboard_layout, spans_columns,
+    CustomKey, ItemId, Section, SectionId, TAB_COLUMNS, TabLayout, dashboard_layout,
+    layout_with_unavailable, spans_columns,
 };
 use crate::text::{Text, tr};
 
@@ -40,21 +42,30 @@ pub fn show<'a>(
     if let Some(notice) = model.notice() {
         notice_line(ui, tr(view.language, notice.text()));
     }
-    let full = dashboard_layout(model);
-    edit.layout = full.clone();
+    let now = dashboard_layout(model);
+    // Customising works on what applies now; the greyed-out extras are only for reading.
+    let greyed = view.appearance.show_unavailable && !edit.editing;
+    let full = if greyed {
+        tabs_shown_in(layout_with_unavailable(model), &now, edit.customisation)
+    } else {
+        now.clone()
+    };
+    edit.unavailable = missing_items(&full, &now);
     edit.model = Some(model);
     edit.spread = view.appearance.auto_columns && ui.available_width() >= STACK_BELOW_WIDTH;
+    // The part menu and the add parts panel work on `now`: the app applies their requests to it.
     edit.move_layout = spread_if(
-        shown_layout(full.clone(), edit.customisation, true),
+        shown_layout(now.clone(), edit.customisation, true),
         edit.spread,
     );
+    edit.layout = now;
     let layout = spread_if(
-        shown_layout(full, edit.customisation, edit.editing),
+        shown_layout(full.clone(), edit.customisation, edit.editing),
         edit.spread,
     );
     let shown = shown_tab(view.tab, &layout);
     edit.shown = shown;
-    let copies = copy_cards(&edit.layout, &layout, shown);
+    let copies = copy_cards(&full, &layout, shown);
     edit.copy_cards = copies;
     // Beside the tab only where the tab keeps its two columns next to the panel; changing the
     // arrangement on entering Customise would change what the user is arranging.
@@ -140,7 +151,7 @@ fn tab_row(
                     if faint {
                         ui.multiply_opacity(HIDDEN_OPACITY);
                     }
-                    tab(ui, label, candidate == shown)
+                    tab(ui, Some(icons::tab(candidate)), label, candidate == shown)
                 })
                 .inner;
             if response.clicked() {
@@ -375,6 +386,46 @@ fn column(ui: &mut Ui, width: f32, add_contents: impl FnOnce(&mut Ui)) {
         ui.set_width(width);
         add_contents(ui);
     });
+}
+
+/// The tabs of `full` that `now` shows too. A tab with only greyed-out parts would stand on screen
+/// while menu moves, worked out on `now`, pass over it as empty.
+fn tabs_shown_in(
+    full: Vec<TabLayout>,
+    now: &[TabLayout],
+    customisation: Option<&Customisation>,
+) -> Vec<TabLayout> {
+    let shown: Vec<DashboardTab> = visible_layout(now.to_vec(), customisation)
+        .iter()
+        .map(|tab| tab.tab)
+        .collect();
+    full.into_iter()
+        .filter(|tab| shown.contains(&tab.tab))
+        .collect()
+}
+
+/// The items of `full` that `now` does not have.
+fn missing_items(full: &[TabLayout], now: &[TabLayout]) -> Vec<ItemId> {
+    let present = items_of(now);
+    items_of(full)
+        .into_iter()
+        .filter(|item| !present.contains(item))
+        .collect()
+}
+
+fn items_of(layout: &[TabLayout]) -> Vec<ItemId> {
+    fn walk(section: &Section, out: &mut Vec<ItemId>) {
+        out.extend(section.items.iter().cloned());
+        section
+            .subsections
+            .iter()
+            .for_each(|inner| walk(inner, out));
+    }
+    let mut items = Vec::new();
+    for section in layout.iter().flat_map(|tab| tab.columns.iter().flatten()) {
+        walk(section, &mut items);
+    }
+    items
 }
 
 fn unavailable_reason(connection: ConnectionState) -> Option<Text> {

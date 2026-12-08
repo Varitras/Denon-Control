@@ -10,17 +10,18 @@ use eframe::egui::{Id, Label, PopupCloseBehavior, RichText, Ui};
 
 use super::cover::cover;
 use super::customise::Edit;
+use super::icons;
 use super::playback::{self, PlaybackPart};
 use super::theme::Tokens;
 use super::widgets::{
-    StepperLimits, UNKNOWN_VALUE, choice_row, combo_row, combo_row_with, limited_stepper_row,
-    section_label, step_row, stepper_row, toggle_row, value_row,
+    RowLabel, StepperLimits, UNKNOWN_VALUE, choice_row, combo_row, combo_row_with,
+    limited_stepper_row, section_label, step_row, stepper_row, toggle_row, value_row,
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, settable_sound_mode_groups, sound_mode_menu_view};
 use crate::model::layout::{ChannelKey, CustomKey, ItemId};
 use crate::model::sound_details::{
-    SoundDetailRow, SoundDetailText, Unit, sound_detail_rows as detail_rows,
+    SoundDetailRow, SoundDetailText, Unit, label as detail_label, sound_detail_rows as detail_rows,
 };
 use crate::model::steps;
 use crate::text::{Language, Text, decibels, tr};
@@ -101,7 +102,7 @@ fn sound_mode_menu_row(
     let memory = ui.make_persistent_id(("sound-mode-category", &model.name));
     let chosen = combo_row_with(
         ui,
-        tr(language, Text::SoundMode),
+        RowLabel::of(language, Text::SoundMode),
         "sound-mode",
         &current_text,
         pending(model, ControlId::SoundMode),
@@ -204,7 +205,7 @@ fn fixed_sound_mode_row(
     let current_text = current.map_or_else(|| UNKNOWN_VALUE.to_owned(), ToString::to_string);
     let chosen = combo_row(
         ui,
-        tr(language, Text::SoundMode),
+        RowLabel::of(language, Text::SoundMode),
         "sound-mode",
         &current_text,
         pending(model, ControlId::SoundMode),
@@ -252,7 +253,7 @@ pub(crate) fn dirac_row(
     };
     let chosen = combo_row(
         ui,
-        tr(language, Text::DiracSlot),
+        RowLabel::of(language, Text::DiracSlot),
         "dirac",
         &current_text,
         pending(model, ControlId::Dirac),
@@ -304,7 +305,12 @@ pub(crate) fn tone_control_row(
 ) {
     let tone_pending = pending(model, ControlId::ToneControl);
     let tone_on = model.state.audio.tone_control.unwrap_or(false);
-    if let Some(on) = toggle_row(ui, tr(language, Text::ToneControl), tone_on, tone_pending) {
+    if let Some(on) = toggle_row(
+        ui,
+        RowLabel::of(language, Text::ToneControl),
+        tone_on,
+        tone_pending,
+    ) {
         actions.push(Action::ToneControl(on));
     }
 }
@@ -348,7 +354,7 @@ fn tone_row(
     );
     let step = stepper_row(
         ui,
-        tr(language, label),
+        RowLabel::of(language, label),
         &value_text,
         pending(model, control),
     );
@@ -370,7 +376,8 @@ pub(crate) fn subwoofer_row(
     let value_text = decibels(language, level.decibels());
     let step = ui
         .push_id(("subwoofer", index), |ui| {
-            stepper_row(ui, &label, &value_text, pending(model, control))
+            let row = RowLabel::dashboard(icons::for_text(Text::Subwoofer), &label);
+            stepper_row(ui, row, &value_text, pending(model, control))
         })
         .inner;
     let next = steps::level(Some(level.decibels())).chosen(step.up, step.down);
@@ -387,7 +394,12 @@ pub(crate) fn subwoofer_mode_row(
 ) {
     let mode_pending = pending(model, ControlId::SubwooferMode);
     let mode_on = model.state.audio.subwoofer_mode.unwrap_or(false);
-    if let Some(on) = toggle_row(ui, tr(language, Text::SubwooferMode), mode_on, mode_pending) {
+    if let Some(on) = toggle_row(
+        ui,
+        RowLabel::of(language, Text::SubwooferMode),
+        mode_on,
+        mode_pending,
+    ) {
         actions.push(Action::SubwooferMode(on));
     }
 }
@@ -465,7 +477,7 @@ pub(crate) fn audyssey_value_rows(ui: &mut Ui, model: &DeviceModel, language: La
         ),
     ];
     for (label, value) in rows {
-        value_row(ui, tr(language, label), &value);
+        value_row(ui, RowLabel::of(language, label), &value);
     }
 }
 
@@ -481,9 +493,17 @@ pub(crate) fn sound_detail_row(
         .into_iter()
         .find(|row| &row.item == item)
     else {
+        // Only reached with greyed-out settings shown: a detail the mode does not offer.
+        if let ItemId::SoundDetail(kind) = item {
+            value_row(
+                ui,
+                RowLabel::of(language, detail_label(*kind)),
+                UNKNOWN_VALUE,
+            );
+        }
         return;
     };
-    let label = tr(language, row.label);
+    let label = RowLabel::of(language, row.label);
     let value = sound_detail_text(language, row.value);
     let pending = row
         .control
@@ -496,7 +516,7 @@ fn sound_detail_control(
     ui: &mut Ui,
     language: Language,
     row: &SoundDetailRow,
-    label: &str,
+    label: RowLabel,
     value: &str,
     pending: bool,
 ) -> Option<Action> {
@@ -540,7 +560,13 @@ pub(crate) fn lfe_row(
     let neighbours = steps::lfe(current);
     let pending = pending(model, ControlId::Lfe);
     let can_step = StepperLimits::from(&neighbours);
-    let step = limited_stepper_row(ui, tr(language, Text::Lfe), &value_text, pending, can_step);
+    let step = limited_stepper_row(
+        ui,
+        RowLabel::of(language, Text::Lfe),
+        &value_text,
+        pending,
+        can_step,
+    );
     if let Some(level) = neighbours.chosen(step.up, step.down) {
         actions.push(Action::Lfe(level));
     }
@@ -648,7 +674,7 @@ pub(crate) fn track_row(ui: &mut Ui, model: &DeviceModel, language: Language, it
         _ => return,
     };
     if let Some(value) = value {
-        value_row(ui, tr(language, label), value);
+        value_row(ui, RowLabel::of(language, label), value);
     }
 }
 
@@ -670,7 +696,7 @@ pub(crate) fn music_source_row(ui: &mut Ui, model: &DeviceModel, language: Langu
     let Some(source) = model.state.media.as_ref().and_then(music_source) else {
         return;
     };
-    value_row(ui, tr(language, Text::MusicSource), &source);
+    value_row(ui, RowLabel::of(language, Text::MusicSource), &source);
 }
 
 /// The music service's name, or its number while HEOS has not named it.

@@ -4,27 +4,24 @@
 use denon_core::{
     KnownSource, MINIMUM_VOLUME_DECIBELS, SleepTimer, Source, Volume, Zone, ZoneState,
 };
-use eframe::egui::{
-    Align, Button, Layout, PointerButton, RichText, Slider, SliderClamping, Ui, vec2,
-};
+use eframe::egui::{Align, Button, Layout, PointerButton, Slider, SliderClamping, Ui, vec2};
 
-use super::ViewState;
-use super::theme::Tokens;
+use super::theme::{Tokens, labels};
 use super::widgets::{
-    StepperLimits, UNKNOWN_VALUE, combo_row, labelled_row, limited_stepper_row, pending_slot,
-    reading_row_height, reading_stepper, section_label, slider, status_chips, toggle_row,
+    COMBO_WIDTH, RowLabel, StepperLimits, UNKNOWN_VALUE, combo_row, labelled_row,
+    limited_stepper_row, painted_icon, pending_slot, reading_row_height, reading_stepper,
+    row_label, section_label, slider, status_chips, toggle_row,
 };
+use super::{ViewState, icons};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::layout::Zone2Row;
 use crate::model::names::{custom_zone_name, quick_select_label};
 use crate::model::zone2_settings::zone2_steppers;
-use crate::text::{Language, Text, decibels, tr};
+use crate::text::{Language, Text, decibels, tr, volume};
 
 /// Sleep timer choices besides "off".
 const SLEEP_CHOICES_MINUTES: [u16; 4] = [30, 60, 90, 120];
-/// A slot named only by its number still gets a target wider than tall.
-const QUICK_SELECT_MINIMUM_WIDTH: f32 = 36.0;
 
 /// Zone 2 at a glance: its switch, and while it plays its source and volume.
 pub(crate) fn zone2_line(
@@ -44,7 +41,8 @@ pub(crate) fn zone2_line(
         .is_pending(ControlId::ZonePower(Zone::Zone2));
     let heading = zone_heading(model, view, Zone::Zone2);
     let on = state.power.unwrap_or(false);
-    if let Some(on) = toggle_row(ui, &heading, on, pending) {
+    let label = RowLabel::dashboard(icons::for_text(Text::Zone2), &heading);
+    if let Some(on) = toggle_row(ui, label, on, pending) {
         actions.push(Action::ZonePower {
             zone: Zone::Zone2,
             on,
@@ -56,7 +54,7 @@ pub(crate) fn zone2_line(
     let source = zone2_source_name(model, language);
     let volume = state.volume.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
-        |volume| decibels(language, volume.decibels()),
+        |level| volume(language, level, view.appearance.volume_scale),
     );
     status_chips(
         ui,
@@ -100,7 +98,8 @@ pub(crate) fn power_row(
 ) {
     let power = zone_state(model, zone).power.unwrap_or(false);
     let pending = model.pending().is_pending(ControlId::ZonePower(zone));
-    if let Some(on) = toggle_row(ui, tr(language, Text::Power), power, pending) {
+    let label = RowLabel::with_icon(icons::POWER, tr(language, Text::Power));
+    if let Some(on) = toggle_row(ui, label, power, pending) {
         actions.push(Action::ZonePower { zone, on });
     }
 }
@@ -114,7 +113,8 @@ pub(crate) fn mute_row(
 ) {
     let muted = zone_state(model, zone).muted.unwrap_or(false);
     let pending = model.pending().is_pending(ControlId::Mute(zone));
-    if let Some(muted) = toggle_row(ui, tr(language, Text::Mute), muted, pending) {
+    let label = RowLabel::with_icon(icons::MUTE, tr(language, Text::Mute));
+    if let Some(muted) = toggle_row(ui, label, muted, pending) {
         actions.push(Action::Mute { zone, muted });
     }
 }
@@ -143,9 +143,9 @@ pub(crate) fn zone2_stepper_row(
         up: stepper.can_step_up,
     };
     let pending = model.pending().is_pending(stepper.target.control());
-    let label = tr(language, stepper.label);
+    let label = RowLabel::of(language, stepper.label);
     let step = ui
-        .push_id(("zone2-setting", label), |ui| {
+        .push_id(("zone2-setting", label.text), |ui| {
             limited_stepper_row(ui, label, &value_text, pending, can_step)
         })
         .inner;
@@ -167,11 +167,11 @@ pub(crate) fn volume_rows(
     actions: &mut Vec<Action>,
 ) {
     let language = view.language;
-    let tokens = Tokens::get(ui.ctx());
-    let current = zone_state(model, zone).volume.map(Volume::decibels);
-    let value_text = current.map_or_else(
+    let reported = zone_state(model, zone).volume;
+    let current = reported.map(Volume::decibels);
+    let value_text = reported.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
-        |level| decibels(language, level),
+        |level| volume(language, level, view.appearance.volume_scale),
     );
     let step_pending = model.pending().is_pending(ControlId::Volume(zone));
     let enabled = ui.is_enabled() && !step_pending;
@@ -180,7 +180,10 @@ pub(crate) fn volume_rows(
     let row = vec2(ui.available_width(), reading_row_height(ui));
     let (label, step) = ui
         .allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-            let label = ui.label(RichText::new(tr(language, Text::Volume)).color(tokens.text_dim));
+            let label = row_label(
+                ui,
+                RowLabel::with_icon(icons::VOLUME, tr(language, Text::Volume)),
+            );
             let step = ui
                 .with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let step = reading_stepper(ui, &value_text, enabled);
@@ -245,35 +248,61 @@ pub(crate) fn source_row(
         |token| model.source_name(token),
     );
     let pending = model.pending().is_pending(ControlId::Source);
-    let chosen = combo_row(
-        ui,
-        tr(language, Text::Source),
-        "source",
-        &current_name,
-        pending,
-        |ui| {
-            let mut chosen = None;
-            for (token, name) in &sources {
-                let selected = current.as_deref() == Some(token.as_str());
-                if ui.selectable_label(selected, name).clicked() {
-                    chosen = Some(token.clone());
-                }
-            }
-            if !hidden.is_empty() {
-                section_label(ui, tr(language, Text::HiddenSources));
-            }
-            for (token, name) in &hidden {
-                let selected = current.as_deref() == Some(token.as_str());
-                if ui.selectable_label(selected, name).clicked() {
-                    chosen = Some(token.clone());
-                }
-            }
-            chosen
-        },
-    );
+    let shown = with_source_icon(ui, current.as_deref(), &current_name);
+    let label = RowLabel::with_icon(icons::SOURCE, tr(language, Text::Source));
+    let chosen = combo_row(ui, label, "source", shown, pending, |ui| {
+        let mut chosen = source_choices(ui, &sources, current.as_deref());
+        if !hidden.is_empty() {
+            section_label(ui, tr(language, Text::HiddenSources));
+        }
+        if let Some(token) = source_choices(ui, &hidden, current.as_deref()) {
+            chosen = Some(token);
+        }
+        chosen
+    });
     if let Some(token) = chosen {
         actions.push(Action::Source(token));
     }
+}
+
+/// The shown source after the symbol of its kind; the symbol is part of the value text only,
+/// the choices in the list keep plain names.
+fn with_source_icon(ui: &Ui, token: Option<&str>, name: &str) -> String {
+    let token = token.filter(|_| labels(ui.ctx()).shows_symbols());
+    match token {
+        Some(token) => format!("{}  {name}", icons::source(token)),
+        None => name.to_owned(),
+    }
+}
+
+/// One line per source, its symbol painted before the name; the picked token, if any.
+fn source_choices(
+    ui: &mut Ui,
+    sources: &[(String, String)],
+    current: Option<&str>,
+) -> Option<String> {
+    let tokens = Tokens::get(ui.ctx());
+    let symbols = labels(ui.ctx()).shows_symbols();
+    let mut chosen = None;
+    for (token, name) in sources {
+        ui.horizontal(|ui| {
+            if symbols {
+                painted_icon(ui, icons::source(token), tokens.text_dim);
+            }
+            let selected = current == Some(token.as_str());
+            // Justified again inside the row, so the choice spans the list as without a symbol.
+            let justified = Layout::top_down_justified(Align::Min);
+            let clicked = ui
+                .with_layout(justified, |ui| {
+                    ui.selectable_label(selected, name).clicked()
+                })
+                .inner;
+            if clicked {
+                chosen = Some(token.clone());
+            }
+        });
+    }
+    chosen
 }
 
 /// The zone 2 source as shown: "follow main zone" translated, otherwise the source name.
@@ -301,23 +330,11 @@ pub(crate) fn zone2_source_row(
     let current = model.state.zone2.source.as_ref().map(ToString::to_string);
     let current_name = zone2_source_name(model, language);
     let pending = model.pending().is_pending(ControlId::Zone2Source);
-    let chosen = combo_row(
-        ui,
-        tr(language, Text::Source),
-        "zone2-source",
-        &current_name,
-        pending,
-        |ui| {
-            let mut chosen = None;
-            for (token, name) in &choices {
-                let selected = current.as_deref() == Some(token.as_str());
-                if ui.selectable_label(selected, name).clicked() {
-                    chosen = Some(token.clone());
-                }
-            }
-            chosen
-        },
-    );
+    let shown = with_source_icon(ui, current.as_deref(), &current_name);
+    let label = RowLabel::with_icon(icons::SOURCE, tr(language, Text::Source));
+    let chosen = combo_row(ui, label, "zone2-source", shown, pending, |ui| {
+        source_choices(ui, &choices, current.as_deref())
+    });
     if let Some(token) = chosen {
         actions.push(Action::Zone2Source(token));
     }
@@ -338,9 +355,15 @@ pub(crate) fn quick_select_row(
     let pending = model.pending().is_pending(control);
     let current = zone_state(model, zone).quick_select;
     let enabled = ui.is_enabled() && !pending;
-    labelled_row(ui, tr(language, Text::QuickSelect), |ui| {
+    let label = RowLabel::with_icon(icons::QUICK_SELECT, tr(language, Text::QuickSelect));
+    let slots = model.quick_select_slots();
+    labelled_row(ui, label, |ui| {
+        // The slots share out a drop-down's width, so they line up with the rows above and below.
+        let count = slots.clone().count().max(1) as f32;
+        let gaps = ui.spacing().item_spacing.x * (count - 1.0);
+        let slot_width = (COMBO_WIDTH - gaps) / count;
         // The row lays out right to left, so the last slot goes first.
-        for slot in model.quick_select_slots().rev() {
+        for slot in slots.rev() {
             let label = quick_select_label(model, zone, slot, view.receiver_names);
             let text = label
                 .custom_name
@@ -348,7 +371,7 @@ pub(crate) fn quick_select_row(
             // Framed also when not chosen: unframed digits read as plain text.
             let button = Button::new(text)
                 .selected(current == Some(slot))
-                .min_size(vec2(QUICK_SELECT_MINIMUM_WIDTH, 0.0));
+                .min_size(vec2(slot_width, 0.0));
             let mut response = ui.add_enabled(enabled, button);
             if let Some(details) = &label.details {
                 response = response.on_hover_text(details);
@@ -388,9 +411,9 @@ pub(crate) fn sleep_row(
     let pending = model.pending().is_pending(ControlId::Sleep(zone));
     let chosen = combo_row(
         ui,
-        tr(language, Text::SleepTimer),
+        RowLabel::with_icon(icons::SLEEP, tr(language, Text::SleepTimer)),
         "sleep",
-        &sleep_text(language, current),
+        sleep_text(language, current),
         pending,
         |ui| {
             let off = ui.selectable_label(
