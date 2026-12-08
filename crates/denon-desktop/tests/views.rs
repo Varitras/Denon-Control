@@ -7179,8 +7179,8 @@ fn the_volume_slider_reads_the_chosen_scale() {
     assert!(values.iter().any(|value| value == "50.0"), "{values:?}");
 }
 
-/// A framed chip is no single widget, so a wrapping line did not break before it; with the
-/// symbols the chips grew and the last could stand past the window's edge.
+/// A framed chip is no single widget, so a wrapping line does not break before it on its own;
+/// with symbols and long values the chips must still stay inside a narrow window.
 #[test]
 fn signal_chips_wrap_inside_a_narrow_window() {
     let mut state = playing_state();
