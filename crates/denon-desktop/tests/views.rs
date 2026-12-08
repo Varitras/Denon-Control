@@ -7195,3 +7195,23 @@ fn the_volume_slider_reads_the_chosen_scale() {
         .collect();
     assert!(values.iter().any(|value| value == "50.0"), "{values:?}");
 }
+
+/// A framed chip is no single widget, so a wrapping line did not break before it; with the
+/// symbols the chips grew and the last could stand past the window's edge.
+#[test]
+fn signal_chips_wrap_inside_a_narrow_window() {
+    let mut state = playing_state();
+    state.signal.input_format = Some("Dolby Atmos (Dolby TrueHD)".to_owned());
+    state.signal.sample_rate = Some("48 kHz".to_owned());
+    state.signal.channel_layout = Some("5.1.4 channels plus height".to_owned());
+    state.signal.output_resolution = Some("3840x2160p 59.94 Hz HDR10+".to_owned());
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], NARROW);
+    for value in [
+        "Dolby Atmos (Dolby TrueHD)",
+        "5.1.4 channels plus height",
+        "3840x2160p 59.94 Hz HDR10+",
+    ] {
+        let right = harness.get_by_label(value).rect().right();
+        assert!(right <= NARROW.x, "{value} ends at {right}");
+    }
+}
