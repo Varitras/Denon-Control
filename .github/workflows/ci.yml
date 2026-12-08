@@ -18,8 +18,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      # Prebuilt binaries: `cargo install` of these tools costs minutes per run.
+      # Prebuilt binaries: `cargo install` of these tools costs minutes per run. Only cargo-audit
+      # is unpinned: Dependabot does not update tool versions here, and an outdated cargo-audit
+      # can fail on a newer advisory database.
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-audit@0.22,cargo-about@0.9
+          tool: cargo-audit,cargo-about@0.9
       - run: pwsh ./check.ps1
