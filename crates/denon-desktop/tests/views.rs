@@ -7161,3 +7161,15 @@ collected = []
     assert!(!tabs(&normal).contains(&zone2), "{:?}", tabs(&normal));
     assert_eq!(tabs(&greyed), tabs(&normal));
 }
+
+/// Allowing loud volumes lifts the volume limit; with symbols and text the switch keeps its word,
+/// a loudspeaker alone did not say what it does.
+#[test]
+fn the_loud_switch_keeps_its_word_beside_the_symbol() {
+    let harness = harness_with_labels("symbols_and_text");
+    let texts = painted_texts(&harness);
+    assert!(texts.contains(english(Text::AllowLoud)), "{texts:?}");
+    assert!(texts.contains(icons::VOLUME), "{texts:?}");
+    let symbols_only = harness_with_labels("symbols");
+    assert!(!painted_texts(&symbols_only).contains(english(Text::AllowLoud)));
+}
