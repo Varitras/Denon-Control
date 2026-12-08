@@ -7184,3 +7184,14 @@ fn zone2_shows_whole_numbers_on_the_receivers_scale() {
     assert!(harness.query_by_label("40").is_some());
     assert!(harness.query_by_label("40.0").is_none());
 }
+
+/// A screen reader hears the volume as the screen shows it, on the chosen scale.
+#[test]
+fn the_volume_slider_reads_the_chosen_scale() {
+    let harness = harness_with_appearance(living_room(), "volume_scale = \"absolute\"");
+    let values: Vec<String> = harness
+        .get_all_by_role(Role::Slider)
+        .filter_map(|node| node.accesskit_node().value())
+        .collect();
+    assert!(values.iter().any(|value| value == "50.0"), "{values:?}");
+}
