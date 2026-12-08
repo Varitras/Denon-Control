@@ -7173,3 +7173,14 @@ fn the_loud_switch_keeps_its_word_beside_the_symbol() {
     let symbols_only = harness_with_labels("symbols");
     assert!(!painted_texts(&symbols_only).contains(english(Text::AllowLoud)));
 }
+
+/// Zone 2 steps in whole decibels; on the 0–98 scale the receiver shows it without a decimal
+/// ("40", measured on an AVC-X3800H), the main zone with one ("55.0").
+#[test]
+fn zone2_shows_whole_numbers_on_the_receivers_scale() {
+    let mut harness = harness_with_appearance(living_room(), "volume_scale = \"absolute\"");
+    assert!(harness.query_by_label("50.0").is_some());
+    open_tab(&mut harness, Text::TabZone2);
+    assert!(harness.query_by_label("40").is_some());
+    assert!(harness.query_by_label("40.0").is_none());
+}
