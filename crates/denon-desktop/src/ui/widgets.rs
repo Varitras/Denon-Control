@@ -148,22 +148,15 @@ pub fn tab(ui: &mut Ui, icon: Option<char>, label: &str, selected: bool) -> Resp
     let padding = ui.spacing().button_padding;
     let style = labels(ui.ctx());
     let icon = icon.filter(|_| style.shows_symbols());
-    let shown = match (icon, style.shows_text()) {
-        (Some(icon), true) => format!("{icon}  {label}"),
-        (Some(icon), false) => icon.to_string(),
-        (None, _) => label.to_owned(),
+    let shown = match icon {
+        Some(icon) => format!("{icon}  {label}"),
+        None => label.to_owned(),
     };
-    let tooltip = icon.is_some() && !style.shows_text();
     let galley =
         egui::WidgetText::from(shown).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button);
     let size = (galley.size() + 2.0 * padding).max(ui.spacing().interact_size);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Tab, ui.is_enabled(), selected, label));
-    let response = if tooltip {
-        response.on_hover_text(label)
-    } else {
-        response
-    };
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -678,9 +671,8 @@ impl<'a> From<&'a String> for RowLabel<'a> {
     }
 }
 
-/// The dimmed label of a row as the label style asks: symbol and text, the symbol alone (named
-/// and explained by its text), or the text alone. A dashboard row without a symbol of its own
-/// gets the generic one; any other row without a symbol always shows its text.
+/// The dimmed label of a row as the label style asks: symbol and text, or the text alone. A
+/// dashboard row without a symbol of its own gets the generic one.
 pub fn row_label(ui: &mut Ui, label: RowLabel) -> Response {
     let tokens = Tokens::get(ui.ctx());
     let style = labels(ui.ctx());
@@ -690,12 +682,8 @@ pub fn row_label(ui: &mut Ui, label: RowLabel) -> Response {
     let Some(icon) = label.icon.or(generic).filter(|_| style.shows_symbols()) else {
         return ui.label(text());
     };
-    let symbol = painted_icon(ui, icon, tokens.text_faint);
-    if style.shows_text() {
-        return ui.label(text());
-    }
-    symbol.widget_info(|| WidgetInfo::labeled(Role::Label, true, label.text));
-    symbol.on_hover_text(label.text)
+    painted_icon(ui, icon, tokens.text_faint);
+    ui.label(text())
 }
 
 /// A symbol painted in a slot of its own, without a name of its own: the widget beside it

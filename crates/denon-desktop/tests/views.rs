@@ -6794,21 +6794,6 @@ fn text_labels_draw_no_symbols() {
     assert!(settings_button_width(&harness) > 34.0);
 }
 
-/// "Symbols only" hides the words but keeps them as names for a screen reader.
-#[test]
-fn symbol_labels_keep_their_names() {
-    let harness = harness_with_labels("symbols");
-    let texts = painted_texts(&harness);
-    assert!(!texts.contains(english(Text::TabListen)), "{texts:?}");
-    assert!(!texts.contains(english(Text::Power)), "{texts:?}");
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Tab, english(Text::TabListen))
-            .is_some()
-    );
-    assert!(!first_switch_disabled(&harness, english(Text::Power)));
-}
-
 #[test]
 fn the_labels_are_chosen_in_the_settings() {
     let mut harness = harness_for(playing_state());
@@ -7170,8 +7155,6 @@ fn the_loud_switch_keeps_its_word_beside_the_symbol() {
     let texts = painted_texts(&harness);
     assert!(texts.contains(english(Text::AllowLoud)), "{texts:?}");
     assert!(texts.contains(icons::VOLUME), "{texts:?}");
-    let symbols_only = harness_with_labels("symbols");
-    assert!(!painted_texts(&symbols_only).contains(english(Text::AllowLoud)));
 }
 
 /// Zone 2 steps in whole decibels; on the 0–98 scale the receiver shows it without a decimal

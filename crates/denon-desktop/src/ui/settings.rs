@@ -227,7 +227,6 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     ui.label(tr(language, Text::Labels));
     let label_styles = [
         (LabelStyle::SymbolsAndText, Text::LabelsSymbolsAndText),
-        (LabelStyle::Symbols, Text::LabelsSymbols),
         (LabelStyle::Text, Text::LabelsText),
     ];
     ui.horizontal_wrapped(|ui| {

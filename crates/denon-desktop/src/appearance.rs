@@ -31,8 +31,6 @@ pub enum LabelStyle {
     /// A symbol before each label; the header shows symbols only.
     #[default]
     SymbolsAndText,
-    /// Symbols without words where a symbol exists; the words stay as names and tooltips.
-    Symbols,
     /// Words only, as before the symbols existed.
     Text,
 }
@@ -40,10 +38,6 @@ pub enum LabelStyle {
 impl LabelStyle {
     pub fn shows_symbols(self) -> bool {
         self != Self::Text
-    }
-
-    pub fn shows_text(self) -> bool {
-        self != Self::Symbols
     }
 }
 

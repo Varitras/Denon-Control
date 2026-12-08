@@ -401,7 +401,6 @@ texts! {
     AutoColumns => ("Zwei Spalten, wenn Platz ist", "Two columns when there is room"),
     Labels => ("Beschriftung", "Labels"),
     LabelsSymbolsAndText => ("Symbole und Text", "Symbols and text"),
-    LabelsSymbols => ("Nur Symbole", "Symbols only"),
     LabelsText => ("Nur Text", "Text only"),
     VolumeScale => ("Lautstärke anzeigen", "Show the volume"),
     VolumeScaleDecibels => ("in dB", "in dB"),

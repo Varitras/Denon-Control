@@ -161,22 +161,15 @@ fn language_switch(ui: &mut Ui, current: Language) -> Option<Language> {
     request
 }
 
-/// The switch with a loudspeaker symbol and its word; the switch carries the name. It lifts the
-/// volume limit, so the word stays unless the user asked for symbols only.
+/// The switch with a loudspeaker symbol and its word; the switch carries the name.
 fn loud_switch(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
     let label = tr(view.language, Text::AllowLoud);
     let requested = toggle(ui, label, view.loud, true);
     let colour = loud_colour(&Tokens::get(ui.ctx()), view.loud);
-    let style = labels(ui.ctx());
-    if style.shows_symbols() {
-        let symbol = painted_icon(ui, icons::VOLUME, colour);
-        if !style.shows_text() {
-            symbol.on_hover_text(label);
-        }
+    if labels(ui.ctx()).shows_symbols() {
+        painted_icon(ui, icons::VOLUME, colour);
     }
-    if style.shows_text() {
-        ui.label(RichText::new(label).color(colour));
-    }
+    ui.label(RichText::new(label).color(colour));
     requested.map(HeaderRequest::Loud)
 }
 
