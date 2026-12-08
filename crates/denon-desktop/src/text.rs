@@ -1,7 +1,7 @@
 //! User-visible strings in German and English. Presentation data only: no egui types, so the
 //! model stays testable without a window. Denon tokens (STEREO, MULTI CH IN) are never translated.
 
-use denon_core::Volume;
+use denon_core::{Volume, Zone};
 use serde::{Deserialize, Serialize};
 
 use crate::appearance::VolumeScale;
@@ -444,10 +444,15 @@ pub fn tr(language: Language, text: Text) -> &'static str {
     }
 }
 
-/// A volume as the user chose to read it: decibels, or the receiver's 0–98 scale without unit.
-pub fn volume(language: Language, volume: Volume, scale: VolumeScale) -> String {
+/// A volume of `zone` as the user chose to read it: decibels, or the receiver's 0–98 scale
+/// without unit. On that scale the receiver shows a zone that steps in whole decibels without a
+/// decimal ("40") and the main zone with one ("55.0").
+pub fn volume(language: Language, volume: Volume, scale: VolumeScale, zone: Zone) -> String {
     match scale {
         VolumeScale::Decibels => decibels(language, volume.decibels()),
+        VolumeScale::Absolute if zone.volume_step_decibels().fract() == 0.0 => {
+            format!("{:.0}", volume.absolute())
+        }
         VolumeScale::Absolute => one_decimal(language, volume.absolute()),
     }
 }

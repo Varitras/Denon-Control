@@ -54,7 +54,7 @@ pub(crate) fn zone2_line(
     let source = zone2_source_name(model, language);
     let volume = state.volume.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
-        |level| volume(language, level, view.appearance.volume_scale),
+        |level| volume(language, level, view.appearance.volume_scale, Zone::Zone2),
     );
     status_chips(
         ui,
@@ -171,7 +171,7 @@ pub(crate) fn volume_rows(
     let current = reported.map(Volume::decibels);
     let value_text = reported.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
-        |level| volume(language, level, view.appearance.volume_scale),
+        |level| volume(language, level, view.appearance.volume_scale, zone),
     );
     let step_pending = model.pending().is_pending(ControlId::Volume(zone));
     let enabled = ui.is_enabled() && !step_pending;
