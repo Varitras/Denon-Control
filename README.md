@@ -96,8 +96,8 @@ control.
   use two columns, and add copies of parts to any tab with the **Add parts** panel. Right-click a
   part to hide it, move it, put it on Home or in the other column.
 - **Settings:** language, the tab to open at start, light or dark theme, zoom and all colours;
-  symbols, words or both on buttons, tabs and rows; the volume in dB or on the receiver's 0–98
-  scale; settings that do not apply right now shown greyed out instead of left out.
+  symbols with words, or words only, on buttons, tabs and rows; the volume in dB or on the
+  receiver's 0–98 scale; settings that do not apply right now shown greyed out instead of left out.
 - **Device menu:** device info, Dirac details, the speaker setup, renaming or removing a
   receiver, searching for more receivers, and switching the whole receiver off.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations

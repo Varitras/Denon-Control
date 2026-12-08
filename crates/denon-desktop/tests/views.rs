@@ -6794,21 +6794,6 @@ fn text_labels_draw_no_symbols() {
     assert!(settings_button_width(&harness) > 34.0);
 }
 
-/// "Symbols only" hides the words but keeps them as names for a screen reader.
-#[test]
-fn symbol_labels_keep_their_names() {
-    let harness = harness_with_labels("symbols");
-    let texts = painted_texts(&harness);
-    assert!(!texts.contains(english(Text::TabListen)), "{texts:?}");
-    assert!(!texts.contains(english(Text::Power)), "{texts:?}");
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Tab, english(Text::TabListen))
-            .is_some()
-    );
-    assert!(!first_switch_disabled(&harness, english(Text::Power)));
-}
-
 #[test]
 fn the_labels_are_chosen_in_the_settings() {
     let mut harness = harness_for(playing_state());
@@ -7170,6 +7155,46 @@ fn the_loud_switch_keeps_its_word_beside_the_symbol() {
     let texts = painted_texts(&harness);
     assert!(texts.contains(english(Text::AllowLoud)), "{texts:?}");
     assert!(texts.contains(icons::VOLUME), "{texts:?}");
-    let symbols_only = harness_with_labels("symbols");
-    assert!(!painted_texts(&symbols_only).contains(english(Text::AllowLoud)));
+}
+
+/// Zone 2 steps in whole decibels; on the 0–98 scale the receiver shows it without a decimal
+/// ("40", measured on an AVC-X3800H), the main zone with one ("55.0").
+#[test]
+fn zone2_shows_whole_numbers_on_the_receivers_scale() {
+    let mut harness = harness_with_appearance(living_room(), "volume_scale = \"absolute\"");
+    assert!(harness.query_by_label("50.0").is_some());
+    open_tab(&mut harness, Text::TabZone2);
+    assert!(harness.query_by_label("40").is_some());
+    assert!(harness.query_by_label("40.0").is_none());
+}
+
+/// A screen reader hears the volume as the screen shows it, on the chosen scale.
+#[test]
+fn the_volume_slider_reads_the_chosen_scale() {
+    let harness = harness_with_appearance(living_room(), "volume_scale = \"absolute\"");
+    let values: Vec<String> = harness
+        .get_all_by_role(Role::Slider)
+        .filter_map(|node| node.accesskit_node().value())
+        .collect();
+    assert!(values.iter().any(|value| value == "50.0"), "{values:?}");
+}
+
+/// A framed chip is no single widget, so a wrapping line does not break before it on its own;
+/// with symbols and long values the chips must still stay inside a narrow window.
+#[test]
+fn signal_chips_wrap_inside_a_narrow_window() {
+    let mut state = playing_state();
+    state.signal.input_format = Some("Dolby Atmos (Dolby TrueHD)".to_owned());
+    state.signal.sample_rate = Some("48 kHz".to_owned());
+    state.signal.channel_layout = Some("5.1.4 channels plus height".to_owned());
+    state.signal.output_resolution = Some("3840x2160p 59.94 Hz HDR10+".to_owned());
+    let harness = harness(vec![device(LIVING_ROOM, 2, true, state)], NARROW);
+    for value in [
+        "Dolby Atmos (Dolby TrueHD)",
+        "5.1.4 channels plus height",
+        "3840x2160p 59.94 Hz HDR10+",
+    ] {
+        let right = harness.get_by_label(value).rect().right();
+        assert!(right <= NARROW.x, "{value} ends at {right}");
+    }
 }

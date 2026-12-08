@@ -1,7 +1,7 @@
 //! The device menu's "Device info": what identifies the receiver and how its volume is limited
 //! and displayed. Shows the model only; nothing here sends.
 
-use denon_core::VolumeDisplay;
+use denon_core::{VolumeDisplay, Zone};
 use eframe::egui::{Context, Id, Modal};
 
 use super::widgets::{UNKNOWN_VALUE, value_row};
@@ -48,7 +48,7 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel, scale: Volum
         }
         let maximum = state.maximum_volume.map_or_else(
             || UNKNOWN_VALUE.to_owned(),
-            |maximum| volume(language, maximum, scale),
+            |maximum| volume(language, maximum, scale, Zone::Main),
         );
         value_row(ui, tr(language, Text::MaximumVolume), &maximum);
         let display = volume_display_text(language, state.main.volume_display);

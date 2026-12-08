@@ -266,6 +266,27 @@ hidden = [\"item.lfe\"]
         assert!(state.customisations.contains_key("Test"));
     }
 
+    /// "Symbols only" was offered for a while and taken out again; a file that still holds it
+    /// opens with symbols and text and keeps its other choices.
+    #[test]
+    fn a_stored_symbols_only_choice_opens_with_symbols_and_text() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(
+            folder.path().join(STATE_FILE),
+            "[appearance]
+labels = \"symbols\"
+zoom_percent = 120
+",
+        )
+        .expect("write");
+        let state = load_state(folder.path());
+        assert_eq!(
+            state.appearance.labels,
+            crate::appearance::LabelStyle::SymbolsAndText
+        );
+        assert_eq!(state.appearance.zoom_percent, 120);
+    }
+
     /// `appearance` written as text instead of a table must not cost the rest of the file.
     #[test]
     fn a_bad_appearance_table_keeps_the_rest() {
