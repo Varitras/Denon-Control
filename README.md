@@ -1,14 +1,15 @@
 # Denon Control
 
-Read and control Denon AV receivers over your home network: a Windows desktop app and a
-command-line tool. Both show the receiver's live state and change its settings without the
+Read and control Denon AV receivers over your home network: a desktop app for Windows and Linux
+and a command-line tool. Both show the receiver's live state and change its settings without the
 remote control or the receiver's on-screen menu.
 
 > **Alpha:** Denon Control is early software. Expect rough edges and changes between versions,
 > and keep the remote control at hand.
 
 Tested on an **AVC-X3800H** (reading and changing settings) and an **AVR-X3600H** (reading only).
-Other Denon receivers of the HEOS generation may work but are not tested.
+Other Denon receivers of the HEOS generation may work but are not tested. The Linux version has not
+been tried with a receiver yet.
 
 ## What you can do
 
@@ -32,7 +33,9 @@ Other Denon receivers of the HEOS generation may work but are not tested.
 
 ## Requirements
 
-- Windows.
+- Windows, or Linux on a 64-bit Intel or AMD PC with a graphical desktop (X11 or Wayland) and a
+  graphics driver for Vulkan or OpenGL. On X11 the library `libxkbcommon-x11` must be installed
+  (`libxkbcommon-x11-0` on Debian and Ubuntu).
 - The receiver in the same local network as the PC.
 - To switch the receiver on from standby: set **Network Control** to **Always On** in the
   receiver's setup (the receiver then uses a little more power in standby).
@@ -50,16 +53,18 @@ cargo build --release -p denon-desktop
 cargo build --release -p denon-cli
 ```
 
-This gives `target/release/denon-desktop.exe` (the desktop app) and `target/release/denon.exe`
-(the command-line tool). Copy both into the same folder of your choice, so they share their
-settings. Both are portable: they keep their files next to the `.exe` and change nothing else on
-the PC.
+This gives `denon-desktop` (the desktop app) and `denon` (the command-line tool) in
+`target/release`; on Windows both end in `.exe`. Copy both into the same folder of your choice, so
+they share their settings. Both are portable: they keep their files next to the program and change
+nothing else on the PC. On Linux, choose a folder you can write to, such as one in your home
+folder.
 
-Start `denon-desktop.exe`. On the first start it searches the network and lists the receivers it
+Start `denon-desktop`. On the first start it searches the network and lists the receivers it
 finds, each with a check box; **Apply** saves the checked ones and opens the dashboard.
 
 - Windows may ask whether the program may use the network. Allow it for private networks, or the
-  search finds nothing.
+  search finds nothing. A firewall on Linux does not ask; if it blocks the receivers' answers,
+  enter the address yourself.
 - Nothing found? Use **Search again** after allowing it, or **Enter address yourself** with the
   receiver's IP address or host name.
 
@@ -202,7 +207,7 @@ code is the highest of all devices.
 
 ## Configuration
 
-Both programs read `config.toml` next to the `.exe`. The desktop app writes it for you; for the
+Both programs read `config.toml` next to the program. The desktop app writes it for you; for the
 command-line tool alone, create it by hand or copy the snippet that `denon discover` prints. The
 first entry is the default device:
 

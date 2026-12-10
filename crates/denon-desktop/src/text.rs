@@ -18,9 +18,31 @@ pub enum Language {
     English,
 }
 
+#[cfg(windows)]
+const FIREWALL_HINT_GERMAN: &str =
+    "Wenn Windows nach einer Firewall-Freigabe gefragt hat, erlaube sie und suche erneut.";
+#[cfg(windows)]
+const FIREWALL_HINT_ENGLISH: &str =
+    "If Windows asked for firewall access, allow it and search again.";
+/// A Linux firewall drops the answers without asking; a connection to a known address passes.
+#[cfg(not(windows))]
+const FIREWALL_HINT_GERMAN: &str = "Eine Firewall kann die Antworten der Receiver blockieren. Dann hilft es, die Adresse selbst einzugeben.";
+#[cfg(not(windows))]
+const FIREWALL_HINT_ENGLISH: &str =
+    "A firewall can block the receivers' answers. Entering the address yourself helps then.";
+
+#[cfg(windows)]
+const THEME_SYSTEM_GERMAN: &str = "Wie Windows";
+#[cfg(windows)]
+const THEME_SYSTEM_ENGLISH: &str = "As Windows";
+#[cfg(not(windows))]
+const THEME_SYSTEM_GERMAN: &str = "Wie das System";
+#[cfg(not(windows))]
+const THEME_SYSTEM_ENGLISH: &str = "As the system";
+
 /// One list defines the variants, their translations and `Text::ALL`, so none can drift apart.
 macro_rules! texts {
-    ($($variant:ident => ($german:literal, $english:literal)),+ $(,)?) => {
+    ($($variant:ident => ($german:expr, $english:expr)),+ $(,)?) => {
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         pub enum Text {
             $($variant),+
@@ -187,7 +209,7 @@ texts! {
     SetupSearching => ("Im Netzwerk wird nach Receivern gesucht…", "Searching for receivers in the network…"),
     SetupNothingFound => ("Es wurde kein Receiver gefunden", "No receivers found"),
     SetupSearchAgain => ("Erneut suchen", "Search again"),
-    SetupFirewallHint => ("Wenn Windows nach einer Firewall-Freigabe gefragt hat, erlaube sie und suche erneut.", "If Windows asked for firewall access, allow it and search again."),
+    SetupFirewallHint => (FIREWALL_HINT_GERMAN, FIREWALL_HINT_ENGLISH),
     SetupEnterAddress => ("Adresse selbst eingeben", "Enter address yourself"),
     NoticeWriteFailed => ("Die Konfiguration konnte nicht geschrieben werden.", "The configuration could not be written."),
     DeviceInfo => ("Geräteinfo…", "Device info…"),
@@ -365,7 +387,7 @@ texts! {
     Appearance => ("Aussehen", "Appearance"),
     SettingsGeneral => ("Allgemein", "General"),
     Colours => ("Farben", "Colours"),
-    ThemeSystem => ("Wie Windows", "As Windows"),
+    ThemeSystem => (THEME_SYSTEM_GERMAN, THEME_SYSTEM_ENGLISH),
     ThemeLight => ("Hell", "Light"),
     ThemeDark => ("Dunkel", "Dark"),
     Zoom => ("Zoom", "Zoom"),
@@ -498,7 +520,7 @@ pub fn milliseconds(language: Language, value: f64) -> String {
     }
 }
 
-/// The Windows UI language decides the first start; everything else falls back to English.
+/// The system's display language decides the first start; everything else falls back to English.
 #[cfg(windows)]
 pub fn system_language() -> Language {
     // SAFETY: GetUserDefaultUILanguage takes no arguments and has no failure mode.
@@ -508,6 +530,29 @@ pub fn system_language() -> Language {
 
 #[cfg(not(windows))]
 pub fn system_language() -> Language {
+    language_for_locale(|name| std::env::var(name).ok())
+}
+
+/// In the order the system's own programs ask them; `LANGUAGE` is a list, its first entry counts.
+#[cfg(not(windows))]
+const LOCALE_VARIABLES: [&str; 4] = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"];
+/// Ends the language in a locale such as `de_DE.UTF-8`, `de@euro` or `de:en`.
+#[cfg(not(windows))]
+const LOCALE_SEPARATORS: [char; 4] = [':', '_', '.', '@'];
+#[cfg(not(windows))]
+const GERMAN_LOCALE: &str = "de";
+
+/// German when the first locale variable that is set names German, else English.
+#[cfg(not(windows))]
+fn language_for_locale(variable: impl Fn(&str) -> Option<String>) -> Language {
+    let locale = LOCALE_VARIABLES
+        .iter()
+        .filter_map(|name| variable(name))
+        .find(|value| !value.is_empty())
+        .unwrap_or_default();
+    if locale.split(LOCALE_SEPARATORS).next() == Some(GERMAN_LOCALE) {
+        return Language::German;
+    }
     Language::English
 }
 
@@ -551,6 +596,40 @@ mod tests {
         assert_eq!(language_for(0x0C07), Language::German);
         assert_eq!(language_for(0x0807), Language::German);
         assert_eq!(language_for(0x0409), Language::English);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn no_text_names_windows_on_another_system() {
+        for language in LANGUAGES {
+            for text in Text::ALL {
+                assert!(!tr(language, text).contains("Windows"), "{text:?}");
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_first_locale_variable_that_is_set_decides() {
+        let language = |set: &[(&str, &str)]| {
+            language_for_locale(|name| {
+                set.iter()
+                    .find(|(variable, _)| *variable == name)
+                    .map(|(_, value)| (*value).to_owned())
+            })
+        };
+        assert_eq!(language(&[("LANG", "de_DE.UTF-8")]), Language::German);
+        assert_eq!(language(&[("LC_MESSAGES", "de")]), Language::German);
+        let list_before_lang = [("LANGUAGE", "de_AT:en"), ("LANG", "en_US.UTF-8")];
+        assert_eq!(language(&list_before_lang), Language::German);
+        let empty_is_not_set = [
+            ("LANGUAGE", ""),
+            ("LC_ALL", "en_GB.UTF-8"),
+            ("LANG", "de_DE"),
+        ];
+        assert_eq!(language(&empty_is_not_set), Language::English);
+        assert_eq!(language(&[("LANG", "C.UTF-8")]), Language::English);
+        assert_eq!(language(&[]), Language::English);
     }
 
     /// The hint once said "these values" while the values it meant are hidden.

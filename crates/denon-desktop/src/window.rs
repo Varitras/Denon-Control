@@ -17,21 +17,26 @@ const WINDOW_FRAME: Vec2 = Vec2::new(16.0, 40.0);
 
 /// Mailbox with one queued frame: under Remote Desktop the default (Fifo, two frames) waits for
 /// the remote's slow vblank and input feels sluggish.
+#[cfg(windows)]
 const PRESENT_MODE: wgpu::PresentMode = wgpu::PresentMode::Mailbox;
+/// Not every Linux driver offers Mailbox, and egui-wgpu does not ask before using it.
+#[cfg(not(windows))]
+const PRESENT_MODE: wgpu::PresentMode = wgpu::PresentMode::AutoVsync;
 const FRAME_LATENCY: u32 = 1;
 
 /// DX12 always lists Mailbox among its present modes; egui-wgpu does not check the surface's
 /// capabilities before configuring it, and the default backends may pick Vulkan.
 #[cfg(windows)]
 const BACKENDS: wgpu::Backends = wgpu::Backends::DX12;
+/// OpenGL as well, for drivers without Vulkan.
 #[cfg(not(windows))]
-const BACKENDS: wgpu::Backends = wgpu::Backends::PRIMARY;
+const BACKENDS: wgpu::Backends = wgpu::Backends::PRIMARY.union(wgpu::Backends::GL);
 
 /// Where the window opens and how large its content area is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placement {
-    /// Outer top-left corner, title bar included.
-    pub position: Pos2,
+    /// Outer top-left corner, title bar included; without one the system places the window.
+    pub position: Option<Pos2>,
     pub inner_size: Vec2,
 }
 
@@ -42,7 +47,7 @@ pub fn initial_placement(work_area: Rect) -> Placement {
     let spare = work_area.size() - (inner_size + WINDOW_FRAME);
     let position = (work_area.min + spare / 2.0).max(work_area.min);
     Placement {
-        position,
+        position: Some(position),
         inner_size,
     }
 }
@@ -50,7 +55,7 @@ pub fn initial_placement(work_area: Rect) -> Placement {
 /// Where a saved window opens again: its size fitted into the free area, its position moved
 /// inside it (the screen may have changed since); without a known area, as it was saved.
 pub fn restored_placement(saved: SavedWindow, work_area: Option<Rect>) -> Placement {
-    let position = Pos2::new(saved.x, saved.y);
+    let position = saved.x.zip(saved.y).map(|(x, y)| Pos2::new(x, y));
     let size = Vec2::new(saved.width, saved.height).max(MINIMUM_SIZE);
     let Some(work_area) = work_area else {
         return Placement {
@@ -62,16 +67,18 @@ pub fn restored_placement(saved: SavedWindow, work_area: Option<Rect>) -> Placem
     let inner_size = size.min(room);
     let last_corner = (work_area.max - (inner_size + WINDOW_FRAME)).max(work_area.min);
     Placement {
-        position: position.clamp(work_area.min, last_corner),
+        position: position.map(|corner| corner.clamp(work_area.min, last_corner)),
         inner_size,
     }
 }
 
 /// What to remember of the window after this frame. A maximized window keeps the size it had
 /// before, a minimized one changes nothing; `zoom` is taken out, so the size fits the screen
-/// whatever zoom the app shows.
+/// whatever zoom the app shows. `content` is the size of the content area: Wayland reports no
+/// window rectangles, and the corner stays as last known then.
 pub fn remembered_window(
     info: &ViewportInfo,
+    content: Vec2,
     zoom: f32,
     previous: Option<SavedWindow>,
 ) -> Option<SavedWindow> {
@@ -85,13 +92,12 @@ pub fn remembered_window(
             ..before
         });
     }
-    let outer = info.outer_rect?;
-    let inner = info.inner_rect?;
+    let corner = info.outer_rect.map(|outer| outer.min * zoom);
     Some(SavedWindow {
-        x: outer.min.x * zoom,
-        y: outer.min.y * zoom,
-        width: inner.width() * zoom,
-        height: inner.height() * zoom,
+        x: corner.map_or(previous.and_then(|before| before.x), |at| Some(at.x)),
+        y: corner.map_or(previous.and_then(|before| before.y), |at| Some(at.y)),
+        width: content.x * zoom,
+        height: content.y * zoom,
         maximized: false,
     })
 }
@@ -179,9 +185,11 @@ pub fn native_options(work_area: Option<Rect>, saved: Option<SavedWindow>) -> Na
         None => work_area.map(initial_placement),
     };
     let viewport = match placement {
-        Some(placement) => viewport
-            .with_inner_size(placement.inner_size)
-            .with_position(placement.position),
+        Some(placement) => viewport.with_inner_size(placement.inner_size),
+        None => viewport,
+    };
+    let viewport = match placement.and_then(|placement| placement.position) {
+        Some(position) => viewport.with_position(position),
         None => viewport,
     };
     let viewport = viewport.with_maximized(saved.is_some_and(|saved| saved.maximized));
@@ -213,12 +221,16 @@ pub fn icon() -> IconData {
 mod tests {
     use super::*;
 
+    fn corner(placement: Placement) -> Pos2 {
+        placement.position.expect("a known corner")
+    }
+
     const WORK_AREA: Rect = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1040.0));
 
     fn saved(x: f32, y: f32, width: f32, height: f32) -> SavedWindow {
         SavedWindow {
-            x,
-            y,
+            x: Some(x),
+            y: Some(y),
             width,
             height,
             maximized: false,
@@ -229,7 +241,7 @@ mod tests {
     #[test]
     fn a_saved_window_opens_where_it_was() {
         let placement = restored_placement(saved(100.0, 50.0, 900.0, 600.0), Some(WORK_AREA));
-        assert_eq!(placement.position, Pos2::new(100.0, 50.0));
+        assert_eq!(placement.position, Some(Pos2::new(100.0, 50.0)));
         assert_eq!(placement.inner_size, Vec2::new(900.0, 600.0));
     }
 
@@ -237,32 +249,30 @@ mod tests {
     fn a_saved_window_too_large_for_the_screen_is_fitted() {
         let placement = restored_placement(saved(0.0, 0.0, 3000.0, 2000.0), Some(WORK_AREA));
         assert_eq!(placement.inner_size, WORK_AREA.size() - WINDOW_FRAME);
-        assert_eq!(placement.position, WORK_AREA.min);
+        assert_eq!(placement.position, Some(WORK_AREA.min));
     }
 
     #[test]
     fn a_window_left_on_a_missing_screen_comes_back() {
         let placement = restored_placement(saved(3000.0, -500.0, 900.0, 600.0), Some(WORK_AREA));
-        let outer = Rect::from_min_size(placement.position, placement.inner_size + WINDOW_FRAME);
+        let outer = Rect::from_min_size(corner(placement), placement.inner_size + WINDOW_FRAME);
         assert!(WORK_AREA.contains_rect(outer), "{outer:?}");
     }
 
     #[test]
     fn without_a_known_screen_the_saved_window_is_used_as_it_is() {
         let placement = restored_placement(saved(100.0, 50.0, 900.0, 600.0), None);
-        assert_eq!(placement.position, Pos2::new(100.0, 50.0));
+        assert_eq!(placement.position, Some(Pos2::new(100.0, 50.0)));
         assert_eq!(placement.inner_size, Vec2::new(900.0, 600.0));
     }
+
+    const CONTENT: Vec2 = Vec2::new(800.0, 600.0);
 
     fn viewport(maximized: bool, minimized: bool) -> ViewportInfo {
         ViewportInfo {
             outer_rect: Some(Rect::from_min_size(
                 Pos2::new(10.0, 20.0),
                 Vec2::new(816.0, 640.0),
-            )),
-            inner_rect: Some(Rect::from_min_size(
-                Pos2::new(18.0, 52.0),
-                Vec2::new(800.0, 600.0),
             )),
             maximized: Some(maximized),
             minimized: Some(minimized),
@@ -272,12 +282,12 @@ mod tests {
 
     #[test]
     fn the_window_is_remembered_without_the_apps_zoom() {
-        let remembered = remembered_window(&viewport(false, false), 1.25, None);
+        let remembered = remembered_window(&viewport(false, false), CONTENT, 1.25, None);
         assert_eq!(
             remembered,
             Some(SavedWindow {
-                x: 12.5,
-                y: 25.0,
+                x: Some(12.5),
+                y: Some(25.0),
                 width: 1000.0,
                 height: 750.0,
                 maximized: false,
@@ -286,9 +296,28 @@ mod tests {
     }
 
     #[test]
+    fn without_a_reported_place_the_last_known_one_stays() {
+        let before = saved(100.0, 50.0, 900.0, 600.0);
+        let remembered = remembered_window(&ViewportInfo::default(), CONTENT, 1.0, Some(before));
+        assert_eq!(remembered, Some(saved(100.0, 50.0, CONTENT.x, CONTENT.y)));
+    }
+
+    #[test]
+    fn a_saved_size_without_a_place_leaves_the_place_to_the_system() {
+        let sized = SavedWindow {
+            x: None,
+            y: None,
+            ..saved(0.0, 0.0, 900.0, 600.0)
+        };
+        let viewport = native_options(Some(WORK_AREA), Some(sized)).viewport;
+        assert_eq!(viewport.inner_size, Some(Vec2::new(900.0, 600.0)));
+        assert_eq!(viewport.position, None);
+    }
+
+    #[test]
     fn a_maximized_window_keeps_its_size_from_before() {
         let before = saved(100.0, 50.0, 900.0, 600.0);
-        let remembered = remembered_window(&viewport(true, false), 1.0, Some(before));
+        let remembered = remembered_window(&viewport(true, false), CONTENT, 1.0, Some(before));
         assert_eq!(
             remembered,
             Some(SavedWindow {
@@ -302,7 +331,7 @@ mod tests {
     fn a_minimized_window_changes_nothing() {
         let before = saved(100.0, 50.0, 900.0, 600.0);
         assert_eq!(
-            remembered_window(&viewport(false, true), 1.0, Some(before)),
+            remembered_window(&viewport(false, true), CONTENT, 1.0, Some(before)),
             Some(before)
         );
     }
@@ -312,6 +341,20 @@ mod tests {
         icon.rgba[start..start + 4].try_into().expect("four bytes")
     }
 
+    /// Not every Linux graphics driver offers Mailbox or Vulkan.
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_takes_what_the_driver_offers() {
+        let options = native_options(None, None).wgpu_options;
+        assert_eq!(options.surface.present_mode, wgpu::PresentMode::AutoVsync);
+        let egui_wgpu::WgpuSetup::CreateNew(setup) = options.wgpu_setup else {
+            panic!("a new setup is created");
+        };
+        let backends = setup.instance_descriptor.backends;
+        assert!(backends.contains(wgpu::Backends::VULKAN | wgpu::Backends::GL));
+    }
+
+    #[cfg(windows)]
     #[test]
     fn presentation_is_mailbox_with_one_queued_frame() {
         let options = native_options(None, None);
@@ -334,7 +377,7 @@ mod tests {
     const LARGE_SCREEN: Rect = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(2560.0, 1400.0));
 
     fn outer_bottom(placement: Placement) -> f32 {
-        placement.position.y + placement.inner_size.y + WINDOW_FRAME.y
+        corner(placement).y + placement.inner_size.y + WINDOW_FRAME.y
     }
 
     #[test]
@@ -346,7 +389,7 @@ mod tests {
             outer_bottom(placement),
             LOW_SCREEN.max.y
         );
-        assert!(placement.position.y >= LOW_SCREEN.min.y);
+        assert!(corner(placement).y >= LOW_SCREEN.min.y);
         assert_eq!(placement.inner_size.x, INITIAL_SIZE.x);
     }
 
@@ -355,7 +398,7 @@ mod tests {
         let placement = initial_placement(LARGE_SCREEN);
         assert_eq!(placement.inner_size, INITIAL_SIZE);
         let outer = INITIAL_SIZE + WINDOW_FRAME;
-        assert_eq!(placement.position, LARGE_SCREEN.center() - outer / 2.0);
+        assert_eq!(corner(placement), LARGE_SCREEN.center() - outer / 2.0);
     }
 
     #[test]
@@ -363,7 +406,7 @@ mod tests {
         let tiny = Rect::from_min_max(Pos2::new(100.0, 50.0), Pos2::new(700.0, 500.0));
         let placement = initial_placement(tiny);
         assert_eq!(placement.inner_size, MINIMUM_SIZE);
-        assert_eq!(placement.position, tiny.min);
+        assert_eq!(corner(placement), tiny.min);
     }
 
     #[test]
@@ -371,7 +414,7 @@ mod tests {
         let viewport = native_options(Some(LOW_SCREEN), None).viewport;
         let placement = initial_placement(LOW_SCREEN);
         assert_eq!(viewport.inner_size, Some(placement.inner_size));
-        assert_eq!(viewport.position, Some(placement.position));
+        assert_eq!(viewport.position, placement.position);
     }
 
     #[test]

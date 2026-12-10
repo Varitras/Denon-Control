@@ -283,7 +283,7 @@ impl Dashboard {
         self.dialog_requested.take()
     }
 
-    /// Applies the chosen appearance; with "As Windows" the tokens follow the OS light or dark
+    /// Applies the chosen appearance; with `ThemeChoice::System` the tokens follow the OS light or dark
     /// mode, as egui keeps a style per OS theme.
     pub fn apply_appearance(&mut self, ctx: &Context) {
         let dark = match self.view.appearance.theme {
@@ -593,8 +593,9 @@ impl Dashboard {
 
     /// Follows where the window is, so the next start opens it there.
     pub fn follow_window(&mut self, ctx: &Context) {
-        let info = ctx.input(|input| input.viewport().clone());
-        self.window = remembered_window(&info, ctx.zoom_factor(), self.window);
+        let (info, content) =
+            ctx.input(|input| (input.viewport().clone(), input.viewport_rect().size()));
+        self.window = remembered_window(&info, content, ctx.zoom_factor(), self.window);
     }
 
     /// Stores the window's place with the rest; when the app closes.
