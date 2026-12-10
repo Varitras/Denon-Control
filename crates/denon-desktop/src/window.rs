@@ -336,6 +336,20 @@ mod tests {
         icon.rgba[start..start + 4].try_into().expect("four bytes")
     }
 
+    /// Not every Linux graphics driver offers Mailbox or Vulkan.
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_takes_what_the_driver_offers() {
+        let options = native_options(None, None).wgpu_options;
+        assert_eq!(options.surface.present_mode, wgpu::PresentMode::AutoVsync);
+        let egui_wgpu::WgpuSetup::CreateNew(setup) = options.wgpu_setup else {
+            panic!("a new setup is created");
+        };
+        let backends = setup.instance_descriptor.backends;
+        assert!(backends.contains(wgpu::Backends::VULKAN | wgpu::Backends::GL));
+    }
+
+    #[cfg(windows)]
     #[test]
     fn presentation_is_mailbox_with_one_queued_frame() {
         let options = native_options(None, None);
