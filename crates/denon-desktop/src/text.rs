@@ -498,7 +498,7 @@ pub fn milliseconds(language: Language, value: f64) -> String {
     }
 }
 
-/// The Windows UI language decides the first start; everything else falls back to English.
+/// The system's display language decides the first start; everything else falls back to English.
 #[cfg(windows)]
 pub fn system_language() -> Language {
     // SAFETY: GetUserDefaultUILanguage takes no arguments and has no failure mode.
@@ -511,9 +511,26 @@ pub fn system_language() -> Language {
     language_for_locale(|name| std::env::var(name).ok())
 }
 
+/// In the order the system's own programs ask them; `LANGUAGE` is a list, its first entry counts.
+#[cfg(not(windows))]
+const LOCALE_VARIABLES: [&str; 4] = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"];
+/// Ends the language in a locale such as `de_DE.UTF-8`, `de@euro` or `de:en`.
+#[cfg(not(windows))]
+const LOCALE_SEPARATORS: [char; 4] = [':', '_', '.', '@'];
+#[cfg(not(windows))]
+const GERMAN_LOCALE: &str = "de";
+
 /// German when the first locale variable that is set names German, else English.
 #[cfg(not(windows))]
-fn language_for_locale(_variable: impl Fn(&str) -> Option<String>) -> Language {
+fn language_for_locale(variable: impl Fn(&str) -> Option<String>) -> Language {
+    let locale = LOCALE_VARIABLES
+        .iter()
+        .filter_map(|name| variable(name))
+        .find(|value| !value.is_empty())
+        .unwrap_or_default();
+    if locale.split(LOCALE_SEPARATORS).next() == Some(GERMAN_LOCALE) {
+        return Language::German;
+    }
     Language::English
 }
 
