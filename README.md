@@ -33,8 +33,9 @@ been tried with a receiver yet.
 
 ## Requirements
 
-- Windows, or Linux on a 64-bit Intel or AMD PC with a graphical desktop (X11 or Wayland). On X11
-  the library `libxkbcommon-x11` must be installed (`libxkbcommon-x11-0` on Debian and Ubuntu).
+- Windows, or Linux on a 64-bit Intel or AMD PC with a graphical desktop (X11 or Wayland) and a
+  graphics driver for Vulkan or OpenGL. On X11 the library `libxkbcommon-x11` must be installed
+  (`libxkbcommon-x11-0` on Debian and Ubuntu).
 - The receiver in the same local network as the PC.
 - To switch the receiver on from standby: set **Network Control** to **Always On** in the
   receiver's setup (the receiver then uses a little more power in standby).
