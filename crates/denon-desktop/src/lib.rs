@@ -593,8 +593,9 @@ impl Dashboard {
 
     /// Follows where the window is, so the next start opens it there.
     pub fn follow_window(&mut self, ctx: &Context) {
-        let info = ctx.input(|input| input.viewport().clone());
-        self.window = remembered_window(&info, ctx.zoom_factor(), self.window);
+        let (info, content) =
+            ctx.input(|input| (input.viewport().clone(), input.viewport_rect().size()));
+        self.window = remembered_window(&info, content, ctx.zoom_factor(), self.window);
     }
 
     /// Stores the window's place with the rest; when the app closes.

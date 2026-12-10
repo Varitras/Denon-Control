@@ -79,11 +79,12 @@ pub struct DesktopState {
 }
 
 /// The window as the user left it, in the screen's logical points (the app's zoom taken out):
-/// its outer top-left corner and its content size before it was maximized.
+/// its outer top-left corner and its content size before it was maximized. The corner is missing
+/// where the system does not tell it (Wayland).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedWindow {
-    pub x: f32,
-    pub y: f32,
+    pub x: Option<f32>,
+    pub y: Option<f32>,
     pub width: f32,
     pub height: f32,
     #[serde(default)]
@@ -139,8 +140,8 @@ mod tests {
             appearance: Appearance::default(),
             customisations: BTreeMap::new(),
             window: Some(SavedWindow {
-                x: 10.0,
-                y: 20.0,
+                x: Some(10.0),
+                y: Some(20.0),
                 width: 900.0,
                 height: 600.0,
                 maximized: true,
