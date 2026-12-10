@@ -508,6 +508,12 @@ pub fn system_language() -> Language {
 
 #[cfg(not(windows))]
 pub fn system_language() -> Language {
+    language_for_locale(|name| std::env::var(name).ok())
+}
+
+/// German when the first locale variable that is set names German, else English.
+#[cfg(not(windows))]
+fn language_for_locale(_variable: impl Fn(&str) -> Option<String>) -> Language {
     Language::English
 }
 
@@ -551,6 +557,30 @@ mod tests {
         assert_eq!(language_for(0x0C07), Language::German);
         assert_eq!(language_for(0x0807), Language::German);
         assert_eq!(language_for(0x0409), Language::English);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_first_locale_variable_that_is_set_decides() {
+        let language = |set: &[(&str, &str)]| {
+            language_for_locale(|name| {
+                set.iter()
+                    .find(|(variable, _)| *variable == name)
+                    .map(|(_, value)| (*value).to_owned())
+            })
+        };
+        assert_eq!(language(&[("LANG", "de_DE.UTF-8")]), Language::German);
+        assert_eq!(language(&[("LC_MESSAGES", "de")]), Language::German);
+        let list_before_lang = [("LANGUAGE", "de_AT:en"), ("LANG", "en_US.UTF-8")];
+        assert_eq!(language(&list_before_lang), Language::German);
+        let empty_is_not_set = [
+            ("LANGUAGE", ""),
+            ("LC_ALL", "en_GB.UTF-8"),
+            ("LANG", "de_DE"),
+        ];
+        assert_eq!(language(&empty_is_not_set), Language::English);
+        assert_eq!(language(&[("LANG", "C.UTF-8")]), Language::English);
+        assert_eq!(language(&[]), Language::English);
     }
 
     /// The hint once said "these values" while the values it meant are hidden.
