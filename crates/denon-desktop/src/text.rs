@@ -578,6 +578,16 @@ mod tests {
 
     #[cfg(not(windows))]
     #[test]
+    fn no_text_names_windows_on_another_system() {
+        for language in LANGUAGES {
+            for text in Text::ALL {
+                assert!(!tr(language, text).contains("Windows"), "{text:?}");
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
     fn the_first_locale_variable_that_is_set_decides() {
         let language = |set: &[(&str, &str)]| {
             language_for_locale(|name| {
