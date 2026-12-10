@@ -18,9 +18,31 @@ pub enum Language {
     English,
 }
 
+#[cfg(windows)]
+const FIREWALL_HINT_GERMAN: &str =
+    "Wenn Windows nach einer Firewall-Freigabe gefragt hat, erlaube sie und suche erneut.";
+#[cfg(windows)]
+const FIREWALL_HINT_ENGLISH: &str =
+    "If Windows asked for firewall access, allow it and search again.";
+/// A Linux firewall drops the answers without asking; a connection to a known address passes.
+#[cfg(not(windows))]
+const FIREWALL_HINT_GERMAN: &str = "Eine Firewall kann die Antworten der Receiver blockieren. Dann hilft es, die Adresse selbst einzugeben.";
+#[cfg(not(windows))]
+const FIREWALL_HINT_ENGLISH: &str =
+    "A firewall can block the receivers' answers. Entering the address yourself helps then.";
+
+#[cfg(windows)]
+const THEME_SYSTEM_GERMAN: &str = "Wie Windows";
+#[cfg(windows)]
+const THEME_SYSTEM_ENGLISH: &str = "As Windows";
+#[cfg(not(windows))]
+const THEME_SYSTEM_GERMAN: &str = "Wie das System";
+#[cfg(not(windows))]
+const THEME_SYSTEM_ENGLISH: &str = "As the system";
+
 /// One list defines the variants, their translations and `Text::ALL`, so none can drift apart.
 macro_rules! texts {
-    ($($variant:ident => ($german:literal, $english:literal)),+ $(,)?) => {
+    ($($variant:ident => ($german:expr, $english:expr)),+ $(,)?) => {
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         pub enum Text {
             $($variant),+
@@ -187,7 +209,7 @@ texts! {
     SetupSearching => ("Im Netzwerk wird nach Receivern gesucht…", "Searching for receivers in the network…"),
     SetupNothingFound => ("Es wurde kein Receiver gefunden", "No receivers found"),
     SetupSearchAgain => ("Erneut suchen", "Search again"),
-    SetupFirewallHint => ("Wenn Windows nach einer Firewall-Freigabe gefragt hat, erlaube sie und suche erneut.", "If Windows asked for firewall access, allow it and search again."),
+    SetupFirewallHint => (FIREWALL_HINT_GERMAN, FIREWALL_HINT_ENGLISH),
     SetupEnterAddress => ("Adresse selbst eingeben", "Enter address yourself"),
     NoticeWriteFailed => ("Die Konfiguration konnte nicht geschrieben werden.", "The configuration could not be written."),
     DeviceInfo => ("Geräteinfo…", "Device info…"),
@@ -365,7 +387,7 @@ texts! {
     Appearance => ("Aussehen", "Appearance"),
     SettingsGeneral => ("Allgemein", "General"),
     Colours => ("Farben", "Colours"),
-    ThemeSystem => ("Wie Windows", "As Windows"),
+    ThemeSystem => (THEME_SYSTEM_GERMAN, THEME_SYSTEM_ENGLISH),
     ThemeLight => ("Hell", "Light"),
     ThemeDark => ("Dunkel", "Dark"),
     Zoom => ("Zoom", "Zoom"),

@@ -283,7 +283,7 @@ impl Dashboard {
         self.dialog_requested.take()
     }
 
-    /// Applies the chosen appearance; with "As Windows" the tokens follow the OS light or dark
+    /// Applies the chosen appearance; with `ThemeChoice::System` the tokens follow the OS light or dark
     /// mode, as egui keeps a style per OS theme.
     pub fn apply_appearance(&mut self, ctx: &Context) {
         let dark = match self.view.appearance.theme {

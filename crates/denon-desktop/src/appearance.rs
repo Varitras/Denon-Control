@@ -17,7 +17,7 @@ const PERCENT: f32 = 100.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeChoice {
-    /// Follows the Windows setting, as before the choice existed.
+    /// Follows the operating system's setting, as before the choice existed.
     #[default]
     System,
     Light,
