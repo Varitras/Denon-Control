@@ -41,7 +41,7 @@ use denon_desktop::ui::layout::CARD_WIDTH;
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::Tokens;
 use eframe::egui::accesskit::Toggled;
-use eframe::egui::{Key, PointerButton, Rect, Role, Theme, Vec2};
+use eframe::egui::{Context, Key, PointerButton, Pos2, RawInput, Rect, Role, Theme, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -7197,4 +7197,21 @@ fn signal_chips_wrap_inside_a_narrow_window() {
         let right = harness.get_by_label(value).rect().right();
         assert!(right <= NARROW.x, "{value} ends at {right}");
     }
+}
+
+/// Wayland tells no program where its windows are, and the size was lost along with the place.
+#[test]
+fn a_window_without_a_known_place_keeps_its_size() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let mut dashboard = Dashboard::new(Language::English, folder.path().to_path_buf());
+    let context = Context::default();
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0))),
+        ..RawInput::default()
+    };
+    let mut output = context.run_ui(input, |ui| dashboard.follow_window(ui.ctx()));
+    output.textures_delta.clear();
+    dashboard.store_window();
+    let window = load_state(folder.path()).window.expect("a stored window");
+    assert_eq!((window.width, window.height), (900.0, 600.0));
 }
