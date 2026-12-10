@@ -17,15 +17,20 @@ const WINDOW_FRAME: Vec2 = Vec2::new(16.0, 40.0);
 
 /// Mailbox with one queued frame: under Remote Desktop the default (Fifo, two frames) waits for
 /// the remote's slow vblank and input feels sluggish.
+#[cfg(windows)]
 const PRESENT_MODE: wgpu::PresentMode = wgpu::PresentMode::Mailbox;
+/// Not every Linux driver offers Mailbox, and egui-wgpu does not ask before using it.
+#[cfg(not(windows))]
+const PRESENT_MODE: wgpu::PresentMode = wgpu::PresentMode::AutoVsync;
 const FRAME_LATENCY: u32 = 1;
 
 /// DX12 always lists Mailbox among its present modes; egui-wgpu does not check the surface's
 /// capabilities before configuring it, and the default backends may pick Vulkan.
 #[cfg(windows)]
 const BACKENDS: wgpu::Backends = wgpu::Backends::DX12;
+/// OpenGL as well, for drivers without Vulkan.
 #[cfg(not(windows))]
-const BACKENDS: wgpu::Backends = wgpu::Backends::PRIMARY;
+const BACKENDS: wgpu::Backends = wgpu::Backends::PRIMARY.union(wgpu::Backends::GL);
 
 /// Where the window opens and how large its content area is.
 #[derive(Debug, Clone, Copy, PartialEq)]
