@@ -258,6 +258,11 @@ impl DeviceModel {
 
     /// Whether the speaker setup must be read again: it was read before and a reconnect emptied
     /// the state or the speaker preset was switched. Answered once; seen while handling events, so also with the window minimised.
+    /// Whether a reconnect emptied the source lists of an open Inputs window; answered once.
+    pub fn take_input_setup_reread(&mut self) -> bool {
+        false
+    }
+
     pub fn take_speaker_setup_reread(&mut self) -> bool {
         std::mem::take(&mut self.speaker_setup_reread)
     }
@@ -1027,6 +1032,23 @@ mod tests {
         model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
         assert!(model.take_speaker_setup_reread());
         assert!(!model.take_speaker_setup_reread(), "asked once");
+    }
+
+    /// A reconnect empties the source lists, and only names and hiding come back on their own:
+    /// an open Inputs window then showed every connector as unassigned.
+    #[test]
+    fn the_input_setup_is_read_again_after_a_reconnect() {
+        let mut model = online_model();
+        model.input_setup = Some(InputSetupDetails::Read(InputSetupRead { page: None }));
+        let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        assert!(!model.take_input_setup_reread(), "not online yet");
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(model.take_input_setup_reread());
+        assert!(!model.take_input_setup_reread(), "asked once");
     }
 
     /// Write probe 2026-10-25: `SPPR 2` loads another speaker configuration, so the present

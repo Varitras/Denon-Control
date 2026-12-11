@@ -7280,10 +7280,16 @@ fn with_inputs(page: bool) -> DeviceModel {
     model
 }
 
+/// Opens the window and delivers a fresh read, as the app does: reading first, then the
+/// answer the test model holds.
 fn open_inputs(harness: &mut Harness<'_, Fixture>) {
     harness.get_by_label(english(Text::DeviceMenu)).click();
     harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::Inputs)).click();
+    let answer = harness.state_mut().devices[0].input_setup.take();
+    harness.state_mut().devices[0].input_setup = Some(InputSetupDetails::Reading);
+    harness.run_steps(SETTLE_FRAMES);
+    harness.state_mut().devices[0].input_setup = answer;
     harness.run_steps(SETTLE_FRAMES);
 }
 
@@ -7452,4 +7458,45 @@ fn the_name_field_has_room_for_a_full_name() {
         .rect()
         .width();
     assert!(width >= 120.0, "{width}");
+}
+
+/// Reopened, the window built its rows from the read of the last opening, before the new one
+/// had even started.
+#[test]
+fn a_reopened_window_waits_for_its_own_read() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Inputs)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsReading))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label(&field("AUX2", Text::InputsName))
+            .is_none()
+    );
+}
+
+/// A connector two sources use is named in the row, not only in a tooltip.
+#[test]
+fn a_shared_connector_names_the_other_source_in_the_row() {
+    let mut model = with_inputs(true);
+    model
+        .state
+        .sources
+        .get_mut("CD")
+        .expect("CD")
+        .connectors
+        .insert(ConnectorKind::Hdmi, Connector::Hdmi(1));
+    let mut harness = harness(vec![model], WIDE);
+    open_inputs(&mut harness);
+    let note = format!("{} SAT/CBL", english(Text::InputsAlsoOn));
+    assert!(harness.query_by_label(&note).is_some(), "{note}");
 }

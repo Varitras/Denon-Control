@@ -545,6 +545,9 @@ mod tests {
         let connector = InputValue::Connector(ConnectorKind::Hdmi, Connector::Hdmi(1));
         assert_eq!(draft.set(AUX2, connector), Err(DraftProblem::NotEditable));
         assert!(draft.set(AUX2, InputValue::Level(1)).is_ok());
+        // The page alone tells which modes a source may take.
+        let mode = InputValue::InputMode(SourceInputMode::Hdmi);
+        assert_eq!(draft.set(AUX2, mode), Err(DraftProblem::NotEditable));
     }
 
     #[test]
