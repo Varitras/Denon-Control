@@ -117,6 +117,21 @@ impl SimulatorProfile {
                         config_type: "4",
                         body: fixture!("http/ajax_speakers_4_x3800h.xml"),
                     },
+                    AjaxFixture {
+                        area: "inputs",
+                        config_type: "2",
+                        body: fixture!("http/ajax_inputs_2_x3800h.xml"),
+                    },
+                    AjaxFixture {
+                        area: "inputs",
+                        config_type: "3",
+                        body: fixture!("http/ajax_inputs_3_x3800h.xml"),
+                    },
+                    AjaxFixture {
+                        area: "inputs",
+                        config_type: "4",
+                        body: fixture!("http/ajax_inputs_4_x3800h.xml"),
+                    },
                 ],
                 dirac_slots: Some(fixture!("http/dirac_slots.json")),
                 heos_player_address: "HOST_1",
@@ -331,6 +346,11 @@ impl SimulatedReceiver {
     /// the app.
     pub fn set_web_sound_mode_ignored(&self, ignored: bool) {
         self.http.set_web_sound_mode_ignored(ignored);
+    }
+
+    /// The queries of the Web Control Inputs sets received (`type=…&data=…`), in order.
+    pub fn input_set_requests(&self) -> Vec<String> {
+        self.http.input_set_requests()
     }
 
     /// Web Control sound mode sets (entry or category) the simulator applied.

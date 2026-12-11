@@ -13,13 +13,13 @@ use std::time::Duration;
 
 use denon_protocol::{
     Availability, BrowseEntry, BrowseLocation, BrowsePage, BrowseRequest, Capabilities, Changed,
-    Command, ConfirmationRule, DeviceDetail, DeviceDetailKind, DeviceServices, DiracSlot,
-    HeosPlayback, Identity, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
-    LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, PlaybackCommand,
-    QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames, ReceiverState,
-    SearchCriterion, SoundDetailKind, Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind,
-    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, parse_line,
-    parse_speaker_layout, unread_value_query,
+    Command, ConfirmationRule, ConnectorKind, DeviceDetail, DeviceDetailKind, DeviceServices,
+    DiracSlot, HeosPlayback, Identity, InputDefaults, InputSetupPage, KnownSoundModeCategory,
+    KnownSource, LibraryItem, LibraryPage, LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME,
+    MusicSource, NowPlaying, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode,
+    ReceiverNames, ReceiverState, SearchCriterion, SoundDetailKind, Source, SpeakerLayout,
+    SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind,
+    encode, parse_line, parse_speaker_layout, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -106,6 +106,12 @@ pub struct Confirmation {
     /// False when the value was already current and nothing went out; true when the line was
     /// sent and the receiver confirmed it.
     pub sent: bool,
+}
+
+/// The answer to `read_input_setup`; the values themselves are in the snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputSetupRead {
+    pub page: Option<InputSetupPage>,
 }
 
 /// The connection lives here, not in `ReceiverState`, because `ConnectionState` is a core type.
@@ -477,6 +483,46 @@ impl ReceiverHandle {
                 Ok(None)
             }
         }
+    }
+
+    /// The source setup: every Telnet source list, then the Web Control Inputs pages for what
+    /// Telnet does not tell. A page that cannot be read (older model, unreachable) leaves
+    /// `page` empty; the Telnet values arrive either way.
+    pub async fn read_input_setup(&self) -> Result<InputSetupRead, Error> {
+        let lists = [
+            QueryTarget::SourceNames,
+            QueryTarget::SourceUsage,
+            QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
+            QueryTarget::SourceConnectors(ConnectorKind::Digital),
+            QueryTarget::SourceConnectors(ConnectorKind::Analog),
+            QueryTarget::SourceInputModes,
+            QueryTarget::SourceLevels,
+        ];
+        self.query_all(lists).await?;
+        let page = match self.auxiliary.read_input_pages().await {
+            Ok(page) => Some(page),
+            Err(error) => {
+                tracing::debug!(%error, "inputs pages not read");
+                None
+            }
+        };
+        Ok(InputSetupRead { page })
+    }
+
+    /// Sends the receiver's own reset of the source assignment or names (Web Control), then
+    /// reads the lists it changes again.
+    pub async fn set_input_defaults(&self, defaults: InputDefaults) -> Result<(), Error> {
+        self.auxiliary.set_input_defaults(defaults).await?;
+        let lists = match defaults {
+            InputDefaults::Names => vec![QueryTarget::SourceNames],
+            InputDefaults::Assignment => vec![
+                QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
+                QueryTarget::SourceConnectors(ConnectorKind::Digital),
+                QueryTarget::SourceConnectors(ConnectorKind::Analog),
+                QueryTarget::SourceInputModes,
+            ],
+        };
+        self.query_all(lists).await
     }
 
     /// AirPlay, Spotify Connect and the locks, read now (after going online they are read in

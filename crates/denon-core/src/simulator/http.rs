@@ -10,7 +10,8 @@ use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
 use denon_protocol::{
-    KnownSoundModeCategory, WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE, web_category_number,
+    INPUTS_AREA, KnownSoundModeCategory, WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE,
+    web_category_number,
 };
 
 use super::sound_mode_menu::WebSoundModeSet;
@@ -138,6 +139,9 @@ pub(super) struct HttpSide {
     replaced_device_info: Mutex<Option<String>>,
     /// Targets answered 503 while HTTP was unavailable, in order.
     refused_targets: Mutex<Vec<String>>,
+    /// Queries of `/ajax/inputs/set_config` requests, in order; answered without acting, as
+    /// the receiver's reset is not measured.
+    input_set_requests: Mutex<Vec<String>>,
 }
 
 impl HttpSide {
@@ -154,7 +158,12 @@ impl HttpSide {
             app_command_reads: Mutex::new(HashMap::new()),
             replaced_device_info: Mutex::new(None),
             refused_targets: Mutex::new(Vec::new()),
+            input_set_requests: Mutex::new(Vec::new()),
         }
+    }
+
+    pub(super) fn input_set_requests(&self) -> Vec<String> {
+        lock(&self.input_set_requests).clone()
     }
 
     pub(super) fn set_web_sound_mode_ignored(&self, ignored: bool) {
@@ -419,9 +428,19 @@ fn route(side: &HttpSide, request: &Request) -> Response {
             .dirac_slots
             .map_or_else(not_found, |slots| Response::ok(JSON_CONTENT_TYPE, slots)),
         (GET, path) if is_web_sound_mode_set(path) => web_sound_mode_set(side, query),
+        (GET, path) if is_input_set(path) => {
+            lock(&side.input_set_requests).push(query.to_owned());
+            Response::ok(XML_CONTENT_TYPE, "")
+        }
         (GET, path) => ajax_response(side, path, query).unwrap_or_else(not_found),
         _ => not_found(),
     }
+}
+
+fn is_input_set(path: &str) -> bool {
+    path.strip_prefix(AJAX_PREFIX)
+        .and_then(|rest| rest.strip_suffix(AJAX_SET_SUFFIX))
+        == Some(INPUTS_AREA)
 }
 
 fn is_web_sound_mode_set(path: &str) -> bool {
