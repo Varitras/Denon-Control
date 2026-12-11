@@ -1,0 +1,262 @@
+//! What only the Web Control Inputs pages tell (types 2, 3 and 4 of `/ajax/inputs`): the
+//! connectors a source can be given, which fields the receiver lets change, the name limit and
+//! the default names. The values themselves come over Telnet (`source_setup`).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::ProtocolError;
+use crate::change::Source;
+use crate::heos::malformed;
+use crate::source_setup::{Connector, ConnectorKind, SOURCE_NAME_LIMIT, SourceInputMode};
+use crate::web_sound_mode::encode_uri_component;
+use crate::xml_tree::XmlElement;
+
+pub const INPUTS_AREA: &str = "inputs";
+pub const INPUT_ASSIGN_TYPE: u16 = 2;
+pub const SOURCE_RENAME_TYPE: u16 = 3;
+pub const HIDE_SOURCES_TYPE: u16 = 4;
+
+/// Web Control source index → Telnet source token, X3800H (pages of 2026-10-19 against the
+/// Telnet lists of 2026-12-11).
+const WEB_SOURCES: [(&str, &str); 10] = [
+    ("1", "SAT/CBL"),
+    ("3", "BD"),
+    ("4", "GAME1"),
+    ("5", "MPLAY"),
+    ("6", "TV"),
+    ("7", "AUX1"),
+    ("8", "AUX2"),
+    ("9", "CD"),
+    ("10", "PHONO"),
+    ("11", "TUNER"),
+];
+/// Web Control input mode index → mode, from the receiver's script labels; only `AUTO`, `HDMI`
+/// and `EARC` are measured Telnet tokens, the others are shown under their label.
+const WEB_INPUT_MODES: [(&str, &str); 7] = [
+    ("1", "NO INPUT"),
+    ("2", "AUTO"),
+    ("3", "HDMI"),
+    ("4", "DIGITAL"),
+    ("5", "ANALOG"),
+    ("6", "ARC"),
+    ("8", "EARC"),
+];
+/// A field the page marks with this `display` can be changed; 2 is shown only (TV Audio).
+const CHANGEABLE_DISPLAY: &str = "3";
+/// `Hide` value of a source whose hiding the receiver fixes (TV Audio).
+const FIXED_HIDE: &str = "3";
+/// `Contents` value of a column the model has.
+const PRESENT_COLUMN: &str = "3";
+const NO_CONNECTOR: &str = "-";
+const COAXIAL_LABEL: &str = "COAX";
+const OPTICAL_LABEL: &str = "OPT";
+const SET_DEFAULTS: &str = "<SetDefaults></SetDefaults>";
+const INDEX: &str = "index";
+const DISPLAY: &str = "display";
+
+/// One value of a source in the Inputs window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum InputField {
+    Name,
+    Usage,
+    Connector(ConnectorKind),
+    InputMode,
+    Level,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputPageSource {
+    pub source: Source,
+    pub default_name: String,
+    pub changeable: BTreeSet<InputField>,
+    /// The modes the page allows this source; empty for a source without connectors.
+    pub input_modes: Vec<SourceInputMode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputSetupPage {
+    pub columns: BTreeSet<ConnectorKind>,
+    /// In the order of the rename page, which lists every source.
+    pub sources: Vec<InputPageSource>,
+    pub choices: BTreeMap<ConnectorKind, Vec<Connector>>,
+    pub name_limit: usize,
+}
+
+/// What a factory reset of the Inputs pages resets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputDefaults {
+    Assignment,
+    Names,
+}
+
+/// `type=…&data=<SetDefaults></SetDefaults>` for `/ajax/inputs/set_config`, as the receiver's
+/// own script sends it (not tried on a device: it would drop the owner's names).
+pub fn input_defaults_request(defaults: InputDefaults) -> String {
+    let kind = match defaults {
+        InputDefaults::Assignment => INPUT_ASSIGN_TYPE,
+        InputDefaults::Names => SOURCE_RENAME_TYPE,
+    };
+    format!("type={kind}&data={}", encode_uri_component(SET_DEFAULTS))
+}
+
+/// The assign (type 2), rename (type 3) and hide (type 4) pages. Sources with an index outside
+/// the measured table are left out.
+pub fn parse_input_setup(
+    assign: &XmlElement,
+    rename: &XmlElement,
+    hide: &XmlElement,
+) -> Result<InputSetupPage, ProtocolError> {
+    let name_limit = rename
+        .child_text("CharacterMax")
+        .and_then(|limit| limit.parse().ok())
+        .unwrap_or(SOURCE_NAME_LIMIT);
+    let columns = present_columns(assign);
+    let assigned = sources_by_index(assign);
+    let hidden = sources_by_index(hide);
+    let mut sources = Vec::new();
+    for entry in rename
+        .children
+        .iter()
+        .filter(|child| child.name == "Source")
+    {
+        let Some(index) = entry.attributes.get(INDEX) else {
+            return Err(malformed("rename page source without an index"));
+        };
+        let Some(token) = web_source_token(index) else {
+            continue;
+        };
+        let mut changeable = BTreeSet::from([InputField::Name, InputField::Level]);
+        let hide_entry = hidden.get(index.as_str());
+        let can_hide = hide_entry
+            .is_some_and(|entry| displayed(entry) && entry.child_text("Hide") != Some(FIXED_HIDE));
+        if can_hide {
+            changeable.insert(InputField::Usage);
+        }
+        let mut input_modes = Vec::new();
+        if let Some(assigned) = assigned.get(index.as_str()) {
+            for kind in &columns {
+                if assigned.child(column_element(*kind)).is_some_and(displayed) {
+                    changeable.insert(InputField::Connector(*kind));
+                }
+            }
+            if assigned.child("InputMode").is_some_and(displayed) {
+                changeable.insert(InputField::InputMode);
+            }
+            input_modes = allowed_input_modes(assign, index);
+        }
+        sources.push(InputPageSource {
+            source: Source::from_token(token),
+            default_name: entry.child_text("Default").unwrap_or_default().to_owned(),
+            changeable,
+            input_modes,
+        });
+    }
+    let choices = columns
+        .iter()
+        .map(|kind| (*kind, connector_choices(assign, *kind)))
+        .collect();
+    Ok(InputSetupPage {
+        columns,
+        sources,
+        choices,
+        name_limit,
+    })
+}
+
+fn web_source_token(index: &str) -> Option<&'static str> {
+    WEB_SOURCES
+        .iter()
+        .find(|(web, _)| *web == index)
+        .map(|(_, token)| *token)
+}
+
+fn column_element(kind: ConnectorKind) -> &'static str {
+    match kind {
+        ConnectorKind::Hdmi => "HDMI",
+        ConnectorKind::Digital => "Digital",
+        ConnectorKind::Analog => "Analog",
+    }
+}
+
+fn present_columns(assign: &XmlElement) -> BTreeSet<ConnectorKind> {
+    let Some(contents) = assign.child("Contents") else {
+        return BTreeSet::new();
+    };
+    ConnectorKind::ALL
+        .into_iter()
+        .filter(|kind| contents.child_text(column_element(*kind)) == Some(PRESENT_COLUMN))
+        .collect()
+}
+
+fn sources_by_index(page: &XmlElement) -> BTreeMap<&str, &XmlElement> {
+    page.children
+        .iter()
+        .filter(|child| child.name == "Source")
+        .filter_map(|source| Some((source.attributes.get(INDEX)?.as_str(), source)))
+        .collect()
+}
+
+fn displayed(element: &XmlElement) -> bool {
+    element.attributes.get(DISPLAY).map(String::as_str) == Some(CHANGEABLE_DISPLAY)
+}
+
+fn selection_list<'page>(assign: &'page XmlElement, element: &str) -> Option<&'page XmlElement> {
+    assign.child("SelectionList")?.child(element)
+}
+
+fn connector_choices(assign: &XmlElement, kind: ConnectorKind) -> Vec<Connector> {
+    let Some(list) =
+        selection_list(assign, column_element(kind)).and_then(|list| list.child("List"))
+    else {
+        return Vec::new();
+    };
+    list.children
+        .iter()
+        .filter_map(|item| connector_of_label(kind, item.text.as_deref()?))
+        .collect()
+}
+
+/// `-` is none; HDMI and analog items are numbers, digital ones `COAX1`, `OPT2`.
+fn connector_of_label(kind: ConnectorKind, label: &str) -> Option<Connector> {
+    if label == NO_CONNECTOR {
+        return Some(Connector::Off);
+    }
+    match kind {
+        ConnectorKind::Hdmi => Some(Connector::Hdmi(label.parse().ok()?)),
+        ConnectorKind::Analog => Some(Connector::Analog(label.parse().ok()?)),
+        ConnectorKind::Digital => {
+            if let Some(number) = label.strip_prefix(COAXIAL_LABEL) {
+                return Some(Connector::Coaxial(number.parse().ok()?));
+            }
+            Some(Connector::Optical(
+                label.strip_prefix(OPTICAL_LABEL)?.parse().ok()?,
+            ))
+        }
+    }
+}
+
+fn allowed_input_modes(assign: &XmlElement, index: &str) -> Vec<SourceInputMode> {
+    let Some(per_source) = selection_list(assign, "InputMode") else {
+        return Vec::new();
+    };
+    let Some(source) = per_source
+        .children
+        .iter()
+        .find(|source| source.attributes.get(INDEX).map(String::as_str) == Some(index))
+    else {
+        return Vec::new();
+    };
+    let Some(list) = source.child("List") else {
+        return Vec::new();
+    };
+    list.children
+        .iter()
+        .filter_map(|item| item.attributes.get(INDEX))
+        .filter_map(|mode| {
+            WEB_INPUT_MODES
+                .iter()
+                .find(|(web, _)| web == mode)
+                .map(|(_, token)| SourceInputMode::parse(token))
+        })
+        .collect()
+}

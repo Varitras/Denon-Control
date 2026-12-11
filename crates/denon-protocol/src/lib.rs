@@ -12,6 +12,7 @@ mod heos_browse;
 mod heos_library;
 mod heos_playback;
 mod heos_queue;
+mod input_setup;
 mod level;
 mod receiver_names;
 mod sound_detail;
@@ -69,6 +70,10 @@ pub use heos_playback::{
 pub use heos_queue::{
     CLEAR_QUEUE_COMMAND, MOVE_QUEUE_ITEM_COMMAND, PLAY_QUEUE_COMMAND, QueueCommand,
     REMOVE_FROM_QUEUE_COMMAND, SAVE_QUEUE_COMMAND,
+};
+pub use input_setup::{
+    HIDE_SOURCES_TYPE, INPUT_ASSIGN_TYPE, INPUTS_AREA, InputDefaults, InputField, InputPageSource,
+    InputSetupPage, SOURCE_RENAME_TYPE, input_defaults_request, parse_input_setup,
 };
 pub use receiver_names::{
     QuickSelectName, ReceiverNames, parse_receiver_names, receiver_names_request,
