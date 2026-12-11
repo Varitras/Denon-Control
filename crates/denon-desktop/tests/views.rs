@@ -7440,3 +7440,16 @@ fn without_the_web_control_pages_connectors_are_read_only() {
             .is_some()
     );
 }
+
+/// In the table the name fields shrank to about four characters: a grid cell offered only the
+/// width of the column header.
+#[test]
+fn the_name_field_has_room_for_a_full_name() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    let width = harness
+        .get_by_label(&field("AUX2", Text::InputsName))
+        .rect()
+        .width();
+    assert!(width >= 120.0, "{width}");
+}

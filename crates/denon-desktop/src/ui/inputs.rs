@@ -27,6 +27,7 @@ const MODAL_MINIMUM_WIDTH: f32 = 720.0;
 const LIST_MAXIMUM_HEIGHT: f32 = 480.0;
 const SECTION_GAP: f32 = 12.0;
 const NAME_FIELD_WIDTH: f32 = 140.0;
+const CHOICE_WIDTH: f32 = 80.0;
 const EDITED_STROKE_WIDTH: f32 = 1.5;
 const EDITED_STROKE_MARGIN: f32 = 1.0;
 const OFF_TEXT: &str = "–";
@@ -197,12 +198,13 @@ fn name_cell(
         _ => String::new(),
     };
     let limit = page.map_or(denon_core::SOURCE_NAME_LIMIT, |page| page.name_limit);
-    let response = ui.add_enabled(
-        editable,
-        TextEdit::singleline(&mut text)
-            .char_limit(limit)
-            .desired_width(NAME_FIELD_WIDTH),
-    );
+    // A grid cell offers only the width its column had in the last frame; the name field
+    // takes its own.
+    let field = TextEdit::singleline(&mut text).char_limit(limit);
+    let size = [NAME_FIELD_WIDTH, ui.spacing().interact_size.y];
+    let response = ui
+        .add_enabled_ui(editable, |ui| ui.add_sized(size, field))
+        .inner;
     let response = labelled(
         response,
         Role::TextInput,
@@ -244,6 +246,7 @@ fn connector_cell(
     let mut chosen = None;
     let inner = ComboBox::from_id_salt((MODAL_ID, row.source.token(), kind))
         .selected_text(&text)
+        .width(CHOICE_WIDTH)
         .show_ui(ui, |ui| {
             for connector in choices {
                 let selected = Some(connector) == current;
@@ -298,6 +301,7 @@ fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &Inpu
     let mut chosen = None;
     let inner = ComboBox::from_id_salt((MODAL_ID, row.source.token(), "mode"))
         .selected_text(&text)
+        .width(CHOICE_WIDTH)
         .show_ui(ui, |ui| {
             for mode in &row.settable_modes {
                 let selected = Some(mode) == current.as_ref();
@@ -356,6 +360,7 @@ fn level_cell(
     let mut chosen = None;
     let inner = ComboBox::from_id_salt((MODAL_ID, row.source.token(), "level"))
         .selected_text(&text)
+        .width(CHOICE_WIDTH)
         .show_ui(ui, |ui| {
             for decibels in SOURCE_LEVEL_DECIBELS {
                 let selected = Some(decibels) == current;
