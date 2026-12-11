@@ -8,15 +8,15 @@ use denon_core::{
     Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Startup,
 };
 use denon_protocol::{
-    AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, Command,
-    CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind, DeviceServices, DimmerLevel,
-    DistanceUnit, DynamicCompression, DynamicVolumeLevel, EcoMode, HdmiAudioOutput, Intensity,
-    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
-    KnownSource, MultEqMode, ReceiverState, SoundDetail, SoundDetailKind, SoundMode,
-    SoundModeCategory, SoundModeMenu, Source, SpeakerPreset, Volume, VolumeDisplay, Zone,
-    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
-    Zone2Settings,
+    AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, Command, Connector,
+    ConnectorKind, CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind,
+    DeviceServices, DimmerLevel, DistanceUnit, DynamicCompression, DynamicVolumeLevel, EcoMode,
+    HdmiAudioOutput, InputDefaults, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, ReceiverState, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, SourceInputMode,
+    SpeakerPreset, Volume, VolumeDisplay, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels,
+    Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -2083,6 +2083,42 @@ async fn distance_set_is_confirmed() {
     assert_eq!(
         distances.get(&Channel::Known(KnownChannel::SurroundLeft)),
         Some(&41)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn reading_the_input_setup_queries_every_list_and_the_pages() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let read = handle.read_input_setup().await.expect("read");
+    let page = read.page.expect("the X3800H has the Web Control pages");
+    assert_eq!(page.sources.len(), 10);
+    let aux2 = &handle.snapshot().state.sources["AUX2"];
+    assert_eq!(
+        aux2.connectors.get(&ConnectorKind::Hdmi),
+        Some(&Connector::Hdmi(6))
+    );
+    assert_eq!(aux2.level, Some(0));
+    assert_eq!(aux2.input_mode, Some(SourceInputMode::Auto));
+}
+
+/// Without the pages (older model, Web Control unreachable) the Telnet values still count.
+#[tokio::test(start_paused = true)]
+async fn without_the_pages_the_input_setup_is_read_from_telnet_alone() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
+    let read = handle.read_input_setup().await.expect("read");
+    assert_eq!(read.page, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn input_defaults_go_out_as_the_receivers_own_request() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    handle
+        .set_input_defaults(InputDefaults::Names)
+        .await
+        .expect("sent");
+    assert_eq!(
+        receiver.input_set_requests(),
+        ["type=3&data=%3CSetDefaults%3E%3C%2FSetDefaults%3E"]
     );
 }
 
