@@ -2086,6 +2086,22 @@ async fn distance_set_is_confirmed() {
     );
 }
 
+/// The receiver echoes a level set only for the playing source (2026-12-11), so a level set
+/// for another source ended unconfirmed although the receiver took it.
+#[tokio::test(start_paused = true)]
+async fn a_level_set_for_a_source_not_playing_is_confirmed() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let aux2 = Source::from_token("AUX2");
+    handle
+        .send(Command::SetSourceLevel {
+            source: aux2,
+            decibels: 3,
+        })
+        .await
+        .expect("confirmed");
+    assert_eq!(handle.snapshot().state.sources["AUX2"].level, Some(3));
+}
+
 /// Each list query was confirmed by its first line, so a read could return
 /// while ~0.4 s of the list were still on the way and the CLI printed `unknown`.
 #[tokio::test(start_paused = true)]
