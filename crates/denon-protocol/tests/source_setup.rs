@@ -223,3 +223,70 @@ fn the_lists_have_their_queries() {
         assert_eq!(encode(&Command::Query(target), None).unwrap(), line);
     }
 }
+
+/// A raw level outside the page's range subtracted 50 from a signed byte (overflow below -78) and
+/// reached the state as +77 dB.
+#[test]
+fn levels_outside_the_range_are_not_taken() {
+    for line in [
+        "SSSLVAUX2 -79",
+        "SSSLVAUX2 -128",
+        "SSSLVAUX2 0",
+        "SSSLVAUX2 63",
+        "SSSLVAUX2 127",
+        "SSSLVAUX2 999",
+    ] {
+        let state = state_after(&["SSSLVAUX2 50", line]);
+        assert_eq!(state.sources["AUX2"].level, Some(0), "{line}");
+    }
+    for (line, decibels) in [("SSSLVAUX2 38", -12), ("SSSLVAUX2 62", 12)] {
+        assert_eq!(state_after(&[line]).sources["AUX2"].level, Some(decibels));
+    }
+}
+
+/// An optical token in the HDMI list was taken as AUX2's HDMI connector.
+#[test]
+fn a_connector_of_another_list_is_not_taken() {
+    for line in ["SSHDMAUX2 OP2", "SSDINAUX2 HD1", "SSANAAUX2 CO1"] {
+        let state = state_after(&["SSHDMAUX2 HD6", line]);
+        let aux2 = &state.sources["AUX2"];
+        assert_eq!(
+            aux2.connectors.get(&ConnectorKind::Hdmi),
+            Some(&Connector::Hdmi(6)),
+            "{line}"
+        );
+        assert_eq!(aux2.connectors.len(), 1, "{line}");
+    }
+}
+
+/// "AUX2 extra" as the source renamed AUX2 to "extra Player".
+#[test]
+fn a_source_the_sheet_does_not_name_is_not_set() {
+    let odd = Source::from_token("AUX2 extra");
+    let commands = [
+        Command::SetSourceName {
+            source: odd.clone(),
+            name: SourceName::new("Player").unwrap(),
+        },
+        Command::SetSourceUsage {
+            source: odd.clone(),
+            used: true,
+        },
+        Command::SetSourceConnector {
+            source: odd.clone(),
+            kind: ConnectorKind::Hdmi,
+            connector: Connector::Off,
+        },
+        Command::SetSourceInputMode {
+            source: odd.clone(),
+            mode: SourceInputMode::Auto,
+        },
+        Command::SetSourceLevel {
+            source: odd,
+            decibels: 0,
+        },
+    ];
+    for command in commands {
+        assert!(encode(&command, None).is_err(), "{command:?}");
+    }
+}

@@ -158,3 +158,20 @@ fn defaults_requests_are_the_scripts_form() {
         "type=3&data=%3CSetDefaults%3E%3C%2FSetDefaults%3E"
     );
 }
+
+/// An HTTP 200 answer with an error document counted as an empty page, so the window lost its
+/// Telnet fallback.
+#[test]
+fn an_unrelated_document_is_not_an_inputs_page() {
+    let read = |name: &str| {
+        let path = format!("{}/tests/fixtures/http/{name}", env!("CARGO_MANIFEST_DIR"));
+        parse_xml_tree(&std::fs::read_to_string(path).expect("fixture")).expect("xml")
+    };
+    let error = parse_xml_tree("<Error/>").unwrap();
+    let assign = read("ajax_inputs_2_x3800h.xml");
+    let rename = read("ajax_inputs_3_x3800h.xml");
+    let hide = read("ajax_inputs_4_x3800h.xml");
+    assert!(parse_input_setup(&error, &rename, &hide).is_err());
+    assert!(parse_input_setup(&assign, &error, &hide).is_err());
+    assert!(parse_input_setup(&assign, &rename, &error).is_err());
+}
