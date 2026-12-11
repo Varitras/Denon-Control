@@ -146,6 +146,12 @@ pub fn shared_with(
         .collect()
 }
 
+/// The connector columns to show: the page's; without it the kinds the receiver reported.
+pub fn shown_columns(page: Option<&InputSetupPage>, _rows: &[InputRow]) -> Vec<ConnectorKind> {
+    page.map(|page| page.columns.iter().copied().collect())
+        .unwrap_or_default()
+}
+
 /// Why an edit cannot be applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftProblem {
@@ -175,6 +181,11 @@ impl InputDraft {
             base,
             edits: BTreeMap::new(),
         }
+    }
+
+    /// The other sources that use, with the edits applied, the connector `source` has.
+    pub fn shared_with(&self, _source: KnownSource, _kind: ConnectorKind) -> Vec<KnownSource> {
+        Vec::new()
     }
 
     pub fn rows(&self) -> &[InputRow] {
@@ -598,5 +609,66 @@ mod tests {
             InputDraft::not_taken(&plan.actions, &current),
             [(AUX2, InputField::Level)]
         );
+    }
+
+    /// A space typed after "CD" vanished: the draft dropped text equal to the name once trimmed.
+    #[test]
+    fn a_name_keeps_what_was_typed_while_editing() {
+        let mut draft = draft();
+        draft.set(CD, InputValue::Name("CD ".to_owned())).unwrap();
+        assert_eq!(
+            draft.value(CD, InputField::Name),
+            Some(InputValue::Name("CD ".to_owned()))
+        );
+        assert_eq!(
+            draft.changes_count(),
+            0,
+            "only spaces added: nothing to send"
+        );
+        assert!(
+            draft
+                .plan(&input_rows(&state(), Some(&page())))
+                .actions
+                .is_empty()
+        );
+        draft
+            .set(CD, InputValue::Name("CD Player".to_owned()))
+            .unwrap();
+        assert_eq!(draft.changes_count(), 1);
+        draft.set(CD, InputValue::Name("CD".to_owned())).unwrap();
+        assert!(!draft.is_edited(CD, InputField::Name));
+    }
+
+    /// The "also on" note compared a new choice with the other rows' old values.
+    #[test]
+    fn shared_connectors_follow_the_edits_of_every_row() {
+        let mut draft = draft();
+        draft
+            .set(
+                AUX2,
+                InputValue::Connector(ConnectorKind::Hdmi, Connector::Hdmi(1)),
+            )
+            .unwrap();
+        assert_eq!(draft.shared_with(SAT, ConnectorKind::Hdmi), [AUX2]);
+        assert_eq!(draft.shared_with(AUX2, ConnectorKind::Hdmi), [SAT]);
+        draft
+            .set(
+                SAT,
+                InputValue::Connector(ConnectorKind::Hdmi, Connector::Hdmi(6)),
+            )
+            .unwrap();
+        assert!(
+            draft.shared_with(SAT, ConnectorKind::Hdmi).is_empty(),
+            "a swap"
+        );
+        assert!(draft.shared_with(AUX2, ConnectorKind::Hdmi).is_empty());
+    }
+
+    /// Without the page the window showed no connector column, although Telnet reported them.
+    #[test]
+    fn without_the_page_the_reported_connector_kinds_are_shown() {
+        let rows = input_rows(&state(), None);
+        assert_eq!(shown_columns(None, &rows), [ConnectorKind::Hdmi]);
+        assert_eq!(shown_columns(Some(&page()), &rows), [ConnectorKind::Hdmi]);
     }
 }

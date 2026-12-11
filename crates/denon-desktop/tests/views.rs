@@ -7500,3 +7500,41 @@ fn a_shared_connector_names_the_other_source_in_the_row() {
     let note = format!("{} SAT/CBL", english(Text::InputsAlsoOn));
     assert!(harness.query_by_label(&note).is_some(), "{note}");
 }
+
+/// Typed one key per frame, the space after "CD" vanished before "Player" came.
+#[test]
+fn a_space_typed_after_a_name_stays() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    let label = field("CD", Text::InputsName);
+    harness.get_by_label(&label).focus();
+    harness.key_press(Key::End);
+    harness.get_by_label(&label).type_text(" ");
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(&label).type_text("Player");
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("1 change").is_some());
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let sent: Vec<Action> = harness
+        .state_mut()
+        .actions
+        .drain(..)
+        .map(|(_, action)| action)
+        .collect();
+    assert_eq!(
+        sent,
+        [Action::SetSourceValue {
+            source: KnownSource::Cd,
+            value: InputValue::Name("CD Player".to_owned()),
+        }]
+    );
+}
+
+/// Without the web interface the window hid the connectors Telnet reported.
+#[test]
+fn without_the_pages_the_reported_connectors_are_shown() {
+    let mut harness = harness(vec![with_inputs(false)], WIDE);
+    open_inputs(&mut harness);
+    assert!(harness.query_by_label("HD6").is_some());
+}
