@@ -274,14 +274,23 @@ impl ReceiverHandle {
     /// commands, speaker setup lists and the speaker preset). Fails at once while the receiver is not
     /// online. A set whose value the receiver has not reported yet (the command startup reads
     /// only power and volume) reads that value first: the receiver sends no echo for a value
-    /// it already has, so the set could only end unconfirmed.
+    /// it already has, so the set could only end unconfirmed. A set the receiver does not echo
+    /// (`Command::query_after`) is followed by that query.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
         let unread = unread_value_query(&self.snapshot.borrow().state, &command);
         if let Some(query) = unread {
             self.read_before_set(query).await?;
         }
-        self.request(command).await
+        let Some(after) = command.query_after() else {
+            return self.request(command).await;
+        };
+        // Queued behind the set, the query's answer carries the line that confirms the set
+        // where the receiver sends no echo of its own.
+        let set = self.submit(command).await?;
+        let query = self.submit(Command::Query(after)).await?;
+        let (set, _) = tokio::join!(set, query);
+        set.map_err(|_| Error::Shutdown)?
     }
 
     /// A read the receiver leaves unanswered or the model does not offer leaves the value
@@ -294,12 +303,21 @@ impl ReceiverHandle {
     }
 
     async fn request(&self, command: Command) -> Result<Confirmation, Error> {
+        let answer = self.submit(command).await?;
+        answer.await.map_err(|_| Error::Shutdown)?
+    }
+
+    /// Queues `command` and hands back where its answer arrives.
+    async fn submit(
+        &self,
+        command: Command,
+    ) -> Result<oneshot::Receiver<Result<Confirmation, Error>>, Error> {
         let (reply, answer) = oneshot::channel();
         self.requests
             .send(Request::Command { command, reply })
             .await
             .map_err(|_| Error::Shutdown)?;
-        answer.await.map_err(|_| Error::Shutdown)?
+        Ok(answer)
     }
 
     /// Makes the entry `name` of `category` in the receiver's sound mode menu active: a direct
