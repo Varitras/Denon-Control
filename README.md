@@ -103,8 +103,11 @@ control.
 - **Settings:** language, the tab to open at start, light or dark theme, zoom and all colours;
   symbols with words, or words only, on buttons, tabs and rows; the volume in dB or on the
   receiver's 0–98 scale; settings that do not apply right now shown greyed out instead of left out.
-- **Device menu:** device info, Dirac details, the speaker setup, renaming or removing a
-  receiver, searching for more receivers, and switching the whole receiver off.
+- **Device menu:** device info, Dirac details, the speaker setup, the inputs, renaming or
+  removing a receiver, searching for more receivers, and switching the whole receiver off.
+- **Inputs…** (device menu): per source the name, which HDMI, digital and analog connector it
+  uses, the input mode, whether it is shown in the source list, and its level. Changes are
+  collected and sent with **Apply**; the receiver's factory names or connectors can be restored.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations
   and tracks, playlists, and the music sources, with a search where the source offers one. The
   receiver must be signed in to a HEOS account (in the HEOS app).
