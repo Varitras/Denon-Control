@@ -113,8 +113,10 @@ pub struct DeviceModel {
     pub dirac_details: Option<DiracDetails>,
     /// Read on demand only, like the Dirac details.
     pub speaker_setup_details: Option<SpeakerSetupDetails>,
-    /// Read when the Inputs window opens.
-    pub input_setup: Option<InputSetupDetails>,
+    /// Read when the Inputs window opens; see `start_input_setup_read`.
+    input_setup: Option<InputSetupDetails>,
+    input_setup_reads: u64,
+    input_setup_answered: u64,
     /// A reconnect emptied the source lists of a read input setup; see
     /// `take_input_setup_reread`.
     input_setup_reread: bool,
@@ -156,6 +158,8 @@ impl DeviceModel {
             dirac_details: None,
             speaker_setup_details: None,
             input_setup: None,
+            input_setup_reads: 0,
+            input_setup_answered: 0,
             input_setup_reread: false,
             speaker_setup_reread: false,
             library: None,
@@ -272,17 +276,37 @@ impl DeviceModel {
 
     /// Starts a read; returns its number.
     pub fn start_input_setup_read(&mut self) -> u64 {
+        self.input_setup_reads += 1;
         self.input_setup = Some(InputSetupDetails::Reading);
-        0
+        self.input_setup_reads
     }
 
-    /// The answer of read `read`.
-    pub fn answer_input_setup_read(&mut self, _read: u64, answer: InputSetupDetails) {
+    /// The number of reads started so far.
+    pub fn input_setup_reads(&self) -> u64 {
+        self.input_setup_reads
+    }
+
+    /// The number of the read whose answer the model holds.
+    pub fn input_setup_answered(&self) -> u64 {
+        self.input_setup_answered
+    }
+
+    /// The answer of read `read`; one of an older read or of a forgotten one is dropped.
+    pub fn answer_input_setup_read(&mut self, read: u64, answer: InputSetupDetails) {
+        if read != self.input_setup_reads || self.input_setup.is_none() {
+            return;
+        }
         self.input_setup = Some(answer);
+        self.input_setup_answered = read;
     }
 
-    /// The window closed: no more reads for it.
-    pub fn forget_input_setup(&mut self) {}
+    /// The window closed: nothing is read for it any more, and an answer still on its way is
+    /// dropped.
+    pub fn forget_input_setup(&mut self) {
+        self.input_setup = None;
+        self.input_setup_reads += 1;
+        self.input_setup_reread = false;
+    }
 
     /// Whether a reconnect emptied the source lists of an open Inputs window; answered once.
     pub fn take_input_setup_reread(&mut self) -> bool {

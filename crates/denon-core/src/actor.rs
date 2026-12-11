@@ -512,6 +512,11 @@ impl ReceiverHandle {
     /// Sends the receiver's own reset of the source assignment or names (Web Control), then
     /// reads the lists it changes again.
     pub async fn set_input_defaults(&self, defaults: InputDefaults) -> Result<(), Error> {
+        // It goes out over HTTP, which can still answer while Telnet is gone; the reset is a
+        // write like any other and needs the receiver online.
+        if self.snapshot().connection != ConnectionState::Online {
+            return Err(Error::Connection("receiver is not online".to_owned()));
+        }
         self.auxiliary.set_input_defaults(defaults).await?;
         let lists = match defaults {
             InputDefaults::Names => vec![QueryTarget::SourceNames],

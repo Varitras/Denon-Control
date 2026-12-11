@@ -317,6 +317,9 @@ impl DenonApp {
                 if let Some(device) = dashboard.take_input_setup_read_request() {
                     session.read_input_setup(&device);
                 }
+                if let Some(device) = dashboard.take_input_setup_close() {
+                    session.forget_input_setup(&device);
+                }
                 if let Some((device, defaults)) = dashboard.take_input_defaults_request() {
                     session.set_input_defaults(&device, defaults);
                 }

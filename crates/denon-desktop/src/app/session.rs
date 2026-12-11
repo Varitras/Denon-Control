@@ -178,7 +178,11 @@ impl Session {
                 };
                 model.dirac_details = Some(details);
             }
-            BridgeMessage::InputSetup { device, result } => {
+            BridgeMessage::InputSetup {
+                device,
+                read,
+                result,
+            } => {
                 let Some(model) = model_named(&mut self.models, &device) else {
                     return;
                 };
@@ -189,7 +193,7 @@ impl Session {
                         InputSetupDetails::Failed
                     }
                 };
-                model.input_setup = Some(details);
+                model.answer_input_setup_read(read, details);
             }
             BridgeMessage::SpeakerSetup { device, result } => {
                 let Some(model) = model_named(&mut self.models, &device) else {
@@ -224,10 +228,10 @@ impl Session {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
-        model.input_setup = Some(InputSetupDetails::Reading);
-        if let Err(error) = self.bridge.read_input_setup(device) {
+        let read = model.start_input_setup_read();
+        if let Err(error) = self.bridge.read_input_setup(device, read) {
             tracing::warn!(%device, ?error, "source setup read not handed to the bridge");
-            model.input_setup = Some(InputSetupDetails::Failed);
+            model.answer_input_setup_read(read, InputSetupDetails::Failed);
         }
     }
 
@@ -236,10 +240,21 @@ impl Session {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
-        model.input_setup = Some(InputSetupDetails::Reading);
-        if let Err(error) = self.bridge.set_input_defaults(device, defaults) {
+        // A reset confirmed just before the connection dropped is not sent.
+        if !model.can_control() {
+            return;
+        }
+        let read = model.start_input_setup_read();
+        if let Err(error) = self.bridge.set_input_defaults(device, defaults, read) {
             tracing::warn!(%device, ?error, "inputs reset not handed to the bridge");
-            model.input_setup = Some(InputSetupDetails::Failed);
+            model.answer_input_setup_read(read, InputSetupDetails::Failed);
+        }
+    }
+
+    /// The Inputs window closed: its reads end, and a late answer is dropped.
+    pub fn forget_input_setup(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.forget_input_setup();
         }
     }
 

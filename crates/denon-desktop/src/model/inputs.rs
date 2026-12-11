@@ -2,7 +2,7 @@
 //! passes edits back. Values come from the receiver state (Telnet), what may be changed and the
 //! choices from the Web Control pages when they could be read.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use denon_core::{
     Connector, ConnectorKind, InputDefaults, InputField, InputSetupPage, KnownSource,
@@ -330,75 +330,96 @@ pub enum InputNote {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputQuestion {
     Discard,
+    /// Closing while Apply still sends.
+    Stop,
     Defaults(InputDefaults),
 }
 
+/// Apply in progress: one change at a time, the next once the receiver answered the last.
 #[derive(Debug, Clone, PartialEq)]
 struct Applying {
+    waiting: VecDeque<(FieldKey, Action)>,
     sent: Vec<(FieldKey, Action)>,
-    /// The frame Apply was pressed in: the app registers the sent actions only after it, so
-    /// "nothing pending" does not mean "answered" yet.
-    first_frame: bool,
+    /// The frame the last change was handed out in: the app registers it as pending only after
+    /// the frame, so "nothing pending" does not mean "answered" yet.
+    just_sent: bool,
 }
 
 /// The Inputs window between frames: the draft, the notes of the last Apply and an open
-/// question.
+/// question. It belongs to one opening: only a read answered after it opened is its own.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InputWindow {
     pub draft: Option<InputDraft>,
     pub notes: BTreeMap<FieldKey, InputNote>,
     pub question: Option<InputQuestion>,
     applying: Option<Applying>,
-    /// A read began after the window opened; until then the model may still hold the answer
-    /// of an earlier opening.
-    read_seen: bool,
+    /// The number of the model's last read when the window opened.
+    opened_after: u64,
+    /// The read the draft was built from.
+    draft_read: Option<u64>,
 }
 
 impl InputWindow {
-    /// Called every frame with the rows as the receiver reports them now. Starts the draft
-    /// once; after Apply, when nothing sent is pending any more, notes what was not taken and
-    /// starts a fresh draft from the receiver's values.
-    pub fn follow(&mut self, current: Vec<InputRow>, is_pending: impl Fn(ControlId) -> bool) {
-        if let Some(applying) = &mut self.applying {
-            let waiting = applying
-                .sent
-                .iter()
-                .any(|(_, action)| is_pending(action.control()));
-            if applying.first_frame || waiting {
-                applying.first_frame = false;
-                return;
-            }
-            for key in InputDraft::not_taken(&applying.sent, &current) {
-                self.notes.insert(key, InputNote::NotTaken);
-            }
+    /// A window opened while the model had started `reads_started` reads.
+    pub fn opened_after(reads_started: u64) -> Self {
+        Self {
+            opened_after: reads_started,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the read numbered `answered` began after this window opened.
+    pub fn owns(&self, answered: u64) -> bool {
+        answered > self.opened_after
+    }
+
+    /// Called every frame with the number of the answered read and the rows as the receiver
+    /// reports them now; returns the change to send next. A new read starts the draft again
+    /// and drops the notes and whatever was not sent yet (it was made against other values).
+    pub fn follow(
+        &mut self,
+        answered: u64,
+        current: Vec<InputRow>,
+        is_pending: impl Fn(ControlId) -> bool,
+    ) -> Vec<Action> {
+        if self.draft_read != Some(answered) {
+            self.draft = Some(InputDraft::new(current));
+            self.draft_read = Some(answered);
+            self.notes.clear();
             self.applying = None;
-            self.draft = Some(InputDraft::new(current));
-            return;
+            return Vec::new();
         }
-        if self.draft.is_none() {
-            self.draft = Some(InputDraft::new(current));
+        let Some(applying) = &mut self.applying else {
+            return Vec::new();
+        };
+        let last_pending = applying
+            .sent
+            .last()
+            .is_some_and(|(_, action)| is_pending(action.control()));
+        if applying.just_sent || last_pending {
+            applying.just_sent = false;
+            return Vec::new();
         }
-    }
-
-    /// The model reads the source setup (opening, reconnect, factory reset): the draft is
-    /// dropped and starts again from the answer.
-    pub fn reading(&mut self) {
-        self.read_seen = true;
-        self.draft = None;
+        if let Some(next) = applying.waiting.pop_front() {
+            let action = next.1.clone();
+            applying.sent.push(next);
+            applying.just_sent = true;
+            return vec![action];
+        }
+        for key in InputDraft::not_taken(&applying.sent, &current) {
+            self.notes.insert(key, InputNote::NotTaken);
+        }
         self.applying = None;
-    }
-
-    /// Whether the read the model holds belongs to this opening.
-    pub fn has_own_read(&self) -> bool {
-        self.read_seen
+        self.draft = Some(InputDraft::new(current));
+        Vec::new()
     }
 
     pub fn is_applying(&self) -> bool {
         self.applying.is_some()
     }
 
-    /// The actions to send now; edits of values the receiver changed meanwhile are dropped
-    /// with a note.
+    /// The first change to send; the others follow one by one from `follow`. Edits of values
+    /// the receiver changed meanwhile are dropped with a note.
     pub fn apply(&mut self, current: &[InputRow]) -> Vec<Action> {
         let Some(draft) = &self.draft else {
             return Vec::new();
@@ -408,23 +429,23 @@ impl InputWindow {
         for key in &plan.stale {
             self.notes.insert(*key, InputNote::ChangedOnReceiver);
         }
-        let actions = plan
-            .actions
-            .iter()
-            .map(|(_, action)| action.clone())
-            .collect();
+        let mut waiting: VecDeque<(FieldKey, Action)> = plan.actions.into();
+        let first = waiting.pop_front();
+        let sent: Vec<(FieldKey, Action)> = first.into_iter().collect();
+        let actions = sent.iter().map(|(_, action)| action.clone()).collect();
         self.applying = Some(Applying {
-            sent: plan.actions,
-            first_frame: true,
+            waiting,
+            sent,
+            just_sent: true,
         });
         actions
     }
 
-    /// Forgets the draft, so the next frame starts from what the receiver reports.
-    pub fn restart(&mut self) {
-        self.draft = None;
-        self.applying = None;
-        self.question = None;
+    /// Stops sending what Apply has not sent yet; what is sent stays on its way.
+    pub fn stop(&mut self) {
+        if let Some(applying) = &mut self.applying {
+            applying.waiting.clear();
+        }
     }
 }
 

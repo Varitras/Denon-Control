@@ -7331,7 +7331,10 @@ fn type_name(harness: &mut Harness<'_, Fixture>, source: &str, name: &str) {
 #[test]
 fn the_inputs_window_is_requested_and_lists_every_source() {
     let mut harness = harness(vec![living_room()], WIDE);
-    open_inputs(&mut harness);
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Inputs)).click();
+    harness.run_steps(SETTLE_FRAMES);
     assert_eq!(
         harness
             .state_mut()
@@ -7570,7 +7573,7 @@ fn apply_sends_one_change_at_a_time() {
     type_name(&mut harness, "AUX2", "Player");
     type_name(&mut harness, "CD", "Disc");
     harness.get_by_label(english(Text::Apply)).click();
-    harness.run_steps(SETTLE_FRAMES);
+    harness.step();
     assert_eq!(submit_sent(&mut harness).len(), 1);
     harness.run_steps(SETTLE_FRAMES);
     assert!(
@@ -7588,8 +7591,9 @@ fn closing_while_applying_stops_what_is_not_sent_yet() {
     type_name(&mut harness, "AUX2", "Player");
     type_name(&mut harness, "CD", "Disc");
     harness.get_by_label(english(Text::Apply)).click();
-    harness.run_steps(SETTLE_FRAMES);
+    harness.step();
     submit_sent(&mut harness);
+    harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::Cancel)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(
@@ -7620,8 +7624,9 @@ fn the_table_cannot_be_edited_while_applying() {
     open_inputs(&mut harness);
     type_name(&mut harness, "AUX2", "Player");
     harness.get_by_label(english(Text::Apply)).click();
-    harness.run_steps(SETTLE_FRAMES);
+    harness.step();
     submit_sent(&mut harness);
+    harness.run_steps(SETTLE_FRAMES);
     let disabled = harness
         .get_by_label(&field("CD", Text::InputsName))
         .accesskit_node()

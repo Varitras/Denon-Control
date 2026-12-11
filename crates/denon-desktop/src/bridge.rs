@@ -60,9 +60,10 @@ pub enum BridgeMessage {
         device: String,
         result: Result<Option<SpeakerLayout>, Error>,
     },
-    /// The answer to `read_input_setup` and to `set_input_defaults`.
+    /// The answer to `read_input_setup` and to `set_input_defaults`, with the read's number.
     InputSetup {
         device: String,
+        read: u64,
         result: Result<InputSetupRead, Error>,
     },
     /// The answer to `read_library` for `section`.
@@ -116,8 +117,8 @@ enum Work {
     },
     ReadDiracSlots,
     ReadSpeakerSetup,
-    ReadInputSetup,
-    SetInputDefaults(InputDefaults),
+    ReadInputSetup(u64),
+    SetInputDefaults(InputDefaults, u64),
     SelectSoundModeEntry {
         request: RequestId,
         category: KnownSoundModeCategory,
@@ -304,8 +305,8 @@ impl Bridge {
 
     /// Reads the source lists and the Inputs pages; the answer arrives as
     /// `BridgeMessage::InputSetup`.
-    pub fn read_input_setup(&self, device: &str) -> Result<(), SubmitError> {
-        self.queue(device, Work::ReadInputSetup)
+    pub fn read_input_setup(&self, device: &str, read: u64) -> Result<(), SubmitError> {
+        self.queue(device, Work::ReadInputSetup(read))
     }
 
     /// Sends the receiver's own reset, then reads the source setup again; the answer arrives as
@@ -314,8 +315,9 @@ impl Bridge {
         &self,
         device: &str,
         defaults: InputDefaults,
+        read: u64,
     ) -> Result<(), SubmitError> {
-        self.queue(device, Work::SetInputDefaults(defaults))
+        self.queue(device, Work::SetInputDefaults(defaults, read))
     }
 
     /// Reads one library section; the page arrives as `BridgeMessage::Library`.
@@ -488,11 +490,12 @@ async fn run_job(job: Job, outbox: Outbox) {
             device: job.device,
             result: job.handle.read_speaker_setup().await,
         },
-        Work::ReadInputSetup => BridgeMessage::InputSetup {
+        Work::ReadInputSetup(read) => BridgeMessage::InputSetup {
             device: job.device,
+            read,
             result: job.handle.read_input_setup().await,
         },
-        Work::SetInputDefaults(defaults) => {
+        Work::SetInputDefaults(defaults, read) => {
             let reset = job.handle.set_input_defaults(defaults).await;
             let result = match reset {
                 Ok(()) => job.handle.read_input_setup().await,
@@ -500,6 +503,7 @@ async fn run_job(job: Job, outbox: Outbox) {
             };
             BridgeMessage::InputSetup {
                 device: job.device,
+                read,
                 result,
             }
         }

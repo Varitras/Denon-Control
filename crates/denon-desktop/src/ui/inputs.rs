@@ -54,14 +54,10 @@ pub fn show(
         ui.set_min_width(MODAL_MINIMUM_WIDTH);
         ui.strong(&model.name);
         ui.add_space(SECTION_GAP);
-        let read = match &model.input_setup {
-            Some(InputSetupDetails::Read(read)) if window.has_own_read() => read,
-            Some(InputSetupDetails::Reading) => {
-                window.reading();
-                ui.label(tr(language, Text::InputsReading));
-                return close_button(ui, language);
-            }
-            Some(InputSetupDetails::Failed) if window.has_own_read() => {
+        let own = window.owns(model.input_setup_answered());
+        let read = match model.input_setup() {
+            Some(InputSetupDetails::Read(read)) if own => read,
+            Some(InputSetupDetails::Failed) if own => {
                 ui.label(tr(language, Text::InputsUnavailable));
                 return close_button(ui, language);
             }
@@ -72,17 +68,24 @@ pub fn show(
         };
         let page = read.page.as_ref();
         let current = input_rows(&model.state, page);
-        window.follow(current.clone(), |control| {
+        let next = window.follow(model.input_setup_answered(), current.clone(), |control| {
             model.pending().is_pending(control)
         });
+        response.actions.extend(next);
         if page.is_none() {
             notice_line(ui, tr(language, Text::InputsNoPage));
         }
         ScrollArea::vertical()
             .max_height(LIST_MAXIMUM_HEIGHT)
-            .show(ui, |ui| table(ui, language, page, window));
+            .show(ui, |ui| {
+                // Edits made while Apply sends would be lost with the draft it rebuilds.
+                ui.add_enabled_ui(!window.is_applying(), |ui| {
+                    table(ui, language, page, window)
+                });
+            });
         ui.add_space(SECTION_GAP);
-        footer(ui, language, page, &current, window, &mut response)
+        let online = model.can_control();
+        footer(ui, language, page, online, &current, window, &mut response)
     });
     let asked_to_close = modal.inner || modal.should_close();
     if asked_to_close {
@@ -90,11 +93,18 @@ pub fn show(
             .draft
             .as_ref()
             .is_some_and(|draft| draft.changes_count() > 0);
-        if has_changes {
+        if window.is_applying() {
+            window.question = Some(InputQuestion::Stop);
+        } else if has_changes {
             window.question = Some(InputQuestion::Discard);
         } else {
             response.closed = true;
         }
+    }
+    // A reset asked for while online is not confirmed once the receiver is unreachable.
+    let reset_asked = matches!(window.question, Some(InputQuestion::Defaults(_)));
+    if reset_asked && !model.can_control() {
+        window.question = None;
     }
     question(ctx, language, window, &mut response);
     response
@@ -444,6 +454,7 @@ fn footer(
     ui: &mut Ui,
     language: Language,
     page: Option<&InputSetupPage>,
+    online: bool,
     current: &[InputRow],
     window: &mut InputWindow,
     response: &mut InputsResponse,
@@ -479,7 +490,7 @@ fn footer(
     });
     ui.add_space(SECTION_GAP);
     ui.horizontal(|ui| {
-        let can_reset = page.is_some() && !applying;
+        let can_reset = page.is_some() && online && !applying;
         let assignment = egui::Button::new(tr(language, Text::InputsAssignmentDefaults));
         if ui.add_enabled(can_reset, assignment).clicked() {
             window.question = Some(InputQuestion::Defaults(InputDefaults::Assignment));
@@ -507,6 +518,7 @@ fn question(
             Text::InputsDiscard,
             Text::InputsKeepEditing,
         ),
+        InputQuestion::Stop => (Text::InputsStopQuestion, Text::InputsStop, Text::InputsWait),
         InputQuestion::Defaults(InputDefaults::Assignment) => (
             Text::InputsAssignmentDefaultsQuestion,
             Text::InputsReset,
@@ -532,11 +544,14 @@ fn question(
     if confirmed {
         match asked {
             InputQuestion::Discard => {
-                window.restart();
+                response.closed = true;
+            }
+            InputQuestion::Stop => {
+                window.stop();
                 response.closed = true;
             }
             InputQuestion::Defaults(defaults) => {
-                window.restart();
+                window.question = None;
                 response.defaults = Some(defaults);
             }
         }

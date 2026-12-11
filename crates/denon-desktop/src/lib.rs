@@ -94,6 +94,8 @@ pub struct Dashboard {
     input_setup_read_requested: Option<String>,
     /// A factory reset confirmed in the Inputs window, with its device; the app sends it.
     input_defaults_requested: Option<(String, InputDefaults)>,
+    /// The Inputs window closed; the app ends its reads.
+    input_setup_closed: Option<String>,
     /// The device whose library dialog is open.
     showing_library: Option<String>,
     /// A library section to read, or `None` once the dialog closed; the app answers it.
@@ -157,6 +159,7 @@ impl Dashboard {
             input_window: InputWindow::default(),
             input_setup_read_requested: None,
             input_defaults_requested: None,
+            input_setup_closed: None,
             showing_library: None,
             library_request: None,
             sources_request: None,
@@ -352,9 +355,11 @@ impl Dashboard {
                 self.speaker_setup_read_requested = device;
             }
             HeaderRequest::ShowInputs => {
-                let device = devices.get(self.selected).map(|model| model.name.clone());
+                let selected = devices.get(self.selected);
+                let reads = selected.map_or(0, DeviceModel::input_setup_reads);
+                let device = selected.map(|model| model.name.clone());
                 self.showing_inputs.clone_from(&device);
-                self.input_window = InputWindow::default();
+                self.input_window = InputWindow::opened_after(reads);
                 self.input_setup_read_requested = device;
             }
             HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
@@ -657,7 +662,7 @@ impl Dashboard {
 
     /// The device whose Inputs window closed since the last call.
     pub fn take_input_setup_close(&mut self) -> Option<String> {
-        None
+        self.input_setup_closed.take()
     }
 
     /// A factory reset the Inputs window confirmed since the last call, with its device.
@@ -685,6 +690,7 @@ impl Dashboard {
             .collect();
         if response.closed {
             self.showing_inputs = None;
+            self.input_setup_closed = Some(model.name.clone());
         }
         requests
     }
