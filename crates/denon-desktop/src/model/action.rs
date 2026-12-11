@@ -4,16 +4,17 @@ use std::ops::RangeInclusive;
 
 use denon_core::{
     BrowseEntry, CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
-    DeviceDetailKind, Error, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
-    KnownSoundModeCategory, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW,
-    PlaybackCommand, ProtocolError, QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS,
-    SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SoundDetail, SoundDetailKind, SoundMode,
-    Source, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
-    ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
-    check_volume,
+    DeviceDetailKind, Error, InputField, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS,
+    LibraryItem, MAXIMUM_DISTANCE_RAW, PlaybackCommand, ProtocolError, QueueCommand, QueueMode,
+    QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS,
+    SoundDetail, SoundDetailKind, SoundMode, Source, SourceName, TACTILE_LEVEL_DECIBELS, Volume,
+    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting,
+    Zone2SettingKind, check_step, check_volume,
 };
 
 use super::device::DeviceModel;
+use super::inputs::InputValue;
 use super::library::LibraryChange;
 use super::pending::RequestId;
 
@@ -123,6 +124,11 @@ pub enum Action {
     Queue(QueueCommand),
     /// Reads the next page of the HEOS queue into the snapshot.
     ExtendQueue,
+    /// One value of the Inputs window.
+    SetSourceValue {
+        source: KnownSource,
+        value: InputValue,
+    },
 }
 
 /// One `CV<ch> UP`/`DOWN` step.
@@ -171,6 +177,8 @@ pub enum ControlId {
     Queue,
     /// Loading the next queue page while scrolling.
     QueueLoad,
+    /// One field of one source in the Inputs window.
+    SourceSetup(KnownSource, InputField),
 }
 
 impl Action {
@@ -203,6 +211,9 @@ impl Action {
     pub fn control(&self) -> ControlId {
         match self {
             Self::ZonePower { zone, .. } => ControlId::ZonePower(*zone),
+            Self::SetSourceValue { source, value } => {
+                ControlId::SourceSetup(*source, value.field())
+            }
             Self::SystemPower { .. } => ControlId::SystemPower,
             Self::SetVolume { zone, .. } | Self::StepVolume { zone, .. } => {
                 ControlId::Volume(*zone)
@@ -478,6 +489,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
                 level: ChannelLevel::from_decibels(*decibels).map_err(out_of_range)?,
             }
         }
+        Action::SetSourceValue { source, value } => source_setup_command(*source, value)?,
         Action::SpeakerDistance { channel, raw } => {
             if *raw > MAXIMUM_DISTANCE_RAW {
                 return Err(Refusal::OutOfRange);
@@ -516,6 +528,35 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         }
     };
     check_step(&command, loud, &model.state)?;
+    Ok(command)
+}
+
+/// A name is checked again here: the draft keeps it as typed.
+fn source_setup_command(source: KnownSource, value: &InputValue) -> Result<Command, Refusal> {
+    let source = Source::Known(source);
+    let command = match value {
+        InputValue::Name(name) => Command::SetSourceName {
+            source,
+            name: SourceName::new(name).map_err(|_| Refusal::OutOfRange)?,
+        },
+        InputValue::Used(used) => Command::SetSourceUsage {
+            source,
+            used: *used,
+        },
+        InputValue::Connector(kind, connector) => Command::SetSourceConnector {
+            source,
+            kind: *kind,
+            connector: *connector,
+        },
+        InputValue::InputMode(mode) => Command::SetSourceInputMode {
+            source,
+            mode: mode.clone(),
+        },
+        InputValue::Level(decibels) => Command::SetSourceLevel {
+            source,
+            decibels: *decibels,
+        },
+    };
     Ok(command)
 }
 
