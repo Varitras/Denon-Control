@@ -1,0 +1,160 @@
+//! The Web Control Inputs pages of the X3800H (read 2026-10-19): what Telnet does not tell.
+
+use denon_protocol::{
+    Connector, ConnectorKind, InputDefaults, InputField, InputSetupPage, Source, SourceInputMode,
+    input_defaults_request, parse_input_setup, parse_xml_tree,
+};
+
+fn page() -> InputSetupPage {
+    let read = |name: &str| {
+        let path = format!("{}/tests/fixtures/http/{name}", env!("CARGO_MANIFEST_DIR"));
+        parse_xml_tree(&std::fs::read_to_string(path).expect("fixture")).expect("xml")
+    };
+    parse_input_setup(
+        &read("ajax_inputs_2_x3800h.xml"),
+        &read("ajax_inputs_3_x3800h.xml"),
+        &read("ajax_inputs_4_x3800h.xml"),
+    )
+    .expect("the recorded pages parse")
+}
+
+fn source(page: &InputSetupPage, token: &str) -> denon_protocol::InputPageSource {
+    page.sources
+        .iter()
+        .find(|entry| entry.source == Source::from_token(token))
+        .cloned()
+        .unwrap_or_else(|| panic!("{token} missing"))
+}
+
+#[test]
+fn the_recorded_pages_give_every_source_in_the_rename_order() {
+    let tokens: Vec<String> = page()
+        .sources
+        .iter()
+        .map(|entry| entry.source.to_string())
+        .collect();
+    assert_eq!(
+        tokens,
+        [
+            "SAT/CBL", "MPLAY", "BD", "GAME1", "AUX1", "AUX2", "TV", "CD", "PHONO", "TUNER"
+        ]
+    );
+}
+
+#[test]
+fn the_pages_give_columns_limit_and_default_names() {
+    let page = page();
+    assert_eq!(
+        page.columns,
+        [
+            ConnectorKind::Hdmi,
+            ConnectorKind::Digital,
+            ConnectorKind::Analog
+        ]
+        .into()
+    );
+    assert_eq!(page.name_limit, 16);
+    assert_eq!(source(&page, "MPLAY").default_name, "Media Player");
+}
+
+#[test]
+fn web_list_items_map_to_connectors() {
+    let page = page();
+    assert_eq!(
+        page.choices[&ConnectorKind::Hdmi],
+        [
+            Connector::Off,
+            Connector::Hdmi(1),
+            Connector::Hdmi(2),
+            Connector::Hdmi(3),
+            Connector::Hdmi(4),
+            Connector::Hdmi(5),
+            Connector::Hdmi(6)
+        ]
+    );
+    assert_eq!(
+        page.choices[&ConnectorKind::Digital],
+        [
+            Connector::Off,
+            Connector::Coaxial(1),
+            Connector::Coaxial(2),
+            Connector::Optical(1),
+            Connector::Optical(2)
+        ]
+    );
+    assert_eq!(page.choices[&ConnectorKind::Analog].len(), 6);
+}
+
+/// TV Audio's HDMI, input mode and hiding are shown only (`display="2"`, hide `3`).
+#[test]
+fn fields_the_receiver_shows_only_are_not_changeable() {
+    let page = page();
+    let tv = source(&page, "TV");
+    assert!(
+        !tv.changeable
+            .contains(&InputField::Connector(ConnectorKind::Hdmi))
+    );
+    assert!(!tv.changeable.contains(&InputField::InputMode));
+    assert!(!tv.changeable.contains(&InputField::Usage));
+    assert!(tv.changeable.contains(&InputField::Name));
+    let aux2 = source(&page, "AUX2");
+    assert!(
+        aux2.changeable
+            .contains(&InputField::Connector(ConnectorKind::Hdmi))
+    );
+    assert!(aux2.changeable.contains(&InputField::Usage));
+}
+
+/// Phono and Tuner are on the rename page only: no connectors, no input mode.
+#[test]
+fn sources_without_connectors_have_only_name_and_usage() {
+    let phono = source(&page(), "PHONO");
+    assert!(phono.input_modes.is_empty());
+    assert!(
+        !phono
+            .changeable
+            .contains(&InputField::Connector(ConnectorKind::Hdmi))
+    );
+}
+
+#[test]
+fn allowed_input_modes_come_from_the_page() {
+    let page = page();
+    assert_eq!(source(&page, "BD").input_modes, [SourceInputMode::Hdmi]);
+    assert!(
+        source(&page, "AUX2")
+            .input_modes
+            .contains(&SourceInputMode::Auto)
+    );
+}
+
+#[test]
+fn unknown_web_index_is_left_out() {
+    let assign = parse_xml_tree(
+        "<InputAssign><Contents><HDMI>3</HDMI></Contents><Source index=\"99\"><Name>X</Name></Source></InputAssign>",
+    )
+    .unwrap();
+    let rename = parse_xml_tree(
+        "<SourceRename><CharacterMax>16</CharacterMax><Source index=\"99\"><Default>X</Default><Rename>X</Rename></Source></SourceRename>",
+    )
+    .unwrap();
+    let hide = parse_xml_tree("<HideSources></HideSources>").unwrap();
+    assert!(
+        parse_input_setup(&assign, &rename, &hide)
+            .unwrap()
+            .sources
+            .is_empty()
+    );
+}
+
+#[test]
+fn defaults_requests_are_the_scripts_form() {
+    assert_eq!(
+        input_defaults_request(InputDefaults::Assignment),
+        "type=2&data=%3CSetDefaults%3E%3C%2FSetDefaults%3E"
+    );
+    assert_eq!(
+        input_defaults_request(InputDefaults::Names),
+        "type=3&data=%3CSetDefaults%3E%3C%2FSetDefaults%3E"
+    );
+}
