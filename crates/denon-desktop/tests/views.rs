@@ -24,13 +24,20 @@ use denon_core::{
     BrowseContainer, BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, MusicSourceKind,
     QueueMode, SearchCriterion,
 };
+use denon_core::{
+    Connector, ConnectorKind, InputDefaults, InputField, InputPageSource, InputSetupPage,
+    InputSetupRead, SourceInputMode,
+};
 use denon_desktop::Dashboard;
 use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
 use denon_desktop::cover_image::CoverImage;
 use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::customisation::DEFAULT_HOME;
 use denon_desktop::model::dashboard::DashboardTab;
-use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
+use denon_desktop::model::device::{
+    DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails,
+};
+use denon_desktop::model::inputs::InputValue;
 use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
@@ -41,7 +48,9 @@ use denon_desktop::ui::layout::CARD_WIDTH;
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::Tokens;
 use eframe::egui::accesskit::Toggled;
-use eframe::egui::{Context, Key, PointerButton, Pos2, RawInput, Rect, Role, Theme, Vec2};
+use eframe::egui::{
+    Context, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Role, Theme, Vec2,
+};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -7220,4 +7229,214 @@ fn a_window_without_a_known_place_keeps_its_size() {
     dashboard.store_window();
     let window = load_state(folder.path()).window.expect("a stored window");
     assert_eq!((window.width, window.height), (900.0, 600.0));
+}
+
+/// `living_room` with three sources read for the Inputs window; with `page`, the page's
+/// choices too.
+fn with_inputs(page: bool) -> DeviceModel {
+    let mut model = living_room();
+    for (source, hdmi) in [
+        (KnownSource::SatelliteCable, Connector::Hdmi(1)),
+        (KnownSource::Cd, Connector::Off),
+        (KnownSource::Aux2, Connector::Hdmi(6)),
+    ] {
+        model.state.sources.insert(
+            source.token().to_owned(),
+            SourceInfo {
+                name: Some(source.token().to_owned()),
+                used: Some(true),
+                connectors: BTreeMap::from([(ConnectorKind::Hdmi, hdmi)]),
+                input_mode: Some(SourceInputMode::Auto),
+                level: Some(0),
+            },
+        );
+    }
+    let entry = |source: KnownSource| InputPageSource {
+        source: Source::Known(source),
+        default_name: source.token().to_owned(),
+        changeable: BTreeSet::from([
+            InputField::Name,
+            InputField::Usage,
+            InputField::Connector(ConnectorKind::Hdmi),
+            InputField::InputMode,
+            InputField::Level,
+        ]),
+        input_modes: vec![SourceInputMode::Auto, SourceInputMode::Hdmi],
+    };
+    let page = page.then(|| InputSetupPage {
+        columns: BTreeSet::from([ConnectorKind::Hdmi]),
+        sources: vec![
+            entry(KnownSource::SatelliteCable),
+            entry(KnownSource::Cd),
+            entry(KnownSource::Aux2),
+        ],
+        choices: BTreeMap::from([(
+            ConnectorKind::Hdmi,
+            vec![Connector::Off, Connector::Hdmi(1), Connector::Hdmi(6)],
+        )]),
+        name_limit: 16,
+    });
+    model.input_setup = Some(InputSetupDetails::Read(InputSetupRead { page }));
+    model
+}
+
+fn open_inputs(harness: &mut Harness<'_, Fixture>) {
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Inputs)).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn field(source: &str, text: Text) -> String {
+    format!("{source} {}", english(text))
+}
+
+fn type_name(harness: &mut Harness<'_, Fixture>, source: &str, name: &str) {
+    let label = field(source, Text::InputsName);
+    harness.get_by_label(&label).focus();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.get_by_label(&label).type_text(name);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn the_inputs_window_is_requested_and_lists_every_source() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_inputs(&mut harness);
+    assert_eq!(
+        harness
+            .state_mut()
+            .dashboard
+            .take_input_setup_read_request(),
+        Some(LIVING_ROOM.to_owned())
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsReading))
+            .is_some()
+    );
+    harness.state_mut().devices[0] = with_inputs(true);
+    harness.run_steps(SETTLE_FRAMES);
+    for source in ["SAT/CBL", "CD", "AUX2"] {
+        let label = field(source, Text::InputsName);
+        assert!(harness.query_by_label(&label).is_some(), "{label}");
+    }
+}
+
+#[test]
+fn an_edited_name_counts_as_one_change_and_apply_sends_it() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    assert!(harness.query_by_label("1 change").is_some());
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let sent: Vec<Action> = harness
+        .state_mut()
+        .actions
+        .drain(..)
+        .map(|(_, action)| action)
+        .collect();
+    assert_eq!(
+        sent,
+        [Action::SetSourceValue {
+            source: KnownSource::Aux2,
+            value: InputValue::Name("Player".to_owned()),
+        }]
+    );
+}
+
+#[test]
+fn a_change_the_receiver_did_not_take_shows_not_taken() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotTaken))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_value_changed_on_the_receiver_is_not_sent() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    harness.state_mut().devices[0]
+        .state
+        .sources
+        .get_mut("AUX2")
+        .expect("AUX2")
+        .name = Some("Other".to_owned());
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state_mut().actions.is_empty());
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsChangedOnReceiver))
+            .is_some()
+    );
+}
+
+#[test]
+fn factory_defaults_ask_first() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    harness
+        .get_by_label(english(Text::InputsNamesDefaults))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNamesDefaultsQuestion))
+            .is_some()
+    );
+    assert_eq!(
+        harness.state_mut().dashboard.take_input_defaults_request(),
+        None
+    );
+    harness.get_by_label(english(Text::InputsReset)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state_mut().dashboard.take_input_defaults_request(),
+        Some((LIVING_ROOM.to_owned(), InputDefaults::Names))
+    );
+}
+
+#[test]
+fn closing_with_changes_asks_first() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsDiscardQuestion))
+            .is_some()
+    );
+}
+
+#[test]
+fn without_the_web_control_pages_connectors_are_read_only() {
+    let mut harness = harness(vec![with_inputs(false)], WIDE);
+    open_inputs(&mut harness);
+    assert!(
+        harness
+            .query_by_label(&field("AUX2", Text::InputsName))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label(&field("AUX2", Text::InputsHdmi))
+            .is_none()
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNoPage))
+            .is_some()
+    );
 }
