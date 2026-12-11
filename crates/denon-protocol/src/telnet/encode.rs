@@ -433,9 +433,11 @@ fn encode_line(
             Ok(setting.to_telnet())
         }
         Command::SetSourceName { source, name } => {
+            require_known(source)?;
             Ok(format!("{SOURCE_NAME}{source} {}", name.to_telnet()))
         }
         Command::SetSourceUsage { source, used } => {
+            require_known(source)?;
             let usage = if *used { SOURCE_IN_USE } else { SOURCE_DELETED };
             Ok(format!("{SOURCE_USAGE}{source} {usage}"))
         }
@@ -444,18 +446,21 @@ fn encode_line(
             kind,
             connector,
         } => {
+            require_known(source)?;
             if !connector.fits(*kind) {
                 return Err(unsupported(CONNECTOR_NOT_IN_LIST));
             }
             Ok(format!("{}{source} {}", kind.prefix(), connector.token()))
         }
         Command::SetSourceInputMode { source, mode } => {
+            require_known(source)?;
             if !mode.is_settable() {
                 return Err(unsupported(INPUT_MODE_NOT_MEASURED));
             }
             Ok(format!("{SOURCE_INPUT_MODE}{source} {mode}"))
         }
         Command::SetSourceLevel { source, decibels } => {
+            require_known(source)?;
             require_within(*decibels, &SOURCE_LEVEL_DECIBELS)?;
             Ok(format!(
                 "{SOURCE_LEVEL}{source} {}",
@@ -565,6 +570,15 @@ fn set_volume(
         ));
     }
     Ok(format!("{}{}", volume_prefix(zone), volume.to_telnet()))
+}
+
+/// A source setup line names the source by its token; only the sheet's tokens are sent, so no
+/// text can widen the line ("AUX2 extra" would rename AUX2).
+fn require_known(source: &Source) -> Result<(), ProtocolError> {
+    match source {
+        Source::Known(_) => Ok(()),
+        Source::Unknown(_) => Err(unsupported(SOURCE_NOT_IN_SHEET)),
+    }
 }
 
 fn select_source(zone: Zone, source: &Source) -> Result<String, ProtocolError> {

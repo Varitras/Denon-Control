@@ -52,6 +52,9 @@ const COAXIAL_LABEL: &str = "COAX";
 const OPTICAL_LABEL: &str = "OPT";
 const SET_DEFAULTS: &str = "<SetDefaults></SetDefaults>";
 const INDEX: &str = "index";
+const ASSIGN_ROOT: &str = "InputAssign";
+const RENAME_ROOT: &str = "SourceRename";
+const HIDE_ROOT: &str = "HideSources";
 const DISPLAY: &str = "display";
 
 /// One value of a source in the Inputs window.
@@ -106,6 +109,18 @@ pub fn parse_input_setup(
     rename: &XmlElement,
     hide: &XmlElement,
 ) -> Result<InputSetupPage, ProtocolError> {
+    for (page, root) in [
+        (assign, ASSIGN_ROOT),
+        (rename, RENAME_ROOT),
+        (hide, HIDE_ROOT),
+    ] {
+        if page.name != root {
+            return Err(malformed(format!(
+                "expected an {root} page, got {}",
+                page.name
+            )));
+        }
+    }
     let name_limit = rename
         .child_text("CharacterMax")
         .and_then(|limit| limit.parse().ok())

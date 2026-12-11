@@ -631,10 +631,11 @@ fn source_usage(value: &str) -> Option<StateChange> {
 
 fn source_connector(kind: ConnectorKind, value: &str) -> Option<StateChange> {
     let (source, token) = keyed(value)?;
+    let connector = Connector::parse(token).filter(|connector| connector.fits(kind))?;
     Some(StateChange::SourceConnector {
         source: Source::from_token(source),
         kind,
-        connector: Connector::parse(token)?,
+        connector,
     })
 }
 
