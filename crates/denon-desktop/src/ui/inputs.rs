@@ -17,7 +17,7 @@ use crate::model::action::Action;
 use crate::model::device::{DeviceModel, InputSetupDetails};
 use crate::model::inputs::{
     DraftProblem, FieldKey, InputDraft, InputNote, InputQuestion, InputRow, InputValue,
-    InputWindow, input_rows, shared_with,
+    InputWindow, input_rows, shown_columns,
 };
 use crate::text::{Language, Text, tr};
 
@@ -116,9 +116,7 @@ fn table(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, window:
     let Some(draft) = window.draft.as_mut() else {
         return;
     };
-    let columns: Vec<ConnectorKind> = page
-        .map(|page| page.columns.iter().copied().collect())
-        .unwrap_or_default();
+    let columns = shown_columns(page, draft.rows());
     Grid::new("inputs-table").striped(true).show(ui, |ui| {
         ui.strong(tr(language, Text::InputsSource));
         ui.strong(tr(language, Text::InputsName));
@@ -140,7 +138,7 @@ fn table(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, window:
             mode_cell(ui, language, draft, row, &label);
             show_cell(ui, language, draft, row, &label);
             level_cell(ui, language, draft, row, &label);
-            let shared = shared_notes(language, draft, &rows, row, &columns);
+            let shared = shared_notes(language, draft, row, &columns);
             note_cell(ui, language, window_notes(&window.notes, row), shared);
             ui.end_row();
         }
@@ -384,24 +382,23 @@ fn level_text(decibels: i8) -> String {
     format!("{decibels:+} dB")
 }
 
-/// "also on CBL/SAT" for each connector of the row another source uses as well.
+/// "also on CBL/SAT" for each connector of the row another source uses as well, with the edits
+/// of every row applied.
 fn shared_notes(
     language: Language,
     draft: &InputDraft,
-    rows: &[InputRow],
     row: &InputRow,
     columns: &[ConnectorKind],
 ) -> Vec<String> {
     columns
         .iter()
-        .filter_map(
-            |kind| match draft.value(row.source, InputField::Connector(*kind)) {
-                Some(InputValue::Connector(_, connector)) => Some((*kind, connector)),
-                _ => None,
-            },
-        )
-        .flat_map(|(kind, connector)| shared_with(rows, row.source, kind, connector))
-        .filter_map(|other| rows.iter().find(|candidate| candidate.source == other))
+        .flat_map(|kind| draft.shared_with(row.source, *kind))
+        .filter_map(|other| {
+            draft
+                .rows()
+                .iter()
+                .find(|candidate| candidate.source == other)
+        })
         .map(|other| {
             format!(
                 "{} {}",

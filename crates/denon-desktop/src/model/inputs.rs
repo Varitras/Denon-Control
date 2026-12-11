@@ -129,27 +129,15 @@ fn settable(modes: impl IntoIterator<Item = SourceInputMode>) -> Vec<SourceInput
         .collect()
 }
 
-/// The other sources that use `connector` of `kind`; `Off` is shared by no one.
-pub fn shared_with(
-    rows: &[InputRow],
-    source: KnownSource,
-    kind: ConnectorKind,
-    connector: Connector,
-) -> Vec<KnownSource> {
-    if connector == Connector::Off {
-        return Vec::new();
-    }
-    rows.iter()
-        .filter(|row| row.source != source)
-        .filter(|row| row.connectors.get(&kind) == Some(&connector))
-        .map(|row| row.source)
-        .collect()
-}
-
 /// The connector columns to show: the page's; without it the kinds the receiver reported.
-pub fn shown_columns(page: Option<&InputSetupPage>, _rows: &[InputRow]) -> Vec<ConnectorKind> {
-    page.map(|page| page.columns.iter().copied().collect())
-        .unwrap_or_default()
+pub fn shown_columns(page: Option<&InputSetupPage>, rows: &[InputRow]) -> Vec<ConnectorKind> {
+    if let Some(page) = page {
+        return page.columns.iter().copied().collect();
+    }
+    ConnectorKind::ALL
+        .into_iter()
+        .filter(|kind| rows.iter().any(|row| row.connectors.contains_key(kind)))
+        .collect()
 }
 
 /// Why an edit cannot be applied.
@@ -183,9 +171,22 @@ impl InputDraft {
         }
     }
 
-    /// The other sources that use, with the edits applied, the connector `source` has.
-    pub fn shared_with(&self, _source: KnownSource, _kind: ConnectorKind) -> Vec<KnownSource> {
-        Vec::new()
+    /// The other sources that use, with the edits applied, the connector `source` has; `Off`
+    /// is shared by no one.
+    pub fn shared_with(&self, source: KnownSource, kind: ConnectorKind) -> Vec<KnownSource> {
+        let field = InputField::Connector(kind);
+        let connector = match self.value(source, field) {
+            Some(InputValue::Connector(_, connector)) if connector != Connector::Off => connector,
+            _ => return Vec::new(),
+        };
+        self.base
+            .iter()
+            .map(|row| row.source)
+            .filter(|other| *other != source)
+            .filter(|other| {
+                self.value(*other, field) == Some(InputValue::Connector(kind, connector))
+            })
+            .collect()
     }
 
     pub fn rows(&self) -> &[InputRow] {
@@ -204,8 +205,18 @@ impl InputDraft {
         self.edits.contains_key(&(source, field))
     }
 
+    /// Edits that would send something: a name that differs from the read one only by spaces
+    /// at its ends is still being typed, not a change.
     pub fn changes_count(&self) -> usize {
-        self.edits.len()
+        self.edits
+            .iter()
+            .filter(|(key, value)| self.sends(key, value))
+            .count()
+    }
+
+    fn sends(&self, (source, field): &FieldKey, value: &InputValue) -> bool {
+        let read = self.base_row(*source).and_then(|row| row.value(*field));
+        !matches_sent(value, read.as_ref())
     }
 
     /// Records an edit; one back to the value read removes it. A name is kept as typed, so the
@@ -221,12 +232,8 @@ impl InputDraft {
         {
             return Err(DraftProblem::LevelOutOfRange);
         }
-        let read = row.value(field);
-        let unchanged = match (&value, &read) {
-            (InputValue::Name(typed), Some(InputValue::Name(name))) => typed.trim() == name,
-            _ => Some(&value) == read.as_ref(),
-        };
-        if unchanged {
+        // The text is kept exactly as typed; `sends` decides what goes out.
+        if row.value(field).as_ref() == Some(&value) {
             self.edits.remove(&(source, field));
             return Ok(());
         }
@@ -238,6 +245,7 @@ impl InputDraft {
     pub fn problems(&self) -> Vec<(FieldKey, DraftProblem)> {
         self.edits
             .iter()
+            .filter(|(key, value)| self.sends(key, value))
             .filter_map(|(key, value)| match value {
                 InputValue::Name(name) => SourceName::new(name.as_str())
                     .err()
@@ -262,6 +270,9 @@ impl InputDraft {
             stale: Vec::new(),
         };
         for key in keys {
+            if !self.sends(key, &self.edits[key]) {
+                continue;
+            }
             let (source, field) = *key;
             let read = self.base_row(source).and_then(|row| row.value(field));
             let now = current
@@ -550,12 +561,21 @@ mod tests {
 
     #[test]
     fn a_connector_used_twice_names_the_other_source() {
-        let rows = input_rows(&state(), Some(&page()));
-        assert_eq!(
-            shared_with(&rows, AUX2, ConnectorKind::Hdmi, Connector::Hdmi(1)),
-            [SAT]
-        );
-        assert!(shared_with(&rows, AUX2, ConnectorKind::Hdmi, Connector::Off).is_empty());
+        let mut draft = draft();
+        draft
+            .set(
+                AUX2,
+                InputValue::Connector(ConnectorKind::Hdmi, Connector::Hdmi(1)),
+            )
+            .unwrap();
+        assert_eq!(draft.shared_with(AUX2, ConnectorKind::Hdmi), [SAT]);
+        draft
+            .set(
+                AUX2,
+                InputValue::Connector(ConnectorKind::Hdmi, Connector::Off),
+            )
+            .unwrap();
+        assert!(draft.shared_with(AUX2, ConnectorKind::Hdmi).is_empty());
     }
 
     #[test]
