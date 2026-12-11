@@ -298,6 +298,7 @@ texts! {
     InputsShow => ("Anzeigen", "Show"),
     InputsLevel => ("Pegel", "Level"),
     InputsAlsoOn => ("auch bei", "also on"),
+    InputsNoConnector => ("Keiner", "None"),
     InputsChange => ("Änderung", "change"),
     InputsChanges => ("Änderungen", "changes"),
     Apply => ("Übernehmen", "Apply"),

@@ -12,7 +12,7 @@ use eframe::egui::{
 };
 
 use super::theme::Tokens;
-use super::widgets::notice_line;
+use super::widgets::{UNKNOWN_VALUE, notice_line};
 use crate::model::action::Action;
 use crate::model::device::{DeviceModel, InputSetupDetails};
 use crate::model::inputs::{
@@ -30,7 +30,6 @@ const NAME_FIELD_WIDTH: f32 = 140.0;
 const CHOICE_WIDTH: f32 = 80.0;
 const EDITED_STROKE_WIDTH: f32 = 1.5;
 const EDITED_STROKE_MARGIN: f32 = 1.0;
-const OFF_TEXT: &str = "–";
 
 /// What the window reports for one frame.
 pub struct InputsResponse {
@@ -56,15 +55,20 @@ pub fn show(
         ui.strong(&model.name);
         ui.add_space(SECTION_GAP);
         let read = match &model.input_setup {
-            None | Some(InputSetupDetails::Reading) => {
+            Some(InputSetupDetails::Read(read)) if window.has_own_read() => read,
+            Some(InputSetupDetails::Reading) => {
+                window.reading();
                 ui.label(tr(language, Text::InputsReading));
                 return close_button(ui, language);
             }
-            Some(InputSetupDetails::Failed) => {
+            Some(InputSetupDetails::Failed) if window.has_own_read() => {
                 ui.label(tr(language, Text::InputsUnavailable));
                 return close_button(ui, language);
             }
-            Some(InputSetupDetails::Read(read)) => read,
+            _ => {
+                ui.label(tr(language, Text::InputsReading));
+                return close_button(ui, language);
+            }
         };
         let page = read.page.as_ref();
         let current = input_rows(&model.state, page);
@@ -131,12 +135,13 @@ fn table(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, window:
             ui.label(&label);
             name_cell(ui, language, draft, row, &label, page);
             for kind in &columns {
-                connector_cell(ui, language, draft, &rows, row, &label, *kind, page);
+                connector_cell(ui, language, draft, row, &label, *kind, page);
             }
             mode_cell(ui, language, draft, row, &label);
             show_cell(ui, language, draft, row, &label);
             level_cell(ui, language, draft, row, &label);
-            note_cell(ui, language, window_notes(&window.notes, row));
+            let shared = shared_notes(language, draft, &rows, row, &columns);
+            note_cell(ui, language, window_notes(&window.notes, row), shared);
             ui.end_row();
         }
     });
@@ -217,12 +222,10 @@ fn name_cell(
     mark_edited(ui, &response, draft.is_edited(row.source, InputField::Name));
 }
 
-#[allow(clippy::too_many_arguments)]
 fn connector_cell(
     ui: &mut Ui,
     language: Language,
     draft: &mut InputDraft,
-    rows: &[InputRow],
     row: &InputRow,
     label: &str,
     kind: ConnectorKind,
@@ -233,7 +236,10 @@ fn connector_cell(
         Some(InputValue::Connector(_, connector)) => Some(connector),
         _ => None,
     };
-    let text = current.map_or_else(|| OFF_TEXT.to_owned(), connector_text);
+    let text = current.map_or_else(
+        || UNKNOWN_VALUE.to_owned(),
+        |connector| connector_text(language, connector),
+    );
     let choices = page
         .and_then(|page| page.choices.get(&kind))
         .cloned()
@@ -251,7 +257,7 @@ fn connector_cell(
             for connector in choices {
                 let selected = Some(connector) == current;
                 if ui
-                    .selectable_label(selected, connector_text(connector))
+                    .selectable_label(selected, connector_text(language, connector))
                     .clicked()
                 {
                     chosen = Some(connector);
@@ -263,22 +269,12 @@ fn connector_cell(
         let _ = draft.set(row.source, InputValue::Connector(kind, connector));
     }
     mark_edited(ui, &response, draft.is_edited(row.source, field));
-    if let Some(connector) = current {
-        let others = shared_with(rows, row.source, kind, connector);
-        if !others.is_empty() {
-            let names: Vec<&str> = others.iter().map(|source| source.token()).collect();
-            response.on_hover_text(format!(
-                "{} {}",
-                tr(language, Text::InputsAlsoOn),
-                names.join(", ")
-            ));
-        }
-    }
 }
 
-fn connector_text(connector: Connector) -> String {
+/// "None" for no connector, so it cannot be taken for a value not read yet (`UNKNOWN_VALUE`).
+fn connector_text(language: Language, connector: Connector) -> String {
     match connector {
-        Connector::Off => OFF_TEXT.to_owned(),
+        Connector::Off => tr(language, Text::InputsNoConnector).to_owned(),
         other => other.token(),
     }
 }
@@ -290,10 +286,10 @@ fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &Inpu
     };
     let text = current
         .as_ref()
-        .map_or_else(|| OFF_TEXT.to_owned(), SourceInputMode::to_string);
+        .map_or_else(|| UNKNOWN_VALUE.to_owned(), SourceInputMode::to_string);
     let can_choose = row.editable.contains(&InputField::InputMode)
         && !row.settable_modes.is_empty()
-        && current.as_ref().is_none_or(SourceInputMode::is_settable);
+        && current.as_ref().is_some_and(SourceInputMode::is_settable);
     if !can_choose {
         ui.label(text);
         return;
@@ -352,7 +348,7 @@ fn level_cell(
         Some(InputValue::Level(decibels)) => Some(decibels),
         _ => None,
     };
-    let text = current.map_or_else(|| OFF_TEXT.to_owned(), level_text);
+    let text = current.map_or_else(|| UNKNOWN_VALUE.to_owned(), level_text);
     if !row.editable.contains(&InputField::Level) || current.is_none() {
         ui.label(text);
         return;
@@ -388,19 +384,52 @@ fn level_text(decibels: i8) -> String {
     format!("{decibels:+} dB")
 }
 
-fn note_cell(ui: &mut Ui, language: Language, notes: Vec<InputNote>) {
-    let tokens = Tokens::get(ui.ctx());
-    let mut texts: Vec<&str> = notes
-        .into_iter()
-        .map(|note| match note {
-            InputNote::NotTaken => tr(language, Text::InputsNotTaken),
-            InputNote::ChangedOnReceiver => tr(language, Text::InputsChangedOnReceiver),
+/// "also on CBL/SAT" for each connector of the row another source uses as well.
+fn shared_notes(
+    language: Language,
+    draft: &InputDraft,
+    rows: &[InputRow],
+    row: &InputRow,
+    columns: &[ConnectorKind],
+) -> Vec<String> {
+    columns
+        .iter()
+        .filter_map(
+            |kind| match draft.value(row.source, InputField::Connector(*kind)) {
+                Some(InputValue::Connector(_, connector)) => Some((*kind, connector)),
+                _ => None,
+            },
+        )
+        .flat_map(|(kind, connector)| shared_with(rows, row.source, kind, connector))
+        .filter_map(|other| rows.iter().find(|candidate| candidate.source == other))
+        .map(|other| {
+            format!(
+                "{} {}",
+                tr(language, Text::InputsAlsoOn),
+                source_label(other)
+            )
         })
-        .collect();
-    texts.dedup();
-    for text in texts {
-        ui.label(RichText::new(text).color(tokens.warning));
-    }
+        .collect()
+}
+
+fn note_cell(ui: &mut Ui, language: Language, notes: Vec<InputNote>, shared: Vec<String>) {
+    let tokens = Tokens::get(ui.ctx());
+    ui.vertical(|ui| {
+        let mut texts: Vec<&str> = notes
+            .into_iter()
+            .map(|note| match note {
+                InputNote::NotTaken => tr(language, Text::InputsNotTaken),
+                InputNote::ChangedOnReceiver => tr(language, Text::InputsChangedOnReceiver),
+            })
+            .collect();
+        texts.dedup();
+        for text in texts {
+            ui.label(RichText::new(text).color(tokens.warning));
+        }
+        for text in shared {
+            ui.label(RichText::new(text).color(tokens.text_faint));
+        }
+    });
 }
 
 fn problem_text(problem: DraftProblem) -> Text {

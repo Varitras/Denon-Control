@@ -95,18 +95,10 @@ pub fn input_rows(state: &ReceiverState, page: Option<&InputSetupPage>) -> Vec<I
             .filter(|(_, info)| info.name.is_some())
             .filter_map(|(token, _)| known(&Source::from_token(token)))
             .map(|source| {
+                // Which modes a source may take only the page tells.
                 let mut row = row(source);
-                row.editable = BTreeSet::from([
-                    InputField::Name,
-                    InputField::Usage,
-                    InputField::InputMode,
-                    InputField::Level,
-                ]);
-                row.settable_modes = settable([
-                    SourceInputMode::Auto,
-                    SourceInputMode::Hdmi,
-                    SourceInputMode::Earc,
-                ]);
+                row.editable =
+                    BTreeSet::from([InputField::Name, InputField::Usage, InputField::Level]);
                 row
             })
             .collect();
@@ -335,6 +327,9 @@ pub struct InputWindow {
     pub notes: BTreeMap<FieldKey, InputNote>,
     pub question: Option<InputQuestion>,
     applying: Option<Applying>,
+    /// A read began after the window opened; until then the model may still hold the answer
+    /// of an earlier opening.
+    read_seen: bool,
 }
 
 impl InputWindow {
@@ -361,6 +356,19 @@ impl InputWindow {
         if self.draft.is_none() {
             self.draft = Some(InputDraft::new(current));
         }
+    }
+
+    /// The model reads the source setup (opening, reconnect, factory reset): the draft is
+    /// dropped and starts again from the answer.
+    pub fn reading(&mut self) {
+        self.read_seen = true;
+        self.draft = None;
+        self.applying = None;
+    }
+
+    /// Whether the read the model holds belongs to this opening.
+    pub fn has_own_read(&self) -> bool {
+        self.read_seen
     }
 
     pub fn is_applying(&self) -> bool {

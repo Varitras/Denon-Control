@@ -91,8 +91,13 @@ impl Session {
                     return;
                 };
                 model.apply(&event, || snapshot);
-                if model.take_speaker_setup_reread() {
+                let speaker_setup = model.take_speaker_setup_reread();
+                let input_setup = model.take_input_setup_reread();
+                if speaker_setup {
                     self.read_speaker_setup(&device);
+                }
+                if input_setup {
+                    self.read_input_setup(&device);
                 }
             }
             BridgeMessage::Resync { device } => {

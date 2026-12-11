@@ -115,6 +115,9 @@ pub struct DeviceModel {
     pub speaker_setup_details: Option<SpeakerSetupDetails>,
     /// Read when the Inputs window opens.
     pub input_setup: Option<InputSetupDetails>,
+    /// A reconnect emptied the source lists of a read input setup; see
+    /// `take_input_setup_reread`.
+    input_setup_reread: bool,
     /// A reconnect emptied a speaker setup that was read; see `take_speaker_setup_reread`.
     speaker_setup_reread: bool,
     /// Read on demand only; `None` while the library dialog is closed.
@@ -153,6 +156,7 @@ impl DeviceModel {
             dirac_details: None,
             speaker_setup_details: None,
             input_setup: None,
+            input_setup_reread: false,
             speaker_setup_reread: false,
             library: None,
             sources: None,
@@ -235,6 +239,9 @@ impl DeviceModel {
         if back_online && self.speaker_setup_details.is_some() {
             self.speaker_setup_reread = true;
         }
+        if back_online && self.input_setup.is_some() {
+            self.input_setup_reread = true;
+        }
         // A notice answers a request of the lost connection; the controls are live again.
         if back_online {
             self.notice = None;
@@ -260,7 +267,7 @@ impl DeviceModel {
     /// the state or the speaker preset was switched. Answered once; seen while handling events, so also with the window minimised.
     /// Whether a reconnect emptied the source lists of an open Inputs window; answered once.
     pub fn take_input_setup_reread(&mut self) -> bool {
-        false
+        std::mem::take(&mut self.input_setup_reread)
     }
 
     pub fn take_speaker_setup_reread(&mut self) -> bool {
