@@ -655,6 +655,11 @@ impl Dashboard {
         self.input_setup_read_requested.take()
     }
 
+    /// The device whose Inputs window closed since the last call.
+    pub fn take_input_setup_close(&mut self) -> Option<String> {
+        None
+    }
+
     /// A factory reset the Inputs window confirmed since the last call, with its device.
     pub fn take_input_defaults_request(&mut self) -> Option<(String, InputDefaults)> {
         self.input_defaults_requested.take()

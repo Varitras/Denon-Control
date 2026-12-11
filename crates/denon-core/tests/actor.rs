@@ -2122,6 +2122,26 @@ async fn input_defaults_go_out_as_the_receivers_own_request() {
     );
 }
 
+/// A reset confirmed after Telnet dropped went out over HTTP although the receiver was shown
+/// unreachable.
+#[tokio::test(start_paused = true)]
+async fn input_defaults_are_not_sent_while_the_receiver_is_not_online() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.drop_connections();
+    wait_for(
+        &mut events,
+        |event| matches!(event, Event::Connection(state) if *state != ConnectionState::Online),
+    )
+    .await;
+    assert!(
+        handle
+            .set_input_defaults(InputDefaults::Names)
+            .await
+            .is_err()
+    );
+    assert!(receiver.input_set_requests().is_empty());
+}
+
 /// The receiver echoes a level set only for the playing source (2026-12-11), so a level set
 /// for another source ended unconfirmed although the receiver took it.
 #[tokio::test(start_paused = true)]

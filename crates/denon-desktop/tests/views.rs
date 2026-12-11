@@ -25,7 +25,7 @@ use denon_core::{
     QueueMode, SearchCriterion,
 };
 use denon_core::{
-    Connector, ConnectorKind, InputDefaults, InputField, InputPageSource, InputSetupPage,
+    Connector, ConnectorKind, Event, InputDefaults, InputField, InputPageSource, InputSetupPage,
     InputSetupRead, SourceInputMode,
 };
 use denon_desktop::Dashboard;
@@ -7276,21 +7276,44 @@ fn with_inputs(page: bool) -> DeviceModel {
         )]),
         name_limit: 16,
     });
-    model.input_setup = Some(InputSetupDetails::Read(InputSetupRead { page }));
+    let read = model.start_input_setup_read();
+    model.answer_input_setup_read(read, InputSetupDetails::Read(InputSetupRead { page }));
     model
 }
 
-/// Opens the window and delivers a fresh read, as the app does: reading first, then the
-/// answer the test model holds.
+/// Opens the window and answers a fresh read with what the test model holds, in the same frame
+/// gap as the app can: the read starts after the click and is answered before the next frame.
 fn open_inputs(harness: &mut Harness<'_, Fixture>) {
     harness.get_by_label(english(Text::DeviceMenu)).click();
     harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::Inputs)).click();
-    let answer = harness.state_mut().devices[0].input_setup.take();
-    harness.state_mut().devices[0].input_setup = Some(InputSetupDetails::Reading);
+    answer_inputs_again(harness);
+}
+
+fn answer_inputs_again(harness: &mut Harness<'_, Fixture>) {
+    harness.step();
+    let model = &mut harness.state_mut().devices[0];
+    let answer = model
+        .input_setup()
+        .cloned()
+        .expect("a test model with a read");
+    let read = model.start_input_setup_read();
+    model.answer_input_setup_read(read, answer);
     harness.run_steps(SETTLE_FRAMES);
-    harness.state_mut().devices[0].input_setup = answer;
-    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Hands the window's actions to the model, as the app does, so they are pending.
+fn submit_sent(harness: &mut Harness<'_, Fixture>) -> Vec<Action> {
+    let sent: Vec<Action> = harness
+        .state_mut()
+        .actions
+        .drain(..)
+        .map(|(_, action)| action)
+        .collect();
+    for action in &sent {
+        let _ = harness.state_mut().devices[0].submit(action, 0.0, false);
+    }
+    sent
 }
 
 fn field(source: &str, text: Text) -> String {
@@ -7537,4 +7560,124 @@ fn without_the_pages_the_reported_connectors_are_shown() {
     let mut harness = harness(vec![with_inputs(false)], WIDE);
     open_inputs(&mut harness);
     assert!(harness.query_by_label("HD6").is_some());
+}
+
+/// Two changes go out one after the other: the second only once the first was answered.
+#[test]
+fn apply_sends_one_change_at_a_time() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    type_name(&mut harness, "CD", "Disc");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(submit_sent(&mut harness).len(), 1);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.state_mut().actions.is_empty(),
+        "the first is still pending"
+    );
+}
+
+/// Cancel and Discard closed the window while sent changes kept arriving: the question now says
+/// what is already on its way, and the rest is not sent.
+#[test]
+fn closing_while_applying_stops_what_is_not_sent_yet() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    type_name(&mut harness, "CD", "Disc");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    submit_sent(&mut harness);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsStopQuestion))
+            .is_some()
+    );
+    harness.get_by_label(english(Text::InputsStop)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(&field("CD", Text::InputsName))
+            .is_none(),
+        "closed"
+    );
+    harness.state_mut().devices[0] = with_inputs(true);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.state_mut().actions.is_empty(),
+        "the second change was not sent"
+    );
+}
+
+/// A name typed while an earlier change was pending vanished when that change was answered.
+#[test]
+fn the_table_cannot_be_edited_while_applying() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    submit_sent(&mut harness);
+    let disabled = harness
+        .get_by_label(&field("CD", Text::InputsName))
+        .accesskit_node()
+        .is_disabled();
+    assert!(disabled);
+}
+
+/// A note of an earlier Apply stayed beside the values of a new read.
+#[test]
+fn a_new_read_clears_the_notes_of_the_last_apply() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotTaken))
+            .is_some()
+    );
+    answer_inputs_again(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotTaken))
+            .is_none()
+    );
+}
+
+/// A reset confirmed after the connection dropped still went out.
+#[test]
+fn a_reset_is_not_confirmed_while_the_receiver_is_unreachable() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    harness
+        .get_by_label(english(Text::InputsNamesDefaults))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let lost = || -> Snapshot { unreachable!("connection events carry no state") };
+    harness.state_mut().devices[0].apply(&Event::Connection(ConnectionState::Disconnected), lost);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(english(Text::InputsReset)).is_none());
+    assert_eq!(
+        harness.state_mut().dashboard.take_input_defaults_request(),
+        None
+    );
+}
+
+/// After closing, a reconnect read the inputs again for a window no longer open.
+#[test]
+fn closing_the_window_ends_its_reads() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state_mut().dashboard.take_input_setup_close(),
+        Some(LIVING_ROOM.to_owned())
+    );
 }

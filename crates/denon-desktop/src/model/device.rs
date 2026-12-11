@@ -265,6 +265,25 @@ impl DeviceModel {
 
     /// Whether the speaker setup must be read again: it was read before and a reconnect emptied
     /// the state or the speaker preset was switched. Answered once; seen while handling events, so also with the window minimised.
+    /// The state of the Inputs read.
+    pub fn input_setup(&self) -> Option<&InputSetupDetails> {
+        self.input_setup.as_ref()
+    }
+
+    /// Starts a read; returns its number.
+    pub fn start_input_setup_read(&mut self) -> u64 {
+        self.input_setup = Some(InputSetupDetails::Reading);
+        0
+    }
+
+    /// The answer of read `read`.
+    pub fn answer_input_setup_read(&mut self, _read: u64, answer: InputSetupDetails) {
+        self.input_setup = Some(answer);
+    }
+
+    /// The window closed: no more reads for it.
+    pub fn forget_input_setup(&mut self) {}
+
     /// Whether a reconnect emptied the source lists of an open Inputs window; answered once.
     pub fn take_input_setup_reread(&mut self) -> bool {
         std::mem::take(&mut self.input_setup_reread)
@@ -1046,7 +1065,8 @@ mod tests {
     #[test]
     fn the_input_setup_is_read_again_after_a_reconnect() {
         let mut model = online_model();
-        model.input_setup = Some(InputSetupDetails::Read(InputSetupRead { page: None }));
+        let read = model.start_input_setup_read();
+        model.answer_input_setup_read(read, InputSetupDetails::Read(InputSetupRead { page: None }));
         let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
         model.apply(
             &Event::Connection(ConnectionState::Disconnected),
@@ -1056,6 +1076,24 @@ mod tests {
         model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
         assert!(model.take_input_setup_reread());
         assert!(!model.take_input_setup_reread(), "asked once");
+    }
+
+    /// A window that closed asked for nothing more: a reconnect read its inputs again anyway,
+    /// and a late answer of an older read could land in a new opening.
+    #[test]
+    fn a_forgotten_input_setup_is_not_read_again_and_late_answers_are_dropped() {
+        let mut model = online_model();
+        let read = model.start_input_setup_read();
+        model.forget_input_setup();
+        model.answer_input_setup_read(read, InputSetupDetails::Read(InputSetupRead { page: None }));
+        assert_eq!(model.input_setup(), None, "a late answer");
+        let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(!model.take_input_setup_reread());
     }
 
     /// Write probe 2026-10-25: `SPPR 2` loads another speaker configuration, so the present
