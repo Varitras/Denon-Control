@@ -1087,6 +1087,41 @@ mod tests {
         assert_eq!(answer(&mut state, "MU?"), ["MUON"]);
     }
 
+    /// Measured 2026-12-11: a source list set is answered with the whole list, and a connector
+    /// another source uses is taken by both.
+    #[test]
+    fn source_list_sets_echo_the_whole_list() {
+        let mut state = state(SimulatorProfile::X3800h);
+        let answer_lines = answer(&mut state, "SSHDMAUX2 HD1");
+        for line in ["SSHDMAUX2 HD1", "SSHDMSAT/CBL HD1", "SSHDM END"] {
+            assert!(
+                answer_lines.iter().any(|known| known == line),
+                "{line}: {answer_lines:?}"
+            );
+        }
+        assert!(answer(&mut state, "SSHDM ?").contains(&"SSHDMAUX2 HD1".to_owned()));
+    }
+
+    /// Measured 2026-12-11: a level set is echoed only for the playing source.
+    #[test]
+    fn level_set_is_silent_unless_the_source_plays() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert!(answer(&mut state, "SSSLVAUX2 51").is_empty());
+        assert!(answer(&mut state, "SSSLV ?").contains(&"SSSLVAUX2 51".to_owned()));
+        assert!(answer(&mut state, "SSSLVTV 51").contains(&"SSSLVTV 51".to_owned()));
+    }
+
+    /// Measured 2026-12-11: a longer name is cut to 16 characters without a note.
+    #[test]
+    fn a_long_name_is_cut_to_sixteen_characters() {
+        let mut state = state(SimulatorProfile::X3800h);
+        let lines = answer(&mut state, "SSFUNAUX2 ABCDEFGHIJKLMNOPQRS");
+        assert!(
+            lines.contains(&"SSFUNAUX2 ABCDEFGHIJKLMNOP".to_owned()),
+            "{lines:?}"
+        );
+    }
+
     /// Measured 2026-10-25: speaker setup sets are echoed; a tactile transducer set answers the
     /// whole block.
     #[test]
