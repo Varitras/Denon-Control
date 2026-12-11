@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use denon_protocol::{
     ChannelLevel, DeviceDetail, DeviceDetailKind, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
-    SETTABLE_ZONE2_SETTINGS, SoundDetailKind, SoundMode, Source, SpeakerSetupLine, StateChange,
-    Volume, Zone, Zone2Setting, parse_line,
+    SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SoundDetailKind, SoundMode, Source,
+    SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting, parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -106,6 +106,14 @@ const WRONG_LIMIT_LINE: &str = "MVMAX 98";
 /// 4.424 s); the simulator sends the first line at once and the rest after this.
 const SETUP_LIST_TAIL: Duration = Duration::from_millis(400);
 const SETUP_LIST_QUERIES: [&str; 4] = ["SSLEV ?", "SSSDE ?", "SSCFR ?", "SSTTR ?"];
+const SOURCE_NAME_FAMILY: &str = "SSFUN";
+const SOURCE_USAGE_FAMILY: &str = "SSSOD";
+const SOURCE_INPUT_MODE_FAMILY: &str = "SSIPM";
+const SOURCE_LEVEL_FAMILY: &str = "SSSLV";
+const SOURCE_IN_USE: &str = "USE";
+const SOURCE_DELETED: &str = "DEL";
+/// `SSSLV` raw value of 0 dB.
+const SOURCE_LEVEL_ZERO: i8 = 50;
 const STEP_UP_SUFFIX: &str = " UP";
 const STEP_DOWN_SUFFIX: &str = " DOWN";
 const CHANNEL_STEP_DECIBELS: f32 = 0.5;
@@ -643,6 +651,9 @@ impl TelnetState {
         if let StateChange::DeviceDetail(detail) = change {
             return self.apply_device_detail(*detail, change, line);
         }
+        if let Some(lines) = self.apply_source_setup(change) {
+            return Some(lines);
+        }
         let prefix = match change {
             StateChange::Lfe(_) => LFE_PREFIX,
             StateChange::DiracActiveSlot(_) => DIRAC_PREFIX,
@@ -688,6 +699,50 @@ impl TelnetState {
             return Some(self.static_answer(ZONE2_CHANNEL_LEVEL_PREFIX));
         }
         Some(vec![line.to_owned()])
+    }
+
+    /// Measured 2026-12-11: a source list set is answered with the whole list; a level set only
+    /// when the source plays. A used connector is taken by both sources, and a name is cut to
+    /// 16 characters and padded to them.
+    fn apply_source_setup(&mut self, change: &StateChange) -> Option<Vec<String>> {
+        let (family, source, value) = match change {
+            StateChange::SourceName { source, name } => {
+                let cut: String = name.chars().take(SOURCE_NAME_LIMIT).collect();
+                (
+                    SOURCE_NAME_FAMILY,
+                    source,
+                    format!("{cut:<SOURCE_NAME_LIMIT$}"),
+                )
+            }
+            StateChange::SourceUsage { source, used } => {
+                let usage = if *used { SOURCE_IN_USE } else { SOURCE_DELETED };
+                (SOURCE_USAGE_FAMILY, source, usage.to_owned())
+            }
+            StateChange::SourceConnector {
+                source,
+                kind,
+                connector,
+            } => (kind.prefix(), source, connector.token()),
+            StateChange::SourceInputMode { source, mode } => {
+                (SOURCE_INPUT_MODE_FAMILY, source, mode.to_string())
+            }
+            StateChange::SourceLevel { source, decibels } => (
+                SOURCE_LEVEL_FAMILY,
+                source,
+                (SOURCE_LEVEL_ZERO + decibels).to_string(),
+            ),
+            _ => return None,
+        };
+        self.replace_static(
+            &format!("{family}{source} "),
+            &format!("{family}{source} {value}"),
+        );
+        let is_level = family == SOURCE_LEVEL_FAMILY;
+        let plays = self.zone(Zone::Main).source.as_ref() == Some(source);
+        if is_level && !plays {
+            return Some(Vec::new());
+        }
+        Some(self.static_answer(family))
     }
 
     /// Measured 2026-10-25: each settable detail is echoed; `BTTX ON/OFF` is followed by the
