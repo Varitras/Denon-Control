@@ -1,0 +1,517 @@
+//! The device menu's "Inputs…": per source the name, the connectors, the input mode, whether it
+//! is shown and its level, as a table. Edits are collected and sent with Apply. Draws the model
+//! (`model::inputs`) and reports what the user asked for.
+
+use denon_core::{
+    Connector, ConnectorKind, InputDefaults, InputField, InputSetupPage, SOURCE_LEVEL_DECIBELS,
+    SourceInputMode, SourceNameProblem,
+};
+use eframe::egui::{
+    self, ComboBox, Context, Grid, Id, Modal, Response, RichText, Role, ScrollArea, Stroke,
+    TextEdit, Ui, WidgetInfo,
+};
+
+use super::theme::Tokens;
+use super::widgets::notice_line;
+use crate::model::action::Action;
+use crate::model::device::{DeviceModel, InputSetupDetails};
+use crate::model::inputs::{
+    DraftProblem, FieldKey, InputDraft, InputNote, InputQuestion, InputRow, InputValue,
+    InputWindow, input_rows, shared_with,
+};
+use crate::text::{Language, Text, tr};
+
+const MODAL_ID: &str = "inputs";
+const QUESTION_ID: &str = "inputs-question";
+const MODAL_MINIMUM_WIDTH: f32 = 720.0;
+const LIST_MAXIMUM_HEIGHT: f32 = 480.0;
+const SECTION_GAP: f32 = 12.0;
+const NAME_FIELD_WIDTH: f32 = 140.0;
+const EDITED_STROKE_WIDTH: f32 = 1.5;
+const EDITED_STROKE_MARGIN: f32 = 1.0;
+const OFF_TEXT: &str = "–";
+
+/// What the window reports for one frame.
+pub struct InputsResponse {
+    pub closed: bool,
+    pub actions: Vec<Action>,
+    pub defaults: Option<InputDefaults>,
+}
+
+/// Draws the window over the dashboard.
+pub fn show(
+    ctx: &Context,
+    language: Language,
+    model: &DeviceModel,
+    window: &mut InputWindow,
+) -> InputsResponse {
+    let mut response = InputsResponse {
+        closed: false,
+        actions: Vec::new(),
+        defaults: None,
+    };
+    let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
+        ui.set_min_width(MODAL_MINIMUM_WIDTH);
+        ui.strong(&model.name);
+        ui.add_space(SECTION_GAP);
+        let read = match &model.input_setup {
+            None | Some(InputSetupDetails::Reading) => {
+                ui.label(tr(language, Text::InputsReading));
+                return close_button(ui, language);
+            }
+            Some(InputSetupDetails::Failed) => {
+                ui.label(tr(language, Text::InputsUnavailable));
+                return close_button(ui, language);
+            }
+            Some(InputSetupDetails::Read(read)) => read,
+        };
+        let page = read.page.as_ref();
+        let current = input_rows(&model.state, page);
+        window.follow(current.clone(), |control| {
+            model.pending().is_pending(control)
+        });
+        if page.is_none() {
+            notice_line(ui, tr(language, Text::InputsNoPage));
+        }
+        ScrollArea::vertical()
+            .max_height(LIST_MAXIMUM_HEIGHT)
+            .show(ui, |ui| table(ui, language, page, window));
+        ui.add_space(SECTION_GAP);
+        footer(ui, language, page, &current, window, &mut response)
+    });
+    let asked_to_close = modal.inner || modal.should_close();
+    if asked_to_close {
+        let has_changes = window
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.changes_count() > 0);
+        if has_changes {
+            window.question = Some(InputQuestion::Discard);
+        } else {
+            response.closed = true;
+        }
+    }
+    question(ctx, language, window, &mut response);
+    response
+}
+
+fn close_button(ui: &mut Ui, language: Language) -> bool {
+    ui.add_space(SECTION_GAP);
+    ui.button(tr(language, Text::Close)).clicked()
+}
+
+/// The source's name in labels: the receiver's own name where the page told it.
+fn source_label(row: &InputRow) -> String {
+    row.default_name
+        .clone()
+        .unwrap_or_else(|| row.source.token().to_owned())
+}
+
+fn table(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, window: &mut InputWindow) {
+    let Some(draft) = window.draft.as_mut() else {
+        return;
+    };
+    let columns: Vec<ConnectorKind> = page
+        .map(|page| page.columns.iter().copied().collect())
+        .unwrap_or_default();
+    Grid::new("inputs-table").striped(true).show(ui, |ui| {
+        ui.strong(tr(language, Text::InputsSource));
+        ui.strong(tr(language, Text::InputsName));
+        for kind in &columns {
+            ui.strong(tr(language, column_text(*kind)));
+        }
+        ui.strong(tr(language, Text::InputsMode));
+        ui.strong(tr(language, Text::InputsShow));
+        ui.strong(tr(language, Text::InputsLevel));
+        ui.end_row();
+        let rows = draft.rows().to_vec();
+        for row in &rows {
+            let label = source_label(row);
+            ui.label(&label);
+            name_cell(ui, language, draft, row, &label, page);
+            for kind in &columns {
+                connector_cell(ui, language, draft, &rows, row, &label, *kind, page);
+            }
+            mode_cell(ui, language, draft, row, &label);
+            show_cell(ui, language, draft, row, &label);
+            level_cell(ui, language, draft, row, &label);
+            note_cell(ui, language, window_notes(&window.notes, row));
+            ui.end_row();
+        }
+    });
+}
+
+fn window_notes(
+    notes: &std::collections::BTreeMap<FieldKey, InputNote>,
+    row: &InputRow,
+) -> Vec<InputNote> {
+    notes
+        .iter()
+        .filter(|((source, _), _)| *source == row.source)
+        .map(|(_, note)| *note)
+        .collect()
+}
+
+fn column_text(kind: ConnectorKind) -> Text {
+    match kind {
+        ConnectorKind::Hdmi => Text::InputsHdmi,
+        ConnectorKind::Digital => Text::InputsDigital,
+        ConnectorKind::Analog => Text::InputsAnalog,
+    }
+}
+
+fn field_label(language: Language, source: &str, text: Text) -> String {
+    format!("{source} {}", tr(language, text))
+}
+
+/// Marks a changed field with an accent outline.
+fn mark_edited(ui: &Ui, response: &Response, edited: bool) {
+    if !edited {
+        return;
+    }
+    let tokens = Tokens::get(ui.ctx());
+    ui.painter().rect_stroke(
+        response.rect.expand(EDITED_STROKE_MARGIN),
+        ui.visuals().widgets.inactive.corner_radius,
+        Stroke::new(EDITED_STROKE_WIDTH, tokens.accent),
+        egui::StrokeKind::Outside,
+    );
+}
+
+fn labelled(response: Response, kind: Role, enabled: bool, label: &str) -> Response {
+    response.widget_info(|| WidgetInfo::labeled(kind, enabled, label));
+    response
+}
+
+fn name_cell(
+    ui: &mut Ui,
+    language: Language,
+    draft: &mut InputDraft,
+    row: &InputRow,
+    label: &str,
+    page: Option<&InputSetupPage>,
+) {
+    let editable = row.editable.contains(&InputField::Name);
+    let mut text = match draft.value(row.source, InputField::Name) {
+        Some(InputValue::Name(name)) => name,
+        _ => String::new(),
+    };
+    let limit = page.map_or(denon_core::SOURCE_NAME_LIMIT, |page| page.name_limit);
+    let response = ui.add_enabled(
+        editable,
+        TextEdit::singleline(&mut text)
+            .char_limit(limit)
+            .desired_width(NAME_FIELD_WIDTH),
+    );
+    let response = labelled(
+        response,
+        Role::TextInput,
+        editable,
+        &field_label(language, label, Text::InputsName),
+    );
+    if response.changed() {
+        let _ = draft.set(row.source, InputValue::Name(text));
+    }
+    mark_edited(ui, &response, draft.is_edited(row.source, InputField::Name));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn connector_cell(
+    ui: &mut Ui,
+    language: Language,
+    draft: &mut InputDraft,
+    rows: &[InputRow],
+    row: &InputRow,
+    label: &str,
+    kind: ConnectorKind,
+    page: Option<&InputSetupPage>,
+) {
+    let field = InputField::Connector(kind);
+    let current = match draft.value(row.source, field) {
+        Some(InputValue::Connector(_, connector)) => Some(connector),
+        _ => None,
+    };
+    let text = current.map_or_else(|| OFF_TEXT.to_owned(), connector_text);
+    let choices = page
+        .and_then(|page| page.choices.get(&kind))
+        .cloned()
+        .unwrap_or_default();
+    if !row.editable.contains(&field) || choices.is_empty() {
+        ui.label(text);
+        return;
+    }
+    let name = field_label(language, label, column_text(kind));
+    let mut chosen = None;
+    let inner = ComboBox::from_id_salt((MODAL_ID, row.source.token(), kind))
+        .selected_text(&text)
+        .show_ui(ui, |ui| {
+            for connector in choices {
+                let selected = Some(connector) == current;
+                if ui
+                    .selectable_label(selected, connector_text(connector))
+                    .clicked()
+                {
+                    chosen = Some(connector);
+                }
+            }
+        });
+    let response = labelled(inner.response, Role::ComboBox, true, &name);
+    if let Some(connector) = chosen {
+        let _ = draft.set(row.source, InputValue::Connector(kind, connector));
+    }
+    mark_edited(ui, &response, draft.is_edited(row.source, field));
+    if let Some(connector) = current {
+        let others = shared_with(rows, row.source, kind, connector);
+        if !others.is_empty() {
+            let names: Vec<&str> = others.iter().map(|source| source.token()).collect();
+            response.on_hover_text(format!(
+                "{} {}",
+                tr(language, Text::InputsAlsoOn),
+                names.join(", ")
+            ));
+        }
+    }
+}
+
+fn connector_text(connector: Connector) -> String {
+    match connector {
+        Connector::Off => OFF_TEXT.to_owned(),
+        other => other.token(),
+    }
+}
+
+fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &InputRow, label: &str) {
+    let current = match draft.value(row.source, InputField::InputMode) {
+        Some(InputValue::InputMode(mode)) => Some(mode),
+        _ => None,
+    };
+    let text = current
+        .as_ref()
+        .map_or_else(|| OFF_TEXT.to_owned(), SourceInputMode::to_string);
+    let can_choose = row.editable.contains(&InputField::InputMode)
+        && !row.settable_modes.is_empty()
+        && current.as_ref().is_none_or(SourceInputMode::is_settable);
+    if !can_choose {
+        ui.label(text);
+        return;
+    }
+    let mut chosen = None;
+    let inner = ComboBox::from_id_salt((MODAL_ID, row.source.token(), "mode"))
+        .selected_text(&text)
+        .show_ui(ui, |ui| {
+            for mode in &row.settable_modes {
+                let selected = Some(mode) == current.as_ref();
+                if ui.selectable_label(selected, mode.to_string()).clicked() {
+                    chosen = Some(mode.clone());
+                }
+            }
+        });
+    let name = field_label(language, label, Text::InputsMode);
+    let response = labelled(inner.response, Role::ComboBox, true, &name);
+    if let Some(mode) = chosen {
+        let _ = draft.set(row.source, InputValue::InputMode(mode));
+    }
+    mark_edited(
+        ui,
+        &response,
+        draft.is_edited(row.source, InputField::InputMode),
+    );
+}
+
+fn show_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &InputRow, label: &str) {
+    let editable = row.editable.contains(&InputField::Usage);
+    let mut shown = matches!(
+        draft.value(row.source, InputField::Usage),
+        Some(InputValue::Used(true))
+    );
+    let response = ui.add_enabled(editable, egui::Checkbox::without_text(&mut shown));
+    let name = field_label(language, label, Text::InputsShow);
+    let response = labelled(response, Role::CheckBox, editable, &name);
+    if response.changed() {
+        let _ = draft.set(row.source, InputValue::Used(shown));
+    }
+    mark_edited(
+        ui,
+        &response,
+        draft.is_edited(row.source, InputField::Usage),
+    );
+}
+
+fn level_cell(
+    ui: &mut Ui,
+    language: Language,
+    draft: &mut InputDraft,
+    row: &InputRow,
+    label: &str,
+) {
+    let current = match draft.value(row.source, InputField::Level) {
+        Some(InputValue::Level(decibels)) => Some(decibels),
+        _ => None,
+    };
+    let text = current.map_or_else(|| OFF_TEXT.to_owned(), level_text);
+    if !row.editable.contains(&InputField::Level) || current.is_none() {
+        ui.label(text);
+        return;
+    }
+    let mut chosen = None;
+    let inner = ComboBox::from_id_salt((MODAL_ID, row.source.token(), "level"))
+        .selected_text(&text)
+        .show_ui(ui, |ui| {
+            for decibels in SOURCE_LEVEL_DECIBELS {
+                let selected = Some(decibels) == current;
+                if ui
+                    .selectable_label(selected, level_text(decibels))
+                    .clicked()
+                {
+                    chosen = Some(decibels);
+                }
+            }
+        });
+    let name = field_label(language, label, Text::InputsLevel);
+    let response = labelled(inner.response, Role::ComboBox, true, &name);
+    if let Some(decibels) = chosen {
+        let _ = draft.set(row.source, InputValue::Level(decibels));
+    }
+    mark_edited(
+        ui,
+        &response,
+        draft.is_edited(row.source, InputField::Level),
+    );
+}
+
+fn level_text(decibels: i8) -> String {
+    format!("{decibels:+} dB")
+}
+
+fn note_cell(ui: &mut Ui, language: Language, notes: Vec<InputNote>) {
+    let tokens = Tokens::get(ui.ctx());
+    let mut texts: Vec<&str> = notes
+        .into_iter()
+        .map(|note| match note {
+            InputNote::NotTaken => tr(language, Text::InputsNotTaken),
+            InputNote::ChangedOnReceiver => tr(language, Text::InputsChangedOnReceiver),
+        })
+        .collect();
+    texts.dedup();
+    for text in texts {
+        ui.label(RichText::new(text).color(tokens.warning));
+    }
+}
+
+fn problem_text(problem: DraftProblem) -> Text {
+    match problem {
+        DraftProblem::Name(SourceNameProblem::Empty) => Text::InputsNameEmpty,
+        DraftProblem::Name(SourceNameProblem::TooLong) => Text::InputsNameTooLong,
+        DraftProblem::Name(SourceNameProblem::ControlCharacter) => Text::InputsNameControl,
+        DraftProblem::NotEditable | DraftProblem::LevelOutOfRange => Text::InputsNotTaken,
+    }
+}
+
+/// The count of changes, Apply, Cancel and the factory defaults. Returns whether the user
+/// asked to close.
+fn footer(
+    ui: &mut Ui,
+    language: Language,
+    page: Option<&InputSetupPage>,
+    current: &[InputRow],
+    window: &mut InputWindow,
+    response: &mut InputsResponse,
+) -> bool {
+    let Some(draft) = window.draft.as_ref() else {
+        return false;
+    };
+    let count = draft.changes_count();
+    let problems = draft.problems();
+    for (_, problem) in &problems {
+        notice_line(ui, tr(language, problem_text(*problem)));
+    }
+    let applying = window.is_applying();
+    let mut close = false;
+    ui.horizontal(|ui| {
+        let noun = if count == 1 {
+            Text::InputsChange
+        } else {
+            Text::InputsChanges
+        };
+        ui.label(format!("{count} {}", tr(language, noun)));
+        if applying {
+            ui.label(tr(language, Text::InputsApplying));
+        }
+        let can_apply = count > 0 && problems.is_empty() && !applying;
+        if ui
+            .add_enabled(can_apply, egui::Button::new(tr(language, Text::Apply)))
+            .clicked()
+        {
+            response.actions = window.apply(current);
+        }
+        close = ui.button(tr(language, Text::Cancel)).clicked();
+    });
+    ui.add_space(SECTION_GAP);
+    ui.horizontal(|ui| {
+        let can_reset = page.is_some() && !applying;
+        let assignment = egui::Button::new(tr(language, Text::InputsAssignmentDefaults));
+        if ui.add_enabled(can_reset, assignment).clicked() {
+            window.question = Some(InputQuestion::Defaults(InputDefaults::Assignment));
+        }
+        let names = egui::Button::new(tr(language, Text::InputsNamesDefaults));
+        if ui.add_enabled(can_reset, names).clicked() {
+            window.question = Some(InputQuestion::Defaults(InputDefaults::Names));
+        }
+    });
+    close
+}
+
+fn question(
+    ctx: &Context,
+    language: Language,
+    window: &mut InputWindow,
+    response: &mut InputsResponse,
+) {
+    let Some(asked) = window.question else {
+        return;
+    };
+    let (text, confirm, keep) = match asked {
+        InputQuestion::Discard => (
+            Text::InputsDiscardQuestion,
+            Text::InputsDiscard,
+            Text::InputsKeepEditing,
+        ),
+        InputQuestion::Defaults(InputDefaults::Assignment) => (
+            Text::InputsAssignmentDefaultsQuestion,
+            Text::InputsReset,
+            Text::Cancel,
+        ),
+        InputQuestion::Defaults(InputDefaults::Names) => (
+            Text::InputsNamesDefaultsQuestion,
+            Text::InputsReset,
+            Text::Cancel,
+        ),
+    };
+    let modal = Modal::new(Id::unique(QUESTION_ID)).show(ctx, |ui| {
+        ui.label(tr(language, text));
+        ui.add_space(SECTION_GAP);
+        ui.horizontal(|ui| {
+            let confirmed = ui.button(tr(language, confirm)).clicked();
+            let kept = ui.button(tr(language, keep)).clicked();
+            (confirmed, kept)
+        })
+        .inner
+    });
+    let (confirmed, kept) = modal.inner;
+    if confirmed {
+        match asked {
+            InputQuestion::Discard => {
+                window.restart();
+                response.closed = true;
+            }
+            InputQuestion::Defaults(defaults) => {
+                window.restart();
+                response.defaults = Some(defaults);
+            }
+        }
+        return;
+    }
+    if kept || modal.should_close() {
+        window.question = None;
+    }
+}

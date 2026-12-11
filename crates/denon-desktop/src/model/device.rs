@@ -6,8 +6,8 @@ use std::ops::RangeInclusive;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
-    Error, Event, HEOS_REPLY_DEADLINE, KnownSoundMode, KnownSoundModeCategory, KnownSource,
-    LibrarySection, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress,
+    Error, Event, HEOS_REPLY_DEADLINE, InputSetupRead, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress,
     QUICK_SELECT_SLOTS, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
     SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
     is_directly_settable, menu_sound_mode, selection_deadline,
@@ -90,6 +90,14 @@ pub enum SpeakerSetupDetails {
     Failed,
 }
 
+/// The Inputs window's read; the values arrive in the receiver state.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InputSetupDetails {
+    Reading,
+    Read(InputSetupRead),
+    Failed,
+}
+
 /// The Dirac slot read the device menu asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiracDetails {
@@ -105,6 +113,8 @@ pub struct DeviceModel {
     pub dirac_details: Option<DiracDetails>,
     /// Read on demand only, like the Dirac details.
     pub speaker_setup_details: Option<SpeakerSetupDetails>,
+    /// Read when the Inputs window opens.
+    pub input_setup: Option<InputSetupDetails>,
     /// A reconnect emptied a speaker setup that was read; see `take_speaker_setup_reread`.
     speaker_setup_reread: bool,
     /// Read on demand only; `None` while the library dialog is closed.
@@ -142,6 +152,7 @@ impl DeviceModel {
             name: name.into(),
             dirac_details: None,
             speaker_setup_details: None,
+            input_setup: None,
             speaker_setup_reread: false,
             library: None,
             sources: None,

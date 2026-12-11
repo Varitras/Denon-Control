@@ -5,11 +5,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use denon_core::{
-    Connector, ConnectorKind, InputField, InputSetupPage, KnownSource, ReceiverState,
-    SOURCE_LEVEL_DECIBELS, Source, SourceInputMode, SourceName, SourceNameProblem,
+    Connector, ConnectorKind, InputDefaults, InputField, InputSetupPage, KnownSource,
+    ReceiverState, SOURCE_LEVEL_DECIBELS, Source, SourceInputMode, SourceName, SourceNameProblem,
 };
 
-use super::action::Action;
+use super::action::{Action, ControlId};
 
 /// One value of a source as the window shows and edits it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,6 +302,99 @@ impl InputDraft {
             .iter()
             .position(|row| row.source == source)
             .unwrap_or(usize::MAX)
+    }
+}
+
+/// What a row shows next to a field after Apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputNote {
+    NotTaken,
+    ChangedOnReceiver,
+}
+
+/// The confirmation the window shows over itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputQuestion {
+    Discard,
+    Defaults(InputDefaults),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Applying {
+    sent: Vec<(FieldKey, Action)>,
+    /// The frame Apply was pressed in: the app registers the sent actions only after it, so
+    /// "nothing pending" does not mean "answered" yet.
+    first_frame: bool,
+}
+
+/// The Inputs window between frames: the draft, the notes of the last Apply and an open
+/// question.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InputWindow {
+    pub draft: Option<InputDraft>,
+    pub notes: BTreeMap<FieldKey, InputNote>,
+    pub question: Option<InputQuestion>,
+    applying: Option<Applying>,
+}
+
+impl InputWindow {
+    /// Called every frame with the rows as the receiver reports them now. Starts the draft
+    /// once; after Apply, when nothing sent is pending any more, notes what was not taken and
+    /// starts a fresh draft from the receiver's values.
+    pub fn follow(&mut self, current: Vec<InputRow>, is_pending: impl Fn(ControlId) -> bool) {
+        if let Some(applying) = &mut self.applying {
+            let waiting = applying
+                .sent
+                .iter()
+                .any(|(_, action)| is_pending(action.control()));
+            if applying.first_frame || waiting {
+                applying.first_frame = false;
+                return;
+            }
+            for key in InputDraft::not_taken(&applying.sent, &current) {
+                self.notes.insert(key, InputNote::NotTaken);
+            }
+            self.applying = None;
+            self.draft = Some(InputDraft::new(current));
+            return;
+        }
+        if self.draft.is_none() {
+            self.draft = Some(InputDraft::new(current));
+        }
+    }
+
+    pub fn is_applying(&self) -> bool {
+        self.applying.is_some()
+    }
+
+    /// The actions to send now; edits of values the receiver changed meanwhile are dropped
+    /// with a note.
+    pub fn apply(&mut self, current: &[InputRow]) -> Vec<Action> {
+        let Some(draft) = &self.draft else {
+            return Vec::new();
+        };
+        let plan = draft.plan(current);
+        self.notes.clear();
+        for key in &plan.stale {
+            self.notes.insert(*key, InputNote::ChangedOnReceiver);
+        }
+        let actions = plan
+            .actions
+            .iter()
+            .map(|(_, action)| action.clone())
+            .collect();
+        self.applying = Some(Applying {
+            sent: plan.actions,
+            first_frame: true,
+        });
+        actions
+    }
+
+    /// Forgets the draft, so the next frame starts from what the receiver reports.
+    pub fn restart(&mut self) {
+        self.draft = None;
+        self.applying = None;
+        self.question = None;
     }
 }
 

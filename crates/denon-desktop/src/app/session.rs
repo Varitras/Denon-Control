@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use denon_core::{Command, KnownSoundModeCategory, LibrarySection, PlaybackCommand};
+use denon_core::{Command, InputDefaults, KnownSoundModeCategory, LibrarySection, PlaybackCommand};
 
 use crate::bridge::{Bridge, BridgeMessage, SubmitError};
 use crate::model::action::{Action, Outcome};
-use crate::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
+use crate::model::device::{DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails};
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
 use crate::model::sources::{self, SourcesFailure, SourcesRead};
@@ -173,6 +173,19 @@ impl Session {
                 };
                 model.dirac_details = Some(details);
             }
+            BridgeMessage::InputSetup { device, result } => {
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                let details = match result {
+                    Ok(read) => InputSetupDetails::Read(read),
+                    Err(error) => {
+                        tracing::warn!(%device, %error, "source setup unavailable");
+                        InputSetupDetails::Failed
+                    }
+                };
+                model.input_setup = Some(details);
+            }
             BridgeMessage::SpeakerSetup { device, result } => {
                 let Some(model) = model_named(&mut self.models, &device) else {
                     return;
@@ -198,6 +211,30 @@ impl Session {
         if let Err(error) = self.bridge.read_speaker_setup(device) {
             tracing::warn!(%device, ?error, "speaker setup read not handed to the bridge");
             model.speaker_setup_details = Some(SpeakerSetupDetails::Failed);
+        }
+    }
+
+    /// Starts a read of the device's source setup; the model shows it as reading meanwhile.
+    pub fn read_input_setup(&mut self, device: &str) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        model.input_setup = Some(InputSetupDetails::Reading);
+        if let Err(error) = self.bridge.read_input_setup(device) {
+            tracing::warn!(%device, ?error, "source setup read not handed to the bridge");
+            model.input_setup = Some(InputSetupDetails::Failed);
+        }
+    }
+
+    /// Sends the receiver's own reset of the inputs; the model reads again meanwhile.
+    pub fn set_input_defaults(&mut self, device: &str, defaults: InputDefaults) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        model.input_setup = Some(InputSetupDetails::Reading);
+        if let Err(error) = self.bridge.set_input_defaults(device, defaults) {
+            tracing::warn!(%device, ?error, "inputs reset not handed to the bridge");
+            model.input_setup = Some(InputSetupDetails::Failed);
         }
     }
 
