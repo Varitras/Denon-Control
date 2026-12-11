@@ -191,6 +191,31 @@ pub fn describe(command: &Command) -> (String, String) {
             format!("Device detail {}", detail.kind().slug()),
             device_detail_text(detail),
         ),
+        Command::SetSourceName { source, name } => {
+            (format!("Source {source} name"), name.as_str().to_owned())
+        }
+        Command::SetSourceUsage { source, used } => (
+            format!("Source {source}"),
+            if *used { "shown" } else { "hidden" }.to_owned(),
+        ),
+        Command::SetSourceConnector {
+            source,
+            kind,
+            connector,
+        } => (
+            format!("Source {source} {}", kind.prefix()),
+            connector.token(),
+        ),
+        Command::SetSourceInputMode { source, mode } => {
+            (format!("Source {source} input mode"), mode.to_string())
+        }
+        Command::SetSourceLevel {
+            source,
+            decibels: level,
+        } => (
+            format!("Source {source} level"),
+            decibels(f32::from(*level)),
+        ),
         Command::Query(target) => ("Query".to_owned(), format!("{target:?}")),
     }
 }

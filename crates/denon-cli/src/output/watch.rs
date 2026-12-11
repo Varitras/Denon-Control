@@ -156,6 +156,10 @@ fn playback_text(playback: &HeosPlayback) -> String {
     parts.join(", ")
 }
 
+fn signed_decibels(decibels: i8) -> String {
+    format!("{decibels:+} dB")
+}
+
 fn used_text(used: bool) -> &'static str {
     if used { "used" } else { "unused" }
 }
@@ -297,6 +301,23 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             None,
             format!("{source}: {}", used_text(*used)),
         ),
+        Changed::SourceConnector {
+            source,
+            kind,
+            connector,
+        } => WatchLine::new(
+            "source_connector",
+            None,
+            format!("{source}: {} {}", kind.prefix(), connector.token()),
+        ),
+        Changed::SourceInputMode { source, mode } => {
+            WatchLine::new("source_input_mode", None, format!("{source}: {mode}"))
+        }
+        Changed::SourceLevel { source, decibels } => WatchLine::new(
+            "source_level",
+            None,
+            format!("{source}: {}", signed_decibels(*decibels)),
+        ),
         Changed::Firmware { part, version } => {
             WatchLine::new("firmware", None, format!("{part} {version}"))
         }
@@ -348,11 +369,31 @@ mod tests {
 
     use chrono::TimeZone;
     use denon_core::{
-        Availability, ChannelLevel, ConnectionState, CrossoverGroup, DeviceDetail, DeviceServices,
-        KnownSoundModeCategory, PlayMode, PlayState, Progress, Repeat, SoundDetail,
-        SoundDetailKind, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
-        SpeakerPreset, SpeakerSetupLine, Volume, Zone2Channel, Zone2HdmiAudio, Zone2Setting,
+        Availability, ChannelLevel, ConnectionState, Connector, ConnectorKind, CrossoverGroup,
+        DeviceDetail, DeviceServices, KnownSoundModeCategory, PlayMode, PlayState, Progress,
+        Repeat, SoundDetail, SoundDetailKind, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
+        Source, SpeakerPreset, SpeakerSetupLine, Volume, Zone2Channel, Zone2HdmiAudio,
+        Zone2Setting,
     };
+
+    #[test]
+    fn describe_change_source_setup() {
+        let aux2 = Source::from_token("AUX2");
+        let connector = describe_change(&Changed::SourceConnector {
+            source: aux2.clone(),
+            kind: ConnectorKind::Digital,
+            connector: Connector::Optical(1),
+        });
+        assert_eq!(
+            (connector.event.as_str(), connector.value.as_str()),
+            ("source_connector", "AUX2: SSDIN OP1")
+        );
+        let level = describe_change(&Changed::SourceLevel {
+            source: aux2,
+            decibels: -3,
+        });
+        assert_eq!(level.value, "AUX2: -3 dB");
+    }
 
     #[test]
     fn describe_change_volume() {

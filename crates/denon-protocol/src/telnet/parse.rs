@@ -9,6 +9,7 @@ use crate::change::{
 use crate::device_detail::DeviceDetail;
 use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
 use crate::sound_detail::SoundDetailKind;
+use crate::source_setup::{Connector, ConnectorKind, SourceInputMode, level_from_raw};
 use crate::speaker_setup::{SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::{Zone2Channel, Zone2Setting};
 use crate::{ChannelLevel, Volume};
@@ -16,8 +17,8 @@ use crate::{ChannelLevel, Volume};
 pub(super) const ON: &str = "ON";
 pub(super) const OFF: &str = "OFF";
 pub(super) const STANDBY: &str = "STANDBY";
-const SOURCE_IN_USE: &str = "USE";
-const SOURCE_DELETED: &str = "DEL";
+pub(super) const SOURCE_IN_USE: &str = "USE";
+pub(super) const SOURCE_DELETED: &str = "DEL";
 const DIRAC_FILTER_LOADED: &str = "IMP ";
 const DIRAC_FILTER_TYPE: &str = "TYP ";
 const DIRAC_SLOT_NAME: &str = "NAME";
@@ -167,6 +168,17 @@ const RULES: &[(&str, Rule)] = &[
     ("SSINFFRM", firmware),
     ("SSFUN", source_name),
     ("SSSOD", source_usage),
+    ("SSHDM", |value| {
+        source_connector(ConnectorKind::Hdmi, value)
+    }),
+    ("SSDIN", |value| {
+        source_connector(ConnectorKind::Digital, value)
+    }),
+    ("SSANA", |value| {
+        source_connector(ConnectorKind::Analog, value)
+    }),
+    ("SSIPM", source_input_mode),
+    ("SSSLV", source_level),
     (DEVICE_INFO_FAMILY, device_info),
     ("VSMONI", |value| {
         DeviceDetail::hdmi_monitor(value).map(StateChange::DeviceDetail)
@@ -614,6 +626,31 @@ fn source_usage(value: &str) -> Option<StateChange> {
     Some(StateChange::SourceUsage {
         source: Source::from_token(source),
         used,
+    })
+}
+
+fn source_connector(kind: ConnectorKind, value: &str) -> Option<StateChange> {
+    let (source, token) = keyed(value)?;
+    Some(StateChange::SourceConnector {
+        source: Source::from_token(source),
+        kind,
+        connector: Connector::parse(token)?,
+    })
+}
+
+fn source_input_mode(value: &str) -> Option<StateChange> {
+    let (source, token) = keyed(value)?;
+    Some(StateChange::SourceInputMode {
+        source: Source::from_token(source),
+        mode: SourceInputMode::parse(non_empty(token)?),
+    })
+}
+
+fn source_level(value: &str) -> Option<StateChange> {
+    let (source, raw) = keyed(value)?;
+    Some(StateChange::SourceLevel {
+        source: Source::from_token(source),
+        decibels: level_from_raw(raw)?,
     })
 }
 

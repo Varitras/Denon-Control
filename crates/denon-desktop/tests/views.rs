@@ -94,6 +94,7 @@ fn playing_state() -> ReceiverState {
             SourceInfo {
                 name: Some("Blu-ray".to_owned()),
                 used: Some(true),
+                ..SourceInfo::default()
             },
         )]),
         ..ReceiverState::default()
@@ -730,6 +731,7 @@ fn zone2_shows_its_source_and_quick_select() {
         SourceInfo {
             name: Some("Radio".to_owned()),
             used: Some(true),
+            ..SourceInfo::default()
         },
     );
     state.zone2.source = Some(Source::from_token("TUNER"));
@@ -1254,6 +1256,7 @@ fn with_zone2_and_radio() -> DeviceModel {
         SourceInfo {
             name: Some("Radio".to_owned()),
             used: Some(true),
+            ..SourceInfo::default()
         },
     );
     state.zone2.source = Some(Source::from_token("SOURCE"));
@@ -1284,6 +1287,7 @@ fn the_last_of_eleven_sources_can_be_picked() {
         let info = SourceInfo {
             name: Some(name.to_owned()),
             used: Some(true),
+            ..SourceInfo::default()
         };
         (token.to_owned(), info)
     })
@@ -1421,6 +1425,7 @@ fn hidden_sources_can_be_chosen_too() {
         SourceInfo {
             name: Some("Old player".to_owned()),
             used: Some(false),
+            ..SourceInfo::default()
         },
     );
     let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
@@ -6733,6 +6738,7 @@ fn source_choices_span_the_list() {
             let info = SourceInfo {
                 name: Some(name.to_owned()),
                 used: Some(true),
+                ..SourceInfo::default()
             };
             (token.to_owned(), info)
         })

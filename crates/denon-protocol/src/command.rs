@@ -4,6 +4,7 @@ use crate::change::{
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
+use crate::source_setup::{Connector, ConnectorKind, SourceInputMode, SourceName};
 use crate::speaker_setup::{CrossoverGroup, CrossoverSetting, SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::{Zone2Channel, Zone2Setting, Zone2SettingKind};
 use crate::{ChannelLevel, Volume};
@@ -123,6 +124,32 @@ pub enum Command {
     /// Only the kinds in `SETTABLE_DEVICE_DETAILS`. A speaker preset switch loads that preset's
     /// whole speaker setup and is echoed after up to 1.94 s (probe 2026-10-25).
     SetDeviceDetail(DeviceDetail),
+    /// The receiver pads the name to 16 characters and answers the whole name list.
+    SetSourceName {
+        source: Source,
+        name: SourceName,
+    },
+    /// `false` hides the source from the source selection (`DEL`).
+    SetSourceUsage {
+        source: Source,
+        used: bool,
+    },
+    /// A connector another source uses is taken as well; both then list it (2026-12-11).
+    SetSourceConnector {
+        source: Source,
+        kind: ConnectorKind,
+        connector: Connector,
+    },
+    /// Only `SourceInputMode::is_settable` modes.
+    SetSourceInputMode {
+        source: Source,
+        mode: SourceInputMode,
+    },
+    /// Whole dB within `SOURCE_LEVEL_DECIBELS`; echoed only for the playing source.
+    SetSourceLevel {
+        source: Source,
+        decibels: i8,
+    },
     Query(QueryTarget),
 }
 
@@ -152,6 +179,9 @@ pub enum QueryTarget {
     Resolution,
     SourceNames,
     SourceUsage,
+    SourceConnectors(ConnectorKind),
+    SourceInputModes,
+    SourceLevels,
     QuickSelect,
     Firmware,
     DynamicEq,
@@ -200,6 +230,9 @@ pub enum ChangeFamily {
     Resolution,
     SourceName,
     SourceUsage,
+    SourceConnector(ConnectorKind),
+    SourceInputMode,
+    SourceLevel,
     Firmware,
     DynamicEq,
     DynamicVolume,
@@ -263,6 +296,8 @@ impl ChangeFamily {
             )
             | (Self::SourceName, StateChange::SourceName { .. })
             | (Self::SourceUsage, StateChange::SourceUsage { .. })
+            | (Self::SourceInputMode, StateChange::SourceInputMode { .. })
+            | (Self::SourceLevel, StateChange::SourceLevel { .. })
             | (Self::Firmware, StateChange::Firmware { .. })
             | (Self::DynamicEq, StateChange::DynamicEq(_))
             | (Self::DynamicVolume, StateChange::DynamicVolume(_))
@@ -276,6 +311,9 @@ impl ChangeFamily {
             | (Self::Dimmer, StateChange::Dimmer(_))
             | (Self::AutoStandby, StateChange::AutoStandby(_)) => true,
             (Self::SoundDetail(kind), StateChange::SoundDetail(detail)) => detail.kind() == kind,
+            (Self::SourceConnector(wanted), StateChange::SourceConnector { kind, .. }) => {
+                *kind == wanted
+            }
             (Self::DeviceDetail(kind), StateChange::DeviceDetail(detail)) => {
                 detail.kind().answering_query() == kind.answering_query()
             }
@@ -359,6 +397,9 @@ impl QueryTarget {
             Self::Resolution => ChangeFamily::Resolution,
             Self::SourceNames => ChangeFamily::SourceName,
             Self::SourceUsage => ChangeFamily::SourceUsage,
+            Self::SourceConnectors(kind) => ChangeFamily::SourceConnector(kind),
+            Self::SourceInputModes => ChangeFamily::SourceInputMode,
+            Self::SourceLevels => ChangeFamily::SourceLevel,
             Self::QuickSelect => ChangeFamily::QuickSelect(Zone::Main),
             Self::Firmware => ChangeFamily::Firmware,
             Self::DynamicEq => ChangeFamily::DynamicEq,
@@ -466,6 +507,31 @@ impl Command {
             Self::SetSoundDetail(detail) => StateChange::SoundDetail(*detail),
             Self::SetZone2Setting(setting) => StateChange::Zone2Setting(*setting),
             Self::SetDeviceDetail(detail) => StateChange::DeviceDetail(*detail),
+            Self::SetSourceName { source, name } => StateChange::SourceName {
+                source: source.clone(),
+                name: name.as_str().to_owned(),
+            },
+            Self::SetSourceUsage { source, used } => StateChange::SourceUsage {
+                source: source.clone(),
+                used: *used,
+            },
+            Self::SetSourceConnector {
+                source,
+                kind,
+                connector,
+            } => StateChange::SourceConnector {
+                source: source.clone(),
+                kind: *kind,
+                connector: *connector,
+            },
+            Self::SetSourceInputMode { source, mode } => StateChange::SourceInputMode {
+                source: source.clone(),
+                mode: mode.clone(),
+            },
+            Self::SetSourceLevel { source, decibels } => StateChange::SourceLevel {
+                source: source.clone(),
+                decibels: *decibels,
+            },
             Self::SelectSoundModeCategory(_) => {
                 return ConfirmationRule::Family(ChangeFamily::SoundModeOrCategory);
             }
@@ -478,6 +544,15 @@ impl Command {
             Self::Query(target) => return ConfirmationRule::Family(target.family()),
         };
         ConfirmationRule::Exact(expected)
+    }
+
+    /// A query to send right after this set: the receiver echoes a level set only for the
+    /// playing source (2026-12-11), so the list answers for the others.
+    pub fn query_after(&self) -> Option<QueryTarget> {
+        match self {
+            Self::SetSourceLevel { .. } => Some(QueryTarget::SourceLevels),
+            _ => None,
+        }
     }
 
     /// For denon-core's own use; `CoalescingKey` is not part of the application surface.

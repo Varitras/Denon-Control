@@ -17,6 +17,7 @@ mod receiver_names;
 mod sound_detail;
 mod sound_detail_availability;
 mod sound_mode_menu;
+mod source_setup;
 mod speaker_map;
 mod speaker_setup;
 mod state;
@@ -83,6 +84,10 @@ pub use sound_detail_availability::{
     sound_detail_availability_requests,
 };
 pub use sound_mode_menu::{MENU_NAMES, MenuMode, is_directly_settable, menu_sound_mode};
+pub use source_setup::{
+    Connector, ConnectorKind, SOURCE_LEVEL_DECIBELS, SOURCE_NAME_LIMIT, SourceInputMode,
+    SourceName, SourceNameProblem,
+};
 pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};
 pub use speaker_setup::{
     CROSSOVER_HERTZ, CrossoverGroup, CrossoverSetting, DistanceUnit, MAXIMUM_DISTANCE_RAW,

@@ -1,7 +1,8 @@
+use crate::change::Source;
 use crate::change::{Channel, Zone};
 use crate::command::{Command, QueryTarget};
 use crate::speaker_setup::SpeakerSetupKind;
-use crate::state::{ReceiverState, Zone2Settings};
+use crate::state::{ReceiverState, SourceInfo, Zone2Settings};
 use crate::zone2_setting::{Zone2Channel, Zone2Setting, Zone2SettingKind};
 
 /// The query that reads the value `command` sets, when `state` does not know that value yet.
@@ -60,6 +61,26 @@ pub fn unread_value_query(state: &ReceiverState, command: &Command) -> Option<Qu
         Command::SetZone2Setting(setting) => {
             zone2(holds(&state.zone2_settings, setting), setting.kind())
         }
+        Command::SetSourceName { source, .. } => (
+            source_info(state, source).is_some_and(|info| info.name.is_some()),
+            QueryTarget::SourceNames,
+        ),
+        Command::SetSourceUsage { source, .. } => (
+            source_info(state, source).is_some_and(|info| info.used.is_some()),
+            QueryTarget::SourceUsage,
+        ),
+        Command::SetSourceConnector { source, kind, .. } => (
+            source_info(state, source).is_some_and(|info| info.connectors.contains_key(kind)),
+            QueryTarget::SourceConnectors(*kind),
+        ),
+        Command::SetSourceInputMode { source, .. } => (
+            source_info(state, source).is_some_and(|info| info.input_mode.is_some()),
+            QueryTarget::SourceInputModes,
+        ),
+        Command::SetSourceLevel { source, .. } => (
+            source_info(state, source).is_some_and(|info| info.level.is_some()),
+            QueryTarget::SourceLevels,
+        ),
         Command::SpeakerLevel { channel, .. } => speaker(
             state
                 .speaker_setup
@@ -104,6 +125,13 @@ pub fn unread_value_query(state: &ReceiverState, command: &Command) -> Option<Qu
         | Command::Query(_) => return None,
     };
     (!known).then_some(query)
+}
+
+fn source_info<'state>(
+    state: &'state ReceiverState,
+    source: &Source,
+) -> Option<&'state SourceInfo> {
+    state.sources.get(&source.to_string())
 }
 
 /// Zone 2 reports power, volume and source in one answer to `Z2?`.

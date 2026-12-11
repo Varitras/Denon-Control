@@ -1772,6 +1772,7 @@ mod tests {
         let used = |name: &str| SourceInfo {
             name: Some(name.to_owned()),
             used: Some(true),
+            ..SourceInfo::default()
         };
         model.state.sources.insert("BD".to_owned(), used("Player"));
         model
@@ -1790,6 +1791,7 @@ mod tests {
         let source = |name: &str, used| SourceInfo {
             name: Some(name.to_owned()),
             used,
+            ..SourceInfo::default()
         };
         model
             .state
@@ -1815,6 +1817,7 @@ mod tests {
         let source = |name: Option<&str>, used| SourceInfo {
             name: name.map(str::to_owned),
             used,
+            ..SourceInfo::default()
         };
         let sources = &mut model.state.sources;
         sources.insert("BD".to_owned(), source(Some("Player"), Some(true)));

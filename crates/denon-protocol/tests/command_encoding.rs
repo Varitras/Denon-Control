@@ -1,12 +1,12 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, CrossoverGroup,
-    DeviceDetail, DeviceDetailKind, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, MENU_NAMES, ProtocolError, QueryTarget,
-    ReceiverState, SoundDetail, SoundDetailKind, SoundMode, Source, SpeakerSetupKind, StateChange,
-    Volume, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line,
-    unread_value_query,
+    CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, Connector, ConnectorKind,
+    CrossoverGroup, DeviceDetail, DeviceDetailKind, KnownAutoStandby, KnownChannel,
+    KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, MENU_NAMES,
+    ProtocolError, QueryTarget, ReceiverState, SoundDetail, SoundDetailKind, SoundMode, Source,
+    SourceInputMode, SourceName, SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel,
+    Zone2Setting, Zone2SettingKind, encode, parse_line, unread_value_query,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -519,6 +519,20 @@ fn queries_use_measured_syntax() {
         (QueryTarget::Resolution, "SSINFSIGRES ?"),
         (QueryTarget::SourceNames, "SSFUN ?"),
         (QueryTarget::SourceUsage, "SSSOD ?"),
+        (
+            QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
+            "SSHDM ?",
+        ),
+        (
+            QueryTarget::SourceConnectors(ConnectorKind::Digital),
+            "SSDIN ?",
+        ),
+        (
+            QueryTarget::SourceConnectors(ConnectorKind::Analog),
+            "SSANA ?",
+        ),
+        (QueryTarget::SourceInputModes, "SSIPM ?"),
+        (QueryTarget::SourceLevels, "SSSLV ?"),
         (QueryTarget::Sleep(Zone::Main), "SLP?"),
         (QueryTarget::Sleep(Zone::Zone2), "Z2SLP?"),
         (QueryTarget::QuickSelect, "MSQUICK ?"),
@@ -761,6 +775,9 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::DeviceDetail(DeviceDetailKind::HdmiMonitor),
     QueryTarget::Zone2Setting(Zone2SettingKind::Bass),
     QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels),
+    QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
+    QueryTarget::SourceInputModes,
+    QueryTarget::SourceLevels,
 ];
 
 /// Every value of the prototype's variant. The match has no wildcard, so a new target does not
@@ -788,6 +805,10 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
             .into_iter()
             .map(QueryTarget::SoundDetail)
             .collect(),
+        QueryTarget::SourceConnectors(_) => ConnectorKind::ALL
+            .into_iter()
+            .map(QueryTarget::SourceConnectors)
+            .collect(),
         QueryTarget::Sleep(_) => {
             vec![
                 QueryTarget::Sleep(Zone::Main),
@@ -812,6 +833,8 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         | QueryTarget::Resolution
         | QueryTarget::SourceNames
         | QueryTarget::SourceUsage
+        | QueryTarget::SourceInputModes
+        | QueryTarget::SourceLevels
         | QueryTarget::QuickSelect
         | QueryTarget::Firmware
         | QueryTarget::DynamicEq
@@ -927,7 +950,32 @@ fn set_command_prototypes() -> Vec<Command> {
         Command::SetSoundDetail(SoundDetail::BassSync(0)),
         Command::SetZone2Setting(Zone2Setting::HighPass(true)),
         Command::SetDeviceDetail(DeviceDetail::Upscaler(true)),
+        Command::SetSourceName {
+            source: aux2(),
+            name: SourceName::new("CD").unwrap(),
+        },
+        Command::SetSourceUsage {
+            source: aux2(),
+            used: true,
+        },
+        Command::SetSourceConnector {
+            source: aux2(),
+            kind: ConnectorKind::Hdmi,
+            connector: Connector::Off,
+        },
+        Command::SetSourceInputMode {
+            source: aux2(),
+            mode: SourceInputMode::Auto,
+        },
+        Command::SetSourceLevel {
+            source: aux2(),
+            decibels: 0,
+        },
     ]
+}
+
+fn aux2() -> Source {
+    Source::from_token("AUX2")
 }
 
 const ZONES: [Zone; 2] = [Zone::Main, Zone::Zone2];
@@ -1117,6 +1165,47 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
             other => panic!("{line}: {other:?}"),
         })
         .collect(),
+        Command::SetSourceName { .. } => ["CD", "A&B Ü", "ABCDEFGHIJKLMNOP"]
+            .map(|name| Command::SetSourceName {
+                source: aux2(),
+                name: SourceName::new(name).unwrap(),
+            })
+            .to_vec(),
+        Command::SetSourceUsage { .. } => SWITCH_STATES
+            .map(|used| Command::SetSourceUsage {
+                source: aux2(),
+                used,
+            })
+            .to_vec(),
+        Command::SetSourceConnector { .. } => [
+            (ConnectorKind::Hdmi, Connector::Hdmi(1)),
+            (ConnectorKind::Hdmi, Connector::Off),
+            (ConnectorKind::Digital, Connector::Coaxial(2)),
+            (ConnectorKind::Digital, Connector::Optical(1)),
+            (ConnectorKind::Analog, Connector::Analog(5)),
+        ]
+        .map(|(kind, connector)| Command::SetSourceConnector {
+            source: aux2(),
+            kind,
+            connector,
+        })
+        .to_vec(),
+        Command::SetSourceInputMode { .. } => [
+            SourceInputMode::Auto,
+            SourceInputMode::Hdmi,
+            SourceInputMode::Earc,
+        ]
+        .map(|mode| Command::SetSourceInputMode {
+            source: aux2(),
+            mode,
+        })
+        .to_vec(),
+        Command::SetSourceLevel { .. } => [-12, 0, 12]
+            .map(|decibels| Command::SetSourceLevel {
+                source: aux2(),
+                decibels,
+            })
+            .to_vec(),
         Command::Query(_) => all_query_targets()
             .into_iter()
             .map(Command::Query)
@@ -1418,6 +1507,11 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "SSSDE END",
         "SSCFR END",
         "SSTTR END",
+        "SSHDMAUX2 HD6",
+        "SSDINCD OP2",
+        "SSANAAUX2 AN4",
+        "SSIPMTV EARC",
+        "SSSLVAUX2 50",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);
