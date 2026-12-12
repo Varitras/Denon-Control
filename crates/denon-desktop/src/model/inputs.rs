@@ -427,6 +427,18 @@ impl InputWindow {
         self.applying.is_some()
     }
 
+    /// Whether Apply's next step needs another frame: the app draws only on demand, and only an
+    /// answer from the receiver wakes it, so a step that waits for nothing must ask for one.
+    pub fn needs_frame(&self, is_pending: impl Fn(ControlId) -> bool) -> bool {
+        self.applying.as_ref().is_some_and(|applying| {
+            let last_pending = applying
+                .sent
+                .last()
+                .is_some_and(|(_, action)| is_pending(action.control()));
+            applying.just_sent || !last_pending
+        })
+    }
+
     /// The first change to send; the others follow one by one from `follow`. Edits of values
     /// the receiver changed meanwhile are dropped with a note.
     pub fn apply(&mut self, current: &[InputRow]) -> Vec<Action> {
@@ -752,6 +764,27 @@ mod tests {
         assert_eq!(shown_columns(None, &rows), [ConnectorKind::Hdmi]);
         assert_eq!(shown_columns(Some(&page()), &rows), [ConnectorKind::Hdmi]);
     }
+    /// While the receiver has not answered, its answer wakes the app: no frame of its own.
+    #[test]
+    fn apply_asks_for_frames_only_while_nothing_is_pending() {
+        let rows = || input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        let _ = window.follow(1, rows(), |_| false);
+        assert!(!window.needs_frame(|_| false), "not applying");
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        let sent = window.apply(&rows());
+        assert_eq!(sent.len(), 1);
+        assert!(
+            window.needs_frame(|_| true),
+            "the frame it was handed out in"
+        );
+        let _ = window.follow(1, rows(), |_| true);
+        assert!(!window.needs_frame(|_| true), "waiting for the answer");
+        assert!(window.needs_frame(|_| false), "answered");
+    }
+
     /// The receiver's names as the page gives them, with AUX2 renamed to "Player".
     fn renamed() -> ReceiverState {
         let mut state = state();

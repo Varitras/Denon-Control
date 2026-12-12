@@ -7789,6 +7789,18 @@ fn apply_sends_one_change_at_a_time() {
     );
 }
 
+/// Steps only while the app asks for another frame, as the native window does.
+fn run_on_demand(harness: &mut Harness<'_, Fixture>) {
+    const MOST_FRAMES: usize = 50;
+    for _ in 0..MOST_FRAMES {
+        harness.step();
+        if !harness.ctx.has_requested_repaint() {
+            return;
+        }
+    }
+    panic!("still asking for frames after {MOST_FRAMES}");
+}
+
 /// The app draws only on demand: Apply stopped part-way, "Applying…" and a locked table, until the
 /// pointer moved.
 #[test]
@@ -7799,7 +7811,7 @@ fn apply_finishes_without_further_input() {
     type_name(&mut harness, "CD", "Disc");
     harness.get_by_label(english(Text::Apply)).click();
     // Only the frames the app asks for; the changes are answered at once (none pending).
-    harness.run();
+    run_on_demand(&mut harness);
     let sent = harness.state_mut().actions.len();
     assert_eq!(sent, 2, "both changes sent");
     assert!(

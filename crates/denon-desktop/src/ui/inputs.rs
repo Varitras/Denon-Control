@@ -120,6 +120,9 @@ fn content(
         model.pending().is_pending(control)
     });
     response.actions.extend(next);
+    if window.needs_frame(|control| model.pending().is_pending(control)) {
+        ui.ctx().request_repaint();
+    }
     if page.is_none() {
         notice_line(ui, tr(language, Text::InputsNoPage));
     }
