@@ -605,10 +605,11 @@ impl DeviceModel {
     }
 
     /// Called for a frame that drew some part of the TV and HDMI card: true when a read is due
-    /// (`HDMI_PERIODIC`), the receiver is online and its model answers the reads.
+    /// (`HDMI_PERIODIC`), the receiver is online and its model answers the reads. The core reads
+    /// once after connecting; until that round ended (`HdmiOffered::Unknown`) nothing is asked.
     pub fn wants_hdmi_refresh(&mut self, now: f64) -> bool {
         let online = self.connection == ConnectionState::Online;
-        let allowed = online && self.hdmi_read.offered != HdmiOffered::NotOffered;
+        let allowed = online && self.hdmi_read.offered == HdmiOffered::Offered;
         self.hdmi_periodic.wants(now, allowed)
     }
 

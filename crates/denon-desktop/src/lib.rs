@@ -866,6 +866,7 @@ impl Dashboard {
             .collect();
         if response.closed {
             self.showing_speaker_setup = None;
+            self.speaker_setup_closed = Some(model.name.clone());
         }
         requests
     }
