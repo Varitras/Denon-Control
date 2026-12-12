@@ -1455,6 +1455,76 @@ fn hidden_sources_can_be_chosen_too() {
     );
 }
 
+/// The windows that set up or describe the receiver.
+const SETUP_WINDOWS: [Text; 4] = [
+    Text::Inputs,
+    Text::SpeakerSetup,
+    Text::DiracDetails,
+    Text::DeviceInfo,
+];
+
+/// The setup windows sat in the device menu among the receiver chores and were hard to find:
+/// they are buttons in the header, and the menu keeps searching, renaming, removing and
+/// switching off.
+#[test]
+fn setup_windows_open_from_the_header() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    for text in SETUP_WINDOWS {
+        let button = harness.query_by_role_and_label(Role::Button, english(text));
+        assert!(button.is_some(), "{text:?} in the header");
+    }
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    for text in SETUP_WINDOWS {
+        let found = harness.query_all_by_label(english(text)).count();
+        assert_eq!(found, 1, "{text:?} only in the header");
+    }
+    assert!(
+        harness
+            .query_by_label(english(Text::DeviceRename))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_receiver_without_dirac_has_no_dirac_button() {
+    let harness = harness(vec![device(LIVING_ROOM, 2, false, playing_state())], WIDE);
+    assert!(
+        harness
+            .query_by_label(english(Text::DiracDetails))
+            .is_none()
+    );
+    assert!(harness.query_by_label(english(Text::Inputs)).is_some());
+}
+
+/// Spelled out, the four buttons are the widest the header gets.
+#[test]
+fn the_header_buttons_fit_the_smallest_window_in_words() {
+    for language in [Language::English, Language::German] {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let state = format!("{RECEIVER_TABS_STATE}\n[appearance]\nlabels = \"text\"\n");
+        std::fs::write(folder.path().join("denon-desktop.state.toml"), state).expect("write");
+        let harness = harness_in(
+            vec![living_room()],
+            language,
+            SMALLEST_WINDOW,
+            folder.path(),
+        );
+        let tab = harness.get_by_label(LIVING_ROOM).rect();
+        for text in SETUP_WINDOWS {
+            let rect = harness
+                .get_by_role_and_label(Role::Button, tr(language, text))
+                .rect();
+            let inside = rect.left() >= tab.right() && rect.right() <= SMALLEST_WINDOW.x;
+            assert!(
+                inside,
+                "{language:?} {text:?} at {rect:?}, tab ends at {}",
+                tab.right()
+            );
+        }
+    }
+}
+
 #[test]
 fn dirac_details_are_requested_and_shown() {
     let mut harness = harness(vec![living_room()], WIDE);
