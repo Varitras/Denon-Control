@@ -2659,3 +2659,32 @@ async fn hdmi_rounds_wait_for_the_main_zone() {
     assert_eq!(handle.snapshot().hdmi_read.offered, HdmiOffered::Offered);
     assert_eq!(sent_count(&receiver, HDMI_ROUND_START), 1);
 }
+
+/// A Web Control sound mode set waiting behind Telnet reads went out over HTTP once Telnet
+/// dropped, as a queued reset did.
+#[tokio::test(start_paused = true)]
+async fn a_queued_web_sound_mode_set_is_not_sent_after_the_connection_dropped() {
+    const ADMITTED_WAIT: Duration = Duration::from_millis(110);
+    const QUEUE_STEP: Duration = Duration::from_millis(1);
+    let (receiver, handle, _events) = start_with_menu(SimulatorProfile::X3800h).await;
+    receiver.set_answering(false);
+    let sent_before = receiver.sent_lines().len();
+    let reader = handle.clone();
+    let reads = tokio::spawn(async move { reader.read_input_setup().await });
+    while receiver.sent_lines().len() == sent_before {
+        tokio::time::sleep(QUEUE_STEP).await;
+    }
+    let selector = handle.clone();
+    let selection = tokio::spawn(async move {
+        selector
+            .select_sound_mode_entry(KnownSoundModeCategory::Movie, "Multi In + DSurr")
+            .await
+    });
+    tokio::time::sleep(ADMITTED_WAIT).await;
+    assert!(!selection.is_finished(), "waits behind the reads");
+    assert_eq!(receiver.web_sound_mode_sets(), 0);
+    receiver.drop_connections();
+    let _ = selection.await.expect("selection task");
+    assert_eq!(receiver.web_sound_mode_sets(), 0);
+    let _ = reads.await;
+}
