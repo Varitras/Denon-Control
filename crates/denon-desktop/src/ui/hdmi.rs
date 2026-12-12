@@ -11,7 +11,7 @@ use eframe::egui::{
 use super::icons;
 use super::theme::{Tokens, labels};
 use super::widgets::{
-    RowLabel, UNKNOWN_VALUE, combo_row, labelled_row, notice_line, section_label, value_chips,
+    RowLabel, UNKNOWN_VALUE, combo_row, notice_line, row_label, section_label, value_chips,
     value_row,
 };
 use crate::model::action::{Action, ControlId};
@@ -108,8 +108,11 @@ fn chip_groups(ui: &mut Ui, language: Language, television: &HdmiTelevision) {
             .iter()
             .map(|value| (None, hint, value.as_str()))
             .collect();
-        labelled_row(ui, RowLabel::of(language, *group), |ui| {
-            value_chips(ui, &chips)
+        // Left to right after the word: a row's right-to-left control side would reverse them.
+        ui.horizontal(|ui| {
+            row_label(ui, RowLabel::of(language, *group));
+            // Its lines stack below each other, beside the word.
+            ui.vertical(|ui| value_chips(ui, &chips));
         });
     }
 }
@@ -124,7 +127,7 @@ fn resolution_raster(ui: &mut Ui, television: &HdmiTelevision) {
     let tokens = Tokens::get(ui.ctx());
     let row_height = ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y;
     let width = RASTER_FAMILY_WIDTH + RASTER_COLUMN_WIDTH * columns.len() as f32;
-    let font = FontId::monospace(ui.text_style_height(&TextStyle::Small));
+    let font = FontId::monospace(TextStyle::Small.resolve(ui.style()).size);
     let (header, _) = ui.allocate_exact_size(vec2(width, row_height), Sense::hover());
     let painter = ui.painter();
     painter.text(
@@ -162,7 +165,7 @@ fn raster_row(ui: &mut Ui, row: &RasterRow, index: usize, size: Vec2) {
         rect.left_center(),
         Align2::LEFT_CENTER,
         &row.family,
-        FontId::proportional(ui.text_style_height(&TextStyle::Body)),
+        TextStyle::Body.resolve(ui.style()),
         tokens.text_dim,
     );
     for (column, mark) in row.marks.iter().enumerate() {
