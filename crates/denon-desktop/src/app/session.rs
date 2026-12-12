@@ -6,8 +6,9 @@ use std::time::Duration;
 use denon_core::{Command, InputDefaults, KnownSoundModeCategory, LibrarySection, PlaybackCommand};
 
 use crate::bridge::{Bridge, BridgeMessage, SubmitError};
-use crate::model::action::{Action, Outcome};
+use crate::model::action::{Outcome, Request};
 use crate::model::device::{DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails};
+use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
 use crate::model::sources::{self, SourcesFailure, SourcesRead};
@@ -41,6 +42,11 @@ impl Session {
 
     pub fn models(&self) -> &[DeviceModel] {
         &self.models
+    }
+
+    /// For the dashboard, which opens history batches for the Inputs window.
+    pub fn models_mut(&mut self) -> &mut [DeviceModel] {
+        &mut self.models
     }
 
     /// Applies everything the bridge has reported since the last call.
@@ -236,7 +242,15 @@ impl Session {
     }
 
     /// Sends the receiver's own reset of the inputs; the model reads again meanwhile.
-    pub fn set_input_defaults(&mut self, device: &str, defaults: InputDefaults) {
+    /// The reset is listed in the history once sent; whether the receiver carried it out
+    /// cannot be told.
+    pub fn set_input_defaults(
+        &mut self,
+        device: &str,
+        defaults: InputDefaults,
+        now: f64,
+        clock: &str,
+    ) {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
@@ -249,6 +263,15 @@ impl Session {
         if let Err(error) = self.bridge.set_input_defaults(device, defaults, read) {
             tracing::warn!(%device, ?error, "inputs reset not handed to the bridge");
             model.answer_input_setup_read(read, InputSetupDetails::Failed);
+            return;
+        }
+        model.record_action(now, clock, reset_history_text(defaults));
+    }
+
+    /// An Inputs apply ended: its history entry is listed once its changes are answered.
+    pub fn close_history_batch(&mut self, device: &str, batch: u64) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.close_history_batch(batch);
         }
     }
 
@@ -331,13 +354,13 @@ impl Session {
     }
 
     /// Hands what the user asked of which device (by name) to the models; what they accept goes
-    /// to the bridge.
-    pub fn dispatch(&mut self, requests: Vec<(String, Action)>, now: f64, loud: bool) {
-        for (device, action) in requests {
-            let Some(model) = model_named(&mut self.models, &device) else {
+    /// to the bridge. `clock` is the time of day the history shows for these changes.
+    pub fn dispatch(&mut self, requests: Vec<Request>, now: f64, clock: &str, loud: bool) {
+        for request in requests {
+            let Some(model) = model_named(&mut self.models, &request.device) else {
                 continue;
             };
-            match model.submit(&action, now, loud) {
+            match model.submit(&request.action, request.origin, now, clock, loud) {
                 Outcome::Send(command, request) => send(&self.bridge, model, request, command),
                 Outcome::SelectSoundModeEntry {
                     category,
@@ -450,7 +473,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::model::action::{ControlId, Refusal};
+    use crate::model::action::{Action, ControlId, Refusal};
     use crate::model::cover::CoverState;
     use crate::model::device::Notice;
     use crate::model::library::{LibraryFailure, LibraryView};
@@ -464,6 +487,7 @@ mod tests {
     const FIRST_SEND: f64 = 10.0;
     const INSIDE_INTERVAL: f64 = 10.01;
     const AFTER_INTERVAL: f64 = 10.2;
+    const CLOCK: &str = "12:00:00";
 
     struct Fixture {
         simulator: SimulatedReceiver,
@@ -511,12 +535,12 @@ mod tests {
             }
         }
 
-        fn volume(decibels: f32) -> Vec<(String, Action)> {
+        fn volume(decibels: f32) -> Vec<Request> {
             let action = Action::SetVolume {
                 zone: Zone::Main,
                 decibels,
             };
-            vec![(DEVICE.to_owned(), action)]
+            vec![Request::click(DEVICE, action)]
         }
 
         fn in_flight(&self) -> usize {
@@ -539,7 +563,7 @@ mod tests {
 
         fixture
             .session
-            .dispatch(Fixture::volume(0.5), FIRST_SEND, false);
+            .dispatch(Fixture::volume(0.5), FIRST_SEND, CLOCK, false);
 
         assert_eq!(fixture.notice(), Some(&above_quiet()));
         assert_eq!(fixture.in_flight(), 0);
@@ -551,7 +575,7 @@ mod tests {
 
         fixture
             .session
-            .dispatch(Fixture::volume(0.5), FIRST_SEND, true);
+            .dispatch(Fixture::volume(0.5), FIRST_SEND, CLOCK, true);
 
         assert_eq!(fixture.in_flight(), 1);
         assert_eq!(fixture.notice(), None);
@@ -573,10 +597,10 @@ mod tests {
         let mut fixture = Fixture::online().await;
         fixture
             .session
-            .dispatch(Fixture::volume(-30.0), FIRST_SEND, true);
+            .dispatch(Fixture::volume(-30.0), FIRST_SEND, CLOCK, true);
         fixture
             .session
-            .dispatch(Fixture::volume(0.5), INSIDE_INTERVAL, true);
+            .dispatch(Fixture::volume(0.5), INSIDE_INTERVAL, CLOCK, true);
         assert_eq!(fixture.in_flight(), 1, "the second volume waits");
 
         fixture.session.tick(AFTER_INTERVAL, false);
@@ -590,10 +614,10 @@ mod tests {
         let mut fixture = Fixture::online().await;
         fixture
             .session
-            .dispatch(Fixture::volume(-30.0), FIRST_SEND, true);
+            .dispatch(Fixture::volume(-30.0), FIRST_SEND, CLOCK, true);
         fixture
             .session
-            .dispatch(Fixture::volume(0.5), INSIDE_INTERVAL, true);
+            .dispatch(Fixture::volume(0.5), INSIDE_INTERVAL, CLOCK, true);
 
         fixture.session.tick(AFTER_INTERVAL, true);
 
@@ -607,7 +631,7 @@ mod tests {
 
         fixture
             .session
-            .dispatch(Fixture::volume(-30.0), FIRST_SEND, false);
+            .dispatch(Fixture::volume(-30.0), FIRST_SEND, CLOCK, false);
 
         let timeout = Duration::from_secs_f64(PENDING_TIMEOUT_SECONDS);
         assert_eq!(fixture.session.repaint_delay(FIRST_SEND), Some(timeout));
@@ -694,9 +718,12 @@ mod tests {
             switch_to_net: true,
         };
 
-        fixture
-            .session
-            .dispatch(vec![(DEVICE.to_owned(), action)], FIRST_SEND, false);
+        fixture.session.dispatch(
+            vec![Request::click(DEVICE, action)],
+            FIRST_SEND,
+            CLOCK,
+            false,
+        );
 
         let is_pending =
             |session: &Session| session.models()[0].pending().is_pending(ControlId::Library);
@@ -725,9 +752,12 @@ mod tests {
         let page = read_favourites(&mut fixture).await;
         let action = Action::RemoveFavourite(page.items[1].clone());
 
-        fixture
-            .session
-            .dispatch(vec![(DEVICE.to_owned(), action)], FIRST_SEND, false);
+        fixture.session.dispatch(
+            vec![Request::click(DEVICE, action)],
+            FIRST_SEND,
+            CLOCK,
+            false,
+        );
 
         fixture
             .receive_until(|session| {
@@ -827,9 +857,12 @@ mod tests {
             mode: denon_core::QueueMode::AddToEnd,
             switch_to_net: false,
         };
-        fixture
-            .session
-            .dispatch(vec![(DEVICE.to_owned(), action)], FIRST_SEND, false);
+        fixture.session.dispatch(
+            vec![Request::click(DEVICE, action)],
+            FIRST_SEND,
+            CLOCK,
+            false,
+        );
         let is_pending =
             |session: &Session| session.models()[0].pending().is_pending(ControlId::Library);
         fixture.receive_until(|session| !is_pending(session)).await;
@@ -859,9 +892,12 @@ mod tests {
             })
             .await;
         let action = Action::Queue(denon_core::QueueCommand::Move { queue_id: 3, to: 1 });
-        fixture
-            .session
-            .dispatch(vec![(DEVICE.to_owned(), action)], FIRST_SEND, false);
+        fixture.session.dispatch(
+            vec![Request::click(DEVICE, action)],
+            FIRST_SEND,
+            CLOCK,
+            false,
+        );
         let is_pending =
             |session: &Session| session.models()[0].pending().is_pending(ControlId::Queue);
         fixture.receive_until(|session| !is_pending(session)).await;
@@ -982,8 +1018,9 @@ Connection: close
         };
 
         session.dispatch(
-            vec![("Ghost".to_owned(), action.clone())],
+            vec![Request::click("Ghost", action.clone())],
             FIRST_SEND,
+            CLOCK,
             false,
         );
 

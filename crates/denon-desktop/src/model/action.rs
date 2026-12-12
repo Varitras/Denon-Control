@@ -294,6 +294,35 @@ impl Action {
     }
 }
 
+/// Who asked for an action; the history files an Inputs apply as one entry and an undo as the
+/// undo of its entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Click,
+    /// One change of an Inputs apply, joining the history batch with this id.
+    Batch(u64),
+    /// Takes back the history entry with this id.
+    Undo(u64),
+}
+
+/// An action for the device named `device`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub device: String,
+    pub action: Action,
+    pub origin: Origin,
+}
+
+impl Request {
+    pub fn click(device: impl Into<String>, action: Action) -> Self {
+        Self {
+            device: device.into(),
+            action,
+            origin: Origin::Click,
+        }
+    }
+}
+
 /// What `DeviceModel::submit` decided.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
@@ -329,6 +358,21 @@ pub enum Outcome {
     Dropped,
     /// The action was rejected before sending; the model holds the notice.
     Refused,
+}
+
+impl Outcome {
+    /// The id the result comes back with; `None` when nothing was sent.
+    pub fn request(&self) -> Option<RequestId> {
+        match self {
+            Self::Send(_, request) => Some(*request),
+            Self::SelectSoundModeEntry { request, .. }
+            | Self::Playback { request, .. }
+            | Self::Library { request, .. }
+            | Self::Queue { request, .. }
+            | Self::ExtendQueue { request } => Some(*request),
+            Self::Deferred | Self::Dropped | Self::Refused => None,
+        }
+    }
 }
 
 /// Why a request was refused, before sending or by the receiver. Typed so the UI can phrase it

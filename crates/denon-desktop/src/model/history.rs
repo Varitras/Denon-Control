@@ -54,6 +54,8 @@ pub struct Entry {
     pub kind: EntryKind,
     pub changes: Vec<Change>,
     pub undone: bool,
+    /// Names an action filed without a change, such as a factory reset of the inputs.
+    pub label: Option<Text>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +68,7 @@ pub struct HistoryRow {
     pub undo: Result<(), String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct History {
     entries: VecDeque<Entry>,
     /// Entries still collecting changes; they are listed once closed.
@@ -107,6 +109,22 @@ impl History {
             kind,
             changes: vec![change],
             undone: false,
+            label: None,
+        });
+        id
+    }
+
+    /// Lists an action that has no value to take back, named by `label`.
+    pub fn file_action(&mut self, at: f64, clock: String, label: Text) -> u64 {
+        let id = self.take_id();
+        self.push(Entry {
+            id,
+            clock,
+            at,
+            kind: EntryKind::Action,
+            changes: Vec::new(),
+            undone: false,
+            label: Some(label),
         });
         id
     }
@@ -121,6 +139,7 @@ impl History {
             kind: EntryKind::Change,
             changes: Vec::new(),
             undone: false,
+            label: None,
         });
         id
     }
@@ -271,6 +290,9 @@ impl Words<'_> {
     }
 
     fn entry_label(&self, entry: &Entry) -> String {
+        if let Some(label) = entry.label {
+            return self.tr(label);
+        }
         match entry.changes.as_slice() {
             [change] => self.label(&change.key),
             changes => {
@@ -303,11 +325,13 @@ impl Words<'_> {
         {
             return Ok(());
         }
+        // Only a named action is filed without changes; nothing before it was kept.
         let reason = match entry.changes.first().map(|change| &change.restore) {
             Some(Restore::NotReversible(reason)) => *reason,
-            Some(Restore::Set(_) | Restore::Steps(_) | Restore::Unknown) | None => {
+            Some(Restore::Set(_) | Restore::Steps(_) | Restore::Unknown) => {
                 Text::HistoryReasonUnknown
             }
+            None => Text::HistoryReasonNotKept,
         };
         Err(self.tr(reason))
     }

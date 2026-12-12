@@ -349,6 +349,8 @@ struct Applying {
     /// The frame the last change was handed out in: the app registers it as pending only after
     /// the frame, so "nothing pending" does not mean "answered" yet.
     just_sent: bool,
+    /// The history entry the apply's changes are filed in, opened with its first change.
+    history_batch: Option<u64>,
 }
 
 /// The Inputs window between frames: the draft, the notes of the last Apply or reset and an open
@@ -368,6 +370,8 @@ pub struct InputWindow {
     opened_after: u64,
     /// The read the draft was built from.
     draft_read: Option<u64>,
+    /// History batches of applies that ended; see `take_ended_batches`.
+    ended_batches: Vec<u64>,
 }
 
 impl InputWindow {
@@ -400,7 +404,7 @@ impl InputWindow {
             self.check_reset(answered, &current);
             self.draft = Some(InputDraft::new(current));
             self.draft_read = Some(answered);
-            self.applying = None;
+            self.end_apply();
             return Vec::new();
         }
         let Some(applying) = &mut self.applying else {
@@ -423,7 +427,7 @@ impl InputWindow {
         for key in InputDraft::not_taken(&applying.sent, &current) {
             self.notes.insert(key, InputNote::NotTaken);
         }
-        self.applying = None;
+        self.end_apply();
         self.draft = Some(InputDraft::new(current));
         Vec::new()
     }
@@ -459,12 +463,37 @@ impl InputWindow {
         let first = waiting.pop_front();
         let sent: Vec<(FieldKey, Action)> = first.into_iter().collect();
         let actions = sent.iter().map(|(_, action)| action.clone()).collect();
+        self.end_apply();
         self.applying = Some(Applying {
             waiting,
             sent,
             just_sent: true,
+            history_batch: None,
         });
         actions
+    }
+
+    /// The history batch of the apply in progress, opened with `begin` the first time; `None`
+    /// while not applying.
+    pub fn history_batch(&mut self, begin: impl FnOnce() -> u64) -> Option<u64> {
+        let applying = self.applying.as_mut()?;
+        Some(*applying.history_batch.get_or_insert_with(begin))
+    }
+
+    /// The batches of the applies that ended since the last call. Closed only after the changes
+    /// handed out in the same frame are sent, so these still join them.
+    pub fn take_ended_batches(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.ended_batches)
+    }
+
+    /// Ends the apply in progress and hands its history batch to `take_ended_batches`; also
+    /// when the window closes. What is sent stays on its way.
+    pub fn end_apply(&mut self) {
+        let batch = self
+            .applying
+            .take()
+            .and_then(|applying| applying.history_batch);
+        self.ended_batches.extend(batch);
     }
 
     /// A reset was sent after the model had started `reads_started` reads; the next read
@@ -513,6 +542,14 @@ fn matches_sent(sent: &InputValue, now: Option<&InputValue>) -> bool {
     match (sent, now) {
         (InputValue::Name(typed), Some(InputValue::Name(name))) => typed.trim() == name,
         _ => Some(sent) == now,
+    }
+}
+
+/// The history's name for a factory reset.
+pub fn reset_history_text(defaults: InputDefaults) -> Text {
+    match defaults {
+        InputDefaults::Names => Text::HistoryNamesReset,
+        InputDefaults::Assignment => Text::HistoryConnectorsReset,
     }
 }
 
@@ -812,6 +849,47 @@ mod tests {
         let _ = window.follow(1, rows(), |_| true);
         assert!(!window.needs_frame(|_| true), "waiting for the answer");
         assert!(window.needs_frame(|_| false), "answered");
+    }
+
+    #[test]
+    fn an_apply_hands_its_history_batch_over_once_answered() {
+        const BATCH: u64 = 7;
+        let rows = || input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        let _ = window.follow(1, rows(), |_| false);
+        assert_eq!(window.history_batch(|| BATCH), None, "not applying");
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        let _ = window.apply(&rows());
+        assert_eq!(window.history_batch(|| BATCH), Some(BATCH));
+        assert_eq!(
+            window.history_batch(|| BATCH + 1),
+            Some(BATCH),
+            "opened once"
+        );
+        let _ = window.follow(1, rows(), |_| true);
+        let _ = window.follow(1, rows(), |_| true);
+        assert!(window.take_ended_batches().is_empty(), "still unanswered");
+        let _ = window.follow(1, rows(), |_| false);
+        assert_eq!(window.take_ended_batches(), vec![BATCH]);
+        assert!(window.take_ended_batches().is_empty(), "handed over once");
+    }
+
+    #[test]
+    fn closing_the_window_ends_its_apply() {
+        const BATCH: u64 = 7;
+        let rows = || input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        let _ = window.follow(1, rows(), |_| false);
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        let _ = window.apply(&rows());
+        let _ = window.history_batch(|| BATCH);
+        window.end_apply();
+        assert!(!window.is_applying());
+        assert_eq!(window.take_ended_batches(), vec![BATCH]);
     }
 
     /// The receiver's names as the page gives them, with AUX2 renamed to "Player".

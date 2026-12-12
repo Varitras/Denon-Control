@@ -22,7 +22,7 @@ use denon_core::{InputDefaults, KnownSource, LibrarySection};
 use eframe::egui::{Context, Theme, Ui};
 
 use crate::appearance::{ThemeChoice, clamped_zoom, percent_of};
-use crate::model::action::Action;
+use crate::model::action::{Action, Origin, Request};
 use crate::model::auto_columns::spread_if;
 use crate::model::customisation::{
     Customisation, can_hide, can_remove_copy, hides_home, hides_tab, reported_model, shown_layout,
@@ -99,6 +99,9 @@ pub struct Dashboard {
     input_defaults_requested: Option<(String, InputDefaults)>,
     /// The Inputs window closed; the app ends its reads.
     input_setup_closed: Option<String>,
+    /// History batches of Inputs applies that ended, with their device; the app closes them
+    /// after sending this frame's changes, which may still belong to them.
+    ended_history_batches: Vec<(String, u64)>,
     /// The device whose library dialog is open.
     showing_library: Option<String>,
     /// A library section to read, or `None` once the dialog closed; the app answers it.
@@ -122,12 +125,13 @@ pub struct Dashboard {
 struct HeldAction {
     device: String,
     action: Action,
+    origin: Origin,
     question: String,
     confirm: Text,
 }
 
 impl HeldAction {
-    fn new(model: &DeviceModel, language: Language, action: Action) -> Self {
+    fn new(model: &DeviceModel, language: Language, action: Action, origin: Origin) -> Self {
         let change = |kind: HdmiSettingKind, source: KnownSource, token: &str| {
             let value = value_text(language, kind, token);
             hdmi_change_question(language, kind, &model.source_name(source.token()), &value)
@@ -149,6 +153,7 @@ impl HeldAction {
         Self {
             device: model.name.clone(),
             action,
+            origin,
             question,
             confirm,
         }
@@ -203,6 +208,7 @@ impl Dashboard {
             input_setup_read_requested: None,
             input_defaults_requested: None,
             input_setup_closed: None,
+            ended_history_batches: Vec::new(),
             showing_library: None,
             library_request: None,
             sources_request: None,
@@ -215,8 +221,9 @@ impl Dashboard {
     }
 
     /// Draws one frame and returns what the user asked of which device, by device name.
-    /// The app's fonts must be installed before the first frame: the theme names them.
-    pub fn show(&mut self, ui: &mut Ui, devices: &[DeviceModel]) -> Vec<(String, Action)> {
+    /// The app's fonts must be installed before the first frame: the theme names them. The
+    /// devices are mutable only for the Inputs window, which opens a history batch per apply.
+    pub fn show(&mut self, ui: &mut Ui, devices: &mut [DeviceModel]) -> Vec<Request> {
         self.apply_appearance(ui.ctx());
         self.selected = self.selected.min(devices.len().saturating_sub(1));
         let header_buttons = self.customise_buttons(devices);
@@ -270,11 +277,12 @@ impl Dashboard {
         let (held, actions): (Vec<Action>, Vec<Action>) =
             actions.into_iter().partition(Action::needs_confirmation);
         if let Some(action) = held.into_iter().last() {
-            self.confirming = Some(HeldAction::new(model, self.view.language, action));
+            let held = HeldAction::new(model, self.view.language, action, Origin::Click);
+            self.confirming = Some(held);
         }
-        let mut requests: Vec<(String, Action)> = actions
+        let mut requests: Vec<Request> = actions
             .into_iter()
-            .map(|action| (model.name.clone(), action))
+            .map(|action| Request::click(&model.name, action))
             .collect();
         requests.extend(self.confirmation(ui.ctx()));
         requests.extend(self.held_confirmation(ui.ctx()));
@@ -299,7 +307,7 @@ impl Dashboard {
     }
 
     /// The dialog's requests go to its device, whichever tab is shown.
-    fn library(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<(String, Action)> {
+    fn library(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<Request> {
         let Some(name) = &self.showing_library else {
             return Vec::new();
         };
@@ -325,15 +333,15 @@ impl Dashboard {
         response
             .actions
             .into_iter()
-            .map(|action| (name.clone(), action))
+            .map(|action| Request::click(&name, action))
             .collect()
     }
 
-    fn library_confirmation(&mut self, ctx: &Context) -> Option<(String, Action)> {
+    fn library_confirmation(&mut self, ctx: &Context) -> Option<Request> {
         let (_, question) = self.confirming_library.as_ref()?;
         let answer = ui::library::confirm(ctx, self.view.language, question)?;
         let (device, question) = self.confirming_library.take()?;
-        (answer == Answer::Confirmed).then(|| (device, question.action()))
+        (answer == Answer::Confirmed).then(|| Request::click(device, question.action()))
     }
 
     /// Whether the user asked for the search for receivers since the last call.
@@ -722,12 +730,18 @@ impl Dashboard {
         self.input_defaults_requested.take()
     }
 
-    /// The window's changes go to its device, whichever tab is shown.
-    fn inputs(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<(String, Action)> {
+    /// A history batch the app closes after this frame's changes are sent.
+    pub fn take_ended_history_batches(&mut self) -> Vec<(String, u64)> {
+        std::mem::take(&mut self.ended_history_batches)
+    }
+
+    /// The window's changes go to its device, whichever tab is shown; the changes of one apply
+    /// are one history entry.
+    fn inputs(&mut self, ctx: &Context, devices: &mut [DeviceModel]) -> Vec<Request> {
         let Some(name) = &self.showing_inputs else {
             return Vec::new();
         };
-        let Some(model) = devices.iter().find(|model| &model.name == name) else {
+        let Some(model) = devices.iter_mut().find(|model| &model.name == name) else {
             self.showing_inputs = None;
             return Vec::new();
         };
@@ -735,20 +749,32 @@ impl Dashboard {
         if let Some(defaults) = response.defaults {
             self.input_defaults_requested = Some((model.name.clone(), defaults));
         }
+        let origin = self
+            .input_window
+            .history_batch(|| model.begin_history_batch())
+            .map_or(Origin::Click, Origin::Batch);
         let requests = response
             .actions
             .into_iter()
-            .map(|action| (model.name.clone(), action))
+            .map(|action| Request {
+                device: model.name.clone(),
+                action,
+                origin,
+            })
             .collect();
         if response.closed {
             self.showing_inputs = None;
             self.input_setup_closed = Some(model.name.clone());
+            self.input_window.end_apply();
         }
+        let ended = self.input_window.take_ended_batches();
+        self.ended_history_batches
+            .extend(ended.into_iter().map(|batch| (model.name.clone(), batch)));
         requests
     }
 
     /// The dialog's steps go to its device, whichever tab is shown.
-    fn speaker_setup(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<(String, Action)> {
+    fn speaker_setup(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<Request> {
         let Some(name) = &self.showing_speaker_setup else {
             return Vec::new();
         };
@@ -760,7 +786,7 @@ impl Dashboard {
         let requests = response
             .actions
             .into_iter()
-            .map(|action| (model.name.clone(), action))
+            .map(|action| Request::click(&model.name, action))
             .collect();
         if response.closed {
             self.showing_speaker_setup = None;
@@ -801,20 +827,24 @@ impl Dashboard {
     }
 
     /// The held action goes to the device it was picked on, whichever tab is shown by then.
-    fn held_confirmation(&mut self, ctx: &Context) -> Option<(String, Action)> {
+    fn held_confirmation(&mut self, ctx: &Context) -> Option<Request> {
         let held = self.confirming.as_ref()?;
         let answer =
             header::confirm_held_action(ctx, self.view.language, &held.question, held.confirm)?;
         let held = self.confirming.take()?;
-        (answer == Answer::Confirmed).then_some((held.device, held.action))
+        (answer == Answer::Confirmed).then_some(Request {
+            device: held.device,
+            action: held.action,
+            origin: held.origin,
+        })
     }
 
-    fn confirmation(&mut self, ctx: &Context) -> Option<(String, Action)> {
+    fn confirmation(&mut self, ctx: &Context) -> Option<Request> {
         let device = self.confirming_power_off.as_ref()?;
         let answer = header::confirm_system_power_off(ctx, self.view.language)?;
         let device = device.clone();
         self.confirming_power_off = None;
         let confirmed = answer == Answer::Confirmed;
-        confirmed.then_some((device, Action::SystemPower { on: false }))
+        confirmed.then(|| Request::click(device, Action::SystemPower { on: false }))
     }
 }

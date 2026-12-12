@@ -514,7 +514,7 @@ texts! {
     SignalFormatStandard => ("Standard", "Standard"),
     SignalFormatEnhanced => ("Erweitert", "Enhanced"),
     ChangeHdmiSetting => ("Ändern", "Change"),
-    HistoryReasonRecall => ("Der vorherige Stand wird nicht gemerkt", "The previous state is not kept"),
+    HistoryReasonNotKept => ("Der vorherige Stand wird nicht gemerkt", "The previous state is not kept"),
     HistoryReasonPlayback => ("Wiedergabe lässt sich nicht zurücknehmen", "Playback cannot be taken back"),
     HistoryReasonFavourite => ("Favoriten lassen sich hier nicht zurücknehmen", "Favourites cannot be taken back here"),
     HistoryReasonQueue => ("Eine Änderung der Warteschlange lässt sich nicht zurücknehmen", "A queue change cannot be taken back"),
@@ -524,6 +524,8 @@ texts! {
     HistoryUndoPrefix => ("Rückgängig: ", "Undo: "),
     HistorySystemPower => ("Receiver Ein/Aus", "Receiver power"),
     HistoryValueUnknown => ("–", "–"),
+    HistoryNamesReset => ("Quellnamen zurückgesetzt", "Source names reset"),
+    HistoryConnectorsReset => ("Anschlüsse zurückgesetzt", "Connectors reset"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {

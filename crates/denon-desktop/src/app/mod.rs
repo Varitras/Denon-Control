@@ -34,6 +34,9 @@ use crate::ui::header;
 use crate::ui::problem as problem_view;
 use crate::ui::setup as setup_view;
 
+/// The time of day a history entry shows.
+const HISTORY_CLOCK_FORMAT: &str = "%H:%M:%S";
+
 pub struct DenonApp {
     /// The executable's folder, where `config.toml` lives.
     folder: PathBuf,
@@ -304,10 +307,16 @@ impl DenonApp {
             Content::Running(session) => {
                 let dashboard = &mut self.dashboard;
                 let requests = CentralPanel::default()
-                    .show(ui, |ui| dashboard.show(ui, session.models()))
+                    .show(ui, |ui| dashboard.show(ui, session.models_mut()))
                     .inner;
                 let now = ui.input(|input| input.time);
-                session.dispatch(requests, now, dashboard.view.loud);
+                let clock = chrono::Local::now()
+                    .format(HISTORY_CLOCK_FORMAT)
+                    .to_string();
+                session.dispatch(requests, now, &clock, dashboard.view.loud);
+                for (device, batch) in dashboard.take_ended_history_batches() {
+                    session.close_history_batch(&device, batch);
+                }
                 if let Some(device) = dashboard.take_hdmi_card_drawn() {
                     session.hdmi_card_drawn(&device, now);
                 }
@@ -324,7 +333,7 @@ impl DenonApp {
                     session.forget_input_setup(&device);
                 }
                 if let Some((device, defaults)) = dashboard.take_input_defaults_request() {
-                    session.set_input_defaults(&device, defaults);
+                    session.set_input_defaults(&device, defaults, now, &clock);
                 }
                 match dashboard.take_library_request() {
                     Some((device, Some(section))) => session.read_library(&device, section),

@@ -1,7 +1,7 @@
 //! The mirror of one receiver: what the UI shows, whether it may send, and what is awaiting a
 //! confirmation. Time is passed in as plain seconds so nothing here depends on a window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::time::SystemTime;
 
@@ -15,9 +15,11 @@ use denon_core::{
     selection_deadline,
 };
 
-use super::action::{Action, ControlId, Outcome, Refusal, to_command};
+use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
+use super::history::{Change, EntryKind, History};
+use super::history_values::{Restore, group_key, records, reported, restore_for};
 use super::library::LibraryView;
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
@@ -109,6 +111,15 @@ pub enum DiracDetails {
     Failed,
 }
 
+/// A sent change, kept until its answer files it in the history.
+#[derive(Debug, Clone)]
+struct Recording {
+    /// Without its after: that is read once the receiver confirmed.
+    change: Change,
+    origin: Origin,
+    clock: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeviceModel {
     pub name: String,
@@ -155,6 +166,12 @@ pub struct DeviceModel {
     notice: Option<Notice>,
     progress_anchor: Option<ProgressAnchor>,
     last_tick: Option<f64>,
+    history: History,
+    recordings: BTreeMap<RequestId, Recording>,
+    /// Who asked for the volume a zone's throttle holds back, and when.
+    deferred_volumes: BTreeMap<Zone, (Origin, String)>,
+    /// Batches closed while some of their changes were still unanswered.
+    closing_batches: BTreeSet<u64>,
 }
 
 impl DeviceModel {
@@ -187,6 +204,10 @@ impl DeviceModel {
             notice: None,
             progress_anchor: None,
             last_tick: None,
+            history: History::default(),
+            recordings: BTreeMap::new(),
+            deferred_volumes: BTreeMap::new(),
+            closing_batches: BTreeSet::new(),
         };
         model.resync(snapshot);
         model
@@ -562,10 +583,57 @@ impl DeviceModel {
         self.notice.as_ref()
     }
 
+    /// The changes of this session.
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// The id of a new history entry that collects the changes submitted with
+    /// `Origin::Batch` and this id.
+    pub fn begin_history_batch(&mut self) -> u64 {
+        self.history.begin_batch()
+    }
+
+    /// No further change joins the batch; it is listed once the changes sent so far are
+    /// answered.
+    pub fn close_history_batch(&mut self, batch: u64) {
+        self.closing_batches.insert(batch);
+        self.close_answered_batches();
+    }
+
+    /// Lists an action sent outside `submit` that has no value to take back.
+    pub fn record_action(&mut self, at: f64, clock: &str, text: Text) {
+        self.history.file_action(at, clock.to_owned(), text);
+    }
+
     /// Decides what an action does. A control that still awaits its confirmation drops further
     /// actions (each stepper step is confirmed before the next), except absolute volumes, which
     /// the zone's throttle paces: a volume that comes too soon is `Deferred` until `tick`.
-    pub fn submit(&mut self, action: &Action, now: f64, loud: bool) -> Outcome {
+    /// A change the history lists keeps its value before under the request id; `clock` is the
+    /// time of day its entry shows.
+    pub fn submit(
+        &mut self,
+        action: &Action,
+        origin: Origin,
+        now: f64,
+        clock: &str,
+        loud: bool,
+    ) -> Outcome {
+        let outcome = self.decide(action, now, loud);
+        if !records(action) {
+            return outcome;
+        }
+        if let Some(request) = outcome.request() {
+            self.keep(request, action, origin, clock);
+        }
+        if let (Outcome::Deferred, Action::SetVolume { zone, .. }) = (&outcome, action) {
+            self.deferred_volumes
+                .insert(*zone, (origin, clock.to_owned()));
+        }
+        outcome
+    }
+
+    fn decide(&mut self, action: &Action, now: f64, loud: bool) -> Outcome {
         let control = action.control();
         let waiting = self.pending.is_pending(control) && !action.ignores_pending();
         if !self.can_control() || waiting || self.is_already_set(action) {
@@ -698,6 +766,10 @@ impl DeviceModel {
         match to_command(&action, self, loud) {
             Ok(command) => {
                 let request_id = self.pending.register(action.control(), now);
+                // The before is read now; the history keeps the first of a drag.
+                if let Some((origin, clock)) = self.deferred_volumes.remove(&zone) {
+                    self.keep(request_id, &action, origin, &clock);
+                }
                 Some((request_id, command))
             }
             Err(refusal) => {
@@ -712,11 +784,74 @@ impl DeviceModel {
         if self.pending.expire(now) && replaceable {
             self.notice = Some(Notice::Unconfirmed);
         }
+        let pending = &self.pending;
+        self.recordings
+            .retain(|request_id, _| pending.is_in_flight(*request_id));
+        self.close_answered_batches();
+    }
+
+    fn keep(&mut self, request_id: RequestId, action: &Action, origin: Origin, clock: &str) {
+        let key = group_key(action);
+        let change = Change {
+            key,
+            action: action.clone(),
+            restore: restore_for(self, action),
+            before: reported(self, &key),
+            after: None,
+        };
+        let recording = Recording {
+            change,
+            origin,
+            clock: clock.to_owned(),
+        };
+        self.recordings.insert(request_id, recording);
+    }
+
+    /// Files a confirmed change; the time is the last tick's, as `on_result` has none.
+    fn file(&mut self, recording: Recording) {
+        let Recording {
+            mut change,
+            origin,
+            clock,
+        } = recording;
+        change.after = reported(self, &change.key);
+        let reversible = !matches!(change.restore, Restore::NotReversible(_));
+        let kind = match origin {
+            Origin::Undo(of) => EntryKind::Undo { of },
+            Origin::Click | Origin::Batch(_) if reversible => EntryKind::Change,
+            Origin::Click | Origin::Batch(_) => EntryKind::Action,
+        };
+        let batch = match origin {
+            Origin::Batch(batch) => Some(batch),
+            Origin::Click | Origin::Undo(_) => None,
+        };
+        let at = self.last_tick.unwrap_or_default();
+        self.history.file(at, clock, kind, change, batch);
+    }
+
+    fn close_answered_batches(&mut self) {
+        let recordings = &self.recordings;
+        let answered: Vec<u64> = self
+            .closing_batches
+            .iter()
+            .copied()
+            .filter(|batch| {
+                !recordings
+                    .values()
+                    .any(|recording| recording.origin == Origin::Batch(*batch))
+            })
+            .collect();
+        for batch in answered {
+            self.closing_batches.remove(&batch);
+            self.history.close_batch(batch);
+        }
     }
 
     /// Releases a request that was submitted but never reached the receiver.
     pub fn cancel_pending(&mut self, request_id: RequestId) {
         self.pending.cancel(request_id);
+        self.recordings.remove(&request_id);
+        self.close_answered_batches();
     }
 
     /// A request the bridge would not take: releases it and tells the user that the receiver
@@ -779,9 +914,15 @@ impl DeviceModel {
             self.favourites_change = None;
             self.library_reread = result.is_ok();
         }
+        let recording = self.recordings.remove(&request_id);
         if !self.pending.answer(request_id) {
+            self.close_answered_batches();
             return;
         }
+        if let (Ok(()), Some(recording)) = (&result, recording) {
+            self.file(recording);
+        }
+        self.close_answered_batches();
         self.notice = match result {
             Ok(_) => None,
             Err(Error::Unconfirmed { .. }) => Some(Notice::Unconfirmed),

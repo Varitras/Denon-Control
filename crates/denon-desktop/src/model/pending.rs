@@ -64,6 +64,11 @@ impl PendingRequests {
         id
     }
 
+    /// Whether the request still awaits its result: not answered, cancelled or given up on.
+    pub fn is_in_flight(&self, id: RequestId) -> bool {
+        self.in_flight.contains_key(&id)
+    }
+
     pub fn is_pending(&self, control: ControlId) -> bool {
         self.of(control).next().is_some()
     }

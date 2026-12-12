@@ -35,7 +35,7 @@ use denon_core::{
 use denon_desktop::Dashboard;
 use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
 use denon_desktop::cover_image::CoverImage;
-use denon_desktop::model::action::{Action, Outcome};
+use denon_desktop::model::action::{Action, Origin, Outcome};
 use denon_desktop::model::customisation::DEFAULT_HOME;
 use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{
@@ -67,6 +67,8 @@ const NARROW: Vec2 = Vec2::new(700.0, 900.0);
 const SETTLE_FRAMES: usize = 6;
 /// Positions computed from the same row or column must agree to within this.
 const SAME_LINE: f32 = 1.0;
+/// The time of day the history shows for a submitted change.
+const CLOCK: &str = "12:00:00";
 
 struct Fixture {
     dashboard: Dashboard,
@@ -171,7 +173,10 @@ fn harness_in(
             if !testing::ready(ui) {
                 return;
             }
-            let actions = fixture.dashboard.show(ui, &fixture.devices);
+            let requests = fixture.dashboard.show(ui, &mut fixture.devices);
+            let actions = requests
+                .into_iter()
+                .map(|request| (request.device, request.action));
             fixture.actions.extend(actions);
         },
         fixture,
@@ -652,7 +657,7 @@ fn pending_control_is_disabled_with_marker() {
         zone: Zone::Main,
         muted: true,
     };
-    model.submit(&mute, 0.0, false);
+    model.submit(&mute, Origin::Click, 0.0, CLOCK, false);
     let harness = harness(vec![model], WIDE);
     assert!(first_switch_disabled(&harness, english(Text::Mute)));
     assert!(!first_switch_disabled(&harness, english(Text::Power)));
@@ -666,7 +671,7 @@ fn refusal_shows_its_message() {
         zone: Zone::Main,
         decibels: 3.0,
     };
-    model.submit(&loud, 0.0, false);
+    model.submit(&loud, Origin::Click, 0.0, CLOCK, false);
     let harness = harness(vec![model], WIDE);
     assert!(
         harness
@@ -2091,7 +2096,13 @@ fn shuffle_button_toggles_the_mode() {
 fn row_is_locked_while_a_command_is_pending() {
     let state = playback_state(PlayState::Play, MediaKind::Track);
     let mut model = device(LIVING_ROOM, 2, true, state);
-    model.submit(&Action::Playback(PlaybackCommand::Stop), 0.0, false);
+    model.submit(
+        &Action::Playback(PlaybackCommand::Stop),
+        Origin::Click,
+        0.0,
+        CLOCK,
+        false,
+    );
     let harness = harness(vec![model], WIDE);
     assert!(button_disabled(&harness, english(Text::Pause)));
     assert!(button_disabled(&harness, english(Text::Next)));
@@ -2387,7 +2398,13 @@ fn the_queue_card_fits_the_card_width() {
 #[test]
 fn queue_controls_wait_while_a_command_is_pending() {
     let mut model = device(LIVING_ROOM, 2, true, queue_state(3, 3));
-    model.submit(&Action::Queue(QueueCommand::Clear), 0.0, false);
+    model.submit(
+        &Action::Queue(QueueCommand::Clear),
+        Origin::Click,
+        0.0,
+        CLOCK,
+        false,
+    );
     let harness = harness(vec![model], WIDE);
     assert!(button_disabled(&harness, english(Text::QueueClear)));
     assert!(button_disabled(
@@ -2810,7 +2827,7 @@ fn remove_asks_before_sending() {
 #[test]
 fn an_entry_waiting_for_its_reply_is_locked() {
     let mut harness = library_harness(on_net(playing_state()), read_favourites(&["Morning"]));
-    harness.state_mut().devices[0].submit(&Action::AddFavourite, 0.0, false);
+    harness.state_mut().devices[0].submit(&Action::AddFavourite, Origin::Click, 0.0, CLOCK, false);
     harness.run_steps(SETTLE_FRAMES);
     assert!(button_disabled(&harness, "Morning"));
 }
@@ -2869,7 +2886,7 @@ fn library_texts_exist_in_german() {
 fn a_failed_library_command_is_shown_in_the_dialog() {
     let mut harness = library_harness(on_net(playing_state()), read_favourites(&["Morning"]));
     let model = &mut harness.state_mut().devices[0];
-    let outcome = model.submit(&Action::AddFavourite, 0.0, false);
+    let outcome = model.submit(&Action::AddFavourite, Origin::Click, 0.0, CLOCK, false);
     let Outcome::Library { request, .. } = outcome else {
         panic!("a library request");
     };
@@ -2897,7 +2914,7 @@ fn a_failed_speaker_setup_change_is_shown_in_the_dialog() {
         channel: KnownChannel::FrontLeft,
         decibels: 0.5,
     };
-    let Outcome::Send(_, request) = model.submit(&action, 0.0, false) else {
+    let Outcome::Send(_, request) = model.submit(&action, Origin::Click, 0.0, CLOCK, false) else {
         panic!("a sent command");
     };
     model.on_result(
@@ -7413,7 +7430,8 @@ fn submit_sent(harness: &mut Harness<'_, Fixture>) -> Vec<Action> {
         .map(|(_, action)| action)
         .collect();
     for action in &sent {
-        let _ = harness.state_mut().devices[0].submit(action, 0.0, false);
+        let device = &mut harness.state_mut().devices[0];
+        let _ = device.submit(action, Origin::Click, 0.0, CLOCK, false);
     }
     sent
 }

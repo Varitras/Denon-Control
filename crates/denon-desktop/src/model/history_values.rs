@@ -258,7 +258,7 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
             })
         }
         Action::QuickSelect(_) | Action::Zone2QuickSelect(_) => {
-            Restore::NotReversible(Text::HistoryReasonRecall)
+            Restore::NotReversible(Text::HistoryReasonNotKept)
         }
         Action::Playback(_) | Action::PlayLibraryItem { .. } | Action::PlayBrowseEntry { .. } => {
             Restore::NotReversible(Text::HistoryReasonPlayback)
