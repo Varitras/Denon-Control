@@ -18,7 +18,7 @@ use denon_core::{
 use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
-use super::history::{Change, EntryKind, History, UndoPlan};
+use super::history::{Change, EntryKind, History, HistoryRow, UndoPlan};
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
 };
@@ -28,7 +28,7 @@ use super::progress::ProgressAnchor;
 use super::sources::SourcesView;
 use super::throttle::VolumeThrottle;
 use crate::appearance::VolumeScale;
-use crate::text::{Language, Text};
+use crate::text::{Language, Text, tr};
 
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
@@ -630,6 +630,19 @@ impl DeviceModel {
     /// Lists an action sent outside `submit` that has no value to take back.
     pub fn record_action(&mut self, at: f64, clock: &str, text: Text) {
         self.history.file_action(at, clock.to_owned(), text);
+    }
+
+    /// The history's rows, newest first; while the receiver cannot be controlled, an entry
+    /// that could be taken back says so instead.
+    pub fn history_rows(&self, language: Language, scale: VolumeScale) -> Vec<HistoryRow> {
+        let mut rows = self.history.rows(language, scale, self);
+        if !self.can_control() {
+            let offline = tr(language, Text::HistoryNotConnected);
+            for row in rows.iter_mut().filter(|row| row.undo.is_ok()) {
+                row.undo = Err(offline.to_owned());
+            }
+        }
+        rows
     }
 
     /// What taking back the entry `entry` needs first; see `History::plan_undo`.
@@ -3401,6 +3414,23 @@ mod tests {
         let outcome = model.start_undo(id, vec![unmute()], 5.0, CLOCK, false);
         assert_eq!(outcome, Some(Outcome::Dropped));
         assert!(!model.history().entry(id).unwrap().undone);
+    }
+
+    #[test]
+    fn an_offline_receiver_lists_its_entries_as_not_connected() {
+        let mut model = online_model();
+        muted_entry(&mut model);
+        let undo = |model: &DeviceModel| {
+            model.history_rows(Language::German, VolumeScale::Decibels)[0]
+                .undo
+                .clone()
+        };
+        assert_eq!(undo(&model), Ok(()));
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        assert_eq!(undo(&model), Err("nicht verbunden".to_owned()));
     }
 
     #[test]

@@ -303,6 +303,8 @@ impl DenonApp {
     }
 
     pub fn draw(&mut self, ui: &mut Ui) {
+        let app_dialog_open = self.device_dialog.is_some() || self.menu_search.is_some();
+        self.dashboard.set_app_dialog_open(app_dialog_open);
         match &mut self.content {
             Content::Running(session) => {
                 let dashboard = &mut self.dashboard;
@@ -312,6 +314,9 @@ impl DenonApp {
                 let now = ui.input(|input| input.time);
                 let clock = history_clock();
                 session.dispatch(requests, now, &clock, dashboard.view.loud);
+                for undo in dashboard.take_undo_requests() {
+                    session.start_undo(undo, now, &clock, dashboard.view.loud);
+                }
                 for (device, token) in dashboard.take_ended_history_batches() {
                     session.close_history_batch(&device, token);
                 }

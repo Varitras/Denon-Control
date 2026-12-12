@@ -323,6 +323,15 @@ impl Request {
     }
 }
 
+/// Takes back the history entry `entry` of the device named `device` with `actions`, the
+/// actions of its plan; `DeviceModel::start_undo` sends them one after another.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UndoRequest {
+    pub device: String,
+    pub entry: u64,
+    pub actions: Vec<Action>,
+}
+
 /// What `DeviceModel::submit` decided.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {

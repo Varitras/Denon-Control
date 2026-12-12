@@ -48,6 +48,8 @@ pub enum HeaderRequest {
     ShowSpeakerSetup,
     /// Read and show the source setup of the selected device.
     ShowInputs,
+    /// Show the changes of this session on the selected device.
+    ShowHistory,
     /// Ask for a new name for the selected device.
     RenameDevice,
     /// Ask before removing the selected device from the configuration.
@@ -295,7 +297,8 @@ struct SetupWindow {
     request: HeaderRequest,
 }
 
-/// Inputs, speakers, Dirac (on a receiver that has it) and the device info, left to right.
+/// Inputs, speakers, Dirac (on a receiver that has it), the device info and the history, left
+/// to right.
 fn setup_windows(model: Option<&DeviceModel>) -> Vec<SetupWindow> {
     let Some(model) = model else {
         return Vec::new();
@@ -328,6 +331,11 @@ fn setup_windows(model: Option<&DeviceModel>) -> Vec<SetupWindow> {
         icons::DEVICE,
         Text::DeviceInfo,
         HeaderRequest::ShowDeviceInfo,
+    ));
+    windows.push(window(
+        icons::HISTORY,
+        Text::History,
+        HeaderRequest::ShowHistory,
     ));
     windows
 }

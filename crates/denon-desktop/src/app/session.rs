@@ -6,7 +6,7 @@ use std::time::Duration;
 use denon_core::{Command, InputDefaults, KnownSoundModeCategory, LibrarySection, PlaybackCommand};
 
 use crate::bridge::{Bridge, BridgeMessage, SubmitError};
-use crate::model::action::{Outcome, Request};
+use crate::model::action::{Outcome, Request, UndoRequest};
 use crate::model::device::{DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails};
 use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
@@ -360,29 +360,19 @@ impl Session {
             let Some(model) = model_named(&mut self.models, &request.device) else {
                 continue;
             };
-            match model.submit(&request.action, request.origin, now, clock, loud) {
-                Outcome::Send(command, request) => send(&self.bridge, model, request, command),
-                Outcome::SelectSoundModeEntry {
-                    category,
-                    name,
-                    request,
-                } => select_entry(&self.bridge, model, request, category, name),
-                Outcome::Playback { command, request } => {
-                    control_playback(&self.bridge, model, request, command);
-                }
-                Outcome::Library { change, request } => {
-                    change_library(&self.bridge, model, request, change);
-                }
-                Outcome::Queue { command, request } => {
-                    let handed = self.bridge.control_queue(&model.name, request, command);
-                    hand_over(model, request, handed);
-                }
-                Outcome::ExtendQueue { request } => {
-                    let handed = self.bridge.extend_queue(&model.name, request);
-                    hand_over(model, request, handed);
-                }
-                Outcome::Deferred | Outcome::Dropped | Outcome::Refused => {}
-            }
+            let outcome = model.submit(&request.action, request.origin, now, clock, loud);
+            hand_outcome(&self.bridge, model, outcome);
+        }
+    }
+
+    /// Takes back a history entry: its first action goes to the bridge as a click's would,
+    /// `tick` sends the others once each is confirmed.
+    pub fn start_undo(&mut self, undo: UndoRequest, now: f64, clock: &str, loud: bool) {
+        let Some(model) = model_named(&mut self.models, &undo.device) else {
+            return;
+        };
+        if let Some(outcome) = model.start_undo(undo.entry, undo.actions, now, clock, loud) {
+            hand_outcome(&self.bridge, model, outcome);
         }
     }
 
@@ -405,6 +395,33 @@ impl Session {
 
 fn model_named<'a>(models: &'a mut [DeviceModel], name: &str) -> Option<&'a mut DeviceModel> {
     models.iter_mut().find(|model| model.name == name)
+}
+
+/// Hands what `submit` decided to the bridge; a request it refuses is reported as not sent.
+fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome) {
+    match outcome {
+        Outcome::Send(command, request) => send(bridge, model, request, command),
+        Outcome::SelectSoundModeEntry {
+            category,
+            name,
+            request,
+        } => select_entry(bridge, model, request, category, name),
+        Outcome::Playback { command, request } => {
+            control_playback(bridge, model, request, command);
+        }
+        Outcome::Library { change, request } => {
+            change_library(bridge, model, request, change);
+        }
+        Outcome::Queue { command, request } => {
+            let handed = bridge.control_queue(&model.name, request, command);
+            hand_over(model, request, handed);
+        }
+        Outcome::ExtendQueue { request } => {
+            let handed = bridge.extend_queue(&model.name, request);
+            hand_over(model, request, handed);
+        }
+        Outcome::Deferred | Outcome::Dropped | Outcome::Refused => {}
+    }
 }
 
 fn send(bridge: &Bridge, model: &mut DeviceModel, request: RequestId, command: Command) {
@@ -468,17 +485,20 @@ mod tests {
     use denon_core::{
         Capabilities, Configuration, ConnectionState, DeviceConfiguration, KnownSource,
         LibraryPage, LibrarySection, QuietRefusal, ReceiverState, SimulatedReceiver,
-        SimulatorProfile, Snapshot, Source, Zone,
+        SimulatorProfile, Snapshot, Source, Volume, Zone,
     };
     use tokio::sync::mpsc;
 
     use super::*;
+    use crate::appearance::VolumeScale;
     use crate::model::action::{Action, ControlId, Refusal};
     use crate::model::cover::CoverState;
     use crate::model::device::Notice;
+    use crate::model::history::{EntryKind, UndoPlan};
     use crate::model::library::{LibraryFailure, LibraryView};
     use crate::model::pending::PENDING_TIMEOUT_SECONDS;
     use crate::model::sources::{ReadState, SourcesRead, SourcesView};
+    use crate::text::Language;
 
     const DEVICE: &str = "Living room";
     const WAIT_DEADLINE: Duration = Duration::from_secs(30);
@@ -637,6 +657,49 @@ mod tests {
         assert_eq!(fixture.session.repaint_delay(FIRST_SEND), Some(timeout));
         let overdue = FIRST_SEND + PENDING_TIMEOUT_SECONDS + 1.0;
         assert_eq!(fixture.session.repaint_delay(overdue), Some(Duration::ZERO));
+    }
+
+    /// The first action of an undo goes to the receiver as a click's would.
+    #[tokio::test]
+    async fn an_undo_reaches_the_receiver() {
+        const CHANGED: f32 = -42.5;
+        let mut fixture = Fixture::online().await;
+        fixture
+            .session
+            .dispatch(Fixture::volume(CHANGED), FIRST_SEND, CLOCK, false);
+        fixture
+            .receive_until(|session| {
+                let model = &session.models()[0];
+                let reported = model.state.main.volume.map(Volume::decibels);
+                model.history().newest_to_undo().is_some() && reported == Some(CHANGED)
+            })
+            .await;
+        let model = &fixture.session.models()[0];
+        let entry = model.history().newest_to_undo().expect("the change");
+        let plan = model.plan_undo(Language::English, VolumeScale::Decibels, entry, false);
+        let UndoPlan::Send(actions) = plan else {
+            panic!("expected the value before, got {plan:?}");
+        };
+        let undo = UndoRequest {
+            device: DEVICE.to_owned(),
+            entry,
+            actions,
+        };
+
+        fixture
+            .session
+            .start_undo(undo, AFTER_INTERVAL, CLOCK, false);
+
+        assert_eq!(fixture.in_flight(), 1);
+        fixture
+            .receive_until(|session| {
+                let undo_of = EntryKind::Undo { of: entry };
+                session.models()[0]
+                    .history()
+                    .entries()
+                    .any(|filed| filed.kind == undo_of)
+            })
+            .await;
     }
 
     fn library(fixture: &Fixture) -> Option<&LibraryView> {
