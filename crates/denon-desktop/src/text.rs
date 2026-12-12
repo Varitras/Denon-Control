@@ -320,7 +320,7 @@ texts! {
     InputsDiscardQuestion => ("Die Änderungen verwerfen?", "Discard the changes?"),
     InputsDiscard => ("Verwerfen", "Discard"),
     InputsKeepEditing => ("Weiter bearbeiten", "Keep editing"),
-    InputsStopQuestion => ("Ein Teil der Änderungen ist schon gesendet und wird übernommen. Den Rest nicht mehr senden und schließen?", "Some changes are already sent and will take effect. Stop sending the rest and close?"),
+    InputsStopQuestion => ("Ein Teil der Änderungen ist schon gesendet; der Receiver kann sie noch übernehmen. Den Rest nicht mehr senden und schließen?", "Some changes are already sent; the receiver may still take them. Stop sending the rest and close?"),
     InputsStop => ("Rest nicht senden", "Stop the rest"),
     InputsWait => ("Weiter warten", "Keep waiting"),
     SpeakerConfiguration => ("Konfiguration", "Configuration"),

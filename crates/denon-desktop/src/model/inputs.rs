@@ -348,7 +348,7 @@ struct Applying {
 }
 
 /// The Inputs window between frames: the draft, the notes of the last Apply or reset and an open
-/// question. It belongs to one opening: only a read answered after it opened is its own.
+/// question. It belongs to one opening: only a read started after it opened is its own.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InputWindow {
     pub draft: Option<InputDraft>,

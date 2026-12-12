@@ -240,7 +240,8 @@ impl Session {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
-        // A reset confirmed just before the connection dropped is not sent.
+        // The window refuses a reset while offline in the same frame; this is where it is sent,
+        // so the rule holds here too.
         if !model.can_control() {
             return;
         }

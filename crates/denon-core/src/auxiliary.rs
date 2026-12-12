@@ -1,7 +1,7 @@
 //! Everything besides Telnet: reads of device info on 8080, Web Control `/ajax`, AppCommand,
-//! Dirac Live and HEOS now playing and playback, and three kinds of writes: the Web Control sound
-//! mode selection and the factory reset of the inputs (both `set_config`), and the HEOS playback
-//! commands.
+//! Dirac Live and HEOS now playing, the HEOS library and queue, and the writes beside Telnet: the
+//! Web Control sound mode selection and the factory reset of the inputs (both `set_config`), and
+//! the HEOS commands for playback, the queue and the library.
 
 mod heos_browse;
 mod heos_library;
