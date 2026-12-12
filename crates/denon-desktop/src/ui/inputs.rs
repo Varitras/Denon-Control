@@ -83,6 +83,9 @@ pub fn show(
         window.question = None;
     }
     question(ctx, language, window, &mut response);
+    if let Some(defaults) = response.defaults {
+        window.reset_sent(defaults, model.input_setup_reads());
+    }
     response
 }
 
@@ -119,6 +122,9 @@ fn content(
     response.actions.extend(next);
     if page.is_none() {
         notice_line(ui, tr(language, Text::InputsNoPage));
+    }
+    if window.unverified_reset {
+        notice_line(ui, tr(language, Text::InputsResetUnverified));
     }
     // The smallest app window is lower than a full table and the buttons under it: the table
     // takes what the rest of the window left in the last frame.

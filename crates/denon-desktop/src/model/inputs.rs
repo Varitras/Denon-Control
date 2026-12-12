@@ -347,7 +347,7 @@ struct Applying {
     just_sent: bool,
 }
 
-/// The Inputs window between frames: the draft, the notes of the last Apply and an open
+/// The Inputs window between frames: the draft, the notes of the last Apply or reset and an open
 /// question. It belongs to one opening: only a read answered after it opened is its own.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InputWindow {
@@ -357,6 +357,8 @@ pub struct InputWindow {
     /// The read after a connector reset is shown, but nothing tells what the reset should give.
     pub unverified_reset: bool,
     applying: Option<Applying>,
+    /// A reset sent, with the number of reads the model had started then.
+    reset: Option<(InputDefaults, u64)>,
     /// The number of the model's last read when the window opened.
     opened_after: u64,
     /// The read the draft was built from.
@@ -378,8 +380,9 @@ impl InputWindow {
     }
 
     /// Called every frame with the number of the answered read and the rows as the receiver
-    /// reports them now; returns the change to send next. A new read starts the draft again
-    /// and drops the notes and whatever was not sent yet (it was made against other values).
+    /// reports them now; returns the change to send next. A new read starts the draft again,
+    /// drops the notes and whatever was not sent yet (it was made against other values), and
+    /// checks a reset sent before it.
     pub fn follow(
         &mut self,
         answered: u64,
@@ -387,9 +390,11 @@ impl InputWindow {
         is_pending: impl Fn(ControlId) -> bool,
     ) -> Vec<Action> {
         if self.draft_read != Some(answered) {
+            self.notes.clear();
+            self.unverified_reset = false;
+            self.check_reset(answered, &current);
             self.draft = Some(InputDraft::new(current));
             self.draft_read = Some(answered);
-            self.notes.clear();
             self.applying = None;
             return Vec::new();
         }
@@ -447,7 +452,34 @@ impl InputWindow {
 
     /// A reset was sent after the model had started `reads_started` reads; the next read
     /// answered after it is checked against the reset.
-    pub fn reset_sent(&mut self, _defaults: InputDefaults, _reads_started: u64) {}
+    pub fn reset_sent(&mut self, defaults: InputDefaults, reads_started: u64) {
+        self.reset = Some((defaults, reads_started));
+    }
+
+    /// The receiver acknowledges a reset it then ignores, so the read after it is compared
+    /// with the receiver's own names; for connectors nothing tells what the reset gives.
+    fn check_reset(&mut self, answered: u64, current: &[InputRow]) {
+        let Some((defaults, reads_started)) = self.reset else {
+            return;
+        };
+        if answered <= reads_started {
+            return;
+        }
+        self.reset = None;
+        if defaults == InputDefaults::Assignment {
+            self.unverified_reset = true;
+            return;
+        }
+        for row in current {
+            let (Some(name), Some(default)) = (&row.name, &row.default_name) else {
+                continue;
+            };
+            if name.trim() != default.trim() {
+                self.notes
+                    .insert((row.source, InputField::Name), InputNote::NotReset);
+            }
+        }
+    }
 
     /// Stops sending what Apply has not sent yet; what is sent stays on its way.
     pub fn stop(&mut self) {
