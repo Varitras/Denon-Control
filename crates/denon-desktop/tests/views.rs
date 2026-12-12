@@ -25,6 +25,10 @@ use denon_core::{
     QueueMode, SearchCriterion,
 };
 use denon_core::{
+    Colorimetry, ColourSpace, FrameRate, HdcpSetting, HdmiOffered, HdmiOutput, HdmiRead, HdmiState,
+    HdmiTelevision, InOut, PixelDepth, Resolution, SignalFormat,
+};
+use denon_core::{
     Connector, ConnectorKind, Event, InputDefaults, InputField, InputPageSource, InputSetupPage,
     InputSetupRead, SourceInputMode,
 };
@@ -37,6 +41,7 @@ use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{
     DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails,
 };
+use denon_desktop::model::hdmi::{HdmiSettingKind, HdmiSignalRow};
 use denon_desktop::model::inputs::InputValue;
 use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
@@ -7939,4 +7944,464 @@ fn closing_the_window_ends_its_reads() {
         harness.state_mut().dashboard.take_input_setup_close(),
         Some(LIVING_ROOM.to_owned())
     );
+}
+
+/// The TV the X3800H reported on output 1 (2026-12-12).
+fn hdmi_television() -> HdmiTelevision {
+    let rates = |list: &[(u16, &str)]| -> Vec<FrameRate> {
+        list.iter()
+            .map(|(hertz, suffix)| FrameRate {
+                hertz: *hertz,
+                suffix: (*suffix).to_owned(),
+            })
+            .collect()
+    };
+    let family = |name: &str, list: &[(u16, &str)]| Resolution {
+        family: name.to_owned(),
+        rates: rates(list),
+    };
+    let all = [24, 25, 30, 50, 60, 100, 120].map(|hertz| (hertz, ""));
+    HdmiTelevision {
+        connected: Some(true),
+        hdr: ["HDR10", "Dolby Vision", "HLG"].map(str::to_owned).to_vec(),
+        resolutions: vec![
+            family("480p", &[]),
+            family("576i/p", &[]),
+            family("1080i", &[(50, ""), (60, "")]),
+            family("720p", &[(50, ""), (60, "")]),
+            family("1080p", &all),
+            family(
+                "4K",
+                &[
+                    (24, ""),
+                    (25, ""),
+                    (30, ""),
+                    (50, ""),
+                    (60, ""),
+                    (100, "AB"),
+                    (120, "AB"),
+                ],
+            ),
+        ],
+        unread: Vec::new(),
+        features: ["eARC", "ALLM", "VRR"].map(str::to_owned).to_vec(),
+        max_frl: Some("40Gbps".to_owned()),
+    }
+}
+
+fn hdmi_source(name: &str) -> SourceInfo {
+    SourceInfo {
+        name: Some(name.to_owned()),
+        used: Some(true),
+        hdcp: Some(HdcpSetting::Auto),
+        signal_format: Some(SignalFormat::Enhanced),
+        ..SourceInfo::default()
+    }
+}
+
+/// Blu-ray plays; Blu-ray, Media Player and TV Audio have their HDMI values read, output 1 has
+/// the measured TV and output 2 nothing; the signal goes out as 8-bit RGB.
+fn hdmi_state() -> ReceiverState {
+    let mut state = playing_state();
+    for (token, name) in [
+        ("BD", "Blu-ray"),
+        ("MPLAY", "Media Player"),
+        ("TV", "TV Audio"),
+    ] {
+        state.sources.insert(token.to_owned(), hdmi_source(name));
+    }
+    state.sources.insert(
+        "TUNER".to_owned(),
+        SourceInfo {
+            name: Some("Tuner".to_owned()),
+            used: Some(true),
+            ..SourceInfo::default()
+        },
+    );
+    state
+        .hdmi
+        .televisions
+        .insert(HdmiOutput::One, hdmi_television());
+    state.hdmi.televisions.insert(
+        HdmiOutput::Two,
+        HdmiTelevision {
+            connected: Some(false),
+            ..HdmiTelevision::default()
+        },
+    );
+    state.hdmi.signal.colour_space.output = Some(ColourSpace::Rgb);
+    state.hdmi.signal.depth.output = Some(PixelDepth::Bits8);
+    state
+}
+
+fn hdmi_read_offered() -> HdmiRead {
+    HdmiRead {
+        offered: HdmiOffered::Offered,
+        failed: false,
+        read_at: Some(std::time::SystemTime::now()),
+    }
+}
+
+fn hdmi_device(state: ReceiverState, hdmi_read: HdmiRead) -> DeviceModel {
+    DeviceModel::from_snapshot(
+        LIVING_ROOM,
+        Snapshot {
+            connection: ConnectionState::Online,
+            state,
+            capabilities: Some(capabilities(2, true)),
+            speaker_map_expected: false,
+            hdmi_read,
+        },
+    )
+}
+
+fn hdmi_harness(state: ReceiverState, hdmi_read: HdmiRead) -> Harness<'static, Fixture> {
+    harness_on(Text::TabSignal, vec![hdmi_device(state, hdmi_read)], WIDE)
+}
+
+const HDCP_OF_BLU_RAY: &str = "HDCP (Blu-ray)";
+
+#[test]
+fn hdmi_the_card_shows_the_tv_raster() {
+    let harness = hdmi_harness(hdmi_state(), hdmi_read_offered());
+    assert!(harness.query_by_label(english(Text::HdmiCard)).is_some());
+    assert!(harness.query_by_label("TV on HDMI 1").is_some());
+    assert!(harness.query_by_label("TV on HDMI 2").is_none());
+    for chip in [
+        "HDR10",
+        "Dolby Vision",
+        "HLG",
+        "eARC",
+        "ALLM",
+        "VRR",
+        "40Gbps",
+    ] {
+        assert!(harness.query_by_label(chip).is_some(), "{chip}");
+    }
+    for row in [
+        "4K: 24, 25, 30, 50, 60, 100 AB, 120 AB Hz",
+        "1080p: 24, 25, 30, 50, 60, 100, 120 Hz",
+        "1080i: 50, 60 Hz",
+        "720p: 50, 60 Hz",
+        "576i/p: 50 Hz",
+        "480p: 60 Hz",
+    ] {
+        assert!(harness.query_by_label(row).is_some(), "{row}");
+    }
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(
+        folder.path().join("denon-desktop.state.toml"),
+        RECEIVER_TABS_STATE,
+    )
+    .expect("write");
+    let devices = vec![hdmi_device(hdmi_state(), hdmi_read_offered())];
+    let mut german = harness_in(devices, Language::German, WIDE, folder.path());
+    german
+        .get_by_role_and_label(Role::Tab, tr(Language::German, Text::TabSignal))
+        .click();
+    german.run_steps(SETTLE_FRAMES);
+    assert!(german.query_by_label("Fernseher an HDMI 1").is_some());
+}
+
+#[test]
+fn hdmi_two_tvs_show_two_blocks() {
+    let mut state = hdmi_state();
+    state
+        .hdmi
+        .televisions
+        .insert(HdmiOutput::Two, hdmi_television());
+    let harness = hdmi_harness(state, hdmi_read_offered());
+    assert!(harness.query_by_label("TV on HDMI 1").is_some());
+    assert!(harness.query_by_label("TV on HDMI 2").is_some());
+}
+
+#[test]
+fn hdmi_no_tv_says_so() {
+    let mut state = hdmi_state();
+    state.hdmi.televisions.insert(
+        HdmiOutput::One,
+        HdmiTelevision {
+            connected: Some(false),
+            ..HdmiTelevision::default()
+        },
+    );
+    let harness = hdmi_harness(state, hdmi_read_offered());
+    assert!(
+        harness
+            .query_by_label(english(Text::NoTelevision))
+            .is_some()
+    );
+    assert!(harness.query_by_label("TV on HDMI 1").is_none());
+}
+
+#[test]
+fn hdmi_an_unknown_value_shows_as_text() {
+    let mut state = hdmi_state();
+    let mut television = hdmi_television();
+    television.unread = vec!["8K maybe".to_owned()];
+    state.hdmi.televisions.insert(HdmiOutput::One, television);
+    let harness = hdmi_harness(state, hdmi_read_offered());
+    assert!(harness.query_by_label("8K maybe").is_some());
+    assert!(
+        harness
+            .query_by_label("4K: 24, 25, 30, 50, 60, 100 AB, 120 AB Hz")
+            .is_some()
+    );
+}
+
+#[test]
+fn hdmi_nothing_read_shows_dashes() {
+    let mut state = hdmi_state();
+    state.hdmi = HdmiState::default();
+    let harness = hdmi_harness(state, HdmiRead::default());
+    assert!(reads_as_row(&harness, english(Text::Television), "–"));
+    assert!(reads_as_row(&harness, english(Text::ColourSpace), "–"));
+    assert!(harness.query_by_label_contains("Last read at").is_none());
+}
+
+#[test]
+fn hdmi_not_offered_shows_only_the_settings() {
+    let mut state = hdmi_state();
+    state.hdmi = HdmiState::default();
+    let not_offered = HdmiRead {
+        offered: HdmiOffered::NotOffered,
+        failed: false,
+        read_at: None,
+    };
+    let harness = hdmi_harness(state, not_offered);
+    assert!(harness.query_by_label(english(Text::Television)).is_none());
+    assert!(harness.query_by_label(english(Text::ColourSpace)).is_none());
+    assert!(harness.query_by_label(HDCP_OF_BLU_RAY).is_some());
+    assert!(harness.query_by_label("4K/8K format (Blu-ray)").is_some());
+}
+
+#[test]
+fn hdmi_signal_rows_show_input_and_output() {
+    let harness = hdmi_harness(hdmi_state(), hdmi_read_offered());
+    assert!(reads_as_row(
+        &harness,
+        english(Text::ColourSpace),
+        "– → RGB"
+    ));
+    assert!(reads_as_row(
+        &harness,
+        english(Text::ColourDepth),
+        "– → 8 bits"
+    ));
+    assert!(harness.query_by_label(english(Text::Colorimetry)).is_none());
+
+    let mut state = hdmi_state();
+    state.hdmi.signal.colour_space.input = Some(ColourSpace::Other(7));
+    state.hdmi.signal.colorimetry = InOut {
+        input: Some(Colorimetry::Bt2020),
+        output: Some(Colorimetry::Bt2020),
+    };
+    let harness = hdmi_harness(state, hdmi_read_offered());
+    assert!(reads_as_row(
+        &harness,
+        english(Text::ColourSpace),
+        "code 7 → RGB"
+    ));
+    assert!(reads_as_row(
+        &harness,
+        english(Text::Colorimetry),
+        "BT.2020 → BT.2020"
+    ));
+}
+
+#[test]
+fn hdmi_tv_audio_rows_are_read_only() {
+    let mut state = hdmi_state();
+    state.main.source = Some(Source::from_token("TV"));
+    let harness = hdmi_harness(state, hdmi_read_offered());
+    assert!(reads_as_row(&harness, "HDCP (TV Audio)", "Auto"));
+    assert!(reads_as_row(
+        &harness,
+        "4K/8K format (TV Audio)",
+        "Enhanced"
+    ));
+    assert!(!has_combo_in_row(&harness, "HDCP (TV Audio)"));
+}
+
+#[test]
+fn hdmi_tuner_has_no_hdmi_rows() {
+    let mut state = hdmi_state();
+    state.main.source = Some(Source::from_token("TUNER"));
+    let harness = hdmi_harness(state, hdmi_read_offered());
+    assert!(harness.query_by_label_contains("HDCP").is_none());
+    assert!(harness.query_by_label("TV on HDMI 1").is_some());
+}
+
+#[test]
+fn hdmi_confirmation_sends_the_held_source() {
+    let mut harness = hdmi_harness(hdmi_state(), hdmi_read_offered());
+    let question = "Change HDCP of Blu-ray to 1.4? The picture can go black. To undo, pick the \
+                    old value again.";
+    let change = english(Text::ChangeHdmiSetting);
+
+    pick_in_row(&mut harness, HDCP_OF_BLU_RAY, "1.4");
+    assert!(harness.query_by_label(question).is_some());
+    assert!(harness.state().actions.is_empty());
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(question).is_none());
+    assert!(harness.state().actions.is_empty());
+
+    pick_in_row(&mut harness, HDCP_OF_BLU_RAY, "1.4");
+    harness.state_mut().devices[0].state.main.source = Some(Source::from_token("MPLAY"));
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(question).is_some());
+    harness.get_by_role_and_label(Role::Button, change).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state().actions,
+        vec![(
+            LIVING_ROOM.to_owned(),
+            Action::SetHdcp {
+                source: KnownSource::BluRay,
+                setting: HdcpSetting::Hdcp14,
+            }
+        )]
+    );
+
+    harness.state_mut().devices[0].state.main.source = Some(Source::from_token("BD"));
+    harness.state_mut().actions.clear();
+    harness.run_steps(SETTLE_FRAMES);
+    pick_in_row(&mut harness, HDCP_OF_BLU_RAY, "Auto");
+    assert!(harness.query_by_label_contains("Change HDCP").is_none());
+    assert!(harness.state().actions.is_empty());
+}
+
+#[test]
+fn hdmi_text_labels_name_the_chip_groups() {
+    let text_state = format!("{RECEIVER_TABS_STATE}\n[appearance]\nlabels = \"text\"\n");
+    let devices = vec![hdmi_device(hdmi_state(), hdmi_read_offered())];
+    let mut words = harness_with_state_for(devices, &text_state);
+    open_tab(&mut words, Text::TabSignal);
+    let features = words.get_by_label(english(Text::TelevisionFeatures)).rect();
+    let earc = words.get_by_label("eARC").rect();
+    assert!(features.left() < earc.left() || features.bottom() <= earc.top());
+    assert_eq!(words.query_all_by_label("HDR").count(), 2);
+
+    let symbols = hdmi_harness(hdmi_state(), hdmi_read_offered());
+    assert!(
+        symbols
+            .query_by_label(english(Text::TelevisionFeatures))
+            .is_none()
+    );
+}
+
+#[test]
+fn hdmi_stale_values_are_dimmed_with_a_line() {
+    let failed = HdmiRead {
+        offered: HdmiOffered::Offered,
+        failed: true,
+        read_at: Some(std::time::SystemTime::now()),
+    };
+    let harness = hdmi_harness(hdmi_state(), failed);
+    assert!(harness.query_by_label_contains("Last read at").is_some());
+    let fresh = hdmi_harness(hdmi_state(), hdmi_read_offered());
+    assert!(fresh.query_by_label_contains("Last read at").is_none());
+}
+
+#[test]
+fn hdmi_the_card_fits_the_smallest_window() {
+    const LONG_NAME: &str = "Blu-ray Player X";
+    for language in [Language::English, Language::German] {
+        let mut state = hdmi_state();
+        state.sources.get_mut("BD").unwrap().name = Some(LONG_NAME.to_owned());
+        let folder = tempfile::tempdir().expect("temporary folder");
+        std::fs::write(
+            folder.path().join("denon-desktop.state.toml"),
+            RECEIVER_TABS_STATE,
+        )
+        .expect("write");
+        let devices = vec![hdmi_device(state, hdmi_read_offered())];
+        let mut harness = harness_in(devices, language, SMALLEST_WINDOW, folder.path());
+        let text = |text: Text| tr(language, text);
+        harness
+            .get_by_role_and_label(Role::Tab, text(Text::TabSignal))
+            .click();
+        harness.run_steps(SETTLE_FRAMES);
+        let hdcp = format!("{} ({LONG_NAME})", text(Text::HdcpLabel));
+        let format = format!("{} ({LONG_NAME})", text(Text::SignalFormatLabel));
+        let heading = denon_desktop::text::television_on_output(language, 1);
+        let labels = [
+            heading.as_str(),
+            "4K: 24, 25, 30, 50, 60, 100 AB, 120 AB Hz",
+            "480p: 60 Hz",
+            text(Text::ColourSpace),
+            hdcp.as_str(),
+            format.as_str(),
+        ];
+        for label in labels {
+            harness.get_by_label(label).scroll_to_me();
+            harness.run_steps(SETTLE_FRAMES);
+            let rect = harness.get_by_label(label).rect();
+            let inside = rect.left() >= 0.0
+                && rect.right() <= SMALLEST_WINDOW.x
+                && rect.top() >= 0.0
+                && rect.bottom() <= SMALLEST_WINDOW.y;
+            assert!(inside, "{language:?}: {label} is at {rect:?}");
+        }
+    }
+}
+
+#[test]
+fn hdmi_the_card_reports_being_drawn() {
+    let mut harness = hdmi_harness(hdmi_state(), hdmi_read_offered());
+    assert_eq!(
+        harness.state_mut().dashboard.take_hdmi_card_drawn(),
+        Some(LIVING_ROOM.to_owned())
+    );
+    open_tab(&mut harness, Text::TabListen);
+    harness.state_mut().dashboard.take_hdmi_card_drawn();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state_mut().dashboard.take_hdmi_card_drawn(), None);
+
+    open_tab(&mut harness, Text::TabSignal);
+    hide(&mut harness, &CustomKey::Section(SectionId::Hdmi));
+    harness.state_mut().dashboard.take_hdmi_card_drawn();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state_mut().dashboard.take_hdmi_card_drawn(), None);
+
+    let not_offered = HdmiRead {
+        offered: HdmiOffered::NotOffered,
+        failed: false,
+        read_at: None,
+    };
+    let mut settings_only = hdmi_harness(hdmi_state(), not_offered);
+    assert_eq!(
+        settings_only.state_mut().dashboard.take_hdmi_card_drawn(),
+        Some(LIVING_ROOM.to_owned())
+    );
+
+    let home = "start_tab = \"home\"\n\n[customisations.Test]\ncollected = [\"section.hdmi\"]\n";
+    let devices = vec![hdmi_device(hdmi_state(), hdmi_read_offered())];
+    let mut on_home = harness_with_state_for(devices, home);
+    assert!(on_home.query_by_label("TV on HDMI 1").is_some());
+    assert_eq!(
+        on_home.state_mut().dashboard.take_hdmi_card_drawn(),
+        Some(LIVING_ROOM.to_owned())
+    );
+}
+
+#[test]
+fn hdmi_hiding_the_card_and_its_items() {
+    let mut harness = hdmi_harness(hdmi_state(), hdmi_read_offered());
+    hide(
+        &mut harness,
+        &CustomKey::Item(ItemId::HdmiSignal(HdmiSignalRow::ColourSpace)),
+    );
+    assert!(harness.query_by_label(english(Text::ColourSpace)).is_none());
+    assert!(harness.query_by_label(english(Text::ColourDepth)).is_some());
+    hide(
+        &mut harness,
+        &CustomKey::Item(ItemId::HdmiSetting(HdmiSettingKind::Hdcp)),
+    );
+    assert!(harness.query_by_label(HDCP_OF_BLU_RAY).is_none());
+    assert!(harness.query_by_label("4K/8K format (Blu-ray)").is_some());
+    hide(&mut harness, &CustomKey::Section(SectionId::Hdmi));
+    assert!(harness.query_by_label("TV on HDMI 1").is_none());
+    assert!(harness.query_by_label("4K/8K format (Blu-ray)").is_none());
 }
