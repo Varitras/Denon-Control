@@ -5,13 +5,14 @@ use std::time::Duration;
 
 use denon_core::{
     Confirmation, ConnectionState, DeviceConfiguration, EVENT_CHANNEL_CAPACITY, Error, Event,
-    Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Startup,
+    HdmiOffered, HdmiRead, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Startup,
 };
 use denon_protocol::{
-    AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, Command, Connector,
-    ConnectorKind, CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind,
-    DeviceServices, DimmerLevel, DistanceUnit, DynamicCompression, DynamicVolumeLevel, EcoMode,
-    HdmiAudioOutput, InputDefaults, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, ColourSpace,
+    Command, Connector, ConnectorKind, CrossoverGroup, CrossoverSetting, DeviceDetail,
+    DeviceDetailKind, DeviceServices, DimmerLevel, DistanceUnit, DynamicCompression,
+    DynamicVolumeLevel, EcoMode, HdcpSetting, HdmiAudioOutput, HdmiOutput, HdmiState,
+    InputDefaults, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
     KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, ReceiverState, SoundDetail,
     SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, SourceInputMode,
@@ -2385,4 +2386,192 @@ async fn quick_start_never_asks_for_the_resolution() {
     wait_for_connection(&mut events, ConnectionState::Online).await;
     tokio::time::sleep(PICTURE_SETTLE * 6).await;
     assert_eq!(resolution_queries(&receiver), 0);
+}
+
+/// Black-box mirror of `HDMI_REREAD`: the least gap between two HDMI read rounds.
+const HDMI_ROUND_GAP: Duration = Duration::from_secs(2);
+/// The first query of every HDMI read round.
+const HDMI_ROUND_START: &str = "SSINFMO1INT ?";
+/// Long enough for a round whose queries all go unanswered.
+const HDMI_QUIET: Duration = Duration::from_secs(20);
+
+/// A field query of the HDMI read round; `SSINFSIGRES ?` is the resolution poll, not the round.
+fn is_hdmi_field_query(line: &str) -> bool {
+    let signal = line.starts_with("SSINFSIG") && !line.starts_with("SSINFSIGRES");
+    line.starts_with("SSINFMO") || signal
+}
+
+fn hdmi_field_queries(receiver: &SimulatedReceiver) -> Vec<(Instant, String)> {
+    receiver
+        .sent_lines()
+        .into_iter()
+        .filter(|(_, line)| is_hdmi_field_query(line))
+        .collect()
+}
+
+async fn wait_for_hdmi_read(events: &mut broadcast::Receiver<Event>) {
+    wait_for(events, |event| *event == Event::HdmiRead).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_round_runs_after_going_online() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let snapshot = handle.snapshot();
+    let hdmi = &snapshot.state.hdmi;
+    let one = &hdmi.televisions[&HdmiOutput::One];
+    assert_eq!(one.connected, Some(true));
+    assert_eq!(one.resolutions.len(), 6);
+    assert_eq!(hdmi.televisions[&HdmiOutput::Two].connected, Some(false));
+    assert_eq!(hdmi.signal.colour_space.output, Some(ColourSpace::Rgb));
+    assert_eq!(snapshot.hdmi_read.offered, HdmiOffered::Offered);
+    assert!(!snapshot.hdmi_read.failed);
+    assert!(snapshot.hdmi_read.read_at.is_some());
+    for line in ["SSHDC ?", "SS48K ?"] {
+        assert_eq!(sent_count(&receiver, line), 1, "{line}");
+    }
+    for line in [
+        "SSINFMO2HDR ?",
+        "SSINFMO2RES ?",
+        "SSINFMO2FEA ?",
+        "SSINFMO2MFR ?",
+        "SSINFMO ?",
+        "SSINFSIG ?",
+    ] {
+        assert_eq!(sent_count(&receiver, line), 0, "{line}");
+    }
+    assert_eq!(sent_count(&receiver, "SSINFMO1RES ?"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_resolution_change_runs_again() {
+    let (receiver, _handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let before = sent_count(&receiver, "SSINFSIGHDR ?");
+    receiver.set_resolution("---", "2160p60");
+    receiver.inject_line("SSINFSIGRES O2160p60");
+    wait_for_hdmi_read(&mut events).await;
+    assert_eq!(sent_count(&receiver, "SSINFSIGHDR ?"), before + 1);
+
+    receiver.inject_line("SSINFSIGRES O2160p60");
+    receiver.inject_line("SIBD");
+    tokio::time::sleep(PICTURE_SETTLE + HDMI_ROUND_GAP).await;
+    assert_eq!(sent_count(&receiver, "SSINFSIGHDR ?"), before + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_burst_of_triggers_runs_at_most_two_rounds() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(HDMI_ROUND_GAP).await;
+    let before = sent_count(&receiver, HDMI_ROUND_START);
+    let baseline = hdmi_field_queries(&receiver).len();
+    handle.refresh_hdmi_information().await.unwrap();
+    while sent_count(&receiver, HDMI_ROUND_START) == before {
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+    for _ in 0..10 {
+        handle.refresh_hdmi_information().await.unwrap();
+    }
+    tokio::time::sleep(HDMI_QUIET).await;
+    assert_eq!(sent_count(&receiver, HDMI_ROUND_START), before + 2);
+
+    let queries = &hdmi_field_queries(&receiver)[baseline..];
+    let second_start = queries
+        .iter()
+        .rposition(|(_, line)| line == HDMI_ROUND_START)
+        .unwrap();
+    let gap = queries[second_start].0 - queries[second_start - 1].0;
+    assert!(gap >= HDMI_ROUND_GAP, "{gap:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn hdmi_an_unanswered_round_keeps_the_values() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(HDMI_ROUND_GAP).await;
+    let before = handle.snapshot();
+    receiver.set_hdmi_answering(false);
+    handle.refresh_hdmi_information().await.unwrap();
+    wait_for_hdmi_read(&mut events).await;
+    let failed = handle.snapshot();
+    assert_eq!(failed.state.hdmi, before.state.hdmi);
+    assert!(failed.hdmi_read.failed);
+    assert_eq!(failed.hdmi_read.read_at, before.hdmi_read.read_at);
+    assert_eq!(failed.hdmi_read.offered, HdmiOffered::Offered);
+
+    receiver.set_hdmi_answering(true);
+    tokio::time::sleep(HDMI_ROUND_GAP).await;
+    handle.refresh_hdmi_information().await.unwrap();
+    wait_for_hdmi_read(&mut events).await;
+    let answered = handle.snapshot();
+    assert!(!answered.hdmi_read.failed);
+    assert!(answered.hdmi_read.read_at > before.hdmi_read.read_at);
+    assert_eq!(answered.state.hdmi, before.state.hdmi);
+}
+
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_model_without_the_queries_is_not_offered() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3600h).await;
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.hdmi_read.offered, HdmiOffered::NotOffered);
+    assert!(!snapshot.hdmi_read.failed);
+    let asked = hdmi_field_queries(&receiver).len();
+    assert!(asked > 0);
+
+    receiver.set_resolution("---", "2160p60");
+    receiver.inject_line("SSINFSIGRES O2160p60");
+    handle.refresh_hdmi_information().await.unwrap();
+    tokio::time::sleep(HDMI_QUIET).await;
+    assert_eq!(hdmi_field_queries(&receiver).len(), asked);
+
+    receiver.drop_connections();
+    wait_until_waiting(&mut events).await;
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_hdmi_read(&mut events).await;
+    assert!(hdmi_field_queries(&receiver).len() > asked);
+    assert_eq!(handle.snapshot().hdmi_read.offered, HdmiOffered::NotOffered);
+}
+
+#[tokio::test(start_paused = true)]
+async fn hdmi_values_are_cleared_on_reconnect() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.set_hdmi_answering(false);
+    receiver.drop_connections();
+    wait_until_waiting(&mut events).await;
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_hdmi_read(&mut events).await;
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.state.hdmi, HdmiState::default());
+    assert_eq!(
+        snapshot.hdmi_read,
+        HdmiRead {
+            offered: HdmiOffered::NotOffered,
+            failed: false,
+            read_at: None,
+        }
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn hdmi_commands_startup_runs_no_round() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    handle.refresh_hdmi_information().await.unwrap();
+    tokio::time::sleep(HDMI_QUIET).await;
+    assert!(hdmi_field_queries(&receiver).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn hdmi_sets_are_confirmed_by_the_list() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let confirmation = handle
+        .send(Command::SetSourceHdcp {
+            source: Source::from_token("AUX2"),
+            setting: HdcpSetting::Hdcp14,
+        })
+        .await
+        .unwrap();
+    assert!(confirmation.sent);
+    assert_eq!(
+        handle.snapshot().state.sources["AUX2"].hdcp,
+        Some(HdcpSetting::Hdcp14)
+    );
 }
