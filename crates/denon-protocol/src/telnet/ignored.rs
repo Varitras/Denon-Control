@@ -129,6 +129,7 @@ mod tests {
         "x3600h.txt",
         "x3800h_device_details.txt",
         "x3800h_speaker_preset_switch.txt",
+        "x3800h_hdmi_page_burst.txt",
         "x3800h_speaker_setup.txt",
     ];
 
