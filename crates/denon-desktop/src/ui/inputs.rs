@@ -437,17 +437,25 @@ fn level_text(decibels: i8) -> String {
     format!("{decibels:+} dB")
 }
 
-/// "also on CBL/SAT" for each connector of the row another source uses as well, with the edits
-/// of every row applied.
+/// "also on CBL/SAT" once for each other source that uses a connector of the row as well, with
+/// the edits of every row applied.
 fn shared_notes(
     language: Language,
     draft: &InputDraft,
     row: &InputRow,
     columns: &[ConnectorKind],
 ) -> Vec<String> {
-    columns
+    let mut peers = Vec::new();
+    for other in columns
         .iter()
         .flat_map(|kind| draft.shared_with(row.source, *kind))
+    {
+        if !peers.contains(&other) {
+            peers.push(other);
+        }
+    }
+    peers
+        .into_iter()
         .filter_map(|other| {
             draft
                 .rows()
