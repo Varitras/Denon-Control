@@ -519,6 +519,11 @@ texts! {
     HistoryReasonFavourite => ("Favoriten lassen sich hier nicht zurücknehmen", "Favourites cannot be taken back here"),
     HistoryReasonQueue => ("Eine Änderung der Warteschlange lässt sich nicht zurücknehmen", "A queue change cannot be taken back"),
     HistoryReasonNothingChanged => ("Am Receiver hat sich nichts geändert", "Nothing changed on the receiver"),
+    HistoryReasonUnknown => ("Vorheriger Wert unbekannt", "value before unknown"),
+    HistoryReasonUndone => ("Rückgängig gemacht", "undone"),
+    HistoryUndoPrefix => ("Rückgängig: ", "Undo: "),
+    HistorySystemPower => ("Receiver Ein/Aus", "Receiver power"),
+    HistoryValueUnknown => ("–", "–"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {

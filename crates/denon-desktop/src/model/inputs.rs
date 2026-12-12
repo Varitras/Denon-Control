@@ -10,6 +10,7 @@ use denon_core::{
 };
 
 use super::action::{Action, ControlId};
+use crate::text::{Language, Text, tr};
 
 /// One value of a source as the window shows and edits it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -513,6 +514,19 @@ fn matches_sent(sent: &InputValue, now: Option<&InputValue>) -> bool {
         (InputValue::Name(typed), Some(InputValue::Name(name))) => typed.trim() == name,
         _ => Some(sent) == now,
     }
+}
+
+/// Written out ("Optical 2", not the receiver's "OP2"). "None" for no connector, so it cannot
+/// be taken for a value not read yet (`UNKNOWN_VALUE`).
+pub fn connector_text(language: Language, connector: Connector) -> String {
+    let (kind, number) = match connector {
+        Connector::Off => return tr(language, Text::InputsNoConnector).to_owned(),
+        Connector::Hdmi(number) => (Text::InputsHdmi, number),
+        Connector::Coaxial(number) => (Text::ConnectorCoaxial, number),
+        Connector::Optical(number) => (Text::ConnectorOptical, number),
+        Connector::Analog(number) => (Text::InputsAnalog, number),
+    };
+    format!("{} {number}", tr(language, kind))
 }
 
 #[cfg(test)]

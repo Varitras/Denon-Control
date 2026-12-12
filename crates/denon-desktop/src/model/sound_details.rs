@@ -193,7 +193,7 @@ pub fn label(kind: SoundDetailKind) -> Text {
     }
 }
 
-fn value(detail: &SoundDetail) -> SoundDetailText {
+pub(crate) fn value(detail: &SoundDetail) -> SoundDetailText {
     let amount = |amount: u16, unit: Unit| SoundDetailText::Amount { amount, unit };
     match detail {
         SoundDetail::DialogueEnhancer(level) | SoundDetail::Restorer(level) => {

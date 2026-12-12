@@ -9,6 +9,7 @@ pub mod dashboard;
 pub mod device;
 pub mod device_details;
 pub mod hdmi;
+pub mod history;
 pub mod history_values;
 pub mod inputs;
 pub mod layout;

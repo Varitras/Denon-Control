@@ -185,25 +185,25 @@ fn choice_row<V: Copy + PartialEq>(
     })
 }
 
-fn channels_text(channels: Zone2Channels) -> Text {
+pub(crate) fn channels_text(channels: Zone2Channels) -> Text {
     match channels {
         Zone2Channels::Stereo => Text::Stereo,
         Zone2Channels::Mono => Text::Mono,
     }
 }
 
-fn switch_text(on: bool) -> Text {
+pub(crate) fn switch_text(on: bool) -> Text {
     if on { Text::On } else { Text::Off }
 }
 
-fn hdmi_audio_text(audio: Zone2HdmiAudio) -> Text {
+pub(crate) fn hdmi_audio_text(audio: Zone2HdmiAudio) -> Text {
     match audio {
         Zone2HdmiAudio::Through => Text::Through,
         Zone2HdmiAudio::Pcm => Text::Pcm,
     }
 }
 
-fn auto_standby_text(standby: Zone2AutoStandby) -> Text {
+pub(crate) fn auto_standby_text(standby: Zone2AutoStandby) -> Text {
     match standby {
         Zone2AutoStandby::TwoHours => Text::TwoHours,
         Zone2AutoStandby::FourHours => Text::FourHours,

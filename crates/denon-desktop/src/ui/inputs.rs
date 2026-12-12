@@ -3,7 +3,7 @@
 //! (`model::inputs`) and reports what the user asked for.
 
 use denon_core::{
-    Connector, ConnectorKind, InputDefaults, InputField, InputSetupPage, SOURCE_LEVEL_DECIBELS,
+    ConnectorKind, InputDefaults, InputField, InputSetupPage, SOURCE_LEVEL_DECIBELS,
     SourceInputMode, SourceNameProblem,
 };
 use eframe::egui::{
@@ -17,7 +17,7 @@ use crate::model::action::Action;
 use crate::model::device::{DeviceModel, InputSetupDetails};
 use crate::model::inputs::{
     DraftProblem, FieldKey, InputDraft, InputNote, InputQuestion, InputRow, InputValue,
-    InputWindow, input_rows, shown_columns,
+    InputWindow, connector_text, input_rows, shown_columns,
 };
 use crate::text::{Language, Text, tr};
 
@@ -333,18 +333,6 @@ fn connector_cell(
     mark_edited(ui, &response, draft.is_edited(row.source, field));
 }
 
-/// Written out ("Optical 2", not the receiver's "OP2"). "None" for no connector, so it cannot
-/// be taken for a value not read yet (`UNKNOWN_VALUE`).
-fn connector_text(language: Language, connector: Connector) -> String {
-    let (kind, number) = match connector {
-        Connector::Off => return tr(language, Text::InputsNoConnector).to_owned(),
-        Connector::Hdmi(number) => (Text::InputsHdmi, number),
-        Connector::Coaxial(number) => (Text::ConnectorCoaxial, number),
-        Connector::Optical(number) => (Text::ConnectorOptical, number),
-        Connector::Analog(number) => (Text::InputsAnalog, number),
-    };
-    format!("{} {number}", tr(language, kind))
-}
 
 fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &InputRow, label: &str) {
     let current = match draft.value(row.source, InputField::InputMode) {
