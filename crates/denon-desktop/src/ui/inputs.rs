@@ -333,12 +333,17 @@ fn connector_cell(
     mark_edited(ui, &response, draft.is_edited(row.source, field));
 }
 
-/// "None" for no connector, so it cannot be taken for a value not read yet (`UNKNOWN_VALUE`).
+/// Written out ("Optical 2", not the receiver's "OP2"). "None" for no connector, so it cannot
+/// be taken for a value not read yet (`UNKNOWN_VALUE`).
 fn connector_text(language: Language, connector: Connector) -> String {
-    match connector {
-        Connector::Off => tr(language, Text::InputsNoConnector).to_owned(),
-        other => other.token(),
-    }
+    let (kind, number) = match connector {
+        Connector::Off => return tr(language, Text::InputsNoConnector).to_owned(),
+        Connector::Hdmi(number) => (Text::InputsHdmi, number),
+        Connector::Coaxial(number) => (Text::ConnectorCoaxial, number),
+        Connector::Optical(number) => (Text::ConnectorOptical, number),
+        Connector::Analog(number) => (Text::InputsAnalog, number),
+    };
+    format!("{} {number}", tr(language, kind))
 }
 
 fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &InputRow, label: &str) {

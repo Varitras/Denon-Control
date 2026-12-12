@@ -300,6 +300,8 @@ texts! {
     InputsLevel => ("Pegel", "Level"),
     InputsAlsoOn => ("auch bei", "also on"),
     InputsNoConnector => ("Keiner", "None"),
+    ConnectorCoaxial => ("Koaxial", "Coaxial"),
+    ConnectorOptical => ("Optisch", "Optical"),
     InputsChange => ("Änderung", "change"),
     InputsChanges => ("Änderungen", "changes"),
     Apply => ("Übernehmen", "Apply"),
