@@ -9831,3 +9831,91 @@ fn ctrl_z_works_after_inputs_closed_by_discard_or_stop() {
     );
     assert_eq!(undos_after_leaving_inputs(InputsLeft::Asking), 0, "asking");
 }
+
+/// The living room with one batch of 35 changes: five fields of seven sources, none of them
+/// known any more, as after a reconnect.
+fn with_35_source_changes() -> DeviceModel {
+    const BATCH: u64 = 9;
+    let mut model = living_room();
+    let sources = &KnownSource::ALL[..7];
+    for source in sources {
+        model.state.sources.insert(
+            source.token().to_owned(),
+            SourceInfo {
+                name: Some(source.token().to_owned()),
+                used: Some(true),
+                connectors: BTreeMap::from([(ConnectorKind::Hdmi, Connector::Off)]),
+                input_mode: Some(SourceInputMode::Auto),
+                level: Some(0),
+                ..SourceInfo::default()
+            },
+        );
+    }
+    for source in sources {
+        let values = [
+            InputValue::Name(format!("New {}", source.token())),
+            InputValue::Used(false),
+            InputValue::Connector(ConnectorKind::Hdmi, Connector::Hdmi(1)),
+            InputValue::InputMode(SourceInputMode::Hdmi),
+            InputValue::Level(3),
+        ];
+        for value in values {
+            let action = Action::SetSourceValue {
+                source: *source,
+                value: value.clone(),
+            };
+            let outcome = model.submit(&action, Origin::Batch(BATCH), 0.0, CLOCK, false);
+            let Outcome::Send(_, request) = outcome else {
+                panic!("{action:?} is sent, not {outcome:?}");
+            };
+            let info = model.state.sources.get_mut(source.token()).expect("source");
+            match value {
+                InputValue::Name(name) => info.name = Some(name),
+                InputValue::Used(used) => info.used = Some(used),
+                InputValue::Connector(kind, connector) => {
+                    info.connectors.insert(kind, connector);
+                }
+                InputValue::InputMode(mode) => info.input_mode = Some(mode),
+                InputValue::Level(level) => info.level = Some(level),
+            }
+            model.on_result(request, Ok(()));
+        }
+    }
+    model.close_history_batch(BATCH);
+    let changes = model
+        .history()
+        .entries()
+        .next()
+        .expect("an entry")
+        .changes
+        .len();
+    assert_eq!(changes, 35);
+    for info in model.state.sources.values_mut() {
+        *info = SourceInfo::default();
+    }
+    model
+}
+
+/// A question about many values scrolls; both of its buttons stay inside the smallest window.
+#[test]
+fn a_long_undo_question_keeps_its_buttons_in_the_smallest_window() {
+    for language in [Language::English, Language::German] {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        std::fs::write(
+            folder.path().join("denon-desktop.state.toml"),
+            RECEIVER_TABS_STATE,
+        )
+        .expect("write");
+        let model = with_35_source_changes();
+        let mut harness = harness_in(vec![model], language, SMALLEST_WINDOW, folder.path());
+        press_ctrl_z(&mut harness);
+        let read = start_source_read(&mut harness);
+        harness.state_mut().devices[0].answer_input_setup_read(read, InputSetupDetails::Failed);
+        harness.run_steps(SETTLE_FRAMES);
+        for text in [Text::HistoryUndoAnyway, Text::Cancel] {
+            let rect = harness.get_by_label(tr(language, text)).rect();
+            let inside = rect.top() >= 0.0 && rect.bottom() <= SMALLEST_WINDOW.y;
+            assert!(inside, "{language:?} {text:?} at {rect:?}");
+        }
+    }
+}
