@@ -8136,6 +8136,74 @@ fn a_new_read_clears_the_notes_of_the_last_apply() {
     );
 }
 
+/// Apply after the connection dropped refused the edit and put the value read back in its
+/// field, so the name had to be typed again.
+#[test]
+fn apply_waits_for_the_connection_and_keeps_the_edit() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    let lost = || -> Snapshot { unreachable!("connection events carry no state") };
+    harness.state_mut().devices[0].apply(&Event::Connection(ConnectionState::Disconnected), lost);
+    harness.run_steps(SETTLE_FRAMES);
+    let apply = harness.get_by_label(english(Text::Apply));
+    assert!(
+        apply.accesskit_node().is_disabled(),
+        "no Apply while offline"
+    );
+    let name = harness
+        .get_by_label(&field("AUX2", Text::InputsName))
+        .accesskit_node()
+        .value();
+    assert_eq!(name.as_deref(), Some("Player"));
+}
+
+/// The read after a reconnect started the draft again, so an edit typed before the connection
+/// dropped was lost although the receiver still held the value it was made against.
+#[test]
+fn an_edit_survives_the_read_after_a_reconnect() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    type_name(&mut harness, "CD", "Disc");
+    let lost = || -> Snapshot { unreachable!("connection events carry no state") };
+    let model = &mut harness.state_mut().devices[0];
+    model.apply(&Event::Connection(ConnectionState::Disconnected), lost);
+    model.apply(&Event::Connection(ConnectionState::Online), lost);
+    model.state.sources.get_mut("CD").expect("CD").name = Some("Compact".to_owned());
+    harness.run_steps(SETTLE_FRAMES);
+    answer_inputs_again(&mut harness);
+    let value = |harness: &Harness<'_, Fixture>, source: &str| {
+        harness
+            .get_by_label(&field(source, Text::InputsName))
+            .accesskit_node()
+            .value()
+    };
+    assert_eq!(
+        value(&harness, "AUX2").as_deref(),
+        Some("Player"),
+        "unchanged value: kept"
+    );
+    assert_eq!(
+        value(&harness, "CD").as_deref(),
+        Some("Compact"),
+        "changed value: the receiver's"
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsChangedOnReceiver))
+            .is_some(),
+        "the dropped edit is marked"
+    );
+    assert!(harness.query_by_label("1 change").is_some());
+    assert!(
+        !harness
+            .get_by_label(english(Text::Apply))
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
 /// A reset confirmed after the connection dropped still went out.
 #[test]
 fn a_reset_is_not_confirmed_while_the_receiver_is_unreachable() {
