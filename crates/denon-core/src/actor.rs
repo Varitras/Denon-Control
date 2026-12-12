@@ -1164,9 +1164,14 @@ impl Actor {
             }
         );
         let input_channels_changed = matches!(changed, Changed::InputChannels(_));
-        let resolution_changed = matches!(
+        let hdmi_may_change = matches!(
             changed,
-            Changed::InputResolution(_) | Changed::OutputResolution(_)
+            Changed::InputResolution(_)
+                | Changed::OutputResolution(_)
+                | Changed::ZonePower {
+                    zone: Zone::Main,
+                    on: true
+                }
         );
         // A speaker preset switch loads another speaker configuration without an `OPINF` line;
         // the first report after connecting is no switch.
@@ -1210,7 +1215,7 @@ impl Actor {
         if availability_may_change && online {
             self.schedule_availability_read(Instant::now());
         }
-        if resolution_changed && online {
+        if hdmi_may_change && online {
             self.request_hdmi_round(Instant::now());
         }
     }
@@ -1342,10 +1347,13 @@ impl Actor {
         }
     }
 
-    /// Starts a round, or queues one behind the running round or the gap after the last.
+    /// Starts a round, or queues one behind the running round or the gap after the last. Not
+    /// while the main zone is off: a round left unanswered in standby would count as a model
+    /// without these reads for the rest of the connection.
     fn request_hdmi_round(&mut self, now: Instant) {
         let online = self.machine.state() == ConnectionState::Online;
-        if self.startup == Startup::Commands || !online {
+        let main_zone_on = self.snapshot.borrow().state.main.power == Some(true);
+        if self.startup == Startup::Commands || !online || !main_zone_on {
             return;
         }
         match &mut self.hdmi_reads {
