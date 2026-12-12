@@ -7789,6 +7789,26 @@ fn apply_sends_one_change_at_a_time() {
     );
 }
 
+/// The app draws only on demand: Apply stopped part-way, "Applying…" and a locked table, until the
+/// pointer moved.
+#[test]
+fn apply_finishes_without_further_input() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    type_name(&mut harness, "CD", "Disc");
+    harness.get_by_label(english(Text::Apply)).click();
+    // Only the frames the app asks for; the changes are answered at once (none pending).
+    harness.run();
+    let sent = harness.state_mut().actions.len();
+    assert_eq!(sent, 2, "both changes sent");
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsApplying))
+            .is_none()
+    );
+}
+
 /// Cancel and Discard closed the window while sent changes kept arriving: the question now says
 /// what is already on its way, and the rest is not sent.
 #[test]
