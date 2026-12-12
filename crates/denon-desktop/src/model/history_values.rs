@@ -1,3 +1,498 @@
+//! What the session history knows about each action: the group it joins, the value the receiver
+//! reports for that control, and the actions that take the change back. These three rules are
+//! decided here only; the history and its window ask.
+
+use denon_core::{
+    AutoStandby, Channel, ChannelLevel, CrossoverSetting, DeviceDetail, DimmerLevel, HdcpSetting,
+    InputField, KnownAutoStandby, KnownDimmerLevel, KnownSource, ReceiverState, SignalFormat,
+    SleepTimer, SoundDetail, SoundMode, SoundModeCategory, Source, Volume, Zone, Zone2Channel,
+    Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState, is_directly_settable,
+    menu_sound_mode,
+};
+
+use super::action::{Action, ControlId};
+use super::device::DeviceModel;
+use super::hdmi::HdmiSettingKind;
+use super::inputs::InputValue;
+use crate::text::Text;
+
+/// What changes of one gesture share: the control, plus the source where `ControlId` names none
+/// (HDCP of Blu-ray and of Game never group).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GroupKey {
+    Control(ControlId),
+    Hdmi(HdmiSettingKind, KnownSource),
+}
+
+/// How a change is taken back.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Restore {
+    /// Sets the values from before.
+    Set(Vec<Action>),
+    /// Steps once opposite to the change; the caller repeats it as often as the change stepped.
+    Steps(Vec<Action>),
+    /// The value before was not reported, or cannot be set back meaningfully.
+    Unknown,
+    NotReversible(Text),
+}
+
+/// The receiver's current value of one control, in the state's own types.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reported {
+    /// Power, mute, switches; for a sleep timer whether it runs.
+    Flag(bool),
+    Volume(Volume),
+    /// A level in half dB steps.
+    Level(ChannelLevel),
+    /// Whole dB relative to flat.
+    Decibels(i8),
+    Distance(u16),
+    Hertz(u16),
+    Crossover(CrossoverSetting),
+    Dirac(Option<u8>),
+    Source(Source),
+    SoundMode(SoundMode),
+    Dimmer(DimmerLevel),
+    AutoStandby(AutoStandby),
+    SoundDetail(SoundDetail),
+    Zone2Setting(Zone2Setting),
+    DeviceDetail(DeviceDetail),
+    SourceValue(InputValue),
+    Hdcp(HdcpSetting),
+    SignalFormat(SignalFormat),
+}
+
+/// `None` for an action that changes nothing on the receiver.
+fn recorded_key(action: &Action) -> Option<GroupKey> {
+    match action {
+        Action::SetHdcp { source, .. } => Some(GroupKey::Hdmi(HdmiSettingKind::Hdcp, *source)),
+        Action::SetSignalFormat { source, .. } => {
+            Some(GroupKey::Hdmi(HdmiSettingKind::SignalFormat, *source))
+        }
+        Action::RefreshHdmi | Action::ExtendQueue | Action::OpenLibrary => None,
+        Action::ZonePower { .. }
+        | Action::SystemPower { .. }
+        | Action::SetVolume { .. }
+        | Action::StepVolume { .. }
+        | Action::Mute { .. }
+        | Action::Source(_)
+        | Action::SoundMode(_)
+        | Action::SoundModeEntry { .. }
+        | Action::ToneControl(_)
+        | Action::Bass(_)
+        | Action::Treble(_)
+        | Action::SubwooferLevel { .. }
+        | Action::SubwooferMode(_)
+        | Action::Dirac(_)
+        | Action::QuickSelect(_)
+        | Action::Sleep { .. }
+        | Action::Zone2Source(_)
+        | Action::Zone2QuickSelect(_)
+        | Action::Lfe(_)
+        | Action::Dimmer(_)
+        | Action::AutoStandby(_)
+        | Action::StepChannelLevel { .. }
+        | Action::Zone2Bass(_)
+        | Action::Zone2Treble(_)
+        | Action::Zone2ChannelLevel { .. }
+        | Action::SpeakerLevel { .. }
+        | Action::SpeakerDistance { .. }
+        | Action::Crossover { .. }
+        | Action::TactileTransducerLevel(_)
+        | Action::TactileTransducerLowPass(_)
+        | Action::SetSoundDetail(_)
+        | Action::SetZone2Setting(_)
+        | Action::SetDeviceDetail(_)
+        | Action::Playback(_)
+        | Action::PlayLibraryItem { .. }
+        | Action::PlayBrowseEntry { .. }
+        | Action::AddFavourite
+        | Action::RemoveFavourite(_)
+        | Action::Queue(_)
+        | Action::SetSourceValue { .. } => Some(GroupKey::Control(action.control())),
+    }
+}
+
+/// Whether the history lists the action; reads and window openings are not changes.
+pub fn records(action: &Action) -> bool {
+    recorded_key(action).is_some()
+}
+
+pub fn group_key(action: &Action) -> GroupKey {
+    recorded_key(action).unwrap_or_else(|| GroupKey::Control(action.control()))
+}
+
+/// The actions that put the values from before back, read from the receiver's reported state
+/// at the time of the call.
+pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
+    let state = &model.state;
+    match action {
+        Action::ZonePower { zone, .. } => set_from(zone_of(state, *zone).power, |on| {
+            Action::ZonePower { zone: *zone, on }
+        }),
+        Action::SystemPower { .. } => set_from(state.system_power, |on| Action::SystemPower { on }),
+        Action::SetVolume { zone, .. } | Action::StepVolume { zone, .. } => {
+            set_from(zone_of(state, *zone).volume, |before| Action::SetVolume {
+                zone: *zone,
+                decibels: before.decibels(),
+            })
+        }
+        Action::Mute { zone, .. } => set_from(zone_of(state, *zone).muted, |muted| Action::Mute {
+            zone: *zone,
+            muted,
+        }),
+        Action::Source(_) => set_from(state.main.source.as_ref(), |source| {
+            Action::Source(source.to_string())
+        }),
+        Action::Zone2Source(_) => set_from(state.zone2.source.as_ref(), |source| {
+            Action::Zone2Source(source.to_string())
+        }),
+        Action::SoundMode(_) | Action::SoundModeEntry { .. } => sound_mode_restore(state),
+        Action::ToneControl(_) => set_from(state.audio.tone_control, Action::ToneControl),
+        Action::Bass(_) => set_from(state.audio.bass, Action::Bass),
+        Action::Treble(_) => set_from(state.audio.treble, Action::Treble),
+        Action::SubwooferLevel { index, .. } => {
+            set_from(state.audio.subwoofer_levels.get(index), |before| {
+                Action::SubwooferLevel {
+                    index: *index,
+                    decibels: before.decibels(),
+                }
+            })
+        }
+        Action::SubwooferMode(_) => set_from(state.audio.subwoofer_mode, Action::SubwooferMode),
+        Action::Dirac(_) => set_from(state.audio.dirac_active_slot, Action::Dirac),
+        Action::Sleep { zone, .. } => sleep_restore(*zone, zone_of(state, *zone)),
+        Action::Lfe(_) => set_from(state.audio.lfe, Action::Lfe),
+        Action::Dimmer(_) => set_from(known_dimmer(state), Action::Dimmer),
+        Action::AutoStandby(_) => set_from(known_auto_standby(state), Action::AutoStandby),
+        Action::StepChannelLevel { channel, up } => {
+            Restore::Steps(vec![Action::StepChannelLevel {
+                channel: *channel,
+                up: !*up,
+            }])
+        }
+        Action::Zone2Bass(_) => set_from(state.zone2_settings.bass, Action::Zone2Bass),
+        Action::Zone2Treble(_) => set_from(state.zone2_settings.treble, Action::Zone2Treble),
+        Action::Zone2ChannelLevel { channel, .. } => set_from(
+            zone2_channel_level(&state.zone2_settings, *channel),
+            |decibels| Action::Zone2ChannelLevel {
+                channel: *channel,
+                decibels,
+            },
+        ),
+        Action::SpeakerLevel { channel, .. } => {
+            let before = state.speaker_setup.levels.get(&Channel::Known(*channel));
+            set_from(before, |before| Action::SpeakerLevel {
+                channel: *channel,
+                decibels: before.decibels(),
+            })
+        }
+        Action::SpeakerDistance { channel, .. } => {
+            let before = state.speaker_setup.distances.get(&Channel::Known(*channel));
+            set_from(before, |raw| Action::SpeakerDistance {
+                channel: *channel,
+                raw: *raw,
+            })
+        }
+        Action::Crossover { group, .. } => {
+            let before = match state.speaker_setup.crossovers.get(group) {
+                Some(CrossoverSetting::Hertz(hertz)) => Some(*hertz),
+                Some(CrossoverSetting::FullBand) | None => None,
+            };
+            set_from(before, |hertz| Action::Crossover {
+                group: *group,
+                hertz,
+            })
+        }
+        Action::TactileTransducerLevel(_) => set_from(
+            state.speaker_setup.tactile_transducer.level,
+            Action::TactileTransducerLevel,
+        ),
+        Action::TactileTransducerLowPass(_) => set_from(
+            state.speaker_setup.tactile_transducer.low_pass,
+            Action::TactileTransducerLowPass,
+        ),
+        Action::SetSoundDetail(detail) => {
+            set_from(state.audio.sound_details.get(&detail.kind()), |before| {
+                Action::SetSoundDetail(*before)
+            })
+        }
+        Action::SetZone2Setting(Zone2Setting::ChannelLevel { channel, .. }) => set_from(
+            zone2_channel_level(&state.zone2_settings, *channel),
+            |decibels| {
+                Action::SetZone2Setting(Zone2Setting::ChannelLevel {
+                    channel: *channel,
+                    decibels,
+                })
+            },
+        ),
+        Action::SetZone2Setting(setting) => set_from(
+            zone2_setting_value(&state.zone2_settings, setting.kind()),
+            Action::SetZone2Setting,
+        ),
+        Action::SetDeviceDetail(detail) => {
+            set_from(state.device.details.get(&detail.kind()), |before| {
+                Action::SetDeviceDetail(*before)
+            })
+        }
+        Action::SetSourceValue { source, value } => {
+            set_from(source_value(state, *source, value.field()), |value| {
+                Action::SetSourceValue {
+                    source: *source,
+                    value,
+                }
+            })
+        }
+        Action::SetHdcp { source, .. } => {
+            set_from(hdcp_of(state, *source), |setting| Action::SetHdcp {
+                source: *source,
+                setting: setting.clone(),
+            })
+        }
+        Action::SetSignalFormat { source, .. } => {
+            set_from(signal_format_of(state, *source), |format| {
+                Action::SetSignalFormat {
+                    source: *source,
+                    format: format.clone(),
+                }
+            })
+        }
+        Action::QuickSelect(_) | Action::Zone2QuickSelect(_) => {
+            Restore::NotReversible(Text::HistoryReasonRecall)
+        }
+        Action::Playback(_) | Action::PlayLibraryItem { .. } | Action::PlayBrowseEntry { .. } => {
+            Restore::NotReversible(Text::HistoryReasonPlayback)
+        }
+        Action::AddFavourite | Action::RemoveFavourite(_) => {
+            Restore::NotReversible(Text::HistoryReasonFavourite)
+        }
+        Action::Queue(_) => Restore::NotReversible(Text::HistoryReasonQueue),
+        Action::OpenLibrary | Action::ExtendQueue | Action::RefreshHdmi => {
+            Restore::NotReversible(Text::HistoryReasonNothingChanged)
+        }
+    }
+}
+
+/// The receiver's value of the control now; `None` when it is not known or is no setting.
+pub fn reported(model: &DeviceModel, key: &GroupKey) -> Option<Reported> {
+    let state = &model.state;
+    match key {
+        GroupKey::Hdmi(HdmiSettingKind::Hdcp, source) => {
+            hdcp_of(state, *source).cloned().map(Reported::Hdcp)
+        }
+        GroupKey::Hdmi(HdmiSettingKind::SignalFormat, source) => signal_format_of(state, *source)
+            .cloned()
+            .map(Reported::SignalFormat),
+        GroupKey::Control(control) => control_reported(state, *control),
+    }
+}
+
+fn control_reported(state: &ReceiverState, control: ControlId) -> Option<Reported> {
+    let audio = &state.audio;
+    let setup = &state.speaker_setup;
+    match control {
+        ControlId::ZonePower(zone) => zone_of(state, zone).power.map(Reported::Flag),
+        ControlId::SystemPower => state.system_power.map(Reported::Flag),
+        ControlId::Volume(zone) => zone_of(state, zone).volume.map(Reported::Volume),
+        ControlId::Mute(zone) => zone_of(state, zone).muted.map(Reported::Flag),
+        ControlId::Source => state.main.source.clone().map(Reported::Source),
+        ControlId::Zone2Source => state.zone2.source.clone().map(Reported::Source),
+        ControlId::SoundMode => audio.sound_mode.clone().map(Reported::SoundMode),
+        ControlId::ToneControl => audio.tone_control.map(Reported::Flag),
+        ControlId::Bass => audio.bass.map(Reported::Decibels),
+        ControlId::Treble => audio.treble.map(Reported::Decibels),
+        ControlId::SubwooferLevel(index) => audio
+            .subwoofer_levels
+            .get(&index)
+            .copied()
+            .map(Reported::Level),
+        ControlId::SubwooferMode => audio.subwoofer_mode.map(Reported::Flag),
+        ControlId::Dirac => audio.dirac_active_slot.map(Reported::Dirac),
+        ControlId::Sleep(zone) => zone_of(state, zone)
+            .sleep
+            .map(|timer| Reported::Flag(timer_runs(timer))),
+        ControlId::Lfe => audio.lfe.map(Reported::Decibels),
+        ControlId::Dimmer => state.device.dimmer.clone().map(Reported::Dimmer),
+        ControlId::AutoStandby => state.device.auto_standby.clone().map(Reported::AutoStandby),
+        ControlId::ChannelLevel(channel) => audio
+            .channel_volumes
+            .get(&Channel::Known(channel))
+            .copied()
+            .map(Reported::Level),
+        ControlId::Zone2Bass => state.zone2_settings.bass.map(Reported::Decibels),
+        ControlId::Zone2Treble => state.zone2_settings.treble.map(Reported::Decibels),
+        ControlId::Zone2ChannelLevel(channel) => {
+            zone2_channel_level(&state.zone2_settings, channel).map(Reported::Decibels)
+        }
+        ControlId::SpeakerLevel(channel) => setup
+            .levels
+            .get(&Channel::Known(channel))
+            .copied()
+            .map(Reported::Level),
+        ControlId::SpeakerDistance(channel) => setup
+            .distances
+            .get(&Channel::Known(channel))
+            .copied()
+            .map(Reported::Distance),
+        ControlId::Crossover(group) => setup
+            .crossovers
+            .get(&group)
+            .copied()
+            .map(Reported::Crossover),
+        ControlId::TactileTransducerLevel => setup.tactile_transducer.level.map(Reported::Decibels),
+        ControlId::TactileTransducerLowPass => {
+            setup.tactile_transducer.low_pass.map(Reported::Hertz)
+        }
+        ControlId::SoundDetail(kind) => audio
+            .sound_details
+            .get(&kind)
+            .copied()
+            .map(Reported::SoundDetail),
+        ControlId::Zone2Setting(kind) => {
+            zone2_setting_value(&state.zone2_settings, kind).map(Reported::Zone2Setting)
+        }
+        ControlId::DeviceDetail(kind) => state
+            .device
+            .details
+            .get(&kind)
+            .copied()
+            .map(Reported::DeviceDetail),
+        ControlId::SourceSetup(source, field) => {
+            source_value(state, source, field).map(Reported::SourceValue)
+        }
+        ControlId::QuickSelect
+        | ControlId::Zone2QuickSelect
+        | ControlId::Playback
+        | ControlId::Library
+        | ControlId::Queue
+        | ControlId::QueueLoad
+        | ControlId::HdmiSetting(_)
+        | ControlId::HdmiRead => None,
+    }
+}
+
+fn set_from<T>(before: Option<T>, build: impl FnOnce(T) -> Action) -> Restore {
+    match before {
+        Some(value) => Restore::Set(vec![build(value)]),
+        None => Restore::Unknown,
+    }
+}
+
+fn zone_of(state: &ReceiverState, zone: Zone) -> &ZoneState {
+    match zone {
+        Zone::Main => &state.main,
+        Zone::Zone2 => &state.zone2,
+    }
+}
+
+fn timer_runs(timer: SleepTimer) -> bool {
+    match timer {
+        SleepTimer::Off => false,
+        SleepTimer::Minutes(_) => true,
+    }
+}
+
+/// Only "off" can be set back: the minutes then left keep counting down.
+fn sleep_restore(zone: Zone, values: &ZoneState) -> Restore {
+    match values.sleep {
+        Some(SleepTimer::Off) => Restore::Set(vec![Action::Sleep {
+            zone,
+            minutes: None,
+        }]),
+        Some(SleepTimer::Minutes(_)) | None => Restore::Unknown,
+    }
+}
+
+/// A mode the receiver takes as a set is set; any other goes back through the menu entry that
+/// is active and names the same mode, which the core selects over Web Control.
+fn sound_mode_restore(state: &ReceiverState) -> Restore {
+    let Some(before) = state.audio.sound_mode.as_ref() else {
+        return Restore::Unknown;
+    };
+    if let SoundMode::Known(mode) = before
+        && is_directly_settable(*mode)
+    {
+        return Restore::Set(vec![Action::SoundMode(*mode)]);
+    }
+    match active_menu_entry(state, before) {
+        Some(entry) => Restore::Set(vec![entry]),
+        None => Restore::Unknown,
+    }
+}
+
+fn active_menu_entry(state: &ReceiverState, mode: &SoundMode) -> Option<Action> {
+    let menu = state.audio.sound_mode_menu.as_ref()?;
+    let entry = menu.entries.iter().find(|entry| entry.active)?;
+    let SoundModeCategory::Known(category) = entry.category else {
+        return None;
+    };
+    let named_mode = SoundMode::Known(menu_sound_mode(&entry.name)?.mode);
+    (named_mode == *mode).then(|| Action::SoundModeEntry {
+        category,
+        name: entry.name.clone(),
+    })
+}
+
+fn known_dimmer(state: &ReceiverState) -> Option<KnownDimmerLevel> {
+    match state.device.dimmer {
+        Some(DimmerLevel::Known(level)) => Some(level),
+        Some(DimmerLevel::Unknown(_)) | None => None,
+    }
+}
+
+fn known_auto_standby(state: &ReceiverState) -> Option<KnownAutoStandby> {
+    match state.device.auto_standby {
+        Some(AutoStandby::Known(setting)) => Some(setting),
+        Some(AutoStandby::Unknown(_)) | None => None,
+    }
+}
+
+fn zone2_channel_level(settings: &Zone2Settings, channel: Zone2Channel) -> Option<i8> {
+    match channel {
+        Zone2Channel::FrontLeft => settings.front_left,
+        Zone2Channel::FrontRight => settings.front_right,
+    }
+}
+
+/// The two channel levels share one kind and have their own actions, so none is answered here.
+fn zone2_setting_value(settings: &Zone2Settings, kind: Zone2SettingKind) -> Option<Zone2Setting> {
+    match kind {
+        Zone2SettingKind::Bass => settings.bass.map(Zone2Setting::Bass),
+        Zone2SettingKind::Treble => settings.treble.map(Zone2Setting::Treble),
+        Zone2SettingKind::ChannelLevels => None,
+        Zone2SettingKind::Channels => settings.channels.map(Zone2Setting::Channels),
+        Zone2SettingKind::HighPass => settings.high_pass.map(Zone2Setting::HighPass),
+        Zone2SettingKind::HdmiAudio => settings.hdmi_audio.map(Zone2Setting::HdmiAudio),
+        Zone2SettingKind::AutoStandby => settings.auto_standby.map(Zone2Setting::AutoStandby),
+    }
+}
+
+fn source_value(
+    state: &ReceiverState,
+    source: KnownSource,
+    field: InputField,
+) -> Option<InputValue> {
+    let info = state.sources.get(source.token())?;
+    match field {
+        InputField::Name => info.name.clone().map(InputValue::Name),
+        InputField::Usage => info.used.map(InputValue::Used),
+        InputField::Connector(kind) => info
+            .connectors
+            .get(&kind)
+            .map(|connector| InputValue::Connector(kind, *connector)),
+        InputField::InputMode => info.input_mode.clone().map(InputValue::InputMode),
+        InputField::Level => info.level.map(InputValue::Level),
+    }
+}
+
+fn hdcp_of(state: &ReceiverState, source: KnownSource) -> Option<&HdcpSetting> {
+    state.sources.get(source.token())?.hdcp.as_ref()
+}
+
+fn signal_format_of(state: &ReceiverState, source: KnownSource) -> Option<&SignalFormat> {
+    state.sources.get(source.token())?.signal_format.as_ref()
+}
+
 #[cfg(test)]
 mod tests {
     use denon_core::{
@@ -11,6 +506,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::model::action::CHANNEL_STEP_DECIBELS;
     use crate::model::device::DeviceModel;
     use crate::model::hdmi::HdmiSettingKind;
     use crate::model::inputs::InputValue;
@@ -66,9 +562,11 @@ mod tests {
         state.zone2.volume = Some(volume(-42.0));
         state.main.muted = Some(false);
         state.main.source = Some(Source::from_token("TV"));
-        let mut info = SourceInfo::default();
-        info.hdcp = Some(HdcpSetting::Auto);
-        info.level = Some(0);
+        let info = SourceInfo {
+            hdcp: Some(HdcpSetting::Auto),
+            level: Some(0),
+            ..Default::default()
+        };
         state.sources.insert("BD".to_owned(), info.clone());
         state.sources.insert("AUX2".to_owned(), info);
 
@@ -435,6 +933,9 @@ mod tests {
             signal_format: Some(SignalFormat::Standard),
             ..Default::default()
         };
+        let mut info = info;
+        info.connectors
+            .insert(ConnectorKind::Hdmi, Connector::Hdmi(1));
         for source in [KnownSource::BluRay, KnownSource::Aux2] {
             state
                 .sources
@@ -497,7 +998,11 @@ mod tests {
             }
             Action::StepChannelLevel { channel, up } => {
                 let key = Channel::Known(*channel);
-                let step = if *up { 0.5 } else { -0.5 };
+                let step = if *up {
+                    CHANNEL_STEP_DECIBELS
+                } else {
+                    -CHANNEL_STEP_DECIBELS
+                };
                 let current = state.audio.channel_volumes[&key].decibels();
                 state
                     .audio
