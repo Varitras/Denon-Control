@@ -3647,6 +3647,33 @@ mod tests {
         assert_eq!(change.after, Some(Reported::Level(level(0.0))));
     }
 
+    /// The level moved on by hand after three steps up, so "undo anyway" took three steps down
+    /// from the new level and landed on a level the channel never had.
+    #[test]
+    fn undoing_steps_after_a_hand_change_goes_back_to_the_level_before() {
+        let channel = denon_core::KnownChannel::Center;
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let mut model = online_model();
+        let set_level = |model: &mut DeviceModel, decibels| {
+            let volumes = &mut model.state.audio.channel_volumes;
+            volumes.insert(denon_core::Channel::Known(channel), level(decibels));
+        };
+        set_level(&mut model, 0.0);
+        let up = Action::StepChannelLevel { channel, up: true };
+        for (index, decibels) in [0.5, 1.0, 1.5].into_iter().enumerate() {
+            let request = send(&mut model, &up, index as f64 * 0.5);
+            set_level(&mut model, decibels);
+            model.on_result(request, Ok(()));
+        }
+        let id = entries(&model)[0].id;
+        set_level(&mut model, 2.0);
+        let down = Action::StepChannelLevel { channel, up: false };
+        let UndoPlan::Ask { actions, .. } = plan(&model, id, false) else {
+            panic!("a changed level is asked about");
+        };
+        assert_eq!(actions, vec![down; 4], "from 2.0 dB back to 0.0 dB");
+    }
+
     /// Runs the undo of a confirmed three-source apply to its end; returns the apply's entry.
     fn undo_inputs(model: &mut DeviceModel) -> u64 {
         apply_inputs(model, [false; 3]);

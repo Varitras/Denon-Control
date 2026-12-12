@@ -9094,6 +9094,46 @@ fn history_undo_is_disabled_while_the_inputs_window_is_open() {
     }
 }
 
+/// An open setup window holds a draft only the entries that read a setup would make stale; the
+/// others stay open, and the blocked one says what to close.
+#[test]
+fn history_undo_of_a_setup_entry_says_to_close_the_setup_window() {
+    let mut model = with_unread_source_change();
+    confirmed_change(&mut model, &main_mute(true), 0.0);
+    model.state.main.muted = Some(true);
+    let rows = model
+        .history()
+        .rows(Language::English, Default::default(), &model);
+    let setup_window_open = true;
+    let mut window = Harness::builder().with_size(WIDE).build_ui_state(
+        move |ui, answers: &mut Vec<HistoryAnswer>| {
+            if !testing::ready(ui) {
+                return;
+            }
+            let answer = history::show(ui.ctx(), Language::English, &rows, setup_window_open);
+            answers.push(answer);
+        },
+        Vec::new(),
+    );
+    window.run_steps(SETTLE_FRAMES);
+    let disabled: Vec<bool> = window
+        .get_all_by_role_and_label(Role::Button, english(Text::Undo))
+        .map(|button| button.accesskit_node().is_disabled())
+        .collect();
+    assert_eq!(disabled, vec![false, true], "mute stays open, source setup");
+    window
+        .get_all_by_role_and_label(Role::Button, english(Text::Undo))
+        .nth(1)
+        .expect("the source entry's button")
+        .hover();
+    window.run_steps(SETTLE_FRAMES);
+    assert!(
+        window
+            .query_by_label("Close the setup window first")
+            .is_some()
+    );
+}
+
 #[test]
 fn history_button_moves_into_the_menu_when_the_header_is_full() {
     for language in [Language::English, Language::German] {
@@ -9270,6 +9310,22 @@ fn history_undo_waiting_for_its_read_is_dropped_when_the_inputs_window_opens() {
     );
 }
 
+/// The undo's read was its own: once the undo went out nothing keeps the Inputs page read, or
+/// every reconnect would read it again.
+#[test]
+fn history_undo_of_a_source_value_does_not_leave_the_inputs_read_open() {
+    let mut harness = harness(vec![with_unread_source_change()], WIDE);
+    press_ctrl_z(&mut harness);
+    let read = start_source_read(&mut harness);
+    assert_eq!(harness.state_mut().dashboard.take_input_setup_close(), None);
+    answer_source_read(&mut harness, read, 3);
+    assert_eq!(sent_undos(&harness).len(), 1);
+    assert_eq!(
+        harness.state_mut().dashboard.take_input_setup_close(),
+        Some(LIVING_ROOM.to_owned())
+    );
+}
+
 /// The living room with the centre speaker's level turned from 0 to 1 dB; the speaker setup
 /// is read only when its window opens, so taking it back reads it first.
 fn with_unread_speaker_change() -> DeviceModel {
@@ -9322,6 +9378,21 @@ fn history_undo_of_a_speaker_value_reads_first() {
     assert_eq!(
         sent_undos(&harness),
         vec![(LIVING_ROOM.to_owned(), vec![back])]
+    );
+}
+
+/// Same for the speaker setup: its read ends with the undo.
+#[test]
+fn history_undo_of_a_speaker_value_does_not_leave_the_speaker_read_open() {
+    let mut harness = harness(vec![with_unread_speaker_change()], WIDE);
+    press_ctrl_z(&mut harness);
+    start_speaker_read(&mut harness);
+    harness.run_steps(SETTLE_FRAMES);
+    answer_speaker_read(&mut harness);
+    assert_eq!(sent_undos(&harness).len(), 1);
+    assert_eq!(
+        harness.state_mut().dashboard.take_speaker_setup_close(),
+        Some(LIVING_ROOM.to_owned())
     );
 }
 

@@ -101,6 +101,8 @@ pub struct Dashboard {
     input_defaults_requested: Option<(String, InputDefaults)>,
     /// The Inputs window closed; the app ends its reads.
     input_setup_closed: Option<String>,
+    /// The speaker setup's reads ended; the app forgets its details.
+    speaker_setup_closed: Option<String>,
     /// The last history batch token handed to an Inputs apply; tokens are never reused.
     last_history_batch: u64,
     /// History batch tokens of Inputs applies that ended, with their device; the app closes
@@ -242,6 +244,7 @@ impl Dashboard {
             input_setup_read_requested: None,
             input_defaults_requested: None,
             input_setup_closed: None,
+            speaker_setup_closed: None,
             last_history_batch: 0,
             ended_history_batches: Vec::new(),
             showing_history: None,
@@ -770,6 +773,11 @@ impl Dashboard {
     /// The device whose Inputs window closed since the last call.
     pub fn take_input_setup_close(&mut self) -> Option<String> {
         self.input_setup_closed.take()
+    }
+
+    /// The device whose speaker setup reads ended since the last call.
+    pub fn take_speaker_setup_close(&mut self) -> Option<String> {
+        self.speaker_setup_closed.take()
     }
 
     /// A factory reset the Inputs window confirmed since the last call, with its device.
