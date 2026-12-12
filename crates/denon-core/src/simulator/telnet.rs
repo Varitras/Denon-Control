@@ -714,9 +714,9 @@ impl TelnetState {
         Some(vec![line.to_owned()])
     }
 
-    /// Measured 2026-12-11: a source list set is answered with the whole list; a level set only
-    /// when the source plays. The HDCP and 4K/8K format sets likewise (2026-12-12). A used connector is taken by both sources, and a name is cut to
-    /// 16 characters and padded to them.
+    /// Measured 2026-12-11: a source list set is answered with the whole list (the HDCP and
+    /// 4K/8K format sets too, 2026-12-12); a level set only when the source plays. A used
+    /// connector is taken by both sources, and a name is cut to 16 characters and padded to them.
     fn apply_source_setup(&mut self, change: &StateChange) -> Option<Vec<String>> {
         let (family, source, value) = match change {
             StateChange::SourceName { source, name } => {
