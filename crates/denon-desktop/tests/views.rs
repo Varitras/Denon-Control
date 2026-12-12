@@ -7926,6 +7926,26 @@ fn a_shared_connector_names_the_other_source_in_the_row() {
     assert!(harness.query_by_label(&note).is_some(), "{note}");
 }
 
+/// Two sources sharing both the digital and the analog connector got the same note twice in
+/// each row.
+#[test]
+fn two_shared_connectors_of_one_peer_give_one_note_per_row() {
+    for language in [Language::English, Language::German] {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        std::fs::write(
+            folder.path().join("denon-desktop.state.toml"),
+            RECEIVER_TABS_STATE,
+        )
+        .expect("write");
+        let mut harness = harness_in(vec![with_three_columns()], language, WIDE, folder.path());
+        harness.get_by_label(tr(language, Text::Inputs)).click();
+        answer_inputs_again(&mut harness);
+        let note = format!("{} CD", tr(language, Text::InputsAlsoOn));
+        // The satellite and the AUX2 row each name the CD once; CD itself is not its own peer.
+        assert_eq!(harness.query_all_by_label(&note).count(), 2, "{note}");
+    }
+}
+
 /// Typed one key per frame, the space after "CD" vanished before "Player" came.
 #[test]
 fn a_space_typed_after_a_name_stays() {
