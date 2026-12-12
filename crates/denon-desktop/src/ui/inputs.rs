@@ -17,7 +17,7 @@ use crate::model::action::Action;
 use crate::model::device::{DeviceModel, InputSetupDetails};
 use crate::model::inputs::{
     DraftProblem, FieldKey, InputDraft, InputNote, InputQuestion, InputRow, InputValue,
-    InputWindow, connector_text, input_rows, shown_columns,
+    InputWindow, column_text, connector_text, input_rows, shown_columns,
 };
 use crate::text::{Language, Text, tr};
 
@@ -220,14 +220,6 @@ fn window_notes(
         .collect()
 }
 
-fn column_text(kind: ConnectorKind) -> Text {
-    match kind {
-        ConnectorKind::Hdmi => Text::InputsHdmi,
-        ConnectorKind::Digital => Text::InputsDigital,
-        ConnectorKind::Analog => Text::InputsAnalog,
-    }
-}
-
 fn field_label(language: Language, source: &str, text: Text) -> String {
     format!("{source} {}", tr(language, text))
 }
@@ -332,7 +324,6 @@ fn connector_cell(
     }
     mark_edited(ui, &response, draft.is_edited(row.source, field));
 }
-
 
 fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &InputRow, label: &str) {
     let current = match draft.value(row.source, InputField::InputMode) {

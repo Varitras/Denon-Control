@@ -21,7 +21,8 @@ use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, settable_sound_mode_groups, sound_mode_menu_view};
 use crate::model::layout::{ChannelKey, CustomKey, ItemId};
 use crate::model::sound_details::{
-    SoundDetailRow, SoundDetailText, Unit, label as detail_label, sound_detail_rows as detail_rows,
+    SoundDetailRow, SoundDetailText, label as detail_label, sound_detail_rows as detail_rows,
+    sound_detail_text,
 };
 use crate::model::steps;
 use crate::text::{Language, Text, decibels, tr};
@@ -529,21 +530,6 @@ fn sound_detail_control(
     }
     let text = |text: &SoundDetailText| sound_detail_text(language, *text);
     choice_row(ui, label, value, &row.choices, text, pending)
-}
-
-fn sound_detail_text(language: Language, text: SoundDetailText) -> String {
-    match text {
-        SoundDetailText::Fixed(text) => tr(language, text).to_owned(),
-        SoundDetailText::Number(number) => number.to_string(),
-        SoundDetailText::Amount { amount, unit } => {
-            let unit = match unit {
-                Unit::Milliseconds => "ms",
-                Unit::Decibels => "dB",
-                Unit::Hertz => "Hz",
-            };
-            format!("{amount} {unit}")
-        }
-    }
 }
 
 pub(crate) fn lfe_row(

@@ -529,6 +529,14 @@ pub fn connector_text(language: Language, connector: Connector) -> String {
     format!("{} {number}", tr(language, kind))
 }
 
+pub fn column_text(kind: ConnectorKind) -> Text {
+    match kind {
+        ConnectorKind::Hdmi => Text::InputsHdmi,
+        ConnectorKind::Digital => Text::InputsDigital,
+        ConnectorKind::Analog => Text::InputsAnalog,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

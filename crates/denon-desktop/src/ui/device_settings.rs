@@ -12,7 +12,6 @@ use crate::model::device::DeviceModel;
 use crate::model::device_details::{auto_standby_text, dimmer_text};
 use crate::text::{Language, Text, tr};
 
-
 pub(crate) fn dimmer_row(
     ui: &mut Ui,
     model: &DeviceModel,

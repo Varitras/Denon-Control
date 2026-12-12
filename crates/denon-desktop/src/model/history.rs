@@ -1,16 +1,28 @@
 //! The changes of one session as entries: grouping of a gesture into one entry, which entry
 //! Ctrl+Z takes back, and the words of each row. Recording and undoing are the device model's.
 
-use denon_core::Zone;
+use std::collections::VecDeque;
 
-use super::action::Action;
+use denon_core::{
+    AutoStandby, CrossoverSetting, DeviceDetail, DimmerLevel, InputField, Zone, Zone2Setting,
+    Zone2SettingKind,
+};
+
+use super::action::{Action, ControlId};
 use super::device::DeviceModel;
+use super::device_details::{self, auto_standby_text, dimmer_text};
+use super::hdmi::{self, HdmiSettingKind};
 use super::history_values::{GroupKey, Reported, Restore};
+use super::inputs::{InputValue, column_text, connector_text};
+use super::sound_details::{self, sound_detail_text};
+use super::zone2_settings::{self, auto_standby_text as zone2_standby_text};
 use crate::appearance::VolumeScale;
-use crate::text::Language;
+use crate::text::{self, Language, Text, tr};
 
 pub const HISTORY_LIMIT: usize = 500;
 pub const HISTORY_GROUP_SECONDS: f64 = 2.0;
+
+const ARROW: &str = " → ";
 
 /// One confirmed change of one control.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,7 +39,9 @@ pub struct Change {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
     Change,
-    Undo { of: u64 },
+    Undo {
+        of: u64,
+    },
     /// Something that changes the receiver but has no value to take back (playback, recall).
     Action,
 }
@@ -54,10 +68,14 @@ pub struct HistoryRow {
 
 #[derive(Debug, Default)]
 pub struct History {
-    entries: Vec<Entry>,
+    entries: VecDeque<Entry>,
+    /// Entries still collecting changes; they are listed once closed.
+    open_batches: Vec<Entry>,
+    next_id: u64,
 }
 
 impl History {
+    /// Files a confirmed change and returns the id of the entry that holds it.
     pub fn file(
         &mut self,
         at: f64,
@@ -66,36 +84,416 @@ impl History {
         change: Change,
         batch: Option<u64>,
     ) -> u64 {
-        todo!("{at} {clock} {kind:?} {change:?} {batch:?}")
+        let open = batch.and_then(|id| self.open_batches.iter_mut().find(|entry| entry.id == id));
+        if let Some(entry) = open {
+            if entry.changes.is_empty() {
+                entry.clock = clock;
+                entry.at = at;
+                entry.kind = kind;
+            }
+            entry.changes.push(change);
+            return entry.id;
+        }
+        if let Some(entry) = self.mergeable(kind, &change.key, at) {
+            entry.at = at;
+            merge(&mut entry.changes[0], change);
+            return entry.id;
+        }
+        let id = self.take_id();
+        self.push(Entry {
+            id,
+            clock,
+            at,
+            kind,
+            changes: vec![change],
+            undone: false,
+        });
+        id
     }
+
+    /// The id the batch's entry will have; its changes are filed with it.
     pub fn begin_batch(&mut self) -> u64 {
-        todo!()
+        let id = self.take_id();
+        self.open_batches.push(Entry {
+            id,
+            clock: String::new(),
+            at: 0.0,
+            kind: EntryKind::Change,
+            changes: Vec::new(),
+            undone: false,
+        });
+        id
     }
+
     pub fn close_batch(&mut self, batch: u64) {
-        todo!("{batch}")
+        let Some(position) = self.open_batches.iter().position(|entry| entry.id == batch) else {
+            return;
+        };
+        let entry = self.open_batches.remove(position);
+        if !entry.changes.is_empty() {
+            self.push(entry);
+        }
     }
+
+    /// Newest first.
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
         self.entries.iter().rev()
     }
+
     pub fn entry(&self, id: u64) -> Option<&Entry> {
-        todo!("{id}")
+        self.entries.iter().find(|entry| entry.id == id)
     }
+
+    /// What Ctrl+Z takes back: the newest change that is not undone and has something to set.
     pub fn newest_to_undo(&self) -> Option<u64> {
-        todo!()
+        self.entries()
+            .find(|entry| {
+                entry.kind == EntryKind::Change
+                    && !entry.undone
+                    && entry
+                        .changes
+                        .iter()
+                        .any(|change| is_reversible(&change.restore))
+            })
+            .map(|entry| entry.id)
     }
+
     pub fn mark_undone(&mut self, id: u64) {
-        todo!("{id}")
+        if let Some(entry) = self.entry_mut(id) {
+            entry.undone = true;
+        }
     }
+
+    /// Opens an entry again for the changes that did not go back.
     pub fn reopen(&mut self, id: u64, keys: &[GroupKey]) {
-        todo!("{id} {keys:?}")
+        let Some(entry) = self.entry_mut(id) else {
+            return;
+        };
+        entry.changes.retain(|change| keys.contains(&change.key));
+        entry.undone = entry.changes.is_empty();
     }
+
+    /// Newest first, worded in `language` from the typed changes.
     pub fn rows(
         &self,
         language: Language,
         scale: VolumeScale,
         model: &DeviceModel,
     ) -> Vec<HistoryRow> {
-        todo!("{language:?} {scale:?} {}", model.name)
+        let words = Words {
+            language,
+            scale,
+            model,
+        };
+        self.entries().map(|entry| words.row(entry)).collect()
+    }
+
+    fn mergeable(&mut self, kind: EntryKind, key: &GroupKey, at: f64) -> Option<&mut Entry> {
+        if kind != EntryKind::Change {
+            return None;
+        }
+        self.entries.back_mut().filter(|entry| {
+            entry.kind == EntryKind::Change
+                && !entry.undone
+                && entry.changes.len() == 1
+                && entry.changes[0].key == *key
+                && at - entry.at <= HISTORY_GROUP_SECONDS
+        })
+    }
+
+    fn entry_mut(&mut self, id: u64) -> Option<&mut Entry> {
+        self.entries.iter_mut().find(|entry| entry.id == id)
+    }
+
+    fn take_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn push(&mut self, entry: Entry) {
+        self.entries.push_back(entry);
+        if self.entries.len() > HISTORY_LIMIT {
+            self.entries.pop_front();
+        }
+    }
+}
+
+fn is_reversible(restore: &Restore) -> bool {
+    matches!(restore, Restore::Set(_) | Restore::Steps(_))
+}
+
+/// The first change's way back stays (its before is the group's before); steps add up.
+fn merge(kept: &mut Change, newer: Change) {
+    kept.action = newer.action;
+    kept.after = newer.after;
+    if let (Restore::Steps(kept_steps), Restore::Steps(added)) = (&mut kept.restore, newer.restore)
+    {
+        kept_steps.extend(added);
+    }
+}
+
+struct Words<'a> {
+    language: Language,
+    scale: VolumeScale,
+    model: &'a DeviceModel,
+}
+
+impl Words<'_> {
+    fn row(&self, entry: &Entry) -> HistoryRow {
+        let several = entry.changes.len() > 1;
+        let details = if several {
+            entry
+                .changes
+                .iter()
+                .map(|change| self.detail(change))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let values = match (entry.kind, entry.changes.as_slice()) {
+            (EntryKind::Action, _) | (_, []) => String::new(),
+            (_, [change]) => self.values(change),
+            _ => String::new(),
+        };
+        let label = self.entry_label(entry);
+        let label = match entry.kind {
+            EntryKind::Undo { .. } => format!("{}{label}", self.tr(Text::HistoryUndoPrefix)),
+            EntryKind::Change | EntryKind::Action => label,
+        };
+        HistoryRow {
+            id: entry.id,
+            time: entry.clock.clone(),
+            label,
+            values,
+            details,
+            undo: self.undo_availability(entry),
+        }
+    }
+
+    fn entry_label(&self, entry: &Entry) -> String {
+        match entry.changes.as_slice() {
+            [change] => self.label(&change.key),
+            changes => {
+                let noun = tr(self.language, Text::InputsChanges);
+                format!("{} {noun}", changes.len())
+            }
+        }
+    }
+
+    fn detail(&self, change: &Change) -> String {
+        format!("{}: {}", self.label(&change.key), self.values(change))
+    }
+
+    fn values(&self, change: &Change) -> String {
+        let word = |value: &Option<Reported>| match value {
+            Some(value) => self.value(&change.key, value),
+            None => self.tr(Text::HistoryValueUnknown),
+        };
+        format!("{}{ARROW}{}", word(&change.before), word(&change.after))
+    }
+
+    fn undo_availability(&self, entry: &Entry) -> Result<(), String> {
+        if entry.undone {
+            return Err(self.tr(Text::HistoryReasonUndone));
+        }
+        if entry
+            .changes
+            .iter()
+            .any(|change| is_reversible(&change.restore))
+        {
+            return Ok(());
+        }
+        let reason = match entry.changes.first().map(|change| &change.restore) {
+            Some(Restore::NotReversible(reason)) => *reason,
+            Some(Restore::Set(_) | Restore::Steps(_) | Restore::Unknown) | None => {
+                Text::HistoryReasonUnknown
+            }
+        };
+        Err(self.tr(reason))
+    }
+
+    fn tr(&self, text: Text) -> String {
+        tr(self.language, text).to_owned()
+    }
+
+    fn named(&self, text: Text, suffix: &str) -> String {
+        format!("{} {suffix}", self.tr(text))
+    }
+
+    fn zone(&self, text: Text, zone: Zone) -> String {
+        let name = match zone {
+            Zone::Main => Text::MainZone,
+            Zone::Zone2 => Text::Zone2,
+        };
+        self.named(text, tr(self.language, name))
+    }
+
+    fn of_source(&self, text: Text, source: denon_core::KnownSource) -> String {
+        format!(
+            "{} ({})",
+            self.tr(text),
+            self.model.source_name(source.token())
+        )
+    }
+
+    fn label(&self, key: &GroupKey) -> String {
+        match key {
+            GroupKey::Hdmi(kind, source) => self.of_source(kind.label(), *source),
+            GroupKey::Control(control) => self.control_label(*control),
+        }
+    }
+
+    fn control_label(&self, control: ControlId) -> String {
+        match control {
+            ControlId::ZonePower(zone) => self.zone(Text::Power, zone),
+            ControlId::SystemPower => self.tr(Text::HistorySystemPower),
+            ControlId::Volume(zone) => self.zone(Text::Volume, zone),
+            ControlId::Mute(zone) => self.zone(Text::Mute, zone),
+            ControlId::Source => self.tr(Text::Source),
+            ControlId::Zone2Source => self.zone(Text::Source, Zone::Zone2),
+            ControlId::SoundMode => self.tr(Text::SoundMode),
+            ControlId::ToneControl => self.tr(Text::ToneControl),
+            ControlId::Bass => self.tr(Text::Bass),
+            ControlId::Treble => self.tr(Text::Treble),
+            ControlId::SubwooferLevel(index) => self.named(Text::Subwoofer, &index.to_string()),
+            ControlId::SubwooferMode => self.tr(Text::SubwooferMode),
+            ControlId::Dirac => self.tr(Text::DiracSlot),
+            ControlId::QuickSelect => self.tr(Text::QuickSelect),
+            ControlId::Zone2QuickSelect => self.zone(Text::QuickSelect, Zone::Zone2),
+            ControlId::Sleep(zone) => self.zone(Text::SleepTimer, zone),
+            ControlId::Lfe => self.tr(Text::Lfe),
+            ControlId::Dimmer => self.tr(Text::Dimmer),
+            ControlId::AutoStandby => self.tr(Text::AutoStandby),
+            ControlId::ChannelLevel(channel) => self.named(Text::ChannelLevels, channel.token()),
+            ControlId::Zone2Bass => self.zone(Text::Bass, Zone::Zone2),
+            ControlId::Zone2Treble => self.zone(Text::Treble, Zone::Zone2),
+            ControlId::Zone2ChannelLevel(channel) => {
+                let side = match channel {
+                    denon_core::Zone2Channel::FrontLeft => Text::FrontLeft,
+                    denon_core::Zone2Channel::FrontRight => Text::FrontRight,
+                };
+                self.zone(side, Zone::Zone2)
+            }
+            ControlId::SpeakerLevel(channel) => self.named(Text::SpeakerLevel, channel.token()),
+            ControlId::SpeakerDistance(channel) => {
+                self.named(Text::SpeakerDistance, channel.token())
+            }
+            ControlId::Crossover(group) => self.named(Text::Crossovers, group.token()),
+            ControlId::TactileTransducerLevel => self.named(
+                Text::TactileTransducer,
+                tr(self.language, Text::SpeakerLevel),
+            ),
+            ControlId::TactileTransducerLowPass => {
+                self.named(Text::TactileTransducer, tr(self.language, Text::LowPass))
+            }
+            ControlId::SoundDetail(kind) => self.tr(sound_details::label(kind)),
+            ControlId::Zone2Setting(kind) => self.zone(zone2_label(kind), Zone::Zone2),
+            ControlId::DeviceDetail(kind) => self.tr(device_details::label(kind)),
+            ControlId::SourceSetup(source, field) => self.of_source(input_label(field), source),
+            ControlId::Playback => self.tr(Text::Playback),
+            ControlId::Library => self.tr(Text::Library),
+            ControlId::Queue | ControlId::QueueLoad => self.tr(Text::Queue),
+            ControlId::HdmiSetting(kind) => self.tr(kind.label()),
+            ControlId::HdmiRead => self.tr(Text::HdmiCard),
+        }
+    }
+
+    fn value(&self, key: &GroupKey, value: &Reported) -> String {
+        let language = self.language;
+        let switch = |on: bool| self.tr(if on { Text::On } else { Text::Off });
+        match value {
+            Reported::Flag(on) => switch(*on),
+            Reported::Volume(volume) => {
+                let zone = match key {
+                    GroupKey::Control(ControlId::Volume(zone)) => *zone,
+                    GroupKey::Control(_) | GroupKey::Hdmi(..) => Zone::Main,
+                };
+                text::volume(language, *volume, self.scale, zone)
+            }
+            Reported::Level(level) => text::decibels(language, level.decibels()),
+            Reported::Decibels(decibels) => text::decibels(language, f32::from(*decibels)),
+            Reported::Distance(raw) => raw.to_string(),
+            Reported::Hertz(hertz) => hertz_text(language, *hertz),
+            Reported::Crossover(CrossoverSetting::Hertz(hertz)) => hertz_text(language, *hertz),
+            Reported::Crossover(CrossoverSetting::FullBand) => self.tr(Text::FullBand),
+            Reported::Dirac(None) => self.tr(Text::DiracOff),
+            Reported::Dirac(Some(slot)) => slot.to_string(),
+            Reported::Source(source) => self.model.source_name(&source.to_string()),
+            Reported::SoundMode(mode) => mode.to_string(),
+            Reported::Dimmer(DimmerLevel::Known(level)) => dimmer_text(language, *level),
+            Reported::Dimmer(DimmerLevel::Unknown(raw)) => raw.clone(),
+            Reported::AutoStandby(AutoStandby::Known(setting)) => {
+                auto_standby_text(language, *setting)
+            }
+            Reported::AutoStandby(AutoStandby::Unknown(raw)) => raw.clone(),
+            Reported::SoundDetail(detail) => {
+                sound_detail_text(language, sound_details::value(detail))
+            }
+            Reported::Zone2Setting(setting) => self.zone2_setting(*setting),
+            Reported::DeviceDetail(detail) => self.device_detail(detail),
+            Reported::SourceValue(value) => self.input_value(value),
+            Reported::Hdcp(setting) => {
+                hdmi::value_text(language, HdmiSettingKind::Hdcp, setting.token())
+            }
+            Reported::SignalFormat(format) => {
+                hdmi::value_text(language, HdmiSettingKind::SignalFormat, format.token())
+            }
+        }
+    }
+
+    fn device_detail(&self, detail: &DeviceDetail) -> String {
+        self.tr(device_details::value(detail))
+    }
+
+    fn zone2_setting(&self, setting: Zone2Setting) -> String {
+        let language = self.language;
+        match setting {
+            Zone2Setting::Bass(decibels)
+            | Zone2Setting::Treble(decibels)
+            | Zone2Setting::ChannelLevel { decibels, .. } => {
+                text::decibels(language, f32::from(decibels))
+            }
+            Zone2Setting::Channels(channels) => self.tr(zone2_settings::channels_text(channels)),
+            Zone2Setting::HighPass(on) => self.tr(zone2_settings::switch_text(on)),
+            Zone2Setting::HdmiAudio(audio) => self.tr(zone2_settings::hdmi_audio_text(audio)),
+            Zone2Setting::AutoStandby(standby) => self.tr(zone2_standby_text(standby)),
+        }
+    }
+
+    fn input_value(&self, value: &InputValue) -> String {
+        match value {
+            InputValue::Name(name) => name.clone(),
+            InputValue::Used(used) => self.tr(if *used { Text::On } else { Text::Off }),
+            InputValue::Connector(_, connector) => connector_text(self.language, *connector),
+            InputValue::InputMode(mode) => mode.to_string(),
+            InputValue::Level(decibels) => text::decibels(self.language, f32::from(*decibels)),
+        }
+    }
+}
+
+fn hertz_text(language: Language, hertz: u16) -> String {
+    text::measure(language, f32::from(hertz), 0, "Hz")
+}
+
+fn zone2_label(kind: Zone2SettingKind) -> Text {
+    match kind {
+        Zone2SettingKind::Bass => Text::Bass,
+        Zone2SettingKind::Treble => Text::Treble,
+        Zone2SettingKind::ChannelLevels => Text::ChannelLevels,
+        Zone2SettingKind::Channels => Text::Zone2Channels,
+        Zone2SettingKind::HighPass => Text::HighPassFilter,
+        Zone2SettingKind::HdmiAudio => Text::HdmiAudio,
+        Zone2SettingKind::AutoStandby => Text::AutoStandby,
+    }
+}
+
+fn input_label(field: InputField) -> Text {
+    match field {
+        InputField::Name => Text::InputsName,
+        InputField::Usage => Text::InputsShow,
+        InputField::Connector(kind) => column_text(kind),
+        InputField::InputMode => Text::InputsMode,
+        InputField::Level => Text::InputsLevel,
     }
 }
 
@@ -359,8 +757,20 @@ mod tests {
         );
         let batch = history.begin_batch();
         let kind = EntryKind::Change;
-        history.file(10.0, "12:00:10".to_owned(), kind, mute_change(true), Some(batch));
-        history.file(10.0, "12:00:10".to_owned(), kind, volume_change(-35.0, -30.0), Some(batch));
+        history.file(
+            10.0,
+            "12:00:10".to_owned(),
+            kind,
+            mute_change(true),
+            Some(batch),
+        );
+        history.file(
+            10.0,
+            "12:00:10".to_owned(),
+            kind,
+            volume_change(-35.0, -30.0),
+            Some(batch),
+        );
         history.close_batch(batch);
 
         let rows = history.rows(Language::German, VolumeScale::Decibels, &model());

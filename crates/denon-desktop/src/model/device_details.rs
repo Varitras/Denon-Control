@@ -4,8 +4,7 @@
 use denon_core::{
     BluetoothOutput, DeviceDetail, DeviceDetailKind, DeviceSettings, FrontSpeakers,
     HdmiAudioOutput, HdmiMonitor, InputMode, KnownAutoStandby, KnownDimmerLevel,
-    SETTABLE_DEVICE_DETAILS, SpeakerPreset,
-    SpeakerSelection, VideoProcessing,
+    SETTABLE_DEVICE_DETAILS, SpeakerPreset, SpeakerSelection, VideoProcessing,
 };
 
 use crate::model::action::{Action, ControlId};

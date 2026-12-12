@@ -12,7 +12,7 @@ use denon_core::{
 use crate::model::action::{Action, ControlId};
 use crate::model::layout::ItemId;
 use crate::model::setting_control::{Choice, SWITCH_STATES, Step, choices};
-use crate::text::Text;
+use crate::text::{Language, Text, tr};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SoundDetailRow {
@@ -251,6 +251,21 @@ fn intensity(level: Intensity) -> Text {
         Intensity::Low => Text::CompressionLow,
         Intensity::Medium => Text::CompressionMiddle,
         Intensity::High => Text::CompressionHigh,
+    }
+}
+
+pub fn sound_detail_text(language: Language, text: SoundDetailText) -> String {
+    match text {
+        SoundDetailText::Fixed(text) => tr(language, text).to_owned(),
+        SoundDetailText::Number(number) => number.to_string(),
+        SoundDetailText::Amount { amount, unit } => {
+            let unit = match unit {
+                Unit::Milliseconds => "ms",
+                Unit::Decibels => "dB",
+                Unit::Hertz => "Hz",
+            };
+            format!("{amount} {unit}")
+        }
     }
 }
 
