@@ -35,19 +35,21 @@ use denon_core::{
 use denon_desktop::Dashboard;
 use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
 use denon_desktop::cover_image::CoverImage;
-use denon_desktop::model::action::{Action, Origin, Outcome};
+use denon_desktop::model::action::{Action, Origin, Outcome, Request};
 use denon_desktop::model::customisation::DEFAULT_HOME;
 use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{
     DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails,
 };
 use denon_desktop::model::hdmi::{HdmiSettingKind, HdmiSignalRow};
+use denon_desktop::model::history::HistoryRow;
 use denon_desktop::model::inputs::InputValue;
 use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::{StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
+use denon_desktop::ui::history::{self, HistoryAnswer};
 use denon_desktop::ui::icons;
 use denon_desktop::ui::layout::CARD_WIDTH;
 use denon_desktop::ui::testing;
@@ -74,6 +76,11 @@ struct Fixture {
     dashboard: Dashboard,
     devices: Vec<DeviceModel>,
     actions: Vec<(String, Action)>,
+    /// The same requests with their origin, for tests that hand them to the model.
+    requests: Vec<Request>,
+    /// Each undo the dashboard asked for, as the app hands it to the model: its device, its
+    /// actions and what `start_undo` decided.
+    undos: Vec<(String, Vec<Action>, Option<Outcome>)>,
     /// Each test's own state folder: the window remembers its tab there, and a shared folder
     /// would carry one test's tab into the next.
     _state_folder: Option<tempfile::TempDir>,
@@ -166,6 +173,8 @@ fn harness_in(
         dashboard: Dashboard::new(language, state_folder.to_path_buf()),
         devices,
         actions: Vec::new(),
+        requests: Vec::new(),
+        undos: Vec::new(),
         _state_folder: None,
     };
     let mut harness = Harness::builder().with_size(size).build_ui_state(
@@ -175,9 +184,27 @@ fn harness_in(
             }
             let requests = fixture.dashboard.show(ui, &fixture.devices);
             let actions = requests
-                .into_iter()
-                .map(|request| (request.device, request.action));
+                .iter()
+                .map(|request| (request.device.clone(), request.action.clone()));
             fixture.actions.extend(actions);
+            fixture.requests.extend(requests);
+            let loud = fixture.dashboard.view.loud;
+            for undo in fixture.dashboard.take_undo_requests() {
+                let model = fixture
+                    .devices
+                    .iter_mut()
+                    .find(|model| model.name == undo.device);
+                let outcome = model.and_then(|model| {
+                    model.start_undo(undo.entry, undo.actions.clone(), 0.0, CLOCK, loud)
+                });
+                fixture.undos.push((undo.device, undo.actions, outcome));
+            }
+            for (device, token) in fixture.dashboard.take_ended_history_batches() {
+                let model = fixture.devices.iter_mut().find(|model| model.name == device);
+                if let Some(model) = model {
+                    model.close_history_batch(token);
+                }
+            }
         },
         fixture,
     );
@@ -1459,11 +1486,12 @@ fn hidden_sources_can_be_chosen_too() {
 }
 
 /// The windows that set up or describe the receiver.
-const SETUP_WINDOWS: [Text; 4] = [
+const SETUP_WINDOWS: [Text; 5] = [
     Text::Inputs,
     Text::SpeakerSetup,
     Text::DiracDetails,
     Text::DeviceInfo,
+    Text::History,
 ];
 
 /// The setup windows sat in the device menu among the receiver chores and were hard to find:
@@ -8563,4 +8591,559 @@ fn hdmi_text_label_chips_keep_their_order() {
     assert!(left("HDR10") < left("Dolby Vision"));
     assert!(left("Dolby Vision") < left("HLG"));
     assert!(left("eARC") < left("ALLM"));
+}
+
+/// Files `action` as the receiver confirmed it, at `now`; the test sets the value the receiver
+/// reports after it.
+fn confirmed_change(model: &mut DeviceModel, action: &Action, now: f64) -> u64 {
+    let outcome = model.submit(action, Origin::Click, now, CLOCK, false);
+    let Outcome::Send(_, request) = outcome else {
+        panic!("{action:?} is sent, not {outcome:?}");
+    };
+    model.on_result(request, Ok(()));
+    model.history().entries().next().expect("an entry").id
+}
+
+fn main_volume(decibels: f32) -> Action {
+    Action::SetVolume {
+        zone: Zone::Main,
+        decibels,
+    }
+}
+
+fn main_mute(muted: bool) -> Action {
+    Action::Mute {
+        zone: Zone::Main,
+        muted,
+    }
+}
+
+/// The living room turned from -30 to -20 dB, then muted.
+fn with_two_changes() -> DeviceModel {
+    let mut model = living_room();
+    confirmed_change(&mut model, &main_volume(-20.0), 0.0);
+    model.state.main.volume = Some(volume(-20.0));
+    confirmed_change(&mut model, &main_mute(true), 0.0);
+    model.state.main.muted = Some(true);
+    model
+}
+
+fn history_rows(harness: &Harness<'_, Fixture>, language: Language) -> Vec<HistoryRow> {
+    let scale = harness.state().dashboard.view.appearance.volume_scale;
+    let model = &harness.state().devices[0];
+    model.history().rows(language, scale, model)
+}
+
+fn open_history(harness: &mut Harness<'_, Fixture>) {
+    harness
+        .get_by_role_and_label(Role::Button, english(Text::History))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn undo_buttons(harness: &Harness<'_, Fixture>) -> usize {
+    harness
+        .query_all_by_role_and_label(Role::Button, english(Text::Undo))
+        .count()
+}
+
+/// Clicks the undo button of the `position`th row that has one, newest first.
+fn click_undo(harness: &mut Harness<'_, Fixture>, position: usize) {
+    harness
+        .get_all_by_role_and_label(Role::Button, english(Text::Undo))
+        .nth(position)
+        .expect("an undo button")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn press_ctrl_z(harness: &mut Harness<'_, Fixture>) {
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn sent_undos(harness: &Harness<'_, Fixture>) -> Vec<(String, Vec<Action>)> {
+    harness
+        .state()
+        .undos
+        .iter()
+        .map(|(device, actions, _)| (device.clone(), actions.clone()))
+        .collect()
+}
+
+fn entry_undone(harness: &Harness<'_, Fixture>, entry: u64) -> bool {
+    let model = &harness.state().devices[0];
+    model.history().entry(entry).expect("the entry").undone
+}
+
+#[test]
+fn history_lists_the_changes_newest_first() {
+    let mut harness = harness(vec![with_two_changes()], WIDE);
+    open_history(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::HistoryTitle))
+            .is_some()
+    );
+    let rows = history_rows(&harness, Language::English);
+    assert_eq!(rows.len(), 2);
+    let top = |text: &str| harness.get_by_label(text).rect().top();
+    assert!(top(&rows[0].label) < top(&rows[1].label), "{rows:?}");
+    for row in &rows {
+        assert!(harness.query_by_label(&row.values).is_some(), "{row:?}");
+        assert!(harness.query_all_by_label(&row.time).count() >= 1, "{row:?}");
+    }
+    assert_eq!(undo_buttons(&harness), 2);
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::HistoryTitle))
+            .is_none()
+    );
+}
+
+#[test]
+fn history_without_changes_says_so() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_history(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::HistoryEmpty))
+            .is_some()
+    );
+}
+
+#[test]
+fn history_undo_sends_the_value_before() {
+    let mut model = living_room();
+    let entry = confirmed_change(&mut model, &main_volume(-20.0), 0.0);
+    model.state.main.volume = Some(volume(-20.0));
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    assert_eq!(
+        sent_undos(&harness),
+        vec![(LIVING_ROOM.to_owned(), vec![main_volume(-30.0)])]
+    );
+    assert!(entry_undone(&harness, entry));
+    assert_eq!(undo_buttons(&harness), 0, "taken back once");
+    assert!(harness.state().actions.is_empty(), "no click of its own");
+}
+
+#[test]
+fn history_a_value_changed_since_asks_first() {
+    let mut model = living_room();
+    let entry = confirmed_change(&mut model, &main_volume(-20.0), 0.0);
+    model.state.main.volume = Some(volume(-25.0));
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    let asked = |harness: &Harness<'_, Fixture>| {
+        harness
+            .query_by_label_contains(english(Text::HistoryChangedSince))
+            .is_some()
+    };
+
+    click_undo(&mut harness, 0);
+    assert!(asked(&harness));
+    assert!(sent_undos(&harness).is_empty());
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!asked(&harness));
+    assert!(sent_undos(&harness).is_empty(), "Cancel writes nothing");
+    assert!(!entry_undone(&harness, entry));
+
+    click_undo(&mut harness, 0);
+    harness.get_by_label(english(Text::HistoryUndoAnyway)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!asked(&harness));
+    assert_eq!(
+        sent_undos(&harness),
+        vec![(LIVING_ROOM.to_owned(), vec![main_volume(-30.0)])]
+    );
+}
+
+#[test]
+fn history_ctrl_z_takes_back_the_newest() {
+    let mut harness = harness(vec![with_two_changes()], WIDE);
+    press_ctrl_z(&mut harness);
+    assert_eq!(
+        sent_undos(&harness),
+        vec![(LIVING_ROOM.to_owned(), vec![main_mute(false)])]
+    );
+    press_ctrl_z(&mut harness);
+    assert_eq!(
+        sent_undos(&harness),
+        vec![
+            (LIVING_ROOM.to_owned(), vec![main_mute(false)]),
+            (LIVING_ROOM.to_owned(), vec![main_volume(-30.0)]),
+        ],
+        "a second Ctrl+Z goes further back"
+    );
+}
+
+/// Ctrl+Z takes back nothing while a text field has the focus, a question or dialog is open, or
+/// the Inputs or speaker setup window holds a draft that would go stale under it.
+#[test]
+fn history_ctrl_z_is_ignored_while_typing_or_asking() {
+    type Setup = fn(&mut Harness<'_, Fixture>);
+    let with_preset = || {
+        let mut model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+        confirmed_change(&mut model, &main_mute(true), 0.0);
+        model.state.main.muted = Some(true);
+        model
+    };
+    let with_library = || {
+        let mut model = with_two_changes();
+        model.library = Some(read_favourites(&["Morning"]));
+        model
+    };
+    let with_inputs_and_change = || {
+        let mut model = with_inputs(true);
+        confirmed_change(&mut model, &main_mute(true), 0.0);
+        model.state.main.muted = Some(true);
+        model
+    };
+    let with_changed_volume = || {
+        let mut model = with_two_changes();
+        model.state.main.volume = Some(volume(-25.0));
+        model
+    };
+    let cases: [(&str, fn() -> DeviceModel, Setup); 10] = [
+        ("typing", with_two_changes, |harness| {
+            start_customising(harness);
+            harness.get_by_label(english(Text::Search)).click();
+            harness.run_steps(SETTLE_FRAMES);
+        }),
+        ("power-off question", with_two_changes, |harness| {
+            harness.get_by_label(english(Text::DeviceMenu)).click();
+            harness.run_steps(SETTLE_FRAMES);
+            harness
+                .get_by_label(english(Text::SwitchReceiverOff))
+                .click();
+            harness.run_steps(SETTLE_FRAMES);
+        }),
+        ("held confirmation", with_preset, |harness| {
+            open_tab(harness, Text::TabDevice);
+            pick_in_row(
+                harness,
+                english(Text::SpeakerPreset),
+                english(Text::OutputSecond),
+            );
+        }),
+        ("undo question", with_changed_volume, |harness| {
+            open_history(harness);
+            click_undo(harness, 1);
+        }),
+        ("customise default question", with_two_changes, |harness| {
+            start_customising(harness);
+            harness
+                .get_by_label(english(Text::CustomiseDefault))
+                .click();
+            harness.run_steps(SETTLE_FRAMES);
+        }),
+        ("settings dialog", with_two_changes, |harness| {
+            harness.get_by_label(english(Text::Settings)).click();
+            harness.run_steps(SETTLE_FRAMES);
+        }),
+        ("device dialog", with_two_changes, |harness| {
+            harness.state_mut().dashboard.set_app_dialog_open(true);
+            harness.run_steps(SETTLE_FRAMES);
+        }),
+        ("library dialog", with_library, |harness| {
+            harness.get_by_label(english(Text::Library)).click();
+            harness.run_steps(SETTLE_FRAMES);
+        }),
+        ("inputs window", with_inputs_and_change, |harness| {
+            open_inputs(harness);
+        }),
+        ("speaker setup window", with_two_changes, |harness| {
+            open_speaker_setup(harness);
+        }),
+    ];
+    for (case, model, setup) in cases {
+        let mut harness = harness(vec![model()], WIDE);
+        setup(&mut harness);
+        press_ctrl_z(&mut harness);
+        assert!(sent_undos(&harness).is_empty(), "{case}");
+    }
+    // The same key with nothing open does take back.
+    let mut harness = harness(vec![with_two_changes()], WIDE);
+    press_ctrl_z(&mut harness);
+    assert_eq!(sent_undos(&harness).len(), 1);
+}
+
+#[test]
+fn history_not_reversible_rows_have_no_button() {
+    let mut model = living_room();
+    confirmed_change(&mut model, &Action::QuickSelect(2), 0.0);
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    let rows = history_rows(&harness, Language::English);
+    let Err(reason) = &rows[0].undo else {
+        panic!("not reversible: {rows:?}");
+    };
+    assert!(harness.query_by_label(reason).is_some());
+    assert_eq!(undo_buttons(&harness), 0);
+    press_ctrl_z(&mut harness);
+    assert!(sent_undos(&harness).is_empty(), "Ctrl+Z skips it");
+}
+
+#[test]
+fn history_unknown_before_has_no_button() {
+    let mut model = living_room();
+    model.state.main.muted = None;
+    confirmed_change(&mut model, &main_mute(true), 0.0);
+    model.state.main.muted = Some(true);
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::HistoryReasonUnknown))
+            .is_some()
+    );
+    assert_eq!(undo_buttons(&harness), 0);
+}
+
+/// The living room switched from speaker preset 1 to 2.
+fn with_preset_switched() -> (DeviceModel, u64) {
+    let one = DeviceDetail::SpeakerPreset(SpeakerPreset::One);
+    let two = DeviceDetail::SpeakerPreset(SpeakerPreset::Two);
+    let mut model = with_device_detail(one);
+    let entry = confirmed_change(&mut model, &Action::SetDeviceDetail(two.clone()), 0.0);
+    model.state.device.details.insert(two.kind(), two);
+    (model, entry)
+}
+
+#[test]
+fn history_undo_of_a_preset_asks_the_preset_question() {
+    let (model, entry) = with_preset_switched();
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    let question = english(Text::ConfirmSpeakerPreset);
+    assert!(harness.query_by_label(question).is_some());
+    assert!(sent_undos(&harness).is_empty());
+    harness.get_by_label(english(Text::LoadPreset)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(question).is_none());
+    let back = Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+    assert_eq!(
+        sent_undos(&harness),
+        vec![(LIVING_ROOM.to_owned(), vec![back])]
+    );
+    assert!(entry_undone(&harness, entry));
+    assert!(harness.state().actions.is_empty());
+}
+
+#[test]
+fn history_undo_of_hdcp_asks_the_hdmi_question() {
+    let mut model = hdmi_device(hdmi_state(), hdmi_read_offered());
+    let to_14 = Action::SetHdcp {
+        source: KnownSource::BluRay,
+        setting: HdcpSetting::Hdcp14,
+    };
+    confirmed_change(&mut model, &to_14, 0.0);
+    let blu_ray = model.state.sources.get_mut("BD").expect("Blu-ray");
+    blu_ray.hdcp = Some(HdcpSetting::Hdcp14);
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    let question = "Change HDCP of Blu-ray to Auto? The picture can go black. To undo, pick the \
+                    old value again.";
+    assert!(harness.query_by_label(question).is_some());
+    assert!(sent_undos(&harness).is_empty());
+    harness
+        .get_by_role_and_label(Role::Button, english(Text::ChangeHdmiSetting))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let back = Action::SetHdcp {
+        source: KnownSource::BluRay,
+        setting: HdcpSetting::Auto,
+    };
+    assert_eq!(
+        sent_undos(&harness),
+        vec![(LIVING_ROOM.to_owned(), vec![back])]
+    );
+}
+
+#[test]
+fn history_cancelling_the_preset_question_keeps_the_entry_open() {
+    let (model, entry) = with_preset_switched();
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::ConfirmSpeakerPreset))
+            .is_none()
+    );
+    assert!(sent_undos(&harness).is_empty());
+    assert!(!entry_undone(&harness, entry));
+    assert_eq!(undo_buttons(&harness), 1, "it can still be undone");
+}
+
+#[test]
+fn history_undo_to_a_loud_volume_is_refused_without_allow_loud() {
+    let mut state = playing_state();
+    state.main.volume = Some(volume(5.0));
+    let mut model = device(LIVING_ROOM, 2, true, state);
+    let entry = confirmed_change(&mut model, &main_volume(-10.0), 0.0);
+    model.state.main.volume = Some(volume(-10.0));
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    let undos = &harness.state().undos;
+    assert_eq!(undos.len(), 1);
+    assert_eq!(undos[0].1, vec![main_volume(5.0)]);
+    assert_eq!(undos[0].2, Some(Outcome::Refused));
+    assert!(!entry_undone(&harness, entry));
+    assert_eq!(undo_buttons(&harness), 1, "still open");
+}
+
+/// The window itself: while the Inputs or speaker setup window holds a draft, its undo buttons
+/// are off and say why.
+#[test]
+fn history_undo_is_disabled_while_the_inputs_window_is_open() {
+    let mut model = living_room();
+    confirmed_change(&mut model, &main_mute(true), 0.0);
+    model.state.main.muted = Some(true);
+    let rows = model
+        .history()
+        .rows(Language::English, Default::default(), &model);
+    for enabled in [false, true] {
+        let rows = rows.clone();
+        let mut window = Harness::builder()
+            .with_size(WIDE)
+            .build_ui_state(
+                move |ui, answers: &mut Vec<HistoryAnswer>| {
+                    if !testing::ready(ui) {
+                        return;
+                    }
+                    answers.push(history::show(ui.ctx(), Language::English, &rows, enabled));
+                },
+                Vec::new(),
+            );
+        window.run_steps(SETTLE_FRAMES);
+        let button = window.get_by_role_and_label(Role::Button, english(Text::Undo));
+        assert_eq!(button.accesskit_node().is_disabled(), !enabled);
+        if enabled {
+            continue;
+        }
+        button.hover();
+        window.run_steps(SETTLE_FRAMES);
+        window.get_by_role_and_label(Role::Button, english(Text::Undo)).click();
+        window.run_steps(SETTLE_FRAMES);
+        assert!(
+            window
+                .state()
+                .iter()
+                .all(|answer| !matches!(answer, HistoryAnswer::Undo(_))),
+            "a disabled button undoes nothing"
+        );
+    }
+}
+
+#[test]
+fn history_button_moves_into_the_menu_when_the_header_is_full() {
+    for language in [Language::English, Language::German] {
+        let mut harness = smallest_header(language, "text");
+        let history = tr(language, Text::History);
+        assert!(harness.query_by_label(history).is_none(), "{language:?}");
+        harness.get_by_label(tr(language, Text::DeviceMenu)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        harness.get_by_label(history).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let title = tr(language, Text::HistoryTitle);
+        assert!(harness.query_by_label(title).is_some(), "{language:?}");
+    }
+}
+
+/// Twenty entries, some with a long reason, in the smallest window: the list scrolls and the
+/// buttons stay on screen.
+#[test]
+fn history_fits_the_smallest_window() {
+    for language in [Language::English, Language::German] {
+        let mut model = living_room();
+        for index in 0..20_u8 {
+            let now = f64::from(index);
+            match index % 4 {
+                0 => {
+                    let decibels = -40.0 + f32::from(index);
+                    confirmed_change(&mut model, &main_volume(decibels), now);
+                    model.state.main.volume = Some(volume(decibels));
+                }
+                1 | 3 => {
+                    let muted = index % 4 == 1;
+                    confirmed_change(&mut model, &main_mute(muted), now);
+                    model.state.main.muted = Some(muted);
+                }
+                _ => {
+                    confirmed_change(&mut model, &Action::QuickSelect(2), now);
+                }
+            }
+        }
+        assert_eq!(model.history().entries().count(), 20);
+        let folder = tempfile::tempdir().expect("temporary folder");
+        std::fs::write(
+            folder.path().join("denon-desktop.state.toml"),
+            RECEIVER_TABS_STATE,
+        )
+        .expect("write");
+        let mut harness = harness_in(vec![model], language, SMALLEST_WINDOW, folder.path());
+        harness.get_by_label(tr(language, Text::DeviceMenu)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let history = tr(language, Text::History);
+        let in_header = harness.query_by_role_and_label(Role::Button, history);
+        if let Some(button) = in_header {
+            button.click();
+        } else {
+            harness.get_by_label(history).click();
+        }
+        harness.run_steps(SETTLE_FRAMES);
+        let inside = |rect: Rect| {
+            rect.left() >= 0.0
+                && rect.top() >= 0.0
+                && rect.right() <= SMALLEST_WINDOW.x
+                && rect.bottom() <= SMALLEST_WINDOW.y
+        };
+        for text in [Text::HistoryTitle, Text::Close] {
+            let rect = harness.get_by_label(tr(language, text)).rect();
+            assert!(inside(rect), "{language:?} {text:?} at {rect:?}");
+        }
+        let undo = harness
+            .get_all_by_role_and_label(Role::Button, tr(language, Text::Undo))
+            .next()
+            .expect("an undo button")
+            .rect();
+        assert!(inside(undo), "{language:?}: undo at {undo:?}");
+    }
+}
+
+/// One "Apply" in the Inputs window is one entry, once the app closed its batch.
+#[test]
+fn history_an_inputs_apply_is_one_entry() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    type_name(&mut harness, "CD", "Turntable");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    for _ in 0..SETTLE_FRAMES {
+        let requests = std::mem::take(&mut harness.state_mut().requests);
+        for request in requests {
+            let model = &mut harness.state_mut().devices[0];
+            let outcome = model.submit(&request.action, request.origin, 0.0, CLOCK, false);
+            if let Outcome::Send(_, sent) = outcome {
+                model.on_result(sent, Ok(()));
+            }
+        }
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    let model = &harness.state().devices[0];
+    let entries: Vec<_> = model.history().entries().collect();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].changes.len(), 2);
 }
