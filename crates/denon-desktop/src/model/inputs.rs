@@ -324,6 +324,8 @@ impl InputDraft {
 pub enum InputNote {
     NotTaken,
     ChangedOnReceiver,
+    /// The read after a name reset still shows a name other than the receiver's own.
+    NotReset,
 }
 
 /// The confirmation the window shows over itself.
@@ -352,6 +354,8 @@ pub struct InputWindow {
     pub draft: Option<InputDraft>,
     pub notes: BTreeMap<FieldKey, InputNote>,
     pub question: Option<InputQuestion>,
+    /// The read after a connector reset is shown, but nothing tells what the reset should give.
+    pub unverified_reset: bool,
     applying: Option<Applying>,
     /// The number of the model's last read when the window opened.
     opened_after: u64,
@@ -440,6 +444,10 @@ impl InputWindow {
         });
         actions
     }
+
+    /// A reset was sent after the model had started `reads_started` reads; the next read
+    /// answered after it is checked against the reset.
+    pub fn reset_sent(&mut self, _defaults: InputDefaults, _reads_started: u64) {}
 
     /// Stops sending what Apply has not sent yet; what is sent stays on its way.
     pub fn stop(&mut self) {
@@ -711,5 +719,79 @@ mod tests {
         let rows = input_rows(&state(), None);
         assert_eq!(shown_columns(None, &rows), [ConnectorKind::Hdmi]);
         assert_eq!(shown_columns(Some(&page()), &rows), [ConnectorKind::Hdmi]);
+    }
+    /// The receiver's names as the page gives them, with AUX2 renamed to "Player".
+    fn renamed() -> ReceiverState {
+        let mut state = state();
+        source_mut(&mut state, SAT).name = Some(SAT.token().to_owned());
+        source_mut(&mut state, AUX2).name = Some("Player".to_owned());
+        state
+    }
+
+    /// A window that has its draft from read 1 and sent the reset after it.
+    fn reset_window(defaults: InputDefaults) -> InputWindow {
+        let mut window = InputWindow::opened_after(0);
+        let _ = window.follow(1, input_rows(&renamed(), Some(&page())), |_| false);
+        window.reset_sent(defaults, 1);
+        window
+    }
+
+    /// A name reset the receiver acknowledged but did not carry out looked like a success.
+    #[test]
+    fn an_ignored_name_reset_is_reported() {
+        let mut window = reset_window(InputDefaults::Names);
+        let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
+        assert_eq!(
+            window.notes,
+            BTreeMap::from([((AUX2, InputField::Name), InputNote::NotReset)])
+        );
+    }
+
+    #[test]
+    fn a_partial_name_reset_marks_only_the_names_left() {
+        let mut state = renamed();
+        source_mut(&mut state, CD).name = Some("Turntable".to_owned());
+        let mut window = InputWindow::opened_after(0);
+        let _ = window.follow(1, input_rows(&state, Some(&page())), |_| false);
+        window.reset_sent(InputDefaults::Names, 1);
+        source_mut(&mut state, CD).name = Some(CD.token().to_owned());
+        let _ = window.follow(2, input_rows(&state, Some(&page())), |_| false);
+        assert_eq!(
+            window.notes,
+            BTreeMap::from([((AUX2, InputField::Name), InputNote::NotReset)])
+        );
+    }
+
+    #[test]
+    fn a_name_reset_to_the_factory_names_leaves_no_note() {
+        let mut window = reset_window(InputDefaults::Names);
+        let mut state = renamed();
+        source_mut(&mut state, AUX2).name = Some(format!("{:<16}", AUX2.token()));
+        let _ = window.follow(2, input_rows(&state, Some(&page())), |_| false);
+        assert!(window.notes.is_empty(), "{:?}", window.notes);
+        assert!(!window.unverified_reset);
+    }
+
+    /// A read that began before the reset shows the names before it.
+    #[test]
+    fn only_the_read_after_the_reset_is_checked() {
+        let mut window = reset_window(InputDefaults::Names);
+        let _ = window.follow(1, input_rows(&renamed(), Some(&page())), |_| false);
+        assert!(window.notes.is_empty());
+        let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
+        assert_eq!(window.notes.len(), 1);
+        let _ = window.follow(3, input_rows(&renamed(), Some(&page())), |_| false);
+        assert!(window.notes.is_empty(), "checked once");
+    }
+
+    /// The factory connectors are not known, so the read after the reset cannot confirm it.
+    #[test]
+    fn an_assignment_reset_is_reported_as_unverified() {
+        let mut window = reset_window(InputDefaults::Assignment);
+        let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
+        assert!(window.unverified_reset);
+        assert!(window.notes.is_empty());
+        let _ = window.follow(3, input_rows(&renamed(), Some(&page())), |_| false);
+        assert!(!window.unverified_reset, "until the next read");
     }
 }

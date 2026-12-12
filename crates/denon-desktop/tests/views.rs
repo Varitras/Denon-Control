@@ -7569,6 +7569,51 @@ fn factory_defaults_ask_first() {
     );
 }
 
+/// The receiver answered a name reset with success and kept the names; the window read them
+/// again without a word.
+#[test]
+fn a_name_the_reset_left_shows_not_reset() {
+    let mut model = with_inputs(true);
+    model.state.sources.get_mut("AUX2").expect("AUX2").name = Some("Player".to_owned());
+    let mut harness = harness(vec![model], WIDE);
+    open_inputs(&mut harness);
+    harness
+        .get_by_label(english(Text::InputsNamesDefaults))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::InputsReset)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotReset))
+            .is_none()
+    );
+    answer_inputs_again(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotReset))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_connector_reset_says_it_cannot_be_checked() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    harness
+        .get_by_label(english(Text::InputsAssignmentDefaults))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::InputsReset)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    answer_inputs_again(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsResetUnverified))
+            .is_some()
+    );
+}
+
 #[test]
 fn closing_with_changes_asks_first() {
     let mut harness = harness(vec![with_inputs(true)], WIDE);
