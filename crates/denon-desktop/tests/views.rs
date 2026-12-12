@@ -46,6 +46,7 @@ use denon_desktop::model::history::HistoryRow;
 use denon_desktop::model::inputs::InputValue;
 use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
+use denon_desktop::model::pending::RequestId;
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::{StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
@@ -9418,5 +9419,134 @@ fn history_undo_waiting_for_its_read_is_dropped_when_the_speaker_setup_opens() {
     assert!(
         sent_undos(&harness).is_empty(),
         "dropped, not resumed later"
+    );
+}
+
+/// A failed read is no answer: the cached +3 dB equals the value after the change, yet the
+/// undo asks with the value unknown, and Cancel writes nothing.
+#[test]
+fn failed_read_never_silently_undoes_cached_value() {
+    let mut model = with_unread_source_change();
+    model.state.sources.get_mut("AUX2").expect("AUX2").level = Some(3);
+    let mut harness = harness(vec![model], WIDE);
+    press_ctrl_z(&mut harness);
+    let read = start_source_read(&mut harness);
+    harness.state_mut().devices[0].answer_input_setup_read(read, InputSetupDetails::Failed);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(&harness).is_empty(), "not without an answer");
+    assert!(
+        harness
+            .query_by_label_contains(english(Text::HistoryValueNotKnown))
+            .is_some(),
+        "the question says the value is unknown"
+    );
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(&harness).is_empty(), "Cancel writes nothing");
+}
+
+/// The same for the speaker setup; "Undo anyway" still takes the change back.
+#[test]
+fn failed_speaker_read_never_silently_undoes_cached_value() {
+    let mut model = with_unread_speaker_change();
+    let centre = Channel::Known(KnownChannel::Center);
+    let one = ChannelLevel::from_decibels(1.0).expect("a level");
+    model.state.speaker_setup.levels.insert(centre, one);
+    let mut harness = harness(vec![model], WIDE);
+    press_ctrl_z(&mut harness);
+    start_speaker_read(&mut harness);
+    harness.state_mut().devices[0].speaker_setup_details = Some(SpeakerSetupDetails::Failed);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(&harness).is_empty(), "not without an answer");
+    harness
+        .get_by_label(english(Text::HistoryUndoAnyway))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let back = Action::SpeakerLevel {
+        channel: KnownChannel::Center,
+        decibels: 0.0,
+    };
+    assert_eq!(
+        sent_undos(&harness),
+        vec![(LIVING_ROOM.to_owned(), vec![back])]
+    );
+}
+
+/// Applies new names for AUX2 and CD and hands the first change to the model; returns it with
+/// its request.
+fn apply_two_names(harness: &mut Harness<'_, Fixture>) -> (Action, RequestId) {
+    open_inputs(harness);
+    type_name(harness, "AUX2", "Player");
+    type_name(harness, "CD", "Disc");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.step();
+    let action = harness.state_mut().actions.remove(0).1;
+    let device = &mut harness.state_mut().devices[0];
+    let Outcome::Send(_, request) = device.submit(&action, Origin::Click, 0.0, CLOCK, false) else {
+        panic!("{action:?} is sent");
+    };
+    harness.run_steps(SETTLE_FRAMES);
+    (action, request)
+}
+
+/// The receiver confirms the first change of `apply_two_names`, CD named "Disc".
+fn confirm_first_name(harness: &mut Harness<'_, Fixture>, action: &Action, request: RequestId) {
+    assert!(matches!(
+        action,
+        Action::SetSourceValue {
+            source: KnownSource::Cd,
+            ..
+        }
+    ));
+    let device = &mut harness.state_mut().devices[0];
+    device.state.sources.get_mut("CD").expect("CD").name = Some("Disc".into());
+    device.on_result(request, Ok(()));
+}
+
+/// The first change was answered just before Stop was clicked: the frame that closes the window
+/// hands out nothing more.
+#[test]
+fn no_next_write_in_the_stop_confirmation_frame() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    let (action, request) = apply_two_names(&mut harness);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::InputsStop)).click();
+    confirm_first_name(&mut harness, &action, request);
+    harness.step();
+    let closed = harness.state_mut().dashboard.take_input_setup_close();
+    assert!(closed.is_some(), "closed");
+    assert!(harness.state().actions.is_empty(), "nothing more sent");
+}
+
+/// However long the Stop question stays open, nothing new leaves; "Wait" sends the rest.
+#[test]
+fn no_change_leaves_while_the_stop_question_is_open() {
+    const LONG_PAUSE_FRAMES: usize = 60;
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    let (action, request) = apply_two_names(&mut harness);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    confirm_first_name(&mut harness, &action, request);
+    harness.run_steps(LONG_PAUSE_FRAMES);
+    assert!(
+        harness.state().actions.is_empty(),
+        "nothing while the question is open"
+    );
+    harness.get_by_label(english(Text::InputsWait)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let sent: Vec<Action> = harness
+        .state()
+        .actions
+        .iter()
+        .map(|(_, action)| action.clone())
+        .collect();
+    assert_eq!(
+        sent,
+        vec![Action::SetSourceValue {
+            source: KnownSource::Aux2,
+            value: InputValue::Name("Player".to_owned()),
+        }],
+        "Wait sends the rest"
     );
 }

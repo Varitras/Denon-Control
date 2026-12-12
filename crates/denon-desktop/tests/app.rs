@@ -1296,3 +1296,177 @@ async fn speaker_setup_is_read_again_after_a_reconnect() {
         .step_until(|harness| harness.query_by_label("4.0 ms").is_some())
         .await;
 }
+
+/// Opens the Inputs window and waits for its read.
+async fn show_inputs(running: &mut Running) {
+    running
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::Inputs))
+        .click();
+    running
+        .step_until(|harness| harness.query_by_label("Blu-ray Name").is_some())
+        .await;
+    running.harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The new names among `lines`, queries left out.
+fn name_writes(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| line.starts_with("SSFUN") && !line.ends_with('?'))
+        .cloned()
+        .collect()
+}
+
+/// Renames AUX2 to "Player" in the Inputs window and closes it.
+async fn rename_aux2(running: &mut Running) {
+    show_inputs(running).await;
+    let harness = &mut running.harness;
+    harness.get_by_label("AUX2 Name").focus();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.get_by_label("AUX2 Name").type_text("Player");
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Apply)).click();
+    running
+        .step_until(|harness| harness.query_by_label("0 changes").is_some())
+        .await;
+    let harness = &mut running.harness;
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("AUX2 Name").is_none(), "closed");
+    running.step_until_quiet().await;
+}
+
+/// What an undo did: whether it asked first, and the lines the receiver got after Ctrl+Z.
+struct UndoSeen {
+    asked: bool,
+    lines: Vec<String>,
+}
+
+/// Renames AUX2, lets `quieten` stop some of the receiver's answers and presses Ctrl+Z; waits
+/// until the undo asks or writes a name.
+async fn undo_rename_after(quieten: impl FnOnce(&SimulatedReceiver)) -> UndoSeen {
+    let mut running = Running::online().await;
+    rename_aux2(&mut running).await;
+    let before = running.simulator.sent_lines().len();
+    quieten(&running.simulator);
+    running
+        .harness
+        .key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    let deadline = Instant::now() + WAIT_DEADLINE;
+    loop {
+        running.harness.step();
+        let asked = running
+            .harness
+            .query_by_label(english(Text::HistoryUndoAnyway))
+            .is_some();
+        let lines: Vec<String> = running
+            .simulator
+            .sent_lines()
+            .into_iter()
+            .skip(before)
+            .map(|(_, line)| line)
+            .collect();
+        if asked || !name_writes(&lines).is_empty() {
+            running.harness.state_mut().close();
+            return UndoSeen { asked, lines };
+        }
+        assert!(Instant::now() < deadline, "neither asked nor written");
+        tokio::time::sleep(WAIT_SLICE).await;
+    }
+}
+
+/// The receiver stopped answering while the connection stayed open: the read before the undo
+/// brings no value, so the undo asks instead of writing the cached name back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unanswered_refresh_requires_confirmation_before_undo() {
+    let seen = undo_rename_after(|simulator| simulator.set_answering(false)).await;
+    assert!(
+        seen.lines.iter().any(|line| line == "SSFUN ?"),
+        "the undo read the names"
+    );
+    assert_eq!(name_writes(&seen.lines), Vec::<String>::new());
+    assert!(seen.asked);
+}
+
+/// Only the list of names went unanswered: the undo of a name asks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_partly_answered_refresh_asks_about_the_unanswered_list() {
+    let seen = undo_rename_after(|simulator| simulator.set_unanswered(&["SSFUN ?"])).await;
+    assert_eq!(name_writes(&seen.lines), Vec::<String>::new());
+    assert!(seen.asked, "the name's list was not answered");
+}
+
+/// Another list went unanswered, the names were answered unchanged since the rename: the undo
+/// writes the old name without a question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_freshly_answered_unchanged_name_is_undone_without_a_question() {
+    let seen = undo_rename_after(|simulator| simulator.set_unanswered(&["SSSLV ?"])).await;
+    assert!(!seen.asked);
+    let writes = name_writes(&seen.lines);
+    assert!(
+        writes.iter().any(|line| line.starts_with("SSFUNAUX2 AUX2")),
+        "{writes:?}"
+    );
+}
+
+/// Stop asked while Apply sends: however long the question stays open, no further name leaves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn while_the_stop_question_is_open() {
+    const LABELS: [&str; 10] = [
+        "CBL/SAT",
+        "Media Player",
+        "Blu-ray",
+        "Game",
+        "AUX1",
+        "AUX2",
+        "TV Audio",
+        "CD",
+        "Phono",
+        "Tuner",
+    ];
+    const MOST_IN_FLIGHT: usize = 1;
+    const PAUSE: Duration = Duration::from_secs(3);
+    let mut running = Running::online().await;
+    show_inputs(&mut running).await;
+    let harness = &mut running.harness;
+    let mut edits = 0;
+    for label in LABELS {
+        let field = format!("{label} Name");
+        if harness.query_by_label(&field).is_none() {
+            continue;
+        }
+        harness.get_by_label(&field).focus();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness
+            .get_by_label(&field)
+            .type_text(&format!("Demo{edits}"));
+        harness.run_steps(SETTLE_FRAMES);
+        edits += 1;
+    }
+    harness.get_by_label(&format!("{edits} changes"));
+    let writes = |simulator: &SimulatedReceiver| {
+        simulator
+            .sent_lines()
+            .iter()
+            .filter(|(_, line)| line.starts_with("SSFUN") && line.contains(" Demo"))
+            .count()
+    };
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::InputsStop));
+    let before = writes(&running.simulator);
+    let until = Instant::now() + PAUSE;
+    while Instant::now() < until {
+        tokio::time::sleep(WAIT_SLICE).await;
+        running.harness.step();
+    }
+    let after = writes(&running.simulator);
+    running.harness.state_mut().close();
+    assert!(
+        after <= before + MOST_IN_FLIGHT,
+        "{before} names before the pause, {after} after, of {edits}"
+    );
+}
