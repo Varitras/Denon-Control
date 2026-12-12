@@ -54,7 +54,23 @@ fn the_pages_give_columns_limit_and_default_names() {
         .into()
     );
     assert_eq!(page.name_limit, 16);
-    assert_eq!(source(&page, "MPLAY").default_name, "Media Player");
+    assert_eq!(
+        source(&page, "MPLAY").default_name.as_deref(),
+        Some("Media Player")
+    );
+}
+
+#[test]
+fn a_missing_or_empty_default_name_stays_unknown() {
+    let assign = parse_xml_tree("<InputAssign></InputAssign>").unwrap();
+    let hide = parse_xml_tree("<HideSources></HideSources>").unwrap();
+    let rename = parse_xml_tree(
+        "<SourceRename><Source index=\"8\"><Rename>AUX2</Rename></Source><Source index=\"9\"><Default> </Default><Rename>CD</Rename></Source></SourceRename>",
+    )
+    .unwrap();
+    let page = parse_input_setup(&assign, &rename, &hide).unwrap();
+    assert_eq!(source(&page, "AUX2").default_name, None);
+    assert_eq!(source(&page, "CD").default_name, None);
 }
 
 #[test]

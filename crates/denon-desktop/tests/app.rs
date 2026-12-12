@@ -1381,6 +1381,12 @@ async fn a_source_without_its_own_name_is_labelled_by_its_token_and_not_judged()
             .is_none(),
         "no verdict without the receiver's own name"
     );
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNameResetUnverifiable))
+            .is_some(),
+        "the row says it cannot be checked"
+    );
 }
 
 /// The new names among `lines`, queries left out.

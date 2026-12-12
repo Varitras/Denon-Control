@@ -7452,7 +7452,7 @@ fn with_inputs(page: bool) -> DeviceModel {
     }
     let entry = |source: KnownSource| InputPageSource {
         source: Source::Known(source),
-        default_name: source.token().to_owned(),
+        default_name: Some(source.token().to_owned()),
         changeable: BTreeSet::from([
             InputField::Name,
             InputField::Usage,
@@ -7687,7 +7687,7 @@ fn a_long_source_list_keeps_the_buttons_in_the_smallest_window() {
     for source in KnownSource::ALL {
         let entry = InputPageSource {
             source: Source::Known(*source),
-            default_name: source.token().to_owned(),
+            default_name: Some(source.token().to_owned()),
             ..template.clone()
         };
         if !page

@@ -487,6 +487,7 @@ fn row_notes(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, win
                 InputNote::NotTaken => tr(language, Text::InputsNotTaken),
                 InputNote::ChangedOnReceiver => tr(language, Text::InputsChangedOnReceiver),
                 InputNote::NotReset => tr(language, Text::InputsNotReset),
+                InputNote::ResetUnverifiable => tr(language, Text::InputsNameResetUnverifiable),
             })
             .collect();
         warnings.dedup();

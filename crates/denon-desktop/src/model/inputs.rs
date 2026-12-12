@@ -111,7 +111,7 @@ pub fn input_rows(state: &ReceiverState, page: Option<&InputSetupPage>) -> Vec<I
         .iter()
         .filter_map(|entry| {
             let mut row = row(known(&entry.source)?);
-            row.default_name = Some(entry.default_name.clone());
+            row.default_name = entry.default_name.clone();
             row.editable = entry.changeable.clone();
             row.settable_modes = settable(entry.input_modes.iter().cloned());
             Some(row)
@@ -330,6 +330,9 @@ pub enum InputNote {
     ChangedOnReceiver,
     /// The read after a name reset still shows a name other than the receiver's own.
     NotReset,
+    /// After a name reset, without the receiver's own name or the name read, nothing tells
+    /// whether this one was reset.
+    ResetUnverifiable,
 }
 
 /// The confirmation the window shows over itself.
@@ -545,6 +548,8 @@ impl InputWindow {
         }
         for row in current {
             let (Some(name), Some(default)) = (&row.name, &row.default_name) else {
+                self.notes
+                    .insert((row.source, InputField::Name), InputNote::ResetUnverifiable);
                 continue;
             };
             if name.trim() != default.trim() {
@@ -641,7 +646,7 @@ mod tests {
     fn page() -> InputSetupPage {
         let entry = |source: KnownSource| InputPageSource {
             source: Source::Known(source),
-            default_name: source.token().to_owned(),
+            default_name: Some(source.token().to_owned()),
             changeable: BTreeSet::from([
                 InputField::Name,
                 InputField::Usage,

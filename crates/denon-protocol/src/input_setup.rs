@@ -70,7 +70,8 @@ pub enum InputField {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputPageSource {
     pub source: Source,
-    pub default_name: String,
+    /// The receiver's own name; `None` when the page leaves it out or empty.
+    pub default_name: Option<String>,
     pub changeable: BTreeSet<InputField>,
     /// The modes the page allows this source; empty for a source without connectors.
     pub input_modes: Vec<SourceInputMode>,
@@ -103,7 +104,8 @@ pub fn input_defaults_request(defaults: InputDefaults) -> String {
 }
 
 /// The assign (type 2), rename (type 3) and hide (type 4) pages. Sources with an index outside
-/// the measured table are left out.
+/// the measured table are left out; a rename page without one known source is no inputs page,
+/// so the caller keeps what Telnet tells.
 pub fn parse_input_setup(
     assign: &XmlElement,
     rename: &XmlElement,
@@ -161,10 +163,16 @@ pub fn parse_input_setup(
         }
         sources.push(InputPageSource {
             source: Source::from_token(token),
-            default_name: entry.child_text("Default").unwrap_or_default().to_owned(),
+            default_name: entry
+                .child_text("Default")
+                .filter(|name| !name.trim().is_empty())
+                .map(str::to_owned),
             changeable,
             input_modes,
         });
+    }
+    if sources.is_empty() {
+        return Err(malformed("rename page without a known source"));
     }
     let choices = columns
         .iter()
