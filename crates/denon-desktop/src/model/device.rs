@@ -984,6 +984,7 @@ impl DeviceModel {
         let change = Change {
             key,
             action: action.clone(),
+            request: request_id.number(),
             restore: restore_for(self, action),
             before: reported(self, &key),
             after: None,
@@ -3443,6 +3444,7 @@ mod tests {
         let change = Change {
             key: group_key(&level(3)),
             action: level(3),
+            request: 0,
             restore: restore_for(&model, &level(3)),
             before: reported(&model, &group_key(&level(3))),
             after: sent_value(&level(3)),
@@ -3650,7 +3652,11 @@ mod tests {
         apply_inputs(model, [false; 3]);
         let id = entries(model)[0].id;
         let restore = inputs_set_to(0, &INPUTS_APPLIED);
-        assert_eq!(plan(model, id, false), UndoPlan::Send(restore.clone()));
+        assert_eq!(
+            plan(model, id, false),
+            UndoPlan::Read(UndoRead::SourceSetup)
+        );
+        assert_eq!(plan(model, id, true), UndoPlan::Send(restore.clone()));
         let mut request = start(model, id, restore.clone());
         let mut sent = vec![sent_action(model, request)];
         for source in INPUTS_APPLIED {
@@ -3692,7 +3698,7 @@ mod tests {
         // Taking back the undo brings the values back.
         let undo = filed[0].id;
         assert_eq!(
-            plan(&model, undo, false),
+            plan(&model, undo, true),
             UndoPlan::Send(inputs_set_to(3, &INPUTS_APPLIED))
         );
     }
@@ -3724,7 +3730,7 @@ mod tests {
         let [first, second, third] = INPUTS_APPLIED;
         set_level(&mut model, second, 0);
         assert_eq!(
-            plan(&model, id, false),
+            plan(&model, id, true),
             UndoPlan::Send(inputs_set_to(0, &[first, third]))
         );
     }

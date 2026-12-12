@@ -940,7 +940,11 @@ impl Dashboard {
         if busy {
             return;
         }
-        let pressed = ctx.input_mut(|input| input.consume_shortcut(&UNDO_SHORTCUT));
+        // Ctrl+Shift+Z is the usual redo and Ctrl+Alt+Z is not ours either.
+        let pressed = ctx.input_mut(|input| {
+            input.modifiers.matches_exact(UNDO_SHORTCUT.modifiers)
+                && input.consume_shortcut(&UNDO_SHORTCUT)
+        });
         if !pressed {
             return;
         }

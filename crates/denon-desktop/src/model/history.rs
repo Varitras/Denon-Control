@@ -30,6 +30,8 @@ pub struct Change {
     pub key: GroupKey,
     /// The action sent last; the first of a group when nothing merged into it.
     pub action: Action,
+    /// The request that sent `action`; a merge keeps the newest request's action and after.
+    pub request: u64,
     pub restore: Restore,
     pub before: Option<Reported>,
     /// The value the receiver reported once it confirmed.
@@ -289,7 +291,7 @@ impl History {
                 Restore::Unknown | Restore::NotReversible(_) => continue,
             };
             let now = reported(model, &change.key);
-            let read = read_for(&change.key).filter(|_| now.is_none() && !read_done);
+            let read = read_for(&change.key).filter(|_| !read_done);
             if let Some(read) = read {
                 return UndoPlan::Read(read);
             }
@@ -398,8 +400,12 @@ fn read_for(key: &GroupKey) -> Option<UndoRead> {
 
 /// The first change's way back stays (its before is the group's before); steps add up.
 fn merge(kept: &mut Change, newer: Change) {
-    kept.action = newer.action;
-    kept.after = newer.after;
+    // The core answers merged requests in either order; only a newer request knows the later value.
+    if newer.request >= kept.request {
+        kept.action = newer.action;
+        kept.after = newer.after;
+        kept.request = newer.request;
+    }
     if let (Restore::Steps(kept_steps), Restore::Steps(added)) = (&mut kept.restore, newer.restore)
     {
         kept_steps.extend(added);
@@ -710,6 +716,7 @@ mod tests {
                 zone: Zone::Main,
                 decibels: after,
             },
+            request: 0,
             restore: Restore::Set(vec![Action::SetVolume {
                 zone: Zone::Main,
                 decibels: before,
@@ -726,6 +733,7 @@ mod tests {
                 zone: Zone::Main,
                 muted,
             },
+            request: 0,
             restore: Restore::Set(vec![Action::Mute {
                 zone: Zone::Main,
                 muted: !muted,
@@ -743,6 +751,7 @@ mod tests {
                 channel: KnownChannel::Center,
                 up,
             },
+            request: 0,
             restore: Restore::Steps(vec![Action::StepChannelLevel {
                 channel: KnownChannel::Center,
                 up: !up,
