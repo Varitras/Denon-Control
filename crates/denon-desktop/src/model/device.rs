@@ -1487,8 +1487,6 @@ mod tests {
         }
     }
 
-    /// A reconnect empties the state; the model asks for a new speaker
-    /// setup read once it is online again, also while the window is minimised (no `ui()` then).
     #[test]
     fn a_forgotten_speaker_setup_is_not_read_again() {
         let mut model = online_model();
@@ -1503,6 +1501,8 @@ mod tests {
         assert!(!model.take_speaker_setup_reread());
     }
 
+    /// A reconnect empties the state; the model asks for a new speaker
+    /// setup read once it is online again, also while the window is minimised (no `ui()` then).
     #[test]
     fn speaker_setup_reads_again_after_a_reconnect() {
         let mut model = online_model();

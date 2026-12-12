@@ -9133,7 +9133,7 @@ fn history_undo_of_a_setup_entry_says_to_close_the_setup_window() {
     window.run_steps(SETTLE_FRAMES);
     assert!(
         window
-            .query_by_label("Close the setup window first")
+            .query_by_label("Close the Inputs or speaker setup window first")
             .is_some()
     );
 }
