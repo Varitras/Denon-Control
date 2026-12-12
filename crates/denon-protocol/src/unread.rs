@@ -81,6 +81,14 @@ pub fn unread_value_query(state: &ReceiverState, command: &Command) -> Option<Qu
             source_info(state, source).is_some_and(|info| info.level.is_some()),
             QueryTarget::SourceLevels,
         ),
+        Command::SetSourceHdcp { source, .. } => (
+            source_info(state, source).is_some_and(|info| info.hdcp.is_some()),
+            QueryTarget::SourceHdcp,
+        ),
+        Command::SetSourceSignalFormat { source, .. } => (
+            source_info(state, source).is_some_and(|info| info.signal_format.is_some()),
+            QueryTarget::SourceSignalFormats,
+        ),
         Command::SpeakerLevel { channel, .. } => speaker(
             state
                 .speaker_setup

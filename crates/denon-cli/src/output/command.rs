@@ -216,6 +216,12 @@ pub fn describe(command: &Command) -> (String, String) {
             format!("Source {source} level"),
             decibels(f32::from(*level)),
         ),
+        Command::SetSourceHdcp { source, setting } => {
+            (format!("Source {source} HDCP"), setting.to_string())
+        }
+        Command::SetSourceSignalFormat { source, format } => {
+            (format!("Source {source} 4K/8K format"), format.to_string())
+        }
         Command::Query(target) => ("Query".to_owned(), format!("{target:?}")),
     }
 }

@@ -90,8 +90,8 @@ pub use sound_detail_availability::{
 };
 pub use sound_mode_menu::{MENU_NAMES, MenuMode, is_directly_settable, menu_sound_mode};
 pub use source_setup::{
-    Connector, ConnectorKind, SOURCE_LEVEL_DECIBELS, SOURCE_NAME_LIMIT, SourceInputMode,
-    SourceName, SourceNameProblem,
+    Connector, ConnectorKind, HDMI_SETTING_SOURCES, HdcpSetting, SOURCE_LEVEL_DECIBELS,
+    SOURCE_NAME_LIMIT, SignalFormat, SourceInputMode, SourceName, SourceNameProblem,
 };
 pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};
 pub use speaker_setup::{

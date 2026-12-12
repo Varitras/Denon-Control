@@ -318,6 +318,18 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             None,
             format!("{source}: {}", signed_decibels(*decibels)),
         ),
+        Changed::SourceHdcp { source, setting } => {
+            WatchLine::new("source_hdcp", None, format!("{source}: {setting}"))
+        }
+        Changed::SourceHdcpLimit { source, value } => {
+            WatchLine::new("source_hdcp_limit", None, format!("{source}: {value}"))
+        }
+        Changed::SourceSignalFormat { source, format } => {
+            WatchLine::new("source_signal_format", None, format!("{source}: {format}"))
+        }
+        Changed::SourceFormatExtra { source, value } => {
+            WatchLine::new("source_format_extra", None, format!("{source}: {value}"))
+        }
         Changed::Firmware { part, version } => {
             WatchLine::new("firmware", None, format!("{part} {version}"))
         }

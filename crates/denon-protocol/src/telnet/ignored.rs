@@ -94,6 +94,8 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSSOD END", "end marker of the source usage list"),
     ("SSIPM END", "end marker of the source input mode list"),
     ("SSSLV END", "end marker of the source level list"),
+    ("SSHDC END", "end marker of the source HDCP list"),
+    ("SS48K END", "end marker of the source 4K/8K format list"),
     ("SSSDESTP ", "follows the distance list; meaning unknown"),
     ("SSSWO ", PRESET_SWITCH_SETUP),
     ("SSTTL", "mirror of the SSLEV setup levels, same values"),

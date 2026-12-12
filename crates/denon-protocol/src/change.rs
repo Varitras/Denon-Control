@@ -6,7 +6,7 @@ use crate::device_services::DeviceServices;
 use crate::receiver_names::ReceiverNames;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
-use crate::source_setup::{Connector, ConnectorKind, SourceInputMode};
+use crate::source_setup::{Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode};
 use crate::speaker_setup::{SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::Zone2Setting;
 use crate::{ChannelLevel, HeosPlayback, NowPlaying, SpeakerMap, Volume};
@@ -447,6 +447,24 @@ pub enum StateChange {
         source: Source,
         decibels: i8,
     },
+    SourceHdcp {
+        source: Source,
+        setting: HdcpSetting,
+    },
+    /// The `<src>LIM` line of the HDCP list; its meaning is unknown, so it is kept, not shown.
+    SourceHdcpLimit {
+        source: Source,
+        value: String,
+    },
+    SourceSignalFormat {
+        source: Source,
+        format: SignalFormat,
+    },
+    /// The `<src>MRC` line of the format list; its meaning is unknown, so it is kept, not shown.
+    SourceFormatExtra {
+        source: Source,
+        value: String,
+    },
     Firmware {
         part: String,
         version: String,
@@ -571,6 +589,24 @@ pub enum Changed {
     SourceLevel {
         source: Source,
         decibels: i8,
+    },
+    SourceHdcp {
+        source: Source,
+        setting: HdcpSetting,
+    },
+    /// The `<src>LIM` line of the HDCP list; its meaning is unknown, so it is kept, not shown.
+    SourceHdcpLimit {
+        source: Source,
+        value: String,
+    },
+    SourceSignalFormat {
+        source: Source,
+        format: SignalFormat,
+    },
+    /// The `<src>MRC` line of the format list; its meaning is unknown, so it is kept, not shown.
+    SourceFormatExtra {
+        source: Source,
+        value: String,
     },
     Firmware {
         part: String,

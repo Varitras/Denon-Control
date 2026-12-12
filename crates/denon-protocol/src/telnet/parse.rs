@@ -9,7 +9,9 @@ use crate::change::{
 use crate::device_detail::DeviceDetail;
 use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
 use crate::sound_detail::SoundDetailKind;
-use crate::source_setup::{Connector, ConnectorKind, SourceInputMode, level_from_raw};
+use crate::source_setup::{
+    Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode, level_from_raw,
+};
 use crate::speaker_setup::{SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::{Zone2Channel, Zone2Setting};
 use crate::{ChannelLevel, Volume};
@@ -179,6 +181,8 @@ const RULES: &[(&str, Rule)] = &[
     }),
     ("SSIPM", source_input_mode),
     ("SSSLV", source_level),
+    ("SSHDC", source_hdcp),
+    ("SS48K", source_signal_format),
     (DEVICE_INFO_FAMILY, device_info),
     ("VSMONI", |value| {
         DeviceDetail::hdmi_monitor(value).map(StateChange::DeviceDetail)
@@ -652,6 +656,41 @@ fn source_level(value: &str) -> Option<StateChange> {
     Some(StateChange::SourceLevel {
         source: Source::from_token(source),
         decibels: level_from_raw(raw)?,
+    })
+}
+
+/// Key suffix of the extra line each source has in the HDCP list (`SSHDCBDLIM OFF`).
+const HDCP_LIMIT_SUFFIX: &str = "LIM";
+/// Key suffix of the extra line each source has in the format list (`SS48KBDMRC OFF`).
+const FORMAT_EXTRA_SUFFIX: &str = "MRC";
+
+fn source_hdcp(value: &str) -> Option<StateChange> {
+    let (key, token) = keyed(value)?;
+    let token = non_empty(token)?;
+    if let Some(source) = key.strip_suffix(HDCP_LIMIT_SUFFIX) {
+        return Some(StateChange::SourceHdcpLimit {
+            source: Source::from_token(non_empty(source)?),
+            value: token.to_owned(),
+        });
+    }
+    Some(StateChange::SourceHdcp {
+        source: Source::from_token(key),
+        setting: HdcpSetting::parse(token),
+    })
+}
+
+fn source_signal_format(value: &str) -> Option<StateChange> {
+    let (key, token) = keyed(value)?;
+    let token = non_empty(token)?;
+    if let Some(source) = key.strip_suffix(FORMAT_EXTRA_SUFFIX) {
+        return Some(StateChange::SourceFormatExtra {
+            source: Source::from_token(non_empty(source)?),
+            value: token.to_owned(),
+        });
+    }
+    Some(StateChange::SourceSignalFormat {
+        source: Source::from_token(key),
+        format: SignalFormat::parse(token),
     })
 }
 

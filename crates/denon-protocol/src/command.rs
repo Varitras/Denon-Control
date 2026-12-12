@@ -4,7 +4,9 @@ use crate::change::{
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
-use crate::source_setup::{Connector, ConnectorKind, SourceInputMode, SourceName};
+use crate::source_setup::{
+    Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode, SourceName,
+};
 use crate::speaker_setup::{CrossoverGroup, CrossoverSetting, SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::{Zone2Channel, Zone2Setting, Zone2SettingKind};
 use crate::{ChannelLevel, Volume};
@@ -150,6 +152,17 @@ pub enum Command {
         source: Source,
         decibels: i8,
     },
+    /// Only `HdcpSetting::is_settable` values and `HDMI_SETTING_SOURCES`; the receiver answers
+    /// with the whole list, the set's line in it.
+    SetSourceHdcp {
+        source: Source,
+        setting: HdcpSetting,
+    },
+    /// Only `SignalFormat::is_settable` values and `HDMI_SETTING_SOURCES`, answered as the HDCP set.
+    SetSourceSignalFormat {
+        source: Source,
+        format: SignalFormat,
+    },
     Query(QueryTarget),
 }
 
@@ -182,6 +195,8 @@ pub enum QueryTarget {
     SourceConnectors(ConnectorKind),
     SourceInputModes,
     SourceLevels,
+    SourceHdcp,
+    SourceSignalFormats,
     QuickSelect,
     Firmware,
     DynamicEq,
@@ -233,6 +248,8 @@ pub enum ChangeFamily {
     SourceConnector(ConnectorKind),
     SourceInputMode,
     SourceLevel,
+    SourceHdcp,
+    SourceSignalFormat,
     Firmware,
     DynamicEq,
     DynamicVolume,
@@ -298,6 +315,14 @@ impl ChangeFamily {
             | (Self::SourceUsage, StateChange::SourceUsage { .. })
             | (Self::SourceInputMode, StateChange::SourceInputMode { .. })
             | (Self::SourceLevel, StateChange::SourceLevel { .. })
+            | (
+                Self::SourceHdcp,
+                StateChange::SourceHdcp { .. } | StateChange::SourceHdcpLimit { .. },
+            )
+            | (
+                Self::SourceSignalFormat,
+                StateChange::SourceSignalFormat { .. } | StateChange::SourceFormatExtra { .. },
+            )
             | (Self::Firmware, StateChange::Firmware { .. })
             | (Self::DynamicEq, StateChange::DynamicEq(_))
             | (Self::DynamicVolume, StateChange::DynamicVolume(_))
@@ -400,6 +425,8 @@ impl QueryTarget {
             Self::SourceConnectors(kind) => ChangeFamily::SourceConnector(kind),
             Self::SourceInputModes => ChangeFamily::SourceInputMode,
             Self::SourceLevels => ChangeFamily::SourceLevel,
+            Self::SourceHdcp => ChangeFamily::SourceHdcp,
+            Self::SourceSignalFormats => ChangeFamily::SourceSignalFormat,
             Self::QuickSelect => ChangeFamily::QuickSelect(Zone::Main),
             Self::Firmware => ChangeFamily::Firmware,
             Self::DynamicEq => ChangeFamily::DynamicEq,
@@ -531,6 +558,14 @@ impl Command {
             Self::SetSourceLevel { source, decibels } => StateChange::SourceLevel {
                 source: source.clone(),
                 decibels: *decibels,
+            },
+            Self::SetSourceHdcp { source, setting } => StateChange::SourceHdcp {
+                source: source.clone(),
+                setting: setting.clone(),
+            },
+            Self::SetSourceSignalFormat { source, format } => StateChange::SourceSignalFormat {
+                source: source.clone(),
+                format: format.clone(),
             },
             Self::SelectSoundModeCategory(_) => {
                 return ConfirmationRule::Family(ChangeFamily::SoundModeOrCategory);

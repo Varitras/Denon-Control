@@ -7248,6 +7248,7 @@ fn with_inputs(page: bool) -> DeviceModel {
                 connectors: BTreeMap::from([(ConnectorKind::Hdmi, hdmi)]),
                 input_mode: Some(SourceInputMode::Auto),
                 level: Some(0),
+                ..SourceInfo::default()
             },
         );
     }

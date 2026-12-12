@@ -2,11 +2,11 @@ use std::collections::BTreeSet;
 
 use denon_protocol::{
     CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, Connector, ConnectorKind,
-    CrossoverGroup, DeviceDetail, DeviceDetailKind, KnownAutoStandby, KnownChannel,
+    CrossoverGroup, DeviceDetail, DeviceDetailKind, HdcpSetting, KnownAutoStandby, KnownChannel,
     KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, MENU_NAMES,
-    ProtocolError, QueryTarget, ReceiverState, SoundDetail, SoundDetailKind, SoundMode, Source,
-    SourceInputMode, SourceName, SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel,
-    Zone2Setting, Zone2SettingKind, encode, parse_line, unread_value_query,
+    ProtocolError, QueryTarget, ReceiverState, SignalFormat, SoundDetail, SoundDetailKind,
+    SoundMode, Source, SourceInputMode, SourceName, SpeakerSetupKind, StateChange, Volume, Zone,
+    Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line, unread_value_query,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -725,6 +725,8 @@ fn queries_use_measured_syntax() {
             QueryTarget::SpeakerSetup(SpeakerSetupKind::TactileTransducer),
             "SSTTR ?",
         ),
+        (QueryTarget::SourceHdcp, "SSHDC ?"),
+        (QueryTarget::SourceSignalFormats, "SS48K ?"),
     ];
     assert_eq!(expectations.len(), all_query_targets().len());
     for (target, telnet) in expectations {
@@ -778,6 +780,8 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
     QueryTarget::SourceInputModes,
     QueryTarget::SourceLevels,
+    QueryTarget::SourceHdcp,
+    QueryTarget::SourceSignalFormats,
 ];
 
 /// Every value of the prototype's variant. The match has no wildcard, so a new target does not
@@ -835,6 +839,8 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         | QueryTarget::SourceUsage
         | QueryTarget::SourceInputModes
         | QueryTarget::SourceLevels
+        | QueryTarget::SourceHdcp
+        | QueryTarget::SourceSignalFormats
         | QueryTarget::QuickSelect
         | QueryTarget::Firmware
         | QueryTarget::DynamicEq
@@ -970,6 +976,14 @@ fn set_command_prototypes() -> Vec<Command> {
         Command::SetSourceLevel {
             source: aux2(),
             decibels: 0,
+        },
+        Command::SetSourceHdcp {
+            source: aux2(),
+            setting: HdcpSetting::Auto,
+        },
+        Command::SetSourceSignalFormat {
+            source: aux2(),
+            format: SignalFormat::Standard,
         },
     ]
 }
@@ -1204,6 +1218,18 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
             .map(|decibels| Command::SetSourceLevel {
                 source: aux2(),
                 decibels,
+            })
+            .to_vec(),
+        Command::SetSourceHdcp { .. } => [HdcpSetting::Auto, HdcpSetting::Hdcp14]
+            .map(|setting| Command::SetSourceHdcp {
+                source: aux2(),
+                setting,
+            })
+            .to_vec(),
+        Command::SetSourceSignalFormat { .. } => [SignalFormat::Standard, SignalFormat::Enhanced]
+            .map(|format| Command::SetSourceSignalFormat {
+                source: aux2(),
+                format,
             })
             .to_vec(),
         Command::Query(_) => all_query_targets()
@@ -1512,6 +1538,8 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "SSANAAUX2 AN4",
         "SSIPMTV EARC",
         "SSSLVAUX2 50",
+        "SSHDCAUX2 AUT",
+        "SS48KAUX2 ENH",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);

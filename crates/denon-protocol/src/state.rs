@@ -11,7 +11,7 @@ use crate::device_services::DeviceServices;
 use crate::receiver_names::ReceiverNames;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::{Availability, center_spread_availability};
-use crate::source_setup::{Connector, ConnectorKind, SourceInputMode};
+use crate::source_setup::{Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode};
 use crate::speaker_setup::SpeakerSetup;
 use crate::zone2_setting::{
     Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
@@ -162,6 +162,12 @@ pub struct SourceInfo {
     pub input_mode: Option<SourceInputMode>,
     /// Whole dB relative to the source's reference (`SSSLV`, 50 = 0 dB).
     pub level: Option<i8>,
+    pub hdcp: Option<HdcpSetting>,
+    /// `SSHDC<src>LIM`, meaning unknown.
+    pub hdcp_limit: Option<String>,
+    pub signal_format: Option<SignalFormat>,
+    /// `SS48K<src>MRC`, meaning unknown.
+    pub format_extra: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -356,6 +362,22 @@ impl ReceiverState {
             StateChange::SourceLevel { source, decibels } => {
                 update(&mut self.source_mut(&source).level, decibels)
                     .then_some(Changed::SourceLevel { source, decibels })
+            }
+            StateChange::SourceHdcp { source, setting } => {
+                update(&mut self.source_mut(&source).hdcp, setting.clone())
+                    .then_some(Changed::SourceHdcp { source, setting })
+            }
+            StateChange::SourceHdcpLimit { source, value } => {
+                update(&mut self.source_mut(&source).hdcp_limit, value.clone())
+                    .then_some(Changed::SourceHdcpLimit { source, value })
+            }
+            StateChange::SourceSignalFormat { source, format } => {
+                update(&mut self.source_mut(&source).signal_format, format.clone())
+                    .then_some(Changed::SourceSignalFormat { source, format })
+            }
+            StateChange::SourceFormatExtra { source, value } => {
+                update(&mut self.source_mut(&source).format_extra, value.clone())
+                    .then_some(Changed::SourceFormatExtra { source, value })
             }
             StateChange::Firmware { part, version } => {
                 let firmware = &mut self.identity.as_mut()?.firmware;
