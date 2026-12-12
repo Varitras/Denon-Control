@@ -8817,6 +8817,18 @@ fn history_ctrl_z_takes_back_the_newest() {
     );
 }
 
+#[test]
+fn history_ctrl_shift_z_and_ctrl_alt_z_do_not_undo() {
+    for extra in [Modifiers::SHIFT, Modifiers::ALT] {
+        let mut harness = harness(vec![with_two_changes()], WIDE);
+        harness.key_press_modifiers(Modifiers::COMMAND | extra, Key::Z);
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(sent_undos(&harness).is_empty(), "{extra:?}");
+        press_ctrl_z(&mut harness);
+        assert_eq!(sent_undos(&harness).len(), 1, "{extra:?}");
+    }
+}
+
 /// Ctrl+Z takes back nothing while a text field has the focus, a question or dialog is open, or
 /// the Inputs or speaker setup window holds a draft that would go stale under it.
 #[test]

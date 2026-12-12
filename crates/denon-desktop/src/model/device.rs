@@ -3050,6 +3050,55 @@ mod tests {
         }
     }
 
+    #[test]
+    fn merged_volumes_answered_newest_first_file_the_newest_value() {
+        let mut model = online_model();
+        model.state.main.power = Some(true);
+        model.state.main.volume = Some(volume(-35.0));
+        let drag = |decibels| Action::SetVolume {
+            zone: Zone::Main,
+            decibels,
+        };
+        let first = send(&mut model, &drag(-32.0), 0.0);
+        let second = send(&mut model, &drag(-30.0), 0.3);
+        model.state.main.volume = Some(volume(-30.0));
+        model.on_result(second, Ok(()));
+        model.on_result(first, Ok(()));
+
+        let entries = entries(&model);
+        assert_eq!(entries.len(), 1);
+        let change = &entries[0].changes[0];
+        assert_eq!(change.after, Some(Reported::Volume(volume(-30.0))));
+        assert_eq!(change.action, drag(-30.0));
+        assert_eq!(change.restore, Restore::Set(vec![drag(-35.0)]));
+        assert_eq!(
+            plan(&model, entries[0].id, false),
+            UndoPlan::Send(vec![drag(-35.0)])
+        );
+    }
+
+    #[test]
+    fn a_source_value_changed_on_the_receiver_is_read_before_the_undo_asks() {
+        let mut model = online_model();
+        apply_inputs(&mut model, [false; 3]);
+        let id = entries(&model)[0].id;
+        // Known from an earlier read, then changed on the receiver without the app seeing it.
+        assert!(
+            model
+                .state
+                .sources
+                .get(KnownSource::BluRay.token())
+                .unwrap()
+                .level
+                .is_some()
+        );
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Read(UndoRead::SourceSetup)
+        );
+        assert!(!matches!(plan(&model, id, true), UndoPlan::Read(_)));
+    }
+
     const INPUTS_APPLIED: [KnownSource; 3] =
         [KnownSource::BluRay, KnownSource::Game1, KnownSource::Aux2];
 
