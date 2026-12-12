@@ -1309,6 +1309,80 @@ async fn show_inputs(running: &mut Running) {
     running.harness.run_steps(SETTLE_FRAMES);
 }
 
+/// The receiver's rename page as recorded, with `edit` applied.
+fn rename_page(edit: impl FnOnce(String) -> String) -> String {
+    let path = format!(
+        "{}/../denon-protocol/tests/fixtures/http/ajax_inputs_3_x3800h.xml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    edit(std::fs::read_to_string(path).expect("fixture"))
+}
+
+/// A rename page under the right root but without rows hid the names Telnet had given and
+/// offered a reset nothing could check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_empty_rename_page_keeps_the_telnet_names() {
+    let mut running = Running::online().await;
+    running
+        .simulator
+        .replace_ajax_page("inputs", "3", "<SourceRename/>".to_owned());
+    running
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::Inputs))
+        .click();
+    running
+        .step_until(|harness| {
+            harness
+                .query_by_label(english(Text::InputsNoPage))
+                .is_some()
+        })
+        .await;
+    let harness = &mut running.harness;
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("AUX2 Name").is_some());
+    let reset_enabled = harness
+        .query_by_label(english(Text::InputsNamesDefaults))
+        .is_some_and(|node| !node.accesskit_node().is_disabled());
+    assert!(!reset_enabled);
+}
+
+/// A rename page without AUX2's own name left the row without a label and, after a name reset,
+/// judged the unchanged AUX2 as not reset against an empty name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_source_without_its_own_name_is_labelled_by_its_token_and_not_judged() {
+    let mut running = Running::online().await;
+    let page = rename_page(|page| page.replace("<Default>AUX2</Default>", ""));
+    running.simulator.replace_ajax_page("inputs", "3", page);
+    show_inputs(&mut running).await;
+    assert!(
+        running.harness.query_by_label("AUX2 Name").is_some(),
+        "labelled by its token"
+    );
+    let reads = running.simulator.ajax_reads("inputs", "3");
+    let harness = &mut running.harness;
+    harness
+        .get_by_label(english(Text::InputsNamesDefaults))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::InputsReset)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let deadline = Instant::now() + WAIT_DEADLINE;
+    while running.simulator.ajax_reads("inputs", "3") <= reads {
+        assert!(Instant::now() < deadline, "no read after the reset");
+        tokio::time::sleep(WAIT_SLICE).await;
+        running.harness.step();
+    }
+    running.step_until_quiet().await;
+    let harness = &mut running.harness;
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotReset))
+            .is_none(),
+        "no verdict without the receiver's own name"
+    );
+}
+
 /// The new names among `lines`, queries left out.
 fn name_writes(lines: &[String]) -> Vec<String> {
     lines
