@@ -319,7 +319,7 @@ impl InputDraft {
     }
 }
 
-/// What a row shows next to a field after Apply.
+/// What a row shows next to a field after Apply or a reset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputNote {
     NotTaken,
@@ -804,7 +804,7 @@ mod tests {
         window
     }
 
-    /// A name reset the receiver acknowledged but did not carry out looked like a success.
+    /// A name reset that left a name unchanged looked like a success.
     #[test]
     fn an_ignored_name_reset_is_reported() {
         let mut window = reset_window(InputDefaults::Names);

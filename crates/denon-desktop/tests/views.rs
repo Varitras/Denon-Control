@@ -7569,7 +7569,7 @@ fn factory_defaults_ask_first() {
     );
 }
 
-/// The receiver answered a name reset with success and kept the names; the window read them
+/// A name reset that left a name unchanged went unmarked: the window read the names
 /// again without a word.
 #[test]
 fn a_name_the_reset_left_shows_not_reset() {

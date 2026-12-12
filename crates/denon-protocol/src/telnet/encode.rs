@@ -9,7 +9,7 @@ use crate::level::LEVEL_ZERO;
 use crate::sound_detail::SETTABLE_SOUND_DETAILS;
 use crate::sound_mode_menu::is_directly_settable;
 use crate::source_setup::ConnectorKind;
-use crate::source_setup::{SOURCE_LEVEL_DECIBELS, SOURCE_LEVEL_ZERO};
+use crate::source_setup::SOURCE_LEVEL_DECIBELS;
 use crate::speaker_setup::{CROSSOVER_HERTZ, MAXIMUM_DISTANCE_RAW, TACTILE_LEVEL_DECIBELS};
 use crate::volume::{DECIBEL_OFFSET, MAXIMUM_SET_VOLUME};
 use crate::zone2_setting::{
@@ -462,10 +462,7 @@ fn encode_line(
         Command::SetSourceLevel { source, decibels } => {
             require_known(source)?;
             require_within(*decibels, &SOURCE_LEVEL_DECIBELS)?;
-            Ok(format!(
-                "{SOURCE_LEVEL}{source} {}",
-                SOURCE_LEVEL_ZERO + decibels
-            ))
+            Ok(format!("{SOURCE_LEVEL}{source} {}", LEVEL_ZERO + decibels))
         }
         Command::SpeakerLevel { channel, level } => {
             let limits = -LEVEL_LIMIT_DECIBELS..=LEVEL_LIMIT_DECIBELS;

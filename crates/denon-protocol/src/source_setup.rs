@@ -2,6 +2,7 @@
 //! None of these lines is in Denon's command sheet; the answer form works as the set, as for
 //! the speaker setup lines (X3800H, 2026-12-11).
 
+use crate::level::LEVEL_ZERO;
 use std::fmt;
 use std::ops::RangeInclusive;
 
@@ -9,8 +10,6 @@ use std::ops::RangeInclusive;
 pub const SOURCE_NAME_LIMIT: usize = 16;
 /// The range of the Web Control source level page; one `SSSLV` step is one dB.
 pub const SOURCE_LEVEL_DECIBELS: RangeInclusive<i8> = -12..=12;
-/// `SSSLV` raw value of 0 dB.
-pub(crate) const SOURCE_LEVEL_ZERO: i8 = 50;
 
 const OFF: &str = "OFF";
 const HDMI_PREFIX: &str = "HD";
@@ -171,7 +170,7 @@ impl SourceName {
 /// `None` for a value outside the page's range: no receiver answer may enter the state there.
 pub(crate) fn level_from_raw(raw: &str) -> Option<i8> {
     let raw: i16 = raw.parse().ok()?;
-    let decibels = i8::try_from(raw - i16::from(SOURCE_LEVEL_ZERO)).ok()?;
+    let decibels = i8::try_from(raw - i16::from(LEVEL_ZERO)).ok()?;
     SOURCE_LEVEL_DECIBELS
         .contains(&decibels)
         .then_some(decibels)
