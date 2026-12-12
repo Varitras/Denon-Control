@@ -3595,4 +3595,52 @@ mod tests {
             UndoPlan::Send(inputs_set_to(3, &INPUTS_APPLIED))
         );
     }
+
+    /// A value set back by hand is not set again: the receiver would not answer a set of the
+    /// mode it has, so the undo would never go out and Ctrl+Z would stop at this entry.
+    #[test]
+    fn an_undo_already_done_by_hand_does_not_stick() {
+        let mut model = online_model();
+        let earlier = muted_entry(&mut model);
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        let id = confirm(
+            &mut model,
+            &Action::SoundMode(KnownSoundMode::MonoMovie),
+            10.0,
+        );
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        assert_eq!(plan(&model, id, false), UndoPlan::Send(Vec::new()));
+        assert_eq!(model.start_undo(id, Vec::new(), 15.0, CLOCK, false), None);
+        assert!(model.history().entry(id).unwrap().undone);
+        assert!(model.pending().next_deadline().is_none(), "nothing sent");
+        assert_eq!(entries(&model).len(), 2, "no undo entry");
+        assert_eq!(model.history().newest_to_undo(), Some(earlier));
+
+        // Of an apply, only the sources not set back by hand are set.
+        let mut model = online_model();
+        apply_inputs(&mut model, [false; 3]);
+        let id = entries(&model)[0].id;
+        let [first, second, third] = INPUTS_APPLIED;
+        set_level(&mut model, second, 0);
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Send(inputs_set_to(0, &[first, third]))
+        );
+    }
+
+    #[test]
+    fn an_undo_volume_ends_a_waiting_drag() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-35.0));
+        let id = confirm(&mut model, &set_main_volume(-30.0), 1.0);
+        model.state.main.volume = Some(volume(-30.0));
+        let deferred = model.submit(&set_main_volume(-29.0), Origin::Click, 1.05, CLOCK, false);
+        assert_eq!(deferred, Outcome::Deferred);
+        let outcome = model.start_undo(id, vec![set_main_volume(-35.0)], 1.06, CLOCK, false);
+        assert!(matches!(outcome, Some(Outcome::Send(..))), "{outcome:?}");
+        assert!(
+            model.tick(1.5, false).is_empty(),
+            "the drag's value stays back"
+        );
+    }
 }
