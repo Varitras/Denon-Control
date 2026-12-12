@@ -1,7 +1,7 @@
 //! The mirror of one receiver: what the UI shows, whether it may send, and what is awaiting a
 //! confirmation. Time is passed in as plain seconds so nothing here depends on a window.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::RangeInclusive;
 use std::time::SystemTime;
 
@@ -18,7 +18,7 @@ use denon_core::{
 use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
-use super::history::{Change, EntryKind, History};
+use super::history::{Change, EntryKind, History, UndoPlan};
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
 };
@@ -27,7 +27,8 @@ use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
 use super::sources::SourcesView;
 use super::throttle::VolumeThrottle;
-use crate::text::Text;
+use crate::appearance::VolumeScale;
+use crate::text::{Language, Text};
 
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
@@ -131,6 +132,18 @@ struct AwaitedAfter {
     before: Option<Reported>,
 }
 
+/// An undo under way: its actions go out one after another, each once the previous one is
+/// confirmed, as a change of steps waits for each confirmation.
+#[derive(Debug, Clone)]
+struct UndoRun {
+    /// The entry taken back.
+    entry: u64,
+    /// The history batch the confirmed actions are filed in, as one undo entry.
+    batch: u64,
+    in_flight: Option<(RequestId, Action)>,
+    left: VecDeque<Action>,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeviceModel {
     pub name: String,
@@ -186,6 +199,7 @@ pub struct DeviceModel {
     /// Batch tokens closed while some of their changes were still unanswered.
     closing_batches: BTreeSet<u64>,
     awaited_afters: Vec<AwaitedAfter>,
+    undo_runs: Vec<UndoRun>,
 }
 
 impl DeviceModel {
@@ -224,6 +238,7 @@ impl DeviceModel {
             history_batches: BTreeMap::new(),
             closing_batches: BTreeSet::new(),
             awaited_afters: Vec::new(),
+            undo_runs: Vec::new(),
         };
         model.resync(snapshot);
         model
@@ -617,6 +632,115 @@ impl DeviceModel {
         self.history.file_action(at, clock.to_owned(), text);
     }
 
+    /// What taking back the entry `entry` needs first; see `History::plan_undo`.
+    pub fn plan_undo(
+        &self,
+        language: Language,
+        scale: VolumeScale,
+        entry: u64,
+        read_done: bool,
+    ) -> UndoPlan {
+        if !self.can_control() {
+            return UndoPlan::Blocked(Text::HistoryNotConnected);
+        }
+        self.history
+            .plan_undo(entry, language, scale, self, read_done)
+    }
+
+    /// Takes back the entry `entry` with the actions of its plan, through the same checks as a
+    /// click. Submits the first action and returns its outcome; `next_undo` sends the others.
+    /// The entry counts as undone once the first action is sent, and opens again for whatever
+    /// a refusal or a lost answer leaves. `None` when there is no action.
+    pub fn start_undo(
+        &mut self,
+        entry: u64,
+        actions: Vec<Action>,
+        now: f64,
+        clock: &str,
+        loud: bool,
+    ) -> Option<Outcome> {
+        let mut left = VecDeque::from(actions);
+        let first = left.pop_front()?;
+        let outcome = self.submit(&first, Origin::Undo(entry), now, clock, loud);
+        if let Some(request_id) = outcome.request() {
+            self.history.mark_undone(entry);
+            let batch = self.history.begin_batch();
+            self.undo_runs.push(UndoRun {
+                entry,
+                batch,
+                in_flight: Some((request_id, first)),
+                left,
+            });
+        }
+        Some(outcome)
+    }
+
+    /// The next action of an undo whose previous action is confirmed; the caller sends it and
+    /// reports its result under the returned id. An action that cannot go out ends its undo.
+    pub fn next_undo(&mut self, now: f64, clock: &str, loud: bool) -> Option<(RequestId, Command)> {
+        loop {
+            let index = self
+                .undo_runs
+                .iter()
+                .position(|run| run.in_flight.is_none())?;
+            let run = &mut self.undo_runs[index];
+            let entry = run.entry;
+            let Some(action) = run.left.pop_front() else {
+                let run = self.undo_runs.remove(index);
+                self.history.close_batch(run.batch);
+                continue;
+            };
+            let outcome = self.submit(&action, Origin::Undo(entry), now, clock, loud);
+            if let Outcome::Send(command, request_id) = outcome {
+                self.undo_runs[index].in_flight = Some((request_id, action));
+                return Some((request_id, command));
+            }
+            // Only sets and steps follow the first action, and both are sent as commands.
+            if let Some(request_id) = outcome.request() {
+                self.cancel_pending(request_id);
+            }
+            let mut run = self.undo_runs.remove(index);
+            run.left.push_front(action);
+            self.end_undo(run, false);
+        }
+    }
+
+    /// Moves the undo whose action was `request_id` on: a confirmation frees the next action,
+    /// anything else ends the undo.
+    fn answer_undo(&mut self, request_id: RequestId, confirmed: bool) {
+        let index = self.undo_runs.iter().position(|run| {
+            run.in_flight
+                .as_ref()
+                .is_some_and(|(sent, _)| *sent == request_id)
+        });
+        let Some(index) = index else {
+            return;
+        };
+        let run = &mut self.undo_runs[index];
+        if confirmed && !run.left.is_empty() {
+            run.in_flight = None;
+            return;
+        }
+        let run = self.undo_runs.remove(index);
+        self.end_undo(run, confirmed);
+    }
+
+    /// Lists the undo entry; an undo cut short opens the entry again for what did not go back.
+    fn end_undo(&mut self, run: UndoRun, confirmed: bool) {
+        let UndoRun {
+            entry,
+            batch,
+            in_flight,
+            left,
+        } = run;
+        if !confirmed {
+            let unconfirmed = in_flight.map(|(_, action)| action);
+            let not_taken_back: Vec<Action> = unconfirmed.into_iter().chain(left).collect();
+            self.history.reopen(entry, &not_taken_back);
+        }
+        self.history.close_batch(batch);
+    }
+
     /// Decides what an action does. A control that still awaits its confirmation drops further
     /// actions (each stepper step is confirmed before the next), except absolute volumes, which
     /// the zone's throttle paces: a volume that comes too soon is `Deferred` until `tick`.
@@ -630,7 +754,7 @@ impl DeviceModel {
         clock: &str,
         loud: bool,
     ) -> Outcome {
-        let outcome = self.decide(action, now, loud);
+        let outcome = self.decide(action, origin, now, loud);
         if !records(action) {
             return outcome;
         }
@@ -644,7 +768,7 @@ impl DeviceModel {
         outcome
     }
 
-    fn decide(&mut self, action: &Action, now: f64, loud: bool) -> Outcome {
+    fn decide(&mut self, action: &Action, origin: Origin, now: f64, loud: bool) -> Outcome {
         let control = action.control();
         let waiting = self.pending.is_pending(control) && !action.ignores_pending();
         if !self.can_control() || waiting || self.is_already_set(action) {
@@ -694,7 +818,10 @@ impl DeviceModel {
                 return Outcome::Refused;
             }
         };
-        if self.throttle_defers(action, now) {
+        // An undo is one value, not a drag; held back, it would have no request for its undo to
+        // wait on.
+        let is_undo = matches!(origin, Origin::Undo(_));
+        if !is_undo && self.throttle_defers(action, now) {
             return Outcome::Deferred;
         }
         let request_id = self.pending.register(control, now);
@@ -799,6 +926,15 @@ impl DeviceModel {
         let pending = &self.pending;
         self.recordings
             .retain(|request_id, _| pending.is_in_flight(*request_id));
+        let expired_undos: Vec<RequestId> = self
+            .undo_runs
+            .iter()
+            .filter_map(|run| run.in_flight.as_ref().map(|(request_id, _)| *request_id))
+            .filter(|request_id| !pending.is_in_flight(*request_id))
+            .collect();
+        for request_id in expired_undos {
+            self.answer_undo(request_id, false);
+        }
         self.close_answered_batches();
     }
 
@@ -844,7 +980,12 @@ impl DeviceModel {
         };
         let batch = match origin {
             Origin::Batch(token) => self.history_batches.get(&token).copied(),
-            Origin::Click | Origin::Undo(_) => None,
+            Origin::Undo(of) => self
+                .undo_runs
+                .iter()
+                .find(|run| run.entry == of)
+                .map(|run| run.batch),
+            Origin::Click => None,
         };
         let at = self.last_tick.unwrap_or_default();
         let entry = self.history.file(at, clock, kind, change, batch);
@@ -900,6 +1041,7 @@ impl DeviceModel {
     pub fn cancel_pending(&mut self, request_id: RequestId) {
         self.pending.cancel(request_id);
         self.recordings.remove(&request_id);
+        self.answer_undo(request_id, false);
         self.close_answered_batches();
     }
 
@@ -971,6 +1113,7 @@ impl DeviceModel {
         if let (Ok(()), Some(recording)) = (&result, recording) {
             self.file(recording);
         }
+        self.answer_undo(request_id, result.is_ok());
         self.close_answered_batches();
         self.notice = match result {
             Ok(_) => None,
@@ -3157,7 +3300,10 @@ mod tests {
         for source in INPUTS_APPLIED {
             model.state.sources.get_mut(source.token()).unwrap().level = None;
         }
-        assert_eq!(plan(&model, id, false), UndoPlan::Read(UndoRead::SourceSetup));
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Read(UndoRead::SourceSetup)
+        );
         let asked = plan(&model, id, true);
         let UndoPlan::Ask { lines, actions } = asked else {
             panic!("expected a question, got {asked:?}");
@@ -3193,8 +3339,9 @@ mod tests {
         assert!(matches!(plan(&model, id, true), UndoPlan::Ask { .. }));
     }
 
-    /// `SetZone2Setting` names both zone 2 channel levels with one kind, so the value now is
-    /// never known for it; the undo asks instead of guessing.
+    /// `SetZone2Setting` names both zone 2 channel levels with one kind, so their value is never
+    /// reported under it. The dashboard sends `Zone2ChannelLevel` instead; a channel level sent
+    /// as a setting is refused, and a change filed under that kind is asked about, not guessed.
     #[test]
     fn a_zone2_channel_level_set_as_a_setting_asks_with_its_value_unknown() {
         let mut model = online_model();
@@ -3205,7 +3352,21 @@ mod tests {
                 decibels,
             })
         };
-        let id = confirm(&mut model, &level(3), 1.0);
+        let outcome = model.submit(&level(3), Origin::Click, 1.0, CLOCK, false);
+        assert_eq!(outcome, Outcome::Refused);
+        assert!(entries(&model).is_empty());
+
+        let change = Change {
+            key: group_key(&level(3)),
+            action: level(3),
+            restore: restore_for(&model, &level(3)),
+            before: reported(&model, &group_key(&level(3))),
+            after: sent_value(&level(3)),
+        };
+        assert_eq!(change.restore, Restore::Set(vec![level(0)]));
+        let id = model
+            .history
+            .file(1.0, CLOCK.to_owned(), EntryKind::Change, change, None);
         model.state.zone2_settings.front_left = Some(3);
         let asked = plan(&model, id, true);
         let UndoPlan::Ask { lines, actions } = asked else {
@@ -3310,7 +3471,9 @@ mod tests {
         let request = start(&mut model, id, inputs_set_to(0, &[first, last]));
         set_level(&mut model, first, 0);
         model.on_result(request, Ok(()));
-        let (request, _) = model.next_undo(6.0, CLOCK, false).expect("the second change");
+        let (request, _) = model
+            .next_undo(6.0, CLOCK, false)
+            .expect("the second change");
         model.on_result(request, Err(Error::DeviceReported("4".to_owned())));
 
         let reopened = model.history().entry(id).unwrap();
@@ -3353,7 +3516,11 @@ mod tests {
         let mut request = start(&mut model, id, steps);
         let mut sent = vec![sent_action(&model, request)];
         for decibels in [1.0, 0.5, 0.0] {
-            assert_eq!(model.next_undo(6.0, CLOCK, false), None, "one step at a time");
+            assert_eq!(
+                model.next_undo(6.0, CLOCK, false),
+                None,
+                "one step at a time"
+            );
             let volumes = &mut model.state.audio.channel_volumes;
             volumes.insert(key.clone(), level(decibels));
             model.on_result(request, Ok(()));
@@ -3369,7 +3536,10 @@ mod tests {
         assert_eq!(filed[0].kind, EntryKind::Undo { of: id });
         assert_eq!(filed[0].changes.len(), 1);
         let change = &filed[0].changes[0];
-        assert_eq!(change.restore, Restore::Steps(vec![up.clone(), up.clone(), up]));
+        assert_eq!(
+            change.restore,
+            Restore::Steps(vec![up.clone(), up.clone(), up])
+        );
         assert_eq!(change.before, Some(Reported::Level(level(1.5))));
         assert_eq!(change.after, Some(Reported::Level(level(0.0))));
     }
@@ -3383,7 +3553,11 @@ mod tests {
         let mut request = start(model, id, restore.clone());
         let mut sent = vec![sent_action(model, request)];
         for source in INPUTS_APPLIED {
-            assert_eq!(model.next_undo(6.0, CLOCK, false), None, "waits for the answer");
+            assert_eq!(
+                model.next_undo(6.0, CLOCK, false),
+                None,
+                "waits for the answer"
+            );
             set_level(model, source, 0);
             model.on_result(request, Ok(()));
             let Some((next, _)) = model.next_undo(6.0, CLOCK, false) else {

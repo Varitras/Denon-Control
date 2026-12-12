@@ -339,10 +339,15 @@ impl Session {
         }
     }
 
-    /// Lets the models expire stale requests and send volumes whose throttle interval is over.
-    pub fn tick(&mut self, now: f64, loud: bool) {
+    /// Lets the models expire stale requests, send volumes whose throttle interval is over and
+    /// the next action of an undo whose previous one is confirmed. `clock` is the time of day
+    /// the history shows.
+    pub fn tick(&mut self, now: f64, clock: &str, loud: bool) {
         for model in &mut self.models {
             for (request, command) in model.tick(now, loud) {
+                send(&self.bridge, model, request, command);
+            }
+            while let Some((request, command)) = model.next_undo(now, clock, loud) {
                 send(&self.bridge, model, request, command);
             }
         }
@@ -598,7 +603,7 @@ mod tests {
             .dispatch(Fixture::volume(0.5), INSIDE_INTERVAL, CLOCK, true);
         assert_eq!(fixture.in_flight(), 1, "the second volume waits");
 
-        fixture.session.tick(AFTER_INTERVAL, false);
+        fixture.session.tick(AFTER_INTERVAL, CLOCK, false);
 
         assert_eq!(fixture.in_flight(), 1, "nothing more was sent");
         assert_eq!(fixture.notice(), Some(&above_quiet()));
@@ -614,7 +619,7 @@ mod tests {
             .session
             .dispatch(Fixture::volume(0.5), INSIDE_INTERVAL, CLOCK, true);
 
-        fixture.session.tick(AFTER_INTERVAL, true);
+        fixture.session.tick(AFTER_INTERVAL, CLOCK, true);
 
         assert_eq!(fixture.in_flight(), 2);
     }

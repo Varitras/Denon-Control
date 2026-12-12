@@ -526,6 +526,10 @@ texts! {
     HistoryValueUnknown => ("–", "–"),
     HistoryNamesReset => ("Quellnamen zurückgesetzt", "Source names reset"),
     HistoryConnectorsReset => ("Anschlüsse zurückgesetzt", "Connectors reset"),
+    HistoryNotConnected => ("nicht verbunden", "not connected"),
+    HistoryNow => ("jetzt", "now"),
+    HistoryAfterChange => ("nach der Änderung", "after the change"),
+    HistoryValueNotKnown => ("unbekannt", "unknown"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {

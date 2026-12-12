@@ -12,7 +12,7 @@ use super::action::{Action, ControlId};
 use super::device::DeviceModel;
 use super::device_details::{self, auto_standby_text, dimmer_text};
 use super::hdmi::{self, HdmiSettingKind};
-use super::history_values::{GroupKey, Reported, Restore};
+use super::history_values::{GroupKey, Reported, Restore, group_key, reported};
 use super::inputs::{InputValue, column_text, connector_text};
 use super::sound_details::{self, sound_detail_text};
 use super::zone2_settings::{self, auto_standby_text as zone2_standby_text};
@@ -58,6 +58,30 @@ pub struct Entry {
     pub label: Option<Text>,
 }
 
+/// What taking back an entry needs first.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UndoPlan {
+    /// The values now are those after the change: the actions go out as they are.
+    Send(Vec<Action>),
+    /// Some value changed since, or is not known: one line per such change, asked before the
+    /// actions go out.
+    Ask {
+        lines: Vec<String>,
+        actions: Vec<Action>,
+    },
+    /// A value only the read of a setup window brings is not known yet.
+    Read(UndoRead),
+    /// Why the entry cannot be taken back now.
+    Blocked(Text),
+}
+
+/// The read that brings the receiver's current values of a setup window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UndoRead {
+    SourceSetup,
+    SpeakerSetup,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryRow {
     pub id: u64,
@@ -93,7 +117,11 @@ impl History {
                 entry.at = at;
                 entry.kind = kind;
             }
-            entry.changes.push(change);
+            // The steps of one undo take back one change.
+            match entry.changes.last_mut() {
+                Some(last) if last.key == change.key => merge(last, change),
+                _ => entry.changes.push(change),
+            }
             return entry.id;
         }
         if let Some(entry) = self.mergeable(kind, &change.key, at) {
@@ -202,13 +230,78 @@ impl History {
         }
     }
 
-    /// Opens an entry again for the changes that did not go back.
-    pub fn reopen(&mut self, id: u64, keys: &[GroupKey]) {
+    /// Opens an entry again for the changes that did not go back: `left` are the undo's actions
+    /// not confirmed, each setting the control of its change. A change of steps keeps the steps
+    /// still to go; a change that cannot be taken back stays listed.
+    pub fn reopen(&mut self, id: u64, left: &[Action]) {
         let Some(entry) = self.entry_mut(id) else {
             return;
         };
-        entry.changes.retain(|change| keys.contains(&change.key));
+        entry.changes.retain_mut(|change| {
+            if !is_reversible(&change.restore) {
+                return true;
+            }
+            let kept: Vec<Action> = left
+                .iter()
+                .filter(|action| group_key(action) == change.key)
+                .cloned()
+                .collect();
+            if kept.is_empty() {
+                return false;
+            }
+            if let Restore::Set(actions) | Restore::Steps(actions) = &mut change.restore {
+                *actions = kept;
+            }
+            true
+        });
         entry.undone = entry.changes.is_empty();
+    }
+
+    /// Compares each change with the receiver's value now: a value only a setup window reads
+    /// is read first unless `read_done`; a value changed since or unknown is asked about. The
+    /// actions keep the order the changes were filed in.
+    pub fn plan_undo(
+        &self,
+        id: u64,
+        language: Language,
+        scale: VolumeScale,
+        model: &DeviceModel,
+        read_done: bool,
+    ) -> UndoPlan {
+        let Some(entry) = self.entry(id) else {
+            return UndoPlan::Blocked(Text::HistoryReasonNotKept);
+        };
+        if let Some(reason) = undo_blocker(entry) {
+            return UndoPlan::Blocked(reason);
+        }
+        let words = Words {
+            language,
+            scale,
+            model,
+        };
+        let mut lines = Vec::new();
+        let mut actions = Vec::new();
+        for change in &entry.changes {
+            let restore = match &change.restore {
+                Restore::Set(restore) | Restore::Steps(restore) => restore,
+                Restore::Unknown | Restore::NotReversible(_) => continue,
+            };
+            let now = reported(model, &change.key);
+            let read = read_for(&change.key).filter(|_| now.is_none() && !read_done);
+            if let Some(read) = read {
+                return UndoPlan::Read(read);
+            }
+            // Two unknown values are no proof that nothing changed.
+            let unchanged = now.is_some() && now == change.after;
+            if !unchanged {
+                lines.push(words.changed_since(change, now.as_ref()));
+            }
+            actions.extend(restore.iter().cloned());
+        }
+        if lines.is_empty() {
+            return UndoPlan::Send(actions);
+        }
+        UndoPlan::Ask { lines, actions }
     }
 
     /// Newest first, worded in `language` from the typed changes.
@@ -258,6 +351,42 @@ impl History {
 
 fn is_reversible(restore: &Restore) -> bool {
     matches!(restore, Restore::Set(_) | Restore::Steps(_))
+}
+
+/// Why an entry offers no undo; `None` when it does.
+fn undo_blocker(entry: &Entry) -> Option<Text> {
+    if entry.undone {
+        return Some(Text::HistoryReasonUndone);
+    }
+    if entry
+        .changes
+        .iter()
+        .any(|change| is_reversible(&change.restore))
+    {
+        return None;
+    }
+    // Only a named action is filed without changes; nothing before it was kept.
+    let reason = match entry.changes.first().map(|change| &change.restore) {
+        Some(Restore::NotReversible(reason)) => *reason,
+        Some(Restore::Set(_) | Restore::Steps(_) | Restore::Unknown) => Text::HistoryReasonUnknown,
+        None => Text::HistoryReasonNotKept,
+    };
+    Some(reason)
+}
+
+/// Source and speaker setup values are read when their window opens, not kept up to date.
+fn read_for(key: &GroupKey) -> Option<UndoRead> {
+    match key {
+        GroupKey::Control(ControlId::SourceSetup(..)) => Some(UndoRead::SourceSetup),
+        GroupKey::Control(
+            ControlId::SpeakerLevel(_)
+            | ControlId::SpeakerDistance(_)
+            | ControlId::Crossover(_)
+            | ControlId::TactileTransducerLevel
+            | ControlId::TactileTransducerLowPass,
+        ) => Some(UndoRead::SpeakerSetup),
+        GroupKey::Control(_) | GroupKey::Hdmi(..) => None,
+    }
 }
 
 /// The first change's way back stays (its before is the group's before); steps add up.
@@ -334,25 +463,26 @@ impl Words<'_> {
     }
 
     fn undo_availability(&self, entry: &Entry) -> Result<(), String> {
-        if entry.undone {
-            return Err(self.tr(Text::HistoryReasonUndone));
+        match undo_blocker(entry) {
+            Some(reason) => Err(self.tr(reason)),
+            None => Ok(()),
         }
-        if entry
-            .changes
-            .iter()
-            .any(|change| is_reversible(&change.restore))
-        {
-            return Ok(());
-        }
-        // Only a named action is filed without changes; nothing before it was kept.
-        let reason = match entry.changes.first().map(|change| &change.restore) {
-            Some(Restore::NotReversible(reason)) => *reason,
-            Some(Restore::Set(_) | Restore::Steps(_) | Restore::Unknown) => {
-                Text::HistoryReasonUnknown
-            }
-            None => Text::HistoryReasonNotKept,
+    }
+
+    /// "Volume Main zone: now -20.0 dB, after the change -28.0 dB".
+    fn changed_since(&self, change: &Change, now: Option<&Reported>) -> String {
+        let word = |value: Option<&Reported>| match value {
+            Some(value) => self.value(&change.key, value),
+            None => self.tr(Text::HistoryValueNotKnown),
         };
-        Err(self.tr(reason))
+        format!(
+            "{}: {} {}, {} {}",
+            self.label(&change.key),
+            self.tr(Text::HistoryNow),
+            word(now),
+            self.tr(Text::HistoryAfterChange),
+            word(change.after.as_ref()),
+        )
     }
 
     fn tr(&self, text: Text) -> String {
@@ -760,10 +890,30 @@ mod tests {
         let id = file(&mut history, 0.0, volume_change(-35.0, -34.0));
         history.mark_undone(id);
         assert_eq!(history.newest_to_undo(), None);
-        let key = GroupKey::Control(ControlId::Volume(Zone::Main));
-        history.reopen(id, &[key]);
+        let restore = Action::SetVolume {
+            zone: Zone::Main,
+            decibels: -35.0,
+        };
+        history.reopen(id, &[restore]);
         assert_eq!(history.newest_to_undo(), Some(id));
         assert!(!history.entry(id).unwrap().undone);
+    }
+
+    #[test]
+    fn a_reopened_change_of_steps_keeps_the_steps_still_to_go() {
+        let mut history = History::default();
+        let id = file(&mut history, 0.0, step_change(true));
+        file(&mut history, 0.5, step_change(true));
+        file(&mut history, 1.0, step_change(true));
+        history.mark_undone(id);
+        let down = Action::StepChannelLevel {
+            channel: KnownChannel::Center,
+            up: false,
+        };
+        history.reopen(id, std::slice::from_ref(&down));
+        let entry = history.entry(id).unwrap();
+        assert!(!entry.undone);
+        assert_eq!(entry.changes[0].restore, Restore::Steps(vec![down]));
     }
 
     #[test]

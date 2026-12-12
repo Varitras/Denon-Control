@@ -298,7 +298,7 @@ impl DenonApp {
         let now = ctx.input(|input| input.time);
         let loud = self.dashboard.view.loud;
         session.receive();
-        session.tick(now, loud);
+        session.tick(now, &history_clock(), loud);
         request_repaint_at_deadline(ctx, session, now);
     }
 
@@ -310,9 +310,7 @@ impl DenonApp {
                     .show(ui, |ui| dashboard.show(ui, session.models()))
                     .inner;
                 let now = ui.input(|input| input.time);
-                let clock = chrono::Local::now()
-                    .format(HISTORY_CLOCK_FORMAT)
-                    .to_string();
+                let clock = history_clock();
                 session.dispatch(requests, now, &clock, dashboard.view.loud);
                 for (device, token) in dashboard.take_ended_history_batches() {
                     session.close_history_batch(&device, token);
@@ -606,6 +604,13 @@ impl eframe::App for DenonApp {
         self.dashboard.store_window();
         self.close();
     }
+}
+
+/// The time of day the history shows for a change sent now.
+fn history_clock() -> String {
+    chrono::Local::now()
+        .format(HISTORY_CLOCK_FORMAT)
+        .to_string()
 }
 
 /// A repaint is requested only for a reason: a deadline of a model. Everything else wakes the
