@@ -690,9 +690,20 @@ impl DeviceModel {
     }
 
     /// The history's rows, newest first; while the receiver cannot be controlled, an entry
-    /// that could be taken back says so instead.
-    pub fn history_rows(&self, language: Language, scale: VolumeScale) -> Vec<HistoryRow> {
+    /// that could be taken back says so instead. `reading` is the entry whose undo waits for its
+    /// read; it and an entry whose control waits for the receiver offer no second undo.
+    pub fn history_rows(
+        &self,
+        language: Language,
+        scale: VolumeScale,
+        reading: Option<u64>,
+    ) -> Vec<HistoryRow> {
         let mut rows = self.history.rows(language, scale, self);
+        for row in rows.iter_mut().filter(|row| row.undo.is_ok()) {
+            if let Some(waiting) = self.undo_waiting(row.id, reading) {
+                row.undo = Err(tr(language, waiting).to_owned());
+            }
+        }
         if !self.can_control() {
             let offline = tr(language, Text::HistoryNotConnected);
             for row in rows.iter_mut().filter(|row| row.undo.is_ok()) {
@@ -713,8 +724,52 @@ impl DeviceModel {
         if !self.can_control() {
             return UndoPlan::Blocked(Text::HistoryNotConnected);
         }
+        let plan = self
+            .history
+            .plan_undo(entry, language, scale, self, read_done);
+        let blocked = matches!(plan, UndoPlan::Blocked(_));
+        if !blocked && self.undo_waits_for_receiver(entry) {
+            return UndoPlan::Blocked(Text::HistoryUndoWaiting);
+        }
+        plan
+    }
+
+    /// What the undo of entry `entry` waits for, if anything; `reading` is the entry whose undo
+    /// waits for its read.
+    fn undo_waiting(&self, entry: u64, reading: Option<u64>) -> Option<Text> {
+        if reading == Some(entry) {
+            return Some(Text::HistoryUndoReading);
+        }
+        self.undo_waits_for_receiver(entry)
+            .then_some(Text::HistoryUndoWaiting)
+    }
+
+    /// Whether a control of entry `entry` still waits for the receiver: a value of its own on the
+    /// way (a dragged volume) or an undo of the same control under way. Compared now, the value
+    /// would look changed since, or already back, while the answer is still to come.
+    fn undo_waits_for_receiver(&self, entry: u64) -> bool {
         self.history
-            .plan_undo(entry, language, scale, self, read_done)
+            .reversible_changes(entry)
+            .any(|change| self.control_waits(change))
+    }
+
+    fn control_waits(&self, change: &Change) -> bool {
+        let control = change.action.control();
+        let volume_waiting = match control {
+            ControlId::Volume(zone) => self
+                .throttles
+                .get(&zone)
+                .is_some_and(|throttle| throttle.next_deadline().is_some()),
+            _ => false,
+        };
+        let undo_under_way = self.undo_runs.iter().any(|run| {
+            run.in_flight
+                .iter()
+                .map(|(_, action)| action)
+                .chain(&run.left)
+                .any(|action| group_key(action) == change.key)
+        });
+        self.pending.is_pending(control) || volume_waiting || undo_under_way
     }
 
     /// The values the undo of entry `entry` is decided on; see `History::undo_decided`.
@@ -3387,7 +3442,7 @@ mod tests {
 
     fn first_row(model: &DeviceModel, language: Language) -> crate::model::history::HistoryRow {
         model
-            .history_rows(language, VolumeScale::Decibels)
+            .history_rows(language, VolumeScale::Decibels, None)
             .remove(0)
     }
 
@@ -3584,6 +3639,26 @@ mod tests {
             plan(&model, id, false),
             UndoPlan::Blocked(Text::HistoryReasonUndone)
         );
+    }
+
+    /// While the undo of the newer entry waits for its answer, the older entry of the same
+    /// control waits too, in the plan and in its row; once answered it can be taken back.
+    #[test]
+    fn an_entry_whose_control_is_being_undone_waits() {
+        let mut model = online_model();
+        let older = muted_entry(&mut model);
+        model.tick(10.0, false);
+        let newer = confirm(&mut model, &unmute(), 10.0);
+        model.state.main.muted = Some(false);
+        let request = start(&mut model, newer, vec![mute(Zone::Main)]);
+        let waiting = UndoPlan::Blocked(Text::HistoryUndoWaiting);
+        assert_eq!(plan(&model, older, false), waiting);
+        let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+        let row = rows.iter().find(|row| row.id == older).unwrap();
+        assert_eq!(row.undo, Err("Waiting for the receiver…".to_owned()));
+        model.state.main.muted = Some(true);
+        model.on_result(request, Ok(()));
+        assert_eq!(plan(&model, older, false), UndoPlan::Send(vec![unmute()]));
     }
 
     #[test]
@@ -3828,7 +3903,7 @@ mod tests {
         let mut model = online_model();
         muted_entry(&mut model);
         let undo = |model: &DeviceModel| {
-            model.history_rows(Language::German, VolumeScale::Decibels)[0]
+            model.history_rows(Language::German, VolumeScale::Decibels, None)[0]
                 .undo
                 .clone()
         };

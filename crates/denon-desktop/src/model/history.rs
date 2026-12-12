@@ -227,6 +227,14 @@ impl History {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
+    /// The changes of entry `id` an undo sets back.
+    pub fn reversible_changes(&self, id: u64) -> impl Iterator<Item = &Change> {
+        self.entry(id)
+            .into_iter()
+            .flat_map(|entry| &entry.changes)
+            .filter(|change| is_reversible(&change.restore))
+    }
+
     /// What Ctrl+Z takes back: the newest change that is not undone and has something to set.
     pub fn newest_to_undo(&self) -> Option<u64> {
         self.entries()

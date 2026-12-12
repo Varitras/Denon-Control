@@ -983,7 +983,12 @@ impl Dashboard {
             return;
         };
         let language = self.view.language;
-        let rows = model.history_rows(language, self.view.appearance.volume_scale);
+        let reading = self
+            .pending_undo
+            .as_ref()
+            .filter(|pending| pending.device == model.name)
+            .map(|pending| pending.entry);
+        let rows = model.history_rows(language, self.view.appearance.volume_scale, reading);
         match ui::history::show(ctx, language, &rows, self.setup_window_open()) {
             HistoryAnswer::None => {}
             HistoryAnswer::Close => self.showing_history = None,
@@ -995,6 +1000,13 @@ impl Dashboard {
     /// asked about, values only a setup window reads are read first (`read_done` once they
     /// were), an entry that cannot be taken back now does nothing.
     fn undo(&mut self, model: &DeviceModel, entry: u64, read_done: bool) {
+        let waits_for_its_read = self
+            .pending_undo
+            .as_ref()
+            .is_some_and(|pending| pending.device == model.name && pending.entry == entry);
+        if waits_for_its_read {
+            return;
+        }
         let language = self.view.language;
         let scale = self.view.appearance.volume_scale;
         match model.plan_undo(language, scale, entry, read_done) {

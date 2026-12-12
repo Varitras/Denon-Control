@@ -538,6 +538,8 @@ texts! {
     Undo => ("Rückgängig", "Undo"),
     HistoryChangedSince => ("Seit dieser Änderung wurde am Receiver etwas geändert:", "Something was changed on the receiver since:"),
     HistoryUndoAnyway => ("Trotzdem rückgängig machen", "Undo anyway"),
+    HistoryUndoReading => ("Liest…", "Reading…"),
+    HistoryUndoWaiting => ("Wartet auf den Receiver…", "Waiting for the receiver…"),
     HistorySetupWindowOpen => ("Erst das Fenster Eingänge oder Lautsprecher-Setup schließen", "Close the Inputs or speaker setup window first"),
 }
 

@@ -9509,6 +9509,11 @@ fn history_an_undo_waiting_for_its_read_has_no_button() {
     click_undo(&mut harness, 0);
     start_source_read(&mut harness);
     assert_eq!(undo_buttons(&harness), 0, "waiting for the read");
+    assert!(
+        harness
+            .query_by_label(english(Text::HistoryUndoReading))
+            .is_some()
+    );
 }
 
 /// The Inputs window opened while the undo's read was under way: the undo is dropped, also
