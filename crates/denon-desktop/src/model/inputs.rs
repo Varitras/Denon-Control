@@ -354,8 +354,9 @@ pub struct InputWindow {
     pub draft: Option<InputDraft>,
     pub notes: BTreeMap<FieldKey, InputNote>,
     pub question: Option<InputQuestion>,
-    /// The read after a connector reset is shown, but nothing tells what the reset should give.
-    pub unverified_reset: bool,
+    /// A reset the read after it cannot confirm: for connectors nothing tells what the reset
+    /// should give, for names only the receiver's web interface does.
+    pub unverified_reset: Option<InputDefaults>,
     applying: Option<Applying>,
     /// A reset sent, with the number of reads the model had started then.
     reset: Option<(InputDefaults, u64)>,
@@ -391,7 +392,7 @@ impl InputWindow {
     ) -> Vec<Action> {
         if self.draft_read != Some(answered) {
             self.notes.clear();
-            self.unverified_reset = false;
+            self.unverified_reset = None;
             self.check_reset(answered, &current);
             self.draft = Some(InputDraft::new(current));
             self.draft_read = Some(answered);
@@ -479,7 +480,7 @@ impl InputWindow {
         }
         self.reset = None;
         if defaults == InputDefaults::Assignment {
-            self.unverified_reset = true;
+            self.unverified_reset = Some(defaults);
             return;
         }
         for row in current {
@@ -834,7 +835,7 @@ mod tests {
         source_mut(&mut state, AUX2).name = Some(format!("{:<16}", AUX2.token()));
         let _ = window.follow(2, input_rows(&state, Some(&page())), |_| false);
         assert!(window.notes.is_empty(), "{:?}", window.notes);
-        assert!(!window.unverified_reset);
+        assert_eq!(window.unverified_reset, None);
     }
 
     /// A read that began before the reset shows the names before it.
@@ -849,14 +850,24 @@ mod tests {
         assert!(window.notes.is_empty(), "checked once");
     }
 
+    /// The page with the receiver's own names could not be read after a name reset: no name was
+    /// marked and nothing said the reset went unchecked.
+    #[test]
+    fn a_name_reset_without_the_page_is_reported_as_unverified() {
+        let mut window = reset_window(InputDefaults::Names);
+        let _ = window.follow(2, input_rows(&renamed(), None), |_| false);
+        assert!(window.notes.is_empty());
+        assert_eq!(window.unverified_reset, Some(InputDefaults::Names));
+    }
+
     /// The factory connectors are not known, so the read after the reset cannot confirm it.
     #[test]
     fn an_assignment_reset_is_reported_as_unverified() {
         let mut window = reset_window(InputDefaults::Assignment);
         let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
-        assert!(window.unverified_reset);
+        assert_eq!(window.unverified_reset, Some(InputDefaults::Assignment));
         assert!(window.notes.is_empty());
         let _ = window.follow(3, input_rows(&renamed(), Some(&page())), |_| false);
-        assert!(!window.unverified_reset, "until the next read");
+        assert_eq!(window.unverified_reset, None, "until the next read");
     }
 }

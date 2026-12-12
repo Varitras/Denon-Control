@@ -306,6 +306,7 @@ texts! {
     InputsNotTaken => ("Nicht übernommen", "Not taken"),
     InputsChangedOnReceiver => ("Am Receiver geändert", "Changed on the receiver"),
     InputsNotReset => ("Nicht zurückgesetzt", "Not reset"),
+    InputsNamesResetUnverified => ("Ob der Receiver die Namen zurückgesetzt hat, lässt sich ohne seine Weboberfläche nicht prüfen.", "Whether the receiver reset the names cannot be checked without its web interface."),
     InputsResetUnverified => ("Ob der Receiver die Anschlüsse zurückgesetzt hat, lässt sich nicht prüfen.", "Whether the receiver reset the connectors cannot be checked."),
     InputsNameEmpty => ("Name fehlt", "Name missing"),
     InputsNameTooLong => ("Höchstens 16 Zeichen", "16 characters at most"),

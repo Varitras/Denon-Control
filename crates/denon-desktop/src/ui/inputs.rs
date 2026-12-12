@@ -126,8 +126,14 @@ fn content(
     if page.is_none() {
         notice_line(ui, tr(language, Text::InputsNoPage));
     }
-    if window.unverified_reset {
-        notice_line(ui, tr(language, Text::InputsResetUnverified));
+    match window.unverified_reset {
+        Some(InputDefaults::Assignment) => {
+            notice_line(ui, tr(language, Text::InputsResetUnverified));
+        }
+        Some(InputDefaults::Names) => {
+            notice_line(ui, tr(language, Text::InputsNamesResetUnverified));
+        }
+        None => {}
     }
     // The smallest app window is lower than a full table and the buttons under it: the table
     // takes what the rest of the window left in the last frame.
