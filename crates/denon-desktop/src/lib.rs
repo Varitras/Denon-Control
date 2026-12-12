@@ -182,13 +182,13 @@ struct UndoQuestion {
     actions: Vec<Action>,
 }
 
-/// An undo planned again once `read` answered: a source setup read counts as answered once
-/// the model holds the answer of a read numbered above `answered_before`.
+/// An undo planned again once its own read, numbered `read_number`, answered. The app starts
+/// that read after the frame that asked for it, so it is the model's next one.
 struct PendingUndo {
     device: String,
     entry: u64,
     read: UndoRead,
-    answered_before: u64,
+    read_number: u64,
 }
 
 /// Ctrl+Z takes back the newest change.
@@ -990,15 +990,21 @@ impl Dashboard {
             }
             UndoPlan::Read(read) => {
                 let device = Some(model.name.clone());
-                match read {
-                    UndoRead::SourceSetup => self.input_setup_read_requested = device,
-                    UndoRead::SpeakerSetup => self.speaker_setup_read_requested = device,
-                }
+                let started = match read {
+                    UndoRead::SourceSetup => {
+                        self.input_setup_read_requested = device;
+                        model.input_setup_reads()
+                    }
+                    UndoRead::SpeakerSetup => {
+                        self.speaker_setup_read_requested = device;
+                        model.speaker_setup_reads()
+                    }
+                };
                 self.pending_undo = Some(PendingUndo {
                     device: model.name.clone(),
                     entry,
                     read,
-                    answered_before: model.input_setup_answered(),
+                    read_number: started + 1,
                 });
             }
             UndoPlan::Blocked(_) => {}
@@ -1025,25 +1031,37 @@ impl Dashboard {
         });
     }
 
-    /// Plans a pending undo again once its read answered, failed reads included: the question
-    /// then says the value is unknown. The read starts after the frame that asked for it, so a
-    /// speaker setup still reading is the undo's own read.
+    /// Plans a pending undo again once its own read answered, failed reads included: the
+    /// question then says the value is unknown. A setup window opened meanwhile, or a later
+    /// read that replaced the undo's own, drops the undo: the window's draft would go stale
+    /// under it, and a later read is no answer to this Ctrl+Z.
     fn resume_undo(&mut self, devices: &[DeviceModel]) {
         let Some(pending) = &self.pending_undo else {
             return;
         };
-        let Some(model) = devices.iter().find(|model| model.name == pending.device) else {
+        let model = devices.iter().find(|model| model.name == pending.device);
+        let Some(model) = model.filter(|_| !self.setup_window_open()) else {
             self.pending_undo = None;
             return;
         };
-        let answered = match pending.read {
-            UndoRead::SourceSetup => model.input_setup_answered() > pending.answered_before,
-            UndoRead::SpeakerSetup => !matches!(
-                model.speaker_setup_details,
-                None | Some(SpeakerSetupDetails::Reading)
+        let (started, answered) = match pending.read {
+            UndoRead::SourceSetup => (
+                model.input_setup_reads(),
+                model.input_setup_answered() == pending.read_number,
+            ),
+            UndoRead::SpeakerSetup => (
+                model.speaker_setup_reads(),
+                !matches!(
+                    model.speaker_setup_details,
+                    None | Some(SpeakerSetupDetails::Reading)
+                ),
             ),
         };
-        if !answered {
+        if started > pending.read_number {
+            self.pending_undo = None;
+            return;
+        }
+        if started < pending.read_number || !answered {
             return;
         }
         let entry = pending.entry;

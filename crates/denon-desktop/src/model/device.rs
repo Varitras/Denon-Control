@@ -160,6 +160,8 @@ pub struct DeviceModel {
     input_setup_reread: bool,
     /// A reconnect emptied a speaker setup that was read; see `take_speaker_setup_reread`.
     speaker_setup_reread: bool,
+    /// The number of speaker setup reads started; see `start_speaker_setup_read`.
+    speaker_setup_reads: u64,
     /// Read on demand only; `None` while the library dialog is closed.
     pub library: Option<LibraryView>,
     /// The library dialog's Sources tab; `None` while it is not shown.
@@ -213,6 +215,7 @@ impl DeviceModel {
             input_setup_answered: 0,
             input_setup_reread: false,
             speaker_setup_reread: false,
+            speaker_setup_reads: 0,
             library: None,
             sources: None,
             favourites_change: None,
@@ -332,6 +335,18 @@ impl DeviceModel {
         if preset_known && self.speaker_setup_details.is_some() {
             self.speaker_setup_reread = true;
         }
+    }
+
+    /// Starts a speaker setup read; returns its number. Its answer replaces the details.
+    pub fn start_speaker_setup_read(&mut self) -> u64 {
+        self.speaker_setup_reads += 1;
+        self.speaker_setup_details = Some(SpeakerSetupDetails::Reading);
+        self.speaker_setup_reads
+    }
+
+    /// The number of speaker setup reads started so far.
+    pub fn speaker_setup_reads(&self) -> u64 {
+        self.speaker_setup_reads
     }
 
     /// The state of the Inputs read.

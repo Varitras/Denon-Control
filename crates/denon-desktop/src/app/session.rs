@@ -217,7 +217,7 @@ impl Session {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
-        model.speaker_setup_details = Some(SpeakerSetupDetails::Reading);
+        model.start_speaker_setup_read();
         if let Err(error) = self.bridge.read_speaker_setup(device) {
             tracing::warn!(%device, ?error, "speaker setup read not handed to the bridge");
             model.speaker_setup_details = Some(SpeakerSetupDetails::Failed);
