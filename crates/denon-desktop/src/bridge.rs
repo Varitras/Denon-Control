@@ -116,6 +116,8 @@ enum Work {
         command: Command,
     },
     ReadDiracSlots,
+    /// Answered by no message: the values arrive as events.
+    RefreshHdmi,
     ReadSpeakerSetup,
     ReadInputSetup(u64),
     SetInputDefaults(InputDefaults, u64),
@@ -289,6 +291,11 @@ impl Bridge {
         command: PlaybackCommand,
     ) -> Result<(), SubmitError> {
         self.queue(device, Work::Playback { request, command })
+    }
+
+    /// Asks the core for a read of the TVs and the HDMI signal; the values arrive as events.
+    pub fn refresh_hdmi(&self, device: &str) -> Result<(), SubmitError> {
+        self.queue(device, Work::RefreshHdmi)
     }
 
     /// Reads the Dirac slots with their channel gains and delays; the answer arrives as
@@ -482,6 +489,12 @@ async fn run_job(job: Job, outbox: Outbox) {
             result: load_cover(&url).await,
             url,
         },
+        Work::RefreshHdmi => {
+            if let Err(error) = job.handle.refresh_hdmi_information().await {
+                tracing::warn!(device = %job.device, %error, "HDMI read refused");
+            }
+            return;
+        }
         Work::ReadDiracSlots => BridgeMessage::DiracSlots {
             device: job.device,
             result: job.handle.read_dirac_slots().await,

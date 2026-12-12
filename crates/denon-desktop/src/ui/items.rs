@@ -89,6 +89,7 @@ fn section_look(id: SectionId, as_card: bool) -> SectionLook {
         | SectionId::NowPlaying
         | SectionId::Queue
         | SectionId::Signal
+        | SectionId::Hdmi
         | SectionId::Device => SectionLook::Card,
     }
 }
@@ -175,6 +176,7 @@ fn section_title(id: SectionId, names_listen: bool, as_card: bool) -> Option<Tex
         SectionId::NowPlaying => Some(Text::NowPlaying),
         SectionId::Queue => Some(Text::Queue),
         SectionId::Signal => Some(Text::Signal),
+        SectionId::Hdmi => Some(Text::HdmiCard),
         SectionId::Device => Some(Text::Device),
         SectionId::SoundDetails => Some(Text::SoundDetails),
         SectionId::TrackDetails => Some(Text::TrackDetails),
@@ -403,6 +405,7 @@ pub fn draw_item(
         ItemId::Dimmer => device_settings::dimmer_row(ui, model, language, actions),
         ItemId::AutoStandby => device_settings::auto_standby_row(ui, model, language, actions),
         ItemId::DiracFilter | ItemId::SignalChip(_) | ItemId::EcoChip => {}
+        ItemId::HdmiTelevision | ItemId::HdmiSignal(_) | ItemId::HdmiSetting(_) => {}
     }
 }
 

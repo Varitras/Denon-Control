@@ -86,13 +86,13 @@ pub fn confirm(ctx: &Context, language: Language, question: &LibraryQuestion) ->
         LibraryQuestion::SwitchAndPlay(_) | LibraryQuestion::SwitchAndPlayEntry { .. } => {
             Question {
                 id: SWITCH_CONFIRMATION_ID,
-                text: Text::SwitchToNetAndPlay,
+                text: tr(language, Text::SwitchToNetAndPlay).to_owned(),
                 confirm: Text::SwitchAndPlay,
             }
         }
         LibraryQuestion::Remove(_) => Question {
             id: REMOVE_CONFIRMATION_ID,
-            text: Text::RemoveFavouriteQuestion,
+            text: tr(language, Text::RemoveFavouriteQuestion).to_owned(),
             confirm: Text::RemoveFavouriteConfirm,
         },
     };

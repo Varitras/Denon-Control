@@ -4317,6 +4317,7 @@ fn the_last_visible_chip_cannot_be_clicked_away() {
     ] {
         hide(&mut harness, &CustomKey::Tab(tab));
     }
+    hide(&mut harness, &CustomKey::Section(SectionId::Hdmi));
     for value in [
         SignalValue::SampleRate,
         SignalValue::ChannelLayout,

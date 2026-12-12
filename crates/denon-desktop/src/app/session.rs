@@ -259,6 +259,19 @@ impl Session {
         }
     }
 
+    /// Some part of the device's TV and HDMI card was drawn: a due read goes to the core.
+    pub fn hdmi_card_drawn(&mut self, device: &str, now: f64) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        if !model.wants_hdmi_refresh(now) {
+            return;
+        }
+        if let Err(error) = self.bridge.refresh_hdmi(device) {
+            tracing::warn!(%device, ?error, "HDMI read not handed to the bridge");
+        }
+    }
+
     /// Starts a read of the device's Dirac slots; the model shows it as reading meanwhile.
     pub fn read_dirac_slots(&mut self, device: &str) {
         let Some(model) = model_named(&mut self.models, device) else {

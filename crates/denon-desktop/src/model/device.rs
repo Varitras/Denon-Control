@@ -3,18 +3,21 @@
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
+use std::time::SystemTime;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
-    Error, Event, HEOS_REPLY_DEADLINE, InputSetupRead, KnownSoundMode, KnownSoundModeCategory,
-    KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress,
-    QUICK_SELECT_SLOTS, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
-    SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
-    is_directly_settable, menu_sound_mode, selection_deadline,
+    Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, InputSetupRead, KnownSoundMode,
+    KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
+    MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QuietRefusal, ReceiverState,
+    Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerLayout, Zone,
+    Zone2Channel, Zone2Setting, Zone2Settings, is_directly_settable, menu_sound_mode,
+    selection_deadline,
 };
 
 use super::action::{Action, ControlId, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
+use super::hdmi::PeriodicRead;
 use super::library::LibraryView;
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
@@ -144,6 +147,9 @@ pub struct DeviceModel {
     pub capabilities: Option<Capabilities>,
     /// The core still reads the speaker map on this connection.
     pub speaker_map_expected: bool,
+    /// How the core's HDMI reads of this connection went.
+    pub hdmi_read: HdmiRead,
+    hdmi_periodic: PeriodicRead,
     pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
     notice: Option<Notice>,
@@ -174,6 +180,8 @@ impl DeviceModel {
             state: ReceiverState::default(),
             capabilities: None,
             speaker_map_expected: false,
+            hdmi_read: HdmiRead::default(),
+            hdmi_periodic: PeriodicRead::default(),
             pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
             notice: None,
@@ -199,6 +207,7 @@ impl DeviceModel {
         self.state = snapshot.state;
         self.capabilities = snapshot.capabilities;
         self.speaker_map_expected = snapshot.speaker_map_expected;
+        self.hdmi_read = snapshot.hdmi_read;
         self.set_connection(snapshot.connection);
     }
 
@@ -215,9 +224,14 @@ impl DeviceModel {
             self.progress_anchor = None;
         }
         match event {
-            Event::Changed(_) | Event::StateReset | Event::HdmiRead => {
+            Event::Changed(_) | Event::StateReset => {
                 self.resync(snapshot());
                 self.end_queue_waits();
+            }
+            // A round that found the same values changes nothing else, but ends a stale mark.
+            Event::HdmiRead => {
+                self.resync(snapshot());
+                self.hdmi_periodic.result_arrived();
             }
             Event::Connection(connection) => self.set_connection(*connection),
             Event::SpeakerMapExpected(expected) => self.speaker_map_expected = *expected,
@@ -451,6 +465,7 @@ impl DeviceModel {
     /// the volumes whose throttle interval is over; the caller sends them and reports each
     /// result under the returned request id.
     pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
+        self.hdmi_periodic.tick();
         self.expire_stale(now);
         self.anchor_progress(now);
         let zones: Vec<Zone> = self.throttles.keys().copied().collect();
@@ -476,7 +491,26 @@ impl DeviceModel {
             .into_iter()
             .chain(flushes)
             .chain(progress_step)
+            .chain(self.hdmi_periodic.next_deadline())
             .reduce(f64::min)
+    }
+
+    /// Called for a frame that drew some part of the TV and HDMI card: true when a read is due
+    /// (`HDMI_PERIODIC`), the receiver is online and its model answers the reads.
+    pub fn wants_hdmi_refresh(&mut self, now: f64) -> bool {
+        let online = self.connection == ConnectionState::Online;
+        let allowed = online && self.hdmi_read.offered != HdmiOffered::NotOffered;
+        self.hdmi_periodic.wants(now, allowed)
+    }
+
+    /// When the values shown were last read, while the last read could not renew them.
+    pub fn hdmi_stale_since(&self) -> Option<SystemTime> {
+        self.hdmi_read.read_at.filter(|_| self.hdmi_read.failed)
+    }
+
+    /// The TV and signal parts; a model that left the first read unanswered has none.
+    pub fn shows_hdmi_blocks(&self) -> bool {
+        self.hdmi_read.offered != HdmiOffered::NotOffered
     }
 
     /// The position to show at `now`: the reported one, advanced locally while playing.

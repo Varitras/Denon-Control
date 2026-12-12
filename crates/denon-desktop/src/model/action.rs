@@ -4,16 +4,18 @@ use std::ops::RangeInclusive;
 
 use denon_core::{
     BrowseEntry, CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
-    DeviceDetailKind, Error, InputField, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS,
-    LibraryItem, MAXIMUM_DISTANCE_RAW, PlaybackCommand, ProtocolError, QueueCommand, QueueMode,
-    QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS,
-    SoundDetail, SoundDetailKind, SoundMode, Source, SourceName, TACTILE_LEVEL_DECIBELS, Volume,
-    ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting,
-    Zone2SettingKind, check_step, check_volume,
+    DeviceDetailKind, Error, HdcpSetting, InputField, KnownAutoStandby, KnownChannel,
+    KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS,
+    LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, PlaybackCommand, ProtocolError, QueueCommand,
+    QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
+    SETTABLE_ZONE2_SETTINGS, SignalFormat, SoundDetail, SoundDetailKind, SoundMode, Source,
+    SourceName, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
+    ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
+    check_volume,
 };
 
 use super::device::DeviceModel;
+use super::hdmi::HdmiSettingKind;
 use super::inputs::InputValue;
 use super::library::LibraryChange;
 use super::pending::RequestId;
@@ -129,6 +131,17 @@ pub enum Action {
         source: KnownSource,
         value: InputValue,
     },
+    SetHdcp {
+        source: KnownSource,
+        setting: HdcpSetting,
+    },
+    SetSignalFormat {
+        source: KnownSource,
+        format: SignalFormat,
+    },
+    /// The TV and HDMI card was drawn; the dashboard takes it and the app asks the core for a
+    /// read when one is due. It never reaches a device as a command.
+    RefreshHdmi,
 }
 
 /// One `CV<ch> UP`/`DOWN` step.
@@ -179,6 +192,9 @@ pub enum ControlId {
     QueueLoad,
     /// One field of one source in the Inputs window.
     SourceSetup(KnownSource, InputField),
+    HdmiSetting(HdmiSettingKind),
+    /// Never registered: `RefreshHdmi` does not reach `DeviceModel::submit`.
+    HdmiRead,
 }
 
 impl Action {
@@ -254,13 +270,21 @@ impl Action {
             | Self::OpenLibrary => ControlId::Library,
             Self::Queue(_) => ControlId::Queue,
             Self::ExtendQueue => ControlId::QueueLoad,
+            Self::SetHdcp { .. } => ControlId::HdmiSetting(HdmiSettingKind::Hdcp),
+            Self::SetSignalFormat { .. } => ControlId::HdmiSetting(HdmiSettingKind::SignalFormat),
+            Self::RefreshHdmi => ControlId::HdmiRead,
         }
     }
 
-    /// A preset switch replaces the whole speaker setup, possibly without the Dirac filter, so
-    /// the dashboard asks first.
+    /// A preset switch replaces the whole speaker setup, possibly without the Dirac filter, and
+    /// an HDCP or 4K/8K format change can black out the picture, so the dashboard asks first.
     pub fn needs_confirmation(&self) -> bool {
-        matches!(self, Self::SetDeviceDetail(DeviceDetail::SpeakerPreset(_)))
+        matches!(
+            self,
+            Self::SetDeviceDetail(DeviceDetail::SpeakerPreset(_))
+                | Self::SetHdcp { .. }
+                | Self::SetSignalFormat { .. }
+        )
     }
 
     /// A slider drag produces many absolute volumes; the sender throttles them and the core
@@ -423,8 +447,17 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
         | Action::AddFavourite
         | Action::RemoveFavourite(_)
         | Action::OpenLibrary
+        | Action::RefreshHdmi
         | Action::Queue(_)
         | Action::ExtendQueue => return Err(Refusal::Unsupported),
+        Action::SetHdcp { source, setting } => Command::SetSourceHdcp {
+            source: Source::Known(*source),
+            setting: setting.clone(),
+        },
+        Action::SetSignalFormat { source, format } => Command::SetSourceSignalFormat {
+            source: Source::Known(*source),
+            format: format.clone(),
+        },
         Action::ToneControl(on) => Command::ToneControl(*on),
         Action::Bass(decibels) => Command::Bass(*decibels),
         Action::Treble(decibels) => Command::Treble(*decibels),

@@ -12,6 +12,7 @@ use super::device_details::{
     DEVICE_KINDS, DetailRow, SIGNAL_KINDS, device_detail_rows, label as device_detail_label,
     signal_detail_rows,
 };
+use super::hdmi::{HdmiSettingKind, HdmiSignalRow, setting_rows, signal_rows};
 use super::sound_details::{label as sound_detail_label, sound_detail_rows};
 use super::zone2_settings::{zone2_setting_rows, zone2_steppers};
 use crate::text::Text;
@@ -159,6 +160,10 @@ pub enum ItemId {
     AutoStandby,
     EcoChip,
     Service(ServiceKind),
+    /// Every TV on the HDMI outputs, one block each.
+    HdmiTelevision,
+    HdmiSignal(HdmiSignalRow),
+    HdmiSetting(HdmiSettingKind),
 }
 
 /// A card or a sub-section inside one.
@@ -179,12 +184,13 @@ pub enum SectionId {
     Signal,
     InputSignal,
     ActiveSpeakers,
+    Hdmi,
     Device,
 }
 
 impl SectionId {
     #[cfg(test)]
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::SignalLine,
         Self::MainZone,
         Self::Zone2,
@@ -200,6 +206,7 @@ impl SectionId {
         Self::Signal,
         Self::InputSignal,
         Self::ActiveSpeakers,
+        Self::Hdmi,
         Self::Device,
     ];
 }
@@ -282,6 +289,8 @@ fn item_payload(item: &ItemId) -> Option<String> {
         ItemId::DeviceDetail(kind) => Some(snake_case(kind)),
         ItemId::Zone2Setting(kind) => Some(snake_case(kind)),
         ItemId::Service(kind) => Some(snake_case(kind)),
+        ItemId::HdmiSignal(row) => Some(snake_case(row)),
+        ItemId::HdmiSetting(kind) => Some(snake_case(kind)),
         _ => None,
     }
 }
@@ -436,7 +445,10 @@ fn columns(model: &DeviceModel, tab: DashboardTab, scope: LayoutScope) -> Vec<Ve
                 .collect(),
         ],
         DashboardTab::Sound => vec![vec![sound_section(model, scope)], Vec::new()],
-        DashboardTab::Signal => vec![vec![signal_section(model, scope)], Vec::new()],
+        DashboardTab::Signal => vec![
+            vec![signal_section(model, scope), hdmi_section(model, scope)],
+            Vec::new(),
+        ],
         DashboardTab::Zone2 => vec![vec![zone_section(model, Zone::Zone2, scope)], Vec::new()],
         DashboardTab::Device => vec![vec![device_section(model, scope)], Vec::new()],
         // Built from the collected parts of the other tabs, not from the receiver.
@@ -664,6 +676,37 @@ fn signal_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     Section::new(SectionId::Signal, items).with_subsections(grids)
 }
 
+/// The TV and signal parts unless the model left the first read unanswered, then the playing
+/// source's settings.
+fn hdmi_section(model: &DeviceModel, scope: LayoutScope) -> Section {
+    let blocks = model
+        .shows_hdmi_blocks()
+        .then(|| {
+            std::iter::once(ItemId::HdmiTelevision).chain(
+                signal_rows(&model.state.hdmi.signal)
+                    .into_iter()
+                    .map(ItemId::HdmiSignal),
+            )
+        })
+        .into_iter()
+        .flatten();
+    let settings = setting_rows(model)
+        .into_iter()
+        .map(|row| ItemId::HdmiSetting(row.kind));
+    let now: Vec<ItemId> = blocks.chain(settings).collect();
+    let items = match scope {
+        LayoutScope::Now => now,
+        LayoutScope::Possible | LayoutScope::NowAndPossible => with_missing(now, every_hdmi_item()),
+    };
+    Section::new(SectionId::Hdmi, items)
+}
+
+fn every_hdmi_item() -> impl Iterator<Item = ItemId> {
+    std::iter::once(ItemId::HdmiTelevision)
+        .chain(HdmiSignalRow::ALL.map(ItemId::HdmiSignal))
+        .chain(HdmiSettingKind::ALL.map(ItemId::HdmiSetting))
+}
+
 /// The Device card shows its settings before its chips.
 fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let (settable, read_only) = split_by_control(device_detail_rows(&model.state.device));
@@ -768,6 +811,7 @@ fn section_name(section: SectionId) -> Text {
         SectionId::Signal => Text::Signal,
         SectionId::InputSignal => Text::InputSignal,
         SectionId::ActiveSpeakers => Text::ActiveSpeakers,
+        SectionId::Hdmi => Text::HdmiCard,
         SectionId::Device => Text::Device,
     }
 }
@@ -817,6 +861,9 @@ fn item_name(item: &ItemId) -> PartName {
         ItemId::AutoStandby => Text::AutoStandby,
         ItemId::EcoChip => Text::EcoMode,
         ItemId::Service(kind) => service_name(*kind),
+        ItemId::HdmiTelevision => Text::Television,
+        ItemId::HdmiSignal(row) => row.label(),
+        ItemId::HdmiSetting(kind) => kind.label(),
     };
     PartName::Text(text)
 }
@@ -899,6 +946,7 @@ fn every_item() -> Vec<ItemId> {
     items.extend(DeviceDetailKind::ALL.map(ItemId::DeviceDetail));
     items.extend(Zone2Row::ALL.map(ItemId::Zone2Setting));
     items.extend(ServiceKind::ALL.map(ItemId::Service));
+    items.extend(every_hdmi_item());
     items
 }
 
