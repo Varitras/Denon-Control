@@ -814,6 +814,7 @@ impl Dashboard {
         };
         let Some(model) = devices.iter().find(|model| &model.name == name) else {
             self.showing_inputs = None;
+            self.input_window.close();
             return Vec::new();
         };
         let response = ui::inputs::show(ctx, self.view.language, model, &mut self.input_window);
@@ -840,7 +841,7 @@ impl Dashboard {
         if response.closed {
             self.showing_inputs = None;
             self.input_setup_closed = Some(model.name.clone());
-            self.input_window.end_apply();
+            self.input_window.close();
         }
         let ended = self.input_window.take_ended_batches();
         self.ended_history_batches
@@ -938,7 +939,11 @@ impl Dashboard {
             || self.showing_settings
             || self.app_dialog_open
             || self.showing_library.is_some()
-            || self.input_window.question.is_some()
+            || self.inputs_question_open()
+    }
+
+    fn inputs_question_open(&self) -> bool {
+        self.showing_inputs.is_some() && self.input_window.question.is_some()
     }
 
     /// The Inputs or speaker setup window is open: its draft was read before an undo would

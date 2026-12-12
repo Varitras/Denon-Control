@@ -559,14 +559,21 @@ impl InputWindow {
         std::mem::take(&mut self.ended_batches)
     }
 
-    /// Ends the apply in progress and hands its history batch to `take_ended_batches`; also
-    /// when the window closes. What is sent stays on its way.
+    /// Ends the apply in progress and hands its history batch to `take_ended_batches`. What is
+    /// sent stays on its way.
     pub fn end_apply(&mut self) {
         let batch = self
             .applying
             .take()
             .and_then(|applying| applying.history_batch);
         self.ended_batches.extend(batch);
+    }
+
+    /// The window closed: Apply ends and no question outlives it. A confirmed Discard or Stop
+    /// closes with its question still set.
+    pub fn close(&mut self) {
+        self.question = None;
+        self.end_apply();
     }
 
     /// A reset was sent after the model had started `reads_started` reads; the next read
@@ -1026,6 +1033,16 @@ mod tests {
         }
         assert!(!window.ask_to_close());
         assert_eq!(window.question, Some(InputQuestion::Discard));
+    }
+
+    #[test]
+    fn closing_leaves_no_question_and_ends_apply() {
+        let mut window = applying_two_levels();
+        assert!(!window.ask_to_close());
+        window.stop();
+        window.close();
+        assert_eq!(window.question, None);
+        assert!(!window.is_applying());
     }
 
     /// The receiver's names as the page gives them, with AUX2 renamed to "Player".
