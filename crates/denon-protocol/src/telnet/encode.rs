@@ -5,6 +5,7 @@ use super::parse::{FIRST_SUBWOOFER, OFF, ON, SOURCE_DELETED, SOURCE_IN_USE, STAN
 use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, StateChange, Zone};
 use crate::command::{Command, QueryTarget};
 use crate::device_detail::SETTABLE_DEVICE_DETAILS;
+use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
 use crate::level::LEVEL_ZERO;
 use crate::sound_detail::SETTABLE_SOUND_DETAILS;
 use crate::sound_mode_menu::is_directly_settable;
@@ -194,6 +195,8 @@ fn requirement(command: &Command) -> Option<Requirement> {
             | QueryTarget::SourceLevels
             | QueryTarget::SourceHdcp
             | QueryTarget::SourceSignalFormats
+            | QueryTarget::HdmiTelevision(..)
+            | QueryTarget::HdmiSignal(_)
             | QueryTarget::QuickSelect
             | QueryTarget::Firmware
             | QueryTarget::DynamicEq
@@ -307,6 +310,8 @@ impl QueryTarget {
             Self::SourceLevels => "SSSLV ?",
             Self::SourceHdcp => "SSHDC ?",
             Self::SourceSignalFormats => "SS48K ?",
+            Self::HdmiTelevision(output, field) => television_query(*output, *field),
+            Self::HdmiSignal(field) => signal_query(*field),
             Self::QuickSelect => "MSQUICK ?",
             Self::Firmware => "SSINFFRM ?",
             Self::DynamicEq => "PSDYNEQ ?",
@@ -599,6 +604,32 @@ fn require_known(source: &Source) -> Result<(), ProtocolError> {
     match source {
         Source::Known(_) => Ok(()),
         Source::Unknown(_) => Err(unsupported(SOURCE_NOT_IN_SHEET)),
+    }
+}
+
+/// Each field has its own query; the space before `?` is required (2026-12-12).
+fn television_query(output: HdmiOutput, field: HdmiTelevisionField) -> &'static str {
+    match (output, field) {
+        (HdmiOutput::One, HdmiTelevisionField::Interface) => "SSINFMO1INT ?",
+        (HdmiOutput::One, HdmiTelevisionField::Hdr) => "SSINFMO1HDR ?",
+        (HdmiOutput::One, HdmiTelevisionField::Resolutions) => "SSINFMO1RES ?",
+        (HdmiOutput::One, HdmiTelevisionField::Features) => "SSINFMO1FEA ?",
+        (HdmiOutput::One, HdmiTelevisionField::MaxFrl) => "SSINFMO1MFR ?",
+        (HdmiOutput::Two, HdmiTelevisionField::Interface) => "SSINFMO2INT ?",
+        (HdmiOutput::Two, HdmiTelevisionField::Hdr) => "SSINFMO2HDR ?",
+        (HdmiOutput::Two, HdmiTelevisionField::Resolutions) => "SSINFMO2RES ?",
+        (HdmiOutput::Two, HdmiTelevisionField::Features) => "SSINFMO2FEA ?",
+        (HdmiOutput::Two, HdmiTelevisionField::MaxFrl) => "SSINFMO2MFR ?",
+    }
+}
+
+fn signal_query(field: HdmiSignalField) -> &'static str {
+    match field {
+        HdmiSignalField::Hdr => "SSINFSIGHDR ?",
+        HdmiSignalField::ColourSpace => "SSINFSIGCOS ?",
+        HdmiSignalField::PixelDepth => "SSINFSIGPIX ?",
+        HdmiSignalField::Colorimetry => "SSINFSIGECI ?",
+        HdmiSignalField::Frl => "SSINFSIGFRL ?",
     }
 }
 

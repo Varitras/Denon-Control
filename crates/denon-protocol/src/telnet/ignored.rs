@@ -96,6 +96,30 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSSLV END", "end marker of the source level list"),
     ("SSHDC END", "end marker of the source HDCP list"),
     ("SS48K END", "end marker of the source 4K/8K format list"),
+    (
+        "SSINFAISSTS ",
+        "audio input status digits sent with the HDMI information page; meaning unknown",
+    ),
+    (
+        "SSINFSIGGMS ",
+        "HDMI signal field always 00000000 in every reading; meaning unknown",
+    ),
+    (
+        "SYSDV",
+        "video resolution lines sent with the HDMI information page; SSINFSIGRES carries them",
+    ),
+    (
+        "SYHDMIDIAG",
+        "HDMI diagnosis list of the information page; not shown",
+    ),
+    (
+        "SYHDDEDI",
+        "per-source list sent with the HDMI information page; meaning unknown",
+    ),
+    (
+        "SSINFINA ",
+        "line sent with the HDMI information page; meaning unknown",
+    ),
     ("SSSDESTP ", "follows the distance list; meaning unknown"),
     ("SSSWO ", PRESET_SWITCH_SETUP),
     ("SSTTL", "mirror of the SSLEV setup levels, same values"),

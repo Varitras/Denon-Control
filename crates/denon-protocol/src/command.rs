@@ -3,6 +3,7 @@ use crate::change::{
     KnownSoundModeCategory, SleepTimer, SoundMode, Source, StateChange, Zone,
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
+use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::source_setup::{
     Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode, SourceName,
@@ -197,6 +198,10 @@ pub enum QueryTarget {
     SourceLevels,
     SourceHdcp,
     SourceSignalFormats,
+    /// One field of the TV on an output (`SSINFMO1RES ?`).
+    HdmiTelevision(HdmiOutput, HdmiTelevisionField),
+    /// One field of the HDMI signal (`SSINFSIGCOS ?`).
+    HdmiSignal(HdmiSignalField),
     QuickSelect,
     Firmware,
     DynamicEq,
@@ -250,6 +255,9 @@ pub enum ChangeFamily {
     SourceLevel,
     SourceHdcp,
     SourceSignalFormat,
+    /// A resolution list is completed by its `END` line.
+    HdmiTelevision(HdmiOutput, HdmiTelevisionField),
+    HdmiSignal(HdmiSignalField),
     Firmware,
     DynamicEq,
     DynamicVolume,
@@ -279,6 +287,10 @@ pub enum ChangeFamily {
 impl ChangeFamily {
     pub fn contains(self, change: &StateChange) -> bool {
         match (self, change) {
+            (Self::HdmiTelevision(wanted, field), change) => {
+                television_field(change).is_some_and(|answer| answer == (wanted, field))
+            }
+            (Self::HdmiSignal(field), change) => signal_field(change) == Some(field),
             (Self::SystemPower, StateChange::SystemPower { .. }) => true,
             (Self::ZonePower(wanted), StateChange::ZonePower { zone, .. })
             | (Self::ZoneVolume(wanted), StateChange::ZoneVolume { zone, .. })
@@ -427,6 +439,8 @@ impl QueryTarget {
             Self::SourceLevels => ChangeFamily::SourceLevel,
             Self::SourceHdcp => ChangeFamily::SourceHdcp,
             Self::SourceSignalFormats => ChangeFamily::SourceSignalFormat,
+            Self::HdmiTelevision(output, field) => ChangeFamily::HdmiTelevision(output, field),
+            Self::HdmiSignal(field) => ChangeFamily::HdmiSignal(field),
             Self::QuickSelect => ChangeFamily::QuickSelect(Zone::Main),
             Self::Firmware => ChangeFamily::Firmware,
             Self::DynamicEq => ChangeFamily::DynamicEq,
@@ -598,4 +612,29 @@ impl Command {
             _ => None,
         }
     }
+}
+
+/// The output and field a TV line answers.
+fn television_field(change: &StateChange) -> Option<(HdmiOutput, HdmiTelevisionField)> {
+    let answer = match change {
+        StateChange::HdmiInterface { output, .. } => (*output, HdmiTelevisionField::Interface),
+        StateChange::HdmiTelevisionHdr { output, .. } => (*output, HdmiTelevisionField::Hdr),
+        StateChange::HdmiResolutionsEnd { output } => (*output, HdmiTelevisionField::Resolutions),
+        StateChange::HdmiFeatures { output, .. } => (*output, HdmiTelevisionField::Features),
+        StateChange::HdmiMaxFrl { output, .. } => (*output, HdmiTelevisionField::MaxFrl),
+        _ => return None,
+    };
+    Some(answer)
+}
+
+fn signal_field(change: &StateChange) -> Option<HdmiSignalField> {
+    let field = match change {
+        StateChange::HdmiSignalHdr { .. } => HdmiSignalField::Hdr,
+        StateChange::HdmiColourSpace(_) => HdmiSignalField::ColourSpace,
+        StateChange::HdmiPixelDepth(_) => HdmiSignalField::PixelDepth,
+        StateChange::HdmiColorimetry(_) => HdmiSignalField::Colorimetry,
+        StateChange::HdmiSignalFrl { .. } => HdmiSignalField::Frl,
+        _ => return None,
+    };
+    Some(field)
 }

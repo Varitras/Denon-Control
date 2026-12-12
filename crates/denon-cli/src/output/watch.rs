@@ -1,7 +1,9 @@
 use std::io::{self, Write};
 
 use chrono::{DateTime, Local, SecondsFormat};
-use denon_core::{Changed, Event, HeosPlayback, SleepTimer, SoundDetailKind, SoundModeMenu, Zone};
+use denon_core::{
+    Changed, Event, HdmiTelevision, HeosPlayback, SleepTimer, SoundDetailKind, SoundModeMenu, Zone,
+};
 
 use super::media::{playback_mode_text, playback_state_name, progress_text};
 use serde::Serialize;
@@ -164,6 +166,23 @@ fn used_text(used: bool) -> &'static str {
     if used { "used" } else { "unused" }
 }
 
+fn television_text(television: &HdmiTelevision) -> String {
+    if television.connected == Some(false) {
+        return "nothing connected".to_owned();
+    }
+    let families: Vec<&str> = television
+        .resolutions
+        .iter()
+        .map(|resolution| resolution.family.as_str())
+        .chain(television.unread.iter().map(String::as_str))
+        .collect();
+    let mut parts = vec![families.join(", "), television.hdr.join(", ")];
+    parts.push(television.features.join(", "));
+    parts.extend(television.max_frl.clone());
+    parts.retain(|part| !part.is_empty());
+    parts.join("; ")
+}
+
 fn loaded_text(loaded: bool) -> &'static str {
     if loaded { "loaded" } else { "not loaded" }
 }
@@ -291,6 +310,12 @@ pub fn describe_change(change: &Changed) -> WatchLine {
         Changed::ChannelLayout(text) => WatchLine::new("channel_layout", None, text.as_str()),
         Changed::InputResolution(text) => WatchLine::new("input_resolution", None, text.as_str()),
         Changed::OutputResolution(text) => WatchLine::new("output_resolution", None, text.as_str()),
+        Changed::HdmiTelevision(output, television) => WatchLine::new(
+            "hdmi_television",
+            None,
+            format!("HDMI {}: {}", output.number(), television_text(television)),
+        ),
+        Changed::HdmiSignal(signal) => WatchLine::new("hdmi_signal", None, format!("{signal:?}")),
         Changed::ActiveSpeakers(map) => WatchLine::new("active_speakers", None, map.as_str()),
         Changed::InputChannels(map) => WatchLine::new("input_channels", None, map.as_str()),
         Changed::SourceName { source, name } => {

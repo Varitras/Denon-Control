@@ -1,9 +1,9 @@
 //! The TV and HDMI signal lines over Telnet, as measured on the X3800H (2026-12-12).
 
 use denon_protocol::{
-    ColourSpace, Colorimetry, Command, FrameRate, HdmiOutput, HdmiSignalField,
-    HdmiTelevisionField, PixelDepth, QueryTarget, ReceiverState, ResolutionEntry, StateChange,
-    encode, parse_line, split_resolution,
+    Colorimetry, ColourSpace, Command, FrameRate, HdmiOutput, HdmiSignalField, HdmiTelevisionField,
+    PixelDepth, QueryTarget, ReceiverState, ResolutionEntry, StateChange, encode, parse_line,
+    split_resolution,
 };
 
 fn state_after(lines: &[&str]) -> ReceiverState {
@@ -98,7 +98,11 @@ fn resolutions_split_into_family_and_rates() {
 #[test]
 fn an_unknown_resolution_value_is_kept_as_text() {
     let mut lines: Vec<&str> = MEASURED[..8].to_vec();
-    lines.extend(["SSINFMO1RES 8K maybe", "SSINFMO1RES 1440p", "SSINFMO1RES END"]);
+    lines.extend([
+        "SSINFMO1RES 8K maybe",
+        "SSINFMO1RES 1440p",
+        "SSINFMO1RES END",
+    ]);
     let state = state_after(&lines);
     let one = &state.hdmi.televisions[&HdmiOutput::One];
     assert_eq!(one.resolutions.len(), 6);
@@ -123,7 +127,10 @@ fn a_resolution_list_counts_only_at_its_end() {
     let replaced = state_after(&lines);
     let one = &replaced.hdmi.televisions[&HdmiOutput::One];
     assert_eq!(one.resolutions.len(), 2);
-    assert_eq!(family_of(&ResolutionEntry::Family(one.resolutions[0].clone())).0, "720p");
+    assert_eq!(
+        family_of(&ResolutionEntry::Family(one.resolutions[0].clone())).0,
+        "720p"
+    );
 
     let empty = state_after(&["SSINFMO2RES END"]);
     let two = &empty.hdmi.televisions[&HdmiOutput::Two];
@@ -184,7 +191,12 @@ fn signal_codes_read_input_and_output() {
         (cos.input, cos.output),
         (Some(ColourSpace::Other(4)), Some(ColourSpace::Other(7)))
     );
-    for line in ["SSINFSIGCOS 3", "SSINFSIGCOS 0x3", "SSINFSIGCOS AB", "SSINFSIGCOS 033"] {
+    for line in [
+        "SSINFSIGCOS 3",
+        "SSINFSIGCOS 0x3",
+        "SSINFSIGCOS AB",
+        "SSINFSIGCOS 033",
+    ] {
         assert!(
             matches!(parse_line(line.as_bytes()), StateChange::Unrecognised(_)),
             "{line}"
@@ -237,8 +249,14 @@ fn the_field_queries_keep_the_space() {
         HdmiOutput::One,
         HdmiTelevisionField::Interface,
     ));
-    assert!(one.confirmation().is_confirmed_by(&parse_line(b"SSINFMO1INT HDM")));
-    assert!(!one.confirmation().is_confirmed_by(&parse_line(b"SSINFMO2INT NON")));
+    assert!(
+        one.confirmation()
+            .is_confirmed_by(&parse_line(b"SSINFMO1INT HDM"))
+    );
+    assert!(
+        !one.confirmation()
+            .is_confirmed_by(&parse_line(b"SSINFMO2INT NON"))
+    );
     let resolutions = Command::Query(QueryTarget::HdmiTelevision(
         HdmiOutput::One,
         HdmiTelevisionField::Resolutions,

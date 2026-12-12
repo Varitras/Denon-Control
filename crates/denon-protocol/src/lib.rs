@@ -7,6 +7,7 @@ mod device_detail;
 mod device_services;
 mod dirac;
 mod error;
+mod hdmi_info;
 mod heos;
 mod heos_browse;
 mod heos_library;
@@ -42,6 +43,11 @@ pub use device_detail::{
 };
 pub use device_services::{DeviceServices, device_services_request, parse_device_services};
 pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
+pub use hdmi_info::{
+    Colorimetry, ColourSpace, FrameRate, HdmiOutput, HdmiSignal, HdmiSignalField, HdmiState,
+    HdmiTelevision, HdmiTelevisionField, InOut, PixelDepth, RATELESS_FAMILIES, Resolution,
+    ResolutionEntry, SignalSide, split_resolution,
+};
 pub use heos::{
     ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND,
     HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying,
