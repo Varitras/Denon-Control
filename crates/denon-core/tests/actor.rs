@@ -2584,3 +2584,22 @@ async fn hdmi_sets_are_confirmed_by_the_list() {
         Some(HdcpSetting::Hdcp14)
     );
 }
+
+/// A round sent in standby could go unanswered and hide the TV for the whole connection; the
+/// rounds wait for the main zone, as the resolution poll does.
+#[tokio::test(start_paused = true)]
+async fn hdmi_rounds_wait_for_the_main_zone() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_standby(true);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    handle.refresh_hdmi_information().await.unwrap();
+    tokio::time::sleep(HDMI_QUIET).await;
+    assert!(hdmi_field_queries(&receiver).is_empty());
+    assert_eq!(handle.snapshot().hdmi_read.offered, HdmiOffered::Unknown);
+
+    receiver.set_standby(false);
+    wait_for_hdmi_read(&mut events).await;
+    assert_eq!(handle.snapshot().hdmi_read.offered, HdmiOffered::Offered);
+    assert_eq!(sent_count(&receiver, HDMI_ROUND_START), 1);
+}
