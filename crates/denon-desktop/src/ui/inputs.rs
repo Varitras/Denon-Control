@@ -7,7 +7,7 @@ use denon_core::{
     SourceInputMode, SourceNameProblem,
 };
 use eframe::egui::{
-    self, ComboBox, Context, Grid, Id, Modal, Response, RichText, Role, ScrollArea, Stroke,
+    self, ComboBox, Context, Frame, Grid, Id, Modal, Response, RichText, Role, ScrollArea, Stroke,
     TextEdit, Ui, WidgetInfo,
 };
 
@@ -23,8 +23,11 @@ use crate::text::{Language, Text, tr};
 
 const MODAL_ID: &str = "inputs";
 const QUESTION_ID: &str = "inputs-question";
-const MODAL_MINIMUM_WIDTH: f32 = 720.0;
+const MODAL_WIDTH: f32 = 720.0;
 const LIST_MAXIMUM_HEIGHT: f32 = 480.0;
+const LIST_MINIMUM_HEIGHT: f32 = 96.0;
+/// Room kept between the window and the edges of the app.
+const SCREEN_GAP: f32 = 8.0;
 const SECTION_GAP: f32 = 12.0;
 const NAME_FIELD_WIDTH: f32 = 140.0;
 const CHOICE_WIDTH: f32 = 80.0;
@@ -50,43 +53,16 @@ pub fn show(
         actions: Vec::new(),
         defaults: None,
     };
-    let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
-        ui.set_min_width(MODAL_MINIMUM_WIDTH);
-        ui.strong(&model.name);
-        ui.add_space(SECTION_GAP);
-        let own = window.owns(model.input_setup_answered());
-        let read = match model.input_setup() {
-            Some(InputSetupDetails::Read(read)) if own => read,
-            Some(InputSetupDetails::Failed) if own => {
-                ui.label(tr(language, Text::InputsUnavailable));
-                return close_button(ui, language);
-            }
-            _ => {
-                ui.label(tr(language, Text::InputsReading));
-                return close_button(ui, language);
-            }
-        };
-        let page = read.page.as_ref();
-        let current = input_rows(&model.state, page);
-        let next = window.follow(model.input_setup_answered(), current.clone(), |control| {
-            model.pending().is_pending(control)
+    let frame = Frame::popup(&ctx.global_style());
+    let room = ctx.content_rect().size()
+        - frame.total_margin().sum()
+        - egui::Vec2::splat(2.0 * SCREEN_GAP);
+    let modal = Modal::new(Id::unique(MODAL_ID))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(MODAL_WIDTH.min(room.x));
+            content(ui, language, model, window, room.y, &mut response)
         });
-        response.actions.extend(next);
-        if page.is_none() {
-            notice_line(ui, tr(language, Text::InputsNoPage));
-        }
-        ScrollArea::vertical()
-            .max_height(LIST_MAXIMUM_HEIGHT)
-            .show(ui, |ui| {
-                // Edits made while Apply sends would be lost with the draft it rebuilds.
-                ui.add_enabled_ui(!window.is_applying(), |ui| {
-                    table(ui, language, page, window)
-                });
-            });
-        ui.add_space(SECTION_GAP);
-        let online = model.can_control();
-        footer(ui, language, page, online, &current, window, &mut response)
-    });
     let asked_to_close = modal.inner || modal.should_close();
     if asked_to_close {
         let has_changes = window
@@ -108,6 +84,71 @@ pub fn show(
     }
     question(ctx, language, window, &mut response);
     response
+}
+
+/// The receiver's name, its sources, their notes and the buttons. Returns whether the user asked
+/// to close.
+fn content(
+    ui: &mut Ui,
+    language: Language,
+    model: &DeviceModel,
+    window: &mut InputWindow,
+    height: f32,
+    response: &mut InputsResponse,
+) -> bool {
+    let top = ui.min_rect().top();
+    ui.strong(&model.name);
+    ui.add_space(SECTION_GAP);
+    let own = window.owns(model.input_setup_answered());
+    let read = match model.input_setup() {
+        Some(InputSetupDetails::Read(read)) if own => read,
+        Some(InputSetupDetails::Failed) if own => {
+            ui.label(tr(language, Text::InputsUnavailable));
+            return close_button(ui, language);
+        }
+        _ => {
+            ui.label(tr(language, Text::InputsReading));
+            return close_button(ui, language);
+        }
+    };
+    let page = read.page.as_ref();
+    let current = input_rows(&model.state, page);
+    let next = window.follow(model.input_setup_answered(), current.clone(), |control| {
+        model.pending().is_pending(control)
+    });
+    response.actions.extend(next);
+    if page.is_none() {
+        notice_line(ui, tr(language, Text::InputsNoPage));
+    }
+    // The smallest app window is lower than a full table and the buttons under it: the table
+    // takes what the rest of the window left in the last frame.
+    let others_id = ui.scope_id().with("inputs-others");
+    let others = ui
+        .data(|data| data.get_temp::<f32>(others_id))
+        .unwrap_or_default();
+    let list_height = (height - others).clamp(LIST_MINIMUM_HEIGHT, LIST_MAXIMUM_HEIGHT);
+    let list = ScrollArea::vertical()
+        .id_salt("inputs-list")
+        .max_height(list_height)
+        .show(ui, |ui| {
+            // Only the table scrolls sideways; the notes under it wrap at the window's width.
+            ScrollArea::horizontal()
+                .id_salt("inputs-columns")
+                .show(ui, |ui| {
+                    // Edits made while Apply sends would be lost with the draft it rebuilds.
+                    ui.add_enabled_ui(!window.is_applying(), |ui| {
+                        table(ui, language, page, window)
+                    });
+                });
+            row_notes(ui, language, page, window);
+        });
+    ui.add_space(SECTION_GAP);
+    let online = model.can_control();
+    let close = footer(ui, language, page, online, &current, window, response);
+    let whole = ui.min_rect().bottom() - top;
+    let others = whole - list.inner_rect.height();
+    ui.data_mut(|data| data.insert_temp(others_id, others));
+    close
 }
 
 fn close_button(ui: &mut Ui, language: Language) -> bool {
@@ -148,8 +189,6 @@ fn table(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, window:
             mode_cell(ui, language, draft, row, &label);
             show_cell(ui, language, draft, row, &label);
             level_cell(ui, language, draft, row, &label);
-            let shared = shared_notes(language, draft, row, &columns);
-            note_cell(ui, language, window_notes(&window.notes, row), shared);
             ui.end_row();
         }
     });
@@ -419,24 +458,37 @@ fn shared_notes(
         .collect()
 }
 
-fn note_cell(ui: &mut Ui, language: Language, notes: Vec<InputNote>, shared: Vec<String>) {
+/// The notes of each row, under the table: a column beside it was out of sight in a small
+/// window.
+fn row_notes(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, window: &InputWindow) {
+    let Some(draft) = window.draft.as_ref() else {
+        return;
+    };
     let tokens = Tokens::get(ui.ctx());
-    ui.vertical(|ui| {
-        let mut texts: Vec<&str> = notes
+    let columns = shown_columns(page, draft.rows());
+    for row in draft.rows() {
+        let mut warnings: Vec<&str> = window_notes(&window.notes, row)
             .into_iter()
             .map(|note| match note {
                 InputNote::NotTaken => tr(language, Text::InputsNotTaken),
                 InputNote::ChangedOnReceiver => tr(language, Text::InputsChangedOnReceiver),
             })
             .collect();
-        texts.dedup();
-        for text in texts {
-            ui.label(RichText::new(text).color(tokens.warning));
+        warnings.dedup();
+        let shared = shared_notes(language, draft, row, &columns);
+        if warnings.is_empty() && shared.is_empty() {
+            continue;
         }
-        for text in shared {
-            ui.label(RichText::new(text).color(tokens.text_faint));
-        }
-    });
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(source_label(row));
+            for text in warnings {
+                ui.label(RichText::new(text).color(tokens.warning));
+            }
+            for text in shared {
+                ui.label(RichText::new(text).color(tokens.text_faint));
+            }
+        });
+    }
 }
 
 fn problem_text(problem: DraftProblem) -> Text {
