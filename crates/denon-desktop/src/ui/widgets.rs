@@ -825,7 +825,6 @@ mod tests {
         fills
     }
 
-    /// A setting row without a symbol of its own showed an empty gap; it gets a plain point.
     #[test]
     fn chips_go_to_the_next_line_whole() {
         assert_eq!(chip_lines(&[40.0, 40.0, 40.0], 100.0, 5.0), [0..2, 2..3]);
@@ -838,6 +837,7 @@ mod tests {
         );
     }
 
+    /// A setting row without a symbol of its own showed an empty gap; it gets a plain point.
     #[test]
     fn a_row_without_its_own_symbol_draws_the_generic_one() {
         fn texts(shape: &Shape, out: &mut String) {

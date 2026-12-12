@@ -108,12 +108,12 @@ control.
 - **Inputs…** (device menu): per source the name, which HDMI, digital and analog connector it
   uses, the input mode, whether it is shown in the source list, and its level. Changes are
   collected and sent with **Apply**; the receiver's factory names or connectors can be restored.
+  After a name reset the window marks any name that stayed; a connector reset cannot be checked.
 - **TV and HDMI** (Signal and picture tab): what the TV on each HDMI output accepts (HDR formats,
   features, resolutions with their frame rates), the HDMI signal in and out, and two settings of
   the playing source: the HDCP version (the copy protection the player uses) and the 4K/8K
   format; for TV Audio and CD they are only shown. Changing either asks first, because the
   picture can go black. The card reads again every 30 seconds while it is shown.
-  After a name reset the window marks any name that stayed; a connector reset cannot be checked.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations
   and tracks, playlists, and the music sources, with a search where the source offers one. The
   receiver must be signed in to a HEOS account (in the HEOS app).

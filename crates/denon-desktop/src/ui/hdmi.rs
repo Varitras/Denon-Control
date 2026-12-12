@@ -29,6 +29,9 @@ const RASTER_FAMILY_WIDTH: f32 = 60.0;
 const RASTER_COLUMN_WIDTH: f32 = 36.0;
 const RASTER_MARK_RADIUS: f32 = 4.5;
 const RASTER_RING_RADIUS: f32 = 3.0;
+const RASTER_RING_STROKE: f32 = 1.0;
+/// Two TV blocks stand this many item gaps apart.
+const TELEVISION_GAP_LINES: f32 = 2.0;
 /// The dot sits left in its column, so a suffix (`AB`) fits beside it.
 const RASTER_MARK_INSET: f32 = 10.0;
 const RASTER_SUFFIX_GAP: f32 = 4.0;
@@ -58,7 +61,7 @@ pub fn television(ui: &mut Ui, model: &DeviceModel, language: Language) {
             TelevisionBlock::Shown(televisions) => {
                 for (index, (output, television)) in televisions.into_iter().enumerate() {
                     if index > 0 {
-                        ui.add_space(ui.spacing().item_spacing.y * 2.0);
+                        ui.add_space(ui.spacing().item_spacing.y * TELEVISION_GAP_LINES);
                     }
                     one_television(ui, language, output, television);
                 }
@@ -111,7 +114,6 @@ fn chip_groups(ui: &mut Ui, language: Language, television: &HdmiTelevision) {
         // Left to right after the word: a row's right-to-left control side would reverse them.
         ui.horizontal(|ui| {
             row_label(ui, RowLabel::of(language, *group));
-            // Its lines stack below each other, beside the word.
             ui.vertical(|ui| value_chips(ui, &chips));
         });
     }
@@ -174,7 +176,7 @@ fn raster_row(ui: &mut Ui, row: &RasterRow, index: usize, size: Vec2) {
             painter.circle_stroke(
                 centre,
                 RASTER_RING_RADIUS,
-                Stroke::new(1.0, tokens.card_border),
+                Stroke::new(RASTER_RING_STROKE, tokens.card_border),
             );
             continue;
         };

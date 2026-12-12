@@ -499,7 +499,6 @@ texts! {
     TelevisionHdr => ("HDR", "HDR"),
     TelevisionFeatures => ("Merkmale", "Features"),
     TelevisionDataRate => ("Max. Datenrate", "Max. data rate"),
-    TelevisionResolutions => ("Auflösungen", "Resolutions"),
     SignalHdr => ("HDR", "HDR"),
     ColourSpace => ("Farbraum", "Colour space"),
     ColourDepth => ("Farbtiefe", "Colour depth"),
