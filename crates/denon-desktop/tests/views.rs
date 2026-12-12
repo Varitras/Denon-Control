@@ -7392,6 +7392,137 @@ fn a_change_the_receiver_did_not_take_shows_not_taken() {
     );
 }
 
+/// `with_inputs` with all three connector columns, as the receiver's page has them.
+fn with_three_columns() -> DeviceModel {
+    let mut model = with_inputs(true);
+    let Some(InputSetupDetails::Read(mut read)) = model.input_setup().cloned() else {
+        panic!("a read");
+    };
+    let page = read.page.as_mut().expect("a page");
+    page.columns = BTreeSet::from([
+        ConnectorKind::Hdmi,
+        ConnectorKind::Digital,
+        ConnectorKind::Analog,
+    ]);
+    page.choices.insert(
+        ConnectorKind::Digital,
+        vec![Connector::Off, Connector::Optical(1), Connector::Coaxial(1)],
+    );
+    page.choices.insert(
+        ConnectorKind::Analog,
+        vec![Connector::Off, Connector::Analog(1)],
+    );
+    for entry in &mut page.sources {
+        entry.changeable.extend([
+            InputField::Connector(ConnectorKind::Digital),
+            InputField::Connector(ConnectorKind::Analog),
+        ]);
+    }
+    for info in model.state.sources.values_mut() {
+        info.connectors
+            .insert(ConnectorKind::Digital, Connector::Optical(1));
+        info.connectors
+            .insert(ConnectorKind::Analog, Connector::Analog(1));
+    }
+    let next = model.start_input_setup_read();
+    model.answer_input_setup_read(next, InputSetupDetails::Read(read));
+    model
+}
+
+/// The smallest window the app allows.
+const SMALLEST_WINDOW: Vec2 = Vec2::new(640.0, 480.0);
+
+/// At the smallest window a note on a row was drawn past the right edge, and the table could
+/// not be scrolled sideways to the last column.
+#[test]
+fn the_smallest_window_keeps_notes_and_every_column_reachable() {
+    for language in [Language::English, Language::German] {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        std::fs::write(
+            folder.path().join("denon-desktop.state.toml"),
+            RECEIVER_TABS_STATE,
+        )
+        .expect("write");
+        let mut harness = harness_in(
+            vec![with_three_columns()],
+            language,
+            SMALLEST_WINDOW,
+            folder.path(),
+        );
+        let text = |text: Text| tr(language, text);
+        harness.get_by_label(text(Text::DeviceMenu)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        harness.get_by_label(text(Text::Inputs)).click();
+        answer_inputs_again(&mut harness);
+        let name = format!("AUX2 {}", text(Text::InputsName));
+        harness.get_by_label(&name).focus();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.get_by_label(&name).type_text("Player");
+        harness.run_steps(SETTLE_FRAMES);
+        harness.get_by_label(text(Text::Apply)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let inside = |rect: Rect| {
+            rect.left() >= 0.0
+                && rect.right() <= SMALLEST_WINDOW.x
+                && rect.bottom() <= SMALLEST_WINDOW.y
+        };
+        let note = harness.get_by_label(text(Text::InputsNotTaken)).rect();
+        assert!(inside(note), "{language:?}: the note is at {note:?}");
+        let level = format!("AUX2 {}", text(Text::InputsLevel));
+        harness.get_by_label(&level).scroll_to_me();
+        harness.run_steps(SETTLE_FRAMES);
+        let level = harness.get_by_label(&level).rect();
+        assert!(inside(level), "{language:?}: the level is at {level:?}");
+        for button in [Text::Apply, Text::InputsNamesDefaults] {
+            let rect = harness.get_by_label(text(button)).rect();
+            assert!(inside(rect), "{language:?}: {button:?} is at {rect:?}");
+        }
+    }
+}
+
+/// A receiver lists every known source; the table must leave its buttons on screen.
+#[test]
+fn a_long_source_list_keeps_the_buttons_in_the_smallest_window() {
+    let mut model = with_three_columns();
+    let Some(InputSetupDetails::Read(mut read)) = model.input_setup().cloned() else {
+        panic!("a read");
+    };
+    let page = read.page.as_mut().expect("a page");
+    let template = page.sources[0].clone();
+    let template_info = model.state.sources["AUX2"].clone();
+    for source in KnownSource::ALL {
+        let entry = InputPageSource {
+            source: Source::Known(*source),
+            default_name: source.token().to_owned(),
+            ..template.clone()
+        };
+        if !page
+            .sources
+            .iter()
+            .any(|known| known.source == entry.source)
+        {
+            page.sources.push(entry);
+        }
+        model
+            .state
+            .sources
+            .entry(source.token().to_owned())
+            .or_insert_with(|| template_info.clone());
+    }
+    assert_eq!(page.sources.len(), KnownSource::ALL.len());
+    let next = model.start_input_setup_read();
+    model.answer_input_setup_read(next, InputSetupDetails::Read(read));
+    let mut harness = harness(vec![model], SMALLEST_WINDOW);
+    open_inputs(&mut harness);
+    for button in [Text::Apply, Text::Cancel, Text::InputsNamesDefaults] {
+        let rect = harness.get_by_label(english(button)).rect();
+        assert!(
+            rect.bottom() <= SMALLEST_WINDOW.y && rect.right() <= SMALLEST_WINDOW.x,
+            "{button:?} is at {rect:?}"
+        );
+    }
+}
+
 #[test]
 fn a_value_changed_on_the_receiver_is_not_sent() {
     let mut harness = harness(vec![with_inputs(true)], WIDE);
