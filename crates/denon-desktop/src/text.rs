@@ -535,7 +535,7 @@ texts! {
     HistoryEmpty => ("Noch keine Änderungen in dieser Sitzung.", "No changes in this session yet."),
     Undo => ("Rückgängig", "Undo"),
     HistoryChangedSince => ("Seit dieser Änderung wurde am Receiver etwas geändert:", "Something was changed on the receiver since:"),
-    HistoryUndoAnyway => ("Trotzdem zurücksetzen", "Undo anyway"),
+    HistoryUndoAnyway => ("Trotzdem rückgängig machen", "Undo anyway"),
     HistorySetupWindowOpen => ("Erst das Fenster Eingänge oder Lautsprecher-Setup schließen", "Close the Inputs or speaker setup window first"),
 }
 

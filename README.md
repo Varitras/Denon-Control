@@ -118,9 +118,9 @@ control.
   picture can go black. The card reads again every 30 seconds while it is shown.
 - **History** (in the header): the changes the receiver confirmed in this session, newest first,
   with **Undo** where the value before is known. **Ctrl+Z** takes back the newest change and
-  goes one change further back with each press. Playback, favourites, queue changes, quick select and factory resets are
-  listed with the reason they cannot be taken back. The list starts empty and is not kept when
-  you close the app.
+  goes one change further back with each press. Playback, favourites, queue changes, quick
+  select and factory resets are listed with the reason they cannot be taken back. The list
+  starts empty and is not kept when you close the app.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations
   and tracks, playlists, and the music sources, with a search where the source offers one. The
   receiver must be signed in to a HEOS account (in the HEOS app).

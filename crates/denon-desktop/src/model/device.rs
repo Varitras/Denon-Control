@@ -344,7 +344,6 @@ impl DeviceModel {
         self.speaker_setup_reads
     }
 
-    /// The number of speaker setup reads started so far.
     pub fn speaker_setup_reads(&self) -> u64 {
         self.speaker_setup_reads
     }
