@@ -108,6 +108,7 @@ control.
 - **Inputs…** (device menu): per source the name, which HDMI, digital and analog connector it
   uses, the input mode, whether it is shown in the source list, and its level. Changes are
   collected and sent with **Apply**; the receiver's factory names or connectors can be restored.
+  After a name reset the window marks any name that stayed; a connector reset cannot be checked.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations
   and tracks, playlists, and the music sources, with a search where the source offers one. The
   receiver must be signed in to a HEOS account (in the HEOS app).

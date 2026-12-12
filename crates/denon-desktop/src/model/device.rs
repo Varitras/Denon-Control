@@ -267,8 +267,6 @@ impl DeviceModel {
         }
     }
 
-    /// Whether the speaker setup must be read again: it was read before and a reconnect emptied
-    /// the state or the speaker preset was switched. Answered once; seen while handling events, so also with the window minimised.
     /// The state of the Inputs read.
     pub fn input_setup(&self) -> Option<&InputSetupDetails> {
         self.input_setup.as_ref()
@@ -313,6 +311,9 @@ impl DeviceModel {
         std::mem::take(&mut self.input_setup_reread)
     }
 
+    /// Whether the speaker setup must be read again: it was read before and a reconnect emptied
+    /// the state or the speaker preset was switched. Answered once; seen while handling events,
+    /// so also with the window minimised.
     pub fn take_speaker_setup_reread(&mut self) -> bool {
         std::mem::take(&mut self.speaker_setup_reread)
     }

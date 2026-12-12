@@ -7615,6 +7615,37 @@ fn a_connector_reset_says_it_cannot_be_checked() {
 }
 
 #[test]
+fn a_cancelled_reset_sends_nothing() {
+    for (button, question) in [
+        (
+            Text::InputsAssignmentDefaults,
+            Text::InputsAssignmentDefaultsQuestion,
+        ),
+        (Text::InputsNamesDefaults, Text::InputsNamesDefaultsQuestion),
+    ] {
+        let mut harness = harness(vec![with_inputs(true)], WIDE);
+        open_inputs(&mut harness);
+        harness.get_by_label(english(button)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let shown = harness.get_by_label(english(question)).rect();
+        // The window's own Cancel stays under the question; the question's is right below it.
+        harness
+            .get_all_by_label(english(Text::Cancel))
+            .filter(|node| node.rect().top() >= shown.bottom())
+            .min_by(|one, other| one.rect().top().total_cmp(&other.rect().top()))
+            .expect("the question's Cancel")
+            .click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_label(english(question)).is_none());
+        assert_eq!(
+            harness.state_mut().dashboard.take_input_defaults_request(),
+            None,
+            "{button:?}"
+        );
+    }
+}
+
+#[test]
 fn closing_with_changes_asks_first() {
     let mut harness = harness(vec![with_inputs(true)], WIDE);
     open_inputs(&mut harness);

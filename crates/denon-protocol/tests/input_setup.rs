@@ -105,16 +105,29 @@ fn fields_the_receiver_shows_only_are_not_changeable() {
     assert!(aux2.changeable.contains(&InputField::Usage));
 }
 
-/// Phono and Tuner are on the rename page only: no connectors, no input mode.
+/// Phono and Tuner are on the rename and hide pages but not on the assignment page: a name and a
+/// level, no connector and no input mode.
 #[test]
-fn sources_without_connectors_have_only_name_and_usage() {
-    let phono = source(&page(), "PHONO");
-    assert!(phono.input_modes.is_empty());
-    assert!(
-        !phono
-            .changeable
-            .contains(&InputField::Connector(ConnectorKind::Hdmi))
-    );
+fn sources_off_the_assignment_page_have_no_connectors_or_input_mode() {
+    let page = page();
+    for token in ["PHONO", "TUNER"] {
+        let entry = source(&page, token);
+        assert!(entry.input_modes.is_empty(), "{token}");
+        assert!(entry.changeable.contains(&InputField::Name), "{token}");
+        assert!(entry.changeable.contains(&InputField::Level), "{token}");
+        assert!(
+            !entry.changeable.contains(&InputField::InputMode),
+            "{token}"
+        );
+        for kind in [
+            ConnectorKind::Hdmi,
+            ConnectorKind::Digital,
+            ConnectorKind::Analog,
+        ] {
+            let connector = InputField::Connector(kind);
+            assert!(!entry.changeable.contains(&connector), "{token} {kind:?}");
+        }
+    }
 }
 
 #[test]

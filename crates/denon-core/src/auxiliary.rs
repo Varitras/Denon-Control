@@ -1,6 +1,7 @@
 //! Everything besides Telnet: reads of device info on 8080, Web Control `/ajax`, AppCommand,
-//! Dirac Live and HEOS now playing and playback, and two kinds of writes, the Web Control sound
-//! mode selection (`set_config`) and the HEOS playback commands.
+//! Dirac Live and HEOS now playing and playback, and three kinds of writes: the Web Control sound
+//! mode selection and the factory reset of the inputs (both `set_config`), and the HEOS playback
+//! commands.
 
 mod heos_browse;
 mod heos_library;
@@ -186,7 +187,8 @@ impl Auxiliary {
             .await
     }
 
-    /// The Inputs pages (assignment, rename, hide) in one turn.
+    /// The Inputs pages (assignment, rename, hide), each read in a turn of its own: another Web
+    /// Control request may land between them.
     pub(crate) async fn read_input_pages(&self) -> Result<InputSetupPage, Error> {
         let assign = self.read_setup(INPUTS_AREA, INPUT_ASSIGN_TYPE).await?;
         let rename = self.read_setup(INPUTS_AREA, SOURCE_RENAME_TYPE).await?;
