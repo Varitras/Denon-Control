@@ -9479,26 +9479,36 @@ fn answer_source_read(harness: &mut Harness<'_, Fixture>, read: u64, level: i8) 
     harness.run_steps(SETTLE_FRAMES);
 }
 
-/// The undo waits for the read it asked for; a second Ctrl+Z meanwhile asks again and the
-/// entry still goes back once.
+/// The undo waits for the read it asked for; a second Ctrl+Z meanwhile starts no second read,
+/// and the entry goes back once.
 #[test]
 fn history_undo_of_a_source_value_reads_first() {
     let mut harness = harness(vec![with_unread_source_change()], WIDE);
     press_ctrl_z(&mut harness);
-    let first = start_source_read(&mut harness);
+    let read = start_source_read(&mut harness);
     press_ctrl_z(&mut harness);
-    let second = start_source_read(&mut harness);
+    let again = harness
+        .state_mut()
+        .dashboard
+        .take_input_setup_read_request();
+    assert_eq!(again, None, "no second read for the same undo");
     assert!(sent_undos(&harness).is_empty(), "nothing before the read");
-    answer_source_read(&mut harness, first, 3);
-    assert!(
-        sent_undos(&harness).is_empty(),
-        "an older read is not the undo's"
-    );
-    answer_source_read(&mut harness, second, 3);
+    answer_source_read(&mut harness, read, 3);
     assert_eq!(
         sent_undos(&harness),
         vec![(LIVING_ROOM.to_owned(), vec![aux2_level(0)])]
     );
+}
+
+/// While its read is under way the entry offers no second undo in the history.
+#[test]
+fn history_an_undo_waiting_for_its_read_has_no_button() {
+    let mut harness = harness(vec![with_unread_source_change()], WIDE);
+    open_history(&mut harness);
+    assert_eq!(undo_buttons(&harness), 1);
+    click_undo(&mut harness, 0);
+    start_source_read(&mut harness);
+    assert_eq!(undo_buttons(&harness), 0, "waiting for the read");
 }
 
 /// The Inputs window opened while the undo's read was under way: the undo is dropped, also
@@ -9939,5 +9949,81 @@ fn closing_the_speaker_setup_window_ends_its_reads() {
     assert_eq!(
         harness.state_mut().dashboard.take_speaker_setup_close(),
         Some(LIVING_ROOM.to_owned())
+    );
+}
+
+/// A second Ctrl+Z while the first undo of the same control waits for its answer: the older
+/// entry is not "changed since", it is being taken back, so nothing is asked or sent until the
+/// receiver answered.
+#[test]
+fn a_second_ctrl_z_on_a_control_being_undone_waits() {
+    let mut model = living_room();
+    confirmed_change(&mut model, &main_mute(true), 0.0);
+    model.state.main.muted = Some(true);
+    // Far enough apart to be two entries.
+    model.tick(10.0, false);
+    confirmed_change(&mut model, &main_mute(false), 10.0);
+    model.state.main.muted = Some(false);
+    assert_eq!(model.history().entries().count(), 2);
+    let mut harness = harness(vec![model], WIDE);
+    press_ctrl_z(&mut harness);
+    press_ctrl_z(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::HistoryUndoAnyway))
+            .is_none(),
+        "no question"
+    );
+    assert_eq!(
+        harness.state().undos.len(),
+        1,
+        "{:?}",
+        harness.state().undos
+    );
+    let (_, _, outcome) = harness.state().undos[0].clone();
+    let request = outcome
+        .clone()
+        .and_then(|outcome| outcome.request())
+        .unwrap_or_else(|| panic!("sent: {outcome:?}"));
+    let device = &mut harness.state_mut().devices[0];
+    device.state.main.muted = Some(true);
+    device.on_result(request, Ok(()));
+    press_ctrl_z(&mut harness);
+    assert_eq!(
+        sent_undos(&harness).last(),
+        Some(&(LIVING_ROOM.to_owned(), vec![main_mute(false)])),
+        "the older entry goes back without a question"
+    );
+}
+
+/// Ctrl+Z while a dragged volume is still on its way: the entry is taken back once the
+/// receiver answered, not before, so the drag's last value does not arrive as a new change
+/// after the undo.
+#[test]
+fn ctrl_z_during_a_drag_waits_for_its_answer() {
+    let mut model = living_room();
+    confirmed_change(&mut model, &main_volume(-25.0), 0.0);
+    model.state.main.volume = Some(volume(-25.0));
+    let outcome = model.submit(&main_volume(-22.0), Origin::Click, 10.0, CLOCK, false);
+    let request = outcome.request().expect("the drag's value is sent");
+    let mut harness = harness(vec![model], WIDE);
+    press_ctrl_z(&mut harness);
+    assert!(
+        sent_undos(&harness).is_empty(),
+        "nothing while the drag is on its way"
+    );
+    let device = &mut harness.state_mut().devices[0];
+    device.state.main.volume = Some(volume(-22.0));
+    device.on_result(request, Ok(()));
+    press_ctrl_z(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::HistoryUndoAnyway))
+            .is_none(),
+        "no question"
+    );
+    assert_eq!(
+        sent_undos(&harness),
+        vec![(LIVING_ROOM.to_owned(), vec![main_volume(-30.0)])]
     );
 }
