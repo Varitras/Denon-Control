@@ -99,8 +99,10 @@ pub struct Dashboard {
     input_defaults_requested: Option<(String, InputDefaults)>,
     /// The Inputs window closed; the app ends its reads.
     input_setup_closed: Option<String>,
-    /// History batches of Inputs applies that ended, with their device; the app closes them
-    /// after sending this frame's changes, which may still belong to them.
+    /// The last history batch token handed to an Inputs apply; tokens are never reused.
+    last_history_batch: u64,
+    /// History batch tokens of Inputs applies that ended, with their device; the app closes
+    /// them after sending this frame's changes, which may still belong to them.
     ended_history_batches: Vec<(String, u64)>,
     /// The device whose library dialog is open.
     showing_library: Option<String>,
@@ -208,6 +210,7 @@ impl Dashboard {
             input_setup_read_requested: None,
             input_defaults_requested: None,
             input_setup_closed: None,
+            last_history_batch: 0,
             ended_history_batches: Vec::new(),
             showing_library: None,
             library_request: None,
@@ -221,9 +224,8 @@ impl Dashboard {
     }
 
     /// Draws one frame and returns what the user asked of which device, by device name.
-    /// The app's fonts must be installed before the first frame: the theme names them. The
-    /// devices are mutable only for the Inputs window, which opens a history batch per apply.
-    pub fn show(&mut self, ui: &mut Ui, devices: &mut [DeviceModel]) -> Vec<Request> {
+    /// The app's fonts must be installed before the first frame: the theme names them.
+    pub fn show(&mut self, ui: &mut Ui, devices: &[DeviceModel]) -> Vec<Request> {
         self.apply_appearance(ui.ctx());
         self.selected = self.selected.min(devices.len().saturating_sub(1));
         let header_buttons = self.customise_buttons(devices);
@@ -730,18 +732,18 @@ impl Dashboard {
         self.input_defaults_requested.take()
     }
 
-    /// A history batch the app closes after this frame's changes are sent.
+    /// History batch tokens the app closes after this frame's changes are sent.
     pub fn take_ended_history_batches(&mut self) -> Vec<(String, u64)> {
         std::mem::take(&mut self.ended_history_batches)
     }
 
     /// The window's changes go to its device, whichever tab is shown; the changes of one apply
     /// are one history entry.
-    fn inputs(&mut self, ctx: &Context, devices: &mut [DeviceModel]) -> Vec<Request> {
+    fn inputs(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<Request> {
         let Some(name) = &self.showing_inputs else {
             return Vec::new();
         };
-        let Some(model) = devices.iter_mut().find(|model| &model.name == name) else {
+        let Some(model) = devices.iter().find(|model| &model.name == name) else {
             self.showing_inputs = None;
             return Vec::new();
         };
@@ -749,9 +751,13 @@ impl Dashboard {
         if let Some(defaults) = response.defaults {
             self.input_defaults_requested = Some((model.name.clone(), defaults));
         }
+        let last_token = &mut self.last_history_batch;
         let origin = self
             .input_window
-            .history_batch(|| model.begin_history_batch())
+            .history_batch(|| {
+                *last_token += 1;
+                *last_token
+            })
             .map_or(Origin::Click, Origin::Batch);
         let requests = response
             .actions

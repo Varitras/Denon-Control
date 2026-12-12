@@ -19,7 +19,9 @@ use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
 use super::history::{Change, EntryKind, History};
-use super::history_values::{Restore, group_key, records, reported, restore_for};
+use super::history_values::{
+    GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
+};
 use super::library::LibraryView;
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
@@ -120,6 +122,15 @@ struct Recording {
     clock: String,
 }
 
+/// A filed change whose after only the receiver's report tells (a step), answered before that
+/// report arrived: results and state events reach the model in either order.
+#[derive(Debug, Clone)]
+struct AwaitedAfter {
+    entry: u64,
+    key: GroupKey,
+    before: Option<Reported>,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeviceModel {
     pub name: String,
@@ -170,8 +181,11 @@ pub struct DeviceModel {
     recordings: BTreeMap<RequestId, Recording>,
     /// Who asked for the volume a zone's throttle holds back, and when.
     deferred_volumes: BTreeMap<Zone, (Origin, String)>,
-    /// Batches closed while some of their changes were still unanswered.
+    /// The history entry of each batch token (`Origin::Batch`), opened with its first change.
+    history_batches: BTreeMap<u64, u64>,
+    /// Batch tokens closed while some of their changes were still unanswered.
     closing_batches: BTreeSet<u64>,
+    awaited_afters: Vec<AwaitedAfter>,
 }
 
 impl DeviceModel {
@@ -207,7 +221,9 @@ impl DeviceModel {
             history: History::default(),
             recordings: BTreeMap::new(),
             deferred_volumes: BTreeMap::new(),
+            history_batches: BTreeMap::new(),
             closing_batches: BTreeSet::new(),
+            awaited_afters: Vec::new(),
         };
         model.resync(snapshot);
         model
@@ -230,6 +246,7 @@ impl DeviceModel {
         self.speaker_map_expected = snapshot.speaker_map_expected;
         self.hdmi_read = snapshot.hdmi_read;
         self.set_connection(snapshot.connection);
+        self.fill_awaited_afters();
     }
 
     /// `snapshot` is only called for events that change the state: the core has already applied
@@ -588,16 +605,10 @@ impl DeviceModel {
         &self.history
     }
 
-    /// The id of a new history entry that collects the changes submitted with
-    /// `Origin::Batch` and this id.
-    pub fn begin_history_batch(&mut self) -> u64 {
-        self.history.begin_batch()
-    }
-
-    /// No further change joins the batch; it is listed once the changes sent so far are
-    /// answered.
-    pub fn close_history_batch(&mut self, batch: u64) {
-        self.closing_batches.insert(batch);
+    /// No further change joins the batch token; its entry is listed once the changes sent so
+    /// far are answered.
+    pub fn close_history_batch(&mut self, token: u64) {
+        self.closing_batches.insert(token);
         self.close_answered_batches();
     }
 
@@ -763,11 +774,12 @@ impl DeviceModel {
         }
         let decibels = throttle.due(now)?;
         let action = Action::SetVolume { zone, decibels };
+        let deferred = self.deferred_volumes.remove(&zone);
         match to_command(&action, self, loud) {
             Ok(command) => {
                 let request_id = self.pending.register(action.control(), now);
                 // The before is read now; the history keeps the first of a drag.
-                if let Some((origin, clock)) = self.deferred_volumes.remove(&zone) {
+                if let Some((origin, clock)) = deferred {
                     self.keep(request_id, &action, origin, &clock);
                 }
                 Some((request_id, command))
@@ -791,6 +803,12 @@ impl DeviceModel {
     }
 
     fn keep(&mut self, request_id: RequestId, action: &Action, origin: Origin, clock: &str) {
+        if let Origin::Batch(token) = origin {
+            let history = &mut self.history;
+            self.history_batches
+                .entry(token)
+                .or_insert_with(|| history.begin_batch());
+        }
         let key = group_key(action);
         let change = Change {
             key,
@@ -814,19 +832,48 @@ impl DeviceModel {
             origin,
             clock,
         } = recording;
-        change.after = reported(self, &change.key);
+        let key = change.key;
+        let before = change.before.clone();
+        change.after = self.after_of(&change);
         let reversible = !matches!(change.restore, Restore::NotReversible(_));
+        let awaits_report = reversible && change.after.is_none();
         let kind = match origin {
             Origin::Undo(of) => EntryKind::Undo { of },
             Origin::Click | Origin::Batch(_) if reversible => EntryKind::Change,
             Origin::Click | Origin::Batch(_) => EntryKind::Action,
         };
         let batch = match origin {
-            Origin::Batch(batch) => Some(batch),
+            Origin::Batch(token) => self.history_batches.get(&token).copied(),
             Origin::Click | Origin::Undo(_) => None,
         };
         let at = self.last_tick.unwrap_or_default();
-        self.history.file(at, clock, kind, change, batch);
+        let entry = self.history.file(at, clock, kind, change, batch);
+        // The newest change of a control decides its after; an older one waits no longer.
+        self.awaited_afters.retain(|awaited| awaited.key != key);
+        if awaits_report {
+            self.awaited_afters
+                .push(AwaitedAfter { entry, key, before });
+        }
+    }
+
+    /// A set's from the action; otherwise the report, once it differs from the value before:
+    /// until the change's event arrives the state still shows that value.
+    fn after_of(&self, change: &Change) -> Option<Reported> {
+        if let Some(sent) = sent_value(&change.action) {
+            return Some(sent);
+        }
+        reported(self, &change.key).filter(|now| Some(now) != change.before.as_ref())
+    }
+
+    fn fill_awaited_afters(&mut self) {
+        for awaited in std::mem::take(&mut self.awaited_afters) {
+            let reported_after =
+                reported(self, &awaited.key).filter(|now| Some(now) != awaited.before.as_ref());
+            match reported_after {
+                Some(after) => self.history.set_after(awaited.entry, &awaited.key, after),
+                None => self.awaited_afters.push(awaited),
+            }
+        }
     }
 
     fn close_answered_batches(&mut self) {
@@ -835,15 +882,17 @@ impl DeviceModel {
             .closing_batches
             .iter()
             .copied()
-            .filter(|batch| {
+            .filter(|token| {
                 !recordings
                     .values()
-                    .any(|recording| recording.origin == Origin::Batch(*batch))
+                    .any(|recording| recording.origin == Origin::Batch(*token))
             })
             .collect();
-        for batch in answered {
-            self.closing_batches.remove(&batch);
-            self.history.close_batch(batch);
+        for token in answered {
+            self.closing_batches.remove(&token);
+            if let Some(entry) = self.history_batches.remove(&token) {
+                self.history.close_batch(entry);
+            }
         }
     }
 

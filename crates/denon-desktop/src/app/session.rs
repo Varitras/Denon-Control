@@ -44,11 +44,6 @@ impl Session {
         &self.models
     }
 
-    /// For the dashboard, which opens history batches for the Inputs window.
-    pub fn models_mut(&mut self) -> &mut [DeviceModel] {
-        &mut self.models
-    }
-
     /// Applies everything the bridge has reported since the last call.
     pub fn receive(&mut self) {
         for message in self.bridge.drain() {
@@ -269,9 +264,9 @@ impl Session {
     }
 
     /// An Inputs apply ended: its history entry is listed once its changes are answered.
-    pub fn close_history_batch(&mut self, device: &str, batch: u64) {
+    pub fn close_history_batch(&mut self, device: &str, token: u64) {
         if let Some(model) = model_named(&mut self.models, device) {
-            model.close_history_batch(batch);
+            model.close_history_batch(token);
         }
     }
 

@@ -349,7 +349,7 @@ struct Applying {
     /// The frame the last change was handed out in: the app registers it as pending only after
     /// the frame, so "nothing pending" does not mean "answered" yet.
     just_sent: bool,
-    /// The history entry the apply's changes are filed in, opened with its first change.
+    /// The token that makes the apply's changes one history entry.
     history_batch: Option<u64>,
 }
 
@@ -370,7 +370,7 @@ pub struct InputWindow {
     opened_after: u64,
     /// The read the draft was built from.
     draft_read: Option<u64>,
-    /// History batches of applies that ended; see `take_ended_batches`.
+    /// History batch tokens of applies that ended; see `take_ended_batches`.
     ended_batches: Vec<u64>,
 }
 
@@ -473,14 +473,14 @@ impl InputWindow {
         actions
     }
 
-    /// The history batch of the apply in progress, opened with `begin` the first time; `None`
-    /// while not applying.
-    pub fn history_batch(&mut self, begin: impl FnOnce() -> u64) -> Option<u64> {
+    /// The history batch token of the apply in progress, taken from `next_token` the first
+    /// time; `None` while not applying.
+    pub fn history_batch(&mut self, next_token: impl FnOnce() -> u64) -> Option<u64> {
         let applying = self.applying.as_mut()?;
-        Some(*applying.history_batch.get_or_insert_with(begin))
+        Some(*applying.history_batch.get_or_insert_with(next_token))
     }
 
-    /// The batches of the applies that ended since the last call. Closed only after the changes
+    /// The batch tokens of the applies that ended since the last call. Closed only after the changes
     /// handed out in the same frame are sent, so these still join them.
     pub fn take_ended_batches(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.ended_batches)

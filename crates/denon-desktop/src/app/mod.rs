@@ -307,15 +307,15 @@ impl DenonApp {
             Content::Running(session) => {
                 let dashboard = &mut self.dashboard;
                 let requests = CentralPanel::default()
-                    .show(ui, |ui| dashboard.show(ui, session.models_mut()))
+                    .show(ui, |ui| dashboard.show(ui, session.models()))
                     .inner;
                 let now = ui.input(|input| input.time);
                 let clock = chrono::Local::now()
                     .format(HISTORY_CLOCK_FORMAT)
                     .to_string();
                 session.dispatch(requests, now, &clock, dashboard.view.loud);
-                for (device, batch) in dashboard.take_ended_history_batches() {
-                    session.close_history_batch(&device, batch);
+                for (device, token) in dashboard.take_ended_history_batches() {
+                    session.close_history_batch(&device, token);
                 }
                 if let Some(device) = dashboard.take_hdmi_card_drawn() {
                     session.hdmi_card_drawn(&device, now);

@@ -154,6 +154,25 @@ impl History {
         }
     }
 
+    /// The value the receiver reported for a change filed before that report arrived.
+    pub fn set_after(&mut self, id: u64, key: &GroupKey, after: Reported) {
+        let entry = self
+            .entries
+            .iter_mut()
+            .chain(self.open_batches.iter_mut())
+            .find(|entry| entry.id == id);
+        let change = entry.and_then(|entry| {
+            entry
+                .changes
+                .iter_mut()
+                .rev()
+                .find(|change| change.key == *key)
+        });
+        if let Some(change) = change {
+            change.after = Some(after);
+        }
+    }
+
     /// Newest first.
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
         self.entries.iter().rev()

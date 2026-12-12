@@ -299,7 +299,7 @@ impl Action {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     Click,
-    /// One change of an Inputs apply, joining the history batch with this id.
+    /// One change of an Inputs apply; the changes with the same token are one history entry.
     Batch(u64),
     /// Takes back the history entry with this id.
     Undo(u64),

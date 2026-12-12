@@ -287,6 +287,68 @@ pub fn reported(model: &DeviceModel, key: &GroupKey) -> Option<Reported> {
     }
 }
 
+/// The value the receiver reports once it confirmed the action, known from the action itself:
+/// a set is confirmed by its exact echo. `None` where only the receiver's report tells: a step,
+/// a menu entry (the core picks the mode), a name (the receiver pads it), and actions that set
+/// no value.
+pub fn sent_value(action: &Action) -> Option<Reported> {
+    let value = match action {
+        Action::ZonePower { on, .. } | Action::SystemPower { on } => Reported::Flag(*on),
+        Action::Mute { muted, .. } => Reported::Flag(*muted),
+        Action::ToneControl(on) | Action::SubwooferMode(on) => Reported::Flag(*on),
+        Action::SetVolume { decibels, .. } => {
+            Reported::Volume(Volume::from_decibels(*decibels).ok()?)
+        }
+        Action::Source(token) | Action::Zone2Source(token) => {
+            Reported::Source(Source::from_token(token))
+        }
+        Action::SoundMode(mode) => Reported::SoundMode(SoundMode::Known(*mode)),
+        Action::Bass(decibels)
+        | Action::Treble(decibels)
+        | Action::Lfe(decibels)
+        | Action::Zone2Bass(decibels)
+        | Action::Zone2Treble(decibels)
+        | Action::Zone2ChannelLevel { decibels, .. }
+        | Action::TactileTransducerLevel(decibels) => Reported::Decibels(*decibels),
+        Action::SubwooferLevel { decibels, .. } | Action::SpeakerLevel { decibels, .. } => {
+            Reported::Level(ChannelLevel::from_decibels(*decibels).ok()?)
+        }
+        Action::Dirac(slot) => Reported::Dirac(*slot),
+        Action::Sleep { minutes, .. } => Reported::Flag(minutes.is_some()),
+        Action::Dimmer(level) => Reported::Dimmer(DimmerLevel::Known(*level)),
+        Action::AutoStandby(setting) => Reported::AutoStandby(AutoStandby::Known(*setting)),
+        Action::SpeakerDistance { raw, .. } => Reported::Distance(*raw),
+        Action::Crossover { hertz, .. } => Reported::Crossover(CrossoverSetting::Hertz(*hertz)),
+        Action::TactileTransducerLowPass(hertz) => Reported::Hertz(*hertz),
+        Action::SetSoundDetail(detail) => Reported::SoundDetail(*detail),
+        Action::SetZone2Setting(Zone2Setting::ChannelLevel { .. }) => return None,
+        Action::SetZone2Setting(setting) => Reported::Zone2Setting(*setting),
+        Action::SetDeviceDetail(detail) => Reported::DeviceDetail(*detail),
+        Action::SetSourceValue {
+            value: InputValue::Name(_),
+            ..
+        } => return None,
+        Action::SetSourceValue { value, .. } => Reported::SourceValue(value.clone()),
+        Action::SetHdcp { setting, .. } => Reported::Hdcp(setting.clone()),
+        Action::SetSignalFormat { format, .. } => Reported::SignalFormat(format.clone()),
+        Action::StepVolume { .. }
+        | Action::StepChannelLevel { .. }
+        | Action::SoundModeEntry { .. }
+        | Action::QuickSelect(_)
+        | Action::Zone2QuickSelect(_)
+        | Action::Playback(_)
+        | Action::PlayLibraryItem { .. }
+        | Action::PlayBrowseEntry { .. }
+        | Action::AddFavourite
+        | Action::RemoveFavourite(_)
+        | Action::OpenLibrary
+        | Action::Queue(_)
+        | Action::ExtendQueue
+        | Action::RefreshHdmi => return None,
+    };
+    Some(value)
+}
+
 fn control_reported(state: &ReceiverState, control: ControlId) -> Option<Reported> {
     let audio = &state.audio;
     let setup = &state.speaker_setup;
@@ -1303,14 +1365,16 @@ mod tests {
         }
     }
 
-    /// A set is echoed as sent, so its value is known without waiting for the echo; a step, a
-    /// menu entry and a name (the receiver pads it) are taken from the receiver's report.
+    /// A set is echoed as sent, so its value is known without waiting for the echo. A step
+    /// (also a volume step, whose sample restores with a set), a menu entry and a name (the
+    /// receiver pads it) are taken from the receiver's report.
     #[test]
     fn a_set_reports_the_value_it_sent() {
         for (action, expected) in samples() {
             let from_report_only = matches!(
                 action,
-                Action::SoundModeEntry { .. }
+                Action::StepVolume { .. }
+                    | Action::SoundModeEntry { .. }
                     | Action::SetSourceValue {
                         value: InputValue::Name(_),
                         ..

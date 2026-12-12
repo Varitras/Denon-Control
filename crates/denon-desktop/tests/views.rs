@@ -173,7 +173,7 @@ fn harness_in(
             if !testing::ready(ui) {
                 return;
             }
-            let requests = fixture.dashboard.show(ui, &mut fixture.devices);
+            let requests = fixture.dashboard.show(ui, &fixture.devices);
             let actions = requests
                 .into_iter()
                 .map(|request| (request.device, request.action));
