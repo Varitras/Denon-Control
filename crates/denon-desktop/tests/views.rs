@@ -9919,3 +9919,25 @@ fn a_long_undo_question_keeps_its_buttons_in_the_smallest_window() {
         }
     }
 }
+
+/// Closing the speaker setup window ends its reads, as closing Inputs does: otherwise every
+/// reconnect and preset switch would read the whole setup again.
+#[test]
+fn closing_the_speaker_setup_window_ends_its_reads() {
+    let mut harness = harness(vec![with_speaker_setup(None)], WIDE);
+    open_speaker_setup(&mut harness);
+    assert_eq!(
+        harness.state_mut().dashboard.take_speaker_setup_close(),
+        None
+    );
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.query_by_label(english(Text::Close)).is_none(),
+        "closed"
+    );
+    assert_eq!(
+        harness.state_mut().dashboard.take_speaker_setup_close(),
+        Some(LIVING_ROOM.to_owned())
+    );
+}
