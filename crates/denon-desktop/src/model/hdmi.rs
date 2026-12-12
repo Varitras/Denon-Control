@@ -400,7 +400,9 @@ mod tests {
     use crate::model::action::Action;
     use crate::model::dashboard::DashboardTab;
     use crate::model::device::DeviceModel;
-    use crate::model::layout::{ItemId, Section, SectionId, dashboard_layout};
+    use crate::model::layout::{
+        ItemId, Section, SectionId, dashboard_layout, layout_with_unavailable,
+    };
     use crate::text::{Language, hdmi_change_question};
 
     fn resolution(family: &str, rates: &[(u16, &str)]) -> Resolution {
@@ -823,6 +825,25 @@ mod tests {
                 .items
                 .contains(&ItemId::HdmiSetting(HdmiSettingKind::SignalFormat))
         );
+    }
+
+    /// Shown greyed out, a row that does not apply stood after the settings at the card's end.
+    #[test]
+    fn a_greyed_out_signal_row_keeps_its_place() {
+        let model = model(playing("BD"), offered());
+        let tabs = layout_with_unavailable(&model);
+        let signal = tabs
+            .iter()
+            .find(|tab| tab.tab == DashboardTab::Signal)
+            .unwrap();
+        let section = signal.columns[0]
+            .iter()
+            .find(|section| section.id == SectionId::Hdmi)
+            .unwrap();
+        let position = |item: ItemId| section.items.iter().position(|it| *it == item).unwrap();
+        let colorimetry = position(ItemId::HdmiSignal(HdmiSignalRow::Colorimetry));
+        assert!(colorimetry < position(ItemId::HdmiSignal(HdmiSignalRow::FrlRate)));
+        assert!(colorimetry < position(ItemId::HdmiSetting(HdmiSettingKind::Hdcp)));
     }
 
     #[test]
