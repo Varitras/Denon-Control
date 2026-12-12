@@ -21,8 +21,9 @@ mod volume_guard;
 #[cfg(feature = "test-support")]
 pub use actor::DevicePorts;
 pub use actor::{
-    Confirmation, EVENT_CHANNEL_CAPACITY, Event, InputSetupRead, LONGEST_CONFIRM_DEADLINE,
-    NOT_ON_HEOS_SOURCE, Receiver, ReceiverHandle, Snapshot, Startup, selection_deadline,
+    Confirmation, EVENT_CHANNEL_CAPACITY, Event, HdmiOffered, HdmiRead, InputSetupRead,
+    LONGEST_CONFIRM_DEADLINE, NOT_ON_HEOS_SOURCE, Receiver, ReceiverHandle, Snapshot, Startup,
+    selection_deadline,
 };
 pub use auxiliary::is_heos_source;
 pub use configuration::{Configuration, DeviceConfiguration};

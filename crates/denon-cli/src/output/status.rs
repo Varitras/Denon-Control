@@ -221,6 +221,7 @@ mod tests {
                 quick_select_slots: None,
             }),
             speaker_map_expected: false,
+            hdmi_read: Default::default(),
         }
     }
 
@@ -267,6 +268,7 @@ mod tests {
             state: ReceiverState::default(),
             capabilities: None,
             speaker_map_expected: false,
+            hdmi_read: Default::default(),
         };
         let report = StatusReport::from_snapshot("Living room", &unknown);
         let mut text = Vec::new();

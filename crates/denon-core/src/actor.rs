@@ -1,6 +1,7 @@
 //! One task per receiver owns its Telnet connection, the paced command queue, the connection
 //! state machine and the state model; consumers talk to it through a `ReceiverHandle`.
 
+mod hdmi_round;
 mod pending;
 mod sound_mode_selection;
 mod sync;
@@ -14,17 +15,20 @@ use std::time::Duration;
 use denon_protocol::{
     Availability, BrowseEntry, BrowseLocation, BrowsePage, BrowseRequest, Capabilities, Changed,
     Command, ConfirmationRule, ConnectorKind, DeviceDetail, DeviceDetailKind, DeviceServices,
-    DiracSlot, HeosPlayback, Identity, InputDefaults, InputSetupPage, KnownSoundModeCategory,
-    KnownSource, LibraryItem, LibraryPage, LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME,
-    MusicSource, NowPlaying, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode,
-    ReceiverNames, ReceiverState, SearchCriterion, SoundDetailKind, Source, SpeakerLayout,
-    SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind,
-    encode, parse_line, parse_speaker_layout, unread_value_query,
+    DiracSlot, HdmiOutput, HdmiSignalField, HdmiTelevisionField, HeosPlayback, Identity,
+    InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
+    LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, PlaybackCommand,
+    QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames, ReceiverState,
+    SearchCriterion, SoundDetailKind, Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind,
+    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, parse_line,
+    parse_speaker_layout, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tracing::Instrument;
 
+pub use self::hdmi_round::{HdmiOffered, HdmiRead};
+use self::hdmi_round::{HdmiReads, HdmiRound};
 pub use self::pending::LONGEST_CONFIRM_DEADLINE;
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
 pub use self::sound_mode_selection::selection_deadline;
@@ -64,6 +68,9 @@ const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
 /// A picture change within one source sends no line and changes no channel (probe 2026-11-15:
 /// none in 180 s while the player switched 4K60 and 1080p60), so the resolution is asked again.
 const RESOLUTION_POLL: Duration = Duration::from_secs(10);
+/// The least gap between two HDMI read rounds, so a burst of triggers (source switches, the TV
+/// turned off and on) runs at most one more round.
+const HDMI_REREAD: Duration = Duration::from_secs(2);
 /// HEOS controls its streaming module, not what the receiver plays: off the HEOS source a
 /// command would act unheard.
 pub const NOT_ON_HEOS_SOURCE: &str = "the main zone does not play the HEOS source";
@@ -94,6 +101,9 @@ pub enum Event {
     StateReset,
     /// `Snapshot::speaker_map_expected` changed outside a synchronisation.
     SpeakerMapExpected(bool),
+    /// An HDMI read round ended, `Snapshot::hdmi_read` is updated. Published after every round:
+    /// a round that finds the same values publishes no `Changed`.
+    HdmiRead,
 }
 
 /// A command the receiver carried out.
@@ -128,6 +138,8 @@ pub struct Snapshot {
     /// ends, with a map, a failure or the answer that the model has none. Lets an application
     /// keep room for the grids instead of adding them when they arrive.
     pub speaker_map_expected: bool,
+    /// How the HDMI read rounds of this connection went; the values are in `state.hdmi`.
+    pub hdmi_read: HdmiRead,
 }
 
 /// Ports other than the receiver's fixed ones exist only for the simulator.
@@ -209,6 +221,7 @@ impl Receiver {
             state: ReceiverState::default(),
             capabilities: None,
             speaker_map_expected: startup != Startup::Commands,
+            hdmi_read: HdmiRead::default(),
         });
         let (queue_idle, queue_idle_receiver) = watch::channel(true);
         let (published_capabilities, capabilities_receiver) = watch::channel(None);
@@ -255,6 +268,7 @@ impl Receiver {
             availability_due: None,
             speaker_map_outdated: false,
             speaker_map_unsupported: false,
+            hdmi_reads: HdmiReads::default(),
         };
         tokio::spawn(actor.run().instrument(span));
         ReceiverHandle {
@@ -744,6 +758,16 @@ impl ReceiverHandle {
         self.auxiliary.read_speaker_map().await
     }
 
+    /// Reads the TVs on the HDMI outputs and the HDMI signal again. Ignored unless online, in
+    /// `Startup::Commands` and when the model left the first read of this connection
+    /// unanswered; a request while a read runs adds one more read after it.
+    pub async fn refresh_hdmi_information(&self) -> Result<(), Error> {
+        self.requests
+            .send(Request::RefreshHdmi)
+            .await
+            .map_err(|_| Error::Shutdown)
+    }
+
     /// Stops the actor of every clone of this handle; waiting callers get `Error::Shutdown`.
     pub async fn shutdown(self) {
         let (done, finished) = oneshot::channel();
@@ -757,6 +781,7 @@ impl ReceiverHandle {
 
 enum Request {
     Command { command: Command, reply: Reply },
+    RefreshHdmi,
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -830,6 +855,7 @@ struct Actor {
     speaker_map_outdated: bool,
     /// The model does not offer the info page; reset with each connection.
     speaker_map_unsupported: bool,
+    hdmi_reads: HdmiReads,
 }
 
 impl Actor {
@@ -839,15 +865,20 @@ impl Actor {
             let wake_at = self.next_wake_at(Instant::now());
             tokio::select! {
                 request = self.requests.recv() => {
-                    let Some(Request::Command { command, reply }) = request else {
-                        self.stop();
-                        if let Some(Request::Shutdown(done)) = request {
+                    match request {
+                        Some(Request::Command { command, reply }) => self.submit(command, reply),
+                        Some(Request::RefreshHdmi) => self.request_hdmi_round(Instant::now()),
+                        Some(Request::Shutdown(done)) => {
+                            self.stop();
                             // The caller may have stopped waiting; the actor ends either way.
                             let _ = done.send(());
+                            return;
                         }
-                        return;
-                    };
-                    self.submit(command, reply);
+                        None => {
+                            self.stop();
+                            return;
+                        }
+                    }
                 }
                 connected = completion(&mut self.connecting) => {
                     self.connecting = None;
@@ -899,6 +930,7 @@ impl Actor {
             self.device_info_retry_at,
             self.heos_retry_at,
             self.resolution_read_at,
+            self.hdmi_wait_until(),
             self.held_volume_limit
                 .as_ref()
                 .map(|(_, taken_at)| *taken_at),
@@ -943,6 +975,7 @@ impl Actor {
     /// connection state; the diagnostics buffer is history, not state, and is kept.
     fn forget_previous_connection(&mut self) {
         self.speaker_map_unsupported = false;
+        self.hdmi_reads = HdmiReads::default();
         let expects_speaker_map = self.startup != Startup::Commands;
         self.set_capabilities(None);
         self.clear_heos();
@@ -954,6 +987,7 @@ impl Actor {
                 ..ReceiverState::default()
             };
             snapshot.speaker_map_expected = expects_speaker_map;
+            snapshot.hdmi_read = HdmiRead::default();
         });
         self.publish(Event::StateReset);
     }
@@ -1130,6 +1164,10 @@ impl Actor {
             }
         );
         let input_channels_changed = matches!(changed, Changed::InputChannels(_));
+        let resolution_changed = matches!(
+            changed,
+            Changed::InputResolution(_) | Changed::OutputResolution(_)
+        );
         // A speaker preset switch loads another speaker configuration without an `OPINF` line;
         // the first report after connecting is no switch.
         let signal_channels_changed = preset_switched
@@ -1171,6 +1209,9 @@ impl Actor {
         }
         if availability_may_change && online {
             self.schedule_availability_read(Instant::now());
+        }
+        if resolution_changed && online {
+            self.request_hdmi_round(Instant::now());
         }
     }
 
@@ -1288,6 +1329,106 @@ impl Actor {
                 self.enqueue(command, Priority::Internal, Vec::new());
             }
         }
+        for target in [QueryTarget::SourceHdcp, QueryTarget::SourceSignalFormats] {
+            self.enqueue(Command::Query(target), Priority::Internal, Vec::new());
+        }
+        self.request_hdmi_round(Instant::now());
+    }
+
+    fn hdmi_wait_until(&self) -> Option<Instant> {
+        match self.hdmi_reads {
+            HdmiReads::Waiting { until } => Some(until),
+            _ => None,
+        }
+    }
+
+    /// Starts a round, or queues one behind the running round or the gap after the last.
+    fn request_hdmi_round(&mut self, now: Instant) {
+        let online = self.machine.state() == ConnectionState::Online;
+        if self.startup == Startup::Commands || !online {
+            return;
+        }
+        match &mut self.hdmi_reads {
+            HdmiReads::Running { queued, .. } => *queued = true,
+            HdmiReads::Waiting { .. } | HdmiReads::NotOffered => {}
+            HdmiReads::Idle { ended } => match ended.map(|ended| ended + HDMI_REREAD) {
+                Some(until) if now < until => self.hdmi_reads = HdmiReads::Waiting { until },
+                _ => self.start_hdmi_round(),
+            },
+        }
+    }
+
+    /// The TV fields of an output follow its interface answer, see `on_hdmi_resolved`.
+    fn start_hdmi_round(&mut self) {
+        let mut round = HdmiRound::default();
+        let interfaces = HdmiOutput::ALL
+            .map(|output| QueryTarget::HdmiTelevision(output, HdmiTelevisionField::Interface));
+        let signal = HdmiSignalField::ALL.map(QueryTarget::HdmiSignal);
+        for target in interfaces.into_iter().chain(signal) {
+            let ticket = self.enqueue(Command::Query(target), Priority::Internal, Vec::new());
+            round.track(ticket, target);
+        }
+        self.hdmi_reads = HdmiReads::Running {
+            round,
+            queued: false,
+        };
+    }
+
+    fn on_hdmi_resolved(&mut self, ticket: u64, confirmed: bool, now: Instant) {
+        let HdmiReads::Running { round, .. } = &mut self.hdmi_reads else {
+            return;
+        };
+        let Some(target) = round.on_resolved(ticket, confirmed) else {
+            return;
+        };
+        if let QueryTarget::HdmiTelevision(output, HdmiTelevisionField::Interface) = target {
+            let connected = self
+                .snapshot
+                .borrow()
+                .state
+                .hdmi
+                .televisions
+                .get(&output)
+                .and_then(|television| television.connected);
+            if confirmed && connected != Some(false) {
+                self.read_television_fields(output);
+            }
+        }
+        self.finish_hdmi_round_if_done(now);
+    }
+
+    fn read_television_fields(&mut self, output: HdmiOutput) {
+        let fields = HdmiTelevisionField::ALL
+            .into_iter()
+            .filter(|field| *field != HdmiTelevisionField::Interface);
+        for field in fields {
+            let target = QueryTarget::HdmiTelevision(output, field);
+            let ticket = self.enqueue(Command::Query(target), Priority::Internal, Vec::new());
+            if let HdmiReads::Running { round, .. } = &mut self.hdmi_reads {
+                round.track(ticket, target);
+            }
+        }
+    }
+
+    fn finish_hdmi_round_if_done(&mut self, now: Instant) {
+        let done = matches!(&self.hdmi_reads, HdmiReads::Running { round, .. } if round.is_done());
+        if !done {
+            return;
+        }
+        let HdmiReads::Running { round, queued } = std::mem::take(&mut self.hdmi_reads) else {
+            return;
+        };
+        let read = round.outcome(&self.snapshot.borrow().hdmi_read);
+        self.hdmi_reads = match (read.offered, queued) {
+            (HdmiOffered::NotOffered, _) => HdmiReads::NotOffered,
+            (_, true) => HdmiReads::Waiting {
+                until: now + HDMI_REREAD,
+            },
+            (_, false) => HdmiReads::Idle { ended: Some(now) },
+        };
+        self.snapshot
+            .send_modify(|snapshot| snapshot.hdmi_read = read);
+        self.publish(Event::HdmiRead);
     }
 
     fn read_audyssey(&mut self) {
@@ -1593,6 +1734,10 @@ impl Actor {
         if let Some((limit, _)) = self.held_volume_limit.take_if(|_| held_is_due) {
             self.apply(limit);
         }
+        if self.hdmi_wait_until().is_some_and(|until| now >= until) {
+            self.hdmi_reads = HdmiReads::Idle { ended: None };
+            self.request_hdmi_round(now);
+        }
         if self.heos_retry_at.is_some_and(|retry_at| now >= retry_at) {
             self.heos_retry_at = None;
             self.follow_heos_source();
@@ -1685,6 +1830,7 @@ impl Actor {
     }
 
     fn on_resolved(&mut self, resolved: Resolved, now: Instant) {
+        self.on_hdmi_resolved(resolved.ticket, resolved.confirmed, now);
         let Some(SynchronisationPhase::Querying(round)) = &mut self.synchronisation else {
             return;
         };
@@ -1739,6 +1885,7 @@ impl Actor {
         self.names_read = None;
         self.held_volume_limit = None;
         self.resolution_read_at = None;
+        self.hdmi_reads = HdmiReads::default();
         self.synchronisation = None;
         self.device_info_retry_at = None;
         self.device_info_failures = 0;

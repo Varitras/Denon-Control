@@ -140,6 +140,7 @@ fn device(name: &str, zones: u8, has_dirac: bool, state: ReceiverState) -> Devic
             state,
             capabilities: Some(capabilities(zones, has_dirac)),
             speaker_map_expected: false,
+            hdmi_read: Default::default(),
         },
     )
 }
@@ -295,6 +296,7 @@ fn offline_device_shows_reconnecting() {
         state: playing_state(),
         capabilities: Some(capabilities(2, true)),
         speaker_map_expected: false,
+        hdmi_read: Default::default(),
     });
     let mut harness = harness(vec![model], WIDE);
 
@@ -328,6 +330,7 @@ fn status_dot_describes_the_status_on_hover() {
         state: playing_state(),
         capabilities: Some(capabilities(2, true)),
         speaker_map_expected: false,
+        hdmi_read: Default::default(),
     });
     let mut harness = harness(vec![model], WIDE);
     let tooltip = |harness: &Harness<'_, Fixture>| {
@@ -378,6 +381,7 @@ fn synchronising_device_says_so_and_waits() {
             state: playing_state(),
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: false,
+            hdmi_read: Default::default(),
         },
     );
     let harness = harness(vec![model], WIDE);
@@ -399,6 +403,7 @@ fn tab_of_a_synchronising_device_says_synchronising_not_connecting() {
                 state: playing_state(),
                 capabilities: Some(capabilities(2, true)),
                 speaker_map_expected: false,
+                hdmi_read: Default::default(),
             },
         );
         let harness = harness(vec![model], WIDE);
@@ -3645,6 +3650,7 @@ fn customise_is_disabled_without_a_model() {
             state: playing_state(),
             capabilities: None,
             speaker_map_expected: false,
+            hdmi_read: Default::default(),
         },
     );
     let harness = harness(vec![unknown], WIDE);
@@ -3703,6 +3709,7 @@ fn a_customisation_belongs_to_its_model() {
             state: playing_state(),
             capabilities: Some(other_capabilities),
             speaker_map_expected: false,
+            hdmi_read: Default::default(),
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![living_room(), other], WIDE);
@@ -3723,6 +3730,7 @@ fn customising_works_while_the_receiver_synchronises() {
             state: playing_state(),
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: false,
+            hdmi_read: Default::default(),
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![synchronising], WIDE);
@@ -3831,6 +3839,7 @@ fn bedroom_of_another_model() -> DeviceModel {
             state: playing_state(),
             capabilities: Some(other_capabilities),
             speaker_map_expected: false,
+            hdmi_read: Default::default(),
         },
     )
 }
@@ -4045,6 +4054,7 @@ fn no_context_menu_without_a_model() {
             state: playing_state(),
             capabilities: None,
             speaker_map_expected: false,
+            hdmi_read: Default::default(),
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![unknown], WIDE);
@@ -4069,6 +4079,7 @@ fn a_model_with_surrounding_spaces_finds_its_customisation() {
             state: playing_state(),
             capabilities: Some(spaced),
             speaker_map_expected: false,
+            hdmi_read: Default::default(),
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![device], WIDE);
@@ -6629,6 +6640,7 @@ fn an_unreachable_receiver_does_not_claim_nothing_plays() {
         state: playing_state(),
         capabilities: Some(capabilities(2, true)),
         speaker_map_expected: false,
+        hdmi_read: Default::default(),
     });
     let harness = harness(vec![model], WIDE);
     assert!(harness.query_by_label("Nothing is playing.").is_none());
@@ -7001,6 +7013,7 @@ fn expecting_speaker_map(expected: bool) -> DeviceModel {
             state: playing_state(),
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: expected,
+            hdmi_read: Default::default(),
         },
     )
 }

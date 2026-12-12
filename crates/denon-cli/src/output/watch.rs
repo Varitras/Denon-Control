@@ -126,6 +126,8 @@ pub fn describe_event(event: &Event, show_unrecognised: bool) -> Option<WatchLin
         Event::StateReset => Some(WatchLine::new(SYNCHRONISING_EVENT, None, "")),
         // A hint for applications that keep room for the grids; the map itself is reported.
         Event::SpeakerMapExpected(_) => None,
+        // The values a round read are reported by their own changes.
+        Event::HdmiRead => None,
         Event::UnrecognisedLine(line) => {
             show_unrecognised.then(|| WatchLine::new(UNRECOGNISED_EVENT, None, line.as_str()))
         }

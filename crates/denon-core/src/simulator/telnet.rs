@@ -146,6 +146,7 @@ pub(super) struct TelnetSide {
     pub(super) clients: Clients,
     pub(super) split_reads: AtomicBool,
     pub(super) answering: AtomicBool,
+    pub(super) hdmi_answering: AtomicBool,
 }
 
 struct TelnetInner {
@@ -153,6 +154,12 @@ struct TelnetInner {
     sent_lines: Vec<(Instant, String)>,
     last_arrival: HashMap<ClientId, Arrival>,
     lost_commands: usize,
+}
+
+/// The HDMI field queries (`SSINFMO1INT ?`, `SSINFSIGCOS ?` …); `SSINFSIGRES` is the resolution.
+fn is_hdmi_field_query(line: &str) -> bool {
+    let signal = line.starts_with("SSINFSIG") && !line.starts_with("SSINFSIGRES");
+    line.ends_with(QUERY_MARK) && (line.starts_with("SSINFMO") || signal)
 }
 
 impl TelnetSide {
@@ -185,6 +192,7 @@ impl TelnetSide {
             clients: Clients::default(),
             split_reads: AtomicBool::new(false),
             answering: AtomicBool::new(true),
+            hdmi_answering: AtomicBool::new(true),
         }
     }
 
@@ -205,6 +213,9 @@ impl TelnetSide {
             return;
         }
         if !self.answering.load(Ordering::SeqCst) {
+            return;
+        }
+        if is_hdmi_field_query(&line) && !self.hdmi_answering.load(Ordering::SeqCst) {
             return;
         }
         let lines = inner.state.handle_command(&line);

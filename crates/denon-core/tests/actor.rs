@@ -122,8 +122,9 @@ async fn start_online(
 }
 
 /// Online and past the Telnet reads that follow going online (the sound mode menu query, then
-/// the detail queries, the last of which is `LAST_ONLINE_READ`), so a test can count the lines
-/// its own command sends.
+/// the detail queries, the last of which is `LAST_ONLINE_READ`, then the first HDMI read round,
+/// whose later queries depend on its answers), so a test can count the lines its own command
+/// sends.
 async fn start_online_settled(
     profile: SimulatorProfile,
 ) -> (
@@ -144,6 +145,10 @@ async fn start_online_settled(
     tokio::time::timeout(EVENT_DEADLINE, settled)
         .await
         .expect("last online read sent");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.hdmi_read.offered != HdmiOffered::Unknown
+    })
+    .await;
     (receiver, handle, events)
 }
 
@@ -2409,6 +2414,8 @@ fn hdmi_field_queries(receiver: &SimulatedReceiver) -> Vec<(Instant, String)> {
         .collect()
 }
 
+/// The first `HdmiRead` in `events`; subscribe right before the trigger, or an earlier round's
+/// event still in the channel answers.
 async fn wait_for_hdmi_read(events: &mut broadcast::Receiver<Event>) {
     wait_for(events, |event| *event == Event::HdmiRead).await;
 }
@@ -2444,7 +2451,8 @@ async fn hdmi_a_round_runs_after_going_online() {
 
 #[tokio::test(start_paused = true)]
 async fn hdmi_a_resolution_change_runs_again() {
-    let (receiver, _handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let mut events = handle.subscribe();
     let before = sent_count(&receiver, "SSINFSIGHDR ?");
     receiver.set_resolution("---", "2160p60");
     receiver.inject_line("SSINFSIGRES O2160p60");
@@ -2484,8 +2492,9 @@ async fn hdmi_a_burst_of_triggers_runs_at_most_two_rounds() {
 
 #[tokio::test(start_paused = true)]
 async fn hdmi_an_unanswered_round_keeps_the_values() {
-    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     tokio::time::sleep(HDMI_ROUND_GAP).await;
+    let mut events = handle.subscribe();
     let before = handle.snapshot();
     receiver.set_hdmi_answering(false);
     handle.refresh_hdmi_information().await.unwrap();

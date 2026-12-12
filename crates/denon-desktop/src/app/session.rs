@@ -957,6 +957,7 @@ Connection: close
                 quick_select_slots: None,
             }),
             speaker_map_expected: false,
+            hdmi_read: Default::default(),
         };
         let mut session = Session {
             bridge,

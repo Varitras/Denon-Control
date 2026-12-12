@@ -813,6 +813,7 @@ mod tests {
                 state,
                 capabilities: Some(capabilities),
                 speaker_map_expected: false,
+                hdmi_read: Default::default(),
             },
         );
         assert_eq!(reported_model(&model).as_deref(), Some("AVC-X3800H"));

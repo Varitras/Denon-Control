@@ -215,7 +215,7 @@ impl DeviceModel {
             self.progress_anchor = None;
         }
         match event {
-            Event::Changed(_) | Event::StateReset => {
+            Event::Changed(_) | Event::StateReset | Event::HdmiRead => {
                 self.resync(snapshot());
                 self.end_queue_waits();
             }
@@ -920,7 +920,10 @@ fn ends_connection(event: &Event) -> bool {
     match event {
         Event::StateReset => true,
         Event::Connection(connection) => *connection != ConnectionState::Online,
-        Event::Changed(_) | Event::UnrecognisedLine(_) | Event::SpeakerMapExpected(_) => false,
+        Event::Changed(_)
+        | Event::UnrecognisedLine(_)
+        | Event::SpeakerMapExpected(_)
+        | Event::HdmiRead => false,
     }
 }
 
@@ -972,6 +975,7 @@ mod tests {
             state: ReceiverState::default(),
             capabilities: Some(capabilities(zones)),
             speaker_map_expected: false,
+            hdmi_read: Default::default(),
         }
     }
 
@@ -1051,6 +1055,7 @@ mod tests {
                 state: state.clone(),
                 capabilities: Some(capabilities(2)),
                 speaker_map_expected: false,
+                hdmi_read: Default::default(),
             });
             let shown = model.shown_progress(13.0).expect("progress");
             assert_eq!(

@@ -981,6 +981,7 @@ mod tests {
                 state,
                 capabilities: Some(capabilities(zones, has_dirac)),
                 speaker_map_expected: false,
+                hdmi_read: Default::default(),
             },
         )
     }
