@@ -13,9 +13,11 @@ use super::widgets::{
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
-use crate::model::speaker_setup::{crossover_groups, dirac_warning, distance_step, speaker_rows};
+use crate::model::speaker_setup::{
+    crossover_groups, dirac_warning, distance_step, distance_text, speaker_rows,
+};
 use crate::model::steps;
-use crate::text::{Language, Text, decibels, measure, tr};
+use crate::text::{Language, Text, decibels, tr};
 
 const MODAL_ID: &str = "speaker-setup";
 const MODAL_MINIMUM_WIDTH: f32 = 460.0;
@@ -165,18 +167,14 @@ fn distance_row(
         channel.token(),
         tr(language, Text::SpeakerDistance)
     );
-    let Some(layout) = layout else {
-        let value = raw.map_or_else(|| UNKNOWN_VALUE.to_owned(), |raw| raw.to_string());
-        value_row(ui, &label, &value);
-        return;
-    };
     let value_text = raw.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
-        |raw| {
-            let unit = layout.unit;
-            measure(language, unit.value(raw), unit.decimals(), unit.symbol())
-        },
+        |raw| distance_text(language, raw, layout),
     );
+    let Some(layout) = layout else {
+        value_row(ui, &label, &value_text);
+        return;
+    };
     let next = |up: bool| distance_step(raw?, layout, up);
     let can_step = StepperLimits {
         down: next(false).is_some(),

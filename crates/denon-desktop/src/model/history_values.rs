@@ -454,14 +454,16 @@ fn timer_runs(timer: SleepTimer) -> bool {
     }
 }
 
-/// Only "off" can be set back: the minutes then left keep counting down.
+/// Only "off" can be set back: the minutes then left keep counting down, so a restore would
+/// start the timer again with the wrong time.
 fn sleep_restore(zone: Zone, values: &ZoneState) -> Restore {
     match values.sleep {
         Some(SleepTimer::Off) => Restore::Set(vec![Action::Sleep {
             zone,
             minutes: None,
         }]),
-        Some(SleepTimer::Minutes(_)) | None => Restore::Unknown,
+        Some(SleepTimer::Minutes(_)) => Restore::NotReversible(Text::HistoryReasonSleepRunning),
+        None => Restore::Unknown,
     }
 }
 
@@ -806,14 +808,17 @@ mod tests {
     }
 
     #[test]
-    fn a_running_sleep_timer_is_unknown() {
+    fn a_running_sleep_timer_cannot_be_set_back() {
         let sleep = Action::Sleep {
             zone: Zone::Main,
             minutes: Some(30),
         };
         let mut state = ReceiverState::default();
         state.main.sleep = Some(SleepTimer::Minutes(45));
-        assert_eq!(restored(state.clone(), &sleep), Restore::Unknown);
+        assert_eq!(
+            restored(state.clone(), &sleep),
+            Restore::NotReversible(Text::HistoryReasonSleepRunning)
+        );
         state.main.sleep = Some(SleepTimer::Off);
         assert_eq!(
             restored(state, &sleep),

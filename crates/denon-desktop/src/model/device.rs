@@ -343,6 +343,14 @@ impl DeviceModel {
         self.speaker_setup_reads
     }
 
+    /// The distances page of the last speaker setup read, which tells the unit.
+    pub fn speaker_layout(&self) -> Option<&denon_core::SpeakerLayout> {
+        match &self.speaker_setup_details {
+            Some(SpeakerSetupDetails::Read(read)) => read.layout.as_ref(),
+            None | Some(SpeakerSetupDetails::Reading | SpeakerSetupDetails::Failed) => None,
+        }
+    }
+
     pub fn speaker_setup_reads(&self) -> u64 {
         self.speaker_setup_reads
     }
@@ -3449,7 +3457,7 @@ mod tests {
     #[test]
     fn a_factory_reset_is_listed_not_reversible() {
         let mut model = online_model();
-        model.record_action(3.0, CLOCK, Text::HistoryNamesReset);
+        model.record_action(3.0, CLOCK, Text::HistoryNamesResetRequested);
         let entries = entries(&model);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].kind, EntryKind::Action);
@@ -3457,7 +3465,7 @@ mod tests {
         let rows = model
             .history()
             .rows(Language::German, VolumeScale::Decibels, &model);
-        assert_eq!(rows[0].label, "Quellnamen zurückgesetzt");
+        assert_eq!(rows[0].label, "Zurücksetzen der Quellnamen angefordert");
         assert_eq!(rows[0].time, CLOCK);
         assert_eq!(rows[0].values, "");
         assert_eq!(
@@ -3762,7 +3770,7 @@ mod tests {
             &Event::Connection(ConnectionState::Disconnected),
             no_snapshot,
         );
-        assert_eq!(undo(&model), Err("nicht verbunden".to_owned()));
+        assert_eq!(undo(&model), Err("Nicht verbunden".to_owned()));
     }
 
     #[test]
@@ -3780,7 +3788,7 @@ mod tests {
 
     #[test]
     fn an_undo_that_is_not_sent_leaves_the_entry_open() {
-        // Back above the quiet limit without "Allow loud".
+        // The value before (+5 dB) is above the quiet limit, which only "Allow loud" lifts.
         let mut model = online_model();
         model.state.main.volume = Some(volume(5.0));
         let id = confirm(&mut model, &set_main_volume(-10.0), 1.0);
@@ -3795,7 +3803,6 @@ mod tests {
         ));
         assert_eq!(model.history().newest_to_undo(), Some(id));
 
-        // The control still awaits the confirmation of a click.
         let mut model = online_model();
         let id = muted_entry(&mut model);
         send(&mut model, &unmute(), 4.0);
@@ -3825,14 +3832,12 @@ mod tests {
         assert_eq!(model.history().newest_to_undo(), Some(id));
         assert_eq!(entries(&model).len(), 1, "no undo entry");
 
-        // An undo that was never confirmed counts as refused.
         let mut model = online_model();
         let id = muted_entry(&mut model);
         start(&mut model, id, vec![unmute()]);
         model.tick(5.0 + PENDING_TIMEOUT_SECONDS + 0.1, false);
         assert_eq!(model.history().newest_to_undo(), Some(id));
 
-        // Of two changes, only the one not taken back stays open.
         let mut model = online_model();
         apply_inputs(&mut model, [false, true, false]);
         let [first, _, last] = INPUTS_APPLIED;
@@ -3989,7 +3994,6 @@ mod tests {
         assert!(filed[1].undone);
         assert_eq!(model.history().newest_to_undo(), None);
 
-        // Taking back the undo brings the values back.
         let undo = filed[0].id;
         assert_eq!(
             plan(&model, undo, true),
@@ -4017,7 +4021,6 @@ mod tests {
         assert_eq!(entries(&model).len(), 2, "no undo entry");
         assert_eq!(model.history().newest_to_undo(), Some(earlier));
 
-        // Of an apply, only the sources not set back by hand are set.
         let mut model = online_model();
         apply_inputs(&mut model, [false; 3]);
         let id = entries(&model)[0].id;

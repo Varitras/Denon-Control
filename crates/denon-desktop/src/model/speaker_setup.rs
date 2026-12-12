@@ -6,8 +6,20 @@ use denon_core::{
     ReceiverState, SpeakerLayout, SpeakerSetup,
 };
 
+use crate::text::{Language, measure};
+
 /// One step of the Web Control app in feet: 0.1 ft.
 const FEET_STEP: f32 = 0.1;
+
+/// A distance in the unit of the distances page; without the page there is no unit and the
+/// raw value is shown.
+pub fn distance_text(language: Language, raw: u16, layout: Option<&SpeakerLayout>) -> String {
+    let Some(layout) = layout else {
+        return raw.to_string();
+    };
+    let unit = layout.unit;
+    measure(language, unit.value(raw), unit.decimals(), unit.symbol())
+}
 
 /// One present speaker; `None` while the receiver has not reported the value.
 #[derive(Debug, Clone, Copy, PartialEq)]

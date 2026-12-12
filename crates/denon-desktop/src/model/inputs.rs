@@ -573,8 +573,8 @@ fn matches_sent(sent: &InputValue, now: Option<&InputValue>) -> bool {
 /// The history's name for a factory reset.
 pub fn reset_history_text(defaults: InputDefaults) -> Text {
     match defaults {
-        InputDefaults::Names => Text::HistoryNamesReset,
-        InputDefaults::Assignment => Text::HistoryConnectorsReset,
+        InputDefaults::Names => Text::HistoryNamesResetRequested,
+        InputDefaults::Assignment => Text::HistoryConnectorsResetRequested,
     }
 }
 

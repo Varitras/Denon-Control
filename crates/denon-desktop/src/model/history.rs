@@ -15,6 +15,7 @@ use super::hdmi::{self, HdmiSettingKind};
 use super::history_values::{GroupKey, Reported, Restore, group_key, reported};
 use super::inputs::{InputValue, column_text, connector_text};
 use super::sound_details::{self, sound_detail_text};
+use super::speaker_setup::distance_text;
 use super::zone2_settings::{self, auto_standby_text as zone2_standby_text};
 use crate::appearance::VolumeScale;
 use crate::text::{self, Language, Text, tr};
@@ -129,7 +130,8 @@ impl History {
                 entry.at = at;
                 entry.kind = kind;
             }
-            // The steps of one undo take back one change.
+            // Consecutive changes of one control merge in every batch, not only the steps of an
+            // undo.
             match entry.changes.last_mut() {
                 Some(last) if last.key == change.key => merge(last, change),
                 _ => entry.changes.push(change),
@@ -521,7 +523,7 @@ impl Words<'_> {
             return self.tr(label);
         }
         match entry.changes.as_slice() {
-            [change] => self.label(&change.key),
+            [change] => self.change_label(change),
             changes => {
                 let noun = tr(self.language, Text::InputsChanges);
                 format!("{} {noun}", changes.len())
@@ -530,7 +532,20 @@ impl Words<'_> {
     }
 
     fn detail(&self, change: &Change) -> String {
-        format!("{}: {}", self.label(&change.key), self.values(change))
+        format!("{}: {}", self.change_label(change), self.values(change))
+    }
+
+    /// The control's label; a recall also names the slot it recalled.
+    fn change_label(&self, change: &Change) -> String {
+        match change.action {
+            Action::QuickSelect(slot) => format!("{} {slot}", self.tr(Text::QuickSelect)),
+            Action::Zone2QuickSelect(slot) => format!(
+                "{} {slot} {}",
+                self.tr(Text::QuickSelect),
+                self.tr(Text::Zone2)
+            ),
+            _ => self.label(&change.key),
+        }
     }
 
     fn values(&self, change: &Change) -> String {
@@ -664,7 +679,7 @@ impl Words<'_> {
             }
             Reported::Level(level) => text::decibels(language, level.decibels()),
             Reported::Decibels(decibels) => text::decibels(language, f32::from(*decibels)),
-            Reported::Distance(raw) => raw.to_string(),
+            Reported::Distance(raw) => distance_text(language, *raw, self.model.speaker_layout()),
             Reported::Hertz(hertz) => hertz_text(language, *hertz),
             Reported::Crossover(CrossoverSetting::Hertz(hertz)) => hertz_text(language, *hertz),
             Reported::Crossover(CrossoverSetting::FullBand) => self.tr(Text::FullBand),
@@ -1092,7 +1107,10 @@ mod tests {
             },
         );
         let rows = history.rows(Language::English, VolumeScale::Decibels, &model());
-        assert_eq!(rows[0].undo, Err("value before unknown".to_owned()));
+        assert_eq!(
+            rows[0].undo,
+            Err("The previous value is unknown".to_owned())
+        );
         assert_eq!(rows[0].values, "– → -30.0 dB");
     }
 }
