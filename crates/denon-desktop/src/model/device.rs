@@ -2836,7 +2836,8 @@ mod tests {
             };
             model.state.sources.insert(source.token().to_owned(), info);
         }
-        let batch = model.begin_history_batch();
+        // The Inputs window's own token: the model opens the history entry with its first change.
+        let batch = 41;
         for (index, source) in INPUTS_APPLIED.into_iter().enumerate() {
             let action = Action::SetSourceValue {
                 source,
@@ -2886,6 +2887,90 @@ mod tests {
         let mut model = online_model();
         apply_inputs(&mut model, [true; 3]);
         assert!(entries(&model).is_empty());
+    }
+
+    /// The bridge forwards results and state events on separate tasks, so a result can
+    /// arrive before the event that carries the new value.
+    #[test]
+    fn a_set_answered_before_its_event_files_the_value_sent() {
+        let mut model = online_model();
+        model.state.main.muted = Some(false);
+        let request = send(&mut model, &mute(Zone::Main), 1.0);
+        model.on_result(request, Ok(()));
+        let filed = entries(&model);
+        assert_eq!(filed[0].changes[0].after, Some(Reported::Flag(true)));
+    }
+
+    #[test]
+    fn a_step_answered_before_its_event_takes_the_value_reported_next() {
+        let channel = denon_core::Channel::Known(denon_core::KnownChannel::Center);
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let mut model = online_model();
+        model
+            .state
+            .audio
+            .channel_volumes
+            .insert(channel.clone(), level(0.0));
+        let step = Action::StepChannelLevel {
+            channel: denon_core::KnownChannel::Center,
+            up: true,
+        };
+        let request = send(&mut model, &step, 1.0);
+        model.on_result(request, Ok(()));
+        assert_eq!(
+            entries(&model)[0].changes[0].after,
+            None,
+            "not reported yet"
+        );
+
+        let mut unrelated = snapshot(ConnectionState::Online, 2);
+        unrelated.state = model.state.clone();
+        unrelated.state.main.muted = Some(true);
+        model.apply(&Event::StateReset, || unrelated.clone());
+        assert_eq!(
+            entries(&model)[0].changes[0].after,
+            None,
+            "another control moved"
+        );
+
+        let mut stepped = unrelated.clone();
+        stepped
+            .state
+            .audio
+            .channel_volumes
+            .insert(channel.clone(), level(0.5));
+        model.apply(&Event::StateReset, || stepped.clone());
+        assert_eq!(
+            entries(&model)[0].changes[0].after,
+            Some(Reported::Level(level(0.5)))
+        );
+    }
+
+    #[test]
+    fn a_step_whose_event_came_first_files_the_value_reported() {
+        let channel = denon_core::Channel::Known(denon_core::KnownChannel::Center);
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let mut model = online_model();
+        model
+            .state
+            .audio
+            .channel_volumes
+            .insert(channel.clone(), level(0.0));
+        let step = Action::StepChannelLevel {
+            channel: denon_core::KnownChannel::Center,
+            up: false,
+        };
+        let request = send(&mut model, &step, 1.0);
+        model
+            .state
+            .audio
+            .channel_volumes
+            .insert(channel.clone(), level(-0.5));
+        model.on_result(request, Ok(()));
+        assert_eq!(
+            entries(&model)[0].changes[0].after,
+            Some(Reported::Level(level(-0.5)))
+        );
     }
 
     #[test]

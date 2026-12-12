@@ -1302,4 +1302,30 @@ mod tests {
             );
         }
     }
+
+    /// A set is echoed as sent, so its value is known without waiting for the echo; a step, a
+    /// menu entry and a name (the receiver pads it) are taken from the receiver's report.
+    #[test]
+    fn a_set_reports_the_value_it_sent() {
+        for (action, expected) in samples() {
+            let from_report_only = matches!(
+                action,
+                Action::SoundModeEntry { .. }
+                    | Action::SetSourceValue {
+                        value: InputValue::Name(_),
+                        ..
+                    }
+            );
+            let sent = sent_value(&action);
+            if expected != Expected::Set || from_report_only {
+                assert_eq!(sent, None, "{action:?}");
+                continue;
+            }
+            let mut state = baseline();
+            apply(&mut state, &action);
+            let after = reported(&model_with(state), &group_key(&action));
+            assert!(after.is_some(), "{action:?}");
+            assert_eq!(sent, after, "{action:?}");
+        }
+    }
 }
