@@ -392,6 +392,14 @@ impl SimulatedReceiver {
         self.telnet.answering.store(answering, Ordering::SeqCst);
     }
 
+    /// While `false`, the HDMI field queries go unanswered and everything else is answered, like
+    /// a model without them or a receiver that stopped answering them.
+    pub fn set_hdmi_answering(&self, answering: bool) {
+        self.telnet
+            .hdmi_answering
+            .store(answering, Ordering::SeqCst);
+    }
+
     /// Delivers outgoing Telnet bytes in small fragments, so lines straddle reads.
     pub fn set_split_reads(&self, split: bool) {
         self.telnet.split_reads.store(split, Ordering::SeqCst);

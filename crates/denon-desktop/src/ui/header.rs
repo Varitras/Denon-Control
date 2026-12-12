@@ -19,7 +19,7 @@ use crate::text::{Language, Text, tr};
 
 const LANGUAGE_SEPARATOR: &str = "|";
 const POWER_OFF_CONFIRMATION_ID: &str = "system-power-off-confirmation";
-const SPEAKER_PRESET_CONFIRMATION_ID: &str = "speaker-preset-confirmation";
+const HELD_ACTION_CONFIRMATION_ID: &str = "held-action-confirmation";
 const CUSTOMISE_DEFAULT_CONFIRMATION_ID: &str = "customise-default-confirmation";
 /// A label-only modal is as wide as its text; this keeps the question readable.
 const CONFIRMATION_MINIMUM_WIDTH: f32 = 320.0;
@@ -211,7 +211,7 @@ fn customise_buttons(
 pub fn confirm_customise_default(ctx: &Context, language: Language) -> Option<Answer> {
     let question = Question {
         id: CUSTOMISE_DEFAULT_CONFIRMATION_ID,
-        text: Text::CustomiseDefaultQuestion,
+        text: tr(language, Text::CustomiseDefaultQuestion).to_owned(),
         confirm: Text::CustomiseResetConfirm,
     };
     confirm(ctx, language, &question)
@@ -313,25 +313,31 @@ fn named(response: Response, name: &str) -> Response {
 pub fn confirm_system_power_off(ctx: &Context, language: Language) -> Option<Answer> {
     let question = Question {
         id: POWER_OFF_CONFIRMATION_ID,
-        text: Text::ConfirmSwitchReceiverOff,
+        text: tr(language, Text::ConfirmSwitchReceiverOff).to_owned(),
         confirm: Text::SwitchOff,
     };
     confirm(ctx, language, &question)
 }
 
-/// The modal asking before the other speaker preset replaces the whole speaker setup.
-pub fn confirm_speaker_preset(ctx: &Context, language: Language) -> Option<Answer> {
+/// The modal asking before a held action (a speaker preset switch, an HDMI setting change) is
+/// sent; `question` was built when it was picked.
+pub fn confirm_held_action(
+    ctx: &Context,
+    language: Language,
+    question: &str,
+    confirm_word: Text,
+) -> Option<Answer> {
     let question = Question {
-        id: SPEAKER_PRESET_CONFIRMATION_ID,
-        text: Text::ConfirmSpeakerPreset,
-        confirm: Text::LoadPreset,
+        id: HELD_ACTION_CONFIRMATION_ID,
+        text: question.to_owned(),
+        confirm: confirm_word,
     };
     confirm(ctx, language, &question)
 }
 
 pub(crate) struct Question {
     pub(crate) id: &'static str,
-    pub(crate) text: Text,
+    pub(crate) text: String,
     pub(crate) confirm: Text,
 }
 
@@ -339,7 +345,7 @@ pub(crate) struct Question {
 pub(crate) fn confirm(ctx: &Context, language: Language, question: &Question) -> Option<Answer> {
     let modal = Modal::new(Id::unique(question.id)).show(ctx, |ui| {
         ui.set_min_width(CONFIRMATION_MINIMUM_WIDTH);
-        ui.label(tr(language, question.text));
+        ui.label(&question.text);
         ui.add_space(CONFIRMATION_BUTTON_GAP);
         ui.horizontal(|ui| {
             let confirmed = ui.button(tr(language, question.confirm)).clicked();

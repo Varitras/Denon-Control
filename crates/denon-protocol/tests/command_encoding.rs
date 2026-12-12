@@ -2,11 +2,12 @@ use std::collections::BTreeSet;
 
 use denon_protocol::{
     CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, Connector, ConnectorKind,
-    CrossoverGroup, DeviceDetail, DeviceDetailKind, KnownAutoStandby, KnownChannel,
-    KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, MENU_NAMES,
-    ProtocolError, QueryTarget, ReceiverState, SoundDetail, SoundDetailKind, SoundMode, Source,
-    SourceInputMode, SourceName, SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel,
-    Zone2Setting, Zone2SettingKind, encode, parse_line, unread_value_query,
+    CrossoverGroup, DeviceDetail, DeviceDetailKind, HdcpSetting, HdmiOutput, HdmiSignalField,
+    HdmiTelevisionField, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
+    KnownSoundModeCategory, KnownSource, MENU_NAMES, ProtocolError, QueryTarget, ReceiverState,
+    SignalFormat, SoundDetail, SoundDetailKind, SoundMode, Source, SourceInputMode, SourceName,
+    SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind,
+    encode, parse_line, unread_value_query,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -725,6 +726,68 @@ fn queries_use_measured_syntax() {
             QueryTarget::SpeakerSetup(SpeakerSetupKind::TactileTransducer),
             "SSTTR ?",
         ),
+        (QueryTarget::SourceHdcp, "SSHDC ?"),
+        (QueryTarget::SourceSignalFormats, "SS48K ?"),
+        (
+            QueryTarget::HdmiTelevision(HdmiOutput::One, HdmiTelevisionField::Interface),
+            "SSINFMO1INT ?",
+        ),
+        (
+            QueryTarget::HdmiTelevision(HdmiOutput::One, HdmiTelevisionField::Hdr),
+            "SSINFMO1HDR ?",
+        ),
+        (
+            QueryTarget::HdmiTelevision(HdmiOutput::One, HdmiTelevisionField::Resolutions),
+            "SSINFMO1RES ?",
+        ),
+        (
+            QueryTarget::HdmiTelevision(HdmiOutput::One, HdmiTelevisionField::Features),
+            "SSINFMO1FEA ?",
+        ),
+        (
+            QueryTarget::HdmiTelevision(HdmiOutput::One, HdmiTelevisionField::MaxFrl),
+            "SSINFMO1MFR ?",
+        ),
+        (
+            QueryTarget::HdmiTelevision(HdmiOutput::Two, HdmiTelevisionField::Interface),
+            "SSINFMO2INT ?",
+        ),
+        (
+            QueryTarget::HdmiTelevision(HdmiOutput::Two, HdmiTelevisionField::Hdr),
+            "SSINFMO2HDR ?",
+        ),
+        (
+            QueryTarget::HdmiTelevision(HdmiOutput::Two, HdmiTelevisionField::Resolutions),
+            "SSINFMO2RES ?",
+        ),
+        (
+            QueryTarget::HdmiTelevision(HdmiOutput::Two, HdmiTelevisionField::Features),
+            "SSINFMO2FEA ?",
+        ),
+        (
+            QueryTarget::HdmiTelevision(HdmiOutput::Two, HdmiTelevisionField::MaxFrl),
+            "SSINFMO2MFR ?",
+        ),
+        (
+            QueryTarget::HdmiSignal(HdmiSignalField::Hdr),
+            "SSINFSIGHDR ?",
+        ),
+        (
+            QueryTarget::HdmiSignal(HdmiSignalField::ColourSpace),
+            "SSINFSIGCOS ?",
+        ),
+        (
+            QueryTarget::HdmiSignal(HdmiSignalField::PixelDepth),
+            "SSINFSIGPIX ?",
+        ),
+        (
+            QueryTarget::HdmiSignal(HdmiSignalField::Colorimetry),
+            "SSINFSIGECI ?",
+        ),
+        (
+            QueryTarget::HdmiSignal(HdmiSignalField::Frl),
+            "SSINFSIGFRL ?",
+        ),
     ];
     assert_eq!(expectations.len(), all_query_targets().len());
     for (target, telnet) in expectations {
@@ -778,6 +841,10 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
     QueryTarget::SourceInputModes,
     QueryTarget::SourceLevels,
+    QueryTarget::SourceHdcp,
+    QueryTarget::SourceSignalFormats,
+    QueryTarget::HdmiTelevision(HdmiOutput::One, HdmiTelevisionField::Interface),
+    QueryTarget::HdmiSignal(HdmiSignalField::Hdr),
 ];
 
 /// Every value of the prototype's variant. The match has no wildcard, so a new target does not
@@ -809,6 +876,16 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
             .into_iter()
             .map(QueryTarget::SourceConnectors)
             .collect(),
+        QueryTarget::HdmiTelevision(..) => HdmiOutput::ALL
+            .into_iter()
+            .flat_map(|output| {
+                HdmiTelevisionField::ALL.map(|field| QueryTarget::HdmiTelevision(output, field))
+            })
+            .collect(),
+        QueryTarget::HdmiSignal(_) => HdmiSignalField::ALL
+            .into_iter()
+            .map(QueryTarget::HdmiSignal)
+            .collect(),
         QueryTarget::Sleep(_) => {
             vec![
                 QueryTarget::Sleep(Zone::Main),
@@ -835,6 +912,8 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         | QueryTarget::SourceUsage
         | QueryTarget::SourceInputModes
         | QueryTarget::SourceLevels
+        | QueryTarget::SourceHdcp
+        | QueryTarget::SourceSignalFormats
         | QueryTarget::QuickSelect
         | QueryTarget::Firmware
         | QueryTarget::DynamicEq
@@ -970,6 +1049,14 @@ fn set_command_prototypes() -> Vec<Command> {
         Command::SetSourceLevel {
             source: aux2(),
             decibels: 0,
+        },
+        Command::SetSourceHdcp {
+            source: aux2(),
+            setting: HdcpSetting::Auto,
+        },
+        Command::SetSourceSignalFormat {
+            source: aux2(),
+            format: SignalFormat::Standard,
         },
     ]
 }
@@ -1204,6 +1291,18 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
             .map(|decibels| Command::SetSourceLevel {
                 source: aux2(),
                 decibels,
+            })
+            .to_vec(),
+        Command::SetSourceHdcp { .. } => [HdcpSetting::Auto, HdcpSetting::Hdcp14]
+            .map(|setting| Command::SetSourceHdcp {
+                source: aux2(),
+                setting,
+            })
+            .to_vec(),
+        Command::SetSourceSignalFormat { .. } => [SignalFormat::Standard, SignalFormat::Enhanced]
+            .map(|format| Command::SetSourceSignalFormat {
+                source: aux2(),
+                format,
             })
             .to_vec(),
         Command::Query(_) => all_query_targets()
@@ -1512,6 +1611,23 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "SSANAAUX2 AN4",
         "SSIPMTV EARC",
         "SSSLVAUX2 50",
+        "SSHDCAUX2 AUT",
+        "SS48KAUX2 ENH",
+        "SSINFMO1INT HDM",
+        "SSINFMO1HDR HDR10",
+        "SSINFMO1RES END",
+        "SSINFMO1FEA eARC",
+        "SSINFMO1MFR 40Gbps",
+        "SSINFMO2INT NON",
+        "SSINFMO2HDR ---",
+        "SSINFMO2RES END",
+        "SSINFMO2FEA ---",
+        "SSINFMO2MFR ---",
+        "SSINFSIGHDR O---",
+        "SSINFSIGCOS 03",
+        "SSINFSIGPIX 01",
+        "SSINFSIGECI 00",
+        "SSINFSIGFRL O---",
     ];
     for target in all_query_targets() {
         let query = Command::Query(target);

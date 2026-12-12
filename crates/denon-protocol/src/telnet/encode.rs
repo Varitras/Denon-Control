@@ -5,11 +5,12 @@ use super::parse::{FIRST_SUBWOOFER, OFF, ON, SOURCE_DELETED, SOURCE_IN_USE, STAN
 use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, StateChange, Zone};
 use crate::command::{Command, QueryTarget};
 use crate::device_detail::SETTABLE_DEVICE_DETAILS;
+use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
 use crate::level::LEVEL_ZERO;
 use crate::sound_detail::SETTABLE_SOUND_DETAILS;
 use crate::sound_mode_menu::is_directly_settable;
 use crate::source_setup::ConnectorKind;
-use crate::source_setup::SOURCE_LEVEL_DECIBELS;
+use crate::source_setup::{HDMI_SETTING_SOURCES, SOURCE_LEVEL_DECIBELS};
 use crate::speaker_setup::{CROSSOVER_HERTZ, MAXIMUM_DISTANCE_RAW, TACTILE_LEVEL_DECIBELS};
 use crate::volume::{DECIBEL_OFFSET, MAXIMUM_SET_VOLUME};
 use crate::zone2_setting::{
@@ -36,6 +37,10 @@ const SOURCE_NAME: &str = "SSFUN";
 const SOURCE_USAGE: &str = "SSSOD";
 const SOURCE_INPUT_MODE: &str = "SSIPM";
 const SOURCE_LEVEL: &str = "SSSLV";
+const SOURCE_HDCP: &str = "SSHDC";
+const SOURCE_SIGNAL_FORMAT: &str = "SS48K";
+const HDMI_VALUE_NOT_MEASURED: &str = "the receiver's set for this HDMI value was never measured";
+const HDMI_SOURCE_READ_ONLY: &str = "this source's HDMI settings are only read";
 
 const FORBIDDEN_FRAGMENTS: &[&str] = &["CVZRL", "MEMORY", "formiPhoneApp", "\r", "\n"];
 const ZONES_WITH_ZONE2: u8 = 2;
@@ -165,6 +170,8 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::SetSourceConnector { .. }
         | Command::SetSourceInputMode { .. }
         | Command::SetSourceLevel { .. }
+        | Command::SetSourceHdcp { .. }
+        | Command::SetSourceSignalFormat { .. }
         | Command::SelectSoundModeCategory(_)
         | Command::StepSoundMode { .. }
         | Command::Query(
@@ -186,6 +193,10 @@ fn requirement(command: &Command) -> Option<Requirement> {
             | QueryTarget::SourceConnectors(_)
             | QueryTarget::SourceInputModes
             | QueryTarget::SourceLevels
+            | QueryTarget::SourceHdcp
+            | QueryTarget::SourceSignalFormats
+            | QueryTarget::HdmiTelevision(..)
+            | QueryTarget::HdmiSignal(_)
             | QueryTarget::QuickSelect
             | QueryTarget::Firmware
             | QueryTarget::DynamicEq
@@ -297,6 +308,10 @@ impl QueryTarget {
             Self::SourceConnectors(ConnectorKind::Analog) => "SSANA ?",
             Self::SourceInputModes => "SSIPM ?",
             Self::SourceLevels => "SSSLV ?",
+            Self::SourceHdcp => "SSHDC ?",
+            Self::SourceSignalFormats => "SS48K ?",
+            Self::HdmiTelevision(output, field) => television_query(*output, *field),
+            Self::HdmiSignal(field) => signal_query(*field),
             Self::QuickSelect => "MSQUICK ?",
             Self::Firmware => "SSINFFRM ?",
             Self::DynamicEq => "PSDYNEQ ?",
@@ -464,6 +479,20 @@ fn encode_line(
             require_within(*decibels, &SOURCE_LEVEL_DECIBELS)?;
             Ok(format!("{SOURCE_LEVEL}{source} {}", LEVEL_ZERO + decibels))
         }
+        Command::SetSourceHdcp { source, setting } => {
+            require_hdmi_setting_source(source)?;
+            if !setting.is_settable() {
+                return Err(unsupported(HDMI_VALUE_NOT_MEASURED));
+            }
+            Ok(format!("{SOURCE_HDCP}{source} {setting}"))
+        }
+        Command::SetSourceSignalFormat { source, format } => {
+            require_hdmi_setting_source(source)?;
+            if !format.is_settable() {
+                return Err(unsupported(HDMI_VALUE_NOT_MEASURED));
+            }
+            Ok(format!("{SOURCE_SIGNAL_FORMAT}{source} {format}"))
+        }
         Command::SpeakerLevel { channel, level } => {
             let limits = -LEVEL_LIMIT_DECIBELS..=LEVEL_LIMIT_DECIBELS;
             require_within(level.decibels(), &limits)?;
@@ -576,6 +605,42 @@ fn require_known(source: &Source) -> Result<(), ProtocolError> {
         Source::Known(_) => Ok(()),
         Source::Unknown(_) => Err(unsupported(SOURCE_NOT_IN_SHEET)),
     }
+}
+
+/// Each field has its own query; the space before `?` is required (2026-12-12).
+fn television_query(output: HdmiOutput, field: HdmiTelevisionField) -> &'static str {
+    match (output, field) {
+        (HdmiOutput::One, HdmiTelevisionField::Interface) => "SSINFMO1INT ?",
+        (HdmiOutput::One, HdmiTelevisionField::Hdr) => "SSINFMO1HDR ?",
+        (HdmiOutput::One, HdmiTelevisionField::Resolutions) => "SSINFMO1RES ?",
+        (HdmiOutput::One, HdmiTelevisionField::Features) => "SSINFMO1FEA ?",
+        (HdmiOutput::One, HdmiTelevisionField::MaxFrl) => "SSINFMO1MFR ?",
+        (HdmiOutput::Two, HdmiTelevisionField::Interface) => "SSINFMO2INT ?",
+        (HdmiOutput::Two, HdmiTelevisionField::Hdr) => "SSINFMO2HDR ?",
+        (HdmiOutput::Two, HdmiTelevisionField::Resolutions) => "SSINFMO2RES ?",
+        (HdmiOutput::Two, HdmiTelevisionField::Features) => "SSINFMO2FEA ?",
+        (HdmiOutput::Two, HdmiTelevisionField::MaxFrl) => "SSINFMO2MFR ?",
+    }
+}
+
+fn signal_query(field: HdmiSignalField) -> &'static str {
+    match field {
+        HdmiSignalField::Hdr => "SSINFSIGHDR ?",
+        HdmiSignalField::ColourSpace => "SSINFSIGCOS ?",
+        HdmiSignalField::PixelDepth => "SSINFSIGPIX ?",
+        HdmiSignalField::Colorimetry => "SSINFSIGECI ?",
+        HdmiSignalField::Frl => "SSINFSIGFRL ?",
+    }
+}
+
+fn require_hdmi_setting_source(source: &Source) -> Result<(), ProtocolError> {
+    let Source::Known(known) = source else {
+        return Err(unsupported(SOURCE_NOT_IN_SHEET));
+    };
+    if !HDMI_SETTING_SOURCES.contains(known) {
+        return Err(unsupported(HDMI_SOURCE_READ_ONLY));
+    }
+    Ok(())
 }
 
 fn select_source(zone: Zone, source: &Source) -> Result<String, ProtocolError> {

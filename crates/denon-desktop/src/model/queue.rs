@@ -179,6 +179,7 @@ mod tests {
                 state,
                 capabilities: None,
                 speaker_map_expected: false,
+                hdmi_read: Default::default(),
             },
         )
     }

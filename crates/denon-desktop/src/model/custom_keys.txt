@@ -19,6 +19,7 @@ section.channel_levels
 section.signal
 section.input_signal
 section.active_speakers
+section.hdmi
 section.device
 item.signal_line
 item.listen_sound_mode
@@ -150,3 +151,11 @@ item.service.air_play
 item.service.spotify_connect
 item.service.setup_lock
 item.service.menu_lock
+item.hdmi_television
+item.hdmi_signal.hdr
+item.hdmi_signal.colour_space
+item.hdmi_signal.pixel_depth
+item.hdmi_signal.colorimetry
+item.hdmi_signal.frl_rate
+item.hdmi_setting.hdcp
+item.hdmi_setting.signal_format

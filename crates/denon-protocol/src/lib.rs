@@ -7,6 +7,7 @@ mod device_detail;
 mod device_services;
 mod dirac;
 mod error;
+mod hdmi_info;
 mod heos;
 mod heos_browse;
 mod heos_library;
@@ -42,6 +43,11 @@ pub use device_detail::{
 };
 pub use device_services::{DeviceServices, device_services_request, parse_device_services};
 pub use dirac::{DiracChannel, DiracSlot, parse_dirac_slots};
+pub use hdmi_info::{
+    Colorimetry, ColourSpace, FrameRate, HdmiOutput, HdmiSignal, HdmiSignalField, HdmiState,
+    HdmiTelevision, HdmiTelevisionField, InOut, PixelDepth, RATELESS_FAMILIES, Resolution,
+    ResolutionEntry, SignalSide, split_resolution,
+};
 pub use heos::{
     ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND, GET_NOW_PLAYING_COMMAND, GET_PLAYERS_COMMAND,
     HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, NOW_PLAYING_CHANGED_EVENT, NowPlaying,
@@ -90,8 +96,8 @@ pub use sound_detail_availability::{
 };
 pub use sound_mode_menu::{MENU_NAMES, MenuMode, is_directly_settable, menu_sound_mode};
 pub use source_setup::{
-    Connector, ConnectorKind, SOURCE_LEVEL_DECIBELS, SOURCE_NAME_LIMIT, SourceInputMode,
-    SourceName, SourceNameProblem,
+    Connector, ConnectorKind, HDMI_SETTING_SOURCES, HdcpSetting, SOURCE_LEVEL_DECIBELS,
+    SOURCE_NAME_LIMIT, SignalFormat, SourceInputMode, SourceName, SourceNameProblem,
 };
 pub use speaker_map::{ChannelCell, ChannelPresence, SpeakerMap, parse_speaker_map};
 pub use speaker_setup::{

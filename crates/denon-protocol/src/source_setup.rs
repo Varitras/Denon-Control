@@ -2,6 +2,7 @@
 //! None of these lines is in Denon's command sheet; the answer form works as the set, as for
 //! the speaker setup lines (X3800H, 2026-12-11).
 
+use crate::change::KnownSource;
 use crate::level::LEVEL_ZERO;
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -125,6 +126,90 @@ impl SourceInputMode {
 }
 
 impl fmt::Display for SourceInputMode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.token())
+    }
+}
+
+/// The sources whose HDCP and 4K/8K format may be set: both lists name eight sources, and the
+/// receiver's own page greys TV Audio and CD, so those two are only read (2026-12-12).
+pub const HDMI_SETTING_SOURCES: [KnownSource; 6] = [
+    KnownSource::SatelliteCable,
+    KnownSource::MediaPlayer,
+    KnownSource::BluRay,
+    KnownSource::Game1,
+    KnownSource::Aux1,
+    KnownSource::Aux2,
+];
+
+/// The HDCP version a source offers (`SSHDC`). Only the measured tokens can be set; `2P3` is
+/// what the page calls 2.3, but its set was never tried (2026-12-12).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HdcpSetting {
+    Auto,
+    Hdcp14,
+    Other(String),
+}
+
+impl HdcpSetting {
+    pub fn parse(token: &str) -> Self {
+        match token {
+            "AUT" => Self::Auto,
+            "1P4" => Self::Hdcp14,
+            other => Self::Other(other.to_owned()),
+        }
+    }
+
+    pub fn token(&self) -> &str {
+        match self {
+            Self::Auto => "AUT",
+            Self::Hdcp14 => "1P4",
+            Self::Other(token) => token,
+        }
+    }
+
+    pub fn is_settable(&self) -> bool {
+        !matches!(self, Self::Other(_))
+    }
+}
+
+impl fmt::Display for HdcpSetting {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.token())
+    }
+}
+
+/// The 4K/8K signal format of a source (`SS48K`). Only the measured tokens can be set.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SignalFormat {
+    Standard,
+    Enhanced,
+    Other(String),
+}
+
+impl SignalFormat {
+    pub fn parse(token: &str) -> Self {
+        match token {
+            "STD" => Self::Standard,
+            "ENH" => Self::Enhanced,
+            other => Self::Other(other.to_owned()),
+        }
+    }
+
+    pub fn token(&self) -> &str {
+        match self {
+            Self::Standard => "STD",
+            Self::Enhanced => "ENH",
+            Self::Other(token) => token,
+        }
+    }
+
+    pub fn is_settable(&self) -> bool {
+        !matches!(self, Self::Other(_))
+    }
+}
+
+impl fmt::Display for SignalFormat {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.token())
     }

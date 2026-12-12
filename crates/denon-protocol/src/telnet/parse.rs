@@ -7,9 +7,15 @@ use crate::change::{
     StateChange, Zone,
 };
 use crate::device_detail::DeviceDetail;
+use crate::hdmi_info::{
+    Colorimetry, ColourSpace, HdmiOutput, HdmiTelevisionField, InOut, PixelDepth, SignalSide,
+    split_resolution,
+};
 use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
 use crate::sound_detail::SoundDetailKind;
-use crate::source_setup::{Connector, ConnectorKind, SourceInputMode, level_from_raw};
+use crate::source_setup::{
+    Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode, level_from_raw,
+};
 use crate::speaker_setup::{SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::{Zone2Channel, Zone2Setting};
 use crate::{ChannelLevel, Volume};
@@ -165,6 +171,24 @@ const RULES: &[(&str, Rule)] = &[
         non_empty(value).map(|layout| StateChange::ChannelLayout(layout.to_owned()))
     }),
     ("SSINFSIGRES ", resolution),
+    ("SSINFMO", hdmi_television),
+    ("SSINFSIGHDR ", |value| {
+        let (side, value) = signal_side(value)?;
+        Some(StateChange::HdmiSignalHdr { side, value })
+    }),
+    ("SSINFSIGFRL ", |value| {
+        let (side, value) = signal_side(value)?;
+        Some(StateChange::HdmiSignalFrl { side, value })
+    }),
+    ("SSINFSIGCOS ", |value| {
+        signal_codes(value, ColourSpace::from_code).map(StateChange::HdmiColourSpace)
+    }),
+    ("SSINFSIGPIX ", |value| {
+        signal_codes(value, PixelDepth::from_code).map(StateChange::HdmiPixelDepth)
+    }),
+    ("SSINFSIGECI ", |value| {
+        signal_codes(value, Colorimetry::from_code).map(StateChange::HdmiColorimetry)
+    }),
     ("SSINFFRM", firmware),
     ("SSFUN", source_name),
     ("SSSOD", source_usage),
@@ -179,6 +203,8 @@ const RULES: &[(&str, Rule)] = &[
     }),
     ("SSIPM", source_input_mode),
     ("SSSLV", source_level),
+    ("SSHDC", source_hdcp),
+    ("SS48K", source_signal_format),
     (DEVICE_INFO_FAMILY, device_info),
     ("VSMONI", |value| {
         DeviceDetail::hdmi_monitor(value).map(StateChange::DeviceDetail)
@@ -588,6 +614,91 @@ fn resolution(value: &str) -> Option<StateChange> {
     Some(StateChange::OutputResolution(output.to_owned()))
 }
 
+/// `SSINFMO<n>INT NON`: nothing is connected to the output.
+const NO_INTERFACE: &str = "NON";
+const LIST_SEPARATOR: char = '/';
+
+/// `SSINFMO<n><FIELD> <value>`; outputs other than 1 and 2 and unknown fields stay unrecognised.
+fn hdmi_television(value: &str) -> Option<StateChange> {
+    let mut characters = value.chars();
+    let output = HdmiOutput::from_digit(characters.next()?)?;
+    let (key, value) = keyed(characters.as_str())?;
+    let value = non_empty(value.trim())?;
+    let change = match HdmiTelevisionField::from_key(key)? {
+        HdmiTelevisionField::Interface => StateChange::HdmiInterface {
+            output,
+            connected: value != NO_INTERFACE,
+        },
+        HdmiTelevisionField::Hdr => StateChange::HdmiTelevisionHdr {
+            output,
+            formats: listed(value),
+        },
+        HdmiTelevisionField::Resolutions if value == LIST_END => {
+            StateChange::HdmiResolutionsEnd { output }
+        }
+        HdmiTelevisionField::Resolutions => StateChange::HdmiResolution {
+            output,
+            entry: split_resolution(value),
+        },
+        HdmiTelevisionField::Features => StateChange::HdmiFeatures {
+            output,
+            features: listed(value),
+        },
+        HdmiTelevisionField::MaxFrl => StateChange::HdmiMaxFrl {
+            output,
+            rate: (value != NO_RESOLUTION).then(|| value.to_owned()),
+        },
+    };
+    Some(change)
+}
+
+/// `HDR10/Dolby Vision/HLG` → three entries; `---` → none.
+fn listed(value: &str) -> Vec<String> {
+    if value == NO_RESOLUTION {
+        return Vec::new();
+    }
+    value
+        .split(LIST_SEPARATOR)
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `I<value>` or `O<value>`, as `SSINFSIGRES`; `---` is no value.
+fn signal_side(value: &str) -> Option<(SignalSide, Option<String>)> {
+    let (side, rest) = if let Some(rest) = value.strip_prefix(INPUT_RESOLUTION_MARK) {
+        (SignalSide::Input, rest)
+    } else {
+        (
+            SignalSide::Output,
+            value.strip_prefix(OUTPUT_RESOLUTION_MARK)?,
+        )
+    };
+    let rest = non_empty(rest)?;
+    Some((side, (rest != NO_RESOLUTION).then(|| rest.to_owned())))
+}
+
+/// Two decimal digits, input then output (`03`: no input, output code 3). Other forms were never
+/// seen and are not guessed.
+fn signal_codes<T>(value: &str, decode: fn(u8) -> Option<T>) -> Option<InOut<T>> {
+    let digits: Vec<u8> = value
+        .chars()
+        .map(|character| {
+            character
+                .to_digit(10)
+                .and_then(|digit| u8::try_from(digit).ok())
+        })
+        .collect::<Option<_>>()?;
+    let [input, output] = digits.as_slice() else {
+        return None;
+    };
+    Some(InOut {
+        input: decode(*input),
+        output: decode(*output),
+    })
+}
+
 /// `<word> <rest>` with a non-empty word, e.g. `TV TV Audio` or `AVR 6000-1060`.
 fn keyed(value: &str) -> Option<(&str, &str)> {
     let (key, rest) = value.split_once(' ')?;
@@ -652,6 +763,41 @@ fn source_level(value: &str) -> Option<StateChange> {
     Some(StateChange::SourceLevel {
         source: Source::from_token(source),
         decibels: level_from_raw(raw)?,
+    })
+}
+
+/// Key suffix of the extra line each source has in the HDCP list (`SSHDCBDLIM OFF`).
+const HDCP_LIMIT_SUFFIX: &str = "LIM";
+/// Key suffix of the extra line each source has in the format list (`SS48KBDMRC OFF`).
+const FORMAT_EXTRA_SUFFIX: &str = "MRC";
+
+fn source_hdcp(value: &str) -> Option<StateChange> {
+    let (key, token) = keyed(value)?;
+    let token = non_empty(token)?;
+    if let Some(source) = key.strip_suffix(HDCP_LIMIT_SUFFIX) {
+        return Some(StateChange::SourceHdcpLimit {
+            source: Source::from_token(non_empty(source)?),
+            value: token.to_owned(),
+        });
+    }
+    Some(StateChange::SourceHdcp {
+        source: Source::from_token(key),
+        setting: HdcpSetting::parse(token),
+    })
+}
+
+fn source_signal_format(value: &str) -> Option<StateChange> {
+    let (key, token) = keyed(value)?;
+    let token = non_empty(token)?;
+    if let Some(source) = key.strip_suffix(FORMAT_EXTRA_SUFFIX) {
+        return Some(StateChange::SourceFormatExtra {
+            source: Source::from_token(non_empty(source)?),
+            value: token.to_owned(),
+        });
+    }
+    Some(StateChange::SourceSignalFormat {
+        source: Source::from_token(key),
+        format: SignalFormat::parse(token),
     })
 }
 

@@ -19,6 +19,9 @@ const CARD_MARGIN: i8 = 9;
 const CHIP_MARGIN_X: i8 = 8;
 const CHIP_MARGIN_Y: i8 = 3;
 const CHIP_LABEL_GAP: f32 = 6.0;
+const CHIP_STROKE: f32 = 1.0;
+/// A chip's margins and frame on both sides.
+const CHIP_OUTLINE_WIDTH: f32 = 2.0 * (CHIP_MARGIN_X as f32 + CHIP_STROKE);
 const CARD_TITLE_GAP: f32 = 4.5;
 const SECTION_LABEL_SIZE: f32 = 11.5;
 const STATUS_DOT_DIAMETER: f32 = 9.0;
@@ -185,26 +188,67 @@ pub fn tab(ui: &mut Ui, icon: Option<char>, label: &str, selected: bool) -> Resp
 
 /// Values as small framed chips in a wrapping line, each naming what it is on hover: the
 /// signal line, whose values are short and read at a glance.
+///
+/// The lines are laid out here, from the measured widths: in a wrapped line a framed chip is not
+/// one widget, so the line would not break before it and the frame would break its text
+/// instead, a letter per line.
 pub fn value_chips(ui: &mut Ui, chips: &[(Option<char>, &str, &str)]) {
     let tokens = Tokens::get(ui.ctx());
-    ui.horizontal_wrapped(|ui| {
-        for (icon, hint, value) in chips {
-            let frame = Frame::new()
-                .stroke(Stroke::new(1.0, tokens.card_border))
-                .corner_radius(RADIUS_WINDOW)
-                .inner_margin(Margin::symmetric(CHIP_MARGIN_X, CHIP_MARGIN_Y));
-            frame.show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = CHIP_LABEL_GAP;
-                let symbol = icon.filter(|_| labels(ui.ctx()).shows_symbols());
-                if let Some(icon) = symbol {
-                    let height = ui.text_style_height(&egui::TextStyle::Body);
-                    painted_icon_sized(ui, icon, tokens.text_faint, height);
-                }
-                let text = RichText::new(*value).monospace().color(tokens.text_dim);
-                ui.label(text).on_hover_text(*hint);
-            });
+    let shows_symbols = labels(ui.ctx()).shows_symbols();
+    let symbol_of = |icon: &Option<char>| icon.filter(|_| shows_symbols);
+    let text_of = |value: &str| RichText::new(value).monospace().color(tokens.text_dim);
+    let widths: Vec<f32> = chips
+        .iter()
+        .map(|(icon, _, value)| {
+            let symbol = symbol_of(icon).map_or(0.0, |_| ROW_ICON_WIDTH + CHIP_LABEL_GAP);
+            symbol + text_width(ui, text_of(value)) + CHIP_OUTLINE_WIDTH
+        })
+        .collect();
+    let gap = ui.spacing().item_spacing.x;
+    for line in chip_lines(&widths, ui.available_width(), gap) {
+        ui.horizontal(|ui| {
+            for (icon, hint, value) in &chips[line] {
+                let frame = Frame::new()
+                    .stroke(Stroke::new(CHIP_STROKE, tokens.card_border))
+                    .corner_radius(RADIUS_WINDOW)
+                    .inner_margin(Margin::symmetric(CHIP_MARGIN_X, CHIP_MARGIN_Y));
+                frame.show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = CHIP_LABEL_GAP;
+                    if let Some(icon) = symbol_of(icon) {
+                        let height = ui.text_style_height(&egui::TextStyle::Body);
+                        painted_icon_sized(ui, icon, tokens.text_faint, height);
+                    }
+                    ui.label(text_of(value)).on_hover_text(*hint);
+                });
+            }
+        });
+    }
+}
+
+/// The chips of each line: as many as fit `room`; a chip wider than the room has a line of its
+/// own.
+fn chip_lines(widths: &[f32], room: f32, gap: f32) -> Vec<std::ops::Range<usize>> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut used = 0.0;
+    for (index, width) in widths.iter().enumerate() {
+        let needed = if index == start {
+            *width
+        } else {
+            used + gap + width
+        };
+        if index > start && needed > room {
+            lines.push(start..index);
+            start = index;
+            used = *width;
+            continue;
         }
-    });
+        used = needed;
+    }
+    if start < widths.len() {
+        lines.push(start..widths.len());
+    }
+    lines
 }
 
 /// Read-only values as small framed chips in a wrapping line: the dimmed label with its value
@@ -779,6 +823,18 @@ mod tests {
             .iter()
             .for_each(|clipped| collect(&clipped.shape, &mut fills));
         fills
+    }
+
+    #[test]
+    fn chips_go_to_the_next_line_whole() {
+        assert_eq!(chip_lines(&[40.0, 40.0, 40.0], 100.0, 5.0), [0..2, 2..3]);
+        let one_line = std::ops::Range { start: 0, end: 2 };
+        assert_eq!(chip_lines(&[40.0, 40.0], 85.0, 5.0), [one_line]);
+        assert_eq!(chip_lines(&[150.0, 20.0], 100.0, 5.0), [0..1, 1..2]);
+        assert_eq!(
+            chip_lines(&[], 100.0, 5.0),
+            Vec::<std::ops::Range<usize>>::new()
+        );
     }
 
     /// A setting row without a symbol of its own showed an empty gap; it gets a plain point.

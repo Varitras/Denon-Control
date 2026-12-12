@@ -5,6 +5,7 @@ use denon_core::{Volume, Zone};
 use serde::{Deserialize, Serialize};
 
 use crate::appearance::VolumeScale;
+use crate::model::hdmi::HdmiSettingKind;
 
 /// Low ten bits of a Windows language identifier; the rest is the sublanguage.
 #[cfg(windows)]
@@ -493,6 +494,24 @@ texts! {
     QueueRemove => ("Entfernen", "Remove"),
     QueueEntryActions => ("Aktionen", "Actions"),
     UnknownTitle => ("Unbekannter Titel", "Unknown title"),
+    HdmiCard => ("TV und HDMI", "TV and HDMI"),
+    NoTelevision => ("Kein Fernseher angeschlossen", "No TV connected"),
+    TelevisionHdr => ("HDR", "HDR"),
+    TelevisionFeatures => ("Merkmale", "Features"),
+    TelevisionDataRate => ("Max. Datenrate", "Max. data rate"),
+    SignalHdr => ("HDR", "HDR"),
+    ColourSpace => ("Farbraum", "Colour space"),
+    ColourDepth => ("Farbtiefe", "Colour depth"),
+    Colorimetry => ("Farbmetrik", "Colorimetry"),
+    SignalDataRate => ("Datenrate", "Data rate"),
+    Bits8 => ("8 Bit", "8 bits"),
+    Bits12 => ("12 Bit", "12 bits"),
+    HdcpLabel => ("HDCP", "HDCP"),
+    SignalFormatLabel => ("4K/8K-Format", "4K/8K format"),
+    HdcpAuto => ("Auto", "Auto"),
+    SignalFormatStandard => ("Standard", "Standard"),
+    SignalFormatEnhanced => ("Erweitert", "Enhanced"),
+    ChangeHdmiSetting => ("Ändern", "Change"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {
@@ -554,6 +573,54 @@ pub fn milliseconds(language: Language, value: f64) -> String {
     match language {
         Language::German => format!("{} ms", formatted.replace('.', ",")),
         Language::English => format!("{formatted} ms"),
+    }
+}
+
+/// The question before an HDCP or 4K/8K format change: what changes, that the picture can go
+/// black, and how to undo it.
+pub fn hdmi_change_question(
+    language: Language,
+    kind: HdmiSettingKind,
+    source: &str,
+    value: &str,
+) -> String {
+    match (language, kind) {
+        (Language::German, HdmiSettingKind::Hdcp) => format!(
+            "HDCP von {source} auf {value} ändern? Das Bild kann schwarz werden. Rückgängig: den alten Wert wieder wählen."
+        ),
+        (Language::German, HdmiSettingKind::SignalFormat) => format!(
+            "4K/8K-Format von {source} auf {value} ändern? Das Bild kann schwarz werden. Rückgängig: den alten Wert wieder wählen."
+        ),
+        (Language::English, HdmiSettingKind::Hdcp) => format!(
+            "Change HDCP of {source} to {value}? The picture can go black. To undo, pick the old value again."
+        ),
+        (Language::English, HdmiSettingKind::SignalFormat) => format!(
+            "Change the 4K/8K format of {source} to {value}? The picture can go black. To undo, pick the old value again."
+        ),
+    }
+}
+
+/// The line over values the last read could not renew; `time` is the local `hh:mm`.
+pub fn hdmi_last_read(language: Language, time: &str) -> String {
+    match language {
+        Language::German => format!("Zuletzt gelesen um {time}, seitdem nicht lesbar."),
+        Language::English => format!("Last read at {time}, could not be read since."),
+    }
+}
+
+/// The heading of one TV's block.
+pub fn television_on_output(language: Language, output: u8) -> String {
+    match language {
+        Language::German => format!("Fernseher an HDMI {output}"),
+        Language::English => format!("TV on HDMI {output}"),
+    }
+}
+
+/// A signal code without a name: only the measured codes are named.
+pub fn unnamed_code(language: Language, code: u8) -> String {
+    match language {
+        Language::German => format!("Code {code}"),
+        Language::English => format!("code {code}"),
     }
 }
 

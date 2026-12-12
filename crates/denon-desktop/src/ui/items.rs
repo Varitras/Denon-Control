@@ -6,6 +6,7 @@ use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
 
 use super::cover::cover;
 use super::customise::Edit;
+use super::hdmi;
 use super::playback::PlaybackPart;
 use super::theme::RADIUS_WINDOW;
 use super::theme::Tokens;
@@ -89,6 +90,7 @@ fn section_look(id: SectionId, as_card: bool) -> SectionLook {
         | SectionId::NowPlaying
         | SectionId::Queue
         | SectionId::Signal
+        | SectionId::Hdmi
         | SectionId::Device => SectionLook::Card,
     }
 }
@@ -175,6 +177,7 @@ fn section_title(id: SectionId, names_listen: bool, as_card: bool) -> Option<Tex
         SectionId::NowPlaying => Some(Text::NowPlaying),
         SectionId::Queue => Some(Text::Queue),
         SectionId::Signal => Some(Text::Signal),
+        SectionId::Hdmi => Some(Text::HdmiCard),
         SectionId::Device => Some(Text::Device),
         SectionId::SoundDetails => Some(Text::SoundDetails),
         SectionId::TrackDetails => Some(Text::TrackDetails),
@@ -403,6 +406,19 @@ pub fn draw_item(
         ItemId::Dimmer => device_settings::dimmer_row(ui, model, language, actions),
         ItemId::AutoStandby => device_settings::auto_standby_row(ui, model, language, actions),
         ItemId::DiracFilter | ItemId::SignalChip(_) | ItemId::EcoChip => {}
+        // Each part of the card reports itself drawn, so the app can ask for a due read.
+        ItemId::HdmiTelevision => {
+            hdmi::television(ui, model, language);
+            actions.push(Action::RefreshHdmi);
+        }
+        ItemId::HdmiSignal(row) => {
+            hdmi::signal_row(ui, model, language, *row);
+            actions.push(Action::RefreshHdmi);
+        }
+        ItemId::HdmiSetting(kind) => {
+            hdmi::setting_row(ui, model, language, *kind, actions);
+            actions.push(Action::RefreshHdmi);
+        }
     }
 }
 

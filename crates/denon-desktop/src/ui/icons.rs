@@ -159,8 +159,17 @@ pub fn for_text(text: Text) -> Option<char> {
         Text::EcoMode => ECO,
         Text::Dimmer => DIMMER,
         Text::AutoStandby => STANDBY,
-        Text::InputFormat => SIGNAL,
-        Text::InputResolution | Text::OutputResolution | Text::HdmiMonitor => PICTURE,
+        Text::InputFormat | Text::TelevisionDataRate | Text::SignalDataRate => SIGNAL,
+        Text::InputResolution
+        | Text::OutputResolution
+        | Text::HdmiMonitor
+        | Text::TelevisionHdr
+        | Text::SignalHdr => PICTURE,
+        Text::Television | Text::TelevisionFeatures => TV,
+        Text::ColourSpace | Text::Colorimetry => VIDEO,
+        Text::ColourDepth => LEVEL,
+        Text::HdcpLabel => LOCK,
+        Text::SignalFormatLabel => UPSCALE,
         Text::SampleRate => SAMPLE_RATE,
         Text::VideoProcessing => VIDEO,
         Text::Upscaler => UPSCALE,

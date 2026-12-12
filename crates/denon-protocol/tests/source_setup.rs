@@ -1,8 +1,9 @@
 //! The source setup lists and their sets, as measured on the X3800H (2026-12-11).
 
 use denon_protocol::{
-    Command, Connector, ConnectorKind, QueryTarget, ReceiverState, Source, SourceInputMode,
-    SourceName, SourceNameProblem, StateChange, encode, parse_line,
+    Command, Connector, ConnectorKind, HDMI_SETTING_SOURCES, HdcpSetting, KnownSource, QueryTarget,
+    ReceiverState, SignalFormat, Source, SourceInputMode, SourceName, SourceNameProblem,
+    StateChange, encode, parse_line, unread_value_query,
 };
 
 fn aux2() -> Source {
@@ -289,4 +290,186 @@ fn a_source_the_sheet_does_not_name_is_not_set() {
     for command in commands {
         assert!(encode(&command, None).is_err(), "{command:?}");
     }
+}
+
+#[test]
+fn hdcp_and_format_lines_reach_the_source() {
+    let state = state_after(&["SSHDCAUX2 1P4", "SS48KAUX2 STD"]);
+    let aux2 = &state.sources["AUX2"];
+    assert_eq!(aux2.hdcp, Some(HdcpSetting::Hdcp14));
+    assert_eq!(aux2.signal_format, Some(SignalFormat::Standard));
+}
+
+/// The lists carry `<src>LIM` and `<src>MRC` lines; read as sources they made `BDLIM` a source.
+#[test]
+fn limit_and_extra_lines_create_no_source() {
+    let state = state_after(&[
+        "SSHDCBDLIM OFF",
+        "SS48KSAT/CBLMRC OFF",
+        "SSHDC END",
+        "SS48K END",
+    ]);
+    for key in ["BDLIM", "SAT/CBLMRC", "END"] {
+        assert!(!state.sources.contains_key(key), "{key}");
+    }
+    assert_eq!(state.sources["BD"].hdcp_limit.as_deref(), Some("OFF"));
+    assert_eq!(
+        state.sources["SAT/CBL"].format_extra.as_deref(),
+        Some("OFF")
+    );
+}
+
+#[test]
+fn unknown_tokens_are_kept_not_offered() {
+    let hdcp = HdcpSetting::parse("2P3");
+    assert_eq!(hdcp, HdcpSetting::Other("2P3".to_owned()));
+    assert!(!hdcp.is_settable());
+    let format = SignalFormat::parse("8KE");
+    assert_eq!(format, SignalFormat::Other("8KE".to_owned()));
+    assert!(!format.is_settable());
+    assert!(HdcpSetting::Auto.is_settable());
+    assert!(SignalFormat::Enhanced.is_settable());
+}
+
+#[test]
+fn hdmi_sets_encode_as_measured() {
+    let cases = [
+        (
+            Command::SetSourceHdcp {
+                source: aux2(),
+                setting: HdcpSetting::Hdcp14,
+            },
+            "SSHDCAUX2 1P4",
+        ),
+        (
+            Command::SetSourceSignalFormat {
+                source: aux2(),
+                format: SignalFormat::Standard,
+            },
+            "SS48KAUX2 STD",
+        ),
+        (
+            Command::SetSourceHdcp {
+                source: Source::from_token("BD"),
+                setting: HdcpSetting::Auto,
+            },
+            "SSHDCBD AUT",
+        ),
+        (
+            Command::SetSourceSignalFormat {
+                source: Source::from_token("SAT/CBL"),
+                format: SignalFormat::Enhanced,
+            },
+            "SS48KSAT/CBL ENH",
+        ),
+    ];
+    for (command, line) in cases {
+        assert_eq!(encode(&command, None).unwrap(), line);
+    }
+    let refused = [
+        Command::SetSourceHdcp {
+            source: aux2(),
+            setting: HdcpSetting::Other("2P3".to_owned()),
+        },
+        Command::SetSourceSignalFormat {
+            source: aux2(),
+            format: SignalFormat::Other("8KE".to_owned()),
+        },
+        Command::SetSourceHdcp {
+            source: Source::from_token("AUX2 extra"),
+            setting: HdcpSetting::Auto,
+        },
+        Command::SetSourceSignalFormat {
+            source: Source::from_token("AUX2 extra"),
+            format: SignalFormat::Standard,
+        },
+    ];
+    for command in refused {
+        assert!(encode(&command, None).is_err(), "{command:?}");
+    }
+    for token in ["TV", "CD", "TUNER"] {
+        let hdcp = Command::SetSourceHdcp {
+            source: Source::from_token(token),
+            setting: HdcpSetting::Auto,
+        };
+        let format = Command::SetSourceSignalFormat {
+            source: Source::from_token(token),
+            format: SignalFormat::Standard,
+        };
+        assert!(encode(&hdcp, None).is_err(), "{token}");
+        assert!(encode(&format, None).is_err(), "{token}");
+    }
+}
+
+#[test]
+fn hdmi_sets_are_confirmed_by_their_own_line() {
+    let hdcp = Command::SetSourceHdcp {
+        source: aux2(),
+        setting: HdcpSetting::Hdcp14,
+    };
+    let rule = hdcp.confirmation();
+    assert!(rule.is_confirmed_by(&parse_line(b"SSHDCAUX2 1P4")));
+    assert!(!rule.is_confirmed_by(&parse_line(b"SSHDCBD 1P4")));
+    assert!(!rule.is_confirmed_by(&parse_line(b"SSHDCAUX2 AUT")));
+    let format = Command::SetSourceSignalFormat {
+        source: aux2(),
+        format: SignalFormat::Standard,
+    };
+    assert!(
+        format
+            .confirmation()
+            .is_confirmed_by(&parse_line(b"SS48KAUX2 STD"))
+    );
+    assert_eq!(hdcp.query_after(), None);
+    assert_eq!(format.query_after(), None);
+}
+
+#[test]
+fn an_unread_hdmi_value_is_read_before_the_set() {
+    let hdcp = Command::SetSourceHdcp {
+        source: aux2(),
+        setting: HdcpSetting::Hdcp14,
+    };
+    let format = Command::SetSourceSignalFormat {
+        source: aux2(),
+        format: SignalFormat::Standard,
+    };
+    let empty = ReceiverState::default();
+    assert_eq!(
+        unread_value_query(&empty, &hdcp),
+        Some(QueryTarget::SourceHdcp)
+    );
+    assert_eq!(
+        unread_value_query(&empty, &format),
+        Some(QueryTarget::SourceSignalFormats)
+    );
+    let known = state_after(&["SSHDCAUX2 AUT", "SS48KAUX2 ENH"]);
+    assert_eq!(unread_value_query(&known, &hdcp), None);
+    assert_eq!(unread_value_query(&known, &format), None);
+}
+
+/// Without the space before `?` the receiver does not answer these two lists (2026-12-12).
+#[test]
+fn hdmi_queries_keep_the_space() {
+    for (target, line) in [
+        (QueryTarget::SourceHdcp, "SSHDC ?"),
+        (QueryTarget::SourceSignalFormats, "SS48K ?"),
+    ] {
+        assert_eq!(encode(&Command::Query(target), None).unwrap(), line);
+    }
+}
+
+#[test]
+fn the_settable_sources_are_the_six_of_both_lists() {
+    assert_eq!(
+        HDMI_SETTING_SOURCES,
+        [
+            KnownSource::SatelliteCable,
+            KnownSource::MediaPlayer,
+            KnownSource::BluRay,
+            KnownSource::Game1,
+            KnownSource::Aux1,
+            KnownSource::Aux2,
+        ]
+    );
 }

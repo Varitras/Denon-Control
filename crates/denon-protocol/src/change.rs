@@ -3,10 +3,14 @@ use std::fmt;
 
 use crate::device_detail::DeviceDetail;
 use crate::device_services::DeviceServices;
+use crate::hdmi_info::{
+    Colorimetry, ColourSpace, HdmiOutput, HdmiSignal, HdmiTelevision, InOut, PixelDepth,
+    ResolutionEntry, SignalSide,
+};
 use crate::receiver_names::ReceiverNames;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
-use crate::source_setup::{Connector, ConnectorKind, SourceInputMode};
+use crate::source_setup::{Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode};
 use crate::speaker_setup::{SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::Zone2Setting;
 use crate::{ChannelLevel, HeosPlayback, NowPlaying, SpeakerMap, Volume};
@@ -447,6 +451,59 @@ pub enum StateChange {
         source: Source,
         decibels: i8,
     },
+    SourceHdcp {
+        source: Source,
+        setting: HdcpSetting,
+    },
+    /// The `<src>LIM` line of the HDCP list; its meaning is unknown, so it is kept, not shown.
+    SourceHdcpLimit {
+        source: Source,
+        value: String,
+    },
+    SourceSignalFormat {
+        source: Source,
+        format: SignalFormat,
+    },
+    /// The `<src>MRC` line of the format list; its meaning is unknown, so it is kept, not shown.
+    SourceFormatExtra {
+        source: Source,
+        value: String,
+    },
+    HdmiInterface {
+        output: HdmiOutput,
+        connected: bool,
+    },
+    HdmiTelevisionHdr {
+        output: HdmiOutput,
+        formats: Vec<String>,
+    },
+    /// One line of a resolution list; the list counts only at its `END`.
+    HdmiResolution {
+        output: HdmiOutput,
+        entry: ResolutionEntry,
+    },
+    HdmiResolutionsEnd {
+        output: HdmiOutput,
+    },
+    HdmiFeatures {
+        output: HdmiOutput,
+        features: Vec<String>,
+    },
+    HdmiMaxFrl {
+        output: HdmiOutput,
+        rate: Option<String>,
+    },
+    HdmiSignalHdr {
+        side: SignalSide,
+        value: Option<String>,
+    },
+    HdmiColourSpace(InOut<ColourSpace>),
+    HdmiPixelDepth(InOut<PixelDepth>),
+    HdmiColorimetry(InOut<Colorimetry>),
+    HdmiSignalFrl {
+        side: SignalSide,
+        value: Option<String>,
+    },
     Firmware {
         part: String,
         version: String,
@@ -572,6 +629,27 @@ pub enum Changed {
         source: Source,
         decibels: i8,
     },
+    SourceHdcp {
+        source: Source,
+        setting: HdcpSetting,
+    },
+    /// The `<src>LIM` line of the HDCP list; its meaning is unknown, so it is kept, not shown.
+    SourceHdcpLimit {
+        source: Source,
+        value: String,
+    },
+    SourceSignalFormat {
+        source: Source,
+        format: SignalFormat,
+    },
+    /// The `<src>MRC` line of the format list; its meaning is unknown, so it is kept, not shown.
+    SourceFormatExtra {
+        source: Source,
+        value: String,
+    },
+    /// The whole new value of the output's TV.
+    HdmiTelevision(HdmiOutput, HdmiTelevision),
+    HdmiSignal(HdmiSignal),
     Firmware {
         part: String,
         version: String,

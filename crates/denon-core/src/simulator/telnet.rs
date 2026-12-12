@@ -110,6 +110,8 @@ const SOURCE_NAME_FAMILY: &str = "SSFUN";
 const SOURCE_USAGE_FAMILY: &str = "SSSOD";
 const SOURCE_INPUT_MODE_FAMILY: &str = "SSIPM";
 const SOURCE_LEVEL_FAMILY: &str = "SSSLV";
+const SOURCE_HDCP_FAMILY: &str = "SSHDC";
+const SOURCE_SIGNAL_FORMAT_FAMILY: &str = "SS48K";
 const SOURCE_IN_USE: &str = "USE";
 const SOURCE_DELETED: &str = "DEL";
 /// `SSSLV` raw value of 0 dB.
@@ -144,6 +146,7 @@ pub(super) struct TelnetSide {
     pub(super) clients: Clients,
     pub(super) split_reads: AtomicBool,
     pub(super) answering: AtomicBool,
+    pub(super) hdmi_answering: AtomicBool,
 }
 
 struct TelnetInner {
@@ -151,6 +154,12 @@ struct TelnetInner {
     sent_lines: Vec<(Instant, String)>,
     last_arrival: HashMap<ClientId, Arrival>,
     lost_commands: usize,
+}
+
+/// The HDMI field queries (`SSINFMO1INT ?`, `SSINFSIGCOS ?` …); `SSINFSIGRES` is the resolution.
+fn is_hdmi_field_query(line: &str) -> bool {
+    let signal = line.starts_with("SSINFSIG") && !line.starts_with("SSINFSIGRES");
+    line.ends_with(QUERY_MARK) && (line.starts_with("SSINFMO") || signal)
 }
 
 impl TelnetSide {
@@ -183,6 +192,7 @@ impl TelnetSide {
             clients: Clients::default(),
             split_reads: AtomicBool::new(false),
             answering: AtomicBool::new(true),
+            hdmi_answering: AtomicBool::new(true),
         }
     }
 
@@ -203,6 +213,9 @@ impl TelnetSide {
             return;
         }
         if !self.answering.load(Ordering::SeqCst) {
+            return;
+        }
+        if is_hdmi_field_query(&line) && !self.hdmi_answering.load(Ordering::SeqCst) {
             return;
         }
         let lines = inner.state.handle_command(&line);
@@ -701,9 +714,9 @@ impl TelnetState {
         Some(vec![line.to_owned()])
     }
 
-    /// Measured 2026-12-11: a source list set is answered with the whole list; a level set only
-    /// when the source plays. A used connector is taken by both sources, and a name is cut to
-    /// 16 characters and padded to them.
+    /// Measured 2026-12-11: a source list set is answered with the whole list (the HDCP and
+    /// 4K/8K format sets too, 2026-12-12); a level set only when the source plays. A used
+    /// connector is taken by both sources, and a name is cut to 16 characters and padded to them.
     fn apply_source_setup(&mut self, change: &StateChange) -> Option<Vec<String>> {
         let (family, source, value) = match change {
             StateChange::SourceName { source, name } => {
@@ -731,6 +744,12 @@ impl TelnetState {
                 source,
                 (SOURCE_LEVEL_ZERO + decibels).to_string(),
             ),
+            StateChange::SourceHdcp { source, setting } => {
+                (SOURCE_HDCP_FAMILY, source, setting.to_string())
+            }
+            StateChange::SourceSignalFormat { source, format } => {
+                (SOURCE_SIGNAL_FORMAT_FAMILY, source, format.to_string())
+            }
             _ => return None,
         };
         self.replace_static(

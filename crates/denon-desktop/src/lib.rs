@@ -18,7 +18,7 @@ pub use app::DenonApp;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use denon_core::{InputDefaults, LibrarySection};
+use denon_core::{InputDefaults, KnownSource, LibrarySection};
 use eframe::egui::{Context, Theme, Ui};
 
 use crate::appearance::{ThemeChoice, clamped_zoom, percent_of};
@@ -29,6 +29,7 @@ use crate::model::customisation::{
 };
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
+use crate::model::hdmi::{HdmiSettingKind, value_text};
 use crate::model::inputs::InputWindow;
 use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
 use crate::model::library::LibraryQuestion;
@@ -37,7 +38,7 @@ use crate::model::sources::SourcesRead;
 use crate::settings::{
     DesktopState, RECEIVER_NAMES_BY_DEFAULT, SavedWindow, StartTab, load_state, save_state,
 };
-use crate::text::Language;
+use crate::text::{Language, Text, hdmi_change_question, tr};
 use crate::ui::customise::{CustomRequest, Edit};
 use crate::ui::device_dialog::DialogKind;
 use crate::ui::header::{self, Answer, CustomiseButtons, HeaderRequest};
@@ -73,8 +74,10 @@ pub struct Dashboard {
     state_folder: PathBuf,
     /// The device the "switch whole receiver off" confirmation was opened for.
     confirming_power_off: Option<String>,
-    /// A speaker preset switch held back until confirmed, with its device.
-    confirming_preset: Option<(String, Action)>,
+    /// An action that asks first (`Action::needs_confirmation`), held back until confirmed.
+    confirming: Option<HeldAction>,
+    /// The device whose TV and HDMI card was drawn this frame; the app answers it.
+    hdmi_card_drawn: Option<String>,
     /// The device whose info dialog is open.
     showing_info: Option<String>,
     /// The settings dialog is open.
@@ -113,6 +116,45 @@ pub struct Dashboard {
     seen_zoom: f32,
 }
 
+/// An action held back until the user confirms it. The question is built when the action is
+/// picked, so a source switch or rename while it is open changes neither what is asked nor
+/// what is sent.
+struct HeldAction {
+    device: String,
+    action: Action,
+    question: String,
+    confirm: Text,
+}
+
+impl HeldAction {
+    fn new(model: &DeviceModel, language: Language, action: Action) -> Self {
+        let change = |kind: HdmiSettingKind, source: KnownSource, token: &str| {
+            let value = value_text(language, kind, token);
+            hdmi_change_question(language, kind, &model.source_name(source.token()), &value)
+        };
+        let (question, confirm) = match &action {
+            Action::SetHdcp { source, setting } => (
+                change(HdmiSettingKind::Hdcp, *source, setting.token()),
+                Text::ChangeHdmiSetting,
+            ),
+            Action::SetSignalFormat { source, format } => (
+                change(HdmiSettingKind::SignalFormat, *source, format.token()),
+                Text::ChangeHdmiSetting,
+            ),
+            _ => (
+                tr(language, Text::ConfirmSpeakerPreset).to_owned(),
+                Text::LoadPreset,
+            ),
+        };
+        Self {
+            device: model.name.clone(),
+            action,
+            question,
+            confirm,
+        }
+    }
+}
+
 /// The "Open at start" choice, else the tab shown last.
 fn opening_tab(stored: &DesktopState) -> DashboardTab {
     match stored.start_tab {
@@ -148,7 +190,8 @@ impl Dashboard {
             confirming_default: None,
             state_folder,
             confirming_power_off: None,
-            confirming_preset: None,
+            confirming: None,
+            hdmi_card_drawn: None,
             showing_info: None,
             showing_settings: false,
             showing_dirac: None,
@@ -220,17 +263,21 @@ impl Dashboard {
             self.library_request = Some((model.name.clone(), Some(LibrarySection::Favourites)));
         }
         actions.retain(|action| *action != Action::OpenLibrary);
+        if actions.contains(&Action::RefreshHdmi) {
+            self.hdmi_card_drawn = Some(model.name.clone());
+        }
+        actions.retain(|action| *action != Action::RefreshHdmi);
         let (held, actions): (Vec<Action>, Vec<Action>) =
             actions.into_iter().partition(Action::needs_confirmation);
         if let Some(action) = held.into_iter().last() {
-            self.confirming_preset = Some((model.name.clone(), action));
+            self.confirming = Some(HeldAction::new(model, self.view.language, action));
         }
         let mut requests: Vec<(String, Action)> = actions
             .into_iter()
             .map(|action| (model.name.clone(), action))
             .collect();
         requests.extend(self.confirmation(ui.ctx()));
-        requests.extend(self.preset_confirmation(ui.ctx()));
+        requests.extend(self.held_confirmation(ui.ctx()));
         self.device_info(ui.ctx(), devices);
         self.dirac_details(ui.ctx(), devices);
         requests.extend(self.speaker_setup(ui.ctx(), devices));
@@ -645,6 +692,11 @@ impl Dashboard {
         }
     }
 
+    /// The device whose TV and HDMI card was drawn since the last call.
+    pub fn take_hdmi_card_drawn(&mut self) -> Option<String> {
+        self.hdmi_card_drawn.take()
+    }
+
     /// The device whose Dirac slots the device menu asked to read since the last call.
     pub fn take_dirac_read_request(&mut self) -> Option<String> {
         self.dirac_read_requested.take()
@@ -749,11 +801,12 @@ impl Dashboard {
     }
 
     /// The held action goes to the device it was picked on, whichever tab is shown by then.
-    fn preset_confirmation(&mut self, ctx: &Context) -> Option<(String, Action)> {
-        self.confirming_preset.as_ref()?;
-        let answer = header::confirm_speaker_preset(ctx, self.view.language)?;
-        let held = self.confirming_preset.take()?;
-        (answer == Answer::Confirmed).then_some(held)
+    fn held_confirmation(&mut self, ctx: &Context) -> Option<(String, Action)> {
+        let held = self.confirming.as_ref()?;
+        let answer =
+            header::confirm_held_action(ctx, self.view.language, &held.question, held.confirm)?;
+        let held = self.confirming.take()?;
+        (answer == Answer::Confirmed).then_some((held.device, held.action))
     }
 
     fn confirmation(&mut self, ctx: &Context) -> Option<(String, Action)> {

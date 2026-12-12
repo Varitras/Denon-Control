@@ -8,10 +8,13 @@ use crate::change::{
 };
 use crate::device_detail::{DeviceDetail, DeviceDetailKind};
 use crate::device_services::DeviceServices;
+use crate::hdmi_info::{
+    HdmiOutput, HdmiSignal, HdmiState, HdmiTelevision, InOut, ResolutionEntry, SignalSide,
+};
 use crate::receiver_names::ReceiverNames;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::{Availability, center_spread_availability};
-use crate::source_setup::{Connector, ConnectorKind, SourceInputMode};
+use crate::source_setup::{Connector, ConnectorKind, HdcpSetting, SignalFormat, SourceInputMode};
 use crate::speaker_setup::SpeakerSetup;
 use crate::zone2_setting::{
     Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
@@ -162,6 +165,12 @@ pub struct SourceInfo {
     pub input_mode: Option<SourceInputMode>,
     /// Whole dB relative to the source's reference (`SSSLV`, 50 = 0 dB).
     pub level: Option<i8>,
+    pub hdcp: Option<HdcpSetting>,
+    /// `SSHDC<src>LIM`, meaning unknown.
+    pub hdcp_limit: Option<String>,
+    pub signal_format: Option<SignalFormat>,
+    /// `SS48K<src>MRC`, meaning unknown.
+    pub format_extra: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -181,6 +190,8 @@ pub struct ReceiverState {
     pub speaker_setup: SpeakerSetup,
     pub device: DeviceSettings,
     pub signal: SignalState,
+    /// The TVs on the HDMI outputs and the HDMI signal, read field by field.
+    pub hdmi: HdmiState,
     /// Keyed by the device source token (`Source`'s `Display`).
     pub sources: BTreeMap<String, SourceInfo>,
     /// HEOS now playing, kept only while the main zone plays a HEOS source.
@@ -196,6 +207,10 @@ pub struct ReceiverState {
     pub unrecognised: VecDeque<String>,
     /// Entries of an `OPSMLALL` list still arriving; empty whenever no list is in flight.
     pub sound_mode_menu_incoming: Vec<SoundModeMenuEntry>,
+    /// Lines of `SSINFMO<n>RES` lists still arriving, per output; a list replaces the stored
+    /// one only at its `END`.
+    #[doc(hidden)]
+    pub hdmi_resolutions_incoming: BTreeMap<HdmiOutput, Vec<ResolutionEntry>>,
 }
 
 impl ReceiverState {
@@ -357,6 +372,71 @@ impl ReceiverState {
                 update(&mut self.source_mut(&source).level, decibels)
                     .then_some(Changed::SourceLevel { source, decibels })
             }
+            StateChange::SourceHdcp { source, setting } => {
+                update(&mut self.source_mut(&source).hdcp, setting.clone())
+                    .then_some(Changed::SourceHdcp { source, setting })
+            }
+            StateChange::SourceHdcpLimit { source, value } => {
+                update(&mut self.source_mut(&source).hdcp_limit, value.clone())
+                    .then_some(Changed::SourceHdcpLimit { source, value })
+            }
+            StateChange::SourceSignalFormat { source, format } => {
+                update(&mut self.source_mut(&source).signal_format, format.clone())
+                    .then_some(Changed::SourceSignalFormat { source, format })
+            }
+            StateChange::SourceFormatExtra { source, value } => {
+                update(&mut self.source_mut(&source).format_extra, value.clone())
+                    .then_some(Changed::SourceFormatExtra { source, value })
+            }
+            StateChange::HdmiInterface { output, connected } => {
+                self.update_television(output, |television| {
+                    television.connected = Some(connected);
+                })
+            }
+            StateChange::HdmiTelevisionHdr { output, formats } => {
+                self.update_television(output, |television| television.hdr = formats)
+            }
+            StateChange::HdmiFeatures { output, features } => {
+                self.update_television(output, |television| television.features = features)
+            }
+            StateChange::HdmiMaxFrl { output, rate } => {
+                self.update_television(output, |television| television.max_frl = rate)
+            }
+            StateChange::HdmiResolution { output, entry } => {
+                self.stage_resolution(output, entry);
+                None
+            }
+            StateChange::HdmiResolutionsEnd { output } => {
+                let entries = self
+                    .hdmi_resolutions_incoming
+                    .remove(&output)
+                    .unwrap_or_default();
+                self.update_television(output, |television| {
+                    television.resolutions.clear();
+                    television.unread.clear();
+                    for entry in entries {
+                        match entry {
+                            ResolutionEntry::Family(resolution) => {
+                                television.resolutions.push(resolution);
+                            }
+                            ResolutionEntry::Unread(text) => television.unread.push(text),
+                        }
+                    }
+                })
+            }
+            StateChange::HdmiSignalHdr { side, value } => {
+                self.update_signal(|signal| *side_mut(&mut signal.hdr, side) = value)
+            }
+            StateChange::HdmiSignalFrl { side, value } => {
+                self.update_signal(|signal| *side_mut(&mut signal.frl, side) = value)
+            }
+            StateChange::HdmiColourSpace(value) => {
+                self.update_signal(|signal| signal.colour_space = value)
+            }
+            StateChange::HdmiPixelDepth(value) => self.update_signal(|signal| signal.depth = value),
+            StateChange::HdmiColorimetry(value) => {
+                self.update_signal(|signal| signal.colorimetry = value)
+            }
             StateChange::Firmware { part, version } => {
                 let firmware = &mut self.identity.as_mut()?.firmware;
                 update_entry(firmware, part.clone(), version.clone())
@@ -476,6 +556,34 @@ impl ReceiverState {
         update(&mut self.speaker_map, map.clone()).then_some(Changed::SpeakerMap(map))
     }
 
+    /// `Some` with the output's new TV when `change` altered it, or added the output.
+    fn update_television(
+        &mut self,
+        output: HdmiOutput,
+        change: impl FnOnce(&mut HdmiTelevision),
+    ) -> Option<Changed> {
+        let before = self.hdmi.televisions.get(&output).cloned();
+        let television = self.hdmi.televisions.entry(output).or_default();
+        change(television);
+        (before.as_ref() != Some(television))
+            .then(|| Changed::HdmiTelevision(output, television.clone()))
+    }
+
+    fn update_signal(&mut self, change: impl FnOnce(&mut HdmiSignal)) -> Option<Changed> {
+        let before = self.hdmi.signal.clone();
+        change(&mut self.hdmi.signal);
+        (before != self.hdmi.signal).then(|| Changed::HdmiSignal(self.hdmi.signal.clone()))
+    }
+
+    /// An entry already staged starts a new list: the previous one never ended.
+    fn stage_resolution(&mut self, output: HdmiOutput, entry: ResolutionEntry) {
+        let staged = self.hdmi_resolutions_incoming.entry(output).or_default();
+        if staged.contains(&entry) {
+            staged.clear();
+        }
+        staged.push(entry);
+    }
+
     /// A number not above the last staged one starts a new list: the previous one never ended.
     fn stage_menu_entry(&mut self, entry: SoundModeMenuEntry) {
         let starts_new_list = self
@@ -562,6 +670,13 @@ fn with_center_spread(
         }
     }
     availability
+}
+
+fn side_mut<T>(value: &mut InOut<T>, side: SignalSide) -> &mut Option<T> {
+    match side {
+        SignalSide::Input => &mut value.input,
+        SignalSide::Output => &mut value.output,
+    }
 }
 
 #[cfg(test)]

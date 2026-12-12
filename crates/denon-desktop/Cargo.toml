@@ -14,6 +14,7 @@ path = "src/main.rs"
 test-support = ["denon-core/test-support"]
 
 [dependencies]
+chrono.workspace = true
 denon-core = { path = "../denon-core" }
 eframe.workspace = true
 image.workspace = true
