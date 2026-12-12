@@ -98,7 +98,7 @@ fn set_query(element: &str, value: &str) -> String {
 }
 
 /// JavaScript's `encodeURIComponent`, which the app applies to `data`.
-fn encode_uri_component(text: &str) -> String {
+pub(crate) fn encode_uri_component(text: &str) -> String {
     const UNRESERVED: &[u8] = b"-_.!~*'()";
     let mut encoded = String::new();
     for byte in text.bytes() {

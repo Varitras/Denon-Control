@@ -1268,6 +1268,29 @@ async fn speaker_setup_menu_reads_the_setup() {
     assert!(running.harness.query_by_label("4.0 ms").is_some());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_device_menu_opens_inputs_and_reads_them() {
+    let mut running = Running::online().await;
+    running
+        .harness
+        .get_by_label(english(Text::DeviceMenu))
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::Inputs))
+        .click();
+    running
+        .step_until(|harness| harness.query_by_label("Blu-ray Name").is_some())
+        .await;
+    assert!(
+        running
+            .harness
+            .query_by_label("Media Player Name")
+            .is_some()
+    );
+}
+
 /// A reconnect empties the state; the app reads the speaker setup
 /// again on its own, from the events, not from the drawn dialog.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

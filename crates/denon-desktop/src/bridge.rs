@@ -12,8 +12,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use denon_core::{
-    Command, Configuration, Devices, DiracSlot, Error, Event, KnownSoundModeCategory, LibraryPage,
-    LibrarySection, PlaybackCommand, QueueCommand, ReceiverHandle, Snapshot, SpeakerLayout,
+    Command, Configuration, Devices, DiracSlot, Error, Event, InputDefaults, InputSetupRead,
+    KnownSoundModeCategory, LibraryPage, LibrarySection, PlaybackCommand, QueueCommand,
+    ReceiverHandle, Snapshot, SpeakerLayout,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -58,6 +59,12 @@ pub enum BridgeMessage {
     SpeakerSetup {
         device: String,
         result: Result<Option<SpeakerLayout>, Error>,
+    },
+    /// The answer to `read_input_setup` and to `set_input_defaults`, with the read's number.
+    InputSetup {
+        device: String,
+        read: u64,
+        result: Result<InputSetupRead, Error>,
     },
     /// The answer to `read_library` for `section`.
     Library {
@@ -110,6 +117,8 @@ enum Work {
     },
     ReadDiracSlots,
     ReadSpeakerSetup,
+    ReadInputSetup(u64),
+    SetInputDefaults(InputDefaults, u64),
     SelectSoundModeEntry {
         request: RequestId,
         category: KnownSoundModeCategory,
@@ -294,6 +303,23 @@ impl Bridge {
         self.queue(device, Work::ReadSpeakerSetup)
     }
 
+    /// Reads the source lists and the Inputs pages; the answer arrives as
+    /// `BridgeMessage::InputSetup`.
+    pub fn read_input_setup(&self, device: &str, read: u64) -> Result<(), SubmitError> {
+        self.queue(device, Work::ReadInputSetup(read))
+    }
+
+    /// Sends the receiver's own reset, then reads the source setup again; the answer arrives as
+    /// `BridgeMessage::InputSetup`.
+    pub fn set_input_defaults(
+        &self,
+        device: &str,
+        defaults: InputDefaults,
+        read: u64,
+    ) -> Result<(), SubmitError> {
+        self.queue(device, Work::SetInputDefaults(defaults, read))
+    }
+
     /// Reads one library section; the page arrives as `BridgeMessage::Library`.
     pub fn read_library(&self, device: &str, section: LibrarySection) -> Result<(), SubmitError> {
         self.queue(device, Work::ReadLibrary(section))
@@ -464,6 +490,23 @@ async fn run_job(job: Job, outbox: Outbox) {
             device: job.device,
             result: job.handle.read_speaker_setup().await,
         },
+        Work::ReadInputSetup(read) => BridgeMessage::InputSetup {
+            device: job.device,
+            read,
+            result: job.handle.read_input_setup().await,
+        },
+        Work::SetInputDefaults(defaults, read) => {
+            let reset = job.handle.set_input_defaults(defaults).await;
+            let result = match reset {
+                Ok(()) => job.handle.read_input_setup().await,
+                Err(error) => Err(error),
+            };
+            BridgeMessage::InputSetup {
+                device: job.device,
+                read,
+                result,
+            }
+        }
         Work::ReadLibrary(section) => BridgeMessage::Library {
             device: job.device,
             section,

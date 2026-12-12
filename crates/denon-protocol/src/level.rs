@@ -1,7 +1,8 @@
 use crate::volume::{DECIBEL_OFFSET, HALF_STEPS_PER_UNIT, MAXIMUM_HALF_STEPS};
 use crate::{ProtocolError, Volume};
 
-/// Device value of a level line that means 0 dB (`CVFL 50`, `PSSWL 50`, `PSBAS 50`).
+/// Device value of a level line that means 0 dB (`CVFL 50`, `PSSWL 50`, `PSBAS 50`,
+/// `SSSLVCD 50`).
 pub(crate) const LEVEL_ZERO: i8 = 50;
 /// Whole-dB levels (bass, treble, zone 2 levels, tactile transducer) are two digits, `50` = 0 dB.
 pub(crate) const LEVEL_DIGITS: usize = 2;

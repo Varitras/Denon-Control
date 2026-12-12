@@ -1,13 +1,15 @@
 use std::fmt::Display;
 use std::ops::RangeInclusive;
 
-use super::parse::{FIRST_SUBWOOFER, OFF, ON, STANDBY, parse_line};
+use super::parse::{FIRST_SUBWOOFER, OFF, ON, SOURCE_DELETED, SOURCE_IN_USE, STANDBY, parse_line};
 use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, StateChange, Zone};
 use crate::command::{Command, QueryTarget};
 use crate::device_detail::SETTABLE_DEVICE_DETAILS;
 use crate::level::LEVEL_ZERO;
 use crate::sound_detail::SETTABLE_SOUND_DETAILS;
 use crate::sound_mode_menu::is_directly_settable;
+use crate::source_setup::ConnectorKind;
+use crate::source_setup::SOURCE_LEVEL_DECIBELS;
 use crate::speaker_setup::{CROSSOVER_HERTZ, MAXIMUM_DISTANCE_RAW, TACTILE_LEVEL_DECIBELS};
 use crate::volume::{DECIBEL_OFFSET, MAXIMUM_SET_VOLUME};
 use crate::zone2_setting::{
@@ -28,6 +30,13 @@ const ZONE2_WHOLE_DECIBELS: &str = "zone 2 accepts whole dB only";
 const FORBIDDEN_LINE: &str = "line contains a forbidden fragment";
 const NOT_SETTABLE: &str = "this value is not settable through this command";
 const VALUE_NOT_IN_SHEET: &str = "value is not in the protocol sheet";
+const CONNECTOR_NOT_IN_LIST: &str = "this connector belongs to another list";
+const INPUT_MODE_NOT_MEASURED: &str = "the receiver's token for this input mode is not known";
+const SOURCE_NAME: &str = "SSFUN";
+const SOURCE_USAGE: &str = "SSSOD";
+const SOURCE_INPUT_MODE: &str = "SSIPM";
+const SOURCE_LEVEL: &str = "SSSLV";
+
 const FORBIDDEN_FRAGMENTS: &[&str] = &["CVZRL", "MEMORY", "formiPhoneApp", "\r", "\n"];
 const ZONES_WITH_ZONE2: u8 = 2;
 
@@ -151,6 +160,11 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::TactileTransducerLowPass(_)
         | Command::SetSoundDetail(_)
         | Command::SetDeviceDetail(_)
+        | Command::SetSourceName { .. }
+        | Command::SetSourceUsage { .. }
+        | Command::SetSourceConnector { .. }
+        | Command::SetSourceInputMode { .. }
+        | Command::SetSourceLevel { .. }
         | Command::SelectSoundModeCategory(_)
         | Command::StepSoundMode { .. }
         | Command::Query(
@@ -169,6 +183,9 @@ fn requirement(command: &Command) -> Option<Requirement> {
             | QueryTarget::Resolution
             | QueryTarget::SourceNames
             | QueryTarget::SourceUsage
+            | QueryTarget::SourceConnectors(_)
+            | QueryTarget::SourceInputModes
+            | QueryTarget::SourceLevels
             | QueryTarget::QuickSelect
             | QueryTarget::Firmware
             | QueryTarget::DynamicEq
@@ -275,6 +292,11 @@ impl QueryTarget {
             Self::Resolution => "SSINFSIGRES ?",
             Self::SourceNames => "SSFUN ?",
             Self::SourceUsage => "SSSOD ?",
+            Self::SourceConnectors(ConnectorKind::Hdmi) => "SSHDM ?",
+            Self::SourceConnectors(ConnectorKind::Digital) => "SSDIN ?",
+            Self::SourceConnectors(ConnectorKind::Analog) => "SSANA ?",
+            Self::SourceInputModes => "SSIPM ?",
+            Self::SourceLevels => "SSSLV ?",
             Self::QuickSelect => "MSQUICK ?",
             Self::Firmware => "SSINFFRM ?",
             Self::DynamicEq => "PSDYNEQ ?",
@@ -410,6 +432,38 @@ fn encode_line(
             };
             Ok(setting.to_telnet())
         }
+        Command::SetSourceName { source, name } => {
+            require_known(source)?;
+            Ok(format!("{SOURCE_NAME}{source} {}", name.to_telnet()))
+        }
+        Command::SetSourceUsage { source, used } => {
+            require_known(source)?;
+            let usage = if *used { SOURCE_IN_USE } else { SOURCE_DELETED };
+            Ok(format!("{SOURCE_USAGE}{source} {usage}"))
+        }
+        Command::SetSourceConnector {
+            source,
+            kind,
+            connector,
+        } => {
+            require_known(source)?;
+            if !connector.fits(*kind) {
+                return Err(unsupported(CONNECTOR_NOT_IN_LIST));
+            }
+            Ok(format!("{}{source} {}", kind.prefix(), connector.token()))
+        }
+        Command::SetSourceInputMode { source, mode } => {
+            require_known(source)?;
+            if !mode.is_settable() {
+                return Err(unsupported(INPUT_MODE_NOT_MEASURED));
+            }
+            Ok(format!("{SOURCE_INPUT_MODE}{source} {mode}"))
+        }
+        Command::SetSourceLevel { source, decibels } => {
+            require_known(source)?;
+            require_within(*decibels, &SOURCE_LEVEL_DECIBELS)?;
+            Ok(format!("{SOURCE_LEVEL}{source} {}", LEVEL_ZERO + decibels))
+        }
         Command::SpeakerLevel { channel, level } => {
             let limits = -LEVEL_LIMIT_DECIBELS..=LEVEL_LIMIT_DECIBELS;
             require_within(level.decibels(), &limits)?;
@@ -513,6 +567,15 @@ fn set_volume(
         ));
     }
     Ok(format!("{}{}", volume_prefix(zone), volume.to_telnet()))
+}
+
+/// A source setup line names the source by its token; only the sheet's tokens are sent, so no
+/// text can widen the line ("AUX2 extra" would rename AUX2).
+fn require_known(source: &Source) -> Result<(), ProtocolError> {
+    match source {
+        Source::Known(_) => Ok(()),
+        Source::Unknown(_) => Err(unsupported(SOURCE_NOT_IN_SHEET)),
+    }
 }
 
 fn select_source(zone: Zone, source: &Source) -> Result<String, ProtocolError> {

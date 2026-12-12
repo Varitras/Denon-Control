@@ -6,8 +6,8 @@ use std::ops::RangeInclusive;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
-    Error, Event, HEOS_REPLY_DEADLINE, KnownSoundMode, KnownSoundModeCategory, KnownSource,
-    LibrarySection, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress,
+    Error, Event, HEOS_REPLY_DEADLINE, InputSetupRead, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress,
     QUICK_SELECT_SLOTS, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
     SoundModeMenu, Source, SpeakerLayout, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
     is_directly_settable, menu_sound_mode, selection_deadline,
@@ -90,6 +90,14 @@ pub enum SpeakerSetupDetails {
     Failed,
 }
 
+/// The Inputs window's read; the values arrive in the receiver state.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InputSetupDetails {
+    Reading,
+    Read(InputSetupRead),
+    Failed,
+}
+
 /// The Dirac slot read the device menu asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiracDetails {
@@ -105,6 +113,13 @@ pub struct DeviceModel {
     pub dirac_details: Option<DiracDetails>,
     /// Read on demand only, like the Dirac details.
     pub speaker_setup_details: Option<SpeakerSetupDetails>,
+    /// Read when the Inputs window opens; see `start_input_setup_read`.
+    input_setup: Option<InputSetupDetails>,
+    input_setup_reads: u64,
+    input_setup_answered: u64,
+    /// A reconnect emptied the source lists of a read input setup; see
+    /// `take_input_setup_reread`.
+    input_setup_reread: bool,
     /// A reconnect emptied a speaker setup that was read; see `take_speaker_setup_reread`.
     speaker_setup_reread: bool,
     /// Read on demand only; `None` while the library dialog is closed.
@@ -142,6 +157,10 @@ impl DeviceModel {
             name: name.into(),
             dirac_details: None,
             speaker_setup_details: None,
+            input_setup: None,
+            input_setup_reads: 0,
+            input_setup_answered: 0,
+            input_setup_reread: false,
             speaker_setup_reread: false,
             library: None,
             sources: None,
@@ -224,6 +243,9 @@ impl DeviceModel {
         if back_online && self.speaker_setup_details.is_some() {
             self.speaker_setup_reread = true;
         }
+        if back_online && self.input_setup.is_some() {
+            self.input_setup_reread = true;
+        }
         // A notice answers a request of the lost connection; the controls are live again.
         if back_online {
             self.notice = None;
@@ -245,8 +267,53 @@ impl DeviceModel {
         }
     }
 
+    /// The state of the Inputs read.
+    pub fn input_setup(&self) -> Option<&InputSetupDetails> {
+        self.input_setup.as_ref()
+    }
+
+    /// Starts a read; returns its number.
+    pub fn start_input_setup_read(&mut self) -> u64 {
+        self.input_setup_reads += 1;
+        self.input_setup = Some(InputSetupDetails::Reading);
+        self.input_setup_reads
+    }
+
+    /// The number of reads started so far.
+    pub fn input_setup_reads(&self) -> u64 {
+        self.input_setup_reads
+    }
+
+    /// The number of the read whose answer the model holds.
+    pub fn input_setup_answered(&self) -> u64 {
+        self.input_setup_answered
+    }
+
+    /// The answer of read `read`; one of an older read or of a forgotten one is dropped.
+    pub fn answer_input_setup_read(&mut self, read: u64, answer: InputSetupDetails) {
+        if read != self.input_setup_reads || self.input_setup.is_none() {
+            return;
+        }
+        self.input_setup = Some(answer);
+        self.input_setup_answered = read;
+    }
+
+    /// The window closed: nothing is read for it any more, and an answer still on its way is
+    /// dropped.
+    pub fn forget_input_setup(&mut self) {
+        self.input_setup = None;
+        self.input_setup_reads += 1;
+        self.input_setup_reread = false;
+    }
+
+    /// Whether a reconnect emptied the source lists of an open Inputs window; answered once.
+    pub fn take_input_setup_reread(&mut self) -> bool {
+        std::mem::take(&mut self.input_setup_reread)
+    }
+
     /// Whether the speaker setup must be read again: it was read before and a reconnect emptied
-    /// the state or the speaker preset was switched. Answered once; seen while handling events, so also with the window minimised.
+    /// the state or the speaker preset was switched. Answered once; seen while handling events,
+    /// so also with the window minimised.
     pub fn take_speaker_setup_reread(&mut self) -> bool {
         std::mem::take(&mut self.speaker_setup_reread)
     }
@@ -1018,6 +1085,42 @@ mod tests {
         assert!(!model.take_speaker_setup_reread(), "asked once");
     }
 
+    /// A reconnect empties the source lists, and only names and hiding come back on their own:
+    /// an open Inputs window then showed every connector as unassigned.
+    #[test]
+    fn the_input_setup_is_read_again_after_a_reconnect() {
+        let mut model = online_model();
+        let read = model.start_input_setup_read();
+        model.answer_input_setup_read(read, InputSetupDetails::Read(InputSetupRead { page: None }));
+        let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        assert!(!model.take_input_setup_reread(), "not online yet");
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(model.take_input_setup_reread());
+        assert!(!model.take_input_setup_reread(), "asked once");
+    }
+
+    /// A window that closed asked for nothing more: a reconnect read its inputs again anyway,
+    /// and a late answer of an older read could land in a new opening.
+    #[test]
+    fn a_forgotten_input_setup_is_not_read_again_and_late_answers_are_dropped() {
+        let mut model = online_model();
+        let read = model.start_input_setup_read();
+        model.forget_input_setup();
+        model.answer_input_setup_read(read, InputSetupDetails::Read(InputSetupRead { page: None }));
+        assert_eq!(model.input_setup(), None, "a late answer");
+        let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(!model.take_input_setup_reread());
+    }
+
     /// Write probe 2026-10-25: `SPPR 2` loads another speaker configuration, so the present
     /// speakers and the unit of an open setup may no longer match.
     #[test]
@@ -1772,6 +1875,7 @@ mod tests {
         let used = |name: &str| SourceInfo {
             name: Some(name.to_owned()),
             used: Some(true),
+            ..SourceInfo::default()
         };
         model.state.sources.insert("BD".to_owned(), used("Player"));
         model
@@ -1790,6 +1894,7 @@ mod tests {
         let source = |name: &str, used| SourceInfo {
             name: Some(name.to_owned()),
             used,
+            ..SourceInfo::default()
         };
         model
             .state
@@ -1815,6 +1920,7 @@ mod tests {
         let source = |name: Option<&str>, used| SourceInfo {
             name: name.map(str::to_owned),
             used,
+            ..SourceInfo::default()
         };
         let sources = &mut model.state.sources;
         sources.insert("BD".to_owned(), source(Some("Player"), Some(true)));

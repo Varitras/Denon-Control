@@ -24,13 +24,20 @@ use denon_core::{
     BrowseContainer, BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, MusicSourceKind,
     QueueMode, SearchCriterion,
 };
+use denon_core::{
+    Connector, ConnectorKind, Event, InputDefaults, InputField, InputPageSource, InputSetupPage,
+    InputSetupRead, SourceInputMode,
+};
 use denon_desktop::Dashboard;
 use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
 use denon_desktop::cover_image::CoverImage;
 use denon_desktop::model::action::{Action, Outcome};
 use denon_desktop::model::customisation::DEFAULT_HOME;
 use denon_desktop::model::dashboard::DashboardTab;
-use denon_desktop::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
+use denon_desktop::model::device::{
+    DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails,
+};
+use denon_desktop::model::inputs::InputValue;
 use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
@@ -41,7 +48,9 @@ use denon_desktop::ui::layout::CARD_WIDTH;
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::Tokens;
 use eframe::egui::accesskit::Toggled;
-use eframe::egui::{Context, Key, PointerButton, Pos2, RawInput, Rect, Role, Theme, Vec2};
+use eframe::egui::{
+    Context, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Role, Theme, Vec2,
+};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -94,6 +103,7 @@ fn playing_state() -> ReceiverState {
             SourceInfo {
                 name: Some("Blu-ray".to_owned()),
                 used: Some(true),
+                ..SourceInfo::default()
             },
         )]),
         ..ReceiverState::default()
@@ -730,6 +740,7 @@ fn zone2_shows_its_source_and_quick_select() {
         SourceInfo {
             name: Some("Radio".to_owned()),
             used: Some(true),
+            ..SourceInfo::default()
         },
     );
     state.zone2.source = Some(Source::from_token("TUNER"));
@@ -1254,6 +1265,7 @@ fn with_zone2_and_radio() -> DeviceModel {
         SourceInfo {
             name: Some("Radio".to_owned()),
             used: Some(true),
+            ..SourceInfo::default()
         },
     );
     state.zone2.source = Some(Source::from_token("SOURCE"));
@@ -1284,6 +1296,7 @@ fn the_last_of_eleven_sources_can_be_picked() {
         let info = SourceInfo {
             name: Some(name.to_owned()),
             used: Some(true),
+            ..SourceInfo::default()
         };
         (token.to_owned(), info)
     })
@@ -1421,6 +1434,7 @@ fn hidden_sources_can_be_chosen_too() {
         SourceInfo {
             name: Some("Old player".to_owned()),
             used: Some(false),
+            ..SourceInfo::default()
         },
     );
     let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
@@ -6733,6 +6747,7 @@ fn source_choices_span_the_list() {
             let info = SourceInfo {
                 name: Some(name.to_owned()),
                 used: Some(true),
+                ..SourceInfo::default()
             };
             (token.to_owned(), info)
         })
@@ -7214,4 +7229,699 @@ fn a_window_without_a_known_place_keeps_its_size() {
     dashboard.store_window();
     let window = load_state(folder.path()).window.expect("a stored window");
     assert_eq!((window.width, window.height), (900.0, 600.0));
+}
+
+/// `living_room` with three sources read for the Inputs window; with `page`, the page's
+/// choices too.
+fn with_inputs(page: bool) -> DeviceModel {
+    let mut model = living_room();
+    for (source, hdmi) in [
+        (KnownSource::SatelliteCable, Connector::Hdmi(1)),
+        (KnownSource::Cd, Connector::Off),
+        (KnownSource::Aux2, Connector::Hdmi(6)),
+    ] {
+        model.state.sources.insert(
+            source.token().to_owned(),
+            SourceInfo {
+                name: Some(source.token().to_owned()),
+                used: Some(true),
+                connectors: BTreeMap::from([(ConnectorKind::Hdmi, hdmi)]),
+                input_mode: Some(SourceInputMode::Auto),
+                level: Some(0),
+            },
+        );
+    }
+    let entry = |source: KnownSource| InputPageSource {
+        source: Source::Known(source),
+        default_name: source.token().to_owned(),
+        changeable: BTreeSet::from([
+            InputField::Name,
+            InputField::Usage,
+            InputField::Connector(ConnectorKind::Hdmi),
+            InputField::InputMode,
+            InputField::Level,
+        ]),
+        input_modes: vec![SourceInputMode::Auto, SourceInputMode::Hdmi],
+    };
+    let page = page.then(|| InputSetupPage {
+        columns: BTreeSet::from([ConnectorKind::Hdmi]),
+        sources: vec![
+            entry(KnownSource::SatelliteCable),
+            entry(KnownSource::Cd),
+            entry(KnownSource::Aux2),
+        ],
+        choices: BTreeMap::from([(
+            ConnectorKind::Hdmi,
+            vec![Connector::Off, Connector::Hdmi(1), Connector::Hdmi(6)],
+        )]),
+        name_limit: 16,
+    });
+    let read = model.start_input_setup_read();
+    model.answer_input_setup_read(read, InputSetupDetails::Read(InputSetupRead { page }));
+    model
+}
+
+/// Opens the window and answers a fresh read with what the test model holds, in the same frame
+/// gap as the app can: the read starts after the click and is answered before the next frame.
+fn open_inputs(harness: &mut Harness<'_, Fixture>) {
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Inputs)).click();
+    answer_inputs_again(harness);
+}
+
+fn answer_inputs_again(harness: &mut Harness<'_, Fixture>) {
+    harness.step();
+    let model = &mut harness.state_mut().devices[0];
+    let answer = model
+        .input_setup()
+        .cloned()
+        .expect("a test model with a read");
+    let read = model.start_input_setup_read();
+    model.answer_input_setup_read(read, answer);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// Hands the window's actions to the model, as the app does, so they are pending.
+fn submit_sent(harness: &mut Harness<'_, Fixture>) -> Vec<Action> {
+    let sent: Vec<Action> = harness
+        .state_mut()
+        .actions
+        .drain(..)
+        .map(|(_, action)| action)
+        .collect();
+    for action in &sent {
+        let _ = harness.state_mut().devices[0].submit(action, 0.0, false);
+    }
+    sent
+}
+
+fn field(source: &str, text: Text) -> String {
+    format!("{source} {}", english(text))
+}
+
+fn type_name(harness: &mut Harness<'_, Fixture>, source: &str, name: &str) {
+    let label = field(source, Text::InputsName);
+    harness.get_by_label(&label).focus();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.get_by_label(&label).type_text(name);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn the_inputs_window_is_requested_and_lists_every_source() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Inputs)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness
+            .state_mut()
+            .dashboard
+            .take_input_setup_read_request(),
+        Some(LIVING_ROOM.to_owned())
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsReading))
+            .is_some()
+    );
+    harness.state_mut().devices[0] = with_inputs(true);
+    harness.run_steps(SETTLE_FRAMES);
+    for source in ["SAT/CBL", "CD", "AUX2"] {
+        let label = field(source, Text::InputsName);
+        assert!(harness.query_by_label(&label).is_some(), "{label}");
+    }
+}
+
+#[test]
+fn an_edited_name_counts_as_one_change_and_apply_sends_it() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    assert!(harness.query_by_label("1 change").is_some());
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let sent: Vec<Action> = harness
+        .state_mut()
+        .actions
+        .drain(..)
+        .map(|(_, action)| action)
+        .collect();
+    assert_eq!(
+        sent,
+        [Action::SetSourceValue {
+            source: KnownSource::Aux2,
+            value: InputValue::Name("Player".to_owned()),
+        }]
+    );
+}
+
+#[test]
+fn a_change_the_receiver_did_not_take_shows_not_taken() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotTaken))
+            .is_some()
+    );
+}
+
+/// `with_inputs` with all three connector columns, as the receiver's page has them.
+fn with_three_columns() -> DeviceModel {
+    let mut model = with_inputs(true);
+    let Some(InputSetupDetails::Read(mut read)) = model.input_setup().cloned() else {
+        panic!("a read");
+    };
+    let page = read.page.as_mut().expect("a page");
+    page.columns = BTreeSet::from([
+        ConnectorKind::Hdmi,
+        ConnectorKind::Digital,
+        ConnectorKind::Analog,
+    ]);
+    page.choices.insert(
+        ConnectorKind::Digital,
+        vec![Connector::Off, Connector::Optical(1), Connector::Coaxial(1)],
+    );
+    page.choices.insert(
+        ConnectorKind::Analog,
+        vec![Connector::Off, Connector::Analog(1)],
+    );
+    for entry in &mut page.sources {
+        entry.changeable.extend([
+            InputField::Connector(ConnectorKind::Digital),
+            InputField::Connector(ConnectorKind::Analog),
+        ]);
+    }
+    for info in model.state.sources.values_mut() {
+        info.connectors
+            .insert(ConnectorKind::Digital, Connector::Optical(1));
+        info.connectors
+            .insert(ConnectorKind::Analog, Connector::Analog(1));
+    }
+    let next = model.start_input_setup_read();
+    model.answer_input_setup_read(next, InputSetupDetails::Read(read));
+    model
+}
+
+/// The smallest window the app allows.
+const SMALLEST_WINDOW: Vec2 = Vec2::new(640.0, 480.0);
+
+/// At the smallest window a note on a row was drawn past the right edge, and the table could
+/// not be scrolled sideways to the last column.
+#[test]
+fn the_smallest_window_keeps_notes_and_every_column_reachable() {
+    for language in [Language::English, Language::German] {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        std::fs::write(
+            folder.path().join("denon-desktop.state.toml"),
+            RECEIVER_TABS_STATE,
+        )
+        .expect("write");
+        let mut harness = harness_in(
+            vec![with_three_columns()],
+            language,
+            SMALLEST_WINDOW,
+            folder.path(),
+        );
+        let text = |text: Text| tr(language, text);
+        harness.get_by_label(text(Text::DeviceMenu)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        harness.get_by_label(text(Text::Inputs)).click();
+        answer_inputs_again(&mut harness);
+        let name = format!("AUX2 {}", text(Text::InputsName));
+        harness.get_by_label(&name).focus();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.get_by_label(&name).type_text("Player");
+        harness.run_steps(SETTLE_FRAMES);
+        harness.get_by_label(text(Text::Apply)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let inside = |rect: Rect| {
+            rect.left() >= 0.0
+                && rect.right() <= SMALLEST_WINDOW.x
+                && rect.bottom() <= SMALLEST_WINDOW.y
+        };
+        let note = harness.get_by_label(text(Text::InputsNotTaken)).rect();
+        assert!(inside(note), "{language:?}: the note is at {note:?}");
+        let level = format!("AUX2 {}", text(Text::InputsLevel));
+        harness.get_by_label(&level).scroll_to_me();
+        harness.run_steps(SETTLE_FRAMES);
+        let level = harness.get_by_label(&level).rect();
+        assert!(inside(level), "{language:?}: the level is at {level:?}");
+        for button in [Text::Apply, Text::InputsNamesDefaults] {
+            let rect = harness.get_by_label(text(button)).rect();
+            assert!(inside(rect), "{language:?}: {button:?} is at {rect:?}");
+        }
+    }
+}
+
+/// A receiver lists every known source; the table must leave its buttons on screen.
+#[test]
+fn a_long_source_list_keeps_the_buttons_in_the_smallest_window() {
+    let mut model = with_three_columns();
+    let Some(InputSetupDetails::Read(mut read)) = model.input_setup().cloned() else {
+        panic!("a read");
+    };
+    let page = read.page.as_mut().expect("a page");
+    let template = page.sources[0].clone();
+    let template_info = model.state.sources["AUX2"].clone();
+    for source in KnownSource::ALL {
+        let entry = InputPageSource {
+            source: Source::Known(*source),
+            default_name: source.token().to_owned(),
+            ..template.clone()
+        };
+        if !page
+            .sources
+            .iter()
+            .any(|known| known.source == entry.source)
+        {
+            page.sources.push(entry);
+        }
+        model
+            .state
+            .sources
+            .entry(source.token().to_owned())
+            .or_insert_with(|| template_info.clone());
+    }
+    assert_eq!(page.sources.len(), KnownSource::ALL.len());
+    let next = model.start_input_setup_read();
+    model.answer_input_setup_read(next, InputSetupDetails::Read(read));
+    let mut harness = harness(vec![model], SMALLEST_WINDOW);
+    open_inputs(&mut harness);
+    for button in [Text::Apply, Text::Cancel, Text::InputsNamesDefaults] {
+        let rect = harness.get_by_label(english(button)).rect();
+        assert!(
+            rect.bottom() <= SMALLEST_WINDOW.y && rect.right() <= SMALLEST_WINDOW.x,
+            "{button:?} is at {rect:?}"
+        );
+    }
+}
+
+#[test]
+fn a_value_changed_on_the_receiver_is_not_sent() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    harness.state_mut().devices[0]
+        .state
+        .sources
+        .get_mut("AUX2")
+        .expect("AUX2")
+        .name = Some("Other".to_owned());
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state_mut().actions.is_empty());
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsChangedOnReceiver))
+            .is_some()
+    );
+}
+
+#[test]
+fn factory_defaults_ask_first() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    harness
+        .get_by_label(english(Text::InputsNamesDefaults))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNamesDefaultsQuestion))
+            .is_some()
+    );
+    assert_eq!(
+        harness.state_mut().dashboard.take_input_defaults_request(),
+        None
+    );
+    harness.get_by_label(english(Text::InputsReset)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state_mut().dashboard.take_input_defaults_request(),
+        Some((LIVING_ROOM.to_owned(), InputDefaults::Names))
+    );
+}
+
+/// A name reset that left a name unchanged went unmarked: the window read the names
+/// again without a word.
+#[test]
+fn a_name_the_reset_left_shows_not_reset() {
+    let mut model = with_inputs(true);
+    model.state.sources.get_mut("AUX2").expect("AUX2").name = Some("Player".to_owned());
+    let mut harness = harness(vec![model], WIDE);
+    open_inputs(&mut harness);
+    harness
+        .get_by_label(english(Text::InputsNamesDefaults))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::InputsReset)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotReset))
+            .is_none()
+    );
+    answer_inputs_again(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotReset))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_connector_reset_says_it_cannot_be_checked() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    harness
+        .get_by_label(english(Text::InputsAssignmentDefaults))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::InputsReset)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    answer_inputs_again(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsResetUnverified))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_cancelled_reset_sends_nothing() {
+    for (button, question) in [
+        (
+            Text::InputsAssignmentDefaults,
+            Text::InputsAssignmentDefaultsQuestion,
+        ),
+        (Text::InputsNamesDefaults, Text::InputsNamesDefaultsQuestion),
+    ] {
+        let mut harness = harness(vec![with_inputs(true)], WIDE);
+        open_inputs(&mut harness);
+        harness.get_by_label(english(button)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let shown = harness.get_by_label(english(question)).rect();
+        // The window's own Cancel stays under the question; the question's is right below it.
+        harness
+            .get_all_by_label(english(Text::Cancel))
+            .filter(|node| node.rect().top() >= shown.bottom())
+            .min_by(|one, other| one.rect().top().total_cmp(&other.rect().top()))
+            .expect("the question's Cancel")
+            .click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_label(english(question)).is_none());
+        assert_eq!(
+            harness.state_mut().dashboard.take_input_defaults_request(),
+            None,
+            "{button:?}"
+        );
+    }
+}
+
+#[test]
+fn closing_with_changes_asks_first() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsDiscardQuestion))
+            .is_some()
+    );
+}
+
+#[test]
+fn without_the_web_control_pages_connectors_are_read_only() {
+    let mut harness = harness(vec![with_inputs(false)], WIDE);
+    open_inputs(&mut harness);
+    assert!(
+        harness
+            .query_by_label(&field("AUX2", Text::InputsName))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label(&field("AUX2", Text::InputsHdmi))
+            .is_none()
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNoPage))
+            .is_some()
+    );
+}
+
+/// In the table the name fields shrank to about four characters: a grid cell offered only the
+/// width of the column header.
+#[test]
+fn the_name_field_has_room_for_a_full_name() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    let width = harness
+        .get_by_label(&field("AUX2", Text::InputsName))
+        .rect()
+        .width();
+    assert!(width >= 120.0, "{width}");
+}
+
+/// Reopened, the window built its rows from the read of the last opening, before the new one
+/// had even started.
+#[test]
+fn a_reopened_window_waits_for_its_own_read() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Inputs)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsReading))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label(&field("AUX2", Text::InputsName))
+            .is_none()
+    );
+}
+
+/// A connector two sources use is named in the row, not only in a tooltip.
+#[test]
+fn a_shared_connector_names_the_other_source_in_the_row() {
+    let mut model = with_inputs(true);
+    model
+        .state
+        .sources
+        .get_mut("CD")
+        .expect("CD")
+        .connectors
+        .insert(ConnectorKind::Hdmi, Connector::Hdmi(1));
+    let mut harness = harness(vec![model], WIDE);
+    open_inputs(&mut harness);
+    let note = format!("{} SAT/CBL", english(Text::InputsAlsoOn));
+    assert!(harness.query_by_label(&note).is_some(), "{note}");
+}
+
+/// Typed one key per frame, the space after "CD" vanished before "Player" came.
+#[test]
+fn a_space_typed_after_a_name_stays() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    let label = field("CD", Text::InputsName);
+    harness.get_by_label(&label).focus();
+    harness.key_press(Key::End);
+    harness.get_by_label(&label).type_text(" ");
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(&label).type_text("Player");
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("1 change").is_some());
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let sent: Vec<Action> = harness
+        .state_mut()
+        .actions
+        .drain(..)
+        .map(|(_, action)| action)
+        .collect();
+    assert_eq!(
+        sent,
+        [Action::SetSourceValue {
+            source: KnownSource::Cd,
+            value: InputValue::Name("CD Player".to_owned()),
+        }]
+    );
+}
+
+/// Without the web interface the window hid the connectors Telnet reported.
+#[test]
+fn without_the_pages_the_reported_connectors_are_shown() {
+    let mut harness = harness(vec![with_inputs(false)], WIDE);
+    open_inputs(&mut harness);
+    assert!(harness.query_by_label("HD6").is_some());
+}
+
+/// Two changes go out one after the other: the second only once the first was answered.
+#[test]
+fn apply_sends_one_change_at_a_time() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    type_name(&mut harness, "CD", "Disc");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.step();
+    assert_eq!(submit_sent(&mut harness).len(), 1);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.state_mut().actions.is_empty(),
+        "the first is still pending"
+    );
+}
+
+/// Steps only while the app asks for another frame, as the native window does.
+fn run_on_demand(harness: &mut Harness<'_, Fixture>) {
+    const MOST_FRAMES: usize = 50;
+    for _ in 0..MOST_FRAMES {
+        harness.step();
+        if !harness.ctx.has_requested_repaint() {
+            return;
+        }
+    }
+    panic!("still asking for frames after {MOST_FRAMES}");
+}
+
+/// The app draws only on demand: Apply stopped part-way, "Applying…" and a locked table, until the
+/// pointer moved.
+#[test]
+fn apply_finishes_without_further_input() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    type_name(&mut harness, "CD", "Disc");
+    harness.get_by_label(english(Text::Apply)).click();
+    // Only the frames the app asks for; the changes are answered at once (none pending).
+    run_on_demand(&mut harness);
+    let sent = harness.state_mut().actions.len();
+    assert_eq!(sent, 2, "both changes sent");
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsApplying))
+            .is_none()
+    );
+}
+
+/// Cancel and Discard closed the window while sent changes kept arriving: the question now says
+/// what is already on its way, and the rest is not sent.
+#[test]
+fn closing_while_applying_stops_what_is_not_sent_yet() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    type_name(&mut harness, "CD", "Disc");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.step();
+    submit_sent(&mut harness);
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsStopQuestion))
+            .is_some()
+    );
+    harness.get_by_label(english(Text::InputsStop)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(&field("CD", Text::InputsName))
+            .is_none(),
+        "closed"
+    );
+    harness.state_mut().devices[0] = with_inputs(true);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.state_mut().actions.is_empty(),
+        "the second change was not sent"
+    );
+}
+
+/// A name typed while an earlier change was pending vanished when that change was answered.
+#[test]
+fn the_table_cannot_be_edited_while_applying() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.step();
+    submit_sent(&mut harness);
+    harness.run_steps(SETTLE_FRAMES);
+    let disabled = harness
+        .get_by_label(&field("CD", Text::InputsName))
+        .accesskit_node()
+        .is_disabled();
+    assert!(disabled);
+}
+
+/// A note of an earlier Apply stayed beside the values of a new read.
+#[test]
+fn a_new_read_clears_the_notes_of_the_last_apply() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotTaken))
+            .is_some()
+    );
+    answer_inputs_again(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotTaken))
+            .is_none()
+    );
+}
+
+/// A reset confirmed after the connection dropped still went out.
+#[test]
+fn a_reset_is_not_confirmed_while_the_receiver_is_unreachable() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    harness
+        .get_by_label(english(Text::InputsNamesDefaults))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let lost = || -> Snapshot { unreachable!("connection events carry no state") };
+    harness.state_mut().devices[0].apply(&Event::Connection(ConnectionState::Disconnected), lost);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(english(Text::InputsReset)).is_none());
+    assert_eq!(
+        harness.state_mut().dashboard.take_input_defaults_request(),
+        None
+    );
+}
+
+/// After closing, a reconnect read the inputs again for a window no longer open.
+#[test]
+fn closing_the_window_ends_its_reads() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state_mut().dashboard.take_input_setup_close(),
+        Some(LIVING_ROOM.to_owned())
+    );
 }

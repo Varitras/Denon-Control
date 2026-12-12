@@ -13,13 +13,13 @@ use std::time::Duration;
 
 use denon_protocol::{
     Availability, BrowseEntry, BrowseLocation, BrowsePage, BrowseRequest, Capabilities, Changed,
-    Command, ConfirmationRule, DeviceDetail, DeviceDetailKind, DeviceServices, DiracSlot,
-    HeosPlayback, Identity, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
-    LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, PlaybackCommand,
-    QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames, ReceiverState,
-    SearchCriterion, SoundDetailKind, Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind,
-    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, parse_line,
-    parse_speaker_layout, unread_value_query,
+    Command, ConfirmationRule, ConnectorKind, DeviceDetail, DeviceDetailKind, DeviceServices,
+    DiracSlot, HeosPlayback, Identity, InputDefaults, InputSetupPage, KnownSoundModeCategory,
+    KnownSource, LibraryItem, LibraryPage, LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME,
+    MusicSource, NowPlaying, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode,
+    ReceiverNames, ReceiverState, SearchCriterion, SoundDetailKind, Source, SpeakerLayout,
+    SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind,
+    encode, parse_line, parse_speaker_layout, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -106,6 +106,12 @@ pub struct Confirmation {
     /// False when the value was already current and nothing went out; true when the line was
     /// sent and the receiver confirmed it.
     pub sent: bool,
+}
+
+/// The answer to `read_input_setup`; the values themselves are in the snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputSetupRead {
+    pub page: Option<InputSetupPage>,
 }
 
 /// The connection lives here, not in `ReceiverState`, because `ConnectionState` is a core type.
@@ -274,14 +280,23 @@ impl ReceiverHandle {
     /// commands, speaker setup lists and the speaker preset). Fails at once while the receiver is not
     /// online. A set whose value the receiver has not reported yet (the command startup reads
     /// only power and volume) reads that value first: the receiver sends no echo for a value
-    /// it already has, so the set could only end unconfirmed.
+    /// it already has, so the set could only end unconfirmed. A set the receiver does not echo
+    /// (`Command::query_after`) is followed by that query.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
         let unread = unread_value_query(&self.snapshot.borrow().state, &command);
         if let Some(query) = unread {
             self.read_before_set(query).await?;
         }
-        self.request(command).await
+        let Some(after) = command.query_after() else {
+            return self.request(command).await;
+        };
+        // Queued behind the set, the query's answer carries the line that confirms the set
+        // where the receiver sends no echo of its own.
+        let set = self.submit(command).await?;
+        let query = self.submit(Command::Query(after)).await?;
+        let (set, _) = tokio::join!(set, query);
+        set.map_err(|_| Error::Shutdown)?
     }
 
     /// A read the receiver leaves unanswered or the model does not offer leaves the value
@@ -294,12 +309,21 @@ impl ReceiverHandle {
     }
 
     async fn request(&self, command: Command) -> Result<Confirmation, Error> {
+        let answer = self.submit(command).await?;
+        answer.await.map_err(|_| Error::Shutdown)?
+    }
+
+    /// Queues `command` and hands back where its answer arrives.
+    async fn submit(
+        &self,
+        command: Command,
+    ) -> Result<oneshot::Receiver<Result<Confirmation, Error>>, Error> {
         let (reply, answer) = oneshot::channel();
         self.requests
             .send(Request::Command { command, reply })
             .await
             .map_err(|_| Error::Shutdown)?;
-        answer.await.map_err(|_| Error::Shutdown)?
+        Ok(answer)
     }
 
     /// Makes the entry `name` of `category` in the receiver's sound mode menu active: a direct
@@ -459,6 +483,51 @@ impl ReceiverHandle {
                 Ok(None)
             }
         }
+    }
+
+    /// The source setup: every Telnet source list, then the Web Control Inputs pages for what
+    /// Telnet does not tell. A page that cannot be read (older model, unreachable) leaves
+    /// `page` empty; the Telnet values arrive either way.
+    pub async fn read_input_setup(&self) -> Result<InputSetupRead, Error> {
+        let lists = [
+            QueryTarget::SourceNames,
+            QueryTarget::SourceUsage,
+            QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
+            QueryTarget::SourceConnectors(ConnectorKind::Digital),
+            QueryTarget::SourceConnectors(ConnectorKind::Analog),
+            QueryTarget::SourceInputModes,
+            QueryTarget::SourceLevels,
+        ];
+        self.query_all(lists).await?;
+        let page = match self.auxiliary.read_input_pages().await {
+            Ok(page) => Some(page),
+            Err(error) => {
+                tracing::debug!(%error, "inputs pages not read");
+                None
+            }
+        };
+        Ok(InputSetupRead { page })
+    }
+
+    /// Sends the receiver's own reset of the source assignment or names (Web Control), then
+    /// reads the lists it changes again.
+    pub async fn set_input_defaults(&self, defaults: InputDefaults) -> Result<(), Error> {
+        // It goes out over HTTP, which can still answer while Telnet is gone; the reset is a
+        // write like any other and needs the receiver online.
+        if self.snapshot().connection != ConnectionState::Online {
+            return Err(Error::Connection("receiver is not online".to_owned()));
+        }
+        self.auxiliary.set_input_defaults(defaults).await?;
+        let lists = match defaults {
+            InputDefaults::Names => vec![QueryTarget::SourceNames],
+            InputDefaults::Assignment => vec![
+                QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
+                QueryTarget::SourceConnectors(ConnectorKind::Digital),
+                QueryTarget::SourceConnectors(ConnectorKind::Analog),
+                QueryTarget::SourceInputModes,
+            ],
+        };
+        self.query_all(lists).await
     }
 
     /// AirPlay, Spotify Connect and the locks, read now (after going online they are read in

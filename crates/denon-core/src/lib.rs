@@ -21,8 +21,8 @@ mod volume_guard;
 #[cfg(feature = "test-support")]
 pub use actor::DevicePorts;
 pub use actor::{
-    Confirmation, EVENT_CHANNEL_CAPACITY, Event, LONGEST_CONFIRM_DEADLINE, NOT_ON_HEOS_SOURCE,
-    Receiver, ReceiverHandle, Snapshot, Startup, selection_deadline,
+    Confirmation, EVENT_CHANNEL_CAPACITY, Event, InputSetupRead, LONGEST_CONFIRM_DEADLINE,
+    NOT_ON_HEOS_SOURCE, Receiver, ReceiverHandle, Snapshot, Startup, selection_deadline,
 };
 pub use auxiliary::is_heos_source;
 pub use configuration::{Configuration, DeviceConfiguration};
@@ -36,13 +36,14 @@ pub use denon_protocol::{
     AUDIO_DELAY_MILLISECONDS, AudioState, AuroMaticMode, AuroMaticPreset, AutoStandby,
     Availability, BASS_SYNC_LEVELS, BASS_TREBLE_DECIBELS, BluetoothOutput, BrowseContainer,
     BrowseEntry, BrowseEntryKind, BrowseLocation, BrowsePage, CROSSOVER_HERTZ, Capabilities,
-    Changed, Channel, ChannelCell, ChannelLevel, ChannelPresence, Command, CrossoverGroup,
-    CrossoverSetting, DELAY_TIME_MILLISECONDS, DeviceDetail, DeviceDetailKind, DeviceIdentifier,
-    DeviceServices, DeviceSettings, DimmerLevel, DiracChannel, DiracSlot, DiracSlotState,
-    DistanceUnit, DynamicCompression, DynamicVolumeLevel, EFFECT_LEVEL_DECIBELS, EcoMode,
-    FrontSpeakers, HdmiAudioOutput, HdmiMonitor, HeosPlayback, HeosPlayer, HistoryKind,
-    IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, Identity, ImaxAudio, ImaxMode, ImaxSubwooferOutput,
-    InputMode, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    Changed, Channel, ChannelCell, ChannelLevel, ChannelPresence, Command, Connector,
+    ConnectorKind, CrossoverGroup, CrossoverSetting, DELAY_TIME_MILLISECONDS, DeviceDetail,
+    DeviceDetailKind, DeviceIdentifier, DeviceServices, DeviceSettings, DimmerLevel, DiracChannel,
+    DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel,
+    EFFECT_LEVEL_DECIBELS, EcoMode, FrontSpeakers, HdmiAudioOutput, HdmiMonitor, HeosPlayback,
+    HeosPlayer, HistoryKind, IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, Identity, ImaxAudio,
+    ImaxMode, ImaxSubwooferOutput, InputDefaults, InputField, InputMode, InputPageSource,
+    InputSetupPage, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
     KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS,
     LibraryIds, LibraryItem, LibraryItemKind, LibraryPage, LibrarySection, MAXIMUM_DISTANCE_RAW,
@@ -50,9 +51,10 @@ pub use denon_protocol::{
     MusicSourceKind, NO_RESOLUTION, NO_SAMPLE_RATE, NowPlaying, PlayMode, PlayState,
     PlaybackCommand, Progress, ProtocolError, QUICK_SELECT_SLOTS, QueryTarget, QueueCommand,
     QueueEntry, QueueMode, QuickSelectName, ReceiverNames, ReceiverState, Repeat,
-    SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SearchCriterion,
-    SignalState, SleepTimer, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
-    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
+    SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS,
+    SOURCE_LEVEL_DECIBELS, SOURCE_NAME_LIMIT, SearchCriterion, SignalState, SleepTimer,
+    SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
+    Source, SourceInfo, SourceInputMode, SourceName, SourceNameProblem, SpeakerLayout, SpeakerMap,
     SpeakerPreset, SpeakerSelection, SpeakerSetup, SpeakerSetupKind, SpeakerSetupLine,
     TACTILE_LEVEL_DECIBELS, TactileTransducer, UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume,
     VolumeDisplay, XmlElement, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone,

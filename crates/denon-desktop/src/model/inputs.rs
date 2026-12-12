@@ -1,0 +1,875 @@
+//! The Inputs window's rows and the draft of collected changes; the UI only draws them and
+//! passes edits back. Values come from the receiver state (Telnet), what may be changed and the
+//! choices from the Web Control pages when they could be read.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use denon_core::{
+    Connector, ConnectorKind, InputDefaults, InputField, InputSetupPage, KnownSource,
+    ReceiverState, SOURCE_LEVEL_DECIBELS, Source, SourceInputMode, SourceName, SourceNameProblem,
+};
+
+use super::action::{Action, ControlId};
+
+/// One value of a source as the window shows and edits it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputValue {
+    Name(String),
+    Used(bool),
+    Connector(ConnectorKind, Connector),
+    InputMode(SourceInputMode),
+    Level(i8),
+}
+
+impl InputValue {
+    pub fn field(&self) -> InputField {
+        match self {
+            Self::Name(_) => InputField::Name,
+            Self::Used(_) => InputField::Usage,
+            Self::Connector(kind, _) => InputField::Connector(*kind),
+            Self::InputMode(_) => InputField::InputMode,
+            Self::Level(_) => InputField::Level,
+        }
+    }
+}
+
+/// A field of one source.
+pub type FieldKey = (KnownSource, InputField);
+
+/// One source of the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputRow {
+    pub source: KnownSource,
+    pub name: Option<String>,
+    /// The receiver's own name, when the Web Control page told it.
+    pub default_name: Option<String>,
+    pub used: Option<bool>,
+    pub connectors: BTreeMap<ConnectorKind, Connector>,
+    pub input_mode: Option<SourceInputMode>,
+    pub level: Option<i8>,
+    pub editable: BTreeSet<InputField>,
+    /// The modes a source may be given that can also be sent.
+    pub settable_modes: Vec<SourceInputMode>,
+}
+
+impl InputRow {
+    pub fn value(&self, field: InputField) -> Option<InputValue> {
+        match field {
+            InputField::Name => self.name.clone().map(InputValue::Name),
+            InputField::Usage => self.used.map(InputValue::Used),
+            InputField::Connector(kind) => self
+                .connectors
+                .get(&kind)
+                .map(|connector| InputValue::Connector(kind, *connector)),
+            InputField::InputMode => self.input_mode.clone().map(InputValue::InputMode),
+            InputField::Level => self.level.map(InputValue::Level),
+        }
+    }
+}
+
+/// The window's rows: the page's sources in its order, or without the page every source the
+/// receiver named. A source whose token the app does not know is left out (no set can name it).
+pub fn input_rows(state: &ReceiverState, page: Option<&InputSetupPage>) -> Vec<InputRow> {
+    let row = |source: KnownSource| {
+        let info = state
+            .sources
+            .get(source.token())
+            .cloned()
+            .unwrap_or_default();
+        InputRow {
+            source,
+            name: info.name,
+            default_name: None,
+            used: info.used,
+            connectors: info.connectors,
+            input_mode: info.input_mode,
+            level: info.level,
+            editable: BTreeSet::new(),
+            settable_modes: Vec::new(),
+        }
+    };
+    let Some(page) = page else {
+        return state
+            .sources
+            .iter()
+            .filter(|(_, info)| info.name.is_some())
+            .filter_map(|(token, _)| known(&Source::from_token(token)))
+            .map(|source| {
+                // Which modes a source may take only the page tells.
+                let mut row = row(source);
+                row.editable =
+                    BTreeSet::from([InputField::Name, InputField::Usage, InputField::Level]);
+                row
+            })
+            .collect();
+    };
+    page.sources
+        .iter()
+        .filter_map(|entry| {
+            let mut row = row(known(&entry.source)?);
+            row.default_name = Some(entry.default_name.clone());
+            row.editable = entry.changeable.clone();
+            row.settable_modes = settable(entry.input_modes.iter().cloned());
+            Some(row)
+        })
+        .collect()
+}
+
+fn known(source: &Source) -> Option<KnownSource> {
+    match source {
+        Source::Known(known) => Some(*known),
+        Source::Unknown(_) => None,
+    }
+}
+
+fn settable(modes: impl IntoIterator<Item = SourceInputMode>) -> Vec<SourceInputMode> {
+    modes
+        .into_iter()
+        .filter(SourceInputMode::is_settable)
+        .collect()
+}
+
+/// The connector columns to show: the page's; without it the kinds the receiver reported.
+pub fn shown_columns(page: Option<&InputSetupPage>, rows: &[InputRow]) -> Vec<ConnectorKind> {
+    if let Some(page) = page {
+        return page.columns.iter().copied().collect();
+    }
+    ConnectorKind::ALL
+        .into_iter()
+        .filter(|kind| rows.iter().any(|row| row.connectors.contains_key(kind)))
+        .collect()
+}
+
+/// Why an edit cannot be applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftProblem {
+    Name(SourceNameProblem),
+    NotEditable,
+    LevelOutOfRange,
+}
+
+/// What Apply sends, and the edits it leaves out because the receiver changed that value since
+/// the window read it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApplyPlan {
+    pub actions: Vec<(FieldKey, Action)>,
+    pub stale: Vec<FieldKey>,
+}
+
+/// The values read when the window opened (or last applied) and the user's edits on top.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InputDraft {
+    base: Vec<InputRow>,
+    edits: BTreeMap<FieldKey, InputValue>,
+}
+
+impl InputDraft {
+    pub fn new(base: Vec<InputRow>) -> Self {
+        Self {
+            base,
+            edits: BTreeMap::new(),
+        }
+    }
+
+    /// The other sources that use, with the edits applied, the connector `source` has; `Off`
+    /// is shared by no one.
+    pub fn shared_with(&self, source: KnownSource, kind: ConnectorKind) -> Vec<KnownSource> {
+        let field = InputField::Connector(kind);
+        let connector = match self.value(source, field) {
+            Some(InputValue::Connector(_, connector)) if connector != Connector::Off => connector,
+            _ => return Vec::new(),
+        };
+        self.base
+            .iter()
+            .map(|row| row.source)
+            .filter(|other| *other != source)
+            .filter(|other| {
+                self.value(*other, field) == Some(InputValue::Connector(kind, connector))
+            })
+            .collect()
+    }
+
+    pub fn rows(&self) -> &[InputRow] {
+        &self.base
+    }
+
+    /// The edit, else the value read.
+    pub fn value(&self, source: KnownSource, field: InputField) -> Option<InputValue> {
+        self.edits
+            .get(&(source, field))
+            .cloned()
+            .or_else(|| self.base_row(source)?.value(field))
+    }
+
+    pub fn is_edited(&self, source: KnownSource, field: InputField) -> bool {
+        self.edits.contains_key(&(source, field))
+    }
+
+    /// Edits that would send something: a name that differs from the read one only by spaces
+    /// at its ends is still being typed, not a change.
+    pub fn changes_count(&self) -> usize {
+        self.edits
+            .iter()
+            .filter(|(key, value)| self.sends(key, value))
+            .count()
+    }
+
+    fn sends(&self, (source, field): &FieldKey, value: &InputValue) -> bool {
+        let read = self.base_row(*source).and_then(|row| row.value(*field));
+        !matches_sent(value, read.as_ref())
+    }
+
+    /// Records an edit; one back to the value read removes it. A name is kept as typed, so the
+    /// field can show it while it is not valid yet (`problems`).
+    pub fn set(&mut self, source: KnownSource, value: InputValue) -> Result<(), DraftProblem> {
+        let field = value.field();
+        let row = self.base_row(source).ok_or(DraftProblem::NotEditable)?;
+        if !row.editable.contains(&field) {
+            return Err(DraftProblem::NotEditable);
+        }
+        if let InputValue::Level(decibels) = value
+            && !SOURCE_LEVEL_DECIBELS.contains(&decibels)
+        {
+            return Err(DraftProblem::LevelOutOfRange);
+        }
+        // The text is kept exactly as typed; `sends` decides what goes out.
+        if row.value(field).as_ref() == Some(&value) {
+            self.edits.remove(&(source, field));
+            return Ok(());
+        }
+        self.edits.insert((source, field), value);
+        Ok(())
+    }
+
+    /// Edits that cannot be sent as they are.
+    pub fn problems(&self) -> Vec<(FieldKey, DraftProblem)> {
+        self.edits
+            .iter()
+            .filter(|(key, value)| self.sends(key, value))
+            .filter_map(|(key, value)| match value {
+                InputValue::Name(name) => SourceName::new(name.as_str())
+                    .err()
+                    .map(|problem| (*key, DraftProblem::Name(problem))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn discard(&mut self) {
+        self.edits.clear();
+    }
+
+    /// Sends in a fixed order: names, hiding, connectors, input modes, levels; within a field
+    /// in the order of the rows. A field whose value in `current` differs from the value read
+    /// is left out as stale.
+    pub fn plan(&self, current: &[InputRow]) -> ApplyPlan {
+        let mut keys: Vec<&FieldKey> = self.edits.keys().collect();
+        keys.sort_by_key(|(source, field)| (*field, self.row_position(*source)));
+        let mut plan = ApplyPlan {
+            actions: Vec::new(),
+            stale: Vec::new(),
+        };
+        for key in keys {
+            if !self.sends(key, &self.edits[key]) {
+                continue;
+            }
+            let (source, field) = *key;
+            let read = self.base_row(source).and_then(|row| row.value(field));
+            let now = current
+                .iter()
+                .find(|row| row.source == source)
+                .and_then(|row| row.value(field));
+            if read != now {
+                plan.stale.push(*key);
+                continue;
+            }
+            let value = self.edits[key].clone();
+            plan.actions
+                .push((*key, Action::SetSourceValue { source, value }));
+        }
+        plan
+    }
+
+    /// The sent fields whose value in `current` is not what was sent.
+    pub fn not_taken(sent: &[(FieldKey, Action)], current: &[InputRow]) -> Vec<FieldKey> {
+        sent.iter()
+            .filter(|((source, field), action)| {
+                let Action::SetSourceValue { value, .. } = action else {
+                    return false;
+                };
+                let now = current
+                    .iter()
+                    .find(|row| row.source == *source)
+                    .and_then(|row| row.value(*field));
+                !matches_sent(value, now.as_ref())
+            })
+            .map(|(key, _)| *key)
+            .collect()
+    }
+
+    fn base_row(&self, source: KnownSource) -> Option<&InputRow> {
+        self.base.iter().find(|row| row.source == source)
+    }
+
+    fn row_position(&self, source: KnownSource) -> usize {
+        self.base
+            .iter()
+            .position(|row| row.source == source)
+            .unwrap_or(usize::MAX)
+    }
+}
+
+/// What a row shows next to a field after Apply or a reset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputNote {
+    NotTaken,
+    ChangedOnReceiver,
+    /// The read after a name reset still shows a name other than the receiver's own.
+    NotReset,
+}
+
+/// The confirmation the window shows over itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputQuestion {
+    Discard,
+    /// Closing while Apply still sends.
+    Stop,
+    Defaults(InputDefaults),
+}
+
+/// Apply in progress: one change at a time, the next once the receiver answered the last.
+#[derive(Debug, Clone, PartialEq)]
+struct Applying {
+    waiting: VecDeque<(FieldKey, Action)>,
+    sent: Vec<(FieldKey, Action)>,
+    /// The frame the last change was handed out in: the app registers it as pending only after
+    /// the frame, so "nothing pending" does not mean "answered" yet.
+    just_sent: bool,
+}
+
+/// The Inputs window between frames: the draft, the notes of the last Apply or reset and an open
+/// question. It belongs to one opening: only a read started after it opened is its own.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InputWindow {
+    pub draft: Option<InputDraft>,
+    pub notes: BTreeMap<FieldKey, InputNote>,
+    pub question: Option<InputQuestion>,
+    /// A reset the read after it cannot confirm: for connectors nothing tells what the reset
+    /// should give, for names only the receiver's web interface does.
+    pub unverified_reset: Option<InputDefaults>,
+    applying: Option<Applying>,
+    /// A reset sent, with the number of reads the model had started then.
+    reset: Option<(InputDefaults, u64)>,
+    /// The number of the model's last read when the window opened.
+    opened_after: u64,
+    /// The read the draft was built from.
+    draft_read: Option<u64>,
+}
+
+impl InputWindow {
+    /// A window opened while the model had started `reads_started` reads.
+    pub fn opened_after(reads_started: u64) -> Self {
+        Self {
+            opened_after: reads_started,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the read numbered `answered` began after this window opened.
+    pub fn owns(&self, answered: u64) -> bool {
+        answered > self.opened_after
+    }
+
+    /// Called every frame with the number of the answered read and the rows as the receiver
+    /// reports them now; returns the change to send next. A new read starts the draft again,
+    /// drops the notes and whatever was not sent yet (it was made against other values), and
+    /// checks a reset sent before it.
+    pub fn follow(
+        &mut self,
+        answered: u64,
+        current: Vec<InputRow>,
+        is_pending: impl Fn(ControlId) -> bool,
+    ) -> Vec<Action> {
+        if self.draft_read != Some(answered) {
+            self.notes.clear();
+            self.unverified_reset = None;
+            self.check_reset(answered, &current);
+            self.draft = Some(InputDraft::new(current));
+            self.draft_read = Some(answered);
+            self.applying = None;
+            return Vec::new();
+        }
+        let Some(applying) = &mut self.applying else {
+            return Vec::new();
+        };
+        let last_pending = applying
+            .sent
+            .last()
+            .is_some_and(|(_, action)| is_pending(action.control()));
+        if applying.just_sent || last_pending {
+            applying.just_sent = false;
+            return Vec::new();
+        }
+        if let Some(next) = applying.waiting.pop_front() {
+            let action = next.1.clone();
+            applying.sent.push(next);
+            applying.just_sent = true;
+            return vec![action];
+        }
+        for key in InputDraft::not_taken(&applying.sent, &current) {
+            self.notes.insert(key, InputNote::NotTaken);
+        }
+        self.applying = None;
+        self.draft = Some(InputDraft::new(current));
+        Vec::new()
+    }
+
+    pub fn is_applying(&self) -> bool {
+        self.applying.is_some()
+    }
+
+    /// Whether Apply's next step needs another frame: the app draws only on demand, and only an
+    /// answer from the receiver wakes it, so a step that waits for nothing must ask for one.
+    pub fn needs_frame(&self, is_pending: impl Fn(ControlId) -> bool) -> bool {
+        self.applying.as_ref().is_some_and(|applying| {
+            let last_pending = applying
+                .sent
+                .last()
+                .is_some_and(|(_, action)| is_pending(action.control()));
+            applying.just_sent || !last_pending
+        })
+    }
+
+    /// The first change to send; the others follow one by one from `follow`. Edits of values
+    /// the receiver changed meanwhile are dropped with a note.
+    pub fn apply(&mut self, current: &[InputRow]) -> Vec<Action> {
+        let Some(draft) = &self.draft else {
+            return Vec::new();
+        };
+        let plan = draft.plan(current);
+        self.notes.clear();
+        for key in &plan.stale {
+            self.notes.insert(*key, InputNote::ChangedOnReceiver);
+        }
+        let mut waiting: VecDeque<(FieldKey, Action)> = plan.actions.into();
+        let first = waiting.pop_front();
+        let sent: Vec<(FieldKey, Action)> = first.into_iter().collect();
+        let actions = sent.iter().map(|(_, action)| action.clone()).collect();
+        self.applying = Some(Applying {
+            waiting,
+            sent,
+            just_sent: true,
+        });
+        actions
+    }
+
+    /// A reset was sent after the model had started `reads_started` reads; the next read
+    /// answered after it is checked against the reset.
+    pub fn reset_sent(&mut self, defaults: InputDefaults, reads_started: u64) {
+        self.reset = Some((defaults, reads_started));
+    }
+
+    /// A reset's answer does not tell whether the receiver carried it out, so the read after it
+    /// is compared with the receiver's own names from its web interface; for connectors nothing
+    /// tells what the reset gives.
+    fn check_reset(&mut self, answered: u64, current: &[InputRow]) {
+        let Some((defaults, reads_started)) = self.reset else {
+            return;
+        };
+        if answered <= reads_started {
+            return;
+        }
+        self.reset = None;
+        let names_known = current.iter().any(|row| row.default_name.is_some());
+        if defaults == InputDefaults::Assignment || !names_known {
+            self.unverified_reset = Some(defaults);
+            return;
+        }
+        for row in current {
+            let (Some(name), Some(default)) = (&row.name, &row.default_name) else {
+                continue;
+            };
+            if name.trim() != default.trim() {
+                self.notes
+                    .insert((row.source, InputField::Name), InputNote::NotReset);
+            }
+        }
+    }
+
+    /// Stops sending what Apply has not sent yet; what is sent stays on its way.
+    pub fn stop(&mut self) {
+        if let Some(applying) = &mut self.applying {
+            applying.waiting.clear();
+        }
+    }
+}
+
+/// A name is compared trimmed: the receiver pads it with spaces.
+fn matches_sent(sent: &InputValue, now: Option<&InputValue>) -> bool {
+    match (sent, now) {
+        (InputValue::Name(typed), Some(InputValue::Name(name))) => typed.trim() == name,
+        _ => Some(sent) == now,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use denon_core::{InputPageSource, SourceInfo};
+
+    const AUX2: KnownSource = KnownSource::Aux2;
+    const CD: KnownSource = KnownSource::Cd;
+    const SAT: KnownSource = KnownSource::SatelliteCable;
+
+    fn state() -> ReceiverState {
+        let mut state = ReceiverState::default();
+        for (source, name, hdmi) in [
+            (SAT, "CBL/SAT", Connector::Hdmi(1)),
+            (CD, "CD", Connector::Off),
+            (AUX2, "AUX2", Connector::Hdmi(6)),
+        ] {
+            state.sources.insert(
+                source.token().to_owned(),
+                SourceInfo {
+                    name: Some(name.to_owned()),
+                    used: Some(true),
+                    connectors: BTreeMap::from([(ConnectorKind::Hdmi, hdmi)]),
+                    input_mode: Some(SourceInputMode::Auto),
+                    level: Some(0),
+                },
+            );
+        }
+        state
+    }
+
+    fn source_mut(state: &mut ReceiverState, source: KnownSource) -> &mut SourceInfo {
+        state
+            .sources
+            .get_mut(source.token())
+            .expect("a source of the test state")
+    }
+
+    fn page() -> InputSetupPage {
+        let entry = |source: KnownSource| InputPageSource {
+            source: Source::Known(source),
+            default_name: source.token().to_owned(),
+            changeable: BTreeSet::from([
+                InputField::Name,
+                InputField::Usage,
+                InputField::Connector(ConnectorKind::Hdmi),
+                InputField::InputMode,
+                InputField::Level,
+            ]),
+            input_modes: vec![
+                SourceInputMode::Auto,
+                SourceInputMode::Hdmi,
+                SourceInputMode::Other("DIGITAL".to_owned()),
+            ],
+        };
+        InputSetupPage {
+            columns: BTreeSet::from([ConnectorKind::Hdmi]),
+            sources: vec![entry(SAT), entry(CD), entry(AUX2)],
+            choices: BTreeMap::from([(
+                ConnectorKind::Hdmi,
+                vec![Connector::Off, Connector::Hdmi(1), Connector::Hdmi(6)],
+            )]),
+            name_limit: 16,
+        }
+    }
+
+    fn draft() -> InputDraft {
+        InputDraft::new(input_rows(&state(), Some(&page())))
+    }
+
+    #[test]
+    fn an_edit_back_to_the_value_leaves_no_difference() {
+        let mut draft = draft();
+        draft.set(AUX2, InputValue::Level(3)).unwrap();
+        assert_eq!(draft.changes_count(), 1);
+        draft.set(AUX2, InputValue::Level(0)).unwrap();
+        draft.set(CD, InputValue::Name(" CD ".to_owned())).unwrap();
+        assert_eq!(draft.changes_count(), 0);
+    }
+
+    #[test]
+    fn differences_come_in_the_fixed_order() {
+        let mut draft = draft();
+        draft.set(AUX2, InputValue::Level(2)).unwrap();
+        draft
+            .set(
+                AUX2,
+                InputValue::Connector(ConnectorKind::Hdmi, Connector::Hdmi(1)),
+            )
+            .unwrap();
+        draft
+            .set(CD, InputValue::Name("Player".to_owned()))
+            .unwrap();
+        draft.set(SAT, InputValue::Level(1)).unwrap();
+        let fields: Vec<FieldKey> = draft
+            .plan(&input_rows(&state(), Some(&page())))
+            .actions
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                (CD, InputField::Name),
+                (AUX2, InputField::Connector(ConnectorKind::Hdmi)),
+                (SAT, InputField::Level),
+                (AUX2, InputField::Level),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_value_changed_on_the_receiver_is_stale_and_not_sent() {
+        let mut draft = draft();
+        draft.set(AUX2, InputValue::Level(2)).unwrap();
+        draft.set(CD, InputValue::Used(false)).unwrap();
+        let mut now = state();
+        source_mut(&mut now, AUX2).level = Some(-4);
+        let plan = draft.plan(&input_rows(&now, Some(&page())));
+        assert_eq!(plan.stale, [(AUX2, InputField::Level)]);
+        assert_eq!(plan.actions.len(), 1);
+    }
+
+    #[test]
+    fn a_connector_used_twice_names_the_other_source() {
+        let mut draft = draft();
+        draft
+            .set(
+                AUX2,
+                InputValue::Connector(ConnectorKind::Hdmi, Connector::Hdmi(1)),
+            )
+            .unwrap();
+        assert_eq!(draft.shared_with(AUX2, ConnectorKind::Hdmi), [SAT]);
+        draft
+            .set(
+                AUX2,
+                InputValue::Connector(ConnectorKind::Hdmi, Connector::Off),
+            )
+            .unwrap();
+        assert!(draft.shared_with(AUX2, ConnectorKind::Hdmi).is_empty());
+    }
+
+    #[test]
+    fn without_the_page_connectors_are_read_only() {
+        let mut draft = InputDraft::new(input_rows(&state(), None));
+        let connector = InputValue::Connector(ConnectorKind::Hdmi, Connector::Hdmi(1));
+        assert_eq!(draft.set(AUX2, connector), Err(DraftProblem::NotEditable));
+        assert!(draft.set(AUX2, InputValue::Level(1)).is_ok());
+        // The page alone tells which modes a source may take.
+        let mode = InputValue::InputMode(SourceInputMode::Hdmi);
+        assert_eq!(draft.set(AUX2, mode), Err(DraftProblem::NotEditable));
+    }
+
+    #[test]
+    fn only_measured_input_modes_can_be_chosen() {
+        let rows = input_rows(&state(), Some(&page()));
+        assert_eq!(
+            rows[0].settable_modes,
+            [SourceInputMode::Auto, SourceInputMode::Hdmi]
+        );
+    }
+
+    #[test]
+    fn a_name_over_the_limit_is_a_problem() {
+        let mut draft = draft();
+        draft
+            .set(CD, InputValue::Name("ABCDEFGHIJKLMNOPQ".to_owned()))
+            .unwrap();
+        assert_eq!(
+            draft.problems(),
+            [(
+                (CD, InputField::Name),
+                DraftProblem::Name(SourceNameProblem::TooLong)
+            )]
+        );
+    }
+
+    #[test]
+    fn a_change_the_receiver_did_not_take_is_reported() {
+        let mut draft = draft();
+        draft.set(AUX2, InputValue::Level(2)).unwrap();
+        draft
+            .set(CD, InputValue::Name("Player".to_owned()))
+            .unwrap();
+        let rows = input_rows(&state(), Some(&page()));
+        let plan = draft.plan(&rows);
+        let mut now = state();
+        source_mut(&mut now, CD).name = Some("Player".to_owned());
+        let current = input_rows(&now, Some(&page()));
+        assert_eq!(
+            InputDraft::not_taken(&plan.actions, &current),
+            [(AUX2, InputField::Level)]
+        );
+    }
+
+    /// A space typed after "CD" vanished: the draft dropped text equal to the name once trimmed.
+    #[test]
+    fn a_name_keeps_what_was_typed_while_editing() {
+        let mut draft = draft();
+        draft.set(CD, InputValue::Name("CD ".to_owned())).unwrap();
+        assert_eq!(
+            draft.value(CD, InputField::Name),
+            Some(InputValue::Name("CD ".to_owned()))
+        );
+        assert_eq!(
+            draft.changes_count(),
+            0,
+            "only spaces added: nothing to send"
+        );
+        assert!(
+            draft
+                .plan(&input_rows(&state(), Some(&page())))
+                .actions
+                .is_empty()
+        );
+        draft
+            .set(CD, InputValue::Name("CD Player".to_owned()))
+            .unwrap();
+        assert_eq!(draft.changes_count(), 1);
+        draft.set(CD, InputValue::Name("CD".to_owned())).unwrap();
+        assert!(!draft.is_edited(CD, InputField::Name));
+    }
+
+    /// The "also on" note compared a new choice with the other rows' old values.
+    #[test]
+    fn shared_connectors_follow_the_edits_of_every_row() {
+        let mut draft = draft();
+        draft
+            .set(
+                AUX2,
+                InputValue::Connector(ConnectorKind::Hdmi, Connector::Hdmi(1)),
+            )
+            .unwrap();
+        assert_eq!(draft.shared_with(SAT, ConnectorKind::Hdmi), [AUX2]);
+        assert_eq!(draft.shared_with(AUX2, ConnectorKind::Hdmi), [SAT]);
+        draft
+            .set(
+                SAT,
+                InputValue::Connector(ConnectorKind::Hdmi, Connector::Hdmi(6)),
+            )
+            .unwrap();
+        assert!(
+            draft.shared_with(SAT, ConnectorKind::Hdmi).is_empty(),
+            "a swap"
+        );
+        assert!(draft.shared_with(AUX2, ConnectorKind::Hdmi).is_empty());
+    }
+
+    /// Without the page the window showed no connector column, although Telnet reported them.
+    #[test]
+    fn without_the_page_the_reported_connector_kinds_are_shown() {
+        let rows = input_rows(&state(), None);
+        assert_eq!(shown_columns(None, &rows), [ConnectorKind::Hdmi]);
+        assert_eq!(shown_columns(Some(&page()), &rows), [ConnectorKind::Hdmi]);
+    }
+    /// While the receiver has not answered, its answer wakes the app: no frame of its own.
+    #[test]
+    fn apply_asks_for_frames_only_while_nothing_is_pending() {
+        let rows = || input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        let _ = window.follow(1, rows(), |_| false);
+        assert!(!window.needs_frame(|_| false), "not applying");
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        let sent = window.apply(&rows());
+        assert_eq!(sent.len(), 1);
+        assert!(
+            window.needs_frame(|_| true),
+            "the frame it was handed out in"
+        );
+        let _ = window.follow(1, rows(), |_| true);
+        assert!(!window.needs_frame(|_| true), "waiting for the answer");
+        assert!(window.needs_frame(|_| false), "answered");
+    }
+
+    /// The receiver's names as the page gives them, with AUX2 renamed to "Player".
+    fn renamed() -> ReceiverState {
+        let mut state = state();
+        source_mut(&mut state, SAT).name = Some(SAT.token().to_owned());
+        source_mut(&mut state, AUX2).name = Some("Player".to_owned());
+        state
+    }
+
+    /// A window that has its draft from read 1 and sent the reset after it.
+    fn reset_window(defaults: InputDefaults) -> InputWindow {
+        let mut window = InputWindow::opened_after(0);
+        let _ = window.follow(1, input_rows(&renamed(), Some(&page())), |_| false);
+        window.reset_sent(defaults, 1);
+        window
+    }
+
+    /// A name reset that left a name unchanged looked like a success.
+    #[test]
+    fn an_ignored_name_reset_is_reported() {
+        let mut window = reset_window(InputDefaults::Names);
+        let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
+        assert_eq!(
+            window.notes,
+            BTreeMap::from([((AUX2, InputField::Name), InputNote::NotReset)])
+        );
+    }
+
+    #[test]
+    fn a_partial_name_reset_marks_only_the_names_left() {
+        let mut state = renamed();
+        source_mut(&mut state, CD).name = Some("Turntable".to_owned());
+        let mut window = InputWindow::opened_after(0);
+        let _ = window.follow(1, input_rows(&state, Some(&page())), |_| false);
+        window.reset_sent(InputDefaults::Names, 1);
+        source_mut(&mut state, CD).name = Some(CD.token().to_owned());
+        let _ = window.follow(2, input_rows(&state, Some(&page())), |_| false);
+        assert_eq!(
+            window.notes,
+            BTreeMap::from([((AUX2, InputField::Name), InputNote::NotReset)])
+        );
+    }
+
+    #[test]
+    fn a_name_reset_to_the_factory_names_leaves_no_note() {
+        let mut window = reset_window(InputDefaults::Names);
+        let mut state = renamed();
+        source_mut(&mut state, AUX2).name = Some(format!("{:<16}", AUX2.token()));
+        let _ = window.follow(2, input_rows(&state, Some(&page())), |_| false);
+        assert!(window.notes.is_empty(), "{:?}", window.notes);
+        assert_eq!(window.unverified_reset, None);
+    }
+
+    /// A read that began before the reset shows the names before it.
+    #[test]
+    fn only_the_read_after_the_reset_is_checked() {
+        let mut window = reset_window(InputDefaults::Names);
+        let _ = window.follow(1, input_rows(&renamed(), Some(&page())), |_| false);
+        assert!(window.notes.is_empty());
+        let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
+        assert_eq!(window.notes.len(), 1);
+        let _ = window.follow(3, input_rows(&renamed(), Some(&page())), |_| false);
+        assert!(window.notes.is_empty(), "checked once");
+    }
+
+    /// The page with the receiver's own names could not be read after a name reset: no name was
+    /// marked and nothing said the reset went unchecked.
+    #[test]
+    fn a_name_reset_without_the_page_is_reported_as_unverified() {
+        let mut window = reset_window(InputDefaults::Names);
+        let _ = window.follow(2, input_rows(&renamed(), None), |_| false);
+        assert!(window.notes.is_empty());
+        assert_eq!(window.unverified_reset, Some(InputDefaults::Names));
+    }
+
+    /// The factory connectors are not known, so the read after the reset cannot confirm it.
+    #[test]
+    fn an_assignment_reset_is_reported_as_unverified() {
+        let mut window = reset_window(InputDefaults::Assignment);
+        let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
+        assert_eq!(window.unverified_reset, Some(InputDefaults::Assignment));
+        assert!(window.notes.is_empty());
+        let _ = window.follow(3, input_rows(&renamed(), Some(&page())), |_| false);
+        assert_eq!(window.unverified_reset, None, "until the next read");
+    }
+}

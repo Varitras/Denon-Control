@@ -18,7 +18,7 @@ pub use app::DenonApp;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use denon_core::LibrarySection;
+use denon_core::{InputDefaults, LibrarySection};
 use eframe::egui::{Context, Theme, Ui};
 
 use crate::appearance::{ThemeChoice, clamped_zoom, percent_of};
@@ -29,6 +29,7 @@ use crate::model::customisation::{
 };
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::DeviceModel;
+use crate::model::inputs::InputWindow;
 use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
 use crate::model::library::LibraryQuestion;
 use crate::model::order::{back_into_card, move_part, place_part, to_other_column};
@@ -86,6 +87,15 @@ pub struct Dashboard {
     showing_speaker_setup: Option<String>,
     /// The device menu asked for a speaker setup read; the app answers it.
     speaker_setup_read_requested: Option<String>,
+    /// The device whose Inputs window is open, and the window's draft.
+    showing_inputs: Option<String>,
+    input_window: InputWindow,
+    /// The Inputs window asked for a read; the app answers it.
+    input_setup_read_requested: Option<String>,
+    /// A factory reset confirmed in the Inputs window, with its device; the app sends it.
+    input_defaults_requested: Option<(String, InputDefaults)>,
+    /// The Inputs window closed; the app ends its reads.
+    input_setup_closed: Option<String>,
     /// The device whose library dialog is open.
     showing_library: Option<String>,
     /// A library section to read, or `None` once the dialog closed; the app answers it.
@@ -145,6 +155,11 @@ impl Dashboard {
             dirac_read_requested: None,
             showing_speaker_setup: None,
             speaker_setup_read_requested: None,
+            showing_inputs: None,
+            input_window: InputWindow::default(),
+            input_setup_read_requested: None,
+            input_defaults_requested: None,
+            input_setup_closed: None,
             showing_library: None,
             library_request: None,
             sources_request: None,
@@ -219,6 +234,7 @@ impl Dashboard {
         self.device_info(ui.ctx(), devices);
         self.dirac_details(ui.ctx(), devices);
         requests.extend(self.speaker_setup(ui.ctx(), devices));
+        requests.extend(self.inputs(ui.ctx(), devices));
         requests.extend(self.library(ui.ctx(), devices));
         requests.extend(self.library_confirmation(ui.ctx()));
         requests
@@ -337,6 +353,14 @@ impl Dashboard {
                 let device = devices.get(self.selected).map(|model| model.name.clone());
                 self.showing_speaker_setup.clone_from(&device);
                 self.speaker_setup_read_requested = device;
+            }
+            HeaderRequest::ShowInputs => {
+                let selected = devices.get(self.selected);
+                let reads = selected.map_or(0, DeviceModel::input_setup_reads);
+                let device = selected.map(|model| model.name.clone());
+                self.showing_inputs.clone_from(&device);
+                self.input_window = InputWindow::opened_after(reads);
+                self.input_setup_read_requested = device;
             }
             HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
             HeaderRequest::RemoveDevice => self.dialog_requested = Some(DialogKind::Remove),
@@ -629,6 +653,46 @@ impl Dashboard {
     /// The device whose speaker setup the device menu asked to read since the last call.
     pub fn take_speaker_setup_read_request(&mut self) -> Option<String> {
         self.speaker_setup_read_requested.take()
+    }
+
+    /// The device whose source setup the Inputs window asked to read since the last call.
+    pub fn take_input_setup_read_request(&mut self) -> Option<String> {
+        self.input_setup_read_requested.take()
+    }
+
+    /// The device whose Inputs window closed since the last call.
+    pub fn take_input_setup_close(&mut self) -> Option<String> {
+        self.input_setup_closed.take()
+    }
+
+    /// A factory reset the Inputs window confirmed since the last call, with its device.
+    pub fn take_input_defaults_request(&mut self) -> Option<(String, InputDefaults)> {
+        self.input_defaults_requested.take()
+    }
+
+    /// The window's changes go to its device, whichever tab is shown.
+    fn inputs(&mut self, ctx: &Context, devices: &[DeviceModel]) -> Vec<(String, Action)> {
+        let Some(name) = &self.showing_inputs else {
+            return Vec::new();
+        };
+        let Some(model) = devices.iter().find(|model| &model.name == name) else {
+            self.showing_inputs = None;
+            return Vec::new();
+        };
+        let response = ui::inputs::show(ctx, self.view.language, model, &mut self.input_window);
+        if let Some(defaults) = response.defaults {
+            self.input_defaults_requested = Some((model.name.clone(), defaults));
+        }
+        let requests = response
+            .actions
+            .into_iter()
+            .map(|action| (model.name.clone(), action))
+            .collect();
+        if response.closed {
+            self.showing_inputs = None;
+            self.input_setup_closed = Some(model.name.clone());
+        }
+        requests
     }
 
     /// The dialog's steps go to its device, whichever tab is shown.

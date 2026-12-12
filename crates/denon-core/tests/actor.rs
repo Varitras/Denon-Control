@@ -8,15 +8,15 @@ use denon_core::{
     Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Startup,
 };
 use denon_protocol::{
-    AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, Command,
-    CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind, DeviceServices, DimmerLevel,
-    DistanceUnit, DynamicCompression, DynamicVolumeLevel, EcoMode, HdmiAudioOutput, Intensity,
-    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
-    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
-    KnownSource, MultEqMode, ReceiverState, SoundDetail, SoundDetailKind, SoundMode,
-    SoundModeCategory, SoundModeMenu, Source, SpeakerPreset, Volume, VolumeDisplay, Zone,
-    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
-    Zone2Settings,
+    AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, Command, Connector,
+    ConnectorKind, CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind,
+    DeviceServices, DimmerLevel, DistanceUnit, DynamicCompression, DynamicVolumeLevel, EcoMode,
+    HdmiAudioOutput, InputDefaults, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, ReceiverState, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, SourceInputMode,
+    SpeakerPreset, Volume, VolumeDisplay, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels,
+    Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -2084,6 +2084,78 @@ async fn distance_set_is_confirmed() {
         distances.get(&Channel::Known(KnownChannel::SurroundLeft)),
         Some(&41)
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn reading_the_input_setup_queries_every_list_and_the_pages() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let read = handle.read_input_setup().await.expect("read");
+    let page = read.page.expect("the X3800H has the Web Control pages");
+    assert_eq!(page.sources.len(), 10);
+    let aux2 = &handle.snapshot().state.sources["AUX2"];
+    assert_eq!(
+        aux2.connectors.get(&ConnectorKind::Hdmi),
+        Some(&Connector::Hdmi(6))
+    );
+    assert_eq!(aux2.level, Some(0));
+    assert_eq!(aux2.input_mode, Some(SourceInputMode::Auto));
+}
+
+/// Without the pages (older model, Web Control unreachable) the Telnet values still count.
+#[tokio::test(start_paused = true)]
+async fn without_the_pages_the_input_setup_is_read_from_telnet_alone() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
+    let read = handle.read_input_setup().await.expect("read");
+    assert_eq!(read.page, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn input_defaults_go_out_as_the_receivers_own_request() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    handle
+        .set_input_defaults(InputDefaults::Names)
+        .await
+        .expect("sent");
+    assert_eq!(
+        receiver.input_set_requests(),
+        ["type=3&data=%3CSetDefaults%3E%3C%2FSetDefaults%3E"]
+    );
+}
+
+/// A reset confirmed after Telnet dropped went out over HTTP although the receiver was shown
+/// unreachable.
+#[tokio::test(start_paused = true)]
+async fn input_defaults_are_not_sent_while_the_receiver_is_not_online() {
+    let (receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.drop_connections();
+    wait_for(
+        &mut events,
+        |event| matches!(event, Event::Connection(state) if *state != ConnectionState::Online),
+    )
+    .await;
+    assert!(
+        handle
+            .set_input_defaults(InputDefaults::Names)
+            .await
+            .is_err()
+    );
+    assert!(receiver.input_set_requests().is_empty());
+}
+
+/// The receiver echoes a level set only for the playing source (2026-12-11), so a level set
+/// for another source ended unconfirmed although the receiver took it.
+#[tokio::test(start_paused = true)]
+async fn a_level_set_for_a_source_not_playing_is_confirmed() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let aux2 = Source::from_token("AUX2");
+    handle
+        .send(Command::SetSourceLevel {
+            source: aux2,
+            decibels: 3,
+        })
+        .await
+        .expect("confirmed");
+    assert_eq!(handle.snapshot().state.sources["AUX2"].level, Some(3));
 }
 
 /// Each list query was confirmed by its first line, so a read could return

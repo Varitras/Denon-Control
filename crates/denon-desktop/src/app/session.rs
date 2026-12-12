@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use denon_core::{Command, KnownSoundModeCategory, LibrarySection, PlaybackCommand};
+use denon_core::{Command, InputDefaults, KnownSoundModeCategory, LibrarySection, PlaybackCommand};
 
 use crate::bridge::{Bridge, BridgeMessage, SubmitError};
 use crate::model::action::{Action, Outcome};
-use crate::model::device::{DeviceModel, DiracDetails, SpeakerSetupDetails};
+use crate::model::device::{DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails};
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
 use crate::model::sources::{self, SourcesFailure, SourcesRead};
@@ -91,8 +91,13 @@ impl Session {
                     return;
                 };
                 model.apply(&event, || snapshot);
-                if model.take_speaker_setup_reread() {
+                let speaker_setup = model.take_speaker_setup_reread();
+                let input_setup = model.take_input_setup_reread();
+                if speaker_setup {
                     self.read_speaker_setup(&device);
+                }
+                if input_setup {
+                    self.read_input_setup(&device);
                 }
             }
             BridgeMessage::Resync { device } => {
@@ -173,6 +178,23 @@ impl Session {
                 };
                 model.dirac_details = Some(details);
             }
+            BridgeMessage::InputSetup {
+                device,
+                read,
+                result,
+            } => {
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                let details = match result {
+                    Ok(read) => InputSetupDetails::Read(read),
+                    Err(error) => {
+                        tracing::warn!(%device, %error, "source setup unavailable");
+                        InputSetupDetails::Failed
+                    }
+                };
+                model.answer_input_setup_read(read, details);
+            }
             BridgeMessage::SpeakerSetup { device, result } => {
                 let Some(model) = model_named(&mut self.models, &device) else {
                     return;
@@ -198,6 +220,42 @@ impl Session {
         if let Err(error) = self.bridge.read_speaker_setup(device) {
             tracing::warn!(%device, ?error, "speaker setup read not handed to the bridge");
             model.speaker_setup_details = Some(SpeakerSetupDetails::Failed);
+        }
+    }
+
+    /// Starts a read of the device's source setup; the model shows it as reading meanwhile.
+    pub fn read_input_setup(&mut self, device: &str) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        let read = model.start_input_setup_read();
+        if let Err(error) = self.bridge.read_input_setup(device, read) {
+            tracing::warn!(%device, ?error, "source setup read not handed to the bridge");
+            model.answer_input_setup_read(read, InputSetupDetails::Failed);
+        }
+    }
+
+    /// Sends the receiver's own reset of the inputs; the model reads again meanwhile.
+    pub fn set_input_defaults(&mut self, device: &str, defaults: InputDefaults) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        // The window refuses a reset while offline in the same frame; this is where it is sent,
+        // so the rule holds here too.
+        if !model.can_control() {
+            return;
+        }
+        let read = model.start_input_setup_read();
+        if let Err(error) = self.bridge.set_input_defaults(device, defaults, read) {
+            tracing::warn!(%device, ?error, "inputs reset not handed to the bridge");
+            model.answer_input_setup_read(read, InputSetupDetails::Failed);
+        }
+    }
+
+    /// The Inputs window closed: its reads end, and a late answer is dropped.
+    pub fn forget_input_setup(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.forget_input_setup();
         }
     }
 

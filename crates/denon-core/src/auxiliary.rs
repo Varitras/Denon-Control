@@ -1,6 +1,7 @@
 //! Everything besides Telnet: reads of device info on 8080, Web Control `/ajax`, AppCommand,
-//! Dirac Live and HEOS now playing and playback, and two kinds of writes, the Web Control sound
-//! mode selection (`set_config`) and the HEOS playback commands.
+//! Dirac Live and HEOS now playing, the HEOS library and queue, and the writes beside Telnet: the
+//! Web Control sound mode selection and the factory reset of the inputs (both `set_config`), and
+//! the HEOS commands for playback, the queue and the library.
 
 mod heos_browse;
 mod heos_library;
@@ -10,13 +11,15 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use denon_protocol::{
-    Availability, Capabilities, DeviceServices, DiracSlot, KnownSoundModeCategory, KnownSource,
+    Availability, Capabilities, DeviceServices, DiracSlot, HIDE_SOURCES_TYPE, INPUT_ASSIGN_TYPE,
+    INPUTS_AREA, InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource,
     MAXIMUM_APP_COMMANDS_PER_REQUEST, NowPlaying, ReceiverNames, SOUND_DETAIL_AVAILABILITY,
-    SoundDetailKind, Source, SpeakerMap, VolumeDisplay, WEB_SOUND_MODE_AREA,
+    SOURCE_RENAME_TYPE, SoundDetailKind, Source, SpeakerMap, VolumeDisplay, WEB_SOUND_MODE_AREA,
     WEB_SOUND_MODE_LIST_TYPE, XmlElement, app_command_request, device_services_request,
-    parse_app_command_response, parse_audyssey_setup, parse_device_info, parse_device_services,
-    parse_dirac_slots, parse_receiver_names, parse_sound_detail_availability, parse_speaker_map,
-    parse_status_lite, parse_web_sound_mode_list, parse_xml_tree, receiver_names_request,
+    input_defaults_request, parse_app_command_response, parse_audyssey_setup, parse_device_info,
+    parse_device_services, parse_dirac_slots, parse_input_setup, parse_receiver_names,
+    parse_sound_detail_availability, parse_speaker_map, parse_status_lite,
+    parse_web_sound_mode_list, parse_xml_tree, receiver_names_request,
     sound_detail_availability_requests, web_sound_mode_category_query, web_sound_mode_entry_query,
 };
 use tokio::sync::{Mutex, MutexGuard, OnceCell, mpsc, watch};
@@ -182,6 +185,28 @@ impl Auxiliary {
         self.web_control
             .get_or_try_init(|| detect_web_control(http, self.configured_web_control.as_deref()))
             .await
+    }
+
+    /// The Inputs pages (assignment, rename, hide), each read in a turn of its own: another Web
+    /// Control request may land between them.
+    pub(crate) async fn read_input_pages(&self) -> Result<InputSetupPage, Error> {
+        let assign = self.read_setup(INPUTS_AREA, INPUT_ASSIGN_TYPE).await?;
+        let rename = self.read_setup(INPUTS_AREA, SOURCE_RENAME_TYPE).await?;
+        let hide = self.read_setup(INPUTS_AREA, HIDE_SOURCES_TYPE).await?;
+        Ok(parse_input_setup(&assign, &rename, &hide)?)
+    }
+
+    /// The receiver's own factory reset of the assignment or of the names.
+    pub(crate) async fn set_input_defaults(&self, defaults: InputDefaults) -> Result<(), Error> {
+        let _turn = self.take_turn().await?;
+        let base = self.web_control_base().await?;
+        let query = input_defaults_request(defaults);
+        self.http()?
+            .get(&format!(
+                "{base}{AJAX_PREFIX}{INPUTS_AREA}{AJAX_SET_SUFFIX}?{query}"
+            ))
+            .await?;
+        Ok(())
     }
 
     /// Sets the entry `name` of `category` over Web Control: the list of the category the

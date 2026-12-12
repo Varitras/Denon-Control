@@ -6,6 +6,7 @@ use crate::device_services::DeviceServices;
 use crate::receiver_names::ReceiverNames;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::Availability;
+use crate::source_setup::{Connector, ConnectorKind, SourceInputMode};
 use crate::speaker_setup::{SpeakerSetupKind, SpeakerSetupLine};
 use crate::zone2_setting::Zone2Setting;
 use crate::{ChannelLevel, HeosPlayback, NowPlaying, SpeakerMap, Volume};
@@ -432,6 +433,20 @@ pub enum StateChange {
         source: Source,
         used: bool,
     },
+    SourceConnector {
+        source: Source,
+        kind: ConnectorKind,
+        connector: Connector,
+    },
+    SourceInputMode {
+        source: Source,
+        mode: SourceInputMode,
+    },
+    /// Whole dB relative to the source's reference.
+    SourceLevel {
+        source: Source,
+        decibels: i8,
+    },
     Firmware {
         part: String,
         version: String,
@@ -542,6 +557,20 @@ pub enum Changed {
     SourceUsage {
         source: Source,
         used: bool,
+    },
+    SourceConnector {
+        source: Source,
+        kind: ConnectorKind,
+        connector: Connector,
+    },
+    SourceInputMode {
+        source: Source,
+        mode: SourceInputMode,
+    },
+    /// Whole dB relative to the source's reference.
+    SourceLevel {
+        source: Source,
+        decibels: i8,
     },
     Firmware {
         part: String,

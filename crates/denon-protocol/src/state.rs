@@ -11,6 +11,7 @@ use crate::device_services::DeviceServices;
 use crate::receiver_names::ReceiverNames;
 use crate::sound_detail::{SoundDetail, SoundDetailKind};
 use crate::sound_detail_availability::{Availability, center_spread_availability};
+use crate::source_setup::{Connector, ConnectorKind, SourceInputMode};
 use crate::speaker_setup::SpeakerSetup;
 use crate::zone2_setting::{
     Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
@@ -157,6 +158,10 @@ pub struct SignalState {
 pub struct SourceInfo {
     pub name: Option<String>,
     pub used: Option<bool>,
+    pub connectors: BTreeMap<ConnectorKind, Connector>,
+    pub input_mode: Option<SourceInputMode>,
+    /// Whole dB relative to the source's reference (`SSSLV`, 50 = 0 dB).
+    pub level: Option<i8>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -332,6 +337,25 @@ impl ReceiverState {
             StateChange::SourceUsage { source, used } => {
                 update(&mut self.source_mut(&source).used, used)
                     .then_some(Changed::SourceUsage { source, used })
+            }
+            StateChange::SourceConnector {
+                source,
+                kind,
+                connector,
+            } => update_entry(&mut self.source_mut(&source).connectors, kind, connector).then_some(
+                Changed::SourceConnector {
+                    source,
+                    kind,
+                    connector,
+                },
+            ),
+            StateChange::SourceInputMode { source, mode } => {
+                update(&mut self.source_mut(&source).input_mode, mode.clone())
+                    .then_some(Changed::SourceInputMode { source, mode })
+            }
+            StateChange::SourceLevel { source, decibels } => {
+                update(&mut self.source_mut(&source).level, decibels)
+                    .then_some(Changed::SourceLevel { source, decibels })
             }
             StateChange::Firmware { part, version } => {
                 let firmware = &mut self.identity.as_mut()?.firmware;
@@ -763,7 +787,8 @@ mod tests {
             state.sources.get("TV"),
             Some(&SourceInfo {
                 name: Some("TV Audio".to_owned()),
-                used: Some(true)
+                used: Some(true),
+                ..SourceInfo::default()
             })
         );
     }

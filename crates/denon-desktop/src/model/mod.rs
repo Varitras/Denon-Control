@@ -8,6 +8,7 @@ pub mod customisation;
 pub mod dashboard;
 pub mod device;
 pub mod device_details;
+pub mod inputs;
 pub mod layout;
 pub mod library;
 pub mod names;
