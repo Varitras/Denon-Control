@@ -14,7 +14,7 @@ use std::time::Duration;
 use denon_core::{
     Command, Configuration, Devices, DiracSlot, Error, Event, InputDefaults, InputSetupRead,
     KnownSoundModeCategory, LibraryPage, LibrarySection, PlaybackCommand, QueueCommand,
-    ReceiverHandle, Snapshot, SpeakerLayout,
+    ReceiverHandle, Snapshot, SpeakerSetupRead,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -55,10 +55,11 @@ pub enum BridgeMessage {
         device: String,
         result: Result<Vec<DiracSlot>, Error>,
     },
-    /// The answer to `read_speaker_setup`.
+    /// The answer to `read_speaker_setup`, with the read's number.
     SpeakerSetup {
         device: String,
-        result: Result<Option<SpeakerLayout>, Error>,
+        read: u64,
+        result: Result<SpeakerSetupRead, Error>,
     },
     /// The answer to `read_input_setup` and to `set_input_defaults`, with the read's number.
     InputSetup {
@@ -118,7 +119,7 @@ enum Work {
     ReadDiracSlots,
     /// Answered by no message: the values arrive as events.
     RefreshHdmi,
-    ReadSpeakerSetup,
+    ReadSpeakerSetup(u64),
     ReadInputSetup(u64),
     SetInputDefaults(InputDefaults, u64),
     SelectSoundModeEntry {
@@ -305,9 +306,9 @@ impl Bridge {
     }
 
     /// Reads the speaker setup; the values arrive as state changes, the distances page's unit
-    /// and speakers as `BridgeMessage::SpeakerSetup`.
-    pub fn read_speaker_setup(&self, device: &str) -> Result<(), SubmitError> {
-        self.queue(device, Work::ReadSpeakerSetup)
+    /// and speakers as `BridgeMessage::SpeakerSetup`, numbered `read`.
+    pub fn read_speaker_setup(&self, device: &str, read: u64) -> Result<(), SubmitError> {
+        self.queue(device, Work::ReadSpeakerSetup(read))
     }
 
     /// Reads the source lists and the Inputs pages; the answer arrives as
@@ -499,8 +500,9 @@ async fn run_job(job: Job, outbox: Outbox) {
             device: job.device,
             result: job.handle.read_dirac_slots().await,
         },
-        Work::ReadSpeakerSetup => BridgeMessage::SpeakerSetup {
+        Work::ReadSpeakerSetup(read) => BridgeMessage::SpeakerSetup {
             device: job.device,
+            read,
             result: job.handle.read_speaker_setup().await,
         },
         Work::ReadInputSetup(read) => BridgeMessage::InputSetup {

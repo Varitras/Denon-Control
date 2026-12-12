@@ -196,20 +196,22 @@ impl Session {
                 };
                 model.answer_input_setup_read(read, details);
             }
-            BridgeMessage::SpeakerSetup { device, result } => {
+            BridgeMessage::SpeakerSetup {
+                device,
+                read,
+                result,
+            } => {
                 let Some(model) = model_named(&mut self.models, &device) else {
                     return;
                 };
                 let details = match result {
-                    Ok(layout) => SpeakerSetupDetails::Read(layout),
+                    Ok(read) => SpeakerSetupDetails::Read(read),
                     Err(error) => {
                         tracing::warn!(%device, %error, "speaker setup unavailable");
                         SpeakerSetupDetails::Failed
                     }
                 };
-                if model.speaker_setup_details.is_some() {
-                    model.speaker_setup_details = Some(details);
-                }
+                model.answer_speaker_setup_read(read, details);
             }
         }
     }
@@ -219,10 +221,10 @@ impl Session {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
-        model.start_speaker_setup_read();
-        if let Err(error) = self.bridge.read_speaker_setup(device) {
+        let read = model.start_speaker_setup_read();
+        if let Err(error) = self.bridge.read_speaker_setup(device, read) {
             tracing::warn!(%device, ?error, "speaker setup read not handed to the bridge");
-            model.speaker_setup_details = Some(SpeakerSetupDetails::Failed);
+            model.answer_speaker_setup_read(read, SpeakerSetupDetails::Failed);
         }
     }
 

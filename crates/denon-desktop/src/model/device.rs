@@ -9,9 +9,9 @@ use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
     Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, InputSetupRead, KnownSoundMode,
     KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
-    MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QuietRefusal, ReceiverState,
-    Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerLayout, Zone,
-    Zone2Channel, Zone2Setting, Zone2Settings, is_directly_settable, menu_sound_mode,
+    MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal,
+    ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerSetupRead,
+    Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_directly_settable, menu_sound_mode,
     selection_deadline,
 };
 
@@ -93,8 +93,7 @@ impl Notice {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpeakerSetupDetails {
     Reading,
-    /// `None` without the distances page: no unit and no list of present speakers.
-    Read(Option<SpeakerLayout>),
+    Read(SpeakerSetupRead),
     Failed,
 }
 
@@ -346,6 +345,28 @@ impl DeviceModel {
 
     pub fn speaker_setup_reads(&self) -> u64 {
         self.speaker_setup_reads
+    }
+
+    /// The answer of read `read`; one of an older read or of a forgotten one is dropped.
+    pub fn answer_speaker_setup_read(&mut self, read: u64, answer: SpeakerSetupDetails) {
+        if read != self.speaker_setup_reads || self.speaker_setup_details.is_none() {
+            return;
+        }
+        self.speaker_setup_details = Some(answer);
+    }
+
+    /// Whether the setup read the model holds got the receiver's answer for `list`. A list
+    /// left unanswered, or a failed read, leaves the value known before, which may be out of
+    /// date.
+    pub fn setup_list_answered(&self, list: QueryTarget) -> bool {
+        let speaker_list = matches!(list, QueryTarget::SpeakerSetup(_));
+        let answered: &[QueryTarget] =
+            match (speaker_list, &self.speaker_setup_details, &self.input_setup) {
+                (true, Some(SpeakerSetupDetails::Read(read)), _) => &read.answered,
+                (false, _, Some(InputSetupDetails::Read(read))) => &read.answered,
+                _ => &[],
+            };
+        answered.contains(&list)
     }
 
     /// The state of the Inputs read.
@@ -1383,6 +1404,30 @@ mod tests {
         }
     }
 
+    /// A speaker setup read in which the receiver answered every list.
+    fn speaker_read() -> SpeakerSetupDetails {
+        SpeakerSetupDetails::Read(SpeakerSetupRead {
+            layout: None,
+            answered: denon_core::SpeakerSetupKind::ALL
+                .map(QueryTarget::SpeakerSetup)
+                .to_vec(),
+        })
+    }
+
+    /// A source setup read in which the receiver answered every list.
+    fn source_read() -> InputSetupDetails {
+        InputSetupDetails::Read(InputSetupRead {
+            page: None,
+            answered: denon_core::SOURCE_SETUP_LISTS.to_vec(),
+        })
+    }
+
+    /// The source setup read an undo starts, answered for every list.
+    fn answer_source_setup_read(model: &mut DeviceModel) {
+        let read = model.start_input_setup_read();
+        model.answer_input_setup_read(read, source_read());
+    }
+
     fn snapshot(connection: ConnectionState, zones: u8) -> Snapshot {
         Snapshot {
             connection,
@@ -1489,7 +1534,7 @@ mod tests {
     #[test]
     fn a_forgotten_speaker_setup_is_not_read_again() {
         let mut model = online_model();
-        model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+        model.speaker_setup_details = Some(speaker_read());
         model.forget_speaker_setup();
         let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
         model.apply(
@@ -1506,7 +1551,7 @@ mod tests {
     fn speaker_setup_reads_again_after_a_reconnect() {
         let mut model = online_model();
         assert!(!model.take_speaker_setup_reread());
-        model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+        model.speaker_setup_details = Some(speaker_read());
         let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
         model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
         assert!(!model.take_speaker_setup_reread(), "no reconnect yet");
@@ -1530,7 +1575,7 @@ mod tests {
     fn the_input_setup_is_read_again_after_a_reconnect() {
         let mut model = online_model();
         let read = model.start_input_setup_read();
-        model.answer_input_setup_read(read, InputSetupDetails::Read(InputSetupRead { page: None }));
+        model.answer_input_setup_read(read, source_read());
         let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
         model.apply(
             &Event::Connection(ConnectionState::Disconnected),
@@ -1549,7 +1594,7 @@ mod tests {
         let mut model = online_model();
         let read = model.start_input_setup_read();
         model.forget_input_setup();
-        model.answer_input_setup_read(read, InputSetupDetails::Read(InputSetupRead { page: None }));
+        model.answer_input_setup_read(read, source_read());
         assert_eq!(model.input_setup(), None, "a late answer");
         let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
         model.apply(
@@ -1576,7 +1621,7 @@ mod tests {
         let switched_to =
             |preset| Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(preset)));
         let mut model = online_model();
-        model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+        model.speaker_setup_details = Some(speaker_read());
         model.apply(&switched_to(SpeakerPreset::One), || {
             snapshot_with(Some(SpeakerPreset::One))
         });
@@ -3444,6 +3489,89 @@ mod tests {
         assert!(matches!(plan(&model, id, true), UndoPlan::Ask { .. }));
     }
 
+    /// A source value counts only as far as the read answered its list: the levels the model
+    /// holds equal the values after the apply, yet an unanswered list of levels is asked
+    /// about; once answered they go back without a question.
+    #[test]
+    fn a_source_value_counts_only_if_the_read_answered_its_list() {
+        let mut model = online_model();
+        apply_inputs(&mut model, [false; 3]);
+        let id = entries(&model)[0].id;
+        let mut answered = denon_core::SOURCE_SETUP_LISTS.to_vec();
+        answered.retain(|list| *list != QueryTarget::SourceLevels);
+        let read = model.start_input_setup_read();
+        let partly = InputSetupRead {
+            page: None,
+            answered,
+        };
+        model.answer_input_setup_read(read, InputSetupDetails::Read(partly));
+        let asked = plan(&model, id, true);
+        let UndoPlan::Ask { lines, actions } = asked else {
+            panic!("expected a question, got {asked:?}");
+        };
+        assert_eq!(lines.len(), INPUTS_APPLIED.len());
+        assert!(lines.iter().all(|line| line.contains("jetzt unbekannt")));
+        assert_eq!(actions, inputs_set_to(0, &INPUTS_APPLIED));
+
+        let read = model.start_input_setup_read();
+        model.answer_input_setup_read(read, InputSetupDetails::Failed);
+        assert!(matches!(plan(&model, id, true), UndoPlan::Ask { .. }));
+
+        answer_source_setup_read(&mut model);
+        assert_eq!(
+            plan(&model, id, true),
+            UndoPlan::Send(inputs_set_to(0, &INPUTS_APPLIED))
+        );
+    }
+
+    /// The same for the speaker setup: another list answered is no answer for the levels.
+    #[test]
+    fn a_speaker_value_counts_only_if_the_read_answered_its_list() {
+        let channel = denon_core::KnownChannel::Center;
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let mut model = online_model();
+        let levels = &mut model.state.speaker_setup.levels;
+        levels.insert(denon_core::Channel::Known(channel), level(0.0));
+        let to_one = Action::SpeakerLevel {
+            channel,
+            decibels: 1.0,
+        };
+        let request = send(&mut model, &to_one, 1.0);
+        let levels = &mut model.state.speaker_setup.levels;
+        levels.insert(denon_core::Channel::Known(channel), level(1.0));
+        model.on_result(request, Ok(()));
+        let id = entries(&model)[0].id;
+        let distances = QueryTarget::SpeakerSetup(denon_core::SpeakerSetupKind::Distances);
+        let read = model.start_speaker_setup_read();
+        let partly = SpeakerSetupRead {
+            layout: None,
+            answered: vec![distances],
+        };
+        model.answer_speaker_setup_read(read, SpeakerSetupDetails::Read(partly));
+        assert!(matches!(plan(&model, id, true), UndoPlan::Ask { .. }));
+
+        let read = model.start_speaker_setup_read();
+        model.answer_speaker_setup_read(read, speaker_read());
+        let back = Action::SpeakerLevel {
+            channel,
+            decibels: 0.0,
+        };
+        assert_eq!(plan(&model, id, true), UndoPlan::Send(vec![back]));
+    }
+
+    /// An answer of an earlier speaker setup read is no answer to the read started since.
+    #[test]
+    fn an_older_speaker_setup_answer_is_dropped() {
+        let mut model = online_model();
+        let older = model.start_speaker_setup_read();
+        model.start_speaker_setup_read();
+        model.answer_speaker_setup_read(older, speaker_read());
+        assert_eq!(
+            model.speaker_setup_details,
+            Some(SpeakerSetupDetails::Reading)
+        );
+    }
+
     /// `SetZone2Setting` names both zone 2 channel levels with one kind, so their value is never
     /// reported under it. The dashboard sends `Zone2ChannelLevel` instead; a channel level sent
     /// as a setting is refused, and a change filed under that kind is asked about, not guessed.
@@ -3703,6 +3831,7 @@ mod tests {
             plan(model, id, false),
             UndoPlan::Read(UndoRead::SourceSetup)
         );
+        answer_source_setup_read(model);
         assert_eq!(plan(model, id, true), UndoPlan::Send(restore.clone()));
         let mut request = start(model, id, restore.clone());
         let mut sent = vec![sent_action(model, request)];
@@ -3776,6 +3905,7 @@ mod tests {
         let id = entries(&model)[0].id;
         let [first, second, third] = INPUTS_APPLIED;
         set_level(&mut model, second, 0);
+        answer_source_setup_read(&mut model);
         assert_eq!(
             plan(&model, id, true),
             UndoPlan::Send(inputs_set_to(0, &[first, third]))

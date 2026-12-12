@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use denon_core::{
     Confirmation, ConnectionState, DeviceConfiguration, EVENT_CHANNEL_CAPACITY, Error, Event,
-    HdmiOffered, HdmiRead, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Startup,
+    HdmiOffered, HdmiRead, Receiver, ReceiverHandle, SOURCE_SETUP_LISTS, SimulatedReceiver,
+    SimulatorProfile, Startup,
 };
 use denon_protocol::{
     AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, ColourSpace,
@@ -14,10 +15,11 @@ use denon_protocol::{
     DynamicVolumeLevel, EcoMode, HdcpSetting, HdmiAudioOutput, HdmiOutput, HdmiState,
     InputDefaults, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, ReceiverState, SoundDetail,
-    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source, SourceInputMode,
-    SpeakerPreset, Volume, VolumeDisplay, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels,
-    Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, QueryTarget, ReceiverState,
+    SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source,
+    SourceInputMode, SpeakerPreset, SpeakerSetupKind, Volume, VolumeDisplay, Zone,
+    Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
+    Zone2Settings,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -1933,6 +1935,7 @@ async fn speaker_setup_is_read_on_demand() {
         .read_speaker_setup()
         .await
         .expect("read")
+        .layout
         .expect("layout");
     assert_eq!(layout.unit, DistanceUnit::Milliseconds);
     assert_eq!(
@@ -1978,8 +1981,8 @@ async fn speaker_setup_is_not_read_after_going_online() {
 async fn speaker_setup_without_web_control_has_no_layout() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     receiver.set_http_available(false);
-    let layout = handle.read_speaker_setup().await.expect("read");
-    assert_eq!(layout, None);
+    let read = handle.read_speaker_setup().await.expect("read");
+    assert_eq!(read.layout, None);
     wait_for_snapshot(&handle, |snapshot| {
         !snapshot.state.speaker_setup.distances.is_empty()
     })
@@ -2096,6 +2099,11 @@ async fn distance_set_is_confirmed() {
 async fn reading_the_input_setup_queries_every_list_and_the_pages() {
     let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     let read = handle.read_input_setup().await.expect("read");
+    assert_eq!(
+        read.answered.len(),
+        SOURCE_SETUP_LISTS.len(),
+        "every list answered"
+    );
     let page = read.page.expect("the X3800H has the Web Control pages");
     assert_eq!(page.sources.len(), 10);
     let aux2 = &handle.snapshot().state.sources["AUX2"];
@@ -2113,6 +2121,22 @@ async fn without_the_pages_the_input_setup_is_read_from_telnet_alone() {
     let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
     let read = handle.read_input_setup().await.expect("read");
     assert_eq!(read.page, None);
+}
+
+/// A list the receiver leaves unanswered is not reported as read: its values are the ones known
+/// before.
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_list_is_not_reported_as_read() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSSLV ?", "SSLEV ?"]);
+    let inputs = handle.read_input_setup().await.expect("read");
+    assert!(inputs.answered.contains(&QueryTarget::SourceNames));
+    assert!(!inputs.answered.contains(&QueryTarget::SourceLevels));
+    let speakers = handle.read_speaker_setup().await.expect("read");
+    let distances = QueryTarget::SpeakerSetup(SpeakerSetupKind::Distances);
+    let levels = QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels);
+    assert!(speakers.answered.contains(&distances));
+    assert!(!speakers.answered.contains(&levels));
 }
 
 #[tokio::test(start_paused = true)]

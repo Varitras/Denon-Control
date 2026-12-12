@@ -118,10 +118,33 @@ pub struct Confirmation {
     pub sent: bool,
 }
 
+/// The Telnet lists `read_input_setup` asks for.
+pub const SOURCE_SETUP_LISTS: [QueryTarget; 7] = [
+    QueryTarget::SourceNames,
+    QueryTarget::SourceUsage,
+    QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
+    QueryTarget::SourceConnectors(ConnectorKind::Digital),
+    QueryTarget::SourceConnectors(ConnectorKind::Analog),
+    QueryTarget::SourceInputModes,
+    QueryTarget::SourceLevels,
+];
+
 /// The answer to `read_input_setup`; the values themselves are in the snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputSetupRead {
     pub page: Option<InputSetupPage>,
+    /// The lists the receiver answered in this read. A value of another list is the one known
+    /// before the read, which may be out of date.
+    pub answered: Vec<QueryTarget>,
+}
+
+/// The answer to `read_speaker_setup`; the values themselves are in the snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeakerSetupRead {
+    /// `None` without the distances page: no unit and no list of present speakers.
+    pub layout: Option<SpeakerLayout>,
+    /// The lists the receiver answered in this read, as in `InputSetupRead`.
+    pub answered: Vec<QueryTarget>,
 }
 
 /// The connection lives here, not in `ReceiverState`, because `ConnectionState` is a core type.
@@ -420,14 +443,19 @@ impl ReceiverHandle {
     /// Queries every sound detail; a detail the model does not answer is no error.
     pub async fn read_sound_details(&self) -> Result<(), Error> {
         self.query_all(SoundDetailKind::ALL.map(QueryTarget::SoundDetail))
-            .await
+            .await?;
+        Ok(())
     }
 
     /// Sends every query at once and waits for all of them: awaited one by one, a model without
     /// answers cost one confirmation deadline per query (22 sound details, about 24 s). A query
     /// the model does not answer is no error, and one it cannot take (zone 2 on a one-zone
-    /// model) is not sent, as in the round after going online.
-    async fn query_all(&self, targets: impl IntoIterator<Item = QueryTarget>) -> Result<(), Error> {
+    /// model) is not sent, as in the round after going online. Returns the queries the receiver
+    /// answered.
+    async fn query_all(
+        &self,
+        targets: impl IntoIterator<Item = QueryTarget>,
+    ) -> Result<Vec<QueryTarget>, Error> {
         let capabilities = self.snapshot().capabilities;
         let mut queries = tokio::task::JoinSet::new();
         for target in targets {
@@ -436,16 +464,18 @@ impl ReceiverHandle {
                 continue;
             }
             let handle = self.clone();
-            queries.spawn(async move { handle.send(command).await });
+            queries.spawn(async move { (target, handle.send(command).await) });
         }
+        let mut answered = Vec::new();
         while let Some(joined) = queries.join_next().await {
-            let result = joined.map_err(|error| Error::Connection(error.to_string()))?;
+            let (target, result) = joined.map_err(|error| Error::Connection(error.to_string()))?;
             match result {
-                Ok(_) | Err(Error::Unconfirmed { .. }) => {}
+                Ok(_) => answered.push(target),
+                Err(Error::Unconfirmed { .. }) => {}
                 Err(other) => return Err(other),
             }
         }
-        Ok(())
+        Ok(answered)
     }
 
     /// Changes from now on; see `Event::StateReset` for mirroring the state from events.
@@ -471,48 +501,43 @@ impl ReceiverHandle {
         let kinds = DeviceDetailKind::ALL
             .into_iter()
             .filter(|kind| kind.query().is_some());
-        self.query_all(kinds.map(QueryTarget::DeviceDetail)).await
+        self.query_all(kinds.map(QueryTarget::DeviceDetail)).await?;
+        Ok(())
     }
 
     /// Queries every zone 2 setting; a setting the model does not answer is no error, and a
     /// one-zone model is not asked.
     pub async fn read_zone2_settings(&self) -> Result<(), Error> {
         self.query_all(Zone2SettingKind::ALL.map(QueryTarget::Zone2Setting))
-            .await
+            .await?;
+        Ok(())
     }
 
     /// Queries the speaker setup and reads the Web Control distances page for the unit and the
-    /// present speakers; `None` when that page cannot be read (unreachable, older model), the
-    /// Telnet values arrive either way.
-    pub async fn read_speaker_setup(&self) -> Result<Option<SpeakerLayout>, Error> {
-        self.query_all(SpeakerSetupKind::ALL.map(QueryTarget::SpeakerSetup))
+    /// present speakers; no layout when that page cannot be read (unreachable, older model),
+    /// the Telnet values arrive either way.
+    pub async fn read_speaker_setup(&self) -> Result<SpeakerSetupRead, Error> {
+        let answered = self
+            .query_all(SpeakerSetupKind::ALL.map(QueryTarget::SpeakerSetup))
             .await?;
-        match self
+        let layout = match self
             .read_setup(SPEAKER_SETUP_AREA, SPEAKER_DISTANCES_KIND)
             .await
         {
-            Ok(page) => Ok(parse_speaker_layout(&page)),
+            Ok(page) => parse_speaker_layout(&page),
             Err(error) => {
                 tracing::debug!(%error, "speaker distances page not read");
-                Ok(None)
+                None
             }
-        }
+        };
+        Ok(SpeakerSetupRead { layout, answered })
     }
 
     /// The source setup: every Telnet source list, then the Web Control Inputs pages for what
     /// Telnet does not tell. A page that cannot be read (older model, unreachable) leaves
     /// `page` empty; the Telnet values arrive either way.
     pub async fn read_input_setup(&self) -> Result<InputSetupRead, Error> {
-        let lists = [
-            QueryTarget::SourceNames,
-            QueryTarget::SourceUsage,
-            QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
-            QueryTarget::SourceConnectors(ConnectorKind::Digital),
-            QueryTarget::SourceConnectors(ConnectorKind::Analog),
-            QueryTarget::SourceInputModes,
-            QueryTarget::SourceLevels,
-        ];
-        self.query_all(lists).await?;
+        let answered = self.query_all(SOURCE_SETUP_LISTS).await?;
         let page = match self.auxiliary.read_input_pages().await {
             Ok(page) => Some(page),
             Err(error) => {
@@ -520,7 +545,7 @@ impl ReceiverHandle {
                 None
             }
         };
-        Ok(InputSetupRead { page })
+        Ok(InputSetupRead { page, answered })
     }
 
     /// Sends the receiver's own reset of the source assignment or names (Web Control), then
@@ -541,7 +566,8 @@ impl ReceiverHandle {
                 QueryTarget::SourceInputModes,
             ],
         };
-        self.query_all(lists).await
+        self.query_all(lists).await?;
+        Ok(())
     }
 
     /// AirPlay, Spotify Connect and the locks, read now (after going online they are read in

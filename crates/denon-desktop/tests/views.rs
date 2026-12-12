@@ -30,7 +30,8 @@ use denon_core::{
 };
 use denon_core::{
     Connector, ConnectorKind, Event, InputDefaults, InputField, InputPageSource, InputSetupPage,
-    InputSetupRead, SourceInputMode,
+    InputSetupRead, QueryTarget, SOURCE_SETUP_LISTS, SourceInputMode, SpeakerSetupKind,
+    SpeakerSetupRead,
 };
 use denon_desktop::Dashboard;
 use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
@@ -160,6 +161,24 @@ fn device(name: &str, zones: u8, has_dirac: bool, state: ReceiverState) -> Devic
             hdmi_read: Default::default(),
         },
     )
+}
+
+/// A speaker setup read in which the receiver answered every list.
+fn speaker_read(layout: Option<SpeakerLayout>) -> SpeakerSetupDetails {
+    SpeakerSetupDetails::Read(SpeakerSetupRead {
+        layout,
+        answered: SpeakerSetupKind::ALL
+            .map(QueryTarget::SpeakerSetup)
+            .to_vec(),
+    })
+}
+
+/// A source setup read in which the receiver answered every list.
+fn source_read(page: Option<InputSetupPage>) -> InputSetupDetails {
+    InputSetupDetails::Read(InputSetupRead {
+        page,
+        answered: SOURCE_SETUP_LISTS.to_vec(),
+    })
 }
 
 fn living_room() -> DeviceModel {
@@ -1844,7 +1863,7 @@ fn with_speaker_setup(layout: Option<SpeakerLayout>) -> DeviceModel {
     let eighty = CrossoverSetting::Hertz(80);
     setup.crossovers.insert(CrossoverGroup::Front, eighty);
     setup.crossovers.insert(CrossoverGroup::Center, eighty);
-    model.speaker_setup_details = Some(SpeakerSetupDetails::Read(layout));
+    model.speaker_setup_details = Some(speaker_read(layout));
     model
 }
 
@@ -1971,7 +1990,7 @@ fn speaker_setup_without_layout_shows_distances_read_only() {
 #[test]
 fn speaker_setup_without_answers_says_so() {
     let mut model = living_room();
-    model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+    model.speaker_setup_details = Some(speaker_read(None));
     let mut harness = harness(vec![model], WIDE);
     open_speaker_setup(&mut harness);
     assert!(
@@ -7457,7 +7476,7 @@ fn with_inputs(page: bool) -> DeviceModel {
         name_limit: 16,
     });
     let read = model.start_input_setup_read();
-    model.answer_input_setup_read(read, InputSetupDetails::Read(InputSetupRead { page }));
+    model.answer_input_setup_read(read, source_read(page));
     model
 }
 
@@ -9265,7 +9284,7 @@ fn start_source_read(harness: &mut Harness<'_, Fixture>) -> u64 {
 fn answer_source_read(harness: &mut Harness<'_, Fixture>, read: u64, level: i8) {
     let model = &mut harness.state_mut().devices[0];
     model.state.sources.get_mut("AUX2").expect("AUX2").level = Some(level);
-    let answer = InputSetupDetails::Read(InputSetupRead { page: None });
+    let answer = source_read(None);
     model.answer_input_setup_read(read, answer);
     harness.run_steps(SETTLE_FRAMES);
 }
@@ -9364,7 +9383,7 @@ fn answer_speaker_read(harness: &mut Harness<'_, Fixture>) {
     let centre = Channel::Known(KnownChannel::Center);
     let level = ChannelLevel::from_decibels(1.0).expect("a level");
     model.state.speaker_setup.levels.insert(centre, level);
-    model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+    model.speaker_setup_details = Some(speaker_read(None));
     harness.run_steps(SETTLE_FRAMES);
 }
 

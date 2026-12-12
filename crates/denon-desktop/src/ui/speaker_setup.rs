@@ -43,11 +43,11 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> SpeakerSe
             Some(SpeakerSetupDetails::Failed) => {
                 ui.label(tr(language, Text::SpeakerSetupUnavailable));
             }
-            Some(SpeakerSetupDetails::Read(layout)) => {
+            Some(SpeakerSetupDetails::Read(read)) => {
                 ScrollArea::vertical()
                     .max_height(LIST_MAXIMUM_HEIGHT)
                     .show(ui, |ui| {
-                        setup_sections(ui, language, model, layout.as_ref(), &mut actions);
+                        setup_sections(ui, language, model, read.layout.as_ref(), &mut actions);
                     });
             }
         }

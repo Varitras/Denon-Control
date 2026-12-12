@@ -4,8 +4,8 @@
 use std::collections::VecDeque;
 
 use denon_core::{
-    AutoStandby, CrossoverSetting, DeviceDetail, DimmerLevel, InputField, Zone, Zone2Setting,
-    Zone2SettingKind,
+    AutoStandby, CrossoverSetting, DeviceDetail, DimmerLevel, InputField, QueryTarget,
+    SpeakerSetupKind, Zone, Zone2Setting, Zone2SettingKind,
 };
 
 use super::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
@@ -270,9 +270,9 @@ impl History {
     }
 
     /// Compares each change with the receiver's value now: a value only a setup window reads
-    /// is read first unless `read_done`; a value already back at its before is left out; a
-    /// value changed since or unknown is asked about. The actions keep the order the changes
-    /// were filed in.
+    /// is read first unless `read_done`, and then counts only if that read answered its list;
+    /// a value already back at its before is left out; a value changed since or unknown is
+    /// asked about. The actions keep the order the changes were filed in.
     pub fn plan_undo(
         &self,
         id: u64,
@@ -299,11 +299,16 @@ impl History {
                 Restore::Set(restore) | Restore::Steps(restore) => restore,
                 Restore::Unknown | Restore::NotReversible(_) => continue,
             };
-            let now = reported(model, &change.key);
-            let read = read_for(&change.key).filter(|_| !read_done);
-            if let Some(read) = read {
-                return UndoPlan::Read(read);
+            let list = read_list(&change.key);
+            if let Some(list) = list
+                && !read_done
+            {
+                return UndoPlan::Read(read_for(list));
             }
+            // A list the read left unanswered keeps the value known before, which can be the
+            // value after the change while the receiver holds another.
+            let answered = list.is_none_or(|list| model.setup_list_answered(list));
+            let now = reported(model, &change.key).filter(|_| answered);
             // The receiver drops a set of the value it has, so the undo would never go out.
             let already_back = now.is_some() && now == change.before;
             if already_back {
@@ -418,18 +423,40 @@ fn steps_between(restore: &[Action], now: &Reported, before: &Reported) -> Vec<A
     vec![step; count]
 }
 
-/// Source and speaker setup values are read when their window opens, not kept up to date.
-fn read_for(key: &GroupKey) -> Option<UndoRead> {
-    match key {
-        GroupKey::Control(ControlId::SourceSetup(..)) => Some(UndoRead::SourceSetup),
-        GroupKey::Control(
-            ControlId::SpeakerLevel(_)
-            | ControlId::SpeakerDistance(_)
-            | ControlId::Crossover(_)
-            | ControlId::TactileTransducerLevel
-            | ControlId::TactileTransducerLowPass,
-        ) => Some(UndoRead::SpeakerSetup),
-        GroupKey::Control(_) | GroupKey::Hdmi(..) => None,
+/// The list that reports the value of `key` when only a setup window's read brings it: source
+/// and speaker setup values are read when their window opens, not kept up to date.
+fn read_list(key: &GroupKey) -> Option<QueryTarget> {
+    let GroupKey::Control(control) = key else {
+        return None;
+    };
+    let speaker = |kind| Some(QueryTarget::SpeakerSetup(kind));
+    match control {
+        ControlId::SourceSetup(_, field) => Some(source_list(*field)),
+        ControlId::SpeakerLevel(_) => speaker(SpeakerSetupKind::Levels),
+        ControlId::SpeakerDistance(_) => speaker(SpeakerSetupKind::Distances),
+        ControlId::Crossover(_) => speaker(SpeakerSetupKind::Crossovers),
+        ControlId::TactileTransducerLevel | ControlId::TactileTransducerLowPass => {
+            speaker(SpeakerSetupKind::TactileTransducer)
+        }
+        _ => None,
+    }
+}
+
+fn source_list(field: InputField) -> QueryTarget {
+    match field {
+        InputField::Name => QueryTarget::SourceNames,
+        InputField::Usage => QueryTarget::SourceUsage,
+        InputField::Connector(kind) => QueryTarget::SourceConnectors(kind),
+        InputField::InputMode => QueryTarget::SourceInputModes,
+        InputField::Level => QueryTarget::SourceLevels,
+    }
+}
+
+/// The read that brings `list`.
+fn read_for(list: QueryTarget) -> UndoRead {
+    match list {
+        QueryTarget::SpeakerSetup(_) => UndoRead::SpeakerSetup,
+        _ => UndoRead::SourceSetup,
     }
 }
 
@@ -485,7 +512,7 @@ impl Words<'_> {
             needs_setup_read: entry
                 .changes
                 .iter()
-                .any(|change| is_reversible(&change.restore) && read_for(&change.key).is_some()),
+                .any(|change| is_reversible(&change.restore) && read_list(&change.key).is_some()),
         }
     }
 
