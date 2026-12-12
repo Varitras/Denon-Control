@@ -469,8 +469,9 @@ impl InputWindow {
         self.reset = Some((defaults, reads_started));
     }
 
-    /// The receiver acknowledges a reset it then ignores, so the read after it is compared
-    /// with the receiver's own names; for connectors nothing tells what the reset gives.
+    /// A reset's answer does not tell whether the receiver carried it out, so the read after it
+    /// is compared with the receiver's own names from its web interface; for connectors nothing
+    /// tells what the reset gives.
     fn check_reset(&mut self, answered: u64, current: &[InputRow]) {
         let Some((defaults, reads_started)) = self.reset else {
             return;
@@ -479,7 +480,8 @@ impl InputWindow {
             return;
         }
         self.reset = None;
-        if defaults == InputDefaults::Assignment {
+        let names_known = current.iter().any(|row| row.default_name.is_some());
+        if defaults == InputDefaults::Assignment || !names_known {
             self.unverified_reset = Some(defaults);
             return;
         }
