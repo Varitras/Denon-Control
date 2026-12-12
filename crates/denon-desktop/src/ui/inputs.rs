@@ -546,7 +546,7 @@ fn footer(
         if applying {
             ui.label(tr(language, Text::InputsApplying));
         }
-        let can_apply = count > 0 && problems.is_empty() && !applying;
+        let can_apply = count > 0 && problems.is_empty() && !applying && online;
         if ui
             .add_enabled(can_apply, egui::Button::new(tr(language, Text::Apply)))
             .clicked()

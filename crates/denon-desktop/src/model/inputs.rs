@@ -263,6 +263,39 @@ impl InputDraft {
         self.edits.clear();
     }
 
+    /// Whether the receiver changed the field since the read the edit was made against: its
+    /// value in `current` is not the value read.
+    pub fn changed_since_read(&self, (source, field): FieldKey, current: &[InputRow]) -> bool {
+        let read = self.base_row(source).and_then(|row| row.value(field));
+        let now = current
+            .iter()
+            .find(|row| row.source == source)
+            .and_then(|row| row.value(field));
+        read != now
+    }
+
+    /// The edits carried onto a new read `current`: an edit whose field the receiver did not
+    /// change stays; one the receiver now holds is done; any other is dropped and returned.
+    pub fn carried_onto(&self, current: &[InputRow]) -> (Self, Vec<FieldKey>) {
+        let mut carried = Self::new(current.to_vec());
+        let mut dropped = Vec::new();
+        for (key, value) in &self.edits {
+            if !self.changed_since_read(*key, current) {
+                // An edit the new read no longer allows is dropped with it.
+                let _ = carried.set(key.0, value.clone());
+                continue;
+            }
+            let now = current
+                .iter()
+                .find(|row| row.source == key.0)
+                .and_then(|row| row.value(key.1));
+            if !matches_sent(value, now.as_ref()) {
+                dropped.push(*key);
+            }
+        }
+        (carried, dropped)
+    }
+
     /// Sends in a fixed order: names, hiding, connectors, input modes, levels; within a field
     /// in the order of the rows. A field whose value in `current` differs from the value read
     /// is left out as stale.
@@ -277,16 +310,11 @@ impl InputDraft {
             if !self.sends(key, &self.edits[key]) {
                 continue;
             }
-            let (source, field) = *key;
-            let read = self.base_row(source).and_then(|row| row.value(field));
-            let now = current
-                .iter()
-                .find(|row| row.source == source)
-                .and_then(|row| row.value(field));
-            if read != now {
+            if self.changed_since_read(*key, current) {
                 plan.stale.push(*key);
                 continue;
             }
+            let (source, _) = *key;
             let value = self.edits[key].clone();
             plan.actions
                 .push((*key, Action::SetSourceValue { source, value }));
@@ -392,17 +420,24 @@ impl InputWindow {
     }
 
     /// Called every frame, before the window is drawn, with the number of the answered read and
-    /// the rows as the receiver reports them now. A new read starts the draft again, drops the
-    /// notes and whatever was not sent yet (it was made against other values), and checks a
-    /// reset sent before it.
+    /// the rows as the receiver reports them now. A new read ends Apply, drops the notes, keeps
+    /// the edits whose values the receiver did not change (an edit typed before a reconnect
+    /// survives the read after it) and marks the others, and checks a reset sent before it.
     pub fn follow(&mut self, answered: u64, current: &[InputRow]) {
         if self.draft_read == Some(answered) {
             return;
         }
         self.notes.clear();
         self.unverified_reset = None;
+        let (draft, dropped) = match &self.draft {
+            Some(draft) => draft.carried_onto(current),
+            None => (InputDraft::new(current.to_vec()), Vec::new()),
+        };
+        for key in dropped {
+            self.notes.insert(key, InputNote::ChangedOnReceiver);
+        }
         self.check_reset(answered, current);
-        self.draft = Some(InputDraft::new(current.to_vec()));
+        self.draft = Some(draft);
         self.draft_read = Some(answered);
         self.end_apply();
     }
