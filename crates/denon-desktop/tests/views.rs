@@ -9759,3 +9759,75 @@ fn no_change_leaves_while_the_stop_question_is_open() {
         "Wait sends the rest"
     );
 }
+
+/// How the Inputs window is left before Ctrl+Z is pressed on the dashboard.
+#[derive(Debug, Clone, Copy)]
+enum InputsLeft {
+    Closed,
+    Discarded,
+    Stopped,
+    /// The Discard question is still open over the window.
+    Asking,
+}
+
+/// The number of undos one Ctrl+Z starts after the Inputs window was left as `left`.
+fn undos_after_leaving_inputs(left: InputsLeft) -> usize {
+    let mut model = with_inputs(true);
+    confirmed_change(&mut model, &main_mute(true), 0.0);
+    model.state.main.muted = Some(true);
+    let mut harness = harness(vec![model], WIDE);
+    open_inputs(&mut harness);
+    if !matches!(left, InputsLeft::Closed) {
+        type_name(&mut harness, "CD", "Disc");
+    }
+    if matches!(left, InputsLeft::Stopped) {
+        type_name(&mut harness, "AUX2", "Player");
+        harness.get_by_label(english(Text::Apply)).click();
+        harness.step();
+        submit_sent(&mut harness);
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let confirm = match left {
+        InputsLeft::Discarded => Some(Text::InputsDiscard),
+        InputsLeft::Stopped => Some(Text::InputsStop),
+        InputsLeft::Closed | InputsLeft::Asking => None,
+    };
+    if let Some(confirm) = confirm {
+        harness.get_by_label(english(confirm)).click();
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    let shown = harness
+        .query_by_label(&field("CD", Text::InputsName))
+        .is_some();
+    assert_eq!(shown, matches!(left, InputsLeft::Asking), "{left:?}");
+    if harness
+        .state_mut()
+        .dashboard
+        .take_input_setup_close()
+        .is_some()
+    {
+        harness.state_mut().devices[0].forget_input_setup();
+    }
+    press_ctrl_z(&mut harness);
+    sent_undos(&harness).len()
+}
+
+/// A confirmed Discard or Stop leaves no hidden question behind that would keep Ctrl+Z from
+/// the dashboard; a question still on screen does.
+#[test]
+fn ctrl_z_works_after_inputs_closed_by_discard_or_stop() {
+    assert_eq!(undos_after_leaving_inputs(InputsLeft::Closed), 1, "closed");
+    assert_eq!(
+        undos_after_leaving_inputs(InputsLeft::Discarded),
+        1,
+        "discarded"
+    );
+    assert_eq!(
+        undos_after_leaving_inputs(InputsLeft::Stopped),
+        1,
+        "stopped"
+    );
+    assert_eq!(undos_after_leaving_inputs(InputsLeft::Asking), 0, "asking");
+}
