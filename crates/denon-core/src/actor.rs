@@ -424,8 +424,9 @@ impl ReceiverHandle {
     /// True once the Telnet menu names the target active after the Web Control request.
     async fn select_over_web_control(&self, target: &Target) -> Result<bool, Error> {
         let mut events = self.subscribe();
+        let is_online = || self.snapshot().connection == ConnectionState::Online;
         self.auxiliary
-            .select_web_sound_mode(target.category, &target.name)
+            .select_web_sound_mode(target.category, &target.name, is_online)
             .await?;
         Ok(wait_for_active(&mut events, target).await)
     }
