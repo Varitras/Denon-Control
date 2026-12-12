@@ -978,8 +978,6 @@ fn device_info_lists_identity_and_volume_settings() {
     state.main.volume_display = Some(VolumeDisplay::Relative);
     let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
 
-    harness.get_by_label(english(Text::DeviceMenu)).click();
-    harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::DeviceInfo)).click();
     harness.run_steps(SETTLE_FRAMES);
 
@@ -1455,11 +1453,101 @@ fn hidden_sources_can_be_chosen_too() {
     );
 }
 
+/// The windows that set up or describe the receiver.
+const SETUP_WINDOWS: [Text; 4] = [
+    Text::Inputs,
+    Text::SpeakerSetup,
+    Text::DiracDetails,
+    Text::DeviceInfo,
+];
+
+/// The setup windows sat in the device menu among the receiver chores and were hard to find:
+/// they are buttons in the header, and the menu keeps searching, renaming, removing and
+/// switching off.
+#[test]
+fn setup_windows_open_from_the_header() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    for text in SETUP_WINDOWS {
+        let button = harness.query_by_role_and_label(Role::Button, english(text));
+        assert!(button.is_some(), "{text:?} in the header");
+    }
+    harness.get_by_label(english(Text::DeviceMenu)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    for text in SETUP_WINDOWS {
+        let found = harness.query_all_by_label(english(text)).count();
+        assert_eq!(found, 1, "{text:?} only in the header");
+    }
+    assert!(
+        harness
+            .query_by_label(english(Text::DeviceRename))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_receiver_without_dirac_has_no_dirac_button() {
+    let harness = harness(vec![device(LIVING_ROOM, 2, false, playing_state())], WIDE);
+    assert!(
+        harness
+            .query_by_label(english(Text::DiracDetails))
+            .is_none()
+    );
+    assert!(harness.query_by_label(english(Text::Inputs)).is_some());
+}
+
+/// `living_room` at the smallest window, with the given label style.
+fn smallest_header(language: Language, labels: &str) -> Harness<'static, Fixture> {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let state = format!("{RECEIVER_TABS_STATE}\n[appearance]\nlabels = \"{labels}\"\n");
+    std::fs::write(folder.path().join("denon-desktop.state.toml"), state).expect("write");
+    let mut harness = harness_in(
+        vec![living_room()],
+        language,
+        SMALLEST_WINDOW,
+        folder.path(),
+    );
+    harness.state_mut()._state_folder = Some(folder);
+    harness
+}
+
+/// Spelled out, the four buttons did not fit beside the receiver tab and were drawn past the
+/// window's left edge: they go back into the device menu instead.
+#[test]
+fn setup_windows_that_do_not_fit_move_into_the_menu() {
+    for language in [Language::English, Language::German] {
+        let mut harness = smallest_header(language, "text");
+        let in_header = SETUP_WINDOWS
+            .iter()
+            .filter(|text| harness.query_by_label(tr(language, **text)).is_some())
+            .count();
+        assert_eq!(in_header, 0, "{language:?}: none in the header");
+        harness.get_by_label(tr(language, Text::DeviceMenu)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        for text in SETUP_WINDOWS {
+            let listed = harness.query_by_label(tr(language, text));
+            assert!(listed.is_some(), "{language:?} {text:?} in the menu");
+        }
+    }
+}
+
+#[test]
+fn setup_symbols_fit_the_smallest_window() {
+    for language in [Language::English, Language::German] {
+        let harness = smallest_header(language, "symbols_and_text");
+        let tab = harness.get_by_label(LIVING_ROOM).rect();
+        for text in SETUP_WINDOWS {
+            let rect = harness
+                .get_by_role_and_label(Role::Button, tr(language, text))
+                .rect();
+            let inside = rect.left() >= tab.right() && rect.right() <= SMALLEST_WINDOW.x;
+            assert!(inside, "{language:?} {text:?} at {rect:?}");
+        }
+    }
+}
+
 #[test]
 fn dirac_details_are_requested_and_shown() {
     let mut harness = harness(vec![living_room()], WIDE);
-    harness.get_by_label(english(Text::DeviceMenu)).click();
-    harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::DiracDetails)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(
@@ -1702,8 +1790,6 @@ fn with_speaker_setup(layout: Option<SpeakerLayout>) -> DeviceModel {
 }
 
 fn open_speaker_setup(harness: &mut Harness<'_, Fixture>) {
-    harness.get_by_label(english(Text::DeviceMenu)).click();
-    harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::SpeakerSetup)).click();
     harness.run_steps(SETTLE_FRAMES);
 }
@@ -7092,8 +7178,6 @@ fn the_maximum_volume_shows_on_the_chosen_scale() {
     state.maximum_volume = Some(volume(10.0));
     let device = device(LIVING_ROOM, 2, true, state);
     let mut harness = harness_with_appearance(device, "volume_scale = \"absolute\"");
-    harness.get_by_label(english(Text::DeviceMenu)).click();
-    harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::DeviceInfo)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.query_by_label("90.0").is_some());
@@ -7304,8 +7388,6 @@ fn with_inputs(page: bool) -> DeviceModel {
 /// Opens the window and answers a fresh read with what the test model holds, in the same frame
 /// gap as the app can: the read starts after the click and is answered before the next frame.
 fn open_inputs(harness: &mut Harness<'_, Fixture>) {
-    harness.get_by_label(english(Text::DeviceMenu)).click();
-    harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::Inputs)).click();
     answer_inputs_again(harness);
 }
@@ -7351,8 +7433,6 @@ fn type_name(harness: &mut Harness<'_, Fixture>, source: &str, name: &str) {
 #[test]
 fn the_inputs_window_is_requested_and_lists_every_source() {
     let mut harness = harness(vec![living_room()], WIDE);
-    harness.get_by_label(english(Text::DeviceMenu)).click();
-    harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::Inputs)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(
@@ -7470,8 +7550,6 @@ fn the_smallest_window_keeps_notes_and_every_column_reachable() {
             folder.path(),
         );
         let text = |text: Text| tr(language, text);
-        harness.get_by_label(text(Text::DeviceMenu)).click();
-        harness.run_steps(SETTLE_FRAMES);
         harness.get_by_label(text(Text::Inputs)).click();
         answer_inputs_again(&mut harness);
         let name = format!("AUX2 {}", text(Text::InputsName));
@@ -7721,8 +7799,6 @@ fn a_reopened_window_waits_for_its_own_read() {
     open_inputs(&mut harness);
     harness.get_by_label(english(Text::Cancel)).click();
     harness.run_steps(SETTLE_FRAMES);
-    harness.get_by_label(english(Text::DeviceMenu)).click();
-    harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::Inputs)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(
@@ -7789,7 +7865,37 @@ fn a_space_typed_after_a_name_stays() {
 fn without_the_pages_the_reported_connectors_are_shown() {
     let mut harness = harness(vec![with_inputs(false)], WIDE);
     open_inputs(&mut harness);
-    assert!(harness.query_by_label("HD6").is_some());
+    assert!(harness.query_by_label("HDMI 6").is_some());
+}
+
+/// The connectors read as the receiver's short tokens ("HD1", "OP2"), which say little to
+/// someone who does not know the command sheet.
+#[test]
+fn connectors_are_written_out() {
+    for (language, hdmi, digital, analog) in [
+        (Language::English, "HDMI 6", "Optical 1", "Analog 1"),
+        (Language::German, "HDMI 6", "Optisch 1", "Analog 1"),
+    ] {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        std::fs::write(
+            folder.path().join("denon-desktop.state.toml"),
+            RECEIVER_TABS_STATE,
+        )
+        .expect("write");
+        let mut harness = harness_in(vec![with_three_columns()], language, WIDE, folder.path());
+        let text = |text: Text| tr(language, text);
+        harness.get_by_label(text(Text::Inputs)).click();
+        answer_inputs_again(&mut harness);
+        for (column, shown) in [
+            (Text::InputsHdmi, hdmi),
+            (Text::InputsDigital, digital),
+            (Text::InputsAnalog, analog),
+        ] {
+            let label = format!("AUX2 {}", text(column));
+            let value = harness.get_by_label(&label).value();
+            assert_eq!(value.as_deref(), Some(shown), "{language:?} {label}");
+        }
+    }
 }
 
 /// Two changes go out one after the other: the second only once the first was answered.

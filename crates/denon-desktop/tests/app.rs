@@ -1237,11 +1237,6 @@ async fn drawing_frames_does_not_hold_up_the_speaker_setup_read() {
     let mut running = Running::online().await;
     running
         .harness
-        .get_by_label(english(Text::DeviceMenu))
-        .click();
-    running.harness.run_steps(SETTLE_FRAMES);
-    running
-        .harness
         .get_by_role_and_label(Role::Button, english(Text::SpeakerSetup))
         .click();
     running
@@ -1255,11 +1250,6 @@ async fn speaker_setup_menu_reads_the_setup() {
     let mut running = Running::online().await;
     running
         .harness
-        .get_by_label(english(Text::DeviceMenu))
-        .click();
-    running.harness.run_steps(SETTLE_FRAMES);
-    running
-        .harness
         .get_by_role_and_label(Role::Button, english(Text::SpeakerSetup))
         .click();
     running
@@ -1271,11 +1261,6 @@ async fn speaker_setup_menu_reads_the_setup() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_device_menu_opens_inputs_and_reads_them() {
     let mut running = Running::online().await;
-    running
-        .harness
-        .get_by_label(english(Text::DeviceMenu))
-        .click();
-    running.harness.run_steps(SETTLE_FRAMES);
     running
         .harness
         .get_by_role_and_label(Role::Button, english(Text::Inputs))
@@ -1296,11 +1281,6 @@ async fn the_device_menu_opens_inputs_and_reads_them() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn speaker_setup_is_read_again_after_a_reconnect() {
     let mut running = Running::online().await;
-    running
-        .harness
-        .get_by_label(english(Text::DeviceMenu))
-        .click();
-    running.harness.run_steps(SETTLE_FRAMES);
     running
         .harness
         .get_by_role_and_label(Role::Button, english(Text::SpeakerSetup))
