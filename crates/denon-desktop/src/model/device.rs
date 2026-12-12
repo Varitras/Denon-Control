@@ -986,8 +986,13 @@ mod tests {
     use tokio::time::Instant;
 
     use super::*;
-    use crate::model::action::{Action, ControlId, Outcome, Refusal};
+    use crate::appearance::VolumeScale;
+    use crate::model::action::{Action, ControlId, Origin, Outcome, Refusal};
+    use crate::model::history::{Entry, EntryKind};
+    use crate::model::history_values::{Reported, Restore};
+    use crate::model::inputs::InputValue;
     use crate::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
+    use crate::text::Language;
 
     fn capabilities(zones: u8) -> Capabilities {
         Capabilities {
@@ -1036,14 +1041,17 @@ mod tests {
                 decibels: -40.0,
             };
             assert!(matches!(
-                model.submit(&first, 0.0, false),
+                model.submit(&first, Origin::Click, 0.0, CLOCK, false),
                 Outcome::Send(..)
             ));
             let waiting = Action::SetVolume {
                 zone,
                 decibels: -39.0,
             };
-            assert_eq!(model.submit(&waiting, 0.05, false), Outcome::Deferred);
+            assert_eq!(
+                model.submit(&waiting, Origin::Click, 0.05, CLOCK, false),
+                Outcome::Deferred
+            );
             model.apply(&Event::Connection(ConnectionState::Disconnected), || {
                 snapshot(ConnectionState::Disconnected, 2)
             });
@@ -1063,12 +1071,15 @@ mod tests {
             zone: Zone::Main,
             decibels: -40.0,
         };
-        model.submit(&first, 0.0, false);
+        model.submit(&first, Origin::Click, 0.0, CLOCK, false);
         let waiting = Action::SetVolume {
             zone: Zone::Main,
             decibels: -39.0,
         };
-        assert_eq!(model.submit(&waiting, 0.05, false), Outcome::Deferred);
+        assert_eq!(
+            model.submit(&waiting, Origin::Click, 0.05, CLOCK, false),
+            Outcome::Deferred
+        );
         model.apply(&Event::Changed(Changed::Media(None)), || {
             snapshot(ConnectionState::Online, 2)
         });
@@ -1207,7 +1218,8 @@ mod tests {
             zone: Zone::Main,
             on: true,
         };
-        let Outcome::Send(_, request_id) = model.submit(&action, 0.0, false) else {
+        let Outcome::Send(_, request_id) = model.submit(&action, Origin::Click, 0.0, CLOCK, false)
+        else {
             panic!("the action is sent");
         };
         model.on_result(request_id, Err(Error::Connection("down".to_owned())));
@@ -1257,7 +1269,7 @@ mod tests {
             item: favourite(),
             switch_to_net: true,
         };
-        model.submit(&action, 0.0, false);
+        model.submit(&action, Origin::Click, 0.0, CLOCK, false);
         model.tick(HEOS_STILL_ANSWERING, false);
         assert!(model.pending().is_pending(ControlId::Library));
     }
@@ -1265,7 +1277,13 @@ mod tests {
     #[test]
     fn a_playback_command_stays_locked_while_heos_may_still_answer() {
         let mut model = online_model();
-        model.submit(&Action::Playback(PlaybackCommand::Next), 0.0, false);
+        model.submit(
+            &Action::Playback(PlaybackCommand::Next),
+            Origin::Click,
+            0.0,
+            CLOCK,
+            false,
+        );
         model.tick(HEOS_STILL_ANSWERING, false);
         assert!(model.pending().is_pending(ControlId::Playback));
     }
@@ -1278,9 +1296,13 @@ mod tests {
             LibrarySection::Favourites,
             LibraryPage::default(),
         ));
-        let Outcome::Library { request, .. } =
-            model.submit(&Action::RemoveFavourite(favourite()), 0.0, false)
-        else {
+        let Outcome::Library { request, .. } = model.submit(
+            &Action::RemoveFavourite(favourite()),
+            Origin::Click,
+            0.0,
+            CLOCK,
+            false,
+        ) else {
             panic!("a library request");
         };
         model.tick(1000.0, false);
@@ -1294,7 +1316,8 @@ mod tests {
     #[test]
     fn a_signed_out_command_tells_to_sign_in() {
         let mut model = online_model();
-        let Outcome::Library { request, .. } = model.submit(&Action::AddFavourite, 0.0, false)
+        let Outcome::Library { request, .. } =
+            model.submit(&Action::AddFavourite, Origin::Click, 0.0, CLOCK, false)
         else {
             panic!("a library request");
         };
@@ -1349,7 +1372,7 @@ mod tests {
             category: KnownSoundModeCategory::Movie,
             name: "Multi In + DSurr".to_owned(),
         };
-        let outcome = model.submit(&action, 10.0, false);
+        let outcome = model.submit(&action, Origin::Click, 10.0, CLOCK, false);
         let Outcome::SelectSoundModeEntry { category, name, .. } = outcome else {
             panic!("a menu selection, got {outcome:?}");
         };
@@ -1447,7 +1470,13 @@ mod tests {
     #[test]
     fn playback_action_is_submitted_with_a_request_id() {
         let mut model = online_model();
-        let outcome = model.submit(&Action::Playback(PlaybackCommand::Pause), 0.0, false);
+        let outcome = model.submit(
+            &Action::Playback(PlaybackCommand::Pause),
+            Origin::Click,
+            0.0,
+            CLOCK,
+            false,
+        );
         let Outcome::Playback { command, .. } = outcome else {
             panic!("a playback command, got {outcome:?}");
         };
@@ -1456,7 +1485,7 @@ mod tests {
     }
 
     fn queue_request(model: &mut DeviceModel, action: Action) -> RequestId {
-        match model.submit(&action, 0.0, false) {
+        match model.submit(&action, Origin::Click, 0.0, CLOCK, false) {
             Outcome::Queue { request, .. } | Outcome::ExtendQueue { request } => request,
             other => panic!("a queue request, got {other:?}"),
         }
@@ -1562,9 +1591,21 @@ mod tests {
     #[test]
     fn playback_is_dropped_while_pending() {
         let mut model = online_model();
-        model.submit(&Action::Playback(PlaybackCommand::Pause), 0.0, false);
+        model.submit(
+            &Action::Playback(PlaybackCommand::Pause),
+            Origin::Click,
+            0.0,
+            CLOCK,
+            false,
+        );
         assert_eq!(
-            model.submit(&Action::Playback(PlaybackCommand::Play), 0.1, false),
+            model.submit(
+                &Action::Playback(PlaybackCommand::Play),
+                Origin::Click,
+                0.1,
+                CLOCK,
+                false
+            ),
             Outcome::Dropped
         );
     }
@@ -1576,7 +1617,10 @@ mod tests {
             category: KnownSoundModeCategory::Movie,
             name: "Multi Ch In".to_owned(),
         };
-        assert_eq!(model.submit(&action, 0.0, false), Outcome::Dropped);
+        assert_eq!(
+            model.submit(&action, Origin::Click, 0.0, CLOCK, false),
+            Outcome::Dropped
+        );
         assert!(!model.pending().is_pending(ControlId::SoundMode));
         assert_eq!(model.notice(), None);
     }
@@ -1598,7 +1642,7 @@ mod tests {
             Action::SetZone2Setting(Zone2Setting::Channels(Zone2Channels::Mono)),
         ] {
             assert_eq!(
-                model.submit(&action, 0.0, false),
+                model.submit(&action, Origin::Click, 0.0, CLOCK, false),
                 Outcome::Dropped,
                 "{action:?}"
             );
@@ -1606,7 +1650,7 @@ mod tests {
         }
         let other = Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
         assert!(matches!(
-            model.submit(&other, 0.0, false),
+            model.submit(&other, Origin::Click, 0.0, CLOCK, false),
             Outcome::Send(..)
         ));
     }
@@ -1616,7 +1660,10 @@ mod tests {
         let mut model = online_model();
         model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
         let action = Action::SoundMode(KnownSoundMode::Stereo);
-        assert_eq!(model.submit(&action, 0.0, false), Outcome::Dropped);
+        assert_eq!(
+            model.submit(&action, Origin::Click, 0.0, CLOCK, false),
+            Outcome::Dropped
+        );
         assert_eq!(model.notice(), None);
     }
 
@@ -1627,7 +1674,8 @@ mod tests {
             category: KnownSoundModeCategory::Movie,
             name: "Mono Movie".to_owned(),
         };
-        let Outcome::SelectSoundModeEntry { request, .. } = model.submit(&action, 0.0, false)
+        let Outcome::SelectSoundModeEntry { request, .. } =
+            model.submit(&action, Origin::Click, 0.0, CLOCK, false)
         else {
             panic!("a menu selection");
         };
@@ -1738,7 +1786,8 @@ mod tests {
             zone: Zone::Main,
             on: true,
         };
-        let Outcome::Send(_, request_id) = model.submit(&action, 0.0, false) else {
+        let Outcome::Send(_, request_id) = model.submit(&action, Origin::Click, 0.0, CLOCK, false)
+        else {
             panic!("the action is sent");
         };
         assert!(model.pending().is_pending(action.control()));
@@ -1903,7 +1952,7 @@ mod tests {
             decibels: model.volume_ceiling(Zone::Main, true),
         };
         assert!(matches!(
-            model.submit(&ceiling, 1.0, true),
+            model.submit(&ceiling, Origin::Click, 1.0, CLOCK, true),
             Outcome::Send(..)
         ));
     }
@@ -2021,7 +2070,7 @@ mod tests {
     }
 
     fn send(model: &mut DeviceModel, action: &Action, now: f64) -> RequestId {
-        match model.submit(action, now, false) {
+        match model.submit(action, Origin::Click, now, CLOCK, false) {
             Outcome::Send(_, request_id) => request_id,
             other => panic!("expected a send, got {other:?}"),
         }
@@ -2104,7 +2153,9 @@ mod tests {
                 zone: Zone::Main,
                 decibels: 5.0,
             },
+            Origin::Click,
             1.0,
+            CLOCK,
             false,
         );
         assert!(matches!(outcome, Outcome::Refused));
@@ -2124,16 +2175,22 @@ mod tests {
             up: true,
         };
         let request_id = send(&mut model, &step, 1.0);
-        assert!(matches!(model.submit(&step, 1.1, false), Outcome::Dropped));
+        assert!(matches!(
+            model.submit(&step, Origin::Click, 1.1, CLOCK, false),
+            Outcome::Dropped
+        ));
         model.on_result(request_id, Ok(()));
-        assert!(matches!(model.submit(&step, 1.2, false), Outcome::Send(..)));
+        assert!(matches!(
+            model.submit(&step, Origin::Click, 1.2, CLOCK, false),
+            Outcome::Send(..)
+        ));
     }
 
     #[test]
     fn set_volume_is_not_dropped_while_pending() {
         let mut model = online_model();
-        let first = model.submit(&set_main_volume(-40.0), 1.0, false);
-        let second = model.submit(&set_main_volume(-39.0), 1.1, false);
+        let first = model.submit(&set_main_volume(-40.0), Origin::Click, 1.0, CLOCK, false);
+        let second = model.submit(&set_main_volume(-39.0), Origin::Click, 1.1, CLOCK, false);
         assert!(matches!(first, Outcome::Send(..)));
         assert!(matches!(second, Outcome::Send(..)));
     }
@@ -2149,9 +2206,15 @@ mod tests {
         let first = send(&mut model, &set_main_volume(-40.0), 1.0);
         let second = send(&mut model, &set_main_volume(-39.0), 1.1);
         model.on_result(first, Ok(()));
-        assert!(matches!(model.submit(&step, 1.2, false), Outcome::Dropped));
+        assert!(matches!(
+            model.submit(&step, Origin::Click, 1.2, CLOCK, false),
+            Outcome::Dropped
+        ));
         model.on_result(second, Ok(()));
-        assert!(matches!(model.submit(&step, 1.3, false), Outcome::Send(..)));
+        assert!(matches!(
+            model.submit(&step, Origin::Click, 1.3, CLOCK, false),
+            Outcome::Send(..)
+        ));
     }
 
     #[test]
@@ -2174,7 +2237,7 @@ mod tests {
         assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
         assert_eq!(model.notice(), None);
         assert!(matches!(
-            model.submit(&mute(Zone::Main), 1.1, false),
+            model.submit(&mute(Zone::Main), Origin::Click, 1.1, CLOCK, false),
             Outcome::Send(..)
         ));
     }
@@ -2236,7 +2299,7 @@ mod tests {
         assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
         assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
         assert!(matches!(
-            model.submit(&mute(Zone::Main), 5.0, false),
+            model.submit(&mute(Zone::Main), Origin::Click, 5.0, CLOCK, false),
             Outcome::Send(..)
         ));
     }
@@ -2278,8 +2341,8 @@ mod tests {
         let mut model = online_model();
         let control = ControlId::Volume(Zone::Main);
         send(&mut model, &set_main_volume(-40.0), 1.0);
-        let second = model.submit(&set_main_volume(-39.0), 1.02, false);
-        let third = model.submit(&set_main_volume(-38.0), 1.04, false);
+        let second = model.submit(&set_main_volume(-39.0), Origin::Click, 1.02, CLOCK, false);
+        let third = model.submit(&set_main_volume(-38.0), Origin::Click, 1.04, CLOCK, false);
         assert!(matches!(second, Outcome::Deferred));
         assert!(matches!(third, Outcome::Deferred));
         assert_eq!(model.pending().in_flight(control), 1);
@@ -2300,13 +2363,13 @@ mod tests {
     #[test]
     fn each_zone_has_its_own_throttle() {
         let mut model = online_model();
-        model.submit(&set_main_volume(-40.0), 1.0, false);
+        model.submit(&set_main_volume(-40.0), Origin::Click, 1.0, CLOCK, false);
         let zone2 = Action::SetVolume {
             zone: Zone::Zone2,
             decibels: -40.0,
         };
         assert!(matches!(
-            model.submit(&zone2, 1.01, false),
+            model.submit(&zone2, Origin::Click, 1.01, CLOCK, false),
             Outcome::Send(..)
         ));
     }
@@ -2314,12 +2377,15 @@ mod tests {
     #[test]
     fn a_deferred_volume_is_checked_again_when_it_is_due() {
         let mut model = online_model();
-        model.submit(&set_main_volume(-40.0), 1.0, false);
+        model.submit(&set_main_volume(-40.0), Origin::Click, 1.0, CLOCK, false);
         let loud = Action::SetVolume {
             zone: Zone::Main,
             decibels: 3.0,
         };
-        assert!(matches!(model.submit(&loud, 1.01, true), Outcome::Deferred));
+        assert!(matches!(
+            model.submit(&loud, Origin::Click, 1.01, CLOCK, true),
+            Outcome::Deferred
+        ));
         assert!(model.tick(1.2, false).is_empty());
         assert!(matches!(model.notice(), Some(Notice::Refused(_))));
         assert_eq!(model.next_deadline(), Some(1.0 + PENDING_TIMEOUT_SECONDS));
@@ -2328,8 +2394,8 @@ mod tests {
     #[test]
     fn a_deferred_volume_is_discarded_when_the_device_cannot_be_controlled() {
         let mut model = online_model();
-        model.submit(&set_main_volume(-40.0), 1.0, false);
-        model.submit(&set_main_volume(-39.0), 1.01, false);
+        model.submit(&set_main_volume(-40.0), Origin::Click, 1.0, CLOCK, false);
+        model.submit(&set_main_volume(-39.0), Origin::Click, 1.01, CLOCK, false);
         model.apply(
             &Event::Connection(ConnectionState::Synchronising),
             no_snapshot,
@@ -2342,15 +2408,15 @@ mod tests {
     #[test]
     fn a_volume_dropped_offline_does_not_count_as_sent() {
         let mut model = online_model();
-        model.submit(&set_main_volume(-40.0), 1.0, false);
-        model.submit(&set_main_volume(-39.0), 1.01, false);
+        model.submit(&set_main_volume(-40.0), Origin::Click, 1.0, CLOCK, false);
+        model.submit(&set_main_volume(-39.0), Origin::Click, 1.01, CLOCK, false);
         model.apply(
             &Event::Connection(ConnectionState::Synchronising),
             no_snapshot,
         );
         model.tick(1.1, false);
         model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
-        let outcome = model.submit(&set_main_volume(-38.0), 1.15, false);
+        let outcome = model.submit(&set_main_volume(-38.0), Origin::Click, 1.15, CLOCK, false);
         assert!(matches!(outcome, Outcome::Send(..)));
     }
 
@@ -2359,14 +2425,14 @@ mod tests {
         let mut model = online_model();
         model.state.main.volume = Some(volume(-30.0));
         let first = send(&mut model, &set_main_volume(-40.0), 1.0);
-        model.submit(&set_main_volume(-39.0), 1.01, false);
+        model.submit(&set_main_volume(-39.0), Origin::Click, 1.01, CLOCK, false);
         model.on_result(first, Ok(()));
         let step = Action::StepVolume {
             zone: Zone::Main,
             up: true,
         };
         assert!(matches!(
-            model.submit(&step, 1.02, false),
+            model.submit(&step, Origin::Click, 1.02, CLOCK, false),
             Outcome::Send(..)
         ));
         assert!(model.tick(1.2, false).is_empty());
@@ -2380,11 +2446,11 @@ mod tests {
             on: true,
         };
         assert!(matches!(
-            model.submit(&mute(Zone::Main), 1.0, false),
+            model.submit(&mute(Zone::Main), Origin::Click, 1.0, CLOCK, false),
             Outcome::Send(..)
         ));
         assert!(matches!(
-            model.submit(&power, 1.0, false),
+            model.submit(&power, Origin::Click, 1.0, CLOCK, false),
             Outcome::Send(..)
         ));
     }
@@ -2397,7 +2463,7 @@ mod tests {
             no_snapshot,
         );
         assert!(matches!(
-            model.submit(&mute(Zone::Main), 1.0, false),
+            model.submit(&mute(Zone::Main), Origin::Click, 1.0, CLOCK, false),
             Outcome::Dropped
         ));
         assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
@@ -2491,5 +2557,226 @@ mod tests {
         assert!(model.awaits_speaker_map());
         model.apply(&Event::SpeakerMapExpected(false), || snapshot.clone());
         assert!(!model.awaits_speaker_map());
+    }
+
+    const CLOCK: &str = "12:00:00";
+
+    fn entries(model: &DeviceModel) -> Vec<&Entry> {
+        model.history().entries().collect()
+    }
+
+    fn zone_mut(state: &mut ReceiverState, zone: Zone) -> &mut denon_core::ZoneState {
+        match zone {
+            Zone::Main => &mut state.main,
+            Zone::Zone2 => &mut state.zone2,
+        }
+    }
+
+    #[test]
+    fn a_confirmed_change_files_one_entry() {
+        let mut model = online_model();
+        model.state.main.muted = Some(false);
+        let request = send(&mut model, &mute(Zone::Main), 1.0);
+        assert!(entries(&model).is_empty(), "nothing before the answer");
+        model.state.main.muted = Some(true);
+        model.tick(1.5, false);
+        model.on_result(request, Ok(()));
+
+        let entries = entries(&model);
+        assert_eq!(entries.len(), 1);
+        let entry = entries[0];
+        assert_eq!(entry.kind, EntryKind::Change);
+        assert_eq!(entry.clock, CLOCK);
+        assert_eq!(entry.at, 1.5);
+        let change = &entry.changes[0];
+        assert_eq!(change.action, mute(Zone::Main));
+        assert_eq!(change.before, Some(Reported::Flag(false)));
+        assert_eq!(change.after, Some(Reported::Flag(true)));
+        assert_eq!(
+            change.restore,
+            Restore::Set(vec![Action::Mute {
+                zone: Zone::Main,
+                muted: false
+            }])
+        );
+    }
+
+    #[test]
+    fn a_refused_change_files_nothing() {
+        let unconfirmed = Error::Unconfirmed {
+            command: "MUON".to_owned(),
+        };
+        for error in [unconfirmed, Error::DeviceReported("4".to_owned())] {
+            let mut model = online_model();
+            model.state.main.muted = Some(false);
+            let request = send(&mut model, &mute(Zone::Main), 1.0);
+            model.on_result(request, Err(error));
+            assert!(entries(&model).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_change_dropped_as_already_set_files_nothing() {
+        let mut model = online_model();
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        let action = Action::SoundMode(KnownSoundMode::Stereo);
+        let outcome = model.submit(&action, Origin::Click, 1.0, CLOCK, false);
+        assert_eq!(outcome, Outcome::Dropped);
+        model.tick(2.0, false);
+        assert!(entries(&model).is_empty());
+    }
+
+    #[test]
+    fn an_expired_request_files_nothing() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-35.0));
+        let expired = send(&mut model, &set_main_volume(-30.0), 0.0);
+        model.tick(PENDING_TIMEOUT_SECONDS + 0.1, false);
+        model.on_result(expired, Ok(()));
+        assert!(entries(&model).is_empty());
+
+        model.state.main.volume = Some(volume(-32.0));
+        let request = send(&mut model, &set_main_volume(-25.0), 10.0);
+        model.state.main.volume = Some(volume(-25.0));
+        model.on_result(request, Ok(()));
+        let entries = entries(&model);
+        assert_eq!(entries.len(), 1);
+        let change = &entries[0].changes[0];
+        assert_eq!(change.before, Some(Reported::Volume(volume(-32.0))));
+        assert_eq!(change.after, Some(Reported::Volume(volume(-25.0))));
+    }
+
+    #[test]
+    fn a_volume_drag_is_one_entry_from_before_the_drag() {
+        for zone in [Zone::Main, Zone::Zone2] {
+            let mut model = online_model();
+            zone_mut(&mut model.state, zone).power = Some(true);
+            zone_mut(&mut model.state, zone).volume = Some(volume(-35.0));
+            let drag = |decibels| Action::SetVolume { zone, decibels };
+            let first = send(&mut model, &drag(-34.0), 0.0);
+            let deferred = model.submit(&drag(-32.0), Origin::Click, 0.05, CLOCK, false);
+            assert_eq!(deferred, Outcome::Deferred, "{zone:?}");
+            let flushed = model.tick(0.1, false);
+            assert_eq!(flushed.len(), 1, "{zone:?}");
+            let second = flushed[0].0;
+            let third = send(&mut model, &drag(-30.0), 0.3);
+            for (request, decibels) in [(first, -34.0), (second, -32.0), (third, -30.0)] {
+                zone_mut(&mut model.state, zone).volume = Some(volume(decibels));
+                model.on_result(request, Ok(()));
+            }
+
+            let entries = entries(&model);
+            assert_eq!(entries.len(), 1, "{zone:?}");
+            let change = &entries[0].changes[0];
+            assert_eq!(
+                change.before,
+                Some(Reported::Volume(volume(-35.0))),
+                "{zone:?}"
+            );
+            assert_eq!(
+                change.after,
+                Some(Reported::Volume(volume(-30.0))),
+                "{zone:?}"
+            );
+            assert_eq!(change.restore, Restore::Set(vec![drag(-35.0)]), "{zone:?}");
+        }
+    }
+
+    const INPUTS_APPLIED: [KnownSource; 3] =
+        [KnownSource::BluRay, KnownSource::Game1, KnownSource::Aux2];
+
+    /// Sends one level change per source as one Inputs apply; `refused` names the answers that
+    /// fail. The batch is closed once the last change is sent and before it is answered.
+    fn apply_inputs(model: &mut DeviceModel, refused: [bool; 3]) {
+        for source in INPUTS_APPLIED {
+            let info = denon_core::SourceInfo {
+                level: Some(0),
+                ..Default::default()
+            };
+            model.state.sources.insert(source.token().to_owned(), info);
+        }
+        let batch = model.begin_history_batch();
+        for (index, source) in INPUTS_APPLIED.into_iter().enumerate() {
+            let action = Action::SetSourceValue {
+                source,
+                value: InputValue::Level(3),
+            };
+            let now = index as f64;
+            let outcome = model.submit(&action, Origin::Batch(batch), now, CLOCK, false);
+            let Outcome::Send(_, request) = outcome else {
+                panic!("expected a send, got {outcome:?}");
+            };
+            let last = index == INPUTS_APPLIED.len() - 1;
+            if last {
+                model.close_history_batch(batch);
+            }
+            assert!(entries(model).is_empty(), "filed before the last answer");
+            if refused[index] {
+                model.on_result(request, Err(Error::DeviceReported("4".to_owned())));
+                continue;
+            }
+            let info = model.state.sources.get_mut(source.token()).unwrap();
+            info.level = Some(3);
+            model.on_result(request, Ok(()));
+        }
+    }
+
+    #[test]
+    fn an_inputs_apply_is_one_entry() {
+        let mut model = online_model();
+        apply_inputs(&mut model, [false; 3]);
+        let filed = entries(&model);
+        assert_eq!(filed.len(), 1);
+        assert_eq!(filed[0].changes.len(), 3);
+        assert_eq!(
+            filed[0].changes[0].restore,
+            Restore::Set(vec![Action::SetSourceValue {
+                source: KnownSource::BluRay,
+                value: InputValue::Level(0)
+            }])
+        );
+
+        let mut model = online_model();
+        apply_inputs(&mut model, [false, true, false]);
+        let filed = entries(&model);
+        assert_eq!(filed.len(), 1);
+        assert_eq!(filed[0].changes.len(), 2);
+
+        let mut model = online_model();
+        apply_inputs(&mut model, [true; 3]);
+        assert!(entries(&model).is_empty());
+    }
+
+    #[test]
+    fn each_receiver_keeps_its_own_history() {
+        let mut living_room = online_model();
+        let mut studio = DeviceModel::from_snapshot("Studio", snapshot(ConnectionState::Online, 2));
+        living_room.state.main.muted = Some(false);
+        studio.state.main.muted = Some(false);
+        let request = send(&mut living_room, &mute(Zone::Main), 1.0);
+        living_room.state.main.muted = Some(true);
+        living_room.on_result(request, Ok(()));
+        assert_eq!(entries(&living_room).len(), 1);
+        assert!(entries(&studio).is_empty());
+    }
+
+    #[test]
+    fn a_factory_reset_is_listed_not_reversible() {
+        let mut model = online_model();
+        model.record_action(3.0, CLOCK, Text::HistoryNamesReset);
+        let entries = entries(&model);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].kind, EntryKind::Action);
+        assert_eq!(model.history().newest_to_undo(), None);
+        let rows = model
+            .history()
+            .rows(Language::German, VolumeScale::Decibels, &model);
+        assert_eq!(rows[0].label, "Quellnamen zurückgesetzt");
+        assert_eq!(rows[0].time, CLOCK);
+        assert_eq!(rows[0].values, "");
+        assert_eq!(
+            rows[0].undo,
+            Err("Der vorherige Stand wird nicht gemerkt".to_owned())
+        );
     }
 }
