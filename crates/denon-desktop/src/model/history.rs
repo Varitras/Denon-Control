@@ -1056,6 +1056,30 @@ mod tests {
     }
 
     #[test]
+    fn the_reasons_start_with_a_capital_in_both_languages() {
+        let mut history = History::default();
+        file(
+            &mut history,
+            0.0,
+            Change {
+                restore: Restore::Unknown,
+                before: None,
+                ..volume_change(-35.0, -30.0)
+            },
+        );
+        let undone = file(&mut history, 10.0, mute_change(true));
+        history.mark_undone(undone);
+        for language in [Language::German, Language::English] {
+            for row in history.rows(language, VolumeScale::Decibels, &model()) {
+                let Err(reason) = row.undo else {
+                    panic!("a reason is expected");
+                };
+                assert!(reason.chars().next().unwrap().is_uppercase(), "{reason}");
+            }
+        }
+    }
+
+    #[test]
     fn an_unknown_before_has_no_undo() {
         let mut history = History::default();
         file(

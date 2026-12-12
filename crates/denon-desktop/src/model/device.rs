@@ -3328,6 +3328,124 @@ mod tests {
         assert!(entries(&studio).is_empty());
     }
 
+    fn first_row(model: &DeviceModel, language: Language) -> crate::model::history::HistoryRow {
+        model
+            .history_rows(language, VolumeScale::Decibels)
+            .remove(0)
+    }
+
+    #[test]
+    fn a_running_sleep_timer_has_its_own_reason() {
+        let mut model = online_model();
+        model.state.main.sleep = Some(denon_core::SleepTimer::Minutes(45));
+        confirm(
+            &mut model,
+            &Action::Sleep {
+                zone: Zone::Main,
+                minutes: None,
+            },
+            1.0,
+        );
+        assert_eq!(
+            first_row(&model, Language::German).undo,
+            Err("Ein laufender Sleep-Timer lässt sich nicht zurücksetzen".to_owned())
+        );
+        assert_eq!(
+            first_row(&model, Language::English).undo,
+            Err("A running sleep timer cannot be set back".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_quick_select_row_names_its_slot() {
+        let mut model = online_model();
+        confirm(&mut model, &Action::QuickSelect(2), 1.0);
+        assert_eq!(first_row(&model, Language::German).label, "Schnellwahl 2");
+        assert_eq!(first_row(&model, Language::English).label, "Quick select 2");
+    }
+
+    #[test]
+    fn a_zone2_quick_select_row_names_its_slot() {
+        let mut model = online_model();
+        confirm(&mut model, &Action::Zone2QuickSelect(3), 1.0);
+        assert_eq!(
+            first_row(&model, Language::English).label,
+            "Quick select 3 Zone 2"
+        );
+    }
+
+    #[test]
+    fn a_speaker_distance_row_shows_the_unit_of_the_setup_window() {
+        let mut model = online_model();
+        let channel = denon_core::KnownChannel::FrontLeft;
+        model
+            .state
+            .speaker_setup
+            .distances
+            .insert(denon_core::Channel::Known(channel), 360);
+        model.speaker_setup_details = Some(SpeakerSetupDetails::Read(SpeakerSetupRead {
+            layout: Some(denon_core::SpeakerLayout {
+                unit: denon_core::DistanceUnit::Metres,
+                maximum_milliseconds: 50,
+                channels: vec![channel],
+            }),
+            answered: Vec::new(),
+        }));
+        confirm(
+            &mut model,
+            &Action::SpeakerDistance { channel, raw: 390 },
+            1.0,
+        );
+        assert_eq!(
+            first_row(&model, Language::English).values,
+            "3.60 m → 3.90 m"
+        );
+        assert_eq!(
+            first_row(&model, Language::German).values,
+            "3,60 m → 3,90 m"
+        );
+    }
+
+    #[test]
+    fn a_reset_is_listed_as_requested_not_as_done() {
+        use crate::model::inputs::reset_history_text;
+        let cases = [
+            (
+                denon_core::InputDefaults::Names,
+                "Zurücksetzen der Quellnamen angefordert",
+                "Source name reset requested",
+            ),
+            (
+                denon_core::InputDefaults::Assignment,
+                "Zurücksetzen der Anschlüsse angefordert",
+                "Connector reset requested",
+            ),
+        ];
+        for (defaults, german, english) in cases {
+            let mut model = online_model();
+            model.record_action(3.0, CLOCK, reset_history_text(defaults));
+            assert_eq!(first_row(&model, Language::German).label, german);
+            assert_eq!(first_row(&model, Language::English).label, english);
+        }
+    }
+
+    #[test]
+    fn the_not_connected_reason_starts_with_a_capital() {
+        let mut model = online_model();
+        model.state.main.muted = Some(false);
+        confirm(&mut model, &mute(Zone::Main), 1.0);
+        model.apply(&Event::Connection(ConnectionState::Disconnected), || {
+            snapshot(ConnectionState::Disconnected, 1)
+        });
+        for language in [Language::German, Language::English] {
+            let Err(reason) = first_row(&model, language).undo else {
+                panic!("offline entry offers undo");
+            };
+            let first = reason.chars().next().unwrap();
+            assert!(first.is_uppercase(), "{reason}");
+        }
+    }
+
     #[test]
     fn a_factory_reset_is_listed_not_reversible() {
         let mut model = online_model();
