@@ -650,7 +650,8 @@ impl DeviceModel {
     /// Takes back the entry `entry` with the actions of its plan, through the same checks as a
     /// click. Submits the first action and returns its outcome; `next_undo` sends the others.
     /// The entry counts as undone once the first action is sent, and opens again for whatever
-    /// a refusal or a lost answer leaves. `None` when there is no action.
+    /// a refusal or a lost answer leaves. Without actions (every value is back already) the
+    /// entry is only marked undone and `None` returned.
     pub fn start_undo(
         &mut self,
         entry: u64,
@@ -660,7 +661,10 @@ impl DeviceModel {
         loud: bool,
     ) -> Option<Outcome> {
         let mut left = VecDeque::from(actions);
-        let first = left.pop_front()?;
+        let Some(first) = left.pop_front() else {
+            self.history.mark_undone(entry);
+            return None;
+        };
         let outcome = self.submit(&first, Origin::Undo(entry), now, clock, loud);
         if let Some(request_id) = outcome.request() {
             self.history.mark_undone(entry);
@@ -819,8 +823,11 @@ impl DeviceModel {
             }
         };
         // An undo is one value, not a drag; held back, it would have no request for its undo to
-        // wait on.
+        // wait on. A drag's value still waiting would overwrite it once due.
         let is_undo = matches!(origin, Origin::Undo(_));
+        if is_undo && let Action::SetVolume { zone, .. } = action {
+            self.throttles.entry(*zone).or_default().discard_waiting();
+        }
         if !is_undo && self.throttle_defers(action, now) {
             return Outcome::Deferred;
         }

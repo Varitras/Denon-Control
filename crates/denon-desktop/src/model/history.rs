@@ -61,7 +61,8 @@ pub struct Entry {
 /// What taking back an entry needs first.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UndoPlan {
-    /// The values now are those after the change: the actions go out as they are.
+    /// The values now are those after the change: the actions go out as they are. Empty when
+    /// every value is back already; `start_undo` then only marks the entry undone.
     Send(Vec<Action>),
     /// Some value changed since, or is not known: one line per such change, asked before the
     /// actions go out.
@@ -258,8 +259,9 @@ impl History {
     }
 
     /// Compares each change with the receiver's value now: a value only a setup window reads
-    /// is read first unless `read_done`; a value changed since or unknown is asked about. The
-    /// actions keep the order the changes were filed in.
+    /// is read first unless `read_done`; a value already back at its before is left out; a
+    /// value changed since or unknown is asked about. The actions keep the order the changes
+    /// were filed in.
     pub fn plan_undo(
         &self,
         id: u64,
@@ -290,6 +292,11 @@ impl History {
             let read = read_for(&change.key).filter(|_| now.is_none() && !read_done);
             if let Some(read) = read {
                 return UndoPlan::Read(read);
+            }
+            // The receiver drops a set of the value it has, so the undo would never go out.
+            let already_back = now.is_some() && now == change.before;
+            if already_back {
+                continue;
             }
             // Two unknown values are no proof that nothing changed.
             let unchanged = now.is_some() && now == change.after;
