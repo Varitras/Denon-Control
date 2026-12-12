@@ -2,7 +2,8 @@ use std::io::{self, Write};
 
 use chrono::{DateTime, Local, SecondsFormat};
 use denon_core::{
-    Changed, Event, HdmiTelevision, HeosPlayback, SleepTimer, SoundDetailKind, SoundModeMenu, Zone,
+    Changed, Colorimetry, ColourSpace, Event, HdmiSignal, HdmiTelevision, HeosPlayback, InOut,
+    PixelDepth, SleepTimer, SoundDetailKind, SoundModeMenu, Zone,
 };
 
 use super::media::{playback_mode_text, playback_state_name, progress_text};
@@ -185,6 +186,73 @@ fn television_text(television: &HdmiTelevision) -> String {
     parts.join("; ")
 }
 
+fn signal_text(signal: &HdmiSignal) -> String {
+    let rows = [
+        ("hdr", side_texts(&signal.hdr, String::clone)),
+        (
+            "colour_space",
+            side_texts(&signal.colour_space, |space| colour_space_text(*space)),
+        ),
+        (
+            "depth",
+            side_texts(&signal.depth, |depth| depth_text(*depth)),
+        ),
+        (
+            "colorimetry",
+            side_texts(&signal.colorimetry, |colorimetry| {
+                colorimetry_text(*colorimetry)
+            }),
+        ),
+        ("frl", side_texts(&signal.frl, String::clone)),
+    ];
+    let shown: Vec<String> = rows
+        .into_iter()
+        .filter(|(_, sides)| !sides.is_empty())
+        .map(|(name, sides)| format!("{name} {}", sides.join(", ")))
+        .collect();
+    if shown.is_empty() {
+        return "no signal".to_owned();
+    }
+    shown.join("; ")
+}
+
+/// "in X" and "out Y" for the sides the receiver reports.
+fn side_texts<T>(values: &InOut<T>, text: impl Fn(&T) -> String) -> Vec<String> {
+    let input = values
+        .input
+        .as_ref()
+        .map(|value| format!("in {}", text(value)));
+    let output = values
+        .output
+        .as_ref()
+        .map(|value| format!("out {}", text(value)));
+    input.into_iter().chain(output).collect()
+}
+
+fn colour_space_text(space: ColourSpace) -> String {
+    match space {
+        ColourSpace::YCbCr444 => "YCbCr 4:4:4".to_owned(),
+        ColourSpace::Rgb => "RGB".to_owned(),
+        ColourSpace::YCbCr420 => "YCbCr 4:2:0".to_owned(),
+        ColourSpace::Other(code) => format!("code {code}"),
+    }
+}
+
+fn depth_text(depth: PixelDepth) -> String {
+    match depth {
+        PixelDepth::Bits8 => "8 bit".to_owned(),
+        PixelDepth::Bits12 => "12 bit".to_owned(),
+        PixelDepth::Other(code) => format!("code {code}"),
+    }
+}
+
+fn colorimetry_text(colorimetry: Colorimetry) -> String {
+    match colorimetry {
+        Colorimetry::Bt2020 => "BT.2020".to_owned(),
+        Colorimetry::Other(code) => format!("code {code}"),
+    }
+}
+
 fn loaded_text(loaded: bool) -> &'static str {
     if loaded { "loaded" } else { "not loaded" }
 }
@@ -317,7 +385,7 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             None,
             format!("HDMI {}: {}", output.number(), television_text(television)),
         ),
-        Changed::HdmiSignal(signal) => WatchLine::new("hdmi_signal", None, format!("{signal:?}")),
+        Changed::HdmiSignal(signal) => WatchLine::new("hdmi_signal", None, signal_text(signal)),
         Changed::ActiveSpeakers(map) => WatchLine::new("active_speakers", None, map.as_str()),
         Changed::InputChannels(map) => WatchLine::new("input_channels", None, map.as_str()),
         Changed::SourceName { source, name } => {
