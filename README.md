@@ -89,7 +89,7 @@ unreachable). Each receiver's dashboard has these tabs:
 | **Home** | The parts you use most; at first the main zone and the active speakers. |
 | **Listen** | The incoming signal, the main zone, a zone 2 line, sound mode and Dirac slot, what is playing (with cover, progress bar and playback buttons) and the HEOS queue. |
 | **Sound** | Sound mode, Dirac slot, tone, subwoofer and channel levels, Audyssey values and the sound details of the current mode. |
-| **Signal and picture** | Input format, sample rate, channels, resolutions, HDMI and video settings, input signal and active speakers. |
+| **Signal and picture** | Input format, sample rate, channels, resolutions, HDMI and video settings, input signal and active speakers, and the TV and HDMI card. |
 | **Zone 2** | Receivers with a second zone: power, volume, mute, source, quick select, sleep timer and the zone 2 settings. |
 | **Device** | Display brightness, auto standby, Bluetooth transmitter, speaker preset and read-only device settings. |
 
@@ -108,6 +108,11 @@ control.
 - **Inputs…** (device menu): per source the name, which HDMI, digital and analog connector it
   uses, the input mode, whether it is shown in the source list, and its level. Changes are
   collected and sent with **Apply**; the receiver's factory names or connectors can be restored.
+- **TV and HDMI** (Signal and picture tab): what the TV on each HDMI output accepts (HDR formats,
+  features, resolutions with their frame rates), the HDMI signal in and out, and two settings of
+  the playing source: the HDCP version (the copy protection the player uses) and the 4K/8K
+  format; for TV Audio and CD they are only shown. Changing either asks first, because the
+  picture can go black. The card reads again every 30 seconds while it is shown.
   After a name reset the window marks any name that stayed; a connector reset cannot be checked.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations
   and tracks, playlists, and the music sources, with a search where the source offers one. The
