@@ -8405,3 +8405,38 @@ fn hdmi_hiding_the_card_and_its_items() {
     assert!(harness.query_by_label("TV on HDMI 1").is_none());
     assert!(harness.query_by_label("4K/8K format (Blu-ray)").is_none());
 }
+
+/// A chip that did not fit the line broke inside its frame, one letter per line ("VR" / "R").
+#[test]
+fn hdmi_chips_break_between_not_inside() {
+    for size in [WIDE, SMALLEST_WINDOW] {
+        let mut harness = harness_on(
+            Text::TabSignal,
+            vec![hdmi_device(hdmi_state(), hdmi_read_offered())],
+            size,
+        );
+        harness.get_by_label("40Gbps").scroll_to_me();
+        harness.run_steps(SETTLE_FRAMES);
+        let line = harness.get_by_label("HDR10").rect().height();
+        for chip in ["VRR", "ALLM", "40Gbps"] {
+            let height = harness.get_by_label(chip).rect().height();
+            assert!(
+                height <= line + SAME_LINE,
+                "{size:?}: {chip} is {height} high"
+            );
+        }
+    }
+}
+
+/// With words as labels the chips followed their group word right to left, HLG first.
+#[test]
+fn hdmi_text_label_chips_keep_their_order() {
+    let text_state = format!("{RECEIVER_TABS_STATE}\n[appearance]\nlabels = \"text\"\n");
+    let devices = vec![hdmi_device(hdmi_state(), hdmi_read_offered())];
+    let mut harness = harness_with_state_for(devices, &text_state);
+    open_tab(&mut harness, Text::TabSignal);
+    let left = |label: &str| harness.get_by_label(label).rect().left();
+    assert!(left("HDR10") < left("Dolby Vision"));
+    assert!(left("Dolby Vision") < left("HLG"));
+    assert!(left("eARC") < left("ALLM"));
+}
