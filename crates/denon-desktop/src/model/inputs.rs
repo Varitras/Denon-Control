@@ -388,23 +388,31 @@ impl InputWindow {
         answered > self.opened_after
     }
 
-    /// Called every frame with the number of the answered read and the rows as the receiver
-    /// reports them now; returns the change to send next. A new read starts the draft again,
-    /// drops the notes and whatever was not sent yet (it was made against other values), and
-    /// checks a reset sent before it.
-    pub fn follow(
+    /// Called every frame, before the window is drawn, with the number of the answered read and
+    /// the rows as the receiver reports them now. A new read starts the draft again, drops the
+    /// notes and whatever was not sent yet (it was made against other values), and checks a
+    /// reset sent before it.
+    pub fn follow(&mut self, answered: u64, current: &[InputRow]) {
+        if self.draft_read == Some(answered) {
+            return;
+        }
+        self.notes.clear();
+        self.unverified_reset = None;
+        self.check_reset(answered, current);
+        self.draft = Some(InputDraft::new(current.to_vec()));
+        self.draft_read = Some(answered);
+        self.end_apply();
+    }
+
+    /// Called every frame once the window and its question are handled; returns the change of
+    /// Apply to send next. Nothing new goes out while a question is open: the user may be about
+    /// to stop, and the answer comes first.
+    pub fn advance(
         &mut self,
-        answered: u64,
-        current: Vec<InputRow>,
+        current: &[InputRow],
         is_pending: impl Fn(ControlId) -> bool,
     ) -> Vec<Action> {
-        if self.draft_read != Some(answered) {
-            self.notes.clear();
-            self.unverified_reset = None;
-            self.check_reset(answered, &current);
-            self.draft = Some(InputDraft::new(current));
-            self.draft_read = Some(answered);
-            self.end_apply();
+        if self.question.is_some() {
             return Vec::new();
         }
         let Some(applying) = &mut self.applying else {
@@ -424,11 +432,11 @@ impl InputWindow {
             applying.just_sent = true;
             return vec![action];
         }
-        for key in InputDraft::not_taken(&applying.sent, &current) {
+        for key in InputDraft::not_taken(&applying.sent, current) {
             self.notes.insert(key, InputNote::NotTaken);
         }
         self.end_apply();
-        self.draft = Some(InputDraft::new(current));
+        self.draft = Some(InputDraft::new(current.to_vec()));
         Vec::new()
     }
 
@@ -437,8 +445,12 @@ impl InputWindow {
     }
 
     /// Whether Apply's next step needs another frame: the app draws only on demand, and only an
-    /// answer from the receiver wakes it, so a step that waits for nothing must ask for one.
+    /// answer from the receiver wakes it, so a step that waits for nothing must ask for one. An
+    /// open question holds the steps until the user answers it.
     pub fn needs_frame(&self, is_pending: impl Fn(ControlId) -> bool) -> bool {
+        if self.question.is_some() {
+            return false;
+        }
         self.applying.as_ref().is_some_and(|applying| {
             let last_pending = applying
                 .sent
@@ -448,29 +460,42 @@ impl InputWindow {
         })
     }
 
-    /// The first change to send; the others follow one by one from `follow`. Edits of values
-    /// the receiver changed meanwhile are dropped with a note.
-    pub fn apply(&mut self, current: &[InputRow]) -> Vec<Action> {
+    /// Starts sending the draft; `advance` hands out its changes one by one, the first in the
+    /// same frame. Edits of values the receiver changed meanwhile are dropped with a note.
+    pub fn apply(&mut self, current: &[InputRow]) {
         let Some(draft) = &self.draft else {
-            return Vec::new();
+            return;
         };
         let plan = draft.plan(current);
         self.notes.clear();
         for key in &plan.stale {
             self.notes.insert(*key, InputNote::ChangedOnReceiver);
         }
-        let mut waiting: VecDeque<(FieldKey, Action)> = plan.actions.into();
-        let first = waiting.pop_front();
-        let sent: Vec<(FieldKey, Action)> = first.into_iter().collect();
-        let actions = sent.iter().map(|(_, action)| action.clone()).collect();
         self.end_apply();
         self.applying = Some(Applying {
-            waiting,
-            sent,
-            just_sent: true,
+            waiting: plan.actions.into(),
+            sent: Vec::new(),
+            just_sent: false,
             history_batch: None,
         });
-        actions
+    }
+
+    /// The user asked to close: while Apply sends, the Stop question opens, with edits not
+    /// applied the Discard question; returns whether the window closes now.
+    pub fn ask_to_close(&mut self) -> bool {
+        let has_changes = self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.changes_count() > 0);
+        if self.is_applying() {
+            self.question = Some(InputQuestion::Stop);
+            return false;
+        }
+        if has_changes {
+            self.question = Some(InputQuestion::Discard);
+            return false;
+        }
+        true
     }
 
     /// The history batch token of the apply in progress, taken from `next_token` the first
@@ -835,18 +860,19 @@ mod tests {
     fn apply_asks_for_frames_only_while_nothing_is_pending() {
         let rows = || input_rows(&state(), Some(&page()));
         let mut window = InputWindow::opened_after(0);
-        let _ = window.follow(1, rows(), |_| false);
+        window.follow(1, &rows());
         assert!(!window.needs_frame(|_| false), "not applying");
         if let Some(draft) = window.draft.as_mut() {
             draft.set(AUX2, InputValue::Level(2)).unwrap();
         }
-        let sent = window.apply(&rows());
+        window.apply(&rows());
+        let sent = window.advance(&rows(), |_| false);
         assert_eq!(sent.len(), 1);
         assert!(
             window.needs_frame(|_| true),
             "the frame it was handed out in"
         );
-        let _ = window.follow(1, rows(), |_| true);
+        let _ = window.advance(&rows(), |_| true);
         assert!(!window.needs_frame(|_| true), "waiting for the answer");
         assert!(window.needs_frame(|_| false), "answered");
     }
@@ -856,22 +882,23 @@ mod tests {
         const BATCH: u64 = 7;
         let rows = || input_rows(&state(), Some(&page()));
         let mut window = InputWindow::opened_after(0);
-        let _ = window.follow(1, rows(), |_| false);
+        window.follow(1, &rows());
         assert_eq!(window.history_batch(|| BATCH), None, "not applying");
         if let Some(draft) = window.draft.as_mut() {
             draft.set(AUX2, InputValue::Level(2)).unwrap();
         }
-        let _ = window.apply(&rows());
+        window.apply(&rows());
         assert_eq!(window.history_batch(|| BATCH), Some(BATCH));
         assert_eq!(
             window.history_batch(|| BATCH + 1),
             Some(BATCH),
             "opened once"
         );
-        let _ = window.follow(1, rows(), |_| true);
-        let _ = window.follow(1, rows(), |_| true);
+        assert_eq!(window.advance(&rows(), |_| false).len(), 1);
+        let _ = window.advance(&rows(), |_| true);
+        let _ = window.advance(&rows(), |_| true);
         assert!(window.take_ended_batches().is_empty(), "still unanswered");
-        let _ = window.follow(1, rows(), |_| false);
+        let _ = window.advance(&rows(), |_| false);
         assert_eq!(window.take_ended_batches(), vec![BATCH]);
         assert!(window.take_ended_batches().is_empty(), "handed over once");
     }
@@ -881,15 +908,74 @@ mod tests {
         const BATCH: u64 = 7;
         let rows = || input_rows(&state(), Some(&page()));
         let mut window = InputWindow::opened_after(0);
-        let _ = window.follow(1, rows(), |_| false);
+        window.follow(1, &rows());
         if let Some(draft) = window.draft.as_mut() {
             draft.set(AUX2, InputValue::Level(2)).unwrap();
         }
-        let _ = window.apply(&rows());
+        window.apply(&rows());
         let _ = window.history_batch(|| BATCH);
         window.end_apply();
         assert!(!window.is_applying());
         assert_eq!(window.take_ended_batches(), vec![BATCH]);
+    }
+
+    /// A window that applies new levels for AUX2 and CD and handed out the first, which the
+    /// receiver answered.
+    fn applying_two_levels() -> InputWindow {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &rows);
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+            draft.set(CD, InputValue::Level(2)).unwrap();
+        }
+        window.apply(&rows);
+        assert_eq!(window.advance(&rows, |_| false).len(), 1);
+        let _ = window.advance(&rows, |_| false);
+        window
+    }
+
+    /// The Stop question holds the next change, and asks for no frames, until it is answered;
+    /// "Wait" lets it go out.
+    #[test]
+    fn the_stop_question_holds_the_next_change() {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = applying_two_levels();
+        assert!(!window.ask_to_close(), "Stop is asked first");
+        assert_eq!(window.question, Some(InputQuestion::Stop));
+        assert!(window.advance(&rows, |_| false).is_empty());
+        assert!(!window.needs_frame(|_| false));
+        window.question = None;
+        assert!(window.needs_frame(|_| false));
+        assert_eq!(
+            window.advance(&rows, |_| false).len(),
+            1,
+            "the rest goes out"
+        );
+    }
+
+    /// Stop sends nothing more, also once the question is gone.
+    #[test]
+    fn stop_sends_nothing_more() {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = applying_two_levels();
+        assert!(!window.ask_to_close());
+        window.stop();
+        window.question = None;
+        assert!(window.advance(&rows, |_| false).is_empty());
+    }
+
+    #[test]
+    fn closing_asks_only_with_edits_or_while_applying() {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &rows);
+        assert!(window.ask_to_close(), "nothing to lose");
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        assert!(!window.ask_to_close());
+        assert_eq!(window.question, Some(InputQuestion::Discard));
     }
 
     /// The receiver's names as the page gives them, with AUX2 renamed to "Player".
@@ -903,7 +989,7 @@ mod tests {
     /// A window that has its draft from read 1 and sent the reset after it.
     fn reset_window(defaults: InputDefaults) -> InputWindow {
         let mut window = InputWindow::opened_after(0);
-        let _ = window.follow(1, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(1, &input_rows(&renamed(), Some(&page())));
         window.reset_sent(defaults, 1);
         window
     }
@@ -912,7 +998,7 @@ mod tests {
     #[test]
     fn an_ignored_name_reset_is_reported() {
         let mut window = reset_window(InputDefaults::Names);
-        let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(2, &input_rows(&renamed(), Some(&page())));
         assert_eq!(
             window.notes,
             BTreeMap::from([((AUX2, InputField::Name), InputNote::NotReset)])
@@ -924,10 +1010,10 @@ mod tests {
         let mut state = renamed();
         source_mut(&mut state, CD).name = Some("Turntable".to_owned());
         let mut window = InputWindow::opened_after(0);
-        let _ = window.follow(1, input_rows(&state, Some(&page())), |_| false);
+        window.follow(1, &input_rows(&state, Some(&page())));
         window.reset_sent(InputDefaults::Names, 1);
         source_mut(&mut state, CD).name = Some(CD.token().to_owned());
-        let _ = window.follow(2, input_rows(&state, Some(&page())), |_| false);
+        window.follow(2, &input_rows(&state, Some(&page())));
         assert_eq!(
             window.notes,
             BTreeMap::from([((AUX2, InputField::Name), InputNote::NotReset)])
@@ -939,7 +1025,7 @@ mod tests {
         let mut window = reset_window(InputDefaults::Names);
         let mut state = renamed();
         source_mut(&mut state, AUX2).name = Some(format!("{:<16}", AUX2.token()));
-        let _ = window.follow(2, input_rows(&state, Some(&page())), |_| false);
+        window.follow(2, &input_rows(&state, Some(&page())));
         assert!(window.notes.is_empty(), "{:?}", window.notes);
         assert_eq!(window.unverified_reset, None);
     }
@@ -948,11 +1034,11 @@ mod tests {
     #[test]
     fn only_the_read_after_the_reset_is_checked() {
         let mut window = reset_window(InputDefaults::Names);
-        let _ = window.follow(1, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(1, &input_rows(&renamed(), Some(&page())));
         assert!(window.notes.is_empty());
-        let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(2, &input_rows(&renamed(), Some(&page())));
         assert_eq!(window.notes.len(), 1);
-        let _ = window.follow(3, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(3, &input_rows(&renamed(), Some(&page())));
         assert!(window.notes.is_empty(), "checked once");
     }
 
@@ -961,7 +1047,7 @@ mod tests {
     #[test]
     fn a_name_reset_without_the_page_is_reported_as_unverified() {
         let mut window = reset_window(InputDefaults::Names);
-        let _ = window.follow(2, input_rows(&renamed(), None), |_| false);
+        window.follow(2, &input_rows(&renamed(), None));
         assert!(window.notes.is_empty());
         assert_eq!(window.unverified_reset, Some(InputDefaults::Names));
     }
@@ -970,10 +1056,10 @@ mod tests {
     #[test]
     fn an_assignment_reset_is_reported_as_unverified() {
         let mut window = reset_window(InputDefaults::Assignment);
-        let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(2, &input_rows(&renamed(), Some(&page())));
         assert_eq!(window.unverified_reset, Some(InputDefaults::Assignment));
         assert!(window.notes.is_empty());
-        let _ = window.follow(3, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(3, &input_rows(&renamed(), Some(&page())));
         assert_eq!(window.unverified_reset, None, "until the next read");
     }
 }

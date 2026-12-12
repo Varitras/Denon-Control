@@ -61,21 +61,12 @@ pub fn show(
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(MODAL_WIDTH.min(room.x));
-            content(ui, language, model, window, room.y, &mut response)
+            content(ui, language, model, window, room.y)
         });
-    let asked_to_close = modal.inner || modal.should_close();
-    if asked_to_close {
-        let has_changes = window
-            .draft
-            .as_ref()
-            .is_some_and(|draft| draft.changes_count() > 0);
-        if window.is_applying() {
-            window.question = Some(InputQuestion::Stop);
-        } else if has_changes {
-            window.question = Some(InputQuestion::Discard);
-        } else {
-            response.closed = true;
-        }
+    let should_close = modal.should_close();
+    let drawn = modal.inner;
+    if drawn.close_asked || should_close {
+        response.closed = window.ask_to_close();
     }
     // A reset asked for while online is not confirmed once the receiver is unreachable.
     let reset_asked = matches!(window.question, Some(InputQuestion::Defaults(_)));
@@ -86,19 +77,38 @@ pub fn show(
     if let Some(defaults) = response.defaults {
         window.reset_sent(defaults, model.input_setup_reads());
     }
+    // Only after the close request and the question: a Stop asked or confirmed in this frame
+    // comes before the next change.
+    let Some(current) = drawn.current.filter(|_| !response.closed) else {
+        return response;
+    };
+    let is_pending = |control| model.pending().is_pending(control);
+    response.actions = window.advance(&current, is_pending);
+    if window.needs_frame(is_pending) {
+        ctx.request_repaint();
+    }
     response
 }
 
-/// The receiver's name, its sources, their notes and the buttons. Returns whether the user asked
-/// to close.
+/// What the window's content reports for one frame.
+struct Drawn {
+    close_asked: bool,
+    /// The rows as the receiver reports them, once the window's own read answered.
+    current: Option<Vec<InputRow>>,
+}
+
+/// The receiver's name, its sources, their notes and the buttons.
 fn content(
     ui: &mut Ui,
     language: Language,
     model: &DeviceModel,
     window: &mut InputWindow,
     height: f32,
-    response: &mut InputsResponse,
-) -> bool {
+) -> Drawn {
+    let without_rows = |close_asked| Drawn {
+        close_asked,
+        current: None,
+    };
     let top = ui.min_rect().top();
     ui.strong(&model.name);
     ui.add_space(SECTION_GAP);
@@ -107,22 +117,16 @@ fn content(
         Some(InputSetupDetails::Read(read)) if own => read,
         Some(InputSetupDetails::Failed) if own => {
             ui.label(tr(language, Text::InputsUnavailable));
-            return close_button(ui, language);
+            return without_rows(close_button(ui, language));
         }
         _ => {
             ui.label(tr(language, Text::InputsReading));
-            return close_button(ui, language);
+            return without_rows(close_button(ui, language));
         }
     };
     let page = read.page.as_ref();
     let current = input_rows(&model.state, page);
-    let next = window.follow(model.input_setup_answered(), current.clone(), |control| {
-        model.pending().is_pending(control)
-    });
-    response.actions.extend(next);
-    if window.needs_frame(|control| model.pending().is_pending(control)) {
-        ui.ctx().request_repaint();
-    }
+    window.follow(model.input_setup_answered(), &current);
     if page.is_none() {
         notice_line(ui, tr(language, Text::InputsNoPage));
     }
@@ -159,11 +163,14 @@ fn content(
         });
     ui.add_space(SECTION_GAP);
     let online = model.can_control();
-    let close = footer(ui, language, page, online, &current, window, response);
+    let close_asked = footer(ui, language, page, online, &current, window);
     let whole = ui.min_rect().bottom() - top;
     let others = whole - list.inner_rect.height();
     ui.data_mut(|data| data.insert_temp(others_id, others));
-    close
+    Drawn {
+        close_asked,
+        current: Some(current),
+    }
 }
 
 fn close_button(ui: &mut Ui, language: Language) -> bool {
@@ -509,7 +516,6 @@ fn footer(
     online: bool,
     current: &[InputRow],
     window: &mut InputWindow,
-    response: &mut InputsResponse,
 ) -> bool {
     let Some(draft) = window.draft.as_ref() else {
         return false;
@@ -536,7 +542,7 @@ fn footer(
             .add_enabled(can_apply, egui::Button::new(tr(language, Text::Apply)))
             .clicked()
         {
-            response.actions = window.apply(current);
+            window.apply(current);
         }
         close = ui.button(tr(language, Text::Cancel)).clicked();
     });
