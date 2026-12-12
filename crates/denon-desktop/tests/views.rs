@@ -8204,6 +8204,102 @@ fn an_edit_survives_the_read_after_a_reconnect() {
     );
 }
 
+/// A second control renamed AUX2 while Apply's earlier change was pending; Apply still wrote
+/// its own name over it, without the note that the receiver changed the value.
+#[test]
+fn a_value_changed_on_the_receiver_during_apply_is_not_written() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    type_name(&mut harness, "CD", "Disc");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.step();
+    let first = harness.state_mut().actions.remove(0).1;
+    assert!(
+        matches!(
+            first,
+            Action::SetSourceValue {
+                source: KnownSource::Cd,
+                ..
+            }
+        ),
+        "{first:?}"
+    );
+    let model = &mut harness.state_mut().devices[0];
+    let Outcome::Send(_, request) = model.submit(&first, Origin::Click, 0.0, CLOCK, false) else {
+        panic!("the first change goes out");
+    };
+    harness.run_steps(SETTLE_FRAMES);
+    let model = &mut harness.state_mut().devices[0];
+    model.state.sources.get_mut("AUX2").expect("AUX2").name = Some("Another".to_owned());
+    model.state.sources.get_mut("CD").expect("CD").name = Some("Disc".to_owned());
+    model.on_result(request, Ok(()));
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.state().actions.is_empty(),
+        "{:?}",
+        harness.state().actions
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsChangedOnReceiver))
+            .is_some()
+    );
+}
+
+/// A second control set CD's level while the undo's first level was on its way; the undo
+/// still sent CD back to 0 dB without asking.
+#[test]
+fn a_value_changed_during_an_undo_asks_again() {
+    let mut model = with_inputs(true);
+    for source in [KnownSource::Aux2, KnownSource::Cd] {
+        let action = Action::SetSourceValue {
+            source,
+            value: InputValue::Level(3),
+        };
+        let request = model
+            .submit(&action, Origin::Batch(1), 0.0, CLOCK, false)
+            .request()
+            .expect("sent");
+        model
+            .state
+            .sources
+            .get_mut(source.token())
+            .expect("source")
+            .level = Some(3);
+        model.on_result(request, Ok(()));
+    }
+    model.close_history_batch(1);
+    let mut harness = harness(vec![model], WIDE);
+    press_ctrl_z(&mut harness);
+    let read = start_source_read(&mut harness);
+    answer_source_read(&mut harness, read, 3);
+    let (_, actions, first) = harness.state_mut().undos.pop().expect("an undo");
+    assert_eq!(actions.len(), 2);
+    let first = first.and_then(|outcome| outcome.request()).expect("sent");
+    let model = &mut harness.state_mut().devices[0];
+    model.state.sources.get_mut("CD").expect("CD").level = Some(6);
+    model.on_result(first, Ok(()));
+    let next = model.next_undo(1.0, CLOCK, false);
+    assert_eq!(
+        next, None,
+        "CD changed: nothing more without a new decision"
+    );
+    harness.run_steps(SETTLE_FRAMES);
+    let read = start_source_read(&mut harness);
+    answer_source_read(&mut harness, read, 0);
+    assert!(
+        harness
+            .query_by_label_contains(english(Text::HistoryChangedSince))
+            .is_some(),
+        "the undo asks again"
+    );
+    assert!(
+        harness.state().undos.is_empty(),
+        "nothing sent before the answer"
+    );
+}
+
 /// A reset confirmed after the connection dropped still went out.
 #[test]
 fn a_reset_is_not_confirmed_while_the_receiver_is_unreachable() {
