@@ -938,6 +938,7 @@ dependencies = [
 name = "denon-desktop"
 version = "0.0.0"
 dependencies = [
+ "chrono",
  "denon-core",
  "denon-desktop",
  "eframe",

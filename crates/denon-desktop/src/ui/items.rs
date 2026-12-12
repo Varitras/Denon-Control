@@ -6,6 +6,7 @@ use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
 
 use super::cover::cover;
 use super::customise::Edit;
+use super::hdmi;
 use super::playback::PlaybackPart;
 use super::theme::RADIUS_WINDOW;
 use super::theme::Tokens;
@@ -405,7 +406,19 @@ pub fn draw_item(
         ItemId::Dimmer => device_settings::dimmer_row(ui, model, language, actions),
         ItemId::AutoStandby => device_settings::auto_standby_row(ui, model, language, actions),
         ItemId::DiracFilter | ItemId::SignalChip(_) | ItemId::EcoChip => {}
-        ItemId::HdmiTelevision | ItemId::HdmiSignal(_) | ItemId::HdmiSetting(_) => {}
+        // Each part of the card reports itself drawn, so the app can ask for a due read.
+        ItemId::HdmiTelevision => {
+            hdmi::television(ui, model, language);
+            actions.push(Action::RefreshHdmi);
+        }
+        ItemId::HdmiSignal(row) => {
+            hdmi::signal_row(ui, model, language, *row);
+            actions.push(Action::RefreshHdmi);
+        }
+        ItemId::HdmiSetting(kind) => {
+            hdmi::setting_row(ui, model, language, *kind, actions);
+            actions.push(Action::RefreshHdmi);
+        }
     }
 }
 

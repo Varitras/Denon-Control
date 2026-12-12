@@ -1091,7 +1091,7 @@ fn combo_value_in_row(harness: &Harness<'_, Fixture>, row_label: &str) -> Option
 fn has_combo_in_row(harness: &Harness<'_, Fixture>, row_label: &str) -> bool {
     let row = harness.get_by_label(row_label).rect();
     harness
-        .get_all_by_role(Role::ComboBox)
+        .query_all_by_role(Role::ComboBox)
         .any(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
 }
 
