@@ -408,12 +408,44 @@ mod tests {
 
     use chrono::TimeZone;
     use denon_core::{
-        Availability, ChannelLevel, ConnectionState, Connector, ConnectorKind, CrossoverGroup,
-        DeviceDetail, DeviceServices, KnownSoundModeCategory, PlayMode, PlayState, Progress,
-        Repeat, SoundDetail, SoundDetailKind, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry,
-        Source, SpeakerPreset, SpeakerSetupLine, Volume, Zone2Channel, Zone2HdmiAudio,
-        Zone2Setting,
+        Availability, ChannelLevel, Colorimetry, ColourSpace, ConnectionState, Connector,
+        ConnectorKind, CrossoverGroup, DeviceDetail, DeviceServices, HdmiSignal, InOut,
+        KnownSoundModeCategory, PixelDepth, PlayMode, PlayState, Progress, Repeat, SoundDetail,
+        SoundDetailKind, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
+        SpeakerPreset, SpeakerSetupLine, Volume, Zone2Channel, Zone2HdmiAudio, Zone2Setting,
     };
+
+    #[test]
+    fn describe_change_hdmi_signal_reads_as_words_not_debug_text() {
+        let signal = HdmiSignal {
+            hdr: InOut {
+                input: Some("HDR10".to_owned()),
+                output: Some("HDR10".to_owned()),
+            },
+            colour_space: InOut {
+                input: Some(ColourSpace::Rgb),
+                output: Some(ColourSpace::YCbCr420),
+            },
+            depth: InOut {
+                input: Some(PixelDepth::Bits12),
+                output: None,
+            },
+            colorimetry: InOut {
+                input: None,
+                output: Some(Colorimetry::Other(9)),
+            },
+            ..HdmiSignal::default()
+        };
+        let line = describe_change(&Changed::HdmiSignal(signal));
+        assert_eq!(line.event, "hdmi_signal");
+        assert_eq!(
+            line.value,
+            "hdr in HDR10, out HDR10; colour_space in RGB, out YCbCr 4:2:0; \
+             depth in 12 bit; colorimetry out code 9"
+        );
+        let silent = describe_change(&Changed::HdmiSignal(HdmiSignal::default()));
+        assert_eq!(silent.value, "no signal");
+    }
 
     #[test]
     fn describe_change_source_setup() {
