@@ -696,7 +696,9 @@ fn hdmi_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let now: Vec<ItemId> = blocks.chain(settings).collect();
     let items = match scope {
         LayoutScope::Now => now,
-        LayoutScope::Possible | LayoutScope::NowAndPossible => with_missing(now, every_hdmi_item()),
+        // Every part in the card's own order: appended, a greyed-out signal row would stand
+        // after the settings.
+        LayoutScope::Possible | LayoutScope::NowAndPossible => every_hdmi_item().collect(),
     };
     Section::new(SectionId::Hdmi, items)
 }
