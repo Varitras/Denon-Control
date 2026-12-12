@@ -4,8 +4,8 @@
 //! header keep the language switch.
 
 use eframe::egui::{
-    Align, Button, Color32, Context, Id, IntoAtoms, Layout, Modal, Response, RichText, Role,
-    TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText, containers::menu::MenuButton,
+    Align, Button, Color32, Context, Frame, Id, IntoAtoms, Layout, Modal, Response, RichText, Role,
+    ScrollArea, TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText, containers::menu::MenuButton,
 };
 
 use super::theme::{Tokens, labels};
@@ -24,6 +24,8 @@ const CUSTOMISE_DEFAULT_CONFIRMATION_ID: &str = "customise-default-confirmation"
 /// A label-only modal is as wide as its text; this keeps the question readable.
 const CONFIRMATION_MINIMUM_WIDTH: f32 = 320.0;
 const CONFIRMATION_BUTTON_GAP: f32 = 12.0;
+/// Room kept between the question's frame and the edge of the app window.
+const CONFIRMATION_SCREEN_GAP: f32 = 8.0;
 /// The header's symbols, larger than the 13 point text: thin outlines read small at text size.
 const HEADER_ICON_SIZE: f32 = 16.0;
 
@@ -444,22 +446,45 @@ pub(crate) struct Question {
 
 /// A yes/cancel modal; closing it counts as cancelled, `None` while it stays open.
 pub(crate) fn confirm(ctx: &Context, language: Language, question: &Question) -> Option<Answer> {
-    let modal = Modal::new(Id::unique(question.id)).show(ctx, |ui| {
-        ui.set_min_width(CONFIRMATION_MINIMUM_WIDTH);
-        ui.label(&question.text);
-        ui.add_space(CONFIRMATION_BUTTON_GAP);
-        ui.horizontal(|ui| {
-            let confirmed = ui.button(tr(language, question.confirm)).clicked();
-            let cancelled = ui.button(tr(language, Text::Cancel)).clicked();
-            if confirmed {
-                return Some(Answer::Confirmed);
-            }
-            cancelled.then_some(Answer::Cancelled)
-        })
-        .inner
-    });
+    let frame = Frame::popup(&ctx.global_style());
+    let room =
+        ctx.content_rect().height() - frame.total_margin().sum().y - 2.0 * CONFIRMATION_SCREEN_GAP;
+    let modal = Modal::new(Id::unique(question.id))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_min_width(CONFIRMATION_MINIMUM_WIDTH);
+            // An undo of many values asks about each one: its text scrolls, the buttons stay in the
+            // window.
+            ScrollArea::vertical()
+                .max_height(question_height(ui, room))
+                .show(ui, |ui| ui.label(&question.text));
+            ui.add_space(CONFIRMATION_BUTTON_GAP);
+            ui.horizontal(|ui| {
+                let confirmed = ui.button(tr(language, question.confirm)).clicked();
+                let cancelled = ui.button(tr(language, Text::Cancel)).clicked();
+                if confirmed {
+                    return Some(Answer::Confirmed);
+                }
+                cancelled.then_some(Answer::Cancelled)
+            })
+            .inner
+        });
     let dismissed = modal.should_close().then_some(Answer::Cancelled);
     modal.inner.or(dismissed)
+}
+
+/// The height the question's text may take: the room less the gap and the buttons, at least
+/// one line.
+fn question_height(ui: &Ui, room: f32) -> f32 {
+    let spacing = ui.spacing();
+    let line = ui.text_style_height(&TextStyle::Body);
+    let button_text = ui.text_style_height(&TextStyle::Button);
+    let buttons = spacing
+        .interact_size
+        .y
+        .max(button_text + 2.0 * spacing.button_padding.y);
+    let chrome = CONFIRMATION_BUTTON_GAP + buttons + 2.0 * spacing.item_spacing.y;
+    (room - chrome).max(line)
 }
 
 #[cfg(test)]
