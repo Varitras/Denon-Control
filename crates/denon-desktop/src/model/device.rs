@@ -1178,7 +1178,7 @@ mod tests {
     use super::*;
     use crate::appearance::VolumeScale;
     use crate::model::action::{Action, ControlId, Origin, Outcome, Refusal};
-    use crate::model::history::{Entry, EntryKind};
+    use crate::model::history::{Entry, EntryKind, UndoPlan, UndoRead};
     use crate::model::history_values::{Reported, Restore};
     use crate::model::inputs::InputValue;
     use crate::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
@@ -3052,6 +3052,373 @@ mod tests {
         assert_eq!(
             rows[0].undo,
             Err("Der vorherige Stand wird nicht gemerkt".to_owned())
+        );
+    }
+
+    fn confirm(model: &mut DeviceModel, action: &Action, now: f64) -> u64 {
+        let request = send(model, action, now);
+        model.on_result(request, Ok(()));
+        entries(model)[0].id
+    }
+
+    fn plan(model: &DeviceModel, entry: u64, read_done: bool) -> UndoPlan {
+        model.plan_undo(Language::German, VolumeScale::Decibels, entry, read_done)
+    }
+
+    fn unmute() -> Action {
+        Action::Mute {
+            zone: Zone::Main,
+            muted: false,
+        }
+    }
+
+    fn muted_entry(model: &mut DeviceModel) -> u64 {
+        model.state.main.muted = Some(false);
+        let id = confirm(model, &mute(Zone::Main), 1.0);
+        model.state.main.muted = Some(true);
+        id
+    }
+
+    fn start(model: &mut DeviceModel, entry: u64, actions: Vec<Action>) -> RequestId {
+        match model.start_undo(entry, actions, 5.0, CLOCK, false) {
+            Some(Outcome::Send(_, request)) => request,
+            other => panic!("expected a send, got {other:?}"),
+        }
+    }
+
+    fn inputs_set_to(level: i8, sources: &[KnownSource]) -> Vec<Action> {
+        sources
+            .iter()
+            .map(|source| Action::SetSourceValue {
+                source: *source,
+                value: InputValue::Level(level),
+            })
+            .collect()
+    }
+
+    fn set_level(model: &mut DeviceModel, source: KnownSource, level: i8) {
+        model.state.sources.get_mut(source.token()).unwrap().level = Some(level);
+    }
+
+    fn sent_action(model: &DeviceModel, request: RequestId) -> Action {
+        model.recordings[&request].change.action.clone()
+    }
+
+    #[test]
+    fn undo_sends_the_value_before() {
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        assert_eq!(plan(&model, id, false), UndoPlan::Send(vec![unmute()]));
+        let request = start(&mut model, id, vec![unmute()]);
+        assert_eq!(sent_action(&model, request), unmute());
+        assert!(model.history().entry(id).unwrap().undone);
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Blocked(Text::HistoryReasonUndone)
+        );
+    }
+
+    #[test]
+    fn a_value_changed_since_asks_first() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-35.0));
+        let id = confirm(&mut model, &set_main_volume(-28.0), 1.0);
+        model.state.main.volume = Some(volume(-20.0));
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Ask {
+                lines: vec![
+                    "Lautstärke Hauptzone: jetzt -20,0 dB, nach der Änderung -28,0 dB".to_owned()
+                ],
+                actions: vec![set_main_volume(-35.0)],
+            }
+        );
+        let english = model.plan_undo(Language::English, VolumeScale::Decibels, id, false);
+        let UndoPlan::Ask { lines, .. } = english else {
+            panic!("expected a question, got {english:?}");
+        };
+        assert_eq!(
+            lines,
+            ["Volume Main zone: now -20.0 dB, after the change -28.0 dB"]
+        );
+
+        model.state.main.volume = Some(volume(-28.0));
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Send(vec![set_main_volume(-35.0)])
+        );
+    }
+
+    #[test]
+    fn an_unknown_source_value_reads_first() {
+        let mut model = online_model();
+        apply_inputs(&mut model, [false; 3]);
+        let id = entries(&model)[0].id;
+        for source in INPUTS_APPLIED {
+            model.state.sources.get_mut(source.token()).unwrap().level = None;
+        }
+        assert_eq!(plan(&model, id, false), UndoPlan::Read(UndoRead::SourceSetup));
+        let asked = plan(&model, id, true);
+        let UndoPlan::Ask { lines, actions } = asked else {
+            panic!("expected a question, got {asked:?}");
+        };
+        assert_eq!(lines.len(), 3);
+        assert_eq!(
+            lines[0],
+            format!(
+                "Pegel ({}): jetzt unbekannt, nach der Änderung 3,0 dB",
+                KnownSource::BluRay.token()
+            )
+        );
+        assert_eq!(actions, inputs_set_to(0, &INPUTS_APPLIED));
+    }
+
+    #[test]
+    fn an_unknown_speaker_value_reads_first() {
+        let channel = denon_core::KnownChannel::Center;
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let mut model = online_model();
+        let levels = &mut model.state.speaker_setup.levels;
+        levels.insert(denon_core::Channel::Known(channel), level(0.0));
+        let action = Action::SpeakerLevel {
+            channel,
+            decibels: 1.0,
+        };
+        let id = confirm(&mut model, &action, 1.0);
+        model.state.speaker_setup.levels.clear();
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Read(UndoRead::SpeakerSetup)
+        );
+        assert!(matches!(plan(&model, id, true), UndoPlan::Ask { .. }));
+    }
+
+    /// `SetZone2Setting` names both zone 2 channel levels with one kind, so the value now is
+    /// never known for it; the undo asks instead of guessing.
+    #[test]
+    fn a_zone2_channel_level_set_as_a_setting_asks_with_its_value_unknown() {
+        let mut model = online_model();
+        model.state.zone2_settings.front_left = Some(0);
+        let level = |decibels| {
+            Action::SetZone2Setting(Zone2Setting::ChannelLevel {
+                channel: Zone2Channel::FrontLeft,
+                decibels,
+            })
+        };
+        let id = confirm(&mut model, &level(3), 1.0);
+        model.state.zone2_settings.front_left = Some(3);
+        let asked = plan(&model, id, true);
+        let UndoPlan::Ask { lines, actions } = asked else {
+            panic!("expected a question, got {asked:?}");
+        };
+        assert!(
+            lines[0].ends_with(": jetzt unbekannt, nach der Änderung unbekannt"),
+            "{lines:?}"
+        );
+        assert_eq!(actions, vec![level(0)]);
+    }
+
+    #[test]
+    fn an_offline_receiver_cannot_undo() {
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Blocked(Text::HistoryNotConnected)
+        );
+        let outcome = model.start_undo(id, vec![unmute()], 5.0, CLOCK, false);
+        assert_eq!(outcome, Some(Outcome::Dropped));
+        assert!(!model.history().entry(id).unwrap().undone);
+    }
+
+    #[test]
+    fn undo_is_possible_again_after_reconnect() {
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert_eq!(plan(&model, id, false), UndoPlan::Send(vec![unmute()]));
+        start(&mut model, id, vec![unmute()]);
+    }
+
+    #[test]
+    fn an_undo_that_is_not_sent_leaves_the_entry_open() {
+        // Back above the quiet limit without "Allow loud".
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(5.0));
+        let id = confirm(&mut model, &set_main_volume(-10.0), 1.0);
+        model.state.main.volume = Some(volume(-10.0));
+        let loud = vec![set_main_volume(5.0)];
+        assert_eq!(plan(&model, id, false), UndoPlan::Send(loud.clone()));
+        let outcome = model.start_undo(id, loud, 5.0, CLOCK, false);
+        assert_eq!(outcome, Some(Outcome::Refused));
+        assert!(matches!(
+            model.notice(),
+            Some(Notice::Refused(Refusal::Quiet(_)))
+        ));
+        assert_eq!(model.history().newest_to_undo(), Some(id));
+
+        // The control still awaits the confirmation of a click.
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        send(&mut model, &unmute(), 4.0);
+        let outcome = model.start_undo(id, vec![unmute()], 5.0, CLOCK, false);
+        assert_eq!(outcome, Some(Outcome::Dropped));
+        assert_eq!(model.history().newest_to_undo(), Some(id));
+        assert_eq!(entries(&model).len(), 1);
+    }
+
+    #[test]
+    fn an_undo_volume_is_not_held_back_by_the_throttle() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-35.0));
+        let id = confirm(&mut model, &set_main_volume(-30.0), 1.0);
+        model.state.main.volume = Some(volume(-30.0));
+        let outcome = model.start_undo(id, vec![set_main_volume(-35.0)], 1.01, CLOCK, false);
+        assert!(matches!(outcome, Some(Outcome::Send(..))), "{outcome:?}");
+    }
+
+    #[test]
+    fn a_refused_undo_reopens_the_entry() {
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        let request = start(&mut model, id, vec![unmute()]);
+        model.on_result(request, Err(Error::DeviceReported("4".to_owned())));
+        assert!(!model.history().entry(id).unwrap().undone);
+        assert_eq!(model.history().newest_to_undo(), Some(id));
+        assert_eq!(entries(&model).len(), 1, "no undo entry");
+
+        // An undo that was never confirmed counts as refused.
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        start(&mut model, id, vec![unmute()]);
+        model.tick(5.0 + PENDING_TIMEOUT_SECONDS + 0.1, false);
+        assert_eq!(model.history().newest_to_undo(), Some(id));
+
+        // Of two changes, only the one not taken back stays open.
+        let mut model = online_model();
+        apply_inputs(&mut model, [false, true, false]);
+        let [first, _, last] = INPUTS_APPLIED;
+        let id = entries(&model)[0].id;
+        let request = start(&mut model, id, inputs_set_to(0, &[first, last]));
+        set_level(&mut model, first, 0);
+        model.on_result(request, Ok(()));
+        let (request, _) = model.next_undo(6.0, CLOCK, false).expect("the second change");
+        model.on_result(request, Err(Error::DeviceReported("4".to_owned())));
+
+        let reopened = model.history().entry(id).unwrap();
+        assert!(!reopened.undone);
+        assert_eq!(reopened.changes.len(), 1);
+        assert_eq!(
+            reopened.changes[0].restore,
+            Restore::Set(inputs_set_to(0, &[last]))
+        );
+        let filed = entries(&model);
+        assert_eq!(filed.len(), 2);
+        assert_eq!(filed[0].kind, EntryKind::Undo { of: id });
+        assert_eq!(filed[0].changes.len(), 1);
+        assert_eq!(model.next_undo(7.0, CLOCK, false), None);
+    }
+
+    #[test]
+    fn undoing_steps_sends_opposite_steps() {
+        let channel = denon_core::KnownChannel::Center;
+        let key = denon_core::Channel::Known(channel);
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let mut model = online_model();
+        model
+            .state
+            .audio
+            .channel_volumes
+            .insert(key.clone(), level(0.0));
+        let up = Action::StepChannelLevel { channel, up: true };
+        let down = Action::StepChannelLevel { channel, up: false };
+        for (index, decibels) in [0.5, 1.0, 1.5].into_iter().enumerate() {
+            let request = send(&mut model, &up, index as f64 * 0.5);
+            let volumes = &mut model.state.audio.channel_volumes;
+            volumes.insert(key.clone(), level(decibels));
+            model.on_result(request, Ok(()));
+        }
+        let id = entries(&model)[0].id;
+        let steps = vec![down.clone(), down.clone(), down.clone()];
+        assert_eq!(plan(&model, id, false), UndoPlan::Send(steps.clone()));
+
+        let mut request = start(&mut model, id, steps);
+        let mut sent = vec![sent_action(&model, request)];
+        for decibels in [1.0, 0.5, 0.0] {
+            assert_eq!(model.next_undo(6.0, CLOCK, false), None, "one step at a time");
+            let volumes = &mut model.state.audio.channel_volumes;
+            volumes.insert(key.clone(), level(decibels));
+            model.on_result(request, Ok(()));
+            let Some((next, _)) = model.next_undo(6.0, CLOCK, false) else {
+                break;
+            };
+            sent.push(sent_action(&model, next));
+            request = next;
+        }
+        assert_eq!(sent, vec![down.clone(), down.clone(), down]);
+
+        let filed = entries(&model);
+        assert_eq!(filed[0].kind, EntryKind::Undo { of: id });
+        assert_eq!(filed[0].changes.len(), 1);
+        let change = &filed[0].changes[0];
+        assert_eq!(change.restore, Restore::Steps(vec![up.clone(), up.clone(), up]));
+        assert_eq!(change.before, Some(Reported::Level(level(1.5))));
+        assert_eq!(change.after, Some(Reported::Level(level(0.0))));
+    }
+
+    /// Runs the undo of a confirmed three-source apply to its end; returns the apply's entry.
+    fn undo_inputs(model: &mut DeviceModel) -> u64 {
+        apply_inputs(model, [false; 3]);
+        let id = entries(model)[0].id;
+        let restore = inputs_set_to(0, &INPUTS_APPLIED);
+        assert_eq!(plan(model, id, false), UndoPlan::Send(restore.clone()));
+        let mut request = start(model, id, restore.clone());
+        let mut sent = vec![sent_action(model, request)];
+        for source in INPUTS_APPLIED {
+            assert_eq!(model.next_undo(6.0, CLOCK, false), None, "waits for the answer");
+            set_level(model, source, 0);
+            model.on_result(request, Ok(()));
+            let Some((next, _)) = model.next_undo(6.0, CLOCK, false) else {
+                break;
+            };
+            sent.push(sent_action(model, next));
+            request = next;
+        }
+        assert_eq!(sent, restore);
+        id
+    }
+
+    #[test]
+    fn an_inputs_undo_sends_one_change_after_another() {
+        let mut model = online_model();
+        undo_inputs(&mut model);
+        assert_eq!(model.next_undo(7.0, CLOCK, false), None);
+    }
+
+    #[test]
+    fn a_confirmed_undo_files_an_undo_entry() {
+        let mut model = online_model();
+        let id = undo_inputs(&mut model);
+        let filed = entries(&model);
+        assert_eq!(filed.len(), 2);
+        assert_eq!(filed[0].kind, EntryKind::Undo { of: id });
+        assert_eq!(filed[0].changes.len(), 3);
+        assert!(filed[1].undone);
+        assert_eq!(model.history().newest_to_undo(), None);
+
+        // Taking back the undo brings the values back.
+        let undo = filed[0].id;
+        assert_eq!(
+            plan(&model, undo, false),
+            UndoPlan::Send(inputs_set_to(3, &INPUTS_APPLIED))
         );
     }
 }
