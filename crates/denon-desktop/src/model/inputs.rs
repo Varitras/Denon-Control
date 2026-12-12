@@ -67,27 +67,30 @@ impl InputRow {
     }
 }
 
+/// One source's row as the receiver state reports it, without the page's editing rules.
+pub fn source_row(state: &ReceiverState, source: KnownSource) -> InputRow {
+    let info = state
+        .sources
+        .get(source.token())
+        .cloned()
+        .unwrap_or_default();
+    InputRow {
+        source,
+        name: info.name,
+        default_name: None,
+        used: info.used,
+        connectors: info.connectors,
+        input_mode: info.input_mode,
+        level: info.level,
+        editable: BTreeSet::new(),
+        settable_modes: Vec::new(),
+    }
+}
+
 /// The window's rows: the page's sources in its order, or without the page every source the
 /// receiver named. A source whose token the app does not know is left out (no set can name it).
 pub fn input_rows(state: &ReceiverState, page: Option<&InputSetupPage>) -> Vec<InputRow> {
-    let row = |source: KnownSource| {
-        let info = state
-            .sources
-            .get(source.token())
-            .cloned()
-            .unwrap_or_default();
-        InputRow {
-            source,
-            name: info.name,
-            default_name: None,
-            used: info.used,
-            connectors: info.connectors,
-            input_mode: info.input_mode,
-            level: info.level,
-            editable: BTreeSet::new(),
-            settable_modes: Vec::new(),
-        }
-    };
+    let row = |source: KnownSource| source_row(state, source);
     let Some(page) = page else {
         return state
             .sources

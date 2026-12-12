@@ -13,7 +13,7 @@ use denon_core::{
 use super::action::{Action, ControlId};
 use super::device::DeviceModel;
 use super::hdmi::HdmiSettingKind;
-use super::inputs::InputValue;
+use super::inputs::{InputValue, source_row};
 use crate::text::Text;
 
 /// What changes of one gesture share: the control, plus the source where `ControlId` names none
@@ -472,17 +472,7 @@ fn source_value(
     source: KnownSource,
     field: InputField,
 ) -> Option<InputValue> {
-    let info = state.sources.get(source.token())?;
-    match field {
-        InputField::Name => info.name.clone().map(InputValue::Name),
-        InputField::Usage => info.used.map(InputValue::Used),
-        InputField::Connector(kind) => info
-            .connectors
-            .get(&kind)
-            .map(|connector| InputValue::Connector(kind, *connector)),
-        InputField::InputMode => info.input_mode.clone().map(InputValue::InputMode),
-        InputField::Level => info.level.map(InputValue::Level),
-    }
+    source_row(state, source).value(field)
 }
 
 fn hdcp_of(state: &ReceiverState, source: KnownSource) -> Option<&HdcpSetting> {
