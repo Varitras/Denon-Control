@@ -18,7 +18,7 @@ use denon_core::{
 use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
-use super::history::{Change, EntryKind, History, HistoryRow, UndoPlan};
+use super::history::{Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, undo_now};
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
 };
@@ -141,6 +141,9 @@ struct UndoRun {
     batch: u64,
     in_flight: Option<(RequestId, Action)>,
     left: VecDeque<Action>,
+    decided: DecidedValues,
+    /// The changes whose first action went out: their later steps follow the undo's own value.
+    started: Vec<GroupKey>,
 }
 
 #[derive(Debug, Clone)]
@@ -201,6 +204,8 @@ pub struct DeviceModel {
     closing_batches: BTreeSet<u64>,
     awaited_afters: Vec<AwaitedAfter>,
     undo_runs: Vec<UndoRun>,
+    /// Undos held because a value changed since they were decided; see `take_paused_undos`.
+    paused_undos: Vec<u64>,
 }
 
 impl DeviceModel {
@@ -241,6 +246,7 @@ impl DeviceModel {
             closing_batches: BTreeSet::new(),
             awaited_afters: Vec::new(),
             undo_runs: Vec::new(),
+            paused_undos: Vec::new(),
         };
         model.resync(snapshot);
         model
@@ -710,15 +716,24 @@ impl DeviceModel {
             .plan_undo(entry, language, scale, self, read_done)
     }
 
+    /// The values the undo of entry `entry` is decided on; see `History::undo_decided`.
+    pub fn undo_decided(&self, entry: u64) -> DecidedValues {
+        self.history.undo_decided(entry, self)
+    }
+
     /// Takes back the entry `entry` with the actions of its plan, through the same checks as a
-    /// click. Submits the first action and returns its outcome; `next_undo` sends the others.
-    /// The entry counts as undone once the first action is sent, and opens again for whatever
-    /// a refusal or a lost answer leaves. Without actions (every value is back already) the
-    /// entry is only marked undone and `None` returned.
+    /// click. `decided` holds the values the plan compared; each change is compared again right
+    /// before its first action goes out, and one that changed since holds the undo for a new
+    /// decision (`take_paused_undos`). Submits the first action and returns its outcome;
+    /// `next_undo` sends the others. The entry counts as undone once the first action is sent,
+    /// and opens again for whatever a refusal, a lost answer or a hold leaves. `None` when
+    /// nothing went out: without actions (every value is back already) the entry is only
+    /// marked undone; a first value changed since holds the undo.
     pub fn start_undo(
         &mut self,
         entry: u64,
         actions: Vec<Action>,
+        decided: DecidedValues,
         now: f64,
         clock: &str,
         loud: bool,
@@ -728,6 +743,11 @@ impl DeviceModel {
             self.history.mark_undone(entry);
             return None;
         };
+        let key = group_key(&first);
+        if self.changed_since_decided(&decided, &key) {
+            self.paused_undos.push(entry);
+            return None;
+        }
         let outcome = self.submit(&first, Origin::Undo(entry), now, clock, loud);
         if let Some(request_id) = outcome.request() {
             self.history.mark_undone(entry);
@@ -737,9 +757,26 @@ impl DeviceModel {
                 batch,
                 in_flight: Some((request_id, first)),
                 left,
+                decided,
+                started: vec![key],
             });
         }
         Some(outcome)
+    }
+
+    /// The entries whose undo held because a value changed since it was decided; each is to be
+    /// planned again, which asks about that value.
+    pub fn take_paused_undos(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.paused_undos)
+    }
+
+    /// Whether the value of `key` differs from the one the undo was decided on. A change the
+    /// decision did not compare is not held.
+    fn changed_since_decided(&self, decided: &DecidedValues, key: &GroupKey) -> bool {
+        decided
+            .iter()
+            .find(|(decided_key, _)| decided_key == key)
+            .is_some_and(|(_, value)| undo_now(self, key) != *value)
     }
 
     /// The next action of an undo whose previous action is confirmed; the caller sends it and
@@ -757,6 +794,16 @@ impl DeviceModel {
                 self.history.close_batch(run.batch);
                 continue;
             };
+            let key = group_key(&action);
+            let starts = !run.started.contains(&key);
+            if starts && self.changed_since_decided(&self.undo_runs[index].decided, &key) {
+                let mut run = self.undo_runs.remove(index);
+                run.left.push_front(action);
+                self.end_undo(run, false);
+                self.paused_undos.push(entry);
+                continue;
+            }
+            self.undo_runs[index].started.push(key);
             let outcome = self.submit(&action, Origin::Undo(entry), now, clock, loud);
             if let Outcome::Send(command, request_id) = outcome {
                 self.undo_runs[index].in_flight = Some((request_id, action));
@@ -799,6 +846,7 @@ impl DeviceModel {
             batch,
             in_flight,
             left,
+            ..
         } = run;
         if !confirmed {
             let unconfirmed = in_flight.map(|(_, action)| action);
@@ -3499,7 +3547,7 @@ mod tests {
     }
 
     fn start(model: &mut DeviceModel, entry: u64, actions: Vec<Action>) -> RequestId {
-        match model.start_undo(entry, actions, 5.0, CLOCK, false) {
+        match model.start_undo(entry, actions, Vec::new(), 5.0, CLOCK, false) {
             Some(Outcome::Send(_, request)) => request,
             other => panic!("expected a send, got {other:?}"),
         }
@@ -3739,6 +3787,24 @@ mod tests {
         assert_eq!(actions, vec![level(0)]);
     }
 
+    /// The value changed while the undo's question was open: nothing goes out, the undo waits
+    /// for a new decision.
+    #[test]
+    fn a_value_changed_after_the_decision_holds_the_undo() {
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        let decided = model.undo_decided(id);
+        model.state.main.muted = Some(false);
+        let outcome = model.start_undo(id, vec![unmute()], decided, 5.0, CLOCK, false);
+        assert_eq!(outcome, None);
+        assert_eq!(model.take_paused_undos(), vec![id]);
+        assert_eq!(model.take_paused_undos(), Vec::<u64>::new());
+        assert!(!model.history().entry(id).unwrap().undone);
+        let decided_again = model.undo_decided(id);
+        let outcome = model.start_undo(id, vec![unmute()], decided_again, 6.0, CLOCK, false);
+        assert!(outcome.is_some(), "decided on the value now: it goes on");
+    }
+
     #[test]
     fn an_offline_receiver_cannot_undo() {
         let mut model = online_model();
@@ -3751,7 +3817,7 @@ mod tests {
             plan(&model, id, false),
             UndoPlan::Blocked(Text::HistoryNotConnected)
         );
-        let outcome = model.start_undo(id, vec![unmute()], 5.0, CLOCK, false);
+        let outcome = model.start_undo(id, vec![unmute()], Vec::new(), 5.0, CLOCK, false);
         assert_eq!(outcome, Some(Outcome::Dropped));
         assert!(!model.history().entry(id).unwrap().undone);
     }
@@ -3795,7 +3861,7 @@ mod tests {
         model.state.main.volume = Some(volume(-10.0));
         let loud = vec![set_main_volume(5.0)];
         assert_eq!(plan(&model, id, false), UndoPlan::Send(loud.clone()));
-        let outcome = model.start_undo(id, loud, 5.0, CLOCK, false);
+        let outcome = model.start_undo(id, loud, Vec::new(), 5.0, CLOCK, false);
         assert_eq!(outcome, Some(Outcome::Refused));
         assert!(matches!(
             model.notice(),
@@ -3806,7 +3872,7 @@ mod tests {
         let mut model = online_model();
         let id = muted_entry(&mut model);
         send(&mut model, &unmute(), 4.0);
-        let outcome = model.start_undo(id, vec![unmute()], 5.0, CLOCK, false);
+        let outcome = model.start_undo(id, vec![unmute()], Vec::new(), 5.0, CLOCK, false);
         assert_eq!(outcome, Some(Outcome::Dropped));
         assert_eq!(model.history().newest_to_undo(), Some(id));
         assert_eq!(entries(&model).len(), 1);
@@ -3818,7 +3884,14 @@ mod tests {
         model.state.main.volume = Some(volume(-35.0));
         let id = confirm(&mut model, &set_main_volume(-30.0), 1.0);
         model.state.main.volume = Some(volume(-30.0));
-        let outcome = model.start_undo(id, vec![set_main_volume(-35.0)], 1.01, CLOCK, false);
+        let outcome = model.start_undo(
+            id,
+            vec![set_main_volume(-35.0)],
+            Vec::new(),
+            1.01,
+            CLOCK,
+            false,
+        );
         assert!(matches!(outcome, Some(Outcome::Send(..))), "{outcome:?}");
     }
 
@@ -4015,7 +4088,10 @@ mod tests {
         );
         model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
         assert_eq!(plan(&model, id, false), UndoPlan::Send(Vec::new()));
-        assert_eq!(model.start_undo(id, Vec::new(), 15.0, CLOCK, false), None);
+        assert_eq!(
+            model.start_undo(id, Vec::new(), Vec::new(), 15.0, CLOCK, false),
+            None
+        );
         assert!(model.history().entry(id).unwrap().undone);
         assert!(model.pending().next_deadline().is_none(), "nothing sent");
         assert_eq!(entries(&model).len(), 2, "no undo entry");
@@ -4041,7 +4117,14 @@ mod tests {
         model.state.main.volume = Some(volume(-30.0));
         let deferred = model.submit(&set_main_volume(-29.0), Origin::Click, 1.05, CLOCK, false);
         assert_eq!(deferred, Outcome::Deferred);
-        let outcome = model.start_undo(id, vec![set_main_volume(-35.0)], 1.06, CLOCK, false);
+        let outcome = model.start_undo(
+            id,
+            vec![set_main_volume(-35.0)],
+            Vec::new(),
+            1.06,
+            CLOCK,
+            false,
+        );
         assert!(matches!(outcome, Some(Outcome::Send(..))), "{outcome:?}");
         assert!(
             model.tick(1.5, false).is_empty(),

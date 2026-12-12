@@ -221,6 +221,11 @@ fn harness_in(
             if !testing::ready(ui) {
                 return;
             }
+            for model in &mut fixture.devices {
+                for entry in model.take_paused_undos() {
+                    fixture.dashboard.undo_again(model.name.clone(), entry);
+                }
+            }
             let requests = fixture.dashboard.show(ui, &fixture.devices);
             let actions = requests
                 .iter()
@@ -237,7 +242,8 @@ fn harness_in(
                     .iter_mut()
                     .find(|model| model.name == undo.device);
                 let outcome = model.and_then(|model| {
-                    model.start_undo(undo.entry, undo.actions.clone(), 0.0, CLOCK, loud)
+                    let decided = undo.decided.clone();
+                    model.start_undo(undo.entry, undo.actions.clone(), decided, 0.0, CLOCK, loud)
                 });
                 fixture.undos.push((undo.device, undo.actions, outcome));
             }

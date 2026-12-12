@@ -464,7 +464,17 @@ impl InputWindow {
             applying.just_sent = false;
             return Vec::new();
         }
-        if let Some(next) = applying.waiting.pop_front() {
+        // Another control can change a field while an earlier one waits for its answer: each is
+        // compared again right before it goes out, not only when Apply was clicked.
+        while let Some(next) = applying.waiting.pop_front() {
+            let changed = self
+                .draft
+                .as_ref()
+                .is_some_and(|draft| draft.changed_since_read(next.0, current));
+            if changed {
+                self.notes.insert(next.0, InputNote::ChangedOnReceiver);
+                continue;
+            }
             let action = next.1.clone();
             applying.sent.push(next);
             applying.just_sent = true;

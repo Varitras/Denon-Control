@@ -383,9 +383,25 @@ impl Session {
         let Some(model) = model_named(&mut self.models, &undo.device) else {
             return;
         };
-        if let Some(outcome) = model.start_undo(undo.entry, undo.actions, now, clock, loud) {
+        let outcome = model.start_undo(undo.entry, undo.actions, undo.decided, now, clock, loud);
+        if let Some(outcome) = outcome {
             hand_outcome(&self.bridge, model, outcome);
         }
+    }
+
+    /// The undos the models held because a value changed since they were decided, by device
+    /// name; each is to be planned again.
+    pub fn take_paused_undos(&mut self) -> Vec<(String, u64)> {
+        self.models
+            .iter_mut()
+            .flat_map(|model| {
+                let device = model.name.clone();
+                model
+                    .take_paused_undos()
+                    .into_iter()
+                    .map(move |entry| (device.clone(), entry))
+            })
+            .collect()
     }
 
     /// How long until a model needs `tick` again; `None` when nothing is due, so an idle window
@@ -696,6 +712,7 @@ mod tests {
             device: DEVICE.to_owned(),
             entry,
             actions,
+            decided: model.undo_decided(entry),
         };
 
         fixture

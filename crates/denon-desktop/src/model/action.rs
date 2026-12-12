@@ -16,6 +16,7 @@ use denon_core::{
 
 use super::device::DeviceModel;
 use super::hdmi::HdmiSettingKind;
+use super::history::DecidedValues;
 use super::inputs::InputValue;
 use super::library::LibraryChange;
 use super::pending::RequestId;
@@ -324,12 +325,14 @@ impl Request {
 }
 
 /// Takes back the history entry `entry` of the device named `device` with `actions`, the
-/// actions of its plan; `DeviceModel::start_undo` sends them one after another.
+/// actions of its plan; `DeviceModel::start_undo` sends them one after another, each change
+/// compared again with `decided`, the values the plan was decided on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UndoRequest {
     pub device: String,
     pub entry: u64,
     pub actions: Vec<Action>,
+    pub decided: DecidedValues,
 }
 
 /// What `DeviceModel::submit` decided.

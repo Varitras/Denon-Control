@@ -79,6 +79,9 @@ pub enum UndoPlan {
     Blocked(Text),
 }
 
+/// The value each change of an undo was compared against when the undo was decided.
+pub type DecidedValues = Vec<(GroupKey, Option<Reported>)>;
+
 /// The read that brings the receiver's current values of a setup window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UndoRead {
@@ -307,10 +310,7 @@ impl History {
             {
                 return UndoPlan::Read(read_for(list));
             }
-            // A list the read left unanswered keeps the value known before, which can be the
-            // value after the change while the receiver holds another.
-            let answered = list.is_none_or(|list| model.setup_list_answered(list));
-            let now = reported(model, &change.key).filter(|_| answered);
+            let now = undo_now(model, &change.key);
             // The receiver drops a set of the value it has, so the undo would never go out.
             let already_back = now.is_some() && now == change.before;
             if already_back {
@@ -332,6 +332,20 @@ impl History {
             return UndoPlan::Send(actions);
         }
         UndoPlan::Ask { lines, actions }
+    }
+
+    /// The value each reversible change of entry `id` is compared against now; kept with the
+    /// undo decided on it, so each change is compared again right before it goes out.
+    pub fn undo_decided(&self, id: u64, model: &DeviceModel) -> DecidedValues {
+        let Some(entry) = self.entry(id) else {
+            return Vec::new();
+        };
+        entry
+            .changes
+            .iter()
+            .filter(|change| is_reversible(&change.restore))
+            .map(|change| (change.key, undo_now(model, &change.key)))
+            .collect()
     }
 
     /// Newest first, worded in `language` from the typed changes.
@@ -377,6 +391,14 @@ impl History {
             self.entries.pop_front();
         }
     }
+}
+
+/// The receiver's value of `key` as an undo compares it. A list the last setup read left
+/// unanswered keeps the value known before, which can be the value after the change while the
+/// receiver holds another: such a value is unknown.
+pub fn undo_now(model: &DeviceModel, key: &GroupKey) -> Option<Reported> {
+    let answered = read_list(key).is_none_or(|list| model.setup_list_answered(list));
+    reported(model, key).filter(|_| answered)
 }
 
 fn is_reversible(restore: &Restore) -> bool {

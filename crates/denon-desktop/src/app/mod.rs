@@ -299,6 +299,9 @@ impl DenonApp {
         let loud = self.dashboard.view.loud;
         session.receive();
         session.tick(now, &history_clock(), loud);
+        for (device, entry) in session.take_paused_undos() {
+            self.dashboard.undo_again(device, entry);
+        }
         request_repaint_at_deadline(ctx, session, now);
     }
 
@@ -316,6 +319,14 @@ impl DenonApp {
                 session.dispatch(requests, now, &clock, dashboard.view.loud);
                 for undo in dashboard.take_undo_requests() {
                     session.start_undo(undo, now, &clock, dashboard.view.loud);
+                }
+                let paused = session.take_paused_undos();
+                if !paused.is_empty() {
+                    // Planned again in the next frame, which nothing else would draw.
+                    ui.ctx().request_repaint();
+                }
+                for (device, entry) in paused {
+                    dashboard.undo_again(device, entry);
                 }
                 for (device, token) in dashboard.take_ended_history_batches() {
                     session.close_history_batch(&device, token);

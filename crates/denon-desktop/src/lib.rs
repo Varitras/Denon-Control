@@ -30,7 +30,7 @@ use crate::model::customisation::{
 use crate::model::dashboard::{DashboardTab, shown_tab};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
 use crate::model::hdmi::{HdmiSettingKind, value_text};
-use crate::model::history::{UndoPlan, UndoRead};
+use crate::model::history::{DecidedValues, UndoPlan, UndoRead};
 use crate::model::inputs::InputWindow;
 use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
 use crate::model::library::LibraryQuestion;
@@ -116,6 +116,8 @@ pub struct Dashboard {
     pending_undo: Option<PendingUndo>,
     /// Undos the app starts after this frame.
     undo_requests: Vec<UndoRequest>,
+    /// Undos the model held for a new decision; see `undo_again`.
+    undos_to_plan_again: Vec<(String, u64)>,
     /// The app shows a dialog of its own over the dashboard: rename, remove or the search.
     app_dialog_open: bool,
     /// The device whose library dialog is open.
@@ -182,6 +184,7 @@ struct UndoQuestion {
     entry: u64,
     question: String,
     actions: Vec<Action>,
+    decided: DecidedValues,
 }
 
 /// An undo planned again once its own read, numbered `read_number`, answered. The app starts
@@ -251,6 +254,7 @@ impl Dashboard {
             confirming_undo: None,
             pending_undo: None,
             undo_requests: Vec::new(),
+            undos_to_plan_again: Vec::new(),
             app_dialog_open: false,
             showing_library: None,
             library_request: None,
@@ -275,6 +279,7 @@ impl Dashboard {
         }
         ui.separator();
         self.resume_undo(devices);
+        self.plan_held_undos(devices);
         // After the header: a receiver switch there already draws the new receiver's own view.
         let model_key = devices.get(self.selected).and_then(reported_model);
         let customise = self.customise_buttons(devices);
@@ -907,10 +912,12 @@ impl Dashboard {
             return None;
         }
         if let Origin::Undo(entry) = held.origin {
+            // The user confirmed this single action just now; nothing follows it to compare.
             self.undo_requests.push(UndoRequest {
                 device: held.device,
                 entry,
                 actions: vec![held.action],
+                decided: Vec::new(),
             });
             return None;
         }
@@ -985,7 +992,10 @@ impl Dashboard {
         let language = self.view.language;
         let scale = self.view.appearance.volume_scale;
         match model.plan_undo(language, scale, entry, read_done) {
-            UndoPlan::Send(actions) => self.hand_undo(model, entry, actions),
+            UndoPlan::Send(actions) => {
+                let decided = model.undo_decided(entry);
+                self.hand_undo(model, entry, actions, decided);
+            }
             UndoPlan::Ask { lines, actions } => {
                 let heading = tr(language, Text::HistoryChangedSince).to_owned();
                 let question = std::iter::once(heading)
@@ -997,6 +1007,7 @@ impl Dashboard {
                     entry,
                     question,
                     actions,
+                    decided: model.undo_decided(entry),
                 });
             }
             UndoPlan::Read(read) => {
@@ -1026,7 +1037,13 @@ impl Dashboard {
     /// one is held for the same question as a click. Such an action is always filed as an
     /// entry's only change, so it is the undo's only action; the model sends the actions after
     /// the first without asking.
-    fn hand_undo(&mut self, model: &DeviceModel, entry: u64, actions: Vec<Action>) {
+    fn hand_undo(
+        &mut self,
+        model: &DeviceModel,
+        entry: u64,
+        actions: Vec<Action>,
+        decided: DecidedValues,
+    ) {
         if let [action] = actions.as_slice()
             && action.needs_confirmation()
         {
@@ -1039,7 +1056,22 @@ impl Dashboard {
             device: model.name.clone(),
             entry,
             actions,
+            decided,
         });
+    }
+
+    /// The model held the undo of `entry` on `device`: a value changed since it was decided.
+    /// It is planned again on the next frame, which asks about that value.
+    pub fn undo_again(&mut self, device: String, entry: u64) {
+        self.undos_to_plan_again.push((device, entry));
+    }
+
+    fn plan_held_undos(&mut self, devices: &[DeviceModel]) {
+        for (device, entry) in std::mem::take(&mut self.undos_to_plan_again) {
+            if let Some(model) = devices.iter().find(|model| model.name == device) {
+                self.undo(model, entry, false);
+            }
+        }
     }
 
     /// Plans a pending undo again once its own read answered, failed reads included: the
@@ -1102,7 +1134,7 @@ impl Dashboard {
             return;
         }
         if let Some(model) = devices.iter().find(|model| model.name == asked.device) {
-            self.hand_undo(model, asked.entry, asked.actions);
+            self.hand_undo(model, asked.entry, asked.actions, asked.decided);
         }
     }
 
