@@ -36,7 +36,7 @@ use self::sound_mode_selection::{
     Next, Target, needs_web_or_steps, next_command, step_limit, wait_for_active, wait_for_menu,
 };
 use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
-use crate::auxiliary::{Auxiliary, HeosSession, HeosUpdate, is_heos_source};
+use crate::auxiliary::{Auxiliary, HeosSession, HeosUpdate, NOT_ONLINE, is_heos_source};
 use crate::configuration::DeviceConfiguration;
 use crate::connection::{
     BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
@@ -553,10 +553,13 @@ impl ReceiverHandle {
     pub async fn set_input_defaults(&self, defaults: InputDefaults) -> Result<(), Error> {
         // It goes out over HTTP, which can still answer while Telnet is gone; the reset is a
         // write like any other and needs the receiver online.
-        if self.snapshot().connection != ConnectionState::Online {
-            return Err(Error::Connection("receiver is not online".to_owned()));
+        let is_online = || self.snapshot().connection == ConnectionState::Online;
+        if !is_online() {
+            return Err(Error::Connection(NOT_ONLINE.to_owned()));
         }
-        self.auxiliary.set_input_defaults(defaults).await?;
+        self.auxiliary
+            .set_input_defaults(defaults, is_online)
+            .await?;
         let lists = match defaults {
             InputDefaults::Names => vec![QueryTarget::SourceNames],
             InputDefaults::Assignment => vec![
@@ -1682,7 +1685,7 @@ impl Actor {
 
     fn submit(&mut self, command: Command, reply: Reply) {
         if self.machine.state() != ConnectionState::Online {
-            let error = Error::Connection("receiver is not online".to_owned());
+            let error = Error::Connection(NOT_ONLINE.to_owned());
             return answer(vec![reply], &Err(error));
         }
         if let Err(error) = self.encode_for_device(&command) {
@@ -1927,19 +1930,21 @@ impl Actor {
             Error::Connection(_) => error,
             other => Error::Connection(other.to_string()),
         };
-        self.answer_waiting(&lost, now);
+        // The connection is published before the queue frees its waiters: a write waiting for
+        // the queue checks the connection the moment it goes on.
         self.machine.on_failure(now);
         self.publish_connection();
+        self.answer_waiting(&lost, now);
     }
 
     fn stop(&mut self) {
         let now = Instant::now();
-        self.answer_waiting(&Error::Shutdown, now);
         self.reader = None;
         self.writer = None;
         self.clear_heos();
         self.machine.on_shutdown();
         self.publish_connection();
+        self.answer_waiting(&Error::Shutdown, now);
     }
 
     fn answer_waiting(&mut self, error: &Error, now: Instant) {

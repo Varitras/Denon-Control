@@ -59,6 +59,9 @@ const SPEAKER_MAP_KIND: u16 = 2;
 const AUDYSSEY_AREA: &str = "audio";
 const AUDYSSEY_KIND: u16 = 9;
 
+/// Why a write over HTTP is refused while Telnet is down.
+pub(crate) const NOT_ONLINE: &str = "receiver is not online";
+
 /// What a Web Control sound mode selection did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WebSelection {
@@ -196,10 +199,19 @@ impl Auxiliary {
         Ok(parse_input_setup(&assign, &rename, &hide)?)
     }
 
-    /// The receiver's own factory reset of the assignment or of the names.
-    pub(crate) async fn set_input_defaults(&self, defaults: InputDefaults) -> Result<(), Error> {
+    /// The receiver's own factory reset of the assignment or of the names. `is_online` is asked
+    /// once the turn is held, right before the request: the turn can wait behind Telnet reads,
+    /// and a dropped connection frees it.
+    pub(crate) async fn set_input_defaults(
+        &self,
+        defaults: InputDefaults,
+        is_online: impl Fn() -> bool,
+    ) -> Result<(), Error> {
         let _turn = self.take_turn().await?;
         let base = self.web_control_base().await?;
+        if !is_online() {
+            return Err(Error::Connection(NOT_ONLINE.to_owned()));
+        }
         let query = input_defaults_request(defaults);
         self.http()?
             .get(&format!(
