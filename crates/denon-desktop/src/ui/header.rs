@@ -4,8 +4,8 @@
 //! header keep the language switch.
 
 use eframe::egui::{
-    Align, Button, Color32, Context, Id, IntoAtoms, Layout, Modal, Response, RichText, Role, Ui,
-    WidgetInfo, containers::menu::MenuButton,
+    Align, Button, Color32, Context, Id, IntoAtoms, Layout, Modal, Response, RichText, Role,
+    TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText, containers::menu::MenuButton,
 };
 
 use super::theme::{Tokens, labels};
@@ -103,8 +103,17 @@ pub fn show(
                 let loud = loud_switch(ui, view);
                 let settings = settings_button(ui, view.language);
                 let customising = customise_buttons(ui, view.language, customise);
-                let menu = device_menu(ui, devices.get(selected), view.language);
-                loud.or(settings).or(customising).or(menu)
+                let model = devices.get(selected);
+                let windows = setup_windows(model);
+                let in_header = setup_fits(ui, &windows, view.language);
+                let in_menu: &[SetupWindow] = if in_header { &[] } else { &windows };
+                let menu = device_menu(ui, model, view.language, in_menu);
+                let setup = if in_header {
+                    setup_buttons(ui, &windows, view.language)
+                } else {
+                    None
+                };
+                loud.or(settings).or(customising).or(menu).or(setup)
             })
             .inner;
         tab.or(settings)
@@ -227,6 +236,7 @@ fn device_menu(
     ui: &mut Ui,
     model: Option<&DeviceModel>,
     language: Language,
+    setup: &[SetupWindow],
 ) -> Option<HeaderRequest> {
     let can_switch_off = model.is_some_and(|model| {
         model.status() == DeviceStatus::Online
@@ -243,32 +253,25 @@ fn device_menu(
     let (button, opened) = menu.ui(ui, |ui| {
         let search = ui.button(tr(language, Text::SearchFromMenu)).clicked();
         let has_device = model.is_some();
-        let info = Button::new(tr(language, Text::DeviceInfo));
-        let info = ui.add_enabled(has_device, info).clicked();
-        let has_dirac = model
-            .and_then(|model| model.capabilities.as_ref())
-            .is_some_and(|capabilities| capabilities.has_dirac);
-        let dirac = Button::new(tr(language, Text::DiracDetails));
-        let dirac = ui.add_enabled(has_dirac, dirac).clicked();
-        let speakers = Button::new(tr(language, Text::SpeakerSetup));
-        let speakers = ui.add_enabled(has_device, speakers).clicked();
-        let inputs = Button::new(tr(language, Text::Inputs));
-        let inputs = ui.add_enabled(has_device, inputs).clicked();
+        // Searching concerns the app; what follows, the selected receiver.
+        ui.separator();
+        let mut chosen = None;
+        for window in setup {
+            if ui.button(tr(language, window.text)).clicked() {
+                chosen = Some(window.request);
+            }
+        }
         let rename = Button::new(tr(language, Text::DeviceRename));
         let rename = ui.add_enabled(has_device, rename).clicked();
         let remove = Button::new(tr(language, Text::DeviceRemove));
         let remove = ui.add_enabled(has_device, remove).clicked();
         let button = Button::new(tr(language, Text::SwitchReceiverOff));
         let switch_off = ui.add_enabled(can_switch_off, button).clicked();
-        if search || info || dirac || speakers || inputs || rename || remove || switch_off {
+        if search || chosen.is_some() || rename || remove || switch_off {
             ui.close();
         }
         let requests = [
             (search, HeaderRequest::SearchForReceivers),
-            (info, HeaderRequest::ShowDeviceInfo),
-            (dirac, HeaderRequest::ShowDiracDetails),
-            (speakers, HeaderRequest::ShowSpeakerSetup),
-            (inputs, HeaderRequest::ShowInputs),
             (rename, HeaderRequest::RenameDevice),
             (remove, HeaderRequest::RemoveDevice),
             (switch_off, HeaderRequest::AskSystemPowerOff),
@@ -276,11 +279,101 @@ fn device_menu(
         requests
             .into_iter()
             .find_map(|(clicked, request)| clicked.then_some(request))
+            .or(chosen)
     });
     if symbols {
         named(button, name);
     }
     opened.and_then(|inner| inner.inner)
+}
+
+/// A window that sets up or describes the selected receiver.
+#[derive(Clone, Copy)]
+struct SetupWindow {
+    icon: char,
+    text: Text,
+    request: HeaderRequest,
+}
+
+/// Inputs, speakers, Dirac (on a receiver that has it) and the device info, left to right.
+fn setup_windows(model: Option<&DeviceModel>) -> Vec<SetupWindow> {
+    let Some(model) = model else {
+        return Vec::new();
+    };
+    let has_dirac = model
+        .capabilities
+        .as_ref()
+        .is_some_and(|capabilities| capabilities.has_dirac);
+    let window = |icon, text, request| SetupWindow {
+        icon,
+        text,
+        request,
+    };
+    let mut windows = vec![
+        window(icons::PLUG, Text::Inputs, HeaderRequest::ShowInputs),
+        window(
+            icons::SPEAKER,
+            Text::SpeakerSetup,
+            HeaderRequest::ShowSpeakerSetup,
+        ),
+    ];
+    if has_dirac {
+        windows.push(window(
+            icons::ROOM,
+            Text::DiracDetails,
+            HeaderRequest::ShowDiracDetails,
+        ));
+    }
+    windows.push(window(
+        icons::DEVICE,
+        Text::DeviceInfo,
+        HeaderRequest::ShowDeviceInfo,
+    ));
+    windows
+}
+
+/// The width a header button takes: its symbol, or its word when the style is text only.
+fn header_button_width(ui: &Ui, icon: char, name: &str) -> f32 {
+    let content = if labels(ui.ctx()).shows_symbols() {
+        RichText::new(icon.to_string()).size(HEADER_ICON_SIZE)
+    } else {
+        RichText::new(name)
+    };
+    let galley = WidgetText::from(content).into_galley(
+        ui,
+        Some(TextWrapMode::Extend),
+        f32::INFINITY,
+        TextStyle::Button,
+    );
+    galley.size().x + 2.0 * ui.spacing().button_padding.x
+}
+
+/// Whether the setup windows and the device menu fit beside the receiver tabs. Spelled out in
+/// a small window they do not; then the menu lists them, as a toolbar's overflow does.
+fn setup_fits(ui: &Ui, windows: &[SetupWindow], language: Language) -> bool {
+    let gap = ui.spacing().item_spacing.x;
+    let menu = header_button_width(ui, icons::DEVICE_MENU, tr(language, Text::DeviceMenu));
+    let buttons: f32 = windows
+        .iter()
+        .map(|window| header_button_width(ui, window.icon, tr(language, window.text)) + gap)
+        .sum();
+    menu + gap + buttons <= ui.available_width()
+}
+
+/// The setup windows as header buttons, left of the device menu so they are found without
+/// opening it. Added right to left.
+fn setup_buttons(
+    ui: &mut Ui,
+    windows: &[SetupWindow],
+    language: Language,
+) -> Option<HeaderRequest> {
+    let mut request = None;
+    for window in windows.iter().rev() {
+        if header_button(ui, true, window.icon, tr(language, window.text)).clicked() {
+            request = Some(window.request);
+        }
+    }
+    request
 }
 
 /// The header's buttons get a frame only under the pointer, so the receiver tabs lead the row.

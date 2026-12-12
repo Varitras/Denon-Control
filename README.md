@@ -103,9 +103,11 @@ control.
 - **Settings:** language, the tab to open at start, light or dark theme, zoom and all colours;
   symbols with words, or words only, on buttons, tabs and rows; the volume in dB or on the
   receiver's 0–98 scale; settings that do not apply right now shown greyed out instead of left out.
-- **Device menu:** device info, Dirac details, the speaker setup, the inputs, renaming or
-  removing a receiver, searching for more receivers, and switching the whole receiver off.
-- **Inputs…** (device menu): per source the name, which HDMI, digital and analog connector it
+- **Header buttons** beside the device menu: the inputs, the speaker setup, Dirac details (on a
+  receiver with Dirac) and device info. When they do not fit, the device menu lists them.
+- **Device menu:** searching for more receivers, renaming or removing a receiver, and switching
+  the whole receiver off.
+- **Inputs…**: per source the name, which HDMI, digital and analog connector it
   uses, the input mode, whether it is shown in the source list, and its level. Changes are
   collected and sent with **Apply**; the receiver's factory names or connectors can be restored.
   After a name reset the window marks any name that stayed; a connector reset cannot be checked.
