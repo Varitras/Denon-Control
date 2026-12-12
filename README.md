@@ -117,7 +117,7 @@ control.
   format; for TV Audio and CD they are only shown. Changing either asks first, because the
   picture can go black. The card reads again every 30 seconds while it is shown.
 - **History** (in the header): the changes the receiver confirmed in this session, newest first,
-  each with **Undo**. **Ctrl+Z** takes back the newest change and goes one change further back
+  with **Undo** where the value before is known. **Ctrl+Z** takes back the newest change and goes one change further back
   with each press. Playback, favourites, queue changes, quick select and factory resets are
   listed with the reason they cannot be taken back. The list starts empty and is not kept when
   you close the app.
