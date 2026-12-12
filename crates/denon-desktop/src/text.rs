@@ -536,7 +536,7 @@ texts! {
     Undo => ("Rückgängig", "Undo"),
     HistoryChangedSince => ("Seit dieser Änderung wurde am Receiver etwas geändert:", "Something was changed on the receiver since:"),
     HistoryUndoAnyway => ("Trotzdem zurücksetzen", "Undo anyway"),
-    HistoryWindowOpen => ("Erst das Fenster schließen", "Close the window first"),
+    HistorySetupWindowOpen => ("Erst das Einrichtungsfenster schließen", "Close the setup window first"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {

@@ -971,8 +971,7 @@ impl Dashboard {
         };
         let language = self.view.language;
         let rows = model.history_rows(language, self.view.appearance.volume_scale);
-        let undo_enabled = !self.setup_window_open();
-        match ui::history::show(ctx, language, &rows, undo_enabled) {
+        match ui::history::show(ctx, language, &rows, self.setup_window_open()) {
             HistoryAnswer::None => {}
             HistoryAnswer::Close => self.showing_history = None,
             HistoryAnswer::Undo(entry) => self.undo(model, entry, false),
@@ -1077,8 +1076,15 @@ impl Dashboard {
             return;
         }
         let entry = pending.entry;
+        let read = pending.read;
         self.pending_undo = None;
         self.undo(model, entry, true);
+        // No window shows this read, so nothing else would end it.
+        let device = Some(model.name.clone());
+        match read {
+            UndoRead::SourceSetup => self.input_setup_closed = device,
+            UndoRead::SpeakerSetup => self.speaker_setup_closed = device,
+        }
     }
 
     fn undo_confirmation(&mut self, ctx: &Context, devices: &[DeviceModel]) {

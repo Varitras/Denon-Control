@@ -27,13 +27,13 @@ pub enum HistoryAnswer {
     Undo(u64),
 }
 
-/// Draws the window over the dashboard. `undo_enabled` is false while a setup window holds a
-/// draft an undo would make stale; the buttons then say so.
+/// Draws the window over the dashboard. While a setup window is open (`setup_window_open`) its
+/// draft must not go stale, so the undo buttons of entries that read a setup are off and say so.
 pub fn show(
     ctx: &Context,
     language: Language,
     rows: &[HistoryRow],
-    undo_enabled: bool,
+    setup_window_open: bool,
 ) -> HistoryAnswer {
     let frame = Frame::popup(&ctx.global_style());
     let room = ctx.content_rect().size()
@@ -56,7 +56,7 @@ pub fn show(
                             ui.separator();
                         }
                         let clicked =
-                            ui.push_id(row.id, |ui| row_ui(ui, language, row, undo_enabled));
+                            ui.push_id(row.id, |ui| row_ui(ui, language, row, setup_window_open));
                         if clicked.inner {
                             answer = HistoryAnswer::Undo(row.id);
                         }
@@ -85,9 +85,10 @@ fn list_height(ui: &Ui, room: f32) -> f32 {
 
 /// Time, label and values, the reason there is no undo, and the undo button at the right.
 /// Returns whether the button was clicked.
-fn row_ui(ui: &mut Ui, language: Language, row: &HistoryRow, undo_enabled: bool) -> bool {
+fn row_ui(ui: &mut Ui, language: Language, row: &HistoryRow, setup_window_open: bool) -> bool {
     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-        let clicked = row.undo.is_ok() && undo_button(ui, language, undo_enabled);
+        let clicked =
+            row.undo.is_ok() && undo_button(ui, language, !row.undo_blocked(setup_window_open));
         ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
             ui.label(RichText::new(&row.time).monospace().weak());
             ui.vertical(|ui| {
@@ -111,7 +112,7 @@ fn row_ui(ui: &mut Ui, language: Language, row: &HistoryRow, undo_enabled: bool)
 fn undo_button(ui: &mut Ui, language: Language, enabled: bool) -> bool {
     let button = ui.add_enabled(enabled, Button::new(tr(language, Text::Undo)));
     button
-        .on_disabled_hover_text(tr(language, Text::HistoryWindowOpen))
+        .on_disabled_hover_text(tr(language, Text::HistorySetupWindowOpen))
         .clicked()
 }
 

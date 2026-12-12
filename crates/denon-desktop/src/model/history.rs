@@ -8,7 +8,7 @@ use denon_core::{
     Zone2SettingKind,
 };
 
-use super::action::{Action, ControlId};
+use super::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
 use super::device::DeviceModel;
 use super::device_details::{self, auto_standby_text, dimmer_text};
 use super::hdmi::{self, HdmiSettingKind};
@@ -93,6 +93,15 @@ pub struct HistoryRow {
     pub values: String,
     pub details: Vec<String>,
     pub undo: Result<(), String>,
+    /// Taking the entry back reads a setup window's values first.
+    pub needs_setup_read: bool,
+}
+
+impl HistoryRow {
+    /// A setup window that is open holds a draft the undo's read would make stale.
+    pub fn undo_blocked(&self, setup_window_open: bool) -> bool {
+        self.needs_setup_read && setup_window_open
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -305,7 +314,12 @@ impl History {
             if !unchanged {
                 lines.push(words.changed_since(change, now.as_ref()));
             }
-            actions.extend(restore.iter().cloned());
+            match (&change.restore, &now, &change.before) {
+                (Restore::Steps(_), Some(now), Some(before)) => {
+                    actions.extend(steps_between(restore, now, before));
+                }
+                _ => actions.extend(restore.iter().cloned()),
+            }
         }
         if lines.is_empty() {
             return UndoPlan::Send(actions);
@@ -383,6 +397,27 @@ fn undo_blocker(entry: &Entry) -> Option<Text> {
     Some(reason)
 }
 
+/// The steps from `now` to `before` when both are known, so the level lands on `before` and
+/// not as far from `now` as the change stepped. `restore` holds one step of the right
+/// channel; other values keep it as stored.
+fn steps_between(restore: &[Action], now: &Reported, before: &Reported) -> Vec<Action> {
+    let (
+        Some(Action::StepChannelLevel { channel, .. }),
+        Reported::Level(now),
+        Reported::Level(before),
+    ) = (restore.first(), now, before)
+    else {
+        return restore.to_vec();
+    };
+    let difference = before.decibels() - now.decibels();
+    let count = (difference.abs() / CHANNEL_STEP_DECIBELS).round() as usize;
+    let step = Action::StepChannelLevel {
+        channel: *channel,
+        up: difference > 0.0,
+    };
+    vec![step; count]
+}
+
 /// Source and speaker setup values are read when their window opens, not kept up to date.
 fn read_for(key: &GroupKey) -> Option<UndoRead> {
     match key {
@@ -447,6 +482,10 @@ impl Words<'_> {
             values,
             details,
             undo: self.undo_availability(entry),
+            needs_setup_read: entry
+                .changes
+                .iter()
+                .any(|change| is_reversible(&change.restore) && read_for(&change.key).is_some()),
         }
     }
 

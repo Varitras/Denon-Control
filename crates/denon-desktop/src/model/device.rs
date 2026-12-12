@@ -388,6 +388,13 @@ impl DeviceModel {
         self.input_setup_reread = false;
     }
 
+    /// Nothing reads the speaker setup for a window any more: it is not read again, and an
+    /// answer still on its way is dropped.
+    pub fn forget_speaker_setup(&mut self) {
+        self.speaker_setup_details = None;
+        self.speaker_setup_reread = false;
+    }
+
     /// Whether a reconnect emptied the source lists of an open Inputs window; answered once.
     pub fn take_input_setup_reread(&mut self) -> bool {
         std::mem::take(&mut self.input_setup_reread)
@@ -1482,6 +1489,20 @@ mod tests {
 
     /// A reconnect empties the state; the model asks for a new speaker
     /// setup read once it is online again, also while the window is minimised (no `ui()` then).
+    #[test]
+    fn a_forgotten_speaker_setup_is_not_read_again() {
+        let mut model = online_model();
+        model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+        model.forget_speaker_setup();
+        let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(!model.take_speaker_setup_reread());
+    }
+
     #[test]
     fn speaker_setup_reads_again_after_a_reconnect() {
         let mut model = online_model();

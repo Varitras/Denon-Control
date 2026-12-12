@@ -9051,24 +9051,28 @@ fn history_undo_to_a_loud_volume_is_refused_without_allow_loud() {
     assert_eq!(undo_buttons(&harness), 1, "still open");
 }
 
-/// The window itself: while the Inputs or speaker setup window holds a draft, its undo buttons
-/// are off and say why.
+/// The window itself: while the Inputs or speaker setup window holds a draft, the undo buttons
+/// of setup entries are off.
 #[test]
 fn history_undo_is_disabled_while_the_inputs_window_is_open() {
-    let mut model = living_room();
-    confirmed_change(&mut model, &main_mute(true), 0.0);
-    model.state.main.muted = Some(true);
+    let model = with_unread_source_change();
     let rows = model
         .history()
         .rows(Language::English, Default::default(), &model);
-    for enabled in [false, true] {
+    for setup_window_open in [true, false] {
+        let enabled = !setup_window_open;
         let rows = rows.clone();
         let mut window = Harness::builder().with_size(WIDE).build_ui_state(
             move |ui, answers: &mut Vec<HistoryAnswer>| {
                 if !testing::ready(ui) {
                     return;
                 }
-                answers.push(history::show(ui.ctx(), Language::English, &rows, enabled));
+                answers.push(history::show(
+                    ui.ctx(),
+                    Language::English,
+                    &rows,
+                    setup_window_open,
+                ));
             },
             Vec::new(),
         );

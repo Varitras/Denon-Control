@@ -207,7 +207,9 @@ impl Session {
                         SpeakerSetupDetails::Failed
                     }
                 };
-                model.speaker_setup_details = Some(details);
+                if model.speaker_setup_details.is_some() {
+                    model.speaker_setup_details = Some(details);
+                }
             }
         }
     }
@@ -274,6 +276,14 @@ impl Session {
     pub fn forget_input_setup(&mut self, device: &str) {
         if let Some(model) = model_named(&mut self.models, device) {
             model.forget_input_setup();
+        }
+    }
+
+    /// An undo's own speaker setup read ended: nothing reads it for a window, and a late
+    /// answer is dropped.
+    pub fn forget_speaker_setup(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.forget_speaker_setup();
         }
     }
 

@@ -326,14 +326,17 @@ impl DenonApp {
                 if let Some(device) = dashboard.take_dirac_read_request() {
                     session.read_dirac_slots(&device);
                 }
+                if let Some(device) = dashboard.take_input_setup_close() {
+                    session.forget_input_setup(&device);
+                }
+                if let Some(device) = dashboard.take_speaker_setup_close() {
+                    session.forget_speaker_setup(&device);
+                }
                 if let Some(device) = dashboard.take_speaker_setup_read_request() {
                     session.read_speaker_setup(&device);
                 }
                 if let Some(device) = dashboard.take_input_setup_read_request() {
                     session.read_input_setup(&device);
-                }
-                if let Some(device) = dashboard.take_input_setup_close() {
-                    session.forget_input_setup(&device);
                 }
                 if let Some((device, defaults)) = dashboard.take_input_defaults_request() {
                     session.set_input_defaults(&device, defaults, now, &clock);
