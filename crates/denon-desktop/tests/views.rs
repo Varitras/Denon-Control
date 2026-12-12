@@ -7789,7 +7789,39 @@ fn a_space_typed_after_a_name_stays() {
 fn without_the_pages_the_reported_connectors_are_shown() {
     let mut harness = harness(vec![with_inputs(false)], WIDE);
     open_inputs(&mut harness);
-    assert!(harness.query_by_label("HD6").is_some());
+    assert!(harness.query_by_label("HDMI 6").is_some());
+}
+
+/// The connectors read as the receiver's short tokens ("HD1", "OP2"), which say little to
+/// someone who does not know the command sheet.
+#[test]
+fn connectors_are_written_out() {
+    for (language, hdmi, digital, analog) in [
+        (Language::English, "HDMI 6", "Optical 1", "Analog 1"),
+        (Language::German, "HDMI 6", "Optisch 1", "Analog 1"),
+    ] {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        std::fs::write(
+            folder.path().join("denon-desktop.state.toml"),
+            RECEIVER_TABS_STATE,
+        )
+        .expect("write");
+        let mut harness = harness_in(vec![with_three_columns()], language, WIDE, folder.path());
+        let text = |text: Text| tr(language, text);
+        harness.get_by_label(text(Text::DeviceMenu)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        harness.get_by_label(text(Text::Inputs)).click();
+        answer_inputs_again(&mut harness);
+        for (column, shown) in [
+            (Text::InputsHdmi, hdmi),
+            (Text::InputsDigital, digital),
+            (Text::InputsAnalog, analog),
+        ] {
+            let label = format!("AUX2 {}", text(column));
+            let value = harness.get_by_label(&label).value();
+            assert_eq!(value.as_deref(), Some(shown), "{language:?} {label}");
+        }
+    }
 }
 
 /// Two changes go out one after the other: the second only once the first was answered.
