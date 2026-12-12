@@ -9173,3 +9173,163 @@ fn history_an_inputs_apply_is_one_entry() {
     assert_eq!(entries.len(), 1, "{entries:?}");
     assert_eq!(entries[0].changes.len(), 2);
 }
+
+/// The living room with AUX2's level turned from 0 to 3 dB; the level is no longer known, as
+/// after a reconnect, so taking it back reads the source setup first.
+fn with_unread_source_change() -> DeviceModel {
+    let mut model = with_inputs(true);
+    let to_three = Action::SetSourceValue {
+        source: KnownSource::Aux2,
+        value: InputValue::Level(3),
+    };
+    confirmed_change(&mut model, &to_three, 0.0);
+    model.state.sources.get_mut("AUX2").expect("AUX2").level = None;
+    model
+}
+
+fn aux2_level(level: i8) -> Action {
+    Action::SetSourceValue {
+        source: KnownSource::Aux2,
+        value: InputValue::Level(level),
+    }
+}
+
+/// What the app does with the source setup read the dashboard asked for: starts it.
+fn start_source_read(harness: &mut Harness<'_, Fixture>) -> u64 {
+    let asked = harness
+        .state_mut()
+        .dashboard
+        .take_input_setup_read_request();
+    assert_eq!(asked, Some(LIVING_ROOM.to_owned()), "a read was asked for");
+    harness.state_mut().devices[0].start_input_setup_read()
+}
+
+/// The receiver answers read `read` with AUX2 at `level`.
+fn answer_source_read(harness: &mut Harness<'_, Fixture>, read: u64, level: i8) {
+    let model = &mut harness.state_mut().devices[0];
+    model.state.sources.get_mut("AUX2").expect("AUX2").level = Some(level);
+    let answer = InputSetupDetails::Read(InputSetupRead { page: None });
+    model.answer_input_setup_read(read, answer);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The undo waits for the read it asked for; a second Ctrl+Z meanwhile asks again and the
+/// entry still goes back once.
+#[test]
+fn history_undo_of_a_source_value_reads_first() {
+    let mut harness = harness(vec![with_unread_source_change()], WIDE);
+    press_ctrl_z(&mut harness);
+    let first = start_source_read(&mut harness);
+    press_ctrl_z(&mut harness);
+    let second = start_source_read(&mut harness);
+    assert!(sent_undos(&harness).is_empty(), "nothing before the read");
+    answer_source_read(&mut harness, first, 3);
+    assert!(
+        sent_undos(&harness).is_empty(),
+        "an older read is not the undo's"
+    );
+    answer_source_read(&mut harness, second, 3);
+    assert_eq!(
+        sent_undos(&harness),
+        vec![(LIVING_ROOM.to_owned(), vec![aux2_level(0)])]
+    );
+}
+
+/// The Inputs window opened while the undo's read was under way: the undo is dropped, also
+/// once the window closed and a later read answered.
+#[test]
+fn history_undo_waiting_for_its_read_is_dropped_when_the_inputs_window_opens() {
+    let mut harness = harness(vec![with_unread_source_change()], WIDE);
+    press_ctrl_z(&mut harness);
+    let undo_read = start_source_read(&mut harness);
+    harness.get_by_label(english(Text::Inputs)).click();
+    harness.step();
+    let window_read = start_source_read(&mut harness);
+    answer_source_read(&mut harness, undo_read, 3);
+    answer_source_read(&mut harness, window_read, 3);
+    assert!(sent_undos(&harness).is_empty(), "not under the open window");
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let later = harness.state_mut().devices[0].start_input_setup_read();
+    answer_source_read(&mut harness, later, 3);
+    assert!(
+        sent_undos(&harness).is_empty(),
+        "dropped, not resumed later"
+    );
+}
+
+/// The living room with the centre speaker's level turned from 0 to 1 dB; the speaker setup
+/// is read only when its window opens, so taking it back reads it first.
+fn with_unread_speaker_change() -> DeviceModel {
+    let mut model = living_room();
+    let centre = Channel::Known(KnownChannel::Center);
+    let level = |decibels| ChannelLevel::from_decibels(decibels).expect("a level");
+    let levels = &mut model.state.speaker_setup.levels;
+    levels.insert(centre.clone(), level(0.0));
+    let to_one = Action::SpeakerLevel {
+        channel: KnownChannel::Center,
+        decibels: 1.0,
+    };
+    confirmed_change(&mut model, &to_one, 0.0);
+    model.state.speaker_setup.levels.clear();
+    model
+}
+
+/// What the app does with the speaker setup read the dashboard asked for: starts it.
+fn start_speaker_read(harness: &mut Harness<'_, Fixture>) {
+    let asked = harness
+        .state_mut()
+        .dashboard
+        .take_speaker_setup_read_request();
+    assert_eq!(asked, Some(LIVING_ROOM.to_owned()), "a read was asked for");
+    harness.state_mut().devices[0].start_speaker_setup_read();
+}
+
+/// The receiver answers the speaker setup read with the centre at 1 dB.
+fn answer_speaker_read(harness: &mut Harness<'_, Fixture>) {
+    let model = &mut harness.state_mut().devices[0];
+    let centre = Channel::Known(KnownChannel::Center);
+    let level = ChannelLevel::from_decibels(1.0).expect("a level");
+    model.state.speaker_setup.levels.insert(centre, level);
+    model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn history_undo_of_a_speaker_value_reads_first() {
+    let mut harness = harness(vec![with_unread_speaker_change()], WIDE);
+    press_ctrl_z(&mut harness);
+    start_speaker_read(&mut harness);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(&harness).is_empty(), "nothing before the read");
+    answer_speaker_read(&mut harness);
+    let back = Action::SpeakerLevel {
+        channel: KnownChannel::Center,
+        decibels: 0.0,
+    };
+    assert_eq!(
+        sent_undos(&harness),
+        vec![(LIVING_ROOM.to_owned(), vec![back])]
+    );
+}
+
+#[test]
+fn history_undo_waiting_for_its_read_is_dropped_when_the_speaker_setup_opens() {
+    let mut harness = harness(vec![with_unread_speaker_change()], WIDE);
+    press_ctrl_z(&mut harness);
+    start_speaker_read(&mut harness);
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::SpeakerSetup)).click();
+    harness.step();
+    start_speaker_read(&mut harness);
+    answer_speaker_read(&mut harness);
+    assert!(sent_undos(&harness).is_empty(), "not under the open window");
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.state_mut().devices[0].start_speaker_setup_read();
+    answer_speaker_read(&mut harness);
+    assert!(
+        sent_undos(&harness).is_empty(),
+        "dropped, not resumed later"
+    );
+}
