@@ -2172,6 +2172,38 @@ async fn input_defaults_are_not_sent_while_the_receiver_is_not_online() {
     assert!(receiver.input_set_requests().is_empty());
 }
 
+/// A reset waiting behind Telnet reads went out over HTTP once Telnet dropped: the dropped
+/// queue freed its turn while the receiver was no longer online.
+#[tokio::test(start_paused = true)]
+async fn a_queued_reset_is_not_sent_after_the_connection_dropped() {
+    const ADMITTED_WAIT: Duration = Duration::from_millis(110);
+    const QUEUE_STEP: Duration = Duration::from_millis(1);
+    for defaults in [InputDefaults::Names, InputDefaults::Assignment] {
+        let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+        receiver.set_answering(false);
+        let sent_before = receiver.sent_lines().len();
+        let reader = handle.clone();
+        let reads = tokio::spawn(async move { reader.read_input_setup().await });
+        while receiver.sent_lines().len() == sent_before {
+            tokio::time::sleep(QUEUE_STEP).await;
+        }
+        let resetter = handle.clone();
+        let reset = tokio::spawn(async move { resetter.set_input_defaults(defaults).await });
+        tokio::time::sleep(ADMITTED_WAIT).await;
+        assert!(!reset.is_finished(), "{defaults:?} waits behind the reads");
+        assert!(receiver.input_set_requests().is_empty());
+        receiver.drop_connections();
+        let outcome = reset.await.expect("reset task");
+        assert!(outcome.is_err(), "{defaults:?}: {outcome:?}");
+        assert!(
+            receiver.input_set_requests().is_empty(),
+            "{defaults:?}: {:?}",
+            receiver.input_set_requests()
+        );
+        let _ = reads.await;
+    }
+}
+
 /// The receiver echoes a level set only for the playing source (2026-12-11), so a level set
 /// for another source ended unconfirmed although the receiver took it.
 #[tokio::test(start_paused = true)]
