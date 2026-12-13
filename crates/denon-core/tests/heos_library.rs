@@ -357,3 +357,50 @@ async fn a_library_read_survives_the_source_leaving_net() {
     let page = read.await.expect("task").expect("favourites");
     assert_eq!(page.items[0].name, "Morning");
 }
+
+fn played_a_favourite(receiver: &SimulatedReceiver) -> bool {
+    receiver
+        .heos_library_requests()
+        .iter()
+        .any(|request| request.starts_with("browse/play_preset"))
+}
+
+/// HEOS plays a favourite by its place and sends no event when another controller changes the
+/// list: the station that moved up must not start in place of the one chosen.
+#[tokio::test]
+async fn a_favourite_whose_place_changed_is_not_played() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_heos_favourites(&["Morning", "Evening"]);
+    let handle = playing(&receiver).await;
+    let item = favourite(&handle, 1).await;
+    receiver.set_heos_favourites(&["Evening"]);
+    let result = handle.play_library_item(&item).await;
+    assert!(result.is_err(), "{result:?}");
+    assert!(!played_a_favourite(&receiver));
+}
+
+/// Checked before the switch too, so a moved favourite does not change the source for nothing.
+#[tokio::test]
+async fn switching_to_play_a_moved_favourite_changes_nothing() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_heos_favourites(&["Morning", "Evening"]);
+    let handle = online(&receiver, Startup::Full).await;
+    let source = handle.snapshot().state.main.source;
+    let item = favourite(&handle, 1).await;
+    receiver.set_heos_favourites(&["Evening"]);
+    let result = handle.select_source_and_play(&item).await;
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(handle.snapshot().state.main.source, source);
+    assert!(!played_a_favourite(&receiver));
+}
+
+/// The check compares the same favourite, not a lookalike: an unchanged list still plays.
+#[tokio::test]
+async fn an_unchanged_favourite_still_plays_after_the_check() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_heos_favourites(&["Morning", "Evening"]);
+    let handle = playing(&receiver).await;
+    let item = favourite(&handle, 2).await;
+    assert_eq!(handle.play_library_item(&item).await, Ok(()));
+    assert!(played_a_favourite(&receiver));
+}
