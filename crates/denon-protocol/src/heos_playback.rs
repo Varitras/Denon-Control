@@ -154,12 +154,15 @@ pub struct HeosPlayback {
     /// The entries read so far, page by page from the start.
     pub queue: Vec<QueueEntry>,
     pub queue_count: usize,
-    /// Every newly read queue gets the next number, so a client can wait for the queue its
-    /// own edit produced.
+    /// Every newly read queue, and every refused read, gets the next number, so a client can
+    /// wait for the queue its own edit produced.
     pub queue_revision: u64,
     /// Whether `queue` holds everything HEOS lists: it reached `queue_count`, or a page listed
     /// nothing more.
     pub queue_complete: bool,
+    /// HEOS refused the last read of the queue: `queue` is what an earlier read found, and as
+    /// qids are positions, its qids may name other entries now.
+    pub queue_stale: bool,
 }
 
 /// The now-playing `type`.

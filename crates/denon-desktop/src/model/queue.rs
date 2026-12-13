@@ -19,6 +19,13 @@ pub struct QueueRow {
     pub playing: bool,
 }
 
+/// Which queue a gesture started on: qids name other entries once either part changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueueVersion {
+    pub session: u64,
+    pub revision: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueView {
     /// Entries read so far; rows are built only for those drawn.
@@ -27,17 +34,38 @@ pub struct QueueView {
     /// The qid of the entry playing now.
     pub playing: Option<i64>,
     pub can_load_more: bool,
+    /// HEOS refused the last read: the rows are an older order, so no write by position.
+    pub stale: bool,
+    /// Nothing read and not known to be empty.
+    pub unread: bool,
+    pub version: QueueVersion,
 }
 
 /// `None` while HEOS reports no player of the receiver.
 pub fn queue_view(model: &DeviceModel) -> Option<QueueView> {
     let playback = model.state.playback.as_ref()?;
+    let stale = playback.queue_stale;
+    let nothing_read = playback.queue.is_empty();
     Some(QueueView {
         loaded: playback.queue.len(),
         count: playback.queue_count,
         playing: playing_queue_id(model),
-        can_load_more: !playback.queue_complete && !model.queue_load_refused(),
+        can_load_more: !playback.queue_complete && !model.queue_load_refused() && !stale,
+        stale,
+        unread: nothing_read && (stale || !playback.queue_complete),
+        version: QueueVersion {
+            session: model.queue_session(),
+            revision: playback.queue_revision,
+        },
     })
+}
+
+/// qids are places in the queue, so these commands address whatever entry is there now.
+pub fn names_a_position(command: &QueueCommand) -> bool {
+    matches!(
+        command,
+        QueueCommand::Play { .. } | QueueCommand::Remove { .. } | QueueCommand::Move { .. }
+    )
 }
 
 pub fn queue_row(model: &DeviceModel, index: usize, language: Language) -> Option<QueueRow> {

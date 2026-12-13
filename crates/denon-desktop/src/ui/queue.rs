@@ -12,7 +12,8 @@ use super::theme::{RADIUS_SMALL, Tokens};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::queue::{
-    QueueRow, QueueView, move_for_drop, move_to_end, play_next, queue_row, queue_titles, queue_view,
+    QueueRow, QueueVersion, QueueView, move_for_drop, move_to_end, play_next, queue_row,
+    queue_titles, queue_view,
 };
 use crate::text::{Language, Text, tr};
 
@@ -30,23 +31,50 @@ const PLAYING_MARK: &str = "▶";
 const PLAYING_ROW_TINT: f32 = 0.15;
 const MENU_MARK: &str = "…";
 
-/// The entry being dragged by its handle.
+/// The entry being dragged by its handle, and the queue it was picked from.
 #[derive(Debug, Clone, Copy)]
-struct QueueDrag(i64);
+struct QueueDrag {
+    queue_id: i64,
+    version: QueueVersion,
+}
 
 pub fn show(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
     let Some(view) = queue_view(model) else {
         return;
     };
     let pending = model.pending().is_pending(ControlId::Queue);
+    let loading = model.pending().is_pending(ControlId::QueueLoad);
     ui.add_enabled_ui(!pending, |ui| {
         header(ui, &view, language, actions);
+        if view.unread {
+            read_again(ui, Text::QueueUnread, loading, language, actions);
+            return;
+        }
         if view.loaded == 0 {
             ui.label(tr(language, Text::QueueEmpty));
             return;
         }
-        let loading = model.pending().is_pending(ControlId::QueueLoad);
+        if view.stale {
+            read_again(ui, Text::QueueStale, loading, language, actions);
+        }
         list(ui, model, &view, loading, language, actions);
+    });
+}
+
+/// Only on request: reading again automatically could repeat a refusal every frame.
+fn read_again(
+    ui: &mut Ui,
+    reason: Text,
+    loading: bool,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
+    ui.horizontal(|ui| {
+        ui.label(tr(language, reason));
+        let button = eframe::egui::Button::new(tr(language, Text::QueueReadAgain));
+        if ui.add_enabled(!loading, button).clicked() {
+            actions.push(Action::ExtendQueue);
+        }
     });
 }
 
@@ -136,7 +164,7 @@ fn list(
                 actions.push(Action::ExtendQueue);
             }
         });
-    finish_drop(ui, drop_before, actions);
+    finish_drop(ui, view, drop_before, actions);
 }
 
 /// One entry: handle, position, playing mark, title over details, and its menu. Returns where
@@ -156,21 +184,22 @@ fn entry_row(
         let tint = tokens.accent.gamma_multiply(PLAYING_ROW_TINT);
         ui.painter().rect_filled(rect, RADIUS_SMALL, tint);
     }
+    let writable = !view.stale;
     let response = ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
-        drag_handle(ui, row, language);
+        ui.add_enabled_ui(writable, |ui| drag_handle(ui, row, view.version, language));
         let position = RichText::new(row.queue_id.to_string()).color(tokens.text_dim);
         ui.add_sized([POSITION_WIDTH, row_height], Label::new(position));
         let mark = if row.playing { PLAYING_MARK } else { "" };
         let mark = RichText::new(mark).color(tokens.accent_foreground());
         ui.add_sized([MARK_WIDTH, row_height], Label::new(mark));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            entry_menu(ui, row, view, language, actions);
+            ui.add_enabled_ui(writable, |ui| entry_menu(ui, row, view, language, actions));
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 let title = RichText::new(&row.title);
                 let title = if row.playing { title.strong() } else { title };
                 let title = Label::new(title).truncate().selectable(false);
                 let title = ui.add(title.sense(Sense::click()));
-                if title.double_clicked() {
+                if title.double_clicked() && writable {
                     let queue_id = row.queue_id;
                     actions.push(Action::Queue(QueueCommand::Play { queue_id }));
                 }
@@ -185,13 +214,14 @@ fn entry_row(
 }
 
 /// Drag only; the entry menu's moves serve the keyboard.
-fn drag_handle(ui: &mut Ui, row: &QueueRow, language: Language) {
+fn drag_handle(ui: &mut Ui, row: &QueueRow, version: QueueVersion, language: Language) {
     let (rect, response) = ui.allocate_exact_size(HANDLE_SIZE, Sense::DRAG);
     let label = format!("{}: {}", tr(language, Text::DragHandle), row.title);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &label));
     paint_drag_handle(ui, rect);
     if response.drag_started() {
-        DragAndDrop::set_payload(ui.ctx(), QueueDrag(row.queue_id));
+        let queue_id = row.queue_id;
+        DragAndDrop::set_payload(ui.ctx(), QueueDrag { queue_id, version });
     }
 }
 
@@ -259,8 +289,8 @@ fn drop_slot(ui: &Ui, row: &QueueRow, rect: eframe::egui::Rect) -> Option<i64> {
 }
 
 /// On release the dragged entry moves in front of the entry hovered last; released away from
-/// the rows, it stays where it is.
-fn finish_drop(ui: &Ui, hovered: Option<i64>, actions: &mut Vec<Action>) {
+/// the rows, or after the queue changed under the drag, it stays where it is.
+fn finish_drop(ui: &Ui, view: &QueueView, hovered: Option<i64>, actions: &mut Vec<Action>) {
     let Some(dragged) = DragAndDrop::payload::<QueueDrag>(ui.ctx()) else {
         return;
     };
@@ -276,7 +306,10 @@ fn finish_drop(ui: &Ui, hovered: Option<i64>, actions: &mut Vec<Action>) {
     }
     let before = ui.data_mut(|data| data.remove_temp::<i64>(id));
     DragAndDrop::clear_payload(ui.ctx());
-    if let Some(command) = before.and_then(|before| move_for_drop(dragged.0, before)) {
+    if dragged.version != view.version {
+        return;
+    }
+    if let Some(command) = before.and_then(|before| move_for_drop(dragged.queue_id, before)) {
         actions.push(Action::Queue(command));
     }
 }

@@ -29,6 +29,7 @@ use super::inputs::{FieldKey, InputValue, moved_by_write, source_row};
 use super::library::LibraryView;
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
+use super::queue::names_a_position;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
 use super::sources::SourcesView;
 use super::throttle::VolumeThrottle;
@@ -203,6 +204,9 @@ pub struct DeviceModel {
     /// The queue revision a page load was refused at; loading is offered again once the queue
     /// changes, so a page HEOS keeps refusing is not asked for every frame.
     queue_load_refused_at: Option<u64>,
+    /// Counts the ended HEOS playback sessions: each session numbers its queue revisions from
+    /// the start again, so a revision only means something together with its session.
+    queue_session: u64,
     library_reread: bool,
     /// The covers of the titles shown, by URL.
     pub covers: CoverCache,
@@ -257,6 +261,7 @@ impl DeviceModel {
             queue_waits: Vec::new(),
             queue_load: None,
             queue_load_refused_at: None,
+            queue_session: 0,
             library_reread: false,
             covers: CoverCache::default(),
             connection: ConnectionState::Disconnected,
@@ -317,6 +322,9 @@ impl DeviceModel {
         }
         if ends_playback_continuity(event) {
             self.progress_anchor = None;
+        }
+        if ends_playback_session(event) {
+            self.end_queue_session();
         }
         match event {
             Event::Changed(_) | Event::StateReset => {
@@ -1063,6 +1071,11 @@ impl DeviceModel {
             }
             return Outcome::Library { change, request };
         }
+        let writes_by_position =
+            matches!(action, Action::Queue(command) if names_a_position(command));
+        if writes_by_position && self.queue_stale() {
+            return Outcome::Dropped;
+        }
         if let Action::Queue(command) = action {
             let request =
                 self.pending
@@ -1521,6 +1534,31 @@ impl DeviceModel {
         self.queue_load_refused_at == Some(self.queue_revision())
     }
 
+    /// Changes with every ended HEOS playback session; see `queue_session`.
+    pub fn queue_session(&self) -> u64 {
+        self.queue_session
+    }
+
+    fn queue_stale(&self) -> bool {
+        self.state
+            .playback
+            .as_ref()
+            .is_some_and(|playback| playback.queue_stale)
+    }
+
+    /// The revisions waited for belong to the ended session; a request still waiting is
+    /// answered, since its edit was made.
+    fn end_queue_session(&mut self) {
+        self.queue_session += 1;
+        self.queue_load_refused_at = None;
+        if let Some(request_id) = self.queue_load.take() {
+            self.pending.answer(request_id);
+        }
+        for (request_id, _) in std::mem::take(&mut self.queue_waits) {
+            self.on_result(request_id, Ok(()));
+        }
+    }
+
     /// The standby hint misleads for a Dirac slot the receiver refuses with the zone on: a
     /// subwoofer mode other than the calibrated one blocked every slot (seen 2026-12-13), and
     /// with the right one the receiver still dropped a slot to Off in six of nine tries.
@@ -1746,6 +1784,10 @@ fn ends_connection(event: &Event) -> bool {
         | Event::SpeakerMapExpected(_)
         | Event::HdmiRead => false,
     }
+}
+
+fn ends_playback_session(event: &Event) -> bool {
+    matches!(event, Event::Changed(Changed::Playback(None))) || ends_connection(event)
 }
 
 /// A new title or playback without a position: time counted before belongs to what played before.

@@ -128,8 +128,23 @@ impl Followed {
         self.playback.queue.extend(loaded.entries);
         self.playback.queue_count = loaded.count;
         self.playback.queue_complete = loaded.complete;
+        self.playback.queue_stale = false;
         self.playback.queue_revision += 1;
         self.queue_next = loaded.next_start;
+    }
+
+    /// Keeps the entries shown under the next revision, so a caller waiting for its edit is
+    /// answered with a queue that says it could not be read rather than the old one.
+    fn mark_queue_stale(&mut self) {
+        self.playback.queue_stale = true;
+        self.playback.queue_revision += 1;
+    }
+
+    fn take_queue_read(&mut self, read: Option<LoadedQueue>) {
+        match read {
+            Some(loaded) => self.take_queue(loaded, false),
+            None => self.mark_queue_stale(),
+        }
     }
 }
 
@@ -324,9 +339,7 @@ impl Auxiliary {
                 player_id: link.player_id()?,
             };
             let first_page = read_queue_pages(&mut link, 0, QUEUE_PAGE_SIZE).await;
-            if let Some(loaded) = unless_refused(first_page)? {
-                followed.take_queue(loaded, false);
-            }
+            followed.take_queue_read(unless_refused(first_page)?);
             followed
         };
         if updates
@@ -447,7 +460,7 @@ impl Auxiliary {
     }
 
     /// Reads again every page loaded so far, and now playing, whose qid follows its track.
-    /// A refused read keeps what is shown.
+    /// A refused read keeps what is shown, marked stale.
     async fn reread_queue(
         &self,
         link: &mut HeosLink,
@@ -459,20 +472,25 @@ impl Auxiliary {
             let loaded = unless_refused(read_queue_pages(link, 0, until).await)?;
             (loaded, unless_refused(link.now_playing().await)?)
         };
-        if let Some(loaded) = loaded {
-            followed.take_queue(loaded, false);
-        }
+        followed.take_queue_read(loaded);
         let mut caused: Vec<HeosUpdate> = media.into_iter().map(HeosUpdate::Media).collect();
         caused.push(HeosUpdate::Playback(followed.playback.clone()));
         Ok(caused)
     }
 
+    /// A stale queue is read again from its start instead: a page appended to it would mix
+    /// two orders.
     async fn extend_followed_queue(
         &self,
         link: &mut HeosLink,
         followed: &mut Followed,
         updates: &mpsc::Sender<HeosUpdate>,
     ) -> Result<u64, Error> {
+        if followed.playback.queue_stale {
+            let caused = self.reread_queue(link, followed).await?;
+            publish(updates, caused).await;
+            return Ok(followed.playback.queue_revision);
+        }
         if followed.playback.queue_complete {
             return Ok(followed.playback.queue_revision);
         }

@@ -632,14 +632,16 @@ impl ReceiverHandle {
 
     /// Plays, removes or moves a queue entry, clears the queue or saves it as a playlist;
     /// refused off the HEOS source like `control_playback`. Answers with the queue revision
-    /// the snapshot reaches once it shows the edit (0 when no session follows the queue).
+    /// the snapshot reaches once it shows the edit, or shows the queue stale when HEOS refused
+    /// the read after it (0 when no session follows the queue).
     pub async fn control_queue(&self, command: QueueCommand) -> Result<u64, Error> {
         self.require_heos_source().await?;
         self.auxiliary.control_queue(command).await
     }
 
-    /// Reads the next page of the queue into the snapshot; answers with the revision that
-    /// shows it. Only while a session follows the HEOS source.
+    /// Reads the next page of the queue into the snapshot, or a stale queue again from its
+    /// start; answers with the revision that shows it. Only while a session follows the HEOS
+    /// source.
     pub async fn extend_queue(&self) -> Result<u64, Error> {
         self.auxiliary.extend_queue().await
     }
