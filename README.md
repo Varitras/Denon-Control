@@ -8,8 +8,7 @@ remote control or the receiver's on-screen menu.
 > and keep the remote control at hand.
 
 Tested on an **AVC-X3800H** (reading and changing settings) and an **AVR-X3600H** (reading only).
-Other Denon receivers of the HEOS generation may work but are not tested. The Linux version has not
-been tried with a receiver yet.
+Other Denon receivers of the HEOS generation may work but are not tested.
 
 ## What you can do
 
