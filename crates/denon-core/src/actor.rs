@@ -303,13 +303,6 @@ impl Receiver {
     }
 }
 
-fn switches_between_dirac_slots(state: &ReceiverState, command: &Command) -> bool {
-    let Command::DiracSlot(Some(requested)) = command else {
-        return false;
-    };
-    matches!(state.audio.dirac_active_slot, Some(Some(active)) if active != *requested)
-}
-
 #[derive(Clone)]
 pub struct ReceiverHandle {
     requests: mpsc::Sender<Request>,
@@ -326,18 +319,12 @@ impl ReceiverHandle {
     /// is not online. A set whose value the receiver has not reported yet (the command startup
     /// reads only power and volume) reads that value first: the receiver sends no echo for a value
     /// it already has, so the set could only end unconfirmed. A set the receiver does not echo
-    /// (`Command::query_after`) is followed by that query. A Dirac slot set while another slot
-    /// is active switches Dirac off first and sends the slot once that is confirmed.
+    /// (`Command::query_after`) is followed by that query.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
         let unread = unread_value_query(&self.snapshot.borrow().state, &command);
         if let Some(query) = unread {
             self.read_before_set(query).await?;
-        }
-        if switches_between_dirac_slots(&self.snapshot.borrow().state, &command) {
-            // Measured 2026-12-13 on the X3800H: a direct switch is echoed, then the receiver
-            // switches Dirac off by itself; from Off it takes the slot.
-            self.request(Command::DiracSlot(None)).await?;
         }
         let Some(after) = command.query_after() else {
             return self.request(command).await;

@@ -1497,7 +1497,8 @@ impl DeviceModel {
     }
 
     /// The standby hint misleads for a Dirac slot the receiver refuses with the zone on: a
-    /// subwoofer mode other than the calibrated one blocked every slot (owner, 2026-12-13).
+    /// subwoofer mode other than the calibrated one blocked every slot (owner, 2026-12-13), and
+    /// with the right one the receiver still dropped a slot to Off in six of nine tries.
     fn unconfirmed_notice(&self, control: ControlId) -> Notice {
         let zone_is_on = self.state.main.power == Some(true);
         if control == ControlId::Dirac && zone_is_on {

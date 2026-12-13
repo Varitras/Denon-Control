@@ -1555,9 +1555,6 @@ mod tests {
         assert_eq!(receiver.lost_commands(), 0);
     }
 
-    /// On the real clock a busy test machine delays the simulator's reads by
-    /// tens of milliseconds, so it cannot tell a 30 ms gap from a 120 ms one. The 100 ms rule
-    /// is judged with the paused clock only, where the gaps are exact.
     #[tokio::test(start_paused = true)]
     async fn a_direct_dirac_slot_switch_falls_off_and_a_switch_from_off_stays() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
@@ -1574,6 +1571,9 @@ mod tests {
         assert_eq!(line(&mut reader).await, "PSDIRAC 1");
     }
 
+    /// On the real clock a busy test machine delays the simulator's reads by
+    /// tens of milliseconds, so it cannot tell a 30 ms gap from a 120 ms one. The 100 ms rule
+    /// is judged with the paused clock only, where the gaps are exact.
     #[tokio::test]
     async fn real_clock_does_not_judge_the_interval() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
