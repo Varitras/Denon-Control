@@ -242,7 +242,7 @@ impl Session {
 
     /// Sends the receiver's own reset of the inputs; the model reads again meanwhile.
     /// The reset is listed in the history once handed over, worded as requested: the bridge
-    /// learns the outcome later, and for names it cannot be checked at all.
+    /// learns the outcome later, and a connector reset cannot be checked at all.
     pub fn set_input_defaults(
         &mut self,
         device: &str,
