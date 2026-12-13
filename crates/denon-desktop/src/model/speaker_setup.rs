@@ -365,6 +365,18 @@ mod tests {
         );
     }
 
+    /// A receiver that sends `SSSPCSBK` once, with a count only, showed no Surround Back row.
+    #[test]
+    fn a_count_without_a_presence_line_shows_the_surround_back_row() {
+        let setup = configuration_of(&[], Some("2SP"));
+        assert_eq!(
+            shown(Language::German, &setup),
+            ["Surround Back 2 Lautsprecher"]
+        );
+        let absent = configuration_of(&[("SBK", "NO")], Some("2SP"));
+        assert_eq!(shown(Language::German, &absent), ["Surround Back Nein"]);
+    }
+
     #[test]
     fn subwoofer_none_reads_as_no_and_unknown_tokens_stay_raw() {
         let setup = configuration_of(&[("SWF", "NON"), ("XYZ", "ABC"), ("FRO", "1SP")], None);
