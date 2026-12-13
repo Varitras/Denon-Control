@@ -430,6 +430,9 @@ fn style(tokens: &Tokens) -> Style {
     style.spacing.tooltip_width = TOOLTIP_WIDTH;
     // egui's floating bars lay over the content and covered the end of drop-down entries.
     style.spacing.scroll = ScrollStyle::solid();
+    // The handle then takes the text colour of its state; the card colour it took otherwise sat
+    // on a bar of nearly the same shade.
+    style.spacing.scroll.foreground_color = true;
     style
 }
 

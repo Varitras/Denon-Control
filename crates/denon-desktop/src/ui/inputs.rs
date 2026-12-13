@@ -23,7 +23,9 @@ use crate::text::{Language, Text, tr};
 
 const MODAL_ID: &str = "inputs";
 const QUESTION_ID: &str = "inputs-question";
-const MODAL_WIDTH: f32 = 720.0;
+const TABLE_WIDTH_ID: &str = "inputs-table-width";
+/// The window is never narrower than this: the footer's buttons sit in one row.
+const MODAL_MINIMUM_WIDTH: f32 = 720.0;
 const LIST_MAXIMUM_HEIGHT: f32 = 480.0;
 const LIST_MINIMUM_HEIGHT: f32 = 96.0;
 /// Room kept between the window and the edges of the app.
@@ -60,10 +62,16 @@ pub fn show(
     let room = ctx.content_rect().size()
         - frame.total_margin().sum()
         - egui::Vec2::splat(2.0 * SCREEN_GAP);
+    // The table's width depends on the language, the zoom and the longest choice: the window takes
+    // the width it had in the last frame, as far as the screen allows.
+    let table_width = ctx
+        .data(|data| data.get_temp::<f32>(Id::unique(TABLE_WIDTH_ID)))
+        .unwrap_or_default();
+    let width = MODAL_MINIMUM_WIDTH.max(table_width).min(room.x);
     let modal = Modal::new(Id::unique(MODAL_ID))
         .frame(frame)
         .show(ctx, |ui| {
-            ui.set_width(MODAL_WIDTH.min(room.x));
+            ui.set_width(width);
             content(ui, language, model, window, room.y)
         });
     let should_close = modal.should_close();
@@ -160,7 +168,7 @@ fn content(
         .max_height(list_height)
         .show(ui, |ui| {
             // Only the table scrolls sideways; the notes under it wrap at the window's width.
-            ScrollArea::horizontal()
+            let columns = ScrollArea::horizontal()
                 .id_salt("inputs-columns")
                 .show(ui, |ui| {
                     // Edits made while Apply sends would be lost with the draft it rebuilds.
@@ -168,6 +176,14 @@ fn content(
                         table(ui, language, page, window)
                     });
                 });
+            // Room for the vertical bar, which appears once the rows outgrow the list.
+            let needed = columns.content_size.x + ui.spacing().scroll.allocated_width();
+            let table_width_id = Id::unique(TABLE_WIDTH_ID);
+            let known = ui.data(|data| data.get_temp::<f32>(table_width_id));
+            if known != Some(needed) {
+                ui.data_mut(|data| data.insert_temp(table_width_id, needed));
+                ui.request_repaint();
+            }
             row_notes(ui, language, page, window);
         });
     ui.add_space(SECTION_GAP);
