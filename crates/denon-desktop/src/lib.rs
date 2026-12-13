@@ -1047,6 +1047,7 @@ impl Dashboard {
                         model.speaker_setup_reads()
                     }
                 };
+                self.drop_pending_undo();
                 self.pending_undo = Some(PendingUndo {
                     device: model.name.clone(),
                     entry,
