@@ -11103,3 +11103,77 @@ fn remote_button_shows_its_symbol_when_its_word_does_not_fit() {
         "{button:?} right of the tab {tab:?}"
     );
 }
+
+/// The app zoom the owner reported the Inputs window at.
+const OWNERS_ZOOM_PERCENT: u32 = 130;
+
+fn inputs_harness(language: Language, size: Vec2, zoom_percent: u32) -> Harness<'static, Fixture> {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(
+        folder.path().join("denon-desktop.state.toml"),
+        format!(
+            "start_tab = \"last_used\"\n\n[appearance]\nzoom_percent = {zoom_percent}\n\n[customisations.Test]\ncollected = []\n"
+        ),
+    )
+    .expect("write");
+    let mut harness = harness_in(vec![with_three_columns()], language, size, folder.path());
+    harness.state_mut()._state_folder = Some(folder);
+    harness.get_by_label(tr(language, Text::Inputs)).click();
+    answer_inputs_again(&mut harness);
+    harness
+}
+
+/// The Inputs window's frame, where the app drew it.
+fn inputs_window(harness: &Harness<'_, Fixture>) -> Rect {
+    let id = eframe::egui::Id::unique("inputs");
+    harness
+        .ctx
+        .memory(|memory| memory.area_rect(id))
+        .expect("the Inputs window is open")
+}
+
+/// The window was a fixed 720 points: at the owner's zoom in German the last column lay past its
+/// right edge and the table scrolled sideways although the screen had room.
+#[test]
+fn the_inputs_table_needs_no_sideways_scrolling_in_a_wide_window() {
+    let language = Language::German;
+    let harness = inputs_harness(language, WIDE, OWNERS_ZOOM_PERCENT);
+    let window = inputs_window(&harness);
+    let screen = harness.ctx.content_rect();
+    let level = format!("AUX2 {}", tr(language, Text::InputsLevel));
+    let last = harness.get_by_label(&level).rect();
+    let margin = harness.ctx.global_style().spacing.menu_margin.rightf();
+    assert!(
+        last.right() + margin <= window.right(),
+        "the last column ends at {last:?}, the window at {window:?}"
+    );
+    assert!(window.right() <= screen.right(), "{window:?} in {screen:?}");
+}
+
+/// Where the screen is too small for the table the window takes the whole room and the table
+/// scrolls: every column stays reachable.
+#[test]
+fn the_inputs_window_stays_on_a_small_screen_at_the_owners_zoom() {
+    let language = Language::German;
+    // The menu that opens the window does not fit at this zoom: zoom in with the window open.
+    let mut harness = inputs_harness(language, SMALLEST_WINDOW, 100);
+    for _ in 0..3 {
+        harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::Plus);
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    assert!((harness.ctx.zoom_factor() - 1.3).abs() < 0.001);
+    let screen = harness.ctx.content_rect();
+    let window = inputs_window(&harness);
+    assert!(
+        window.right() <= screen.right() + 0.5,
+        "{window:?} in {screen:?}"
+    );
+    let level = format!("AUX2 {}", tr(language, Text::InputsLevel));
+    harness.get_by_label(&level).scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let level = harness.get_by_label(&level).rect();
+    assert!(
+        level.right() <= window.right() && level.left() >= window.left(),
+        "the level is at {level:?}, the window at {window:?}"
+    );
+}

@@ -514,6 +514,38 @@ mod tests {
         }
     }
 
+    /// The bar's handle took the card colour (`bg_fill` of a resting widget) on a bar drawn in the
+    /// field colour: the horizontal bar of the Inputs table was invisible.
+    #[test]
+    fn the_scroll_bar_handle_stands_out_from_its_bar_and_the_window() {
+        for dark in [true, false] {
+            let (ctx, _) = tokens_for(&Appearance::default(), dark);
+            let style = ctx.global_style();
+            let widgets = &style.visuals.widgets;
+            for (state, visuals) in [
+                ("resting", &widgets.inactive),
+                ("hovered", &widgets.hovered),
+                ("dragged", &widgets.active),
+            ] {
+                let handle = if style.spacing.scroll.foreground_color {
+                    visuals.fg_stroke.color
+                } else {
+                    visuals.bg_fill
+                };
+                for (behind, name) in [
+                    (style.visuals.extreme_bg_color, "bar"),
+                    (style.visuals.window_fill, "window"),
+                ] {
+                    let ratio = contrast(relative_luminance(handle), relative_luminance(behind));
+                    assert!(
+                        ratio >= MINIMUM_GRAPHIC_CONTRAST,
+                        "dark {dark}: {state} handle on the {name}: {ratio:.2}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn theme_survives_os_light_dark_switch() {
         let ctx = Context::default();
