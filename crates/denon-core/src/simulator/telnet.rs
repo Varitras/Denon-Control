@@ -1170,6 +1170,42 @@ mod tests {
         assert_eq!(answer(&mut state, "MU?"), ["MUON"]);
     }
 
+    #[test]
+    fn the_menu_set_echoes_a_change_and_answers_its_query() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert_eq!(answer(&mut state, "MNMEN?"), ["MNMEN OFF"]);
+        assert_eq!(answer(&mut state, "MNMEN ON"), ["MNMEN ON"]);
+        assert_eq!(answer(&mut state, "MNMEN ON"), Vec::<String>::new());
+        assert_eq!(answer(&mut state, "MNMEN?"), ["MNMEN ON"]);
+    }
+
+    #[test]
+    fn back_and_left_close_an_open_menu() {
+        let mut state = state(SimulatorProfile::X3800h);
+        answer(&mut state, "MNMEN ON");
+        assert_eq!(answer(&mut state, "MNCUP"), Vec::<String>::new());
+        assert_eq!(answer(&mut state, "MNRTN"), ["MNMEN OFF"]);
+        assert_eq!(answer(&mut state, "MNRTN"), Vec::<String>::new());
+        answer(&mut state, "MNMEN ON");
+        assert_eq!(answer(&mut state, "MNCLT"), ["MNMEN OFF"]);
+    }
+
+    #[test]
+    fn other_menu_keys_get_no_answer() {
+        let mut state = state(SimulatorProfile::X3800h);
+        answer(&mut state, "MNMEN ON");
+        for key in ["MNCDN", "MNCRT", "MNENT", "MNOPT", "MNINF", "MNCHL"] {
+            assert_eq!(answer(&mut state, key), Vec::<String>::new(), "{key}");
+        }
+        assert_eq!(answer(&mut state, "MNMEN?"), ["MNMEN ON"]);
+    }
+
+    #[test]
+    fn the_x3600h_profile_answers_the_menu_query() {
+        let mut state = state(SimulatorProfile::X3600h);
+        assert_eq!(answer(&mut state, "MNMEN?"), ["MNMEN OFF"]);
+    }
+
     /// Measured 2026-12-11: a source list set is answered with the whole list, and a connector
     /// another source uses is taken by both.
     #[test]

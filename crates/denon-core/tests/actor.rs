@@ -2758,3 +2758,46 @@ async fn the_on_screen_menu_is_read_when_the_main_zone_switches_on() {
         tokio::time::sleep(POLL_INTERVAL).await;
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_on_screen_menu_follows_the_receivers_lines() {
+    let (_receiver, handle, mut events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let confirmation = handle
+        .send(Command::OnScreenMenu { open: true })
+        .await
+        .expect("menu opens");
+    assert!(confirmation.sent);
+    wait_for(&mut events, |event| {
+        *event == Event::Changed(Changed::OnScreenMenu(true))
+    })
+    .await;
+    handle
+        .send(Command::MenuKey(MenuKey::Back))
+        .await
+        .expect("back key");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.on_screen_menu == Some(false)
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_menu_opened_on_the_physical_remote_is_followed() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.inject_line("MNMEN ON");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.on_screen_menu == Some(true)
+    })
+    .await;
+    let before = receiver.sent_lines().len();
+    handle
+        .send(Command::Query(QueryTarget::OnScreenMenu))
+        .await
+        .expect("menu query");
+    let deadline = Instant::now() + EVENT_DEADLINE;
+    while !lines_sent_since(&receiver, before).contains(&"MNMEN?".to_owned()) {
+        assert!(Instant::now() < deadline, "MNMEN? never sent");
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+    assert_eq!(handle.snapshot().state.on_screen_menu, Some(true));
+}
