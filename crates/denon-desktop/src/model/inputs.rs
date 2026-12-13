@@ -5,8 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use denon_core::{
-    Connector, ConnectorKind, InputDefaults, InputField, InputSetupPage, KnownSource,
-    ReceiverState, SOURCE_LEVEL_DECIBELS, Source, SourceInputMode, SourceName, SourceNameProblem,
+    Connector, ConnectorKind, InputDefaults, InputField, InputSetupPage, InputSetupRead,
+    KnownSource, QueryTarget, ReceiverState, SOURCE_LEVEL_DECIBELS, Source, SourceInputMode,
+    SourceName, SourceNameProblem,
 };
 
 use super::action::{Action, ControlId};
@@ -51,9 +52,39 @@ pub struct InputRow {
     pub editable: BTreeSet<InputField>,
     /// The modes a source may be given that can also be sent.
     pub settable_modes: Vec<SourceInputMode>,
+    /// Fields whose list the read did not answer: their value is the one known before, which
+    /// may be out of date or empty after a reconnect, so it is neither shown nor edited.
+    pub unread: BTreeSet<InputField>,
 }
 
 impl InputRow {
+    pub fn is_read(&self, field: InputField) -> bool {
+        !self.unread.contains(&field)
+    }
+
+    /// Whether the user may change the field: the page allows it and the read answered it.
+    pub fn can_edit(&self, field: InputField) -> bool {
+        self.editable.contains(&field) && self.is_read(field)
+    }
+
+    /// Takes `field`'s value from `other`, leaving whether it is read as it is.
+    fn copy_field(&mut self, other: &InputRow, field: InputField) {
+        match field {
+            InputField::Name => self.name.clone_from(&other.name),
+            InputField::Usage => self.used = other.used,
+            InputField::Connector(kind) => match other.connectors.get(&kind) {
+                Some(connector) => {
+                    self.connectors.insert(kind, *connector);
+                }
+                None => {
+                    self.connectors.remove(&kind);
+                }
+            },
+            InputField::InputMode => self.input_mode.clone_from(&other.input_mode),
+            InputField::Level => self.level = other.level,
+        }
+    }
+
     pub fn value(&self, field: InputField) -> Option<InputValue> {
         match field {
             InputField::Name => self.name.clone().map(InputValue::Name),
@@ -85,7 +116,38 @@ pub fn source_row(state: &ReceiverState, source: KnownSource) -> InputRow {
         level: info.level,
         editable: BTreeSet::new(),
         settable_modes: Vec::new(),
+        unread: BTreeSet::new(),
     }
+}
+
+/// The Telnet list that reports `field`.
+pub fn field_list(field: InputField) -> QueryTarget {
+    match field {
+        InputField::Name => QueryTarget::SourceNames,
+        InputField::Usage => QueryTarget::SourceUsage,
+        InputField::Connector(kind) => QueryTarget::SourceConnectors(kind),
+        InputField::InputMode => QueryTarget::SourceInputModes,
+        InputField::Level => QueryTarget::SourceLevels,
+    }
+}
+
+fn every_field() -> impl Iterator<Item = InputField> {
+    [InputField::Name, InputField::Usage]
+        .into_iter()
+        .chain(ConnectorKind::ALL.map(InputField::Connector))
+        .chain([InputField::InputMode, InputField::Level])
+}
+
+/// The window's rows after `read`, each field of a list the read left unanswered marked unread.
+pub fn read_rows(state: &ReceiverState, read: &InputSetupRead) -> Vec<InputRow> {
+    let mut rows = input_rows(state, read.page.as_ref());
+    let unread: BTreeSet<InputField> = every_field()
+        .filter(|field| !read.answered.contains(&field_list(*field)))
+        .collect();
+    for row in &mut rows {
+        row.unread.clone_from(&unread);
+    }
+    rows
 }
 
 /// The window's rows: the page's sources in its order, or without the page every source the
@@ -152,12 +214,22 @@ pub enum DraftProblem {
     LevelOutOfRange,
 }
 
-/// What Apply sends, and the edits it leaves out because the receiver changed that value since
-/// the window read it.
+/// What Apply sends, and the edits it leaves out: because the receiver changed that value since
+/// the window read it, or because the last read did not answer it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApplyPlan {
     pub actions: Vec<(FieldKey, Action)>,
     pub stale: Vec<FieldKey>,
+    pub unchecked: Vec<FieldKey>,
+}
+
+/// How a field the user edited compares with the value the edit was made against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SinceRead {
+    Same,
+    Changed,
+    /// The read did not answer the field's list, so whether the receiver changed it is unknown.
+    Unknown,
 }
 
 /// The values read when the window opened (or last applied) and the user's edits on top.
@@ -179,7 +251,7 @@ impl InputDraft {
     /// is shared by no one.
     pub fn shared_with(&self, source: KnownSource, kind: ConnectorKind) -> Vec<KnownSource> {
         let field = InputField::Connector(kind);
-        let connector = match self.value(source, field) {
+        let connector = match self.known_value(source, field) {
             Some(InputValue::Connector(_, connector)) if connector != Connector::Off => connector,
             _ => return Vec::new(),
         };
@@ -188,7 +260,7 @@ impl InputDraft {
             .map(|row| row.source)
             .filter(|other| *other != source)
             .filter(|other| {
-                self.value(*other, field) == Some(InputValue::Connector(kind, connector))
+                self.known_value(*other, field) == Some(InputValue::Connector(kind, connector))
             })
             .collect()
     }
@@ -228,7 +300,7 @@ impl InputDraft {
     pub fn set(&mut self, source: KnownSource, value: InputValue) -> Result<(), DraftProblem> {
         let field = value.field();
         let row = self.base_row(source).ok_or(DraftProblem::NotEditable)?;
-        if !row.editable.contains(&field) {
+        if !row.can_edit(field) {
             return Err(DraftProblem::NotEditable);
         }
         if let InputValue::Level(decibels) = value
@@ -264,60 +336,119 @@ impl InputDraft {
     }
 
     /// Whether the receiver changed the field since the read the edit was made against: its
-    /// value in `current` is not the value read.
-    pub fn changed_since_read(&self, (source, field): FieldKey, current: &[InputRow]) -> bool {
+    /// value in `current` is not the value read. Unknown while `current` has no answer for it.
+    pub fn since_read(&self, (source, field): FieldKey, current: &[InputRow]) -> SinceRead {
+        let Some(now_row) = current.iter().find(|row| row.source == source) else {
+            return SinceRead::Unknown;
+        };
+        if !now_row.is_read(field) {
+            return SinceRead::Unknown;
+        }
         let read = self.base_row(source).and_then(|row| row.value(field));
-        let now = current
-            .iter()
-            .find(|row| row.source == source)
-            .and_then(|row| row.value(field));
-        read != now
+        if read == now_row.value(field) {
+            return SinceRead::Same;
+        }
+        SinceRead::Changed
     }
 
     /// The edits carried onto a new read `current`: an edit whose field the receiver did not
-    /// change stays; one the receiver now holds is done; any other is dropped and returned.
-    pub fn carried_onto(&self, current: &[InputRow]) -> (Self, Vec<FieldKey>) {
+    /// change stays; one the receiver now holds is done; one whose field the read did not answer
+    /// is held, not sent, until a read answers it; any other is dropped. Returns the note of each
+    /// held or dropped edit.
+    pub fn carried_onto(&self, current: &[InputRow]) -> (Self, BTreeMap<FieldKey, InputNote>) {
         let mut carried = Self::new(current.to_vec());
-        let mut dropped = Vec::new();
+        let mut notes = BTreeMap::new();
         for (key, value) in &self.edits {
-            if !self.changed_since_read(*key, current) {
-                // An edit the new read no longer allows is dropped with it.
-                let _ = carried.set(key.0, value.clone());
-                continue;
-            }
-            let now = current
-                .iter()
-                .find(|row| row.source == key.0)
-                .and_then(|row| row.value(key.1));
-            if !matches_sent(value, now.as_ref()) {
-                dropped.push(*key);
+            match self.since_read(*key, current) {
+                SinceRead::Same => {
+                    // An edit the new read no longer allows is dropped with it.
+                    let _ = carried.set(key.0, value.clone());
+                }
+                SinceRead::Unknown => {
+                    carried.hold(self, *key, value.clone());
+                    notes.insert(*key, InputNote::CannotBeChecked);
+                }
+                SinceRead::Changed => {
+                    let now = current
+                        .iter()
+                        .find(|row| row.source == key.0)
+                        .and_then(|row| row.value(key.1));
+                    if !matches_sent(value, now.as_ref()) {
+                        notes.insert(*key, InputNote::ChangedOnReceiver);
+                    }
+                }
             }
         }
-        (carried, dropped)
+        (carried, notes)
+    }
+
+    /// A draft on `current` with only the edits whose field `current` has no answer for.
+    pub fn held_onto(&self, current: &[InputRow]) -> Self {
+        let mut held = Self::new(current.to_vec());
+        for (key, value) in &self.edits {
+            if self.since_read(*key, current) == SinceRead::Unknown {
+                held.hold(self, *key, value.clone());
+            }
+        }
+        held
+    }
+
+    /// Keeps an edit made in `earlier` whose field this draft's read did not answer, against the
+    /// value it was made against, so a later read that answers it can still tell whether the
+    /// receiver changed it meanwhile.
+    fn hold(&mut self, earlier: &Self, (source, field): FieldKey, value: InputValue) {
+        let Some(made_against) = earlier.base_row(source) else {
+            return;
+        };
+        match self.base.iter_mut().find(|row| row.source == source) {
+            Some(row) => row.copy_field(made_against, field),
+            None => {
+                let mut row = made_against.clone();
+                row.unread = every_field().collect();
+                self.base.push(row);
+            }
+        }
+        self.edits.insert((source, field), value);
+    }
+
+    /// The value the window may show as known: the edit, else the value read; `None` for a
+    /// field the read did not answer.
+    fn known_value(&self, source: KnownSource, field: InputField) -> Option<InputValue> {
+        if let Some(edit) = self.edits.get(&(source, field)) {
+            return Some(edit.clone());
+        }
+        let row = self.base_row(source)?;
+        if !row.is_read(field) {
+            return None;
+        }
+        row.value(field)
     }
 
     /// Sends in a fixed order: names, hiding, connectors, input modes, levels; within a field
     /// in the order of the rows. A field whose value in `current` differs from the value read
-    /// is left out as stale.
+    /// is left out as stale, one `current` has no answer for as unchecked.
     pub fn plan(&self, current: &[InputRow]) -> ApplyPlan {
         let mut keys: Vec<&FieldKey> = self.edits.keys().collect();
         keys.sort_by_key(|(source, field)| (*field, self.row_position(*source)));
         let mut plan = ApplyPlan {
             actions: Vec::new(),
             stale: Vec::new(),
+            unchecked: Vec::new(),
         };
         for key in keys {
             if !self.sends(key, &self.edits[key]) {
                 continue;
             }
-            if self.changed_since_read(*key, current) {
-                plan.stale.push(*key);
-                continue;
+            match self.since_read(*key, current) {
+                SinceRead::Changed => plan.stale.push(*key),
+                SinceRead::Unknown => plan.unchecked.push(*key),
+                SinceRead::Same => {
+                    let (source, _) = *key;
+                    let value = self.edits[key].clone();
+                    plan.actions
+                        .push((*key, Action::SetSourceValue { source, value }));
+                }
             }
-            let (source, _) = *key;
-            let value = self.edits[key].clone();
-            plan.actions
-                .push((*key, Action::SetSourceValue { source, value }));
         }
         plan
     }
@@ -356,6 +487,8 @@ impl InputDraft {
 pub enum InputNote {
     NotTaken,
     ChangedOnReceiver,
+    /// The read did not answer the field's list: the edit is kept and not sent until one does.
+    CannotBeChecked,
     /// The read after a name reset still shows a name other than the receiver's own.
     NotReset,
     /// After a name reset, without the receiver's own name or the name read, nothing tells
@@ -422,20 +555,19 @@ impl InputWindow {
     /// Called every frame, before the window is drawn, with the number of the answered read and
     /// the rows as the receiver reports them now. A new read ends Apply, drops the notes, keeps
     /// the edits whose values the receiver did not change (an edit typed before a reconnect
-    /// survives the read after it) and marks the others, and checks a reset sent before it.
+    /// survives the read after it), holds with a note those whose list it did not answer, marks
+    /// the others, and checks a reset sent before it.
     pub fn follow(&mut self, answered: u64, current: &[InputRow]) {
         if self.draft_read == Some(answered) {
             return;
         }
         self.notes.clear();
         self.unverified_reset = None;
-        let (draft, dropped) = match &self.draft {
+        let (draft, notes) = match &self.draft {
             Some(draft) => draft.carried_onto(current),
-            None => (InputDraft::new(current.to_vec()), Vec::new()),
+            None => (InputDraft::new(current.to_vec()), BTreeMap::new()),
         };
-        for key in dropped {
-            self.notes.insert(key, InputNote::ChangedOnReceiver);
-        }
+        self.notes.extend(notes);
         self.check_reset(answered, current);
         self.draft = Some(draft);
         self.draft_read = Some(answered);
@@ -467,13 +599,20 @@ impl InputWindow {
         // Another control can change a field while an earlier one waits for its answer: each is
         // compared again right before it goes out, not only when Apply was clicked.
         while let Some(next) = applying.waiting.pop_front() {
-            let changed = self
+            let since_read = self
                 .draft
                 .as_ref()
-                .is_some_and(|draft| draft.changed_since_read(next.0, current));
-            if changed {
-                self.notes.insert(next.0, InputNote::ChangedOnReceiver);
-                continue;
+                .map_or(SinceRead::Same, |draft| draft.since_read(next.0, current));
+            match since_read {
+                SinceRead::Changed => {
+                    self.notes.insert(next.0, InputNote::ChangedOnReceiver);
+                    continue;
+                }
+                SinceRead::Unknown => {
+                    self.notes.insert(next.0, InputNote::CannotBeChecked);
+                    continue;
+                }
+                SinceRead::Same => {}
             }
             let action = next.1.clone();
             applying.sent.push(next);
@@ -484,7 +623,11 @@ impl InputWindow {
             self.notes.insert(key, InputNote::NotTaken);
         }
         self.end_apply();
-        self.draft = Some(InputDraft::new(current.to_vec()));
+        let held = self.draft.as_ref().map_or_else(
+            || InputDraft::new(current.to_vec()),
+            |draft| draft.held_onto(current),
+        );
+        self.draft = Some(held);
         Vec::new()
     }
 
@@ -509,7 +652,8 @@ impl InputWindow {
     }
 
     /// Starts sending the draft; `advance` hands out its changes one by one, the first in the
-    /// same frame. Edits of values the receiver changed meanwhile are dropped with a note.
+    /// same frame. Edits of values the receiver changed meanwhile are dropped with a note; edits
+    /// of values the read did not answer stay in the draft with a note.
     pub fn apply(&mut self, current: &[InputRow]) {
         let Some(draft) = &self.draft else {
             return;
@@ -518,6 +662,9 @@ impl InputWindow {
         self.notes.clear();
         for key in &plan.stale {
             self.notes.insert(*key, InputNote::ChangedOnReceiver);
+        }
+        for key in &plan.unchecked {
+            self.notes.insert(*key, InputNote::CannotBeChecked);
         }
         self.end_apply();
         self.applying = Some(Applying {
@@ -599,7 +746,8 @@ impl InputWindow {
             return;
         }
         for row in current {
-            let (Some(name), Some(default)) = (&row.name, &row.default_name) else {
+            let name = row.name.as_ref().filter(|_| row.is_read(InputField::Name));
+            let (Some(name), Some(default)) = (name, &row.default_name) else {
                 self.notes
                     .insert((row.source, InputField::Name), InputNote::ResetUnverifiable);
                 continue;
@@ -1045,6 +1193,139 @@ mod tests {
         assert!(!window.is_applying());
     }
 
+    /// The rows of a read that left `unanswered` unanswered.
+    fn rows_without(state: &ReceiverState, unanswered: &[QueryTarget]) -> Vec<InputRow> {
+        let read = InputSetupRead {
+            page: Some(page()),
+            answered: denon_core::SOURCE_SETUP_LISTS
+                .into_iter()
+                .filter(|list| !unanswered.contains(list))
+                .collect(),
+        };
+        read_rows(state, &read)
+    }
+
+    #[test]
+    fn a_partly_answered_read_marks_the_fields_of_its_unanswered_lists_only() {
+        let rows = rows_without(&state(), &[QueryTarget::SourceLevels]);
+        assert!(
+            rows.iter()
+                .all(|row| row.unread == BTreeSet::from([InputField::Level]))
+        );
+        let mut draft = InputDraft::new(rows);
+        assert_eq!(
+            draft.set(AUX2, InputValue::Level(2)),
+            Err(DraftProblem::NotEditable)
+        );
+        assert!(draft.set(AUX2, InputValue::Used(false)).is_ok());
+        let full = rows_without(&state(), &[]);
+        assert!(full.iter().all(|row| row.unread.is_empty()), "all answered");
+        assert_eq!(full, input_rows(&state(), Some(&page())));
+    }
+
+    /// A window with a level edit for AUX2, then a read that left the levels unanswered and,
+    /// as after a reconnect, without the levels.
+    fn held_level() -> InputWindow {
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &input_rows(&state(), Some(&page())));
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        let mut emptied = state();
+        for info in emptied.sources.values_mut() {
+            info.level = None;
+        }
+        window.follow(2, &rows_without(&emptied, &[QueryTarget::SourceLevels]));
+        window
+    }
+
+    #[test]
+    fn an_edit_of_an_unanswered_list_is_held_with_a_note_and_not_sent() {
+        let mut window = held_level();
+        assert_eq!(
+            window.notes,
+            BTreeMap::from([((AUX2, InputField::Level), InputNote::CannotBeChecked)])
+        );
+        let draft = window.draft.as_ref().expect("a draft");
+        assert_eq!(draft.changes_count(), 1);
+        let mut emptied = state();
+        for info in emptied.sources.values_mut() {
+            info.level = None;
+        }
+        let current = rows_without(&emptied, &[QueryTarget::SourceLevels]);
+        assert_eq!(draft.plan(&current).unchecked, [(AUX2, InputField::Level)]);
+        window.apply(&current);
+        assert!(window.advance(&current, |_| false).is_empty(), "not sent");
+        assert!(!window.is_applying());
+        assert_eq!(
+            window.draft.as_ref().map(InputDraft::changes_count),
+            Some(1),
+            "still held after Apply"
+        );
+    }
+
+    #[test]
+    fn a_held_edit_is_checked_against_the_value_it_was_made_against() {
+        let mut window = held_level();
+        window.follow(3, &input_rows(&state(), Some(&page())));
+        assert!(window.notes.is_empty(), "{:?}", window.notes);
+        let draft = window.draft.as_ref().expect("a draft");
+        assert_eq!(
+            draft
+                .plan(&input_rows(&state(), Some(&page())))
+                .actions
+                .len(),
+            1
+        );
+        let mut window = held_level();
+        let mut changed = state();
+        source_mut(&mut changed, AUX2).level = Some(-4);
+        window.follow(3, &input_rows(&changed, Some(&page())));
+        assert_eq!(
+            window.notes,
+            BTreeMap::from([((AUX2, InputField::Level), InputNote::ChangedOnReceiver)])
+        );
+        assert_eq!(
+            window.draft.as_ref().map(InputDraft::changes_count),
+            Some(0)
+        );
+    }
+
+    /// A read without the names and without the page lists no source: the edit of one is held
+    /// on the row it was made on, every field of it unread.
+    #[test]
+    fn an_edit_of_a_source_the_read_did_not_list_is_held() {
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &input_rows(&state(), None));
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        window.follow(2, &[]);
+        assert_eq!(
+            window.notes,
+            BTreeMap::from([((AUX2, InputField::Level), InputNote::CannotBeChecked)])
+        );
+        let draft = window.draft.as_ref().expect("a draft");
+        assert_eq!(draft.rows().len(), 1);
+        assert!(!draft.rows()[0].is_read(InputField::Name));
+    }
+
+    /// An unread connector is not known: it names no other source as sharing it.
+    #[test]
+    fn an_unread_connector_is_shared_with_no_one() {
+        let mut both_on_one = state();
+        source_mut(&mut both_on_one, AUX2)
+            .connectors
+            .insert(ConnectorKind::Hdmi, Connector::Hdmi(1));
+        let read = InputDraft::new(rows_without(&both_on_one, &[]));
+        assert_eq!(read.shared_with(SAT, ConnectorKind::Hdmi), [AUX2]);
+        let unread = InputDraft::new(rows_without(
+            &both_on_one,
+            &[QueryTarget::SourceConnectors(ConnectorKind::Hdmi)],
+        ));
+        assert!(unread.shared_with(SAT, ConnectorKind::Hdmi).is_empty());
+    }
+
     /// The receiver's names as the page gives them, with AUX2 renamed to "Player".
     fn renamed() -> ReceiverState {
         let mut state = state();
@@ -1117,6 +1398,23 @@ mod tests {
         window.follow(2, &input_rows(&renamed(), None));
         assert!(window.notes.is_empty());
         assert_eq!(window.unverified_reset, Some(InputDefaults::Names));
+    }
+
+    /// The read after a name reset left the names unanswered: the names known before were taken
+    /// as the receiver's answer and marked "not reset".
+    #[test]
+    fn a_name_reset_whose_read_left_the_names_unanswered_is_not_checked() {
+        let mut window = reset_window(InputDefaults::Names);
+        window.follow(2, &rows_without(&renamed(), &[QueryTarget::SourceNames]));
+        assert!(
+            window
+                .notes
+                .values()
+                .all(|note| *note == InputNote::ResetUnverifiable),
+            "{:?}",
+            window.notes
+        );
+        assert_eq!(window.notes.len(), 3);
     }
 
     /// The factory connectors are not known, so the read after the reset cannot confirm it.

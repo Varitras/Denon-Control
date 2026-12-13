@@ -2067,7 +2067,8 @@ fn a_speaker_value_of_an_unanswered_list_is_not_read_and_cannot_be_changed() {
     );
     assert!(
         harness
-            .query_by_label(english(Text::SetupNotRead))
+            .query_all_by_label(english(Text::SetupNotRead))
+            .next()
             .is_some()
     );
     assert!(!has_combo_in_row(&harness, "FRO"), "no crossover choice");
@@ -8320,7 +8321,7 @@ fn a_partly_answered_read_shows_the_unanswered_field_greyed_and_not_editable() {
         Some(english(Text::SetupNotRead)),
         "not shown as read"
     );
-    assert!(!has_combo_in_row(&harness, &level_label));
+    assert_ne!(level.accesskit_node().role(), Role::ComboBox, "no choice");
     let name_label = field("AUX2", Text::InputsName);
     let name = harness.get_by_label(&name_label);
     assert!(

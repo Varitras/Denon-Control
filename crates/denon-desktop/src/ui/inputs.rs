@@ -17,7 +17,7 @@ use crate::model::action::Action;
 use crate::model::device::{DeviceModel, InputSetupDetails};
 use crate::model::inputs::{
     DraftProblem, FieldKey, InputDraft, InputNote, InputQuestion, InputRow, InputValue,
-    InputWindow, column_text, connector_text, input_rows, shown_columns,
+    InputWindow, column_text, connector_text, read_rows, shown_columns,
 };
 use crate::text::{Language, Text, tr};
 
@@ -125,7 +125,7 @@ fn content(
         }
     };
     let page = read.page.as_ref();
-    let current = input_rows(&model.state, page);
+    let current = read_rows(&model.state, read);
     window.follow(model.input_setup_answered(), &current);
     if page.is_none() {
         notice_line(ui, tr(language, Text::InputsNoPage));
@@ -250,6 +250,30 @@ fn labelled(response: Response, kind: Role, enabled: bool, label: &str) -> Respo
     response
 }
 
+/// A field whose list the read did not answer: greyed "not read" in place of the value known
+/// before, and not editable. Returns whether the field is such a one.
+fn unread_cell(
+    ui: &mut Ui,
+    language: Language,
+    draft: &InputDraft,
+    row: &InputRow,
+    field: InputField,
+    name: &str,
+) -> bool {
+    if row.is_read(field) {
+        return false;
+    }
+    let marker = tr(language, Text::SetupNotRead);
+    let response = ui.add_enabled(false, egui::Label::new(marker));
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::Cell, false, name);
+        info.current_text_value = Some(marker.to_owned());
+        info
+    });
+    mark_edited(ui, &response, draft.is_edited(row.source, field));
+    true
+}
+
 fn name_cell(
     ui: &mut Ui,
     language: Language,
@@ -258,7 +282,11 @@ fn name_cell(
     label: &str,
     page: Option<&InputSetupPage>,
 ) {
-    let editable = row.editable.contains(&InputField::Name);
+    let field_name = field_label(language, label, Text::InputsName);
+    if unread_cell(ui, language, draft, row, InputField::Name, &field_name) {
+        return;
+    }
+    let editable = row.can_edit(InputField::Name);
     let mut text = match draft.value(row.source, InputField::Name) {
         Some(InputValue::Name(name)) => name,
         _ => String::new(),
@@ -271,12 +299,7 @@ fn name_cell(
     let response = ui
         .add_enabled_ui(editable, |ui| ui.add_sized(size, field))
         .inner;
-    let response = labelled(
-        response,
-        Role::TextInput,
-        editable,
-        &field_label(language, label, Text::InputsName),
-    );
+    let response = labelled(response, Role::TextInput, editable, &field_name);
     if response.changed() {
         let _ = draft.set(row.source, InputValue::Name(text));
     }
@@ -293,6 +316,10 @@ fn connector_cell(
     page: Option<&InputSetupPage>,
 ) {
     let field = InputField::Connector(kind);
+    let name = field_label(language, label, column_text(kind));
+    if unread_cell(ui, language, draft, row, field, &name) {
+        return;
+    }
     let current = match draft.value(row.source, field) {
         Some(InputValue::Connector(_, connector)) => Some(connector),
         _ => None,
@@ -305,11 +332,10 @@ fn connector_cell(
         .and_then(|page| page.choices.get(&kind))
         .cloned()
         .unwrap_or_default();
-    if !row.editable.contains(&field) || choices.is_empty() {
+    if !row.can_edit(field) || choices.is_empty() {
         ui.label(text);
         return;
     }
-    let name = field_label(language, label, column_text(kind));
     let mut chosen = None;
     let inner = ComboBox::from_id_salt((MODAL_ID, row.source.token(), kind))
         .selected_text(&text)
@@ -333,6 +359,10 @@ fn connector_cell(
 }
 
 fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &InputRow, label: &str) {
+    let name = field_label(language, label, Text::InputsMode);
+    if unread_cell(ui, language, draft, row, InputField::InputMode, &name) {
+        return;
+    }
     let current = match draft.value(row.source, InputField::InputMode) {
         Some(InputValue::InputMode(mode)) => Some(mode),
         _ => None,
@@ -340,7 +370,7 @@ fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &Inpu
     let text = current
         .as_ref()
         .map_or_else(|| UNKNOWN_VALUE.to_owned(), SourceInputMode::to_string);
-    let can_choose = row.editable.contains(&InputField::InputMode)
+    let can_choose = row.can_edit(InputField::InputMode)
         && !row.settable_modes.is_empty()
         && current.as_ref().is_some_and(SourceInputMode::is_settable);
     if !can_choose {
@@ -359,7 +389,6 @@ fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &Inpu
                 }
             }
         });
-    let name = field_label(language, label, Text::InputsMode);
     let response = labelled(inner.response, Role::ComboBox, true, &name);
     if let Some(mode) = chosen {
         let _ = draft.set(row.source, InputValue::InputMode(mode));
@@ -372,13 +401,16 @@ fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &Inpu
 }
 
 fn show_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &InputRow, label: &str) {
-    let editable = row.editable.contains(&InputField::Usage);
+    let name = field_label(language, label, Text::InputsShow);
+    if unread_cell(ui, language, draft, row, InputField::Usage, &name) {
+        return;
+    }
+    let editable = row.can_edit(InputField::Usage);
     let mut shown = matches!(
         draft.value(row.source, InputField::Usage),
         Some(InputValue::Used(true))
     );
     let response = ui.add_enabled(editable, egui::Checkbox::without_text(&mut shown));
-    let name = field_label(language, label, Text::InputsShow);
     let response = labelled(response, Role::CheckBox, editable, &name);
     if response.changed() {
         let _ = draft.set(row.source, InputValue::Used(shown));
@@ -397,12 +429,16 @@ fn level_cell(
     row: &InputRow,
     label: &str,
 ) {
+    let name = field_label(language, label, Text::InputsLevel);
+    if unread_cell(ui, language, draft, row, InputField::Level, &name) {
+        return;
+    }
     let current = match draft.value(row.source, InputField::Level) {
         Some(InputValue::Level(decibels)) => Some(decibels),
         _ => None,
     };
     let text = current.map_or_else(|| UNKNOWN_VALUE.to_owned(), level_text);
-    if !row.editable.contains(&InputField::Level) || current.is_none() {
+    if !row.can_edit(InputField::Level) || current.is_none() {
         ui.label(text);
         return;
     }
@@ -421,7 +457,6 @@ fn level_cell(
                 }
             }
         });
-    let name = field_label(language, label, Text::InputsLevel);
     let response = labelled(inner.response, Role::ComboBox, true, &name);
     if let Some(decibels) = chosen {
         let _ = draft.set(row.source, InputValue::Level(decibels));
@@ -486,6 +521,7 @@ fn row_notes(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, win
             .map(|note| match note {
                 InputNote::NotTaken => tr(language, Text::InputsNotTaken),
                 InputNote::ChangedOnReceiver => tr(language, Text::InputsChangedOnReceiver),
+                InputNote::CannotBeChecked => tr(language, Text::InputsCannotBeChecked),
                 InputNote::NotReset => tr(language, Text::InputsNotReset),
                 InputNote::ResetUnverifiable => tr(language, Text::InputsNameResetUnverifiable),
             })

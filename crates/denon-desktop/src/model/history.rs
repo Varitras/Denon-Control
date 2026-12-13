@@ -13,7 +13,7 @@ use super::device::DeviceModel;
 use super::device_details::{self, auto_standby_text, dimmer_text};
 use super::hdmi::{self, HdmiSettingKind};
 use super::history_values::{GroupKey, Reported, Restore, group_key, reported};
-use super::inputs::{InputValue, column_text, connector_text};
+use super::inputs::{InputValue, column_text, connector_text, field_list};
 use super::sound_details::{self, sound_detail_text};
 use super::speaker_setup::distance_text;
 use super::zone2_settings::{self, auto_standby_text as zone2_standby_text};
@@ -466,7 +466,7 @@ fn read_list(key: &GroupKey) -> Option<QueryTarget> {
     };
     let speaker = |kind| Some(QueryTarget::SpeakerSetup(kind));
     match control {
-        ControlId::SourceSetup(_, field) => Some(source_list(*field)),
+        ControlId::SourceSetup(_, field) => Some(field_list(*field)),
         ControlId::SpeakerLevel(_) => speaker(SpeakerSetupKind::Levels),
         ControlId::SpeakerDistance(_) => speaker(SpeakerSetupKind::Distances),
         ControlId::Crossover(_) => speaker(SpeakerSetupKind::Crossovers),
@@ -474,16 +474,6 @@ fn read_list(key: &GroupKey) -> Option<QueryTarget> {
             speaker(SpeakerSetupKind::TactileTransducer)
         }
         _ => None,
-    }
-}
-
-fn source_list(field: InputField) -> QueryTarget {
-    match field {
-        InputField::Name => QueryTarget::SourceNames,
-        InputField::Usage => QueryTarget::SourceUsage,
-        InputField::Connector(kind) => QueryTarget::SourceConnectors(kind),
-        InputField::InputMode => QueryTarget::SourceInputModes,
-        InputField::Level => QueryTarget::SourceLevels,
     }
 }
 
