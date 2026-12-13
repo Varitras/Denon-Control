@@ -3389,7 +3389,7 @@ fn an_unreadable_state_file_is_kept_before_the_first_save() {
 fn two_windows_keep_each_others_preferences() {
     let folder = tempfile::tempdir().expect("temporary folder");
     let mut first = Dashboard::new(Language::English, folder.path().to_path_buf());
-    let mut second = Dashboard::new(Language::English, folder.path().to_path_buf());
+    let mut second = Dashboard::new(Language::German, folder.path().to_path_buf());
     first.view.receiver_names = false;
     first.change_language(Language::German);
     second.change_language(Language::English);

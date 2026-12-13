@@ -1,12 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::Path;
 
+use denon_core::files::backup_configuration;
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use toml::{Table, Value};
 
-use crate::appearance::Appearance;
+use crate::appearance::{Appearance, lenient};
 use crate::model::customisation::Customisation;
 use crate::model::dashboard::DashboardTab;
 use crate::text::Language;
@@ -54,28 +56,44 @@ impl<'de> Deserialize<'de> for StartTab {
 }
 
 /// Choices the window remembers between runs; the user's `config.toml` is never rewritten.
+/// Each entry loads on its own: one this version cannot read (a newer version's tab, a hand
+/// edit) falls back to its default and costs none of the others.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DesktopState {
+    #[serde(default, deserialize_with = "lenient")]
     pub language: Option<Language>,
     /// Whether zone and quick select names from the receiver are shown; `None` until chosen.
+    #[serde(default, deserialize_with = "lenient")]
     pub receiver_names: Option<bool>,
     /// The dashboard tab shown last; `None` until one was chosen.
+    #[serde(default, deserialize_with = "lenient")]
     pub dashboard_tab: Option<DashboardTab>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub start_tab: StartTab,
     /// How the window looks; an older file keeps today's look, a broken entry the default.
-    #[serde(default, deserialize_with = "crate::appearance::lenient")]
+    #[serde(default, deserialize_with = "lenient")]
     pub appearance: Appearance,
     /// What the user hid or collected on Home, by receiver model.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "readable_entries")]
     pub customisations: BTreeMap<String, Customisation>,
     /// Where the window was when the app closed; `None` until it closed once.
     #[serde(
         default,
-        deserialize_with = "crate::appearance::lenient",
+        deserialize_with = "lenient",
         skip_serializing_if = "Option::is_none"
     )]
     pub window: Option<SavedWindow>,
+}
+
+/// The entries of a table this version can read; the others are left out.
+fn readable_entries<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    deserializer: D,
+) -> Result<BTreeMap<String, T>, D::Error> {
+    let table: Table = lenient(deserializer)?;
+    Ok(table
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, T::deserialize(value).ok()?)))
+        .collect())
 }
 
 /// The window as the user left it, in the screen's logical points (the app's zoom taken out):
@@ -116,9 +134,67 @@ pub fn load_state(folder: &Path) -> DesktopState {
     }
 }
 
-/// Writes through a temporary file so a crash never leaves a half-written state file.
+/// Writes all of `state`, whatever the file held.
 pub fn save_state(folder: &Path, state: &DesktopState) -> io::Result<()> {
-    let content = toml::to_string(state).map_err(io::Error::other)?;
+    write_table(folder, &state_table(state)?)
+}
+
+/// Writes what changed from `before` to `now` over the file as it is now, so the choices another
+/// open window stored meanwhile, and entries this version cannot read, stay. A file that is no
+/// TOML at all cannot be merged: it is moved aside as a backup before `now` replaces it.
+pub fn store_changes(folder: &Path, before: &DesktopState, now: &DesktopState) -> io::Result<()> {
+    let path = folder.join(STATE_FILE);
+    let now = state_table(now)?;
+    let content = match fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return write_table(folder, &now),
+        Err(error) => return Err(error),
+    };
+    let Ok(mut stored) = toml::from_str::<Table>(&content) else {
+        let backup = backup_configuration(&path)?;
+        tracing::warn!(
+            "moved the unreadable {} to {}",
+            path.display(),
+            backup.display()
+        );
+        return write_table(folder, &now);
+    };
+    merge_changes(&mut stored, &state_table(before)?, &now);
+    write_table(folder, &stored)
+}
+
+/// Puts into `stored` every value that differs between `before` and `now`, down to the single
+/// values within tables both hold, and removes what `now` no longer has.
+fn merge_changes(stored: &mut Table, before: &Table, now: &Table) {
+    let keys: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
+    for key in keys {
+        let (was, is) = (before.get(key), now.get(key));
+        if was == is {
+            continue;
+        }
+        let tables = (
+            was.and_then(Value::as_table),
+            is.and_then(Value::as_table),
+            stored.get_mut(key).and_then(Value::as_table_mut),
+        );
+        if let (Some(was), Some(is), Some(stored)) = tables {
+            merge_changes(stored, was, is);
+            continue;
+        }
+        match is {
+            Some(value) => stored.insert(key.clone(), value.clone()),
+            None => stored.remove(key),
+        };
+    }
+}
+
+fn state_table(state: &DesktopState) -> io::Result<Table> {
+    Table::try_from(state).map_err(io::Error::other)
+}
+
+/// Writes through a temporary file so a crash never leaves a half-written state file.
+fn write_table(folder: &Path, table: &Table) -> io::Result<()> {
+    let content = toml::to_string(table).map_err(io::Error::other)?;
     let path = folder.join(STATE_FILE);
     let temporary = folder.join(format!("{STATE_FILE}{TEMPORARY_SUFFIX}"));
     fs::write(&temporary, content)?;
@@ -342,6 +418,29 @@ hidden = [\"item.lfe\"]
         assert_eq!(state.language, Some(Language::German));
         assert!(!state.customisations.contains_key("Broken"));
         assert!(state.customisations["Test"].hidden.contains("item.lfe"));
+    }
+
+    /// A newer version's entry stays in the file when this version stores its own changes.
+    #[test]
+    fn a_store_keeps_entries_this_version_does_not_know() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(
+            folder.path().join(STATE_FILE),
+            "future_choice = 3
+start_tab = \"future\"
+",
+        )
+        .expect("write");
+        let before = load_state(folder.path());
+        let now = DesktopState {
+            language: Some(Language::German),
+            ..before.clone()
+        };
+        store_changes(folder.path(), &before, &now).expect("store");
+        let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");
+        assert!(stored.contains("future_choice = 3"), "{stored}");
+        assert!(stored.contains("start_tab = \"future\""), "{stored}");
+        assert_eq!(load_state(folder.path()).language, Some(Language::German));
     }
 
     #[test]

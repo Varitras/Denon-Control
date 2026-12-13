@@ -38,7 +38,7 @@ use crate::model::order::{back_into_card, move_part, place_part, to_other_column
 use crate::model::remote::{self as remote_model, RemoteAvailability};
 use crate::model::sources::SourcesRead;
 use crate::settings::{
-    DesktopState, RECEIVER_NAMES_BY_DEFAULT, SavedWindow, StartTab, load_state, save_state,
+    DesktopState, RECEIVER_NAMES_BY_DEFAULT, SavedWindow, StartTab, load_state, store_changes,
 };
 use crate::text::{Language, Text, hdmi_change_question, tr};
 use crate::ui::customise::{CustomRequest, Edit};
@@ -76,6 +76,9 @@ pub struct Dashboard {
     confirming_default: Option<String>,
     /// Where the remembered choices (`denon-desktop.state.toml`) are stored.
     state_folder: PathBuf,
+    /// The choices as this window loaded or last stored them; a save writes only what changed
+    /// since, so another open window's choices stay.
+    stored: DesktopState,
     /// The device the "switch whole receiver off" confirmation was opened for.
     confirming_power_off: Option<String>,
     /// An action that asks first (`Action::needs_confirmation`), held back until confirmed.
@@ -228,7 +231,7 @@ impl Dashboard {
     pub fn new(language: Language, state_folder: PathBuf) -> Self {
         let stored = load_state(&state_folder);
         let receiver_names = stored.receiver_names.unwrap_or(RECEIVER_NAMES_BY_DEFAULT);
-        Self {
+        let mut dashboard = Self {
             selected: 0,
             view: ViewState {
                 language,
@@ -247,6 +250,7 @@ impl Dashboard {
             picked_while_customising: false,
             confirming_default: None,
             state_folder,
+            stored: DesktopState::default(),
             confirming_power_off: None,
             confirming: None,
             hdmi_card_drawn: None,
@@ -282,7 +286,9 @@ impl Dashboard {
             remote_has_keyboard: false,
             theme_applied: false,
             seen_zoom: DEFAULT_ZOOM_FACTOR,
-        }
+        };
+        dashboard.stored = dashboard.remembered();
+        dashboard
     }
 
     /// Draws one frame and returns what the user asked of which device, by device name.
@@ -764,15 +770,15 @@ impl Dashboard {
     }
 
     /// Stores the window's place with the rest; when the app closes.
-    pub fn store_window(&self) {
+    pub fn store_window(&mut self) {
         if self.window.is_some() {
             self.store_state();
         }
     }
 
-    /// Every remembered choice at once, so storing one keeps the others.
-    fn store_state(&self) {
-        let state = DesktopState {
+    /// Every choice this window remembers.
+    fn remembered(&self) -> DesktopState {
+        DesktopState {
             language: Some(self.view.language),
             receiver_names: Some(self.view.receiver_names),
             dashboard_tab: Some(self.remembered_tab),
@@ -780,10 +786,18 @@ impl Dashboard {
             appearance: self.view.appearance,
             customisations: self.customisations.clone(),
             window: self.window,
-        };
-        if let Err(error) = save_state(&self.state_folder, &state) {
-            tracing::warn!(%error, "cannot store the window settings");
         }
+    }
+
+    /// Stores the choices changed since the last store. One that could not be stored stays a
+    /// change, so the next store tries it again.
+    fn store_state(&mut self) {
+        let now = self.remembered();
+        if let Err(error) = store_changes(&self.state_folder, &self.stored, &now) {
+            tracing::warn!(%error, "cannot store the window settings");
+            return;
+        }
+        self.stored = now;
     }
 
     /// The device whose TV and HDMI card was drawn since the last call.
