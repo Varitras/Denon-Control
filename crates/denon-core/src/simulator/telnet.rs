@@ -72,6 +72,7 @@ const INPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES I";
 const OUTPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES O";
 const DIMMER_PREFIX: &str = "DIM ";
 const AUTO_STANDBY_PREFIX: &str = "STBY";
+const ON_SCREEN_MENU_PREFIX: &str = "MNMEN";
 const ZONE2_QUICK_SELECT_PREFIX: &str = "Z2QUICK";
 const MAIN_QUICK_SELECT_PREFIX: &str = "MSQUICK";
 const CHANNEL_LEVEL_PREFIX: &str = "CV";
@@ -679,6 +680,7 @@ impl TelnetState {
             StateChange::DiracActiveSlot(_) => DIRAC_PREFIX,
             StateChange::Dimmer(_) => DIMMER_PREFIX,
             StateChange::AutoStandby(_) => AUTO_STANDBY_PREFIX,
+            StateChange::OnScreenMenu(_) => ON_SCREEN_MENU_PREFIX,
             StateChange::QuickSelect {
                 zone: Zone::Zone2, ..
             } if self.zone(Zone::Zone2).is_on() => ZONE2_QUICK_SELECT_PREFIX,

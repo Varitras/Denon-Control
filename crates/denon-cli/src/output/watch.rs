@@ -314,6 +314,7 @@ pub fn describe_change(change: &Changed) -> WatchLine {
         Changed::Eco(mode) => WatchLine::new("eco", None, mode.to_string()),
         Changed::Dimmer(level) => WatchLine::new("dimmer", None, level.to_string()),
         Changed::AutoStandby(setting) => WatchLine::new("auto_standby", None, setting.to_string()),
+        Changed::OnScreenMenu(open) => WatchLine::new("on_screen_menu", None, on_off(*open)),
         Changed::SoundDetail(detail) => WatchLine::new(
             "sound_detail",
             None,

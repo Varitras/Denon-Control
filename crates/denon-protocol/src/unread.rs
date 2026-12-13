@@ -124,12 +124,15 @@ pub fn unread_value_query(state: &ReceiverState, command: &Command) -> Option<Qu
             QueryTarget::DeviceDetail(detail.kind()),
         ),
         // Recalling a slot and setting the sleep timer are actions the receiver always takes.
+        // The menu set is always sent and followed by its query.
         Command::StepVolume { .. }
         | Command::SelectSoundModeCategory(_)
         | Command::StepSoundMode { .. }
         | Command::StepChannelLevel { .. }
         | Command::QuickSelectRecall { .. }
         | Command::Sleep { .. }
+        | Command::MenuKey(_)
+        | Command::OnScreenMenu { .. }
         | Command::Query(_) => return None,
     };
     (!known).then_some(query)

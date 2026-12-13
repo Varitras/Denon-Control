@@ -406,6 +406,8 @@ pub enum StateChange {
     Eco(EcoMode),
     Dimmer(DimmerLevel),
     AutoStandby(AutoStandby),
+    /// `MNMEN ON`/`MNMEN OFF`: whether the on-screen setup menu is open.
+    OnScreenMenu(bool),
     /// `None` when the Dirac filter is off (`PSDIRAC OFF`).
     DiracActiveSlot(Option<u8>),
     DiracSlotName {
@@ -587,6 +589,7 @@ pub enum Changed {
     Eco(EcoMode),
     Dimmer(DimmerLevel),
     AutoStandby(AutoStandby),
+    OnScreenMenu(bool),
     DiracActiveSlot(Option<u8>),
     DiracSlotName {
         index: u8,

@@ -124,7 +124,7 @@ pub use change::{
     KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, SleepTimer, SoundMode,
     SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, StateChange, Zone,
 };
-pub use command::{ChangeFamily, CoalescingKey, Command, ConfirmationRule, QueryTarget};
+pub use command::{ChangeFamily, CoalescingKey, Command, ConfirmationRule, MenuKey, QueryTarget};
 pub use error::ProtocolError;
 pub use level::ChannelLevel;
 pub use state::{

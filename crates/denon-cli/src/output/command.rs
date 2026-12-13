@@ -222,6 +222,8 @@ pub fn describe(command: &Command) -> (String, String) {
         Command::SetSourceSignalFormat { source, format } => {
             (format!("Source {source} 4K/8K format"), format.to_string())
         }
+        Command::MenuKey(key) => ("Menu key".to_owned(), format!("{key:?}")),
+        Command::OnScreenMenu { open } => ("On-screen menu".to_owned(), on_off(*open)),
         Command::Query(target) => ("Query".to_owned(), format!("{target:?}")),
     }
 }

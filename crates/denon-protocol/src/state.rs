@@ -190,6 +190,9 @@ pub struct ReceiverState {
     pub speaker_setup: SpeakerSetup,
     pub device: DeviceSettings,
     pub signal: SignalState,
+    /// Whether the on-screen setup menu is open; `None` until read. It also closes by timeout
+    /// and from the physical remote, so it can be stale until the next line or read.
+    pub on_screen_menu: Option<bool>,
     /// The TVs on the HDMI outputs and the HDMI signal, read field by field.
     pub hdmi: HdmiState,
     /// Keyed by the device source token (`Source`'s `Display`).
@@ -305,6 +308,9 @@ impl ReceiverState {
             StateChange::AutoStandby(setting) => {
                 update(&mut self.device.auto_standby, setting.clone())
                     .then_some(Changed::AutoStandby(setting))
+            }
+            StateChange::OnScreenMenu(open) => {
+                update(&mut self.on_screen_menu, open).then_some(Changed::OnScreenMenu(open))
             }
             StateChange::DiracActiveSlot(slot) => update(&mut self.audio.dirac_active_slot, slot)
                 .then_some(Changed::DiracActiveSlot(slot)),

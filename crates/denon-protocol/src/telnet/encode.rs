@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 
 use super::parse::{FIRST_SUBWOOFER, OFF, ON, SOURCE_DELETED, SOURCE_IN_USE, STANDBY, parse_line};
 use crate::change::{KnownSoundModeCategory, KnownSource, SoundMode, Source, StateChange, Zone};
-use crate::command::{Command, QueryTarget};
+use crate::command::{Command, MenuKey, QueryTarget};
 use crate::device_detail::SETTABLE_DEVICE_DETAILS;
 use crate::hdmi_info::{HdmiOutput, HdmiSignalField, HdmiTelevisionField};
 use crate::level::LEVEL_ZERO;
@@ -78,6 +78,7 @@ const SPEAKER_DISTANCE: &str = "SSSDE";
 const CROSSOVER: &str = "SSCFR";
 const TACTILE_LEVEL: &str = "SSTTRLEV ";
 const TACTILE_LOW_PASS: &str = "SSTTRLPF ";
+const ON_SCREEN_MENU: &str = "MNMEN ";
 const DISTANCE_MINIMUM_RAW: u16 = 0;
 
 enum Requirement {
@@ -174,6 +175,8 @@ fn requirement(command: &Command) -> Option<Requirement> {
         | Command::SetSourceSignalFormat { .. }
         | Command::SelectSoundModeCategory(_)
         | Command::StepSoundMode { .. }
+        | Command::MenuKey(_)
+        | Command::OnScreenMenu { .. }
         | Command::Query(
             QueryTarget::SystemPower
             | QueryTarget::MainZonePower
@@ -210,6 +213,7 @@ fn requirement(command: &Command) -> Option<Requirement> {
             | QueryTarget::Eco
             | QueryTarget::Dimmer
             | QueryTarget::AutoStandby
+            | QueryTarget::OnScreenMenu
             | QueryTarget::SoundModeMenu
             | QueryTarget::SoundModeCategory
             | QueryTarget::SoundDetail(_)
@@ -325,6 +329,7 @@ impl QueryTarget {
             Self::Eco => "ECO?",
             Self::Dimmer => "DIM ?",
             Self::AutoStandby => "STBY?",
+            Self::OnScreenMenu => "MNMEN?",
             Self::SoundDetail(kind) => kind.query(),
             Self::DeviceDetail(kind) => kind.answering_query(),
             Self::Zone2Setting(kind) => kind.query(),
@@ -332,6 +337,25 @@ impl QueryTarget {
             Self::Zone2QuickSelect => "Z2QUICK ?",
             Self::SoundModeMenu => "OPSMLALL ?",
             Self::SoundModeCategory => "SSSMG ?",
+        }
+    }
+}
+
+impl MenuKey {
+    /// The key's line as measured on the X3800H (without the trailing `\r`). For denon-core's
+    /// own use; applications send `Command::MenuKey`.
+    #[doc(hidden)]
+    pub fn telnet(self) -> &'static str {
+        match self {
+            Self::CursorUp => "MNCUP",
+            Self::CursorDown => "MNCDN",
+            Self::CursorLeft => "MNCLT",
+            Self::CursorRight => "MNCRT",
+            Self::Enter => "MNENT",
+            Self::Back => "MNRTN",
+            Self::Options => "MNOPT",
+            Self::Info => "MNINF",
+            Self::ChannelLevel => "MNCHL",
         }
     }
 }
@@ -539,6 +563,8 @@ fn encode_line(
                 detail.to_telnet()
             })
         }
+        Command::MenuKey(key) => Ok(key.telnet().to_owned()),
+        Command::OnScreenMenu { open } => Ok(format!("{ON_SCREEN_MENU}{}", switch_token(*open))),
         Command::Query(target) => Ok(target.telnet().to_owned()),
     }
 }
