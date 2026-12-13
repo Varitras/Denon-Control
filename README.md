@@ -260,6 +260,7 @@ Files next to the programs:
 | `config.toml.<seconds>.bak` | The previous `config.toml`, kept by every change the app makes to it and by **Set up again**. Never overwritten or deleted by the app. |
 | `denon-desktop.log`, `denon.log` | Logs; at program start a file above 1 MB is rolled to `*.log.1`. In a folder that is not writable the programs run without a log. |
 | `denon-desktop.state.toml` | The app's settings and your customisations. |
+| `denon-desktop.state.toml.<seconds>.bak` | A `denon-desktop.state.toml` that could not be read at all, kept before the app wrote a new one. |
 
 ## For developers
 
