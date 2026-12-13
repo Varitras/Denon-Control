@@ -867,9 +867,9 @@ impl TelnetState {
                 self.replace_static(TACTILE_LOW_PASS_PREFIX, line);
                 Some(self.static_answer(TACTILE_PREFIX))
             }
-            SpeakerSetupLine::Configuration { .. } | SpeakerSetupLine::TactileTransducerOn(_) => {
-                None
-            }
+            SpeakerSetupLine::Configuration { .. }
+            | SpeakerSetupLine::SurroundBackCount(_)
+            | SpeakerSetupLine::TactileTransducerOn(_) => None,
         }
     }
 

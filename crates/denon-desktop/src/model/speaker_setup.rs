@@ -6,7 +6,106 @@ use denon_core::{
     QueryTarget, ReceiverState, SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupRead,
 };
 
-use crate::text::{Language, measure};
+use crate::text::{Language, Text, measure, tr};
+
+/// A label or value of the speaker configuration: a known token translated, or the receiver's
+/// own text. Tokens not confirmed on a receiver stay raw (`SWL`, unknown values).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupWord {
+    Known(Text),
+    Raw(String),
+}
+
+impl SetupWord {
+    pub fn text(&self, language: Language) -> String {
+        match self {
+            Self::Known(text) => tr(language, *text).to_owned(),
+            Self::Raw(raw) => raw.clone(),
+        }
+    }
+}
+
+/// One row of the configuration list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigurationRow {
+    pub label: SetupWord,
+    pub value: SetupWord,
+}
+
+const SURROUND_BACK: &str = "SBK";
+/// The order of the receiver's layout menu; other names follow alphabetically.
+const MENU_ORDER: [&str; 7] = ["FRO", "CEN", "SUA", "SBK", "SWF", "SWM", "SWL"];
+
+const SUBWOOFER_MODE: &str = "SWM";
+const SUBWOOFER_LAYOUT: &str = "SWL";
+const STANDARD_MODE: &str = "STD";
+
+/// Confirmed on the receiver's menu (speaker preset 1, photos 2026-12-13) and a read with the
+/// menu set to "Directional" and "Front/back": `FRO`, `CEN`, `SUA`, `SBK`, `SWF`, `SWM`, `SWL` and
+/// the values `YES`, `NO`, `2SP`, `STD`, `DRC`, `2LR`, `2FR`; `NON` for `SWF` is read as "no
+/// subwoofer" from recordings.
+fn setup_name(token: &str) -> SetupWord {
+    match token {
+        "FRO" => SetupWord::Known(Text::SpeakerFront),
+        "CEN" => SetupWord::Known(Text::SpeakerCenter),
+        "SUA" => SetupWord::Known(Text::SpeakerSurround),
+        "SBK" => SetupWord::Known(Text::SpeakerSurroundBack),
+        "SWF" => SetupWord::Known(Text::SpeakerSubwoofer),
+        "SWM" => SetupWord::Known(Text::SubwooferMode),
+        "SWL" => SetupWord::Known(Text::SubwooferLayout),
+        other => SetupWord::Raw(other.to_owned()),
+    }
+}
+
+fn setup_value(token: &str) -> SetupWord {
+    match token {
+        "YES" => SetupWord::Known(Text::SpeakerYes),
+        "NO" | "NON" => SetupWord::Known(Text::SpeakerNo),
+        "2SP" => SetupWord::Known(Text::TwoSpeakers),
+        "STD" => SetupWord::Known(Text::SpeakerStandard),
+        "DRC" => SetupWord::Known(Text::SubwooferDirectional),
+        "2LR" => SetupWord::Known(Text::LeftRight),
+        "2FR" => SetupWord::Known(Text::FrontBack),
+        other => SetupWord::Raw(other.to_owned()),
+    }
+}
+
+/// The name of a crossover group: the configuration's name where it has one, else the token.
+pub fn crossover_name(group: CrossoverGroup) -> SetupWord {
+    setup_name(group.token())
+}
+
+/// The configuration rows. Surround back shows "No" while the first `SBK` line says absent and
+/// the count once it says present. The subwoofer layout is shown only in a mode other than
+/// Standard, as the receiver's menu does.
+pub fn configuration_rows(setup: &SpeakerSetup) -> Vec<ConfigurationRow> {
+    let directional = setup
+        .configuration
+        .get(SUBWOOFER_MODE)
+        .is_some_and(|mode| mode != STANDARD_MODE);
+    let mut entries: Vec<_> = setup
+        .configuration
+        .iter()
+        .filter(|(name, _)| name.as_str() != SUBWOOFER_LAYOUT || directional)
+        .collect();
+    let menu_position = |name: &str| MENU_ORDER.iter().position(|known| *known == name);
+    entries.sort_by_key(|(name, _)| (menu_position(name).unwrap_or(MENU_ORDER.len()), *name));
+    entries
+        .into_iter()
+        .map(|(name, value)| {
+            let present = value == "YES";
+            let count = setup.surround_back_count.as_deref();
+            let shown = match count {
+                Some(count) if name == SURROUND_BACK && present => count,
+                _ => value,
+            };
+            ConfigurationRow {
+                label: setup_name(name),
+                value: setup_value(shown),
+            }
+        })
+        .collect()
+}
 
 /// One step of the Web Control app in feet: 0.1 ft.
 const FEET_STEP: f32 = 0.1;
@@ -168,6 +267,123 @@ mod tests {
             setup.crossovers.insert(group, CrossoverSetting::Hertz(80));
         }
         setup
+    }
+
+    fn configuration_of(lines: &[(&str, &str)], count: Option<&str>) -> SpeakerSetup {
+        let mut setup = SpeakerSetup::default();
+        for (name, value) in lines {
+            setup
+                .configuration
+                .insert((*name).to_owned(), (*value).to_owned());
+        }
+        setup.surround_back_count = count.map(str::to_owned);
+        setup
+    }
+
+    fn shown(language: Language, setup: &SpeakerSetup) -> Vec<String> {
+        configuration_rows(setup)
+            .iter()
+            .map(|row| format!("{} {}", row.label.text(language), row.value.text(language)))
+            .collect()
+    }
+
+    /// The recorded `SSSPC ?` answer of the X3800H (preset 1): the configuration list showed the
+    /// tokens "CEN NO", "FRO YES", "SBK 2SP" instead of the receiver menu's words.
+    #[test]
+    fn configuration_rows_use_the_receiver_menu_words() {
+        let setup = configuration_of(
+            &[
+                ("FRO", "YES"),
+                ("CEN", "NO"),
+                ("SUA", "YES"),
+                ("SBK", "NO"),
+                ("SWF", "2SP"),
+                ("SWM", "STD"),
+                ("SWL", "2LR"),
+            ],
+            Some("2SP"),
+        );
+        assert_eq!(
+            shown(Language::German, &setup),
+            [
+                "Front Ja",
+                "Center Nein",
+                "Surround Ja",
+                "Surround Back Nein",
+                "Subwoofer 2 Lautsprecher",
+                "Subwoofer-Modus Standard",
+            ]
+        );
+        assert_eq!(
+            shown(Language::English, &setup)[2..5],
+            ["Surround Yes", "Surround back No", "Subwoofer 2 speakers"]
+        );
+    }
+
+    /// The recorded read with the menu on "Directional" and "Front/back".
+    #[test]
+    fn directional_mode_shows_the_subwoofer_layout() {
+        let setup = configuration_of(
+            &[
+                ("FRO", "YES"),
+                ("CEN", "NO"),
+                ("SUA", "YES"),
+                ("SBK", "NO"),
+                ("SWM", "DRC"),
+                ("SWL", "2FR"),
+                ("SWF", "2SP"),
+            ],
+            Some("2SP"),
+        );
+        assert_eq!(
+            shown(Language::German, &setup),
+            [
+                "Front Ja",
+                "Center Nein",
+                "Surround Ja",
+                "Surround Back Nein",
+                "Subwoofer 2 Lautsprecher",
+                "Subwoofer-Modus Gerichtet",
+                "Subwoofer-Anordnung Vorne/Hinten",
+            ]
+        );
+        let left_right = configuration_of(&[("SWM", "DRC"), ("SWL", "2LR")], None);
+        assert_eq!(
+            shown(Language::English, &left_right)[1],
+            "Subwoofer layout Left/right"
+        );
+        let unseen = configuration_of(&[("SWM", "DRC"), ("SWL", "9XX")], None);
+        assert_eq!(shown(Language::English, &unseen)[1], "Subwoofer layout 9XX");
+    }
+
+    #[test]
+    fn present_surround_back_shows_its_count() {
+        let setup = configuration_of(&[("SBK", "YES")], Some("2SP"));
+        assert_eq!(
+            shown(Language::German, &setup),
+            ["Surround Back 2 Lautsprecher"]
+        );
+    }
+
+    #[test]
+    fn subwoofer_none_reads_as_no_and_unknown_tokens_stay_raw() {
+        let setup = configuration_of(&[("SWF", "NON"), ("XYZ", "ABC"), ("FRO", "1SP")], None);
+        assert_eq!(
+            shown(Language::German, &setup),
+            ["Front 1SP", "Subwoofer Nein", "XYZ ABC"]
+        );
+    }
+
+    #[test]
+    fn crossover_groups_are_named_like_the_configuration() {
+        let names: Vec<String> = [
+            CrossoverGroup::Front,
+            CrossoverGroup::Surround,
+            CrossoverGroup::FrontHeight,
+        ]
+        .map(|group| crossover_name(group).text(Language::German))
+        .to_vec();
+        assert_eq!(names, ["Front", "Surround", "FRH"]);
     }
 
     #[test]

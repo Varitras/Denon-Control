@@ -1949,7 +1949,41 @@ fn speaker_setup_dialog_lists_present_speakers() {
     assert!(harness.query_by_label(&center).is_none());
     assert!(harness.query_by_label("4.0 ms").is_some());
     // Only the front group has a present speaker.
-    assert!(harness.query_by_label("FRO").is_some());
+    assert!(harness.query_by_label("Front").is_some());
+    assert!(harness.query_by_label("Center").is_none());
+}
+
+/// The dialog showed the receiver's tokens ("CEN NO", "SBK 2SP") instead of its menu words.
+#[test]
+fn speaker_setup_dialog_shows_the_configuration_in_words() {
+    let mut model = with_speaker_setup(Some(speaker_layout()));
+    let setup = &mut model.state.speaker_setup;
+    for (name, value) in [
+        ("CEN", "NO"),
+        ("SBK", "NO"),
+        ("SWF", "2SP"),
+        ("SWM", "DRC"),
+        ("SWL", "2FR"),
+    ] {
+        setup
+            .configuration
+            .insert(name.to_owned(), value.to_owned());
+    }
+    setup.surround_back_count = Some("2SP".to_owned());
+    let mut harness = harness(vec![model], WIDE);
+    open_speaker_setup(&mut harness);
+    assert_eq!(harness.query_all_by_label("No").count(), 2);
+    for word in [
+        "2 speakers",
+        "Directional",
+        "Subwoofer layout",
+        "Front/back",
+        "Surround back",
+        "Subwoofer",
+    ] {
+        assert!(harness.query_by_label(word).is_some(), "{word}");
+    }
+    assert!(harness.query_by_label("2SP").is_none());
     assert!(harness.query_by_label("CEN").is_none());
 }
 
@@ -1966,7 +2000,7 @@ fn full_band_crossover_is_shown_without_choices() {
     let mut harness = harness(vec![model], WIDE);
     open_speaker_setup(&mut harness);
     assert!(harness.query_by_label(english(Text::FullBand)).is_some());
-    assert!(!has_combo_in_row(&harness, "FRO"));
+    assert!(!has_combo_in_row(&harness, "Front"));
 }
 
 /// The speaker setup can be changed under Dirac, with a warning.
@@ -2074,7 +2108,7 @@ fn a_speaker_value_of_an_unanswered_list_is_not_read_and_cannot_be_changed() {
             .next()
             .is_some()
     );
-    assert!(!has_combo_in_row(&harness, "FRO"), "no crossover choice");
+    assert!(!has_combo_in_row(&harness, "Front"), "no crossover choice");
     let level = row_label(KnownChannel::SurroundLeft, Text::SpeakerLevel);
     assert_eq!(
         buttons_in_row(&harness, &level),
