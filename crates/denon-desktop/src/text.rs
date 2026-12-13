@@ -501,6 +501,7 @@ texts! {
     QueueEntryActions => ("Aktionen", "Actions"),
     UnknownTitle => ("Unbekannter Titel", "Unknown title"),
     HdmiCard => ("TV und HDMI", "TV and HDMI"),
+    RemoteTitle => ("Fernbedienung", "Remote"),
     NoTelevision => ("Kein Fernseher angeschlossen", "No TV connected"),
     TelevisionHdr => ("HDR", "HDR"),
     TelevisionFeatures => ("Merkmale", "Features"),

@@ -69,7 +69,11 @@ fn recorded_key(action: &Action) -> Option<GroupKey> {
         Action::SetSignalFormat { source, .. } => {
             Some(GroupKey::Hdmi(HdmiSettingKind::SignalFormat, *source))
         }
-        Action::RefreshHdmi | Action::ExtendQueue | Action::OpenLibrary => None,
+        Action::RefreshHdmi
+        | Action::ExtendQueue
+        | Action::OpenLibrary
+        | Action::OnScreenMenu { .. }
+        | Action::MenuKey(_) => None,
         Action::ZonePower { .. }
         | Action::SystemPower { .. }
         | Action::SetVolume { .. }
@@ -262,9 +266,11 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
             Restore::NotReversible(Text::HistoryReasonFavourite)
         }
         Action::Queue(_) => Restore::NotReversible(Text::HistoryReasonQueue),
-        Action::OpenLibrary | Action::ExtendQueue | Action::RefreshHdmi => {
-            Restore::NotReversible(Text::HistoryReasonNothingChanged)
-        }
+        Action::OpenLibrary
+        | Action::ExtendQueue
+        | Action::RefreshHdmi
+        | Action::OnScreenMenu { .. }
+        | Action::MenuKey(_) => Restore::NotReversible(Text::HistoryReasonNothingChanged),
     }
 }
 
@@ -339,7 +345,9 @@ pub fn sent_value(action: &Action) -> Option<Reported> {
         | Action::OpenLibrary
         | Action::Queue(_)
         | Action::ExtendQueue
-        | Action::RefreshHdmi => return None,
+        | Action::RefreshHdmi
+        | Action::OnScreenMenu { .. }
+        | Action::MenuKey(_) => return None,
     };
     Some(value)
 }
@@ -424,7 +432,9 @@ fn control_reported(state: &ReceiverState, control: ControlId) -> Option<Reporte
         | ControlId::Queue
         | ControlId::QueueLoad
         | ControlId::HdmiSetting(_)
-        | ControlId::HdmiRead => None,
+        | ControlId::HdmiRead
+        | ControlId::OnScreenMenu
+        | ControlId::MenuKey(_) => None,
     }
 }
 

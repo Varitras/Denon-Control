@@ -6,8 +6,8 @@ use denon_core::{
     BrowseEntry, CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
     DeviceDetailKind, Error, HdcpSetting, InputField, KnownAutoStandby, KnownChannel,
     KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS,
-    LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, PlaybackCommand, ProtocolError, QueueCommand,
-    QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
+    LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey, PlaybackCommand, ProtocolError,
+    QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
     SETTABLE_ZONE2_SETTINGS, SignalFormat, SoundDetail, SoundDetailKind, SoundMode, Source,
     SourceName, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
     ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
@@ -143,6 +143,12 @@ pub enum Action {
     /// The TV and HDMI card was drawn; the dashboard takes it and the app asks the core for a
     /// read when one is due. It never reaches a device as a command.
     RefreshHdmi,
+    /// Opens or closes the receiver's on-screen setup menu.
+    OnScreenMenu {
+        open: bool,
+    },
+    /// One press of a key of the on-screen menu remote.
+    MenuKey(MenuKey),
 }
 
 /// One `CV<ch> UP`/`DOWN` step.
@@ -196,6 +202,9 @@ pub enum ControlId {
     HdmiSetting(HdmiSettingKind),
     /// Never registered: `RefreshHdmi` does not reach `DeviceModel::submit`.
     HdmiRead,
+    OnScreenMenu,
+    /// One per key: a key held down waits for its own press only, not for another key's.
+    MenuKey(MenuKey),
 }
 
 impl Action {
@@ -274,6 +283,8 @@ impl Action {
             Self::SetHdcp { .. } => ControlId::HdmiSetting(HdmiSettingKind::Hdcp),
             Self::SetSignalFormat { .. } => ControlId::HdmiSetting(HdmiSettingKind::SignalFormat),
             Self::RefreshHdmi => ControlId::HdmiRead,
+            Self::OnScreenMenu { .. } => ControlId::OnScreenMenu,
+            Self::MenuKey(key) => ControlId::MenuKey(*key),
         }
     }
 
@@ -366,7 +377,8 @@ pub enum Outcome {
     ExtendQueue { request: RequestId },
     /// A volume that came too soon after the previous one; `DeviceModel::tick` hands it out later.
     Deferred,
-    /// The device cannot be controlled right now, or the control still awaits its confirmation.
+    /// The device cannot be controlled right now (a menu key also not while the main zone is
+    /// off or unknown), or the control still awaits its confirmation.
     Dropped,
     /// Not sent: after an own earlier write of the same apply or undo the receiver already holds
     /// the value. Listed in the history as a change of that apply or undo.
@@ -618,6 +630,8 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             require_settable(SETTABLE_DEVICE_DETAILS.contains(&detail.kind()))?;
             Command::SetDeviceDetail(*detail)
         }
+        Action::OnScreenMenu { open } => Command::OnScreenMenu { open: *open },
+        Action::MenuKey(key) => Command::MenuKey(*key),
     };
     check_step(&command, loud, &model.state)?;
     Ok(command)

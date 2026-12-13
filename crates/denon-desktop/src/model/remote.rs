@@ -1,6 +1,89 @@
 //! The on-screen menu remote: which action each of its keys asks for, and whether its keys may
 //! send anything to the receiver right now.
 
+use denon_core::{MenuKey, Zone};
+
+use super::action::Action;
+use super::device::DeviceModel;
+
+/// The keys of the remote window, top to bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteKey {
+    Setup,
+    ChannelLevel,
+    Info,
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+    Back,
+    Options,
+    VolumeDown,
+    Mute,
+    VolumeUp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteAvailability {
+    Available,
+    NotConnected,
+    ReceiverOff,
+}
+
+/// An unknown main zone power counts as off: a menu key is not sent while unsure.
+pub fn availability(model: &DeviceModel) -> RemoteAvailability {
+    if !model.can_control() {
+        return RemoteAvailability::NotConnected;
+    }
+    if model.state.main.power != Some(true) {
+        return RemoteAvailability::ReceiverOff;
+    }
+    RemoteAvailability::Available
+}
+
+pub fn action(key: RemoteKey, model: &DeviceModel) -> Action {
+    let menu_key = match key {
+        RemoteKey::Setup => {
+            return Action::OnScreenMenu {
+                open: !menu_shown_open(model),
+            };
+        }
+        RemoteKey::VolumeDown | RemoteKey::VolumeUp => {
+            return Action::StepVolume {
+                zone: Zone::Main,
+                up: key == RemoteKey::VolumeUp,
+            };
+        }
+        RemoteKey::Mute => {
+            return Action::Mute {
+                zone: Zone::Main,
+                muted: !model.state.main.muted.unwrap_or(false),
+            };
+        }
+        RemoteKey::ChannelLevel => MenuKey::ChannelLevel,
+        RemoteKey::Info => MenuKey::Info,
+        RemoteKey::Up => MenuKey::CursorUp,
+        RemoteKey::Down => MenuKey::CursorDown,
+        RemoteKey::Left => MenuKey::CursorLeft,
+        RemoteKey::Right => MenuKey::CursorRight,
+        RemoteKey::Enter => MenuKey::Enter,
+        RemoteKey::Back => MenuKey::Back,
+        RemoteKey::Options => MenuKey::Options,
+    };
+    Action::MenuKey(menu_key)
+}
+
+/// The last reported menu state of a receiver that cannot be reached or is off may be long
+/// gone, so it is shown open only while the remote is available.
+pub fn menu_shown_open(model: &DeviceModel) -> bool {
+    availability(model) == RemoteAvailability::Available && model.state.on_screen_menu == Some(true)
+}
+
+pub fn sends_to_the_menu(action: &Action) -> bool {
+    matches!(action, Action::MenuKey(_) | Action::OnScreenMenu { .. })
+}
+
 #[cfg(test)]
 mod tests {
     use denon_core::{ConnectionState, MenuKey, ReceiverState, Snapshot, Zone};

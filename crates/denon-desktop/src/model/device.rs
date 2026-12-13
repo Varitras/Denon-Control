@@ -27,6 +27,7 @@ use super::inputs::{FieldKey, InputValue, moved_by_write, source_row};
 use super::library::LibraryView;
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
+use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
 use super::sources::SourcesView;
 use super::throttle::VolumeThrottle;
 use crate::appearance::VolumeScale;
@@ -1016,7 +1017,9 @@ impl DeviceModel {
     fn decide(&mut self, action: &Action, origin: Origin, now: f64, loud: bool) -> Outcome {
         let control = action.control();
         let waiting = self.pending.is_pending(control) && !action.ignores_pending();
-        if !self.can_control() || waiting || self.is_already_set(action) {
+        let menu_unavailable =
+            sends_to_the_menu(action) && availability(self) != RemoteAvailability::Available;
+        if !self.can_control() || waiting || menu_unavailable || self.is_already_set(action) {
             return Outcome::Dropped;
         }
         if let Action::SoundModeEntry { category, name } = action {

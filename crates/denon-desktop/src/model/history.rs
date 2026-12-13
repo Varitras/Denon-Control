@@ -715,6 +715,7 @@ impl Words<'_> {
             ControlId::Queue | ControlId::QueueLoad => self.tr(Text::Queue),
             ControlId::HdmiSetting(kind) => self.tr(kind.label()),
             ControlId::HdmiRead => self.tr(Text::HdmiCard),
+            ControlId::OnScreenMenu | ControlId::MenuKey(_) => self.tr(Text::RemoteTitle),
         }
     }
 
