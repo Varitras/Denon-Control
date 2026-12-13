@@ -3893,6 +3893,77 @@ mod tests {
         assert!(outcome.is_some(), "decided on the value now: it goes on");
     }
 
+    /// Setting a connector of a source makes the receiver move that source's input mode by
+    /// itself (probe 2026-12-11). The undo of an apply of both stopped at the mode as changed
+    /// since, although only its own connector had moved it.
+    #[test]
+    fn the_undo_of_a_connector_and_mode_apply_runs_through_without_a_question() {
+        use denon_core::{Connector, ConnectorKind, KnownSource, SourceInputMode};
+        let set = |value| Action::SetSourceValue {
+            source: KnownSource::Aux2,
+            value,
+        };
+        let connector = |connector| set(InputValue::Connector(ConnectorKind::Hdmi, connector));
+        let mode = |mode| set(InputValue::InputMode(mode));
+        let report = |model: &mut DeviceModel, connector, mode| {
+            let info = model.state.sources.entry("AUX2".to_owned()).or_default();
+            info.connectors.insert(ConnectorKind::Hdmi, connector);
+            info.input_mode = Some(mode);
+        };
+        let mut model = online_model();
+        report(&mut model, Connector::Hdmi(6), SourceInputMode::Auto);
+        let batch = 41;
+        let request = model
+            .submit(
+                &connector(Connector::Off),
+                Origin::Batch(batch),
+                0.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the connector goes out");
+        let moved = SourceInputMode::Other("ANA".to_owned());
+        report(&mut model, Connector::Off, moved);
+        model.on_result(request, Ok(()));
+        let request = model
+            .submit(
+                &mode(SourceInputMode::Hdmi),
+                Origin::Batch(batch),
+                1.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the mode goes out");
+        model.close_history_batch(batch);
+        report(&mut model, Connector::Off, SourceInputMode::Hdmi);
+        model.on_result(request, Ok(()));
+        let id = entries(&model)[0].id;
+
+        answer_source_setup_read(&mut model);
+        let UndoPlan::Send(actions) = plan(&model, id, true) else {
+            panic!("nothing changed since the apply");
+        };
+        let decided = model.undo_decided(id);
+        let request = model
+            .start_undo(id, actions.clone(), decided, 5.0, CLOCK, false)
+            .and_then(|outcome| outcome.request())
+            .expect("the connector goes back");
+        // Restoring the connector gives the source its automatic mode again (probe 2026-12-11).
+        report(&mut model, Connector::Hdmi(6), SourceInputMode::Auto);
+        model.on_result(request, Ok(()));
+        let _ = model.next_undo(6.0, CLOCK, false);
+        assert_eq!(model.take_paused_undos(), Vec::<u64>::new(), "no question");
+        assert_eq!(
+            actions,
+            [connector(Connector::Hdmi(6)), mode(SourceInputMode::Auto)],
+            "the mode goes back to its value before the apply, not the one the connector gave"
+        );
+        assert!(!model.undo_under_way());
+        assert!(model.history().entry(id).expect("kept").undone);
+    }
+
     #[test]
     fn an_offline_receiver_cannot_undo() {
         let mut model = online_model();

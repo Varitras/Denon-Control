@@ -1193,6 +1193,107 @@ mod tests {
         assert!(!window.is_applying());
     }
 
+    fn set_aux2(value: InputValue) -> Action {
+        Action::SetSourceValue {
+            source: AUX2,
+            value,
+        }
+    }
+
+    fn hdmi(connector: Connector) -> InputValue {
+        InputValue::Connector(ConnectorKind::Hdmi, connector)
+    }
+
+    /// The mode the receiver gives a source whose HDMI connector it lost (probe 2026-12-11).
+    fn moved_mode() -> SourceInputMode {
+        SourceInputMode::Other("ANA".to_owned())
+    }
+
+    /// A window that applies `edits` from the test state; the receiver answers every change.
+    fn applying(edits: &[(KnownSource, InputValue)]) -> InputWindow {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &rows);
+        if let Some(draft) = window.draft.as_mut() {
+            for (source, value) in edits {
+                draft.set(*source, value.clone()).unwrap();
+            }
+        }
+        window.apply(&rows);
+        window
+    }
+
+    /// Hands out Apply's next change against `now`, after the frame its predecessor went out in.
+    fn next_change(window: &mut InputWindow, now: &ReceiverState) -> Vec<Action> {
+        let rows = input_rows(now, Some(&page()));
+        let _ = window.advance(&rows, |_| false);
+        window.advance(&rows, |_| false)
+    }
+
+    /// Taking AUX2's HDMI connector away made the receiver move AUX2's input mode by itself;
+    /// Apply then skipped the user's own mode as changed on the receiver.
+    #[test]
+    fn a_connector_and_mode_of_one_source_are_both_sent_and_nothing_is_marked() {
+        let mode = InputValue::InputMode(SourceInputMode::Hdmi);
+        let mut window = applying(&[(AUX2, hdmi(Connector::Off)), (AUX2, mode.clone())]);
+        let rows = input_rows(&state(), Some(&page()));
+        assert_eq!(
+            window.advance(&rows, |_| false),
+            [set_aux2(hdmi(Connector::Off))],
+            "the connector first"
+        );
+        let mut now = state();
+        let aux2 = source_mut(&mut now, AUX2);
+        aux2.connectors.insert(ConnectorKind::Hdmi, Connector::Off);
+        aux2.input_mode = Some(moved_mode());
+        assert_eq!(next_change(&mut window, &now), [set_aux2(mode)]);
+        source_mut(&mut now, AUX2).input_mode = Some(SourceInputMode::Hdmi);
+        assert!(next_change(&mut window, &now).is_empty());
+        assert!(!window.is_applying());
+        assert!(window.notes.is_empty(), "{:?}", window.notes);
+    }
+
+    /// Another control changing an input mode stays a change on the receiver, unless this
+    /// apply's own connector write of that source came first and found the mode unchanged.
+    #[test]
+    fn an_input_mode_changed_by_another_control_during_apply_is_still_skipped() {
+        let mode = InputValue::InputMode(SourceInputMode::Hdmi);
+        let changed_on_receiver =
+            BTreeMap::from([((AUX2, InputField::InputMode), InputNote::ChangedOnReceiver)]);
+
+        // No connector of AUX2 in the apply: CD's connector goes first.
+        let mut window = applying(&[(CD, hdmi(Connector::Hdmi(1))), (AUX2, mode.clone())]);
+        let rows = input_rows(&state(), Some(&page()));
+        assert_eq!(window.advance(&rows, |_| false).len(), 1, "CD's connector");
+        let mut now = state();
+        source_mut(&mut now, CD)
+            .connectors
+            .insert(ConnectorKind::Hdmi, Connector::Hdmi(1));
+        source_mut(&mut now, AUX2).input_mode = Some(moved_mode());
+        assert!(next_change(&mut window, &now).is_empty(), "not sent");
+        assert_eq!(window.notes, changed_on_receiver);
+
+        // The mode changed before the apply's own connector of AUX2 went out.
+        let mut window = applying(&[
+            (CD, InputValue::Name("Player".to_owned())),
+            (AUX2, hdmi(Connector::Off)),
+            (AUX2, mode),
+        ]);
+        assert_eq!(window.advance(&rows, |_| false).len(), 1, "CD's name");
+        let mut now = state();
+        source_mut(&mut now, CD).name = Some("Player".to_owned());
+        source_mut(&mut now, AUX2).input_mode = Some(SourceInputMode::Earc);
+        assert_eq!(
+            next_change(&mut window, &now),
+            [set_aux2(hdmi(Connector::Off))]
+        );
+        source_mut(&mut now, AUX2)
+            .connectors
+            .insert(ConnectorKind::Hdmi, Connector::Off);
+        assert!(next_change(&mut window, &now).is_empty(), "not sent");
+        assert_eq!(window.notes, changed_on_receiver);
+    }
+
     /// The rows of a read that left `unanswered` unanswered.
     fn rows_without(state: &ReceiverState, unanswered: &[QueryTarget]) -> Vec<InputRow> {
         let read = InputSetupRead {

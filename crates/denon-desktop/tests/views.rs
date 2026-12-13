@@ -8400,6 +8400,25 @@ fn an_edit_whose_list_the_reconnect_read_left_unanswered_is_kept_and_not_sent() 
     );
 }
 
+/// Every change was held because the read left its list unanswered, yet Apply stayed enabled
+/// and sent nothing when clicked.
+#[test]
+fn apply_is_disabled_while_every_change_is_held() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    answer_inputs_without(&mut harness, &[QueryTarget::SourceNames]);
+    assert!(harness.query_by_label("1 change").is_some(), "kept");
+    let apply = harness.get_by_label(english(Text::Apply));
+    assert!(apply.accesskit_node().is_disabled(), "nothing to send");
+    answer_inputs_without(&mut harness, &[]);
+    let apply = harness.get_by_label(english(Text::Apply));
+    assert!(
+        !apply.accesskit_node().is_disabled(),
+        "sendable once the read answered the names"
+    );
+}
+
 /// A second control renamed AUX2 while Apply's earlier change was pending; Apply still wrote
 /// its own name over it, without the note that the receiver changed the value.
 #[test]
