@@ -302,6 +302,48 @@ zoom_percent = 120
         assert_eq!(state.appearance, Appearance::default());
     }
 
+    /// A tab a newer version added must not cost the rest of the file.
+    #[test]
+    fn an_unknown_start_tab_keeps_the_rest() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(
+            folder.path().join(STATE_FILE),
+            "receiver_names = false
+start_tab = \"future\"
+
+[customisations.Test]
+hidden = [\"item.lfe\"]
+",
+        )
+        .expect("write");
+        let state = load_state(folder.path());
+        assert_eq!(state.receiver_names, Some(false));
+        assert_eq!(state.start_tab, StartTab::default());
+        assert!(state.customisations["Test"].hidden.contains("item.lfe"));
+    }
+
+    /// One receiver model's broken entry must not cost the others.
+    #[test]
+    fn a_bad_customisation_keeps_the_others() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(
+            folder.path().join(STATE_FILE),
+            "language = \"German\"
+
+[customisations.Broken]
+hidden = 5
+
+[customisations.Test]
+hidden = [\"item.lfe\"]
+",
+        )
+        .expect("write");
+        let state = load_state(folder.path());
+        assert_eq!(state.language, Some(Language::German));
+        assert!(!state.customisations.contains_key("Broken"));
+        assert!(state.customisations["Test"].hidden.contains("item.lfe"));
+    }
+
     #[test]
     fn the_start_tab_round_trips() {
         let folder = tempfile::tempdir().expect("temporary folder");
