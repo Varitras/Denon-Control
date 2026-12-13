@@ -169,7 +169,7 @@ fn distance_row(
     );
     let value_text = raw.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
-        |raw| distance_text(language, raw, layout),
+        |raw| distance_text(language, raw, layout.map(|layout| layout.unit)),
     );
     let Some(layout) = layout else {
         value_row(ui, &label, &value_text);

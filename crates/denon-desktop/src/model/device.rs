@@ -1125,6 +1125,11 @@ impl DeviceModel {
                 .or_insert_with(|| history.begin_batch());
         }
         let key = group_key(action);
+        let is_distance = matches!(action, Action::SpeakerDistance { .. });
+        let distance_unit = self
+            .speaker_layout()
+            .map(|layout| layout.unit)
+            .filter(|_| is_distance);
         let change = Change {
             key,
             action: action.clone(),
@@ -1132,6 +1137,7 @@ impl DeviceModel {
             restore: restore_for(self, action),
             before: reported(self, &key),
             after: None,
+            distance_unit,
         };
         let recording = Recording {
             change,
@@ -3851,6 +3857,7 @@ mod tests {
             restore: restore_for(&model, &level(3)),
             before: reported(&model, &group_key(&level(3))),
             after: sent_value(&level(3)),
+            distance_unit: None,
         };
         assert_eq!(change.restore, Restore::Set(vec![level(0)]));
         let id = model

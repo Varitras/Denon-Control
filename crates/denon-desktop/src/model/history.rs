@@ -4,8 +4,8 @@
 use std::collections::VecDeque;
 
 use denon_core::{
-    AutoStandby, CrossoverSetting, DeviceDetail, DimmerLevel, InputField, QueryTarget,
-    SpeakerSetupKind, Zone, Zone2Setting, Zone2SettingKind,
+    AutoStandby, CrossoverSetting, DeviceDetail, DimmerLevel, DistanceUnit, InputField,
+    QueryTarget, SpeakerSetupKind, Zone, Zone2Setting, Zone2SettingKind,
 };
 
 use super::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
@@ -37,6 +37,9 @@ pub struct Change {
     pub before: Option<Reported>,
     /// The value the receiver reported once it confirmed.
     pub after: Option<Reported>,
+    /// The unit of a distance's raw values, from the speaker setup read the change was made
+    /// on; that read is forgotten once its window closes, the history row stays.
+    pub distance_unit: Option<DistanceUnit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -580,7 +583,7 @@ impl Words<'_> {
 
     fn values(&self, change: &Change) -> String {
         let word = |value: &Option<Reported>| match value {
-            Some(value) => self.value(&change.key, value),
+            Some(value) => self.value(change, value),
             None => self.tr(Text::HistoryValueUnknown),
         };
         format!("{}{ARROW}{}", word(&change.before), word(&change.after))
@@ -596,7 +599,7 @@ impl Words<'_> {
     /// "Volume Main zone: now -20.0 dB, after the change -28.0 dB".
     fn changed_since(&self, change: &Change, now: Option<&Reported>) -> String {
         let word = |value: Option<&Reported>| match value {
-            Some(value) => self.value(&change.key, value),
+            Some(value) => self.value(change, value),
             None => self.tr(Text::HistoryValueNotKnown),
         };
         format!(
@@ -695,7 +698,8 @@ impl Words<'_> {
         }
     }
 
-    fn value(&self, key: &GroupKey, value: &Reported) -> String {
+    fn value(&self, change: &Change, value: &Reported) -> String {
+        let key = &change.key;
         let language = self.language;
         let switch = |on: bool| self.tr(if on { Text::On } else { Text::Off });
         match value {
@@ -709,7 +713,7 @@ impl Words<'_> {
             }
             Reported::Level(level) => text::decibels(language, level.decibels()),
             Reported::Decibels(decibels) => text::decibels(language, f32::from(*decibels)),
-            Reported::Distance(raw) => distance_text(language, *raw, self.model.speaker_layout()),
+            Reported::Distance(raw) => distance_text(language, *raw, change.distance_unit),
             Reported::Hertz(hertz) => hertz_text(language, *hertz),
             Reported::Crossover(CrossoverSetting::Hertz(hertz)) => hertz_text(language, *hertz),
             Reported::Crossover(CrossoverSetting::FullBand) => self.tr(Text::FullBand),
@@ -834,6 +838,7 @@ mod tests {
             }]),
             before: Some(Reported::Volume(volume(before))),
             after: Some(Reported::Volume(volume(after))),
+            distance_unit: None,
         }
     }
 
@@ -851,6 +856,7 @@ mod tests {
             }]),
             before: Some(Reported::Flag(!muted)),
             after: Some(Reported::Flag(muted)),
+            distance_unit: None,
         }
     }
 
@@ -869,6 +875,7 @@ mod tests {
             }]),
             before: Some(Reported::Level(level(0.0))),
             after: Some(Reported::Level(level(0.5))),
+            distance_unit: None,
         }
     }
 

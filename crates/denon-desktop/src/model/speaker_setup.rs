@@ -13,11 +13,10 @@ const FEET_STEP: f32 = 0.1;
 
 /// A distance in the unit of the distances page; without the page there is no unit and the
 /// raw value is shown.
-pub fn distance_text(language: Language, raw: u16, layout: Option<&SpeakerLayout>) -> String {
-    let Some(layout) = layout else {
+pub fn distance_text(language: Language, raw: u16, unit: Option<DistanceUnit>) -> String {
+    let Some(unit) = unit else {
         return raw.to_string();
     };
-    let unit = layout.unit;
     measure(language, unit.value(raw), unit.decimals(), unit.symbol())
 }
 
