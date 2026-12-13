@@ -122,7 +122,7 @@ impl CrossoverGroup {
             Self::Front => "FRO",
             Self::Center => "CEN",
             Self::Surround => "SUA",
-            Self::SurroundBack => "SBK",
+            Self::SurroundBack => SURROUND_BACK,
             Self::FrontHeight => "FRH",
             Self::TopFront => "TFR",
             Self::TopMiddle => "TPM",

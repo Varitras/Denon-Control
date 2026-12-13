@@ -9,7 +9,7 @@ use denon_core::{
 use crate::text::{Language, Text, measure, tr};
 
 /// A label or value of the speaker configuration: a known token translated, or the receiver's
-/// own text. Tokens not confirmed on a receiver stay raw (`SWL`, unknown values).
+/// own text. Unknown values stay raw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SetupWord {
     Known(Text),
@@ -32,28 +32,36 @@ pub struct ConfigurationRow {
     pub value: SetupWord,
 }
 
-const SURROUND_BACK: &str = "SBK";
-/// The order of the receiver's layout menu; other names follow alphabetically.
-const MENU_ORDER: [&str; 7] = ["FRO", "CEN", "SUA", "SBK", "SWF", "SWM", "SWL"];
-
 const SUBWOOFER_MODE: &str = "SWM";
 const SUBWOOFER_LAYOUT: &str = "SWL";
 const STANDARD_MODE: &str = "STD";
+const PRESENT: &str = "YES";
 
-/// Confirmed on the receiver's menu (speaker preset 1, photos 2026-12-13) and a read with the
-/// menu set to "Directional" and "Front/back": `FRO`, `CEN`, `SUA`, `SBK`, `SWF`, `SWM`, `SWL` and
-/// the values `YES`, `NO`, `2SP`, `STD`, `DRC`, `2LR`, `2FR`; `NON` for `SWF` is read as "no
-/// subwoofer" from recordings.
+/// The configuration names of the receiver's layout menu, in its order; other names follow
+/// alphabetically.
+fn menu() -> [(&'static str, Text); 7] {
+    [
+        (CrossoverGroup::Front.token(), Text::SpeakerFront),
+        (CrossoverGroup::Center.token(), Text::SpeakerCenter),
+        (CrossoverGroup::Surround.token(), Text::SpeakerSurround),
+        (surround_back(), Text::SpeakerSurroundBack),
+        ("SWF", Text::Subwoofer),
+        (SUBWOOFER_MODE, Text::SubwooferMode),
+        (SUBWOOFER_LAYOUT, Text::SubwooferLayout),
+    ]
+}
+
+fn surround_back() -> &'static str {
+    CrossoverGroup::SurroundBack.token()
+}
+
+/// `NON` for `SWF` is read as "no subwoofer" from recordings; the other tokens and values were
+/// confirmed on the receiver's menu and on reads with the subwoofer mode on "Directional" and
+/// the layout on "Front/back".
 fn setup_name(token: &str) -> SetupWord {
-    match token {
-        "FRO" => SetupWord::Known(Text::SpeakerFront),
-        "CEN" => SetupWord::Known(Text::SpeakerCenter),
-        "SUA" => SetupWord::Known(Text::SpeakerSurround),
-        "SBK" => SetupWord::Known(Text::SpeakerSurroundBack),
-        "SWF" => SetupWord::Known(Text::SpeakerSubwoofer),
-        "SWM" => SetupWord::Known(Text::SubwooferMode),
-        "SWL" => SetupWord::Known(Text::SubwooferLayout),
-        other => SetupWord::Raw(other.to_owned()),
+    match menu().iter().find(|(name, _)| *name == token) {
+        Some((_, text)) => SetupWord::Known(*text),
+        None => SetupWord::Raw(token.to_owned()),
     }
 }
 
@@ -75,28 +83,33 @@ pub fn crossover_name(group: CrossoverGroup) -> SetupWord {
     setup_name(group.token())
 }
 
-/// The configuration rows. Surround back shows "No" while the first `SBK` line says absent and
-/// the count once it says present. The subwoofer layout is shown only in a mode other than
+/// The configuration rows. Surround back shows "No" while its presence line says absent and the
+/// count once it says present; a count without a presence line is shown too, as the receiver
+/// would only report a count it uses. The subwoofer layout is shown only in a mode other than
 /// Standard, as the receiver's menu does.
 pub fn configuration_rows(setup: &SpeakerSetup) -> Vec<ConfigurationRow> {
     let directional = setup
         .configuration
         .get(SUBWOOFER_MODE)
         .is_some_and(|mode| mode != STANDARD_MODE);
-    let mut entries: Vec<_> = setup
+    let mut entries: Vec<(&str, &str)> = setup
         .configuration
         .iter()
         .filter(|(name, _)| name.as_str() != SUBWOOFER_LAYOUT || directional)
+        .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    let menu_position = |name: &str| MENU_ORDER.iter().position(|known| *known == name);
-    entries.sort_by_key(|(name, _)| (menu_position(name).unwrap_or(MENU_ORDER.len()), *name));
+    let count = setup.surround_back_count.as_deref();
+    if count.is_some() && !setup.configuration.contains_key(surround_back()) {
+        entries.push((surround_back(), PRESENT));
+    }
+    let menu = menu();
+    let menu_position = |name: &str| menu.iter().position(|(known, _)| *known == name);
+    entries.sort_by_key(|(name, _)| (menu_position(name).unwrap_or(menu.len()), *name));
     entries
         .into_iter()
         .map(|(name, value)| {
-            let present = value == "YES";
-            let count = setup.surround_back_count.as_deref();
             let shown = match count {
-                Some(count) if name == SURROUND_BACK && present => count,
+                Some(count) if name == surround_back() && value == PRESENT => count,
                 _ => value,
             };
             ConfigurationRow {

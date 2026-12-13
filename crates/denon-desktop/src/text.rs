@@ -339,7 +339,6 @@ texts! {
     SpeakerCenter => ("Center", "Center"),
     SpeakerSurround => ("Surround", "Surround"),
     SpeakerSurroundBack => ("Surround Back", "Surround back"),
-    SpeakerSubwoofer => ("Subwoofer", "Subwoofer"),
     SubwooferLayout => ("Subwoofer-Anordnung", "Subwoofer layout"),
     SubwooferDirectional => ("Gerichtet", "Directional"),
     LeftRight => ("Links/Rechts", "Left/right"),
