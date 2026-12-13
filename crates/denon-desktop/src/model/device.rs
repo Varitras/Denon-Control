@@ -223,7 +223,8 @@ pub struct DeviceModel {
     /// Batch tokens closed while some of their changes were still unanswered.
     closing_batches: BTreeSet<u64>,
     /// Per Inputs apply or undo: the value each field one of its own writes may move
-    /// (`moved_by_write`) had right before the first such write; see `keep`.
+    /// (`moved_by_write`) had right before the first such write; see `remember_before_own_write`
+    /// and `settle_own_writes`.
     values_before_own_write: BTreeMap<Origin, BTreeMap<FieldKey, Option<InputValue>>>,
     awaited_moves: Vec<AwaitedMove>,
     awaited_afters: Vec<AwaitedAfter>,
@@ -1268,6 +1269,10 @@ impl DeviceModel {
         let Action::SetSourceValue { source, value } = action else {
             return;
         };
+        // The field is set from here on, so a later report of it is no move of an earlier
+        // write. The report may come before this write's result is filed.
+        self.awaited_moves
+            .retain(|awaited| awaited.key != (*source, value.field()));
         // A click is no batch: nothing of its own follows it.
         if origin == Origin::Click {
             return;
@@ -4438,8 +4443,8 @@ mod tests {
     }
 
     /// Only a move that follows the own connector write of the same source is the apply's: a
-    /// mode change of another source, one before the write and one after the receiver's
-    /// follow-up are someone else's.
+    /// mode change of another source, and one after the receiver's follow-up, are someone
+    /// else's.
     #[test]
     fn an_outside_mode_change_is_not_listed_with_a_connector_apply() {
         use denon_core::{KnownSource, SourceInputMode};
@@ -4469,6 +4474,8 @@ mod tests {
             "only the connector"
         );
     }
+
+    type EndOfWait = Box<dyn FnOnce(&mut DeviceModel)>;
 
     /// The keys of the changes the entry lists.
     fn change_keys(model: &DeviceModel, id: u64) -> Vec<GroupKey> {
@@ -4509,7 +4516,7 @@ mod tests {
                 model.on_result(request, Ok(()));
             }
         };
-        let cases: [(&str, Box<dyn FnOnce(&mut DeviceModel)>); 5] = [
+        let cases: [(&str, EndOfWait); 5] = [
             (
                 "the wait ran out",
                 Box::new(|model| {
