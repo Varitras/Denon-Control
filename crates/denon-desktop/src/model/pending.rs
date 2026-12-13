@@ -89,11 +89,11 @@ impl PendingRequests {
         self.of(control).count()
     }
 
-    /// Releases the request a result belongs to. False when the request had already expired or
-    /// is unknown: that result must not change anything.
-    pub fn answer(&mut self, id: RequestId) -> bool {
-        if self.in_flight.remove(&id).is_some() {
-            return true;
+    /// Releases the request a result belongs to and names its control. `None` when the request
+    /// had already expired or is unknown: that result must not change anything.
+    pub fn answer(&mut self, id: RequestId) -> Option<ControlId> {
+        if let Some(request) = self.in_flight.remove(&id) {
+            return Some(request.control);
         }
         let was_expired = self.expired.remove(&id);
         tracing::debug!(
@@ -101,7 +101,7 @@ impl PendingRequests {
             was_expired,
             "result for a request that is no longer pending"
         );
-        false
+        None
     }
 
     /// Releases a request that was submitted but never reached the receiver.
@@ -110,19 +110,23 @@ impl PendingRequests {
         self.expired.remove(&id);
     }
 
-    /// Gives up on requests older than the timeout; true if any was given up.
-    pub fn expire(&mut self, now: f64) -> bool {
+    /// Gives up on requests older than the timeout; the controls of those given up, oldest
+    /// request first.
+    pub fn expire(&mut self, now: f64) -> Vec<ControlId> {
         let stale: Vec<RequestId> = self
             .in_flight
             .iter()
             .filter(|(_, request)| now >= request.expires_at())
             .map(|(id, _)| *id)
             .collect();
-        for id in &stale {
-            self.in_flight.remove(id);
-            self.expired.insert(*id);
+        let mut controls = Vec::new();
+        for id in stale {
+            if let Some(request) = self.in_flight.remove(&id) {
+                controls.push(request.control);
+            }
+            self.expired.insert(id);
         }
-        !stale.is_empty()
+        controls
     }
 
     pub fn next_deadline(&self) -> Option<f64> {
@@ -159,10 +163,10 @@ mod tests {
         let mut pending = PendingRequests::default();
         let first = pending.register(CONTROL, 1.0);
         let second = pending.register(CONTROL, 2.0);
-        assert!(pending.answer(second));
+        assert!(pending.answer(second).is_some());
         assert_eq!(pending.since(CONTROL), Some(1.0));
         assert_eq!(pending.in_flight(CONTROL), 1);
-        assert!(pending.answer(first));
+        assert!(pending.answer(first).is_some());
         assert!(!pending.is_pending(CONTROL));
     }
 
@@ -171,8 +175,8 @@ mod tests {
         let mut pending = PendingRequests::default();
         let first = pending.register(CONTROL, 1.0);
         let second = pending.register(CONTROL, 2.0);
-        assert!(pending.answer(first));
-        assert!(!pending.answer(first));
+        assert!(pending.answer(first).is_some());
+        assert!(pending.answer(first).is_none());
         assert!(pending.is_pending(CONTROL));
         pending.cancel(second);
         assert!(!pending.is_pending(CONTROL));
@@ -182,11 +186,11 @@ mod tests {
     fn an_expired_request_is_forgotten_after_its_late_result() {
         let mut pending = PendingRequests::default();
         let old = pending.register(CONTROL, 1.0);
-        assert!(pending.expire(1.0 + PENDING_TIMEOUT_SECONDS));
+        assert_eq!(pending.expire(1.0 + PENDING_TIMEOUT_SECONDS), [CONTROL]);
         let newer = pending.register(CONTROL, 5.0);
-        assert!(!pending.answer(old));
+        assert!(pending.answer(old).is_none());
         assert!(pending.is_pending(CONTROL));
-        assert!(pending.answer(newer));
+        assert!(pending.answer(newer).is_some());
         assert!(pending.expired.is_empty());
     }
 
@@ -195,10 +199,14 @@ mod tests {
         let mut pending = PendingRequests::default();
         pending.register(CONTROL, 1.0);
         pending.register(CONTROL, 3.5);
-        assert!(pending.expire(1.0 + PENDING_TIMEOUT_SECONDS));
+        assert_eq!(pending.expire(1.0 + PENDING_TIMEOUT_SECONDS), [CONTROL]);
         assert_eq!(pending.since(CONTROL), Some(3.5));
         assert_eq!(pending.next_deadline(), Some(3.5 + PENDING_TIMEOUT_SECONDS));
-        assert!(!pending.expire(3.5 + PENDING_TIMEOUT_SECONDS - 0.1));
+        assert!(
+            pending
+                .expire(3.5 + PENDING_TIMEOUT_SECONDS - 0.1)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -206,16 +214,16 @@ mod tests {
         let mut pending = PendingRequests::default();
         let long_timeout = 30.0;
         pending.register_with_timeout(CONTROL, 1.0, long_timeout);
-        assert!(!pending.expire(1.0 + PENDING_TIMEOUT_SECONDS));
+        assert!(pending.expire(1.0 + PENDING_TIMEOUT_SECONDS).is_empty());
         assert_eq!(pending.next_deadline(), Some(1.0 + long_timeout));
-        assert!(pending.expire(1.0 + long_timeout));
+        assert_eq!(pending.expire(1.0 + long_timeout), [CONTROL]);
     }
 
     #[test]
     fn cancelling_an_expired_request_forgets_it() {
         let mut pending = PendingRequests::default();
         let request = pending.register(CONTROL, 1.0);
-        assert!(pending.expire(1.0 + PENDING_TIMEOUT_SECONDS));
+        assert_eq!(pending.expire(1.0 + PENDING_TIMEOUT_SECONDS), [CONTROL]);
         pending.cancel(request);
         assert!(pending.expired.is_empty());
     }

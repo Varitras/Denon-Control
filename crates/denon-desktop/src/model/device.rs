@@ -1173,9 +1173,15 @@ impl DeviceModel {
     }
 
     fn expire_stale(&mut self, now: f64) {
-        let replaceable = matches!(self.notice, None | Some(Notice::Unconfirmed));
-        if self.pending.expire(now) && replaceable {
-            self.notice = Some(Notice::Unconfirmed);
+        let replaceable = matches!(
+            self.notice,
+            None | Some(Notice::Unconfirmed | Notice::DiracNotTaken)
+        );
+        let given_up = self.pending.expire(now);
+        if let Some(newest) = given_up.last()
+            && replaceable
+        {
+            self.notice = Some(self.unconfirmed_notice(*newest));
         }
         let pending = &self.pending;
         self.recordings
@@ -1490,6 +1496,16 @@ impl DeviceModel {
         self.queue_load_refused_at == Some(self.queue_revision())
     }
 
+    /// The standby hint misleads for a Dirac slot the receiver refuses with the zone on: a
+    /// subwoofer mode other than the calibrated one blocked every slot (owner, 2026-12-13).
+    fn unconfirmed_notice(&self, control: ControlId) -> Notice {
+        let zone_is_on = self.state.main.power == Some(true);
+        if control == ControlId::Dirac && zone_is_on {
+            return Notice::DiracNotTaken;
+        }
+        Notice::Unconfirmed
+    }
+
     fn queue_revision(&self) -> u64 {
         self.state
             .playback
@@ -1518,10 +1534,10 @@ impl DeviceModel {
             self.library_reread = result.is_ok();
         }
         let recording = self.recordings.remove(&request_id);
-        if !self.pending.answer(request_id) {
+        let Some(control) = self.pending.answer(request_id) else {
             self.close_answered_batches();
             return;
-        }
+        };
         if let (Ok(()), Some(recording)) = (&result, recording) {
             self.file(recording);
         }
@@ -1529,7 +1545,7 @@ impl DeviceModel {
         self.close_answered_batches();
         self.notice = match result {
             Ok(_) => None,
-            Err(Error::Unconfirmed { .. }) => Some(Notice::Unconfirmed),
+            Err(Error::Unconfirmed { .. }) => Some(self.unconfirmed_notice(control)),
             Err(Error::Connection(_) | Error::Shutdown) => Some(Notice::Unreachable),
             Err(other) => {
                 tracing::warn!(error = %other, ?request_id, "request refused");
