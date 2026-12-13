@@ -37,6 +37,8 @@ const EDITED_STROKE_MARGIN: f32 = 1.0;
 /// What the window reports for one frame.
 pub struct InputsResponse {
     pub closed: bool,
+    /// The window started a read of its own; the app reads the receiver for it.
+    pub read_again: bool,
     pub actions: Vec<Action>,
     pub defaults: Option<InputDefaults>,
 }
@@ -50,6 +52,7 @@ pub fn show(
 ) -> InputsResponse {
     let mut response = InputsResponse {
         closed: false,
+        read_again: false,
         actions: Vec::new(),
         defaults: None,
     };
@@ -67,6 +70,10 @@ pub fn show(
     let drawn = modal.inner;
     if drawn.close_asked || should_close {
         response.closed = window.ask_to_close();
+    }
+    if drawn.read_again && !response.closed && window.can_read_again(model.can_control()) {
+        window.read_again(model.input_setup_reads());
+        response.read_again = true;
     }
     // A reset asked for while online is not confirmed once the receiver is unreachable.
     let reset_asked = matches!(window.question, Some(InputQuestion::Defaults(_)));
@@ -93,6 +100,7 @@ pub fn show(
 /// What the window's content reports for one frame.
 struct Drawn {
     close_asked: bool,
+    read_again: bool,
     /// The rows as the receiver reports them, once the window's own read answered.
     current: Option<Vec<InputRow>>,
 }
@@ -107,6 +115,7 @@ fn content(
 ) -> Drawn {
     let without_rows = |close_asked| Drawn {
         close_asked,
+        read_again: false,
         current: None,
     };
     let top = ui.min_rect().top();
@@ -163,12 +172,13 @@ fn content(
         });
     ui.add_space(SECTION_GAP);
     let online = model.can_control();
-    let close_asked = footer(ui, language, page, online, &current, window);
+    let asked = footer(ui, language, page, online, &current, window);
     let whole = ui.min_rect().bottom() - top;
     let others = whole - list.inner_rect.height();
     ui.data_mut(|data| data.insert_temp(others_id, others));
     Drawn {
-        close_asked,
+        close_asked: asked.close,
+        read_again: asked.read_again,
         current: Some(current),
     }
 }
@@ -552,8 +562,13 @@ fn problem_text(problem: DraftProblem) -> Text {
     }
 }
 
-/// The count of changes, Apply, Cancel and the factory defaults. Returns whether the user
-/// asked to close.
+/// What the footer's buttons asked for in one frame.
+struct FooterAsked {
+    close: bool,
+    read_again: bool,
+}
+
+/// The count of changes, Apply, Cancel, Read again and the factory defaults.
 fn footer(
     ui: &mut Ui,
     language: Language,
@@ -561,9 +576,13 @@ fn footer(
     online: bool,
     current: &[InputRow],
     window: &mut InputWindow,
-) -> bool {
+) -> FooterAsked {
+    let mut asked = FooterAsked {
+        close: false,
+        read_again: false,
+    };
     let Some(draft) = window.draft.as_ref() else {
-        return false;
+        return asked;
     };
     let count = draft.changes_count();
     let problems = draft.problems();
@@ -572,7 +591,6 @@ fn footer(
     }
     let applying = window.is_applying();
     let can_apply = window.can_apply(current, online);
-    let mut close = false;
     ui.horizontal(|ui| {
         let noun = if count == 1 {
             Text::InputsChange
@@ -589,12 +607,14 @@ fn footer(
         {
             window.apply(current);
         }
-        close = ui.button(tr(language, Text::Cancel)).clicked();
+        asked.close = ui.button(tr(language, Text::Cancel)).clicked();
     });
     ui.add_space(SECTION_GAP);
     ui.horizontal(|ui| {
         let again = egui::Button::new(tr(language, Text::InputsReadAgain));
-        let _ = ui.add_enabled(window.can_read_again(online), again);
+        asked.read_again = ui
+            .add_enabled(window.can_read_again(online), again)
+            .clicked();
         let can_reset = page.is_some() && online && !applying;
         let assignment = egui::Button::new(tr(language, Text::InputsAssignmentDefaults));
         if ui.add_enabled(can_reset, assignment).clicked() {
@@ -605,7 +625,7 @@ fn footer(
             window.question = Some(InputQuestion::Defaults(InputDefaults::Names));
         }
     });
-    close
+    asked
 }
 
 fn question(

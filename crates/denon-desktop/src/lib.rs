@@ -826,6 +826,9 @@ impl Dashboard {
             return Vec::new();
         };
         let response = ui::inputs::show(ctx, self.view.language, model, &mut self.input_window);
+        if response.read_again {
+            self.input_setup_read_requested = Some(model.name.clone());
+        }
         if let Some(defaults) = response.defaults {
             self.input_defaults_requested = Some((model.name.clone(), defaults));
         }

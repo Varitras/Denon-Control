@@ -545,10 +545,9 @@ pub struct InputWindow {
 impl InputWindow {
     /// A window opened while the model had started `reads_started` reads.
     pub fn opened_after(reads_started: u64) -> Self {
-        Self {
-            opened_after: reads_started,
-            ..Self::default()
-        }
+        let mut window = Self::default();
+        window.read_again(reads_started);
+        window
     }
 
     /// Whether the read numbered `answered` began after this window opened.
@@ -712,13 +711,17 @@ impl InputWindow {
         !plan.actions.is_empty() || !plan.stale.is_empty()
     }
 
-    /// Whether the window may read the receiver again.
-    pub fn can_read_again(&self, _online: bool) -> bool {
-        false
+    /// Whether the window may read the receiver again: not while Apply sends, while a question
+    /// waits for its answer, or offline.
+    pub fn can_read_again(&self, online: bool) -> bool {
+        online && !self.is_applying() && self.question.is_none()
     }
 
-    /// The window starts a read of its own.
-    pub fn read_again(&mut self, _reads_started: u64) {}
+    /// The window starts a read of its own, after `reads_started` reads: only a later answer is
+    /// its own. The draft stays; `follow` carries it onto the answer.
+    pub fn read_again(&mut self, reads_started: u64) {
+        self.opened_after = reads_started;
+    }
 
     /// The user asked to close: while Apply sends, the Stop question opens, with edits not
     /// applied the Discard question; returns whether the window closes now.
