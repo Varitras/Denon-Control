@@ -4477,7 +4477,6 @@ mod tests {
 
     type EndOfWait = Box<dyn FnOnce(&mut DeviceModel)>;
 
-    /// The keys of the changes the entry lists.
     fn change_keys(model: &DeviceModel, id: u64) -> Vec<GroupKey> {
         let entry = model.history().entry(id).expect("listed");
         entry.changes.iter().map(|change| change.key).collect()
@@ -4495,8 +4494,8 @@ mod tests {
     }
 
     /// Every way the wait for a mode the receiver moves ends before the move arrives. The first
-    /// three guard behaviour that was right already; the fourth (the event comes before the
-    /// result of the own write) is the case that attributed the own write to the earlier entry.
+    /// four guard behaviour that was right already; the last (the event comes before the result
+    /// of the own write) is the case that attributed the own write to the earlier entry.
     #[test]
     fn a_wait_for_a_moved_mode_ends_with_each_path_that_ends_it() {
         use denon_core::{Connector, SourceInputMode};
