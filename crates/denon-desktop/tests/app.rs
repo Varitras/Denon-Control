@@ -189,16 +189,12 @@ impl Running {
         };
         let ports = BTreeMap::from([(DEVICE.to_owned(), simulator.device_ports())]);
         let (wake_sender, wakes) = mpsc::unbounded_channel();
-        let bridge = Bridge::start_with_ports(configuration, ports, move || {
+        let bridge = Bridge::start_with_ports(configuration.clone(), ports, move || {
             let _ = wake_sender.send(());
         });
         let services = simulator_services(simulator.ssdp_address(), simulator.device_ports());
-        let app = DenonApp::with_bridge(
-            folder.path().to_path_buf(),
-            &[DEVICE.to_owned()],
-            bridge,
-            services,
-        );
+        let app =
+            DenonApp::with_bridge(folder.path().to_path_buf(), configuration, bridge, services);
         Self {
             simulator,
             harness: harness(app),
@@ -362,8 +358,15 @@ fn a_bridge_without_all_devices_shows_a_plain_message() {
     save_state(folder.path(), &state).expect("state");
     let bridge = Bridge::start(Configuration { devices: vec![] }, || {});
     let services = Services::network(|| {});
-    let names = [DEVICE.to_owned()];
-    let app = DenonApp::with_bridge(folder.path().to_path_buf(), &names, bridge, services);
+    let configured = Configuration {
+        devices: vec![DeviceConfiguration {
+            name: DEVICE.to_owned(),
+            host: SIMULATED_RECEIVER_HOST.to_owned(),
+            mac: None,
+            web_control_url: None,
+        }],
+    };
+    let app = DenonApp::with_bridge(folder.path().to_path_buf(), configured, bridge, services);
     let mut harness = harness(app);
     harness.run_steps(SETTLE_FRAMES);
 
@@ -697,9 +700,9 @@ impl Editing {
             ports_by_name,
         );
         let configuration = load_configuration(&path).expect("configuration");
-        let names: Vec<String> = devices.iter().map(|(name, _)| (*name).to_owned()).collect();
-        let bridge = (services.launcher)(configuration);
-        let app = DenonApp::with_bridge(folder.path().to_path_buf(), &names, bridge, services);
+        let bridge = (services.launcher)(configuration.clone());
+        let app =
+            DenonApp::with_bridge(folder.path().to_path_buf(), configuration, bridge, services);
         let mut editing = Self {
             harness: harness(app),
             folder,
