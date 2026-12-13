@@ -365,3 +365,23 @@ fn a_page_starting_beyond_any_list_is_refused() {
     let result = heos_browse_page(&reply(&line), &top(USB_SERVER, "USB"));
     assert!(result.is_err(), "{result:?}");
 }
+
+/// A folder HEOS lists without its own id would be queued by the id of the folder it is listed
+/// in, which plays every song there.
+#[test]
+fn a_folder_without_its_own_id_is_not_played_as_its_parent() {
+    let page = heos_browse_page(
+        &reply(
+            r#"{"heos": {"command": "browse/browse", "result": "success", "message": "sid=-1000&cid=usb1/all&range=0,99&returned=2&count=2"}, "payload": [{"container": "yes", "type": "album", "playable": "yes", "name": "No id"}, {"container": "yes", "type": "album", "cid": "usb1/a-2", "playable": "yes", "name": "With id"}]}"#,
+        ),
+        &usb_level("usb1/all", "All"),
+    )
+    .expect("page");
+    let playable: Vec<&str> = page
+        .entries
+        .iter()
+        .filter(|entry| entry.playable)
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(playable, ["With id"]);
+}

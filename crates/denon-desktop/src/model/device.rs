@@ -2493,6 +2493,48 @@ mod tests {
         assert!(!model.pending().is_pending(ControlId::Queue));
     }
 
+    /// An answer from a session that has ended names a revision of that session; the new one
+    /// may never reach it.
+    #[test]
+    fn a_queue_answer_after_its_session_ended_ends_the_wait_at_once() {
+        let mut model = online_model();
+        show_queue_revision(&mut model, 4);
+        let request = remove_first(&mut model);
+        end_playback_session(&mut model);
+        show_queue_revision(&mut model, 1);
+        model.on_queue_result(request, Ok(5));
+        assert!(!model.pending().is_pending(ControlId::Queue));
+    }
+
+    /// The core refuses an edit by position on a queue that changed since the one shown, so
+    /// the edit names the revision drawn.
+    #[test]
+    fn a_queue_edit_names_the_revision_shown() {
+        let mut model = online_model();
+        show_queue_revision(&mut model, 4);
+        let outcome = model.submit(
+            &Action::Queue(QueueCommand::Remove { queue_id: 1 }),
+            Origin::Click,
+            0.0,
+            CLOCK,
+            false,
+        );
+        let Outcome::Queue {
+            seen_revision,
+            request,
+            ..
+        } = outcome
+        else {
+            panic!("a queue edit, got {outcome:?}");
+        };
+        assert_eq!(seen_revision, 4);
+        model.on_queue_result(request, Err(Error::QueueChanged("moved".to_owned())));
+        assert_eq!(
+            model.notice(),
+            Some(&Notice::Refused(Refusal::QueueChanged))
+        );
+    }
+
     /// qids are positions: while the queue shown may be out of date, a write by position could
     /// hit another entry.
     #[test]

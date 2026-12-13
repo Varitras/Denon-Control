@@ -599,7 +599,7 @@ async fn a_queue_edit_is_read_after_the_device_announces_it() {
     let (receiver, handle, mut events) = playing_queue(4).await;
     receiver.set_heos_queue_edits_after_reply(true);
     let revision = handle
-        .control_queue(QueueCommand::Remove { queue_id: 1 })
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, None)
         .await
         .expect("removed");
     let playback = published(&mut events, revision).await;
@@ -611,7 +611,7 @@ async fn a_missing_queue_event_still_rereads_after_the_deadline() {
     let (receiver, handle, mut events) = playing_queue(3).await;
     receiver.set_heos_queue_events(false);
     let revision = handle
-        .control_queue(QueueCommand::Remove { queue_id: 1 })
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, None)
         .await
         .expect("removed");
     assert_eq!(songs(&published(&mut events, revision).await), ["S2", "S3"]);
@@ -621,7 +621,7 @@ async fn a_missing_queue_event_still_rereads_after_the_deadline() {
 async fn a_queue_command_waits_past_command_under_process() {
     let (receiver, handle, mut events) = playing_queue(4).await;
     let revision = handle
-        .control_queue(QueueCommand::Move { queue_id: 4, to: 1 })
+        .control_queue(QueueCommand::Move { queue_id: 4, to: 1 }, None)
         .await
         .expect("moved");
     assert_eq!(
@@ -639,7 +639,7 @@ async fn queue_commands_are_refused_off_the_heos_source() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
     let handle = online_for_commands(&receiver).await;
     assert!(matches!(
-        handle.control_queue(QueueCommand::Clear).await,
+        handle.control_queue(QueueCommand::Clear, None).await,
         Err(Error::Unsupported(_))
     ));
     assert!(receiver.heos_queue_requests().is_empty());
@@ -667,7 +667,7 @@ async fn a_queue_change_rereads_every_loaded_page() {
     let revision = handle.extend_queue().await.expect("extended");
     published(&mut events, revision).await;
     let revision = handle
-        .control_queue(QueueCommand::Remove { queue_id: 1 })
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, None)
         .await
         .expect("removed");
     let playback = published(&mut events, revision).await;
@@ -683,7 +683,7 @@ async fn clearing_with_pages_loaded_leaves_an_empty_queue() {
     published(&mut events, revision).await;
     let reads = receiver.heos_command_count("player/get_queue");
     let revision = handle
-        .control_queue(QueueCommand::Clear)
+        .control_queue(QueueCommand::Clear, None)
         .await
         .expect("cleared");
     let playback = published(&mut events, revision).await;
@@ -720,11 +720,11 @@ async fn now_playing_is_reread_after_a_queue_edit() {
     let (receiver, handle, mut events) = playing_queue(4).await;
     receiver.set_heos_media_kind("song");
     handle
-        .control_queue(QueueCommand::Play { queue_id: 2 })
+        .control_queue(QueueCommand::Play { queue_id: 2 }, None)
         .await
         .expect("played");
     handle
-        .control_queue(QueueCommand::Move { queue_id: 4, to: 1 })
+        .control_queue(QueueCommand::Move { queue_id: 4, to: 1 }, None)
         .await
         .expect("moved");
     wait_for(&mut events, |event| {
@@ -747,7 +747,7 @@ async fn an_edit_whose_reread_is_refused_answers_a_stale_queue() {
         .queue_revision;
     receiver.fail_heos_command("player/get_queue", "Busy");
     let revision = handle
-        .control_queue(QueueCommand::Remove { queue_id: 1 })
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, None)
         .await
         .expect("removed");
     assert!(revision > before, "answered the old revision {revision}");
@@ -766,7 +766,7 @@ async fn a_stale_queue_is_read_again_without_repeating_the_edit() {
     let (receiver, handle, mut events) = playing_queue(4).await;
     receiver.fail_heos_command("player/get_queue", "Busy");
     let revision = handle
-        .control_queue(QueueCommand::Remove { queue_id: 1 })
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, None)
         .await
         .expect("removed");
     assert!(published(&mut events, revision).await.queue_stale);
@@ -803,4 +803,68 @@ async fn a_refused_first_queue_read_is_stale_not_empty() {
     };
     assert!(playback.queue.is_empty() && !playback.queue_complete);
     assert!(playback.queue_stale);
+}
+
+/// qids are positions: an edit made on a queue that changed since it was shown would hit the
+/// entry now at that place, so it is refused before anything is sent.
+#[tokio::test]
+async fn a_remove_on_a_queue_that_changed_since_it_was_shown_sends_nothing() {
+    let (receiver, handle, mut events) = playing_queue(4).await;
+    let seen = handle
+        .snapshot()
+        .state
+        .playback
+        .expect("playback")
+        .queue_revision;
+    receiver.set_heos_queue(&["S4", "S3", "S2", "S1"]);
+    published(&mut events, seen + 1).await;
+    let result = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, Some(seen))
+        .await;
+    assert!(matches!(result, Err(Error::QueueChanged(_))), "{result:?}");
+    assert!(receiver.heos_queue_requests().is_empty());
+    assert_eq!(receiver.heos_queue(), ["S4", "S3", "S2", "S1"]);
+}
+
+/// A stale queue refuses an edit by position even when it names the revision shown.
+#[tokio::test]
+async fn a_remove_on_a_stale_queue_sends_nothing() {
+    let (receiver, handle, mut events) = playing_queue(4).await;
+    receiver.fail_heos_command("player/get_queue", "Busy");
+    let revision = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, None)
+        .await
+        .expect("removed");
+    assert!(published(&mut events, revision).await.queue_stale);
+    let result = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, Some(revision))
+        .await;
+    assert!(matches!(result, Err(Error::QueueChanged(_))), "{result:?}");
+    assert_eq!(
+        receiver.heos_queue_requests(),
+        ["player/remove_from_queue?pid=1&qid=1"]
+    );
+}
+
+/// Reading again after a refused first read shows the queue and ends the stale mark.
+#[tokio::test]
+async fn reading_again_after_a_refused_first_read_shows_the_queue() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_heos_queue(&["S1", "S2", "S3"]);
+    receiver.fail_heos_command("player/get_queue", "Busy");
+    let handle = Receiver::spawn_with_ports(device(&receiver), receiver.device_ports());
+    let mut events = handle.subscribe();
+    wait_for(&mut events, |event| {
+        *event == Event::Connection(ConnectionState::Online)
+    })
+    .await;
+    receiver.inject_line("SINET");
+    wait_for(&mut events, |event| {
+        playback_where(event, |playback| playback.queue_stale)
+    })
+    .await;
+    let revision = handle.extend_queue().await.expect("read again");
+    let playback = published(&mut events, revision).await;
+    assert!(!playback.queue_stale);
+    assert_eq!(songs(&playback), ["S1", "S2", "S3"]);
 }

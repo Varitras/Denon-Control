@@ -2571,6 +2571,45 @@ fn a_stale_queue_keeps_its_rows_and_offers_no_position_writes() {
     assert!(asked_to_read_the_queue(&harness));
 }
 
+/// A next page appended during the drag moves no entry, so the drop still counts.
+#[test]
+fn a_drop_after_more_entries_were_loaded_still_moves() {
+    let mut harness = queue_harness(4, 6);
+    harness.get_by_label("SONG_4").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let from = harness
+        .get_by_label(&handle_label("SONG_4"))
+        .rect()
+        .center();
+    let target = harness.get_by_label("SONG_1").rect();
+    let to = eframe::egui::pos2(target.center().x, target.top() + 1.0);
+    harness.hover_at(from);
+    harness.run_steps(2);
+    harness.drag_at(from);
+    harness.run_steps(2);
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        harness.run_steps(2);
+        if step == 2 {
+            let more = queue_state(6, 6).playback.expect("playback").queue;
+            let playback = harness.state_mut().devices[0]
+                .state
+                .playback
+                .as_mut()
+                .expect("playback");
+            playback.queue = more;
+            playback.queue_complete = true;
+            playback.queue_revision += 1;
+        }
+    }
+    harness.drop_at(to);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        queue_command(&harness),
+        Some(QueueCommand::Move { queue_id: 4, to: 1 })
+    );
+}
+
 /// qids are positions: a drop after the queue changed would move the entry now at the
 /// dragged place.
 #[test]
