@@ -1314,6 +1314,25 @@ mod tests {
         assert!(window.notes.is_empty(), "{:?}", window.notes);
     }
 
+    /// After the apply's own connector the receiver may already hold the mode the user chose.
+    /// Apply dropped that mode, so the history never listed it and its undo lost the mode the
+    /// source had before; the model decides whether it goes out and lists it either way.
+    #[test]
+    fn a_mode_the_receiver_took_on_after_the_own_connector_still_goes_to_the_model() {
+        let mode = InputValue::InputMode(SourceInputMode::Hdmi);
+        let mut window = applying(&[(AUX2, hdmi(Connector::Off)), (AUX2, mode.clone())]);
+        let rows = input_rows(&state(), Some(&page()));
+        assert_eq!(window.advance(&rows, |_| false).len(), 1, "the connector");
+        let mut now = state();
+        let aux2 = source_mut(&mut now, AUX2);
+        aux2.connectors.insert(ConnectorKind::Hdmi, Connector::Off);
+        aux2.input_mode = Some(SourceInputMode::Hdmi);
+        assert_eq!(next_change(&mut window, &now), [set_aux2(mode)]);
+        assert!(next_change(&mut window, &now).is_empty());
+        assert!(!window.is_applying());
+        assert!(window.notes.is_empty(), "{:?}", window.notes);
+    }
+
     /// Another control changing an input mode stays a change on the receiver, unless this
     /// apply's own connector write of that source came first and found the mode unchanged.
     #[test]

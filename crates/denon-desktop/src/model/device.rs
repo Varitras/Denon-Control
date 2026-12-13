@@ -3975,29 +3975,47 @@ mod tests {
         assert!(outcome.is_some(), "decided on the value now: it goes on");
     }
 
-    /// Setting a connector of a source makes the receiver move that source's input mode by
-    /// itself (probe 2026-12-11). The undo of an apply of both stopped at the mode as changed
-    /// since, although only its own connector had moved it.
-    #[test]
-    fn the_undo_of_a_connector_and_mode_apply_runs_through_without_a_question() {
-        use denon_core::{Connector, ConnectorKind, KnownSource, SourceInputMode};
-        let set = |value| Action::SetSourceValue {
-            source: KnownSource::Aux2,
-            value,
-        };
-        let connector = |connector| set(InputValue::Connector(ConnectorKind::Hdmi, connector));
-        let mode = |mode| set(InputValue::InputMode(mode));
-        let report = |model: &mut DeviceModel, connector, mode| {
-            let info = model.state.sources.entry("AUX2".to_owned()).or_default();
-            info.connectors.insert(ConnectorKind::Hdmi, connector);
-            info.input_mode = Some(mode);
-        };
-        let mut model = online_model();
-        report(&mut model, Connector::Hdmi(6), SourceInputMode::Auto);
+    fn aux2_connector(connector: denon_core::Connector) -> Action {
+        Action::SetSourceValue {
+            source: denon_core::KnownSource::Aux2,
+            value: InputValue::Connector(denon_core::ConnectorKind::Hdmi, connector),
+        }
+    }
+
+    fn aux2_mode(mode: denon_core::SourceInputMode) -> Action {
+        Action::SetSourceValue {
+            source: denon_core::KnownSource::Aux2,
+            value: InputValue::InputMode(mode),
+        }
+    }
+
+    /// The receiver reports AUX2's HDMI connector and input mode.
+    fn report_aux2(
+        model: &mut DeviceModel,
+        connector: denon_core::Connector,
+        mode: denon_core::SourceInputMode,
+    ) {
+        let info = model.state.sources.entry("AUX2".to_owned()).or_default();
+        info.connectors
+            .insert(denon_core::ConnectorKind::Hdmi, connector);
+        info.input_mode = Some(mode);
+    }
+
+    /// The mode the receiver gives a source whose HDMI connector it lost (probe 2026-12-11).
+    fn analog_mode() -> denon_core::SourceInputMode {
+        denon_core::SourceInputMode::Other("ANA".to_owned())
+    }
+
+    /// Applies AUX2's HDMI connector off and its input mode HDMI from connector 6 and the
+    /// automatic mode, the receiver moving the mode to analog after the connector; returns the
+    /// apply's entry.
+    fn connector_and_mode_apply(model: &mut DeviceModel) -> u64 {
+        use denon_core::{Connector, SourceInputMode};
+        report_aux2(model, Connector::Hdmi(6), SourceInputMode::Auto);
         let batch = 41;
         let request = model
             .submit(
-                &connector(Connector::Off),
+                &aux2_connector(Connector::Off),
                 Origin::Batch(batch),
                 0.0,
                 CLOCK,
@@ -4005,12 +4023,11 @@ mod tests {
             )
             .request()
             .expect("the connector goes out");
-        let moved = SourceInputMode::Other("ANA".to_owned());
-        report(&mut model, Connector::Off, moved);
+        report_aux2(model, Connector::Off, analog_mode());
         model.on_result(request, Ok(()));
         let request = model
             .submit(
-                &mode(SourceInputMode::Hdmi),
+                &aux2_mode(SourceInputMode::Hdmi),
                 Origin::Batch(batch),
                 1.0,
                 CLOCK,
@@ -4019,31 +4036,151 @@ mod tests {
             .request()
             .expect("the mode goes out");
         model.close_history_batch(batch);
-        report(&mut model, Connector::Off, SourceInputMode::Hdmi);
+        report_aux2(model, Connector::Off, SourceInputMode::Hdmi);
         model.on_result(request, Ok(()));
-        let id = entries(&model)[0].id;
+        entries(model)[0].id
+    }
 
-        answer_source_setup_read(&mut model);
-        let UndoPlan::Send(actions) = plan(&model, id, true) else {
+    /// Takes back the entry `entry` of `connector_and_mode_apply`; restoring the connector gives
+    /// the source its automatic mode again (probe 2026-12-11). Returns the undo's actions.
+    fn undo_connector_and_mode_apply(model: &mut DeviceModel, entry: u64) -> Vec<Action> {
+        use denon_core::{Connector, SourceInputMode};
+        answer_source_setup_read(model);
+        let UndoPlan::Send(actions) = plan(model, entry, true) else {
             panic!("nothing changed since the apply");
         };
-        let decided = model.undo_decided(id);
+        let decided = model.undo_decided(entry);
         let request = model
-            .start_undo(id, actions.clone(), decided, 5.0, CLOCK, false)
+            .start_undo(entry, actions.clone(), decided, 5.0, CLOCK, false)
             .and_then(|outcome| outcome.request())
             .expect("the connector goes back");
-        // Restoring the connector gives the source its automatic mode again (probe 2026-12-11).
-        report(&mut model, Connector::Hdmi(6), SourceInputMode::Auto);
+        report_aux2(model, Connector::Hdmi(6), SourceInputMode::Auto);
         model.on_result(request, Ok(()));
         let _ = model.next_undo(6.0, CLOCK, false);
+        actions
+    }
+
+    /// Setting a connector of a source makes the receiver move that source's input mode by
+    /// itself (probe 2026-12-11). The undo of an apply of both stopped at the mode as changed
+    /// since, although only its own connector had moved it.
+    #[test]
+    fn the_undo_of_a_connector_and_mode_apply_runs_through_without_a_question() {
+        use denon_core::{Connector, SourceInputMode};
+        let mut model = online_model();
+        let id = connector_and_mode_apply(&mut model);
+        let actions = undo_connector_and_mode_apply(&mut model, id);
         assert_eq!(model.take_paused_undos(), Vec::<u64>::new(), "no question");
         assert_eq!(
             actions,
-            [connector(Connector::Hdmi(6)), mode(SourceInputMode::Auto)],
+            [
+                aux2_connector(Connector::Hdmi(6)),
+                aux2_mode(SourceInputMode::Auto)
+            ],
             "the mode goes back to its value before the apply, not the one the connector gave"
         );
         assert!(!model.undo_under_way());
         assert!(model.history().entry(id).expect("kept").undone);
+    }
+
+    /// The undo above sends no mode, as restoring the connector already gave it back. Its entry
+    /// listed only the connector, so undoing that undo set the connector alone and the receiver
+    /// chose the mode itself (analog) instead of the HDMI mode the user had applied.
+    #[test]
+    fn the_undo_of_the_undo_of_a_connector_and_mode_apply_puts_the_chosen_mode_back() {
+        use denon_core::{Connector, SourceInputMode};
+        let mut model = online_model();
+        let id = connector_and_mode_apply(&mut model);
+        undo_connector_and_mode_apply(&mut model, id);
+        let undo = entries(&model)[0];
+        assert_eq!(undo.kind, EntryKind::Undo { of: id });
+        let mode = undo
+            .changes
+            .iter()
+            .find(|change| change.action == aux2_mode(SourceInputMode::Auto))
+            .expect("the undo lists the mode it gave back");
+        assert_eq!(
+            (&mode.before, &mode.after),
+            (
+                &Some(Reported::SourceValue(InputValue::InputMode(
+                    SourceInputMode::Hdmi
+                ))),
+                &Some(Reported::SourceValue(InputValue::InputMode(
+                    SourceInputMode::Auto
+                )))
+            )
+        );
+        let undo = undo.id;
+
+        let UndoPlan::Send(actions) = plan(&model, undo, true) else {
+            panic!("nothing changed since the undo");
+        };
+        assert_eq!(
+            actions,
+            [
+                aux2_connector(Connector::Off),
+                aux2_mode(SourceInputMode::Hdmi)
+            ]
+        );
+        let decided = model.undo_decided(undo);
+        let request = model
+            .start_undo(undo, actions, decided, 7.0, CLOCK, false)
+            .and_then(|outcome| outcome.request())
+            .expect("the connector goes off again");
+        report_aux2(&mut model, Connector::Off, analog_mode());
+        model.on_result(request, Ok(()));
+        let (request, _) = model
+            .next_undo(8.0, CLOCK, false)
+            .expect("the mode HDMI goes out: the receiver chose analog");
+        assert_eq!(model.take_paused_undos(), Vec::<u64>::new(), "no question");
+        report_aux2(&mut model, Connector::Off, SourceInputMode::Hdmi);
+        model.on_result(request, Ok(()));
+        assert!(!model.undo_under_way());
+    }
+
+    /// After the apply's own connector the receiver may already hold the mode the user chose;
+    /// that mode was neither sent nor listed, so the apply's undo set the connector alone and
+    /// the mode the user had before (HDMI) was lost.
+    #[test]
+    fn the_apply_lists_an_input_mode_the_receiver_took_on_by_itself() {
+        use denon_core::{Connector, SourceInputMode};
+        let mut model = online_model();
+        report_aux2(&mut model, Connector::Hdmi(6), SourceInputMode::Hdmi);
+        let batch = 42;
+        let request = model
+            .submit(
+                &aux2_connector(Connector::Off),
+                Origin::Batch(batch),
+                0.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the connector goes out");
+        report_aux2(&mut model, Connector::Off, analog_mode());
+        model.on_result(request, Ok(()));
+        let outcome = model.submit(
+            &aux2_mode(analog_mode()),
+            Origin::Batch(batch),
+            1.0,
+            CLOCK,
+            false,
+        );
+        assert_eq!(
+            outcome.request(),
+            None,
+            "the receiver has the mode already: a set of it may get no answer"
+        );
+        model.close_history_batch(batch);
+        let id = entries(&model)[0].id;
+
+        answer_source_setup_read(&mut model);
+        assert_eq!(
+            plan(&model, id, true),
+            UndoPlan::Send(vec![
+                aux2_connector(Connector::Hdmi(6)),
+                aux2_mode(SourceInputMode::Hdmi)
+            ])
+        );
     }
 
     #[test]
