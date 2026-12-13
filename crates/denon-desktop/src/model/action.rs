@@ -368,6 +368,9 @@ pub enum Outcome {
     Deferred,
     /// The device cannot be controlled right now, or the control still awaits its confirmation.
     Dropped,
+    /// Not sent: after an own earlier write of the same apply or undo the receiver already holds
+    /// the value. Listed in the history as a change of that apply or undo.
+    AlreadyHeld,
     /// The action was rejected before sending; the model holds the notice.
     Refused,
 }
@@ -382,7 +385,7 @@ impl Outcome {
             | Self::Library { request, .. }
             | Self::Queue { request, .. }
             | Self::ExtendQueue { request } => Some(*request),
-            Self::Deferred | Self::Dropped | Self::Refused => None,
+            Self::Deferred | Self::Dropped | Self::AlreadyHeld | Self::Refused => None,
         }
     }
 }

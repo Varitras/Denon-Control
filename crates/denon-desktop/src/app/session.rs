@@ -448,7 +448,7 @@ fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome) {
             let handed = bridge.extend_queue(&model.name, request);
             hand_over(model, request, handed);
         }
-        Outcome::Deferred | Outcome::Dropped | Outcome::Refused => {}
+        Outcome::Deferred | Outcome::Dropped | Outcome::AlreadyHeld | Outcome::Refused => {}
     }
 }
 

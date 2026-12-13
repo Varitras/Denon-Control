@@ -18,7 +18,9 @@ use denon_core::{
 use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
-use super::history::{Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, undo_now};
+use super::history::{
+    Change, DecidedValues, EntryKind, History, HistoryRow, NOT_SENT, UndoPlan, undo_now,
+};
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
     source_restore,
@@ -885,11 +887,6 @@ impl DeviceModel {
             let starts = !run.started.contains(&key);
             let moved =
                 starts && self.moved_by_own_write(entry, &self.undo_runs[index].decided, &key);
-            // A set of the value the receiver already has may get no answer and would end the
-            // undo as not confirmed.
-            if moved && sent_value(&action) == undo_now(self, &key) {
-                continue;
-            }
             if starts && !moved && self.changed_since_decided(&self.undo_runs[index].decided, &key)
             {
                 let mut run = self.undo_runs.remove(index);
@@ -903,6 +900,9 @@ impl DeviceModel {
             if let Outcome::Send(command, request_id) = outcome {
                 self.undo_runs[index].in_flight = Some((request_id, action));
                 return Some((request_id, command));
+            }
+            if outcome == Outcome::AlreadyHeld {
+                continue;
             }
             // Only sets and steps follow the first action, and both are sent as commands.
             if let Some(request_id) = outcome.request() {
@@ -965,6 +965,11 @@ impl DeviceModel {
         clock: &str,
         loud: bool,
     ) -> Outcome {
+        if self.held_after_own_write(origin, action) {
+            let recording = self.recording(NOT_SENT, action, origin, clock);
+            self.file(recording);
+            return Outcome::AlreadyHeld;
+        }
         let outcome = self.decide(action, origin, now, loud);
         if !records(action) {
             return outcome;
@@ -1153,6 +1158,18 @@ impl DeviceModel {
     }
 
     fn keep(&mut self, request_id: RequestId, action: &Action, origin: Origin, clock: &str) {
+        let recording = self.recording(request_id.number(), action, origin, clock);
+        self.recordings.insert(request_id, recording);
+    }
+
+    /// The change `action` makes, with the value before it and the way back, for the history.
+    fn recording(
+        &mut self,
+        request: u64,
+        action: &Action,
+        origin: Origin,
+        clock: &str,
+    ) -> Recording {
         if let Origin::Batch(token) = origin {
             let history = &mut self.history;
             self.history_batches
@@ -1176,18 +1193,28 @@ impl DeviceModel {
         let change = Change {
             key,
             action: action.clone(),
-            request: request_id.number(),
+            request,
             restore,
             before,
             after: None,
             distance_unit,
         };
-        let recording = Recording {
+        Recording {
             change,
             origin,
             clock: clock.to_owned(),
-        };
-        self.recordings.insert(request_id, recording);
+        }
+    }
+
+    /// Whether the receiver already holds the source value `action` sets, after an earlier write
+    /// of the same apply or undo moved that field (`moved_by_write`). A set of the value it has
+    /// may get no answer and would end as not confirmed, so it is not sent; it is still listed,
+    /// or an undo of the entry would leave the field to the receiver's own choice.
+    fn held_after_own_write(&self, origin: Origin, action: &Action) -> bool {
+        if self.value_before_own_write(origin, action).is_none() {
+            return false;
+        }
+        sent_value(action) == undo_now(self, &group_key(action))
     }
 
     /// The value the source field `action` sets had before an earlier write of the same apply or
@@ -4145,6 +4172,8 @@ mod tests {
         use denon_core::{Connector, SourceInputMode};
         let mut model = online_model();
         report_aux2(&mut model, Connector::Hdmi(6), SourceInputMode::Hdmi);
+        // The Inputs window applies what its read brought.
+        answer_source_setup_read(&mut model);
         let batch = 42;
         let request = model
             .submit(
@@ -4173,7 +4202,6 @@ mod tests {
         model.close_history_batch(batch);
         let id = entries(&model)[0].id;
 
-        answer_source_setup_read(&mut model);
         assert_eq!(
             plan(&model, id, true),
             UndoPlan::Send(vec![

@@ -608,13 +608,10 @@ impl InputWindow {
                 .map_or(SinceRead::Same, |draft| draft.since_read(next.0, current));
             let moved_by_own_write = applying.moved_by_own_write.contains(&next.0);
             match since_read {
-                SinceRead::Changed if moved_by_own_write => {
-                    // A set of the value the receiver already has may get no answer and would
-                    // end as not confirmed.
-                    if already_holds(&next, current) {
-                        continue;
-                    }
-                }
+                // The receiver's own move after this apply's write: the device model lists the
+                // user's value and sends it unless the receiver holds it already.
+                SinceRead::Changed if moved_by_own_write => {}
+                SinceRead::Same => {}
                 SinceRead::Changed => {
                     self.notes.insert(next.0, InputNote::ChangedOnReceiver);
                     continue;
@@ -623,7 +620,6 @@ impl InputWindow {
                     self.notes.insert(next.0, InputNote::CannotBeChecked);
                     continue;
                 }
-                SinceRead::Same => {}
             }
             let (source, field) = next.0;
             let moved = moved_by_write(field).map(|moved| (source, moved));
@@ -697,8 +693,10 @@ impl InputWindow {
         });
     }
 
-    /// Whether Apply would send something: not while it sends, offline, with a name that is
-    /// not valid, or when every change is held because the read did not answer its list.
+    /// Whether Apply has a change to send or to report: a change whose value the receiver
+    /// changed meanwhile sends nothing, but Apply drops it with a note. Not while Apply sends,
+    /// offline, with a name that is not valid, or when every change is held because the read
+    /// did not answer its list.
     pub fn can_apply(&self, current: &[InputRow], online: bool) -> bool {
         let Some(draft) = &self.draft else {
             return false;
@@ -707,7 +705,6 @@ impl InputWindow {
             return false;
         }
         let plan = draft.plan(current);
-        // A change made on the receiver meanwhile is still reported by Apply.
         !plan.actions.is_empty() || !plan.stale.is_empty()
     }
 

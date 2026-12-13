@@ -25,13 +25,17 @@ pub const HISTORY_GROUP_SECONDS: f64 = 2.0;
 
 const ARROW: &str = " → ";
 
+/// `Change::request` of a change listed without being sent (`Outcome::AlreadyHeld`).
+pub const NOT_SENT: u64 = 0;
+
 /// One confirmed change of one control.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     pub key: GroupKey,
     /// The action sent last; the first of a group when nothing merged into it.
     pub action: Action,
-    /// The request that sent `action`; a merge keeps the newest request's action and after.
+    /// The request that sent `action`, or `NOT_SENT`; a merge keeps the newest request's action
+    /// and after.
     pub request: u64,
     pub restore: Restore,
     pub before: Option<Reported>,
