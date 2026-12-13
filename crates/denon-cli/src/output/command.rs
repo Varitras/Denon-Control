@@ -246,6 +246,18 @@ mod tests {
     }
 
     #[test]
+    fn describes_menu_keys_and_the_setup_menu() {
+        assert_eq!(
+            describe(&Command::OnScreenMenu { open: true }),
+            ("On-screen menu".to_owned(), "on".to_owned())
+        );
+        assert_eq!(
+            describe(&Command::MenuKey(denon_core::MenuKey::CursorUp)),
+            ("Menu key".to_owned(), "CursorUp".to_owned())
+        );
+    }
+
+    #[test]
     fn describes_volume_in_decibels() {
         let volume = Volume::from_decibels(-30.0).unwrap();
         assert_eq!(

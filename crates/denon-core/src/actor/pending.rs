@@ -218,6 +218,7 @@ mod tests {
             MAIN_ZONE_SLOW_CONFIRM_DEADLINE,
             SPEAKER_SETUP_LIST_CONFIRM_DEADLINE,
             SPEAKER_PRESET_CONFIRM_DEADLINE,
+            ON_SCREEN_MENU_CONFIRM_DEADLINE,
         ] {
             assert!(deadline <= LONGEST_CONFIRM_DEADLINE);
         }
@@ -378,5 +379,51 @@ mod tests {
         assert_eq!(first_answer.await.unwrap(), Err(Error::Shutdown));
         assert_eq!(second_answer.await.unwrap(), Err(Error::Shutdown));
         assert_eq!(confirmations.next_deadline(), None);
+    }
+
+    /// Probe 150739: the receiver echoed `MNMEN ON` after 1.68 s during a state burst.
+    #[test]
+    fn the_setup_menu_waits_for_its_slow_echo() {
+        for open in [true, false] {
+            let command = Command::OnScreenMenu { open };
+            assert_eq!(confirm_deadline(&command), ON_SCREEN_MENU_CONFIRM_DEADLINE);
+        }
+        assert!(ON_SCREEN_MENU_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
+        let key = Command::MenuKey(denon_protocol::MenuKey::Enter);
+        assert_eq!(confirm_deadline(&key), COMMAND_CONFIRM_DEADLINE);
+    }
+
+    #[tokio::test]
+    async fn a_written_menu_key_is_answered_at_once() {
+        let start = Instant::now();
+        let mut confirmations = Confirmations::default();
+        let (reply, answer) = oneshot::channel();
+        confirmations.expect(
+            3,
+            "MNENT".to_owned(),
+            ConfirmationRule::Unanswered,
+            start,
+            COMMAND_CONFIRM_DEADLINE,
+            vec![reply],
+        );
+        let menu_closed = StateChange::OnScreenMenu(false);
+        assert!(confirmations.on_change(&menu_closed, start).is_empty());
+        for change in [menu_closed, volume_change("50")] {
+            assert!(!confirmations.may_change(&change), "{change:?}");
+        }
+        let written = start + Duration::from_millis(5);
+        assert_eq!(
+            confirmations.written(3, written),
+            Some(Resolved {
+                ticket: 3,
+                confirmed: true
+            })
+        );
+        let confirmation = answer.await.unwrap().unwrap();
+        assert_eq!(confirmation.line, "MNENT");
+        assert!(confirmation.sent);
+        assert_eq!(confirmation.latency, Duration::ZERO);
+        assert_eq!(confirmations.next_deadline(), None);
+        assert_eq!(confirmations.written(3, written), None);
     }
 }

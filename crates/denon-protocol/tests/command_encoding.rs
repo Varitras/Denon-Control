@@ -1,13 +1,13 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, Connector, ConnectorKind,
-    CrossoverGroup, DeviceDetail, DeviceDetailKind, HdcpSetting, HdmiOutput, HdmiSignalField,
-    HdmiTelevisionField, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
-    KnownSoundModeCategory, KnownSource, MENU_NAMES, ProtocolError, QueryTarget, ReceiverState,
-    SignalFormat, SoundDetail, SoundDetailKind, SoundMode, Source, SourceInputMode, SourceName,
-    SpeakerSetupKind, StateChange, Volume, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind,
-    encode, parse_line, unread_value_query,
+    CROSSOVER_HERTZ, Capabilities, ChannelLevel, CoalescingKey, Command, ConfirmationRule,
+    Connector, ConnectorKind, CrossoverGroup, DeviceDetail, DeviceDetailKind, HdcpSetting,
+    HdmiOutput, HdmiSignalField, HdmiTelevisionField, KnownAutoStandby, KnownChannel,
+    KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, MENU_NAMES, MenuKey,
+    ProtocolError, QueryTarget, ReceiverState, SignalFormat, SoundDetail, SoundDetailKind,
+    SoundMode, Source, SourceInputMode, SourceName, SpeakerSetupKind, StateChange, Volume, Zone,
+    Zone2Channel, Zone2Setting, Zone2SettingKind, encode, parse_line, unread_value_query,
 };
 
 const NOT_YET_KNOWN: &str = "capabilities not yet known";
@@ -552,6 +552,7 @@ fn queries_use_measured_syntax() {
         (QueryTarget::Eco, "ECO?"),
         (QueryTarget::Dimmer, "DIM ?"),
         (QueryTarget::AutoStandby, "STBY?"),
+        (QueryTarget::OnScreenMenu, "MNMEN?"),
         (QueryTarget::Zone2QuickSelect, "Z2QUICK ?"),
         (
             QueryTarget::SoundDetail(SoundDetailKind::DialogueEnhancer),
@@ -831,6 +832,7 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::Eco,
     QueryTarget::Dimmer,
     QueryTarget::AutoStandby,
+    QueryTarget::OnScreenMenu,
     QueryTarget::Zone2QuickSelect,
     QueryTarget::SoundModeMenu,
     QueryTarget::SoundModeCategory,
@@ -927,6 +929,7 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         | QueryTarget::Eco
         | QueryTarget::Dimmer
         | QueryTarget::AutoStandby
+        | QueryTarget::OnScreenMenu
         | QueryTarget::Zone2QuickSelect
         | QueryTarget::SoundModeMenu
         | QueryTarget::SoundModeCategory => vec![prototype],
@@ -1058,6 +1061,8 @@ fn set_command_prototypes() -> Vec<Command> {
             source: aux2(),
             format: SignalFormat::Standard,
         },
+        Command::MenuKey(MenuKey::CursorUp),
+        Command::OnScreenMenu { open: true },
     ]
 }
 
@@ -1305,6 +1310,10 @@ fn command_samples(prototype: &Command) -> Vec<Command> {
                 format,
             })
             .to_vec(),
+        Command::MenuKey(_) => MenuKey::ALL.map(Command::MenuKey).to_vec(),
+        Command::OnScreenMenu { .. } => SWITCH_STATES
+            .map(|open| Command::OnScreenMenu { open })
+            .to_vec(),
         Command::Query(_) => all_query_targets()
             .into_iter()
             .map(Command::Query)
@@ -1362,13 +1371,15 @@ fn no_encoding_resets_stores_or_touches_the_tuner_page() {
 #[test]
 fn every_set_command_is_confirmed_by_its_own_echo() {
     for command in set_commands() {
-        // Steps and category selectors echo the resulting mode, which the command cannot name.
+        // Steps and category selectors echo the resulting mode, which the command cannot name;
+        // a menu key is answered by nothing at all.
         let is_step = matches!(
             command,
             Command::StepVolume { .. }
                 | Command::StepChannelLevel { .. }
                 | Command::StepSoundMode { .. }
                 | Command::SelectSoundModeCategory(_)
+                | Command::MenuKey(_)
         );
         if is_step {
             continue;
@@ -1397,6 +1408,8 @@ fn every_value_set_reads_an_unknown_value_first() {
                     | Command::SelectSoundModeCategory(_)
                     | Command::QuickSelectRecall { .. }
                     | Command::Sleep { .. }
+                    | Command::MenuKey(_)
+                    | Command::OnScreenMenu { .. }
             );
             assert!(
                 has_no_value,
@@ -1559,6 +1572,7 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "ECOAUTO",
         "DIM DAR",
         "STBYOFF",
+        "MNMEN OFF",
         "Z2QUICK0",
         "OPSMLALL END",
         "SSSMG MUS",
@@ -1679,4 +1693,67 @@ fn volume_steps_never_coalesce() {
         Command::Query(QueryTarget::MainVolume).coalescing_key(),
         None
     );
+}
+
+#[test]
+fn menu_keys_and_the_setup_menu_use_measured_lines() {
+    let tokens = [
+        (MenuKey::CursorUp, "MNCUP"),
+        (MenuKey::CursorDown, "MNCDN"),
+        (MenuKey::CursorLeft, "MNCLT"),
+        (MenuKey::CursorRight, "MNCRT"),
+        (MenuKey::Enter, "MNENT"),
+        (MenuKey::Back, "MNRTN"),
+        (MenuKey::Options, "MNOPT"),
+        (MenuKey::Info, "MNINF"),
+        (MenuKey::ChannelLevel, "MNCHL"),
+    ];
+    assert_eq!(tokens.map(|(key, _)| key), MenuKey::ALL);
+    let setup = [
+        (Command::OnScreenMenu { open: true }, "MNMEN ON"),
+        (Command::OnScreenMenu { open: false }, "MNMEN OFF"),
+        (Command::Query(QueryTarget::OnScreenMenu), "MNMEN?"),
+    ];
+    let keys = tokens.map(|(key, line)| (Command::MenuKey(key), line));
+    for (command, line) in keys.into_iter().chain(setup) {
+        assert_eq!(encoded(command.clone()), line, "{command:?}");
+        assert_eq!(encode(&command, None).as_deref(), Ok(line), "{command:?}");
+    }
+}
+
+#[test]
+fn menu_keys_are_answered_by_no_line() {
+    for key in MenuKey::ALL {
+        let command = Command::MenuKey(key);
+        assert_eq!(
+            command.confirmation(),
+            ConfirmationRule::Unanswered,
+            "{key:?}"
+        );
+        for line in ["MNMEN OFF", "MNMEN ON", "MV50"] {
+            assert!(!confirms(&command, line), "{key:?} by {line:?}");
+        }
+    }
+}
+
+/// An unanswered rule on a value set would report every set as carried out.
+#[test]
+fn only_menu_keys_go_unanswered() {
+    for command in all_commands() {
+        let is_unanswered = command.confirmation() == ConfirmationRule::Unanswered;
+        let is_menu_key = matches!(command, Command::MenuKey(_));
+        assert_eq!(is_unanswered, is_menu_key, "{command:?}");
+    }
+}
+
+#[test]
+fn a_setup_menu_set_is_followed_by_its_query() {
+    let open = Command::OnScreenMenu { open: true };
+    assert_eq!(open.query_after(), Some(QueryTarget::OnScreenMenu));
+    assert_eq!(
+        Command::OnScreenMenu { open: false }.query_after(),
+        Some(QueryTarget::OnScreenMenu)
+    );
+    assert!(confirms(&open, "MNMEN ON"));
+    assert!(!confirms(&open, "MNMEN OFF"));
 }

@@ -15,9 +15,9 @@ use denon_protocol::{
     DynamicVolumeLevel, EcoMode, HdcpSetting, HdmiAudioOutput, HdmiOutput, HdmiState,
     InputDefaults, Intensity, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, QueryTarget, ReceiverState,
-    SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, Source,
-    SourceInputMode, SpeakerPreset, SpeakerSetupKind, Volume, VolumeDisplay, Zone,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, MenuKey, MultEqMode, QueryTarget,
+    ReceiverState, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu,
+    Source, SourceInputMode, SpeakerPreset, SpeakerSetupKind, Volume, VolumeDisplay, Zone,
     Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind,
     Zone2Settings,
 };
@@ -2687,4 +2687,74 @@ async fn a_queued_web_sound_mode_set_is_not_sent_after_the_connection_dropped() 
     let _ = selection.await.expect("selection task");
     assert_eq!(receiver.web_sound_mode_sets(), 0);
     let _ = reads.await;
+}
+
+fn lines_sent_since(receiver: &SimulatedReceiver, before: usize) -> Vec<String> {
+    receiver
+        .sent_lines()
+        .split_off(before)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect()
+}
+
+/// The receiver answers a menu key with nothing; waiting for a line would hold every press
+/// for the whole deadline and then report it as not carried out.
+#[tokio::test(start_paused = true)]
+async fn menu_keys_resolve_once_written() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let started = Instant::now();
+    let confirmation = handle
+        .send(Command::MenuKey(MenuKey::CursorDown))
+        .await
+        .expect("menu key");
+    assert!(confirmation.sent);
+    assert_eq!(confirmation.line, "MNCDN");
+    assert!(
+        started.elapsed() < CONFIRM_DEADLINE,
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_on_screen_menu_is_read_while_synchronising() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;
+    assert!(
+        receiver
+            .sent_lines()
+            .iter()
+            .any(|(_, line)| line == "MNMEN?")
+    );
+    assert_eq!(handle.snapshot().state.on_screen_menu, Some(false));
+}
+
+/// The menu also closes by timeout and from the physical remote, so the app's state may be
+/// stale: the set always goes out, and its query settles where the receiver really is.
+#[tokio::test(start_paused = true)]
+async fn a_setup_menu_set_is_sent_even_when_current() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    assert_eq!(handle.snapshot().state.on_screen_menu, Some(false));
+    let before = receiver.sent_lines().len();
+    let result = handle.send(Command::OnScreenMenu { open: false }).await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(lines_sent_since(&receiver, before), ["MNMEN OFF", "MNMEN?"]);
+}
+
+/// Standby may close the menu without a line.
+#[tokio::test(start_paused = true)]
+async fn the_on_screen_menu_is_read_when_the_main_zone_switches_on() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let main_zone = |on| Command::ZonePower {
+        zone: Zone::Main,
+        on,
+    };
+    handle.send(main_zone(false)).await.expect("main zone off");
+    let before = receiver.sent_lines().len();
+    handle.send(main_zone(true)).await.expect("main zone on");
+    let deadline = Instant::now() + EVENT_DEADLINE;
+    while !lines_sent_since(&receiver, before).contains(&"MNMEN?".to_owned()) {
+        assert!(Instant::now() < deadline, "MNMEN? never sent after ZMON");
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
 }
