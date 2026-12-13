@@ -114,6 +114,8 @@ pub struct Dashboard {
     confirming_undo: Option<UndoQuestion>,
     /// An undo waiting for the read of a setup window's values before it is planned again.
     pending_undo: Option<PendingUndo>,
+    /// The setup reads undos were planned on, by device; see `end_undo_reads`.
+    undo_reads: Vec<(String, UndoRead)>,
     /// Undos the app starts after this frame.
     undo_requests: Vec<UndoRequest>,
     /// Undos the model held for a new decision; see `undo_again`.
@@ -255,6 +257,7 @@ impl Dashboard {
             pending_undo: None,
             undo_requests: Vec::new(),
             undos_to_plan_again: Vec::new(),
+            undo_reads: Vec::new(),
             app_dialog_open: false,
             showing_library: None,
             library_request: None,
@@ -278,6 +281,7 @@ impl Dashboard {
             self.handle(request, devices);
         }
         ui.separator();
+        self.end_undo_reads(devices);
         self.resume_undo(devices);
         self.plan_held_undos(devices);
         // After the header: a receiver switch there already draws the new receiver's own view.
@@ -1129,12 +1133,56 @@ impl Dashboard {
         let read = pending.read;
         self.pending_undo = None;
         self.undo(model, entry, true);
-        // No window shows this read, so nothing else would end it.
-        let device = Some(model.name.clone());
-        match read {
-            UndoRead::SourceSetup => self.input_setup_closed = device,
-            UndoRead::SpeakerSetup => self.speaker_setup_closed = device,
+        let used = (model.name.clone(), read);
+        if !self.undo_reads.contains(&used) {
+            self.undo_reads.push(used);
         }
+    }
+
+    /// Ends each setup read an undo was planned on once nothing of that undo is left: no
+    /// question open, no undo under way or planned again. No window shows such a read, so
+    /// nothing else would end it; ended earlier, the values the undo compares before each action
+    /// would be unknown, and an unknown value counts as changed since. A setup window opened
+    /// meanwhile owns the read and ends it when it closes.
+    fn end_undo_reads(&mut self, devices: &[DeviceModel]) {
+        for (device, read) in std::mem::take(&mut self.undo_reads) {
+            let window = match read {
+                UndoRead::SourceSetup => &self.showing_inputs,
+                UndoRead::SpeakerSetup => &self.showing_speaker_setup,
+            };
+            if window.as_ref() == Some(&device) {
+                continue;
+            }
+            if self.undo_uses_read(devices, &device, read) {
+                self.undo_reads.push((device, read));
+                continue;
+            }
+            match read {
+                UndoRead::SourceSetup => self.input_setup_closed = Some(device),
+                UndoRead::SpeakerSetup => self.speaker_setup_closed = Some(device),
+            }
+        }
+    }
+
+    /// Whether an undo on `device` still needs the values of `read`.
+    fn undo_uses_read(&self, devices: &[DeviceModel], device: &str, read: UndoRead) -> bool {
+        let asking = self
+            .confirming_undo
+            .as_ref()
+            .is_some_and(|question| question.device == device);
+        let reading_again = self
+            .pending_undo
+            .as_ref()
+            .is_some_and(|pending| pending.device == device && pending.read == read);
+        let planned_again = self
+            .undos_to_plan_again
+            .iter()
+            .any(|(name, _)| name == device);
+        let under_way = devices
+            .iter()
+            .find(|model| model.name == device)
+            .is_some_and(DeviceModel::undo_under_way);
+        asking || reading_again || planned_again || under_way
     }
 
     fn undo_confirmation(&mut self, ctx: &Context, devices: &[DeviceModel]) {

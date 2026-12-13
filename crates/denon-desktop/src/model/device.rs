@@ -820,6 +820,11 @@ impl DeviceModel {
         Some(outcome)
     }
 
+    /// Whether an undo still sends or waits for its answers.
+    pub fn undo_under_way(&self) -> bool {
+        !self.undo_runs.is_empty()
+    }
+
     /// The entries whose undo held because a value changed since it was decided; each is to be
     /// planned again, which asks about that value.
     pub fn take_paused_undos(&mut self) -> Vec<u64> {
