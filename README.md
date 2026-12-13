@@ -106,7 +106,7 @@ control.
   details (on a receiver with Dirac), device info and the history. When they do not fit, the
   device menu lists all but the remote.
 - **Remote** (in the header): a small window with the keys for the receiver's on-screen menu
-  (Setup, Channel level, Info, arrows, Enter, Back, Option) and the main zone's volume and mute.
+  (Setup, CH Level, Info, arrows, Enter, Back, Option) and the main zone's volume and mute.
   Setup opens or closes the receiver's setup menu on the TV. Click into the window to also use the
   keyboard (arrow keys, Enter, Backspace); click outside to give the keyboard back. The keys are
   greyed while the receiver is not connected or switched off. Menu keys are not listed in the
