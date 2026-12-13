@@ -9232,6 +9232,37 @@ fn history_undo_of_a_preset_asks_the_preset_question() {
     assert!(harness.state().actions.is_empty());
 }
 
+/// Another control set Blu-ray's HDCP to a third value while the HDMI question was open: the
+/// undo went out on "Change" without the compare every other undo gets before it is sent.
+#[test]
+fn history_undo_of_hdcp_changed_while_its_question_was_open_is_held() {
+    let mut model = hdmi_device(hdmi_state(), hdmi_read_offered());
+    let to_14 = Action::SetHdcp {
+        source: KnownSource::BluRay,
+        setting: HdcpSetting::Hdcp14,
+    };
+    confirmed_change(&mut model, &to_14, 0.0);
+    let blu_ray = model.state.sources.get_mut("BD").expect("Blu-ray");
+    blu_ray.hdcp = Some(HdcpSetting::Hdcp14);
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    let elsewhere = HdcpSetting::Other("2.3".to_owned());
+    let model = &mut harness.state_mut().devices[0];
+    model.state.sources.get_mut("BD").expect("Blu-ray").hdcp = Some(elsewhere);
+    harness
+        .get_by_role_and_label(Role::Button, english(Text::ChangeHdmiSetting))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let outcomes: Vec<_> = harness
+        .state()
+        .undos
+        .iter()
+        .map(|(_, _, outcome)| outcome.clone())
+        .collect();
+    assert_eq!(outcomes, vec![None], "held, nothing sent");
+}
+
 #[test]
 fn history_undo_of_hdcp_asks_the_hdmi_question() {
     let mut model = hdmi_device(hdmi_state(), hdmi_read_offered());

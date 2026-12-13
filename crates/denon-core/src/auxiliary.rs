@@ -533,6 +533,29 @@ mod tests {
         assert_eq!(receiver.web_sound_mode_sets(), 1, "only the category set");
     }
 
+    /// The connection dropped after the category set: the entry set still went out, while
+    /// the selection reported an error.
+    #[tokio::test]
+    async fn a_drop_after_the_category_set_sends_no_entry() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let checks = AtomicUsize::new(0);
+        let online_for_the_first_check = || checks.fetch_add(1, Ordering::SeqCst) == 0;
+        let selection = harness(&receiver)
+            .auxiliary
+            .select_web_sound_mode(
+                KnownSoundModeCategory::Music,
+                "Multi In + Neural:X",
+                online_for_the_first_check,
+            )
+            .await;
+        assert!(
+            matches!(selection, Err(Error::Connection(_))),
+            "{selection:?}"
+        );
+        assert_eq!(receiver.web_sound_mode_sets(), 1, "only the category set");
+    }
+
     #[tokio::test]
     async fn web_sound_mode_name_missing_is_unsupported() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;

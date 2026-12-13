@@ -713,6 +713,22 @@ mod tests {
         }
     }
 
+    /// The reason named the timer "Sleep-Timer" and said "zurücksetzen", which reads like the
+    /// factory reset in the same history; the window calls it "Einschlaf-Timer" and every other
+    /// reason says "zurücknehmen".
+    #[test]
+    fn the_running_sleep_timer_reason_uses_the_words_of_the_window() {
+        for language in LANGUAGES {
+            let reason = tr(language, Text::HistoryReasonSleepRunning).to_lowercase();
+            let timer = tr(language, Text::SleepTimer).to_lowercase();
+            assert!(reason.contains(&timer), "{reason:?} names {timer:?}");
+        }
+        let german = tr(Language::German, Text::HistoryReasonSleepRunning);
+        assert!(german.ends_with("zurücknehmen"), "{german:?}");
+        let english = tr(Language::English, Text::HistoryReasonSleepRunning);
+        assert!(english.ends_with("taken back"), "{english:?}");
+    }
+
     #[test]
     fn languages_differ_for_translated_texts() {
         let translated = Text::ALL
