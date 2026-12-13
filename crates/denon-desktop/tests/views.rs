@@ -10261,3 +10261,31 @@ fn history_two_inputs_reads_ending_in_one_frame_are_both_closed() {
     closed.sort();
     assert_eq!(closed, vec![LIVING_ROOM.to_owned(), STUDIO.to_owned()]);
 }
+
+/// An undo of another kind started from the history while one waited for its read: the new one
+/// takes the wait, and the read the first started ends with nothing left to use it.
+#[test]
+fn history_an_undo_replaced_by_another_one_closes_its_read() {
+    let mut model = with_unread_source_change();
+    let centre = Channel::Known(KnownChannel::Center);
+    let level = |decibels| ChannelLevel::from_decibels(decibels).expect("a level");
+    model.state.speaker_setup.levels.insert(centre, level(0.0));
+    let to_one = Action::SpeakerLevel {
+        channel: KnownChannel::Center,
+        decibels: 1.0,
+    };
+    confirmed_change(&mut model, &to_one, 1.0);
+    model.state.speaker_setup.levels.clear();
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    start_speaker_read(&mut harness);
+    click_undo(&mut harness, 0);
+    start_source_read(&mut harness);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(&harness).is_empty(), "both wait");
+    assert_eq!(
+        take_speaker_setup_close(&mut harness),
+        Some(LIVING_ROOM.to_owned())
+    );
+}
