@@ -3,7 +3,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use denon_core::files::backup_configuration;
+use denon_core::files::backup_file;
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use toml::{Table, Value};
@@ -17,6 +17,8 @@ pub const STATE_FILE: &str = "denon-desktop.state.toml";
 /// Shown unless switched off: factory names keep the app's own labels anyway.
 pub const RECEIVER_NAMES_BY_DEFAULT: bool = true;
 const TEMPORARY_SUFFIX: &str = ".tmp";
+/// The field holding the customisations; see `merge_levels`.
+const CUSTOMISATIONS_KEY: &str = "customisations";
 /// How `StartTab::LastUsed` is stored; a tab is stored by its own name.
 const LAST_USED: &str = "last_used";
 
@@ -134,24 +136,23 @@ pub fn load_state(folder: &Path) -> DesktopState {
     }
 }
 
-/// Writes all of `state`, whatever the file held.
-pub fn save_state(folder: &Path, state: &DesktopState) -> io::Result<()> {
-    write_table(folder, &state_table(state)?)
-}
-
 /// Writes what changed from `before` to `now` over the file as it is now, so the choices another
-/// open window stored meanwhile, and entries this version cannot read, stay. A file that is no
-/// TOML at all cannot be merged: it is moved aside as a backup before `now` replaces it.
+/// open window stored meanwhile, and entries this version cannot read, stay. Without a file,
+/// all of `now` is written. A file that is not TOML text at all cannot be merged: it is moved
+/// aside as a backup before `now` replaces it.
 pub fn store_changes(folder: &Path, before: &DesktopState, now: &DesktopState) -> io::Result<()> {
     let path = folder.join(STATE_FILE);
     let now = state_table(now)?;
-    let content = match fs::read_to_string(&path) {
+    let content = match fs::read(&path) {
         Ok(content) => content,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return write_table(folder, &now),
         Err(error) => return Err(error),
     };
-    let Ok(mut stored) = toml::from_str::<Table>(&content) else {
-        let backup = backup_configuration(&path)?;
+    let readable = String::from_utf8(content)
+        .ok()
+        .and_then(|text| toml::from_str::<Table>(&text).ok());
+    let Some(mut stored) = readable else {
+        let backup = backup_file(&path)?;
         tracing::warn!(
             "moved the unreadable {} to {}",
             path.display(),
@@ -159,33 +160,59 @@ pub fn store_changes(folder: &Path, before: &DesktopState, now: &DesktopState) -
         );
         return write_table(folder, &now);
     };
-    merge_changes(&mut stored, &state_table(before)?, &now);
+    let before = state_table(before)?;
+    for key in changed_keys(&before, &now) {
+        let levels = merge_levels(key);
+        merge_entry(&mut stored, key, before.get(key), now.get(key), levels);
+    }
     write_table(folder, &stored)
 }
 
-/// Puts into `stored` every value that differs between `before` and `now`, down to the single
-/// values within tables both hold, and removes what `now` no longer has.
-fn merge_changes(stored: &mut Table, before: &Table, now: &Table) {
-    let keys: BTreeSet<&String> = before.keys().chain(now.keys()).collect();
-    for key in keys {
-        let (was, is) = (before.get(key), now.get(key));
-        if was == is {
-            continue;
-        }
-        let tables = (
-            was.and_then(Value::as_table),
-            is.and_then(Value::as_table),
-            stored.get_mut(key).and_then(Value::as_table_mut),
-        );
-        if let (Some(was), Some(is), Some(stored)) = tables {
-            merge_changes(stored, was, is);
-            continue;
-        }
-        match is {
-            Some(value) => stored.insert(key.clone(), value.clone()),
-            None => stored.remove(key),
-        };
+/// How many tables deep below the top-level entry `key` single values are merged; a table
+/// deeper down is written whole. Each receiver model's customisation is written whole: its keys
+/// are renamed when it loads (`with_current_keys`), and a merge of single values would leave the
+/// old names in the file, to come back at the next start.
+fn merge_levels(key: &str) -> usize {
+    if key == CUSTOMISATIONS_KEY {
+        return 1;
     }
+    usize::MAX
+}
+
+fn changed_keys<'a>(before: &'a Table, now: &'a Table) -> BTreeSet<&'a String> {
+    before
+        .keys()
+        .chain(now.keys())
+        .filter(|key| before.get(*key) != now.get(*key))
+        .collect()
+}
+
+/// Puts the change of entry `key` from `was` to `is` into `stored`: into the single values of a
+/// table all three hold, `levels` tables deep, otherwise as a whole value or a removal.
+fn merge_entry(
+    stored: &mut Table,
+    key: &str,
+    was: Option<&Value>,
+    is: Option<&Value>,
+    levels: usize,
+) {
+    let tables = (
+        was.and_then(Value::as_table),
+        is.and_then(Value::as_table),
+        stored.get_mut(key).and_then(Value::as_table_mut),
+    );
+    if levels > 0
+        && let (Some(was), Some(is), Some(stored)) = tables
+    {
+        for inner in changed_keys(was, is) {
+            merge_entry(stored, inner, was.get(inner), is.get(inner), levels - 1);
+        }
+        return;
+    }
+    match is {
+        Some(value) => stored.insert(key.to_owned(), value.clone()),
+        None => stored.remove(key),
+    };
 }
 
 fn state_table(state: &DesktopState) -> io::Result<Table> {
@@ -196,7 +223,9 @@ fn state_table(state: &DesktopState) -> io::Result<Table> {
 fn write_table(folder: &Path, table: &Table) -> io::Result<()> {
     let content = toml::to_string(table).map_err(io::Error::other)?;
     let path = folder.join(STATE_FILE);
-    let temporary = folder.join(format!("{STATE_FILE}{TEMPORARY_SUFFIX}"));
+    // Two app windows may store at once; each writes its own temporary file.
+    let process = std::process::id();
+    let temporary = folder.join(format!("{STATE_FILE}.{process}{TEMPORARY_SUFFIX}"));
     fs::write(&temporary, content)?;
     fs::rename(&temporary, &path)
 }
@@ -223,9 +252,13 @@ mod tests {
                 maximized: true,
             }),
         };
-        save_state(folder.path(), &state).expect("save");
+        store_changes(folder.path(), &DesktopState::default(), &state).expect("save");
         assert_eq!(load_state(folder.path()), state);
-        assert!(!folder.path().join("denon-desktop.state.toml.tmp").exists());
+        let names: Vec<_> = fs::read_dir(folder.path())
+            .expect("folder")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, [STATE_FILE]);
     }
 
     #[test]
@@ -239,7 +272,7 @@ hidden = [\"item.future_item\", \"item.lfe\"]
         )
         .expect("write");
         let state = load_state(folder.path());
-        save_state(folder.path(), &state).expect("save");
+        store_changes(folder.path(), &DesktopState::default(), &state).expect("save");
         let reloaded = load_state(folder.path());
         let hidden = &reloaded.customisations["AVC-X3800H"].hidden;
         assert!(hidden.contains("item.future_item"));
@@ -282,7 +315,7 @@ dashboard_tab = \"sound\"
             },
             ..DesktopState::default()
         };
-        save_state(folder.path(), &state).expect("save");
+        store_changes(folder.path(), &DesktopState::default(), &state).expect("save");
         assert_eq!(load_state(folder.path()), state);
         let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");
         assert!(stored.contains("accent = \"#ffd400\""), "{stored}");
@@ -302,7 +335,7 @@ dashboard_tab = \"sound\"
             .set(StatusColour::Warning, Some(Rgb([1, 2, 3])));
         colours.light.set(BaseColour::Text, Some(Rgb([4, 5, 6])));
         colours.dark.set(BaseColour::Canvas, Some(Rgb([7, 8, 9])));
-        save_state(folder.path(), &state).expect("save");
+        store_changes(folder.path(), &DesktopState::default(), &state).expect("save");
         assert_eq!(load_state(folder.path()), state);
     }
 
@@ -441,6 +474,26 @@ hidden = [\"item.lfe\"]
         assert_eq!(load_state(folder.path()).language, Some(Language::German));
     }
 
+    /// Default takes a chosen accent and colours out of the file, not only out of the window.
+    #[test]
+    fn a_reset_to_the_default_removes_the_stored_values() {
+        use crate::appearance::{Rgb, StatusColour};
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let mut chosen = DesktopState::default();
+        chosen.appearance.accent = Some(Rgb([1, 2, 3]));
+        chosen
+            .appearance
+            .colours
+            .status
+            .set(StatusColour::Warning, Some(Rgb([4, 5, 6])));
+        store_changes(folder.path(), &DesktopState::default(), &chosen).expect("store");
+        store_changes(folder.path(), &chosen, &DesktopState::default()).expect("store");
+        let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");
+        assert!(!stored.contains("accent"), "{stored}");
+        assert!(!stored.contains("colours"), "{stored}");
+        assert_eq!(load_state(folder.path()).appearance, Appearance::default());
+    }
+
     /// A newer version's entry stays in the file when this version stores its own changes.
     #[test]
     fn a_store_keeps_entries_this_version_does_not_know() {
@@ -472,7 +525,8 @@ start_tab = \"future\"
                 start_tab,
                 ..DesktopState::default()
             };
-            save_state(folder.path(), &state).expect("save");
+            let before = load_state(folder.path());
+            store_changes(folder.path(), &before, &state).expect("save");
             assert_eq!(load_state(folder.path()).start_tab, start_tab);
         }
         let stored = fs::read_to_string(folder.path().join(STATE_FILE)).expect("read");

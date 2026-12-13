@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use denon_core::files::{
-    CONFIGURATION_FILE, ConfigurationLoadError, DeviceChange, apply_changes, backup_configuration,
+    CONFIGURATION_FILE, ConfigurationLoadError, DeviceChange, apply_changes, backup_file,
     create_configuration, load_configuration,
 };
 use denon_core::{Configuration, FoundReceiver};
@@ -411,7 +411,7 @@ impl DenonApp {
             self.content = content_from_file(&self.folder, &self.services);
             return;
         }
-        let outcome = backup_configuration(&path);
+        let outcome = backup_file(&path);
         let vanished = outcome
             .as_ref()
             .is_err_and(|error| error.kind() == ErrorKind::NotFound);
@@ -546,6 +546,7 @@ impl DenonApp {
         if let Content::Running(session) = &mut self.content {
             session.continue_histories(histories);
         }
+        self.dashboard.forget_undos();
         let index = shown
             .and_then(|name| names.iter().position(|candidate| *candidate == name))
             .unwrap_or(0);
@@ -562,6 +563,7 @@ impl DenonApp {
         self.menu_search = None;
         self.device_dialog = None;
         self.content = Content::Setup(Box::new(Search::new(DiscoveryState::new())));
+        self.dashboard.forget_undos();
     }
 
     fn shown_device(&self) -> Option<String> {

@@ -3,7 +3,7 @@
 //! receiver search does.
 
 use denon_core::files::{
-    CONFIGURATION_FILE, NameProblem, backup_configuration, check_device_name, load_configuration,
+    CONFIGURATION_FILE, NameProblem, backup_file, check_device_name, load_configuration,
     remove_device, rename_device,
 };
 use eframe::egui::Context;
@@ -176,7 +176,7 @@ impl DenonApp {
 
     /// A configuration cannot be empty: the file is moved aside and the setup takes over.
     fn remove_last_device(&mut self, path: &std::path::Path) {
-        match backup_configuration(path) {
+        match backup_file(path) {
             Ok(_) => self.open_setup(),
             Err(error) => {
                 tracing::error!(%error, "the configuration cannot be moved aside");

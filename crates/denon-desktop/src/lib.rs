@@ -1226,6 +1226,25 @@ impl Dashboard {
         self.undos_to_plan_again.push((device, entry));
     }
 
+    /// Forgets every undo on its way, when the app replaced the device models: a read an undo
+    /// waits for belonged to a connection that is gone, and the new model counts its reads from
+    /// the start, so a history that goes on would meet a wrong read number.
+    pub fn forget_undos(&mut self) {
+        self.pending_undo = None;
+        self.confirming_undo = None;
+        self.refused_undo = None;
+        self.undos_to_plan_again.clear();
+        self.undo_requests.clear();
+        self.undo_reads.clear();
+        let holds_undo = self
+            .confirming
+            .as_ref()
+            .is_some_and(|held| matches!(held.origin, Origin::Undo(_)));
+        if holds_undo {
+            self.confirming = None;
+        }
+    }
+
     fn plan_held_undos(&mut self, devices: &[DeviceModel]) {
         for (device, entry) in std::mem::take(&mut self.undos_to_plan_again) {
             if let Some(model) = devices.iter().find(|model| model.name == device) {

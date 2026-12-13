@@ -20,7 +20,7 @@ use denon_core::{
 use denon_desktop::DenonApp;
 use denon_desktop::app::search::{BoxFuture, Discoverer, Services};
 use denon_desktop::bridge::{Bridge, SHUTDOWN_DEADLINE};
-use denon_desktop::settings::{DesktopState, load_state, save_state};
+use denon_desktop::settings::{DesktopState, load_state, store_changes};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
 use eframe::egui::accesskit::Toggled;
@@ -84,7 +84,7 @@ fn problem_harness(folder: &Path) -> Harness<'static, DenonApp> {
         customisations: Default::default(),
         window: None,
     };
-    save_state(folder, &state).expect("state");
+    store_changes(folder, &DesktopState::default(), &state).expect("state");
     let mut harness = harness(DenonApp::start(Ok(folder.to_path_buf()), || {}));
     harness.run_steps(SETTLE_FRAMES);
     harness
@@ -178,7 +178,7 @@ impl Running {
             customisations: Default::default(),
             window: None,
         };
-        save_state(folder.path(), &state).expect("state");
+        store_changes(folder.path(), &DesktopState::default(), &state).expect("state");
         let configuration = Configuration {
             devices: vec![DeviceConfiguration {
                 name: DEVICE.to_owned(),
@@ -355,7 +355,7 @@ fn a_bridge_without_all_devices_shows_a_plain_message() {
         customisations: Default::default(),
         window: None,
     };
-    save_state(folder.path(), &state).expect("state");
+    store_changes(folder.path(), &DesktopState::default(), &state).expect("state");
     let bridge = Bridge::start(Configuration { devices: vec![] }, || {});
     let services = Services::network(|| {});
     let configured = Configuration {
@@ -484,7 +484,7 @@ impl Searching {
             customisations: Default::default(),
             window: None,
         };
-        save_state(folder.path(), &state).expect("state");
+        store_changes(folder.path(), &DesktopState::default(), &state).expect("state");
         if let Some(file) = file {
             std::fs::write(folder.path().join(CONFIGURATION_FILE), file).expect("write");
         }
@@ -667,6 +667,15 @@ struct Editing {
 impl Editing {
     /// `devices`: (name, host) of the configured devices; each connects to its own receiver.
     async fn online(devices: &[(&str, &str)]) -> Self {
+        let text: String = devices
+            .iter()
+            .map(|(name, host)| format!("[[devices]]\nname = \"{name}\"\nhost = \"{host}\"\n\n"))
+            .collect();
+        Self::online_with_file(devices, &text).await
+    }
+
+    /// Like `online`, with `text` as `config.toml`; it lists `devices`.
+    async fn online_with_file(devices: &[(&str, &str)], text: &str) -> Self {
         let simulator = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let mut receivers = BTreeMap::new();
         for (name, _) in devices {
@@ -683,11 +692,7 @@ impl Editing {
             customisations: Default::default(),
             window: None,
         };
-        save_state(folder.path(), &state).expect("state");
-        let text: String = devices
-            .iter()
-            .map(|(name, host)| format!("[[devices]]\nname = \"{name}\"\nhost = \"{host}\"\n\n"))
-            .collect();
+        store_changes(folder.path(), &DesktopState::default(), &state).expect("state");
         let path = folder.path().join(CONFIGURATION_FILE);
         std::fs::write(&path, text).expect("write");
         let ports_by_name = receivers
@@ -1300,6 +1305,36 @@ async fn removing_a_receiver_replaced_before_the_dialog_opened_is_refused() {
     let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
     assert_eq!(content, replaced);
     assert_eq!(editing.backups(), 0);
+}
+
+/// A receiver whose MAC address changed in the file is another receiver: the restart after a
+/// search does not hand it the history of the one it replaced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_mac_drops_the_history_at_the_restart() {
+    const FIRST_MAC: &str = "00:05:CD:00:00:01";
+    const OTHER_MAC: &str = "0005CD000002";
+    let devices = [(DEVICE, ALIAS_HOST)];
+    let text = format!(
+        "[[devices]]\nname = \"{DEVICE}\"\nhost = \"{ALIAS_HOST}\"\nmac = \"{FIRST_MAC}\"\n"
+    );
+    let mut editing = Editing::online_with_file(&devices, &text).await;
+    file_a_history_entry(&mut editing, DEVICE).await;
+    std::fs::write(
+        editing.configuration_path(),
+        text.replace(FIRST_MAC, OTHER_MAC),
+    )
+    .expect("write");
+
+    editing.search_from_menu().await;
+    editing.click(Text::DiscoveryApply);
+    editing
+        .step_until(|harness| harness.query_by_label(SIMULATED_RECEIVER_NAME).is_some())
+        .await;
+    editing
+        .step_until(|harness| online_devices(harness) == 2)
+        .await;
+
+    assert!(!history_offers_undo(&mut editing, DEVICE));
 }
 
 /// An undo waiting for its read when a rename restarted the connections kept waiting for a read

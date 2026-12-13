@@ -3421,6 +3421,32 @@ fn a_reset_order_under_a_renamed_key_does_not_come_back() {
     assert!(!stored.customisations["Test"].order.contains_key(RENAMED));
 }
 
+/// Each window adds the customisation of its own receiver model; both stay.
+#[test]
+fn two_windows_keep_each_others_customisations() {
+    use denon_desktop::model::customisation::Customisation;
+    const FIRST_MODEL: &str = "First";
+    const SECOND_MODEL: &str = "Second";
+    let hidden = |key: &str| Customisation {
+        hidden: BTreeSet::from([key.to_owned()]),
+        ..Customisation::default()
+    };
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let mut first = Dashboard::new(Language::English, folder.path().to_path_buf());
+    let mut second = Dashboard::new(Language::English, folder.path().to_path_buf());
+    first
+        .customisations
+        .insert(FIRST_MODEL.to_owned(), hidden("item.lfe"));
+    first.change_language(Language::English);
+    second
+        .customisations
+        .insert(SECOND_MODEL.to_owned(), hidden("item.queue"));
+    second.change_language(Language::English);
+    let stored = load_state(folder.path()).customisations;
+    assert!(stored[FIRST_MODEL].hidden.contains("item.lfe"));
+    assert!(stored[SECOND_MODEL].hidden.contains("item.queue"));
+}
+
 /// Within the appearance, too, each window writes only the values it changed.
 #[test]
 fn two_windows_keep_each_others_appearance() {
