@@ -61,7 +61,7 @@ use denon_desktop::ui::theme::{FAMILY_MEDIUM, Tokens};
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{
     Color32, Context, FontFamily, FontId, Key, Modifiers, PointerButton, Pos2, RawInput, Rect,
-    Role, Theme, Vec2,
+    Role, TextStyle, Theme, Vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -11029,4 +11029,30 @@ fn remote_button_stays_in_the_header_when_the_setup_buttons_move_to_the_menu() {
         let inside = rect.left() >= tab.right() && rect.right() <= SMALLEST_WINDOW.x;
         assert!(inside, "{language:?} at {rect:?}");
     }
+}
+
+/// Spelled out, "Fernbedienung" does not fit beside the tab at the smallest window even with the
+/// setup windows in the menu: the button falls back to its symbol and keeps its name.
+#[test]
+fn remote_button_shows_its_symbol_when_its_word_does_not_fit() {
+    let language = Language::German;
+    let harness = smallest_header(language, "text");
+    let name = tr(language, Text::RemoteTitle);
+    let tab = harness.get_by_label(LIVING_ROOM).rect();
+    let button = harness.get_by_role_and_label(Role::Button, name).rect();
+    let font = TextStyle::Button.resolve(&harness.ctx.global_style());
+    let word = harness.ctx.fonts_mut(|fonts| {
+        fonts
+            .layout_no_wrap(name.to_owned(), font, Color32::WHITE)
+            .size()
+            .x
+    });
+    assert!(
+        button.width() < word,
+        "{button:?} narrower than the word ({word})"
+    );
+    assert!(
+        button.left() >= tab.right(),
+        "{button:?} right of the tab {tab:?}"
+    );
 }

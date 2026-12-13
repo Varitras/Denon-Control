@@ -7,7 +7,7 @@ use super::action::Action;
 use super::device::DeviceModel;
 
 /// The keys of the remote window, top to bottom.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RemoteKey {
     Setup,
     ChannelLevel,

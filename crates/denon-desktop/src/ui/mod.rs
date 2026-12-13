@@ -23,6 +23,7 @@ pub mod playback;
 pub mod player_icons;
 pub mod problem;
 pub mod queue;
+pub mod remote;
 pub mod settings;
 pub mod setup;
 pub mod signal;

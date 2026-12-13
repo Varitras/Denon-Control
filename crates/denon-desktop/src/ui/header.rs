@@ -66,6 +66,8 @@ pub enum HeaderRequest {
     Appearance(Appearance),
     /// Show the settings dialog.
     OpenSettings,
+    /// Open or close the remote window for the receiver's on-screen menu.
+    ToggleRemote,
 }
 
 /// What the header's customise buttons offer.
@@ -109,15 +111,21 @@ pub fn show(
                 let customising = customise_buttons(ui, view.language, customise);
                 let model = devices.get(selected);
                 let windows = setup_windows(model);
-                let in_header = setup_fits(ui, &windows, view.language);
-                let in_menu: &[SetupWindow] = if in_header { &[] } else { &windows };
+                let fit = header_fit(ui, &windows, view.language);
+                let in_menu: &[SetupWindow] = if fit.setup_in_header { &[] } else { &windows };
                 let menu = device_menu(ui, model, view.language, in_menu);
-                let setup = if in_header {
+                let setup = if fit.setup_in_header {
                     setup_buttons(ui, &windows, view.language)
                 } else {
                     None
                 };
-                loud.or(settings).or(customising).or(menu).or(setup)
+                let can_control = model.is_some_and(DeviceModel::can_control);
+                let remote = remote_button(ui, view.language, can_control, fit.remote_as_symbol);
+                loud.or(settings)
+                    .or(customising)
+                    .or(menu)
+                    .or(setup)
+                    .or(remote)
             })
             .inner;
         tab.or(settings)
@@ -358,16 +366,33 @@ fn header_button_width(ui: &Ui, icon: char, name: &str) -> f32 {
     galley.size().x + 2.0 * ui.spacing().button_padding.x
 }
 
-/// Whether the setup windows and the device menu fit beside the receiver tabs. Spelled out in
-/// a small window they do not; then the menu lists them, as a toolbar's overflow does.
-fn setup_fits(ui: &Ui, windows: &[SetupWindow], language: Language) -> bool {
+/// How the buttons beside the receiver tabs are drawn so they fit.
+struct HeaderFit {
+    /// The setup windows are header buttons; otherwise the device menu lists them.
+    setup_in_header: bool,
+    /// The remote button shows its symbol even when the style is text only.
+    remote_as_symbol: bool,
+}
+
+/// Spelled out in a small window the setup windows do not fit; then the menu lists them, as a
+/// toolbar's overflow does. The remote button stays in the header, which it would be hard to
+/// find without: when even its word does not fit, it shows its symbol, as the remote's arrow
+/// keys do.
+fn header_fit(ui: &Ui, windows: &[SetupWindow], language: Language) -> HeaderFit {
     let gap = ui.spacing().item_spacing.x;
+    let available = ui.available_width();
     let menu = header_button_width(ui, icons::DEVICE_MENU, tr(language, Text::DeviceMenu));
+    let remote = header_button_width(ui, icons::REMOTE, tr(language, Text::RemoteTitle)) + gap;
     let buttons: f32 = windows
         .iter()
         .map(|window| header_button_width(ui, window.icon, tr(language, window.text)) + gap)
         .sum();
-    menu + gap + buttons <= ui.available_width()
+    let setup_in_header = menu + gap + buttons + remote <= available;
+    let remote_word_fits = menu + gap + remote <= available;
+    HeaderFit {
+        setup_in_header,
+        remote_as_symbol: !remote_word_fits,
+    }
 }
 
 /// The setup windows as header buttons, left of the device menu so they are found without
@@ -384,6 +409,22 @@ fn setup_buttons(
         }
     }
     request
+}
+
+/// Opens or closes the remote window; only for a receiver the app can send to.
+fn remote_button(
+    ui: &mut Ui,
+    language: Language,
+    enabled: bool,
+    as_symbol: bool,
+) -> Option<HeaderRequest> {
+    let name = tr(language, Text::RemoteTitle);
+    let response = if as_symbol {
+        named(ui.add_enabled(enabled, symbol_button(icons::REMOTE)), name)
+    } else {
+        header_button(ui, enabled, icons::REMOTE, name)
+    };
+    response.clicked().then_some(HeaderRequest::ToggleRemote)
 }
 
 /// The header's buttons get a frame only under the pointer, so the receiver tabs lead the row.
