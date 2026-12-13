@@ -131,6 +131,16 @@ pub fn field_list(field: InputField) -> QueryTarget {
     }
 }
 
+/// The field of the same source the receiver may change by itself when `written` is set: taking
+/// a connector away or giving one back moves the source's input mode (probe 2026-12-11). A batch
+/// that sets both sends the connector first, and the mode's move is its own doing.
+pub fn moved_by_write(written: InputField) -> Option<InputField> {
+    match written {
+        InputField::Connector(_) => Some(InputField::InputMode),
+        InputField::Name | InputField::Usage | InputField::InputMode | InputField::Level => None,
+    }
+}
+
 fn every_field() -> impl Iterator<Item = InputField> {
     [InputField::Name, InputField::Usage]
         .into_iter()
@@ -456,16 +466,7 @@ impl InputDraft {
     /// The sent fields whose value in `current` is not what was sent.
     pub fn not_taken(sent: &[(FieldKey, Action)], current: &[InputRow]) -> Vec<FieldKey> {
         sent.iter()
-            .filter(|((source, field), action)| {
-                let Action::SetSourceValue { value, .. } = action else {
-                    return false;
-                };
-                let now = current
-                    .iter()
-                    .find(|row| row.source == *source)
-                    .and_then(|row| row.value(*field));
-                !matches_sent(value, now.as_ref())
-            })
+            .filter(|change| !already_holds(change, current))
             .map(|(key, _)| *key)
             .collect()
     }
@@ -515,6 +516,9 @@ struct Applying {
     just_sent: bool,
     /// The token that makes the apply's changes one history entry.
     history_batch: Option<u64>,
+    /// Fields an own earlier write of this apply may have moved (`moved_by_write`), each still
+    /// as read when that write went out: a later difference there is not another control's.
+    moved_by_own_write: BTreeSet<FieldKey>,
 }
 
 /// The Inputs window between frames: the draft, the notes of the last Apply or reset and an open
@@ -603,7 +607,15 @@ impl InputWindow {
                 .draft
                 .as_ref()
                 .map_or(SinceRead::Same, |draft| draft.since_read(next.0, current));
+            let moved_by_own_write = applying.moved_by_own_write.contains(&next.0);
             match since_read {
+                SinceRead::Changed if moved_by_own_write => {
+                    // A set of the value the receiver already has may get no answer and would
+                    // end as not confirmed.
+                    if already_holds(&next, current) {
+                        continue;
+                    }
+                }
                 SinceRead::Changed => {
                     self.notes.insert(next.0, InputNote::ChangedOnReceiver);
                     continue;
@@ -614,6 +626,16 @@ impl InputWindow {
                 }
                 SinceRead::Same => {}
             }
+            let (source, field) = next.0;
+            let moved = moved_by_write(field).map(|moved| (source, moved));
+            let still_as_read = |key: &FieldKey| {
+                self.draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.since_read(*key, current) == SinceRead::Same)
+            };
+            applying
+                .moved_by_own_write
+                .extend(moved.filter(still_as_read));
             let action = next.1.clone();
             applying.sent.push(next);
             applying.just_sent = true;
@@ -672,7 +694,22 @@ impl InputWindow {
             sent: Vec::new(),
             just_sent: false,
             history_batch: None,
+            moved_by_own_write: BTreeSet::new(),
         });
+    }
+
+    /// Whether Apply would send something: not while it sends, offline, with a name that is
+    /// not valid, or when every change is held because the read did not answer its list.
+    pub fn can_apply(&self, current: &[InputRow], online: bool) -> bool {
+        let Some(draft) = &self.draft else {
+            return false;
+        };
+        if self.is_applying() || !online || !draft.problems().is_empty() {
+            return false;
+        }
+        let plan = draft.plan(current);
+        // A change made on the receiver meanwhile is still reported by Apply.
+        !plan.actions.is_empty() || !plan.stale.is_empty()
     }
 
     /// The user asked to close: while Apply sends, the Stop question opens, with edits not
@@ -765,6 +802,19 @@ impl InputWindow {
             applying.waiting.clear();
         }
     }
+}
+
+/// Whether `current` already holds the value of the change `(key, action)`; an action without
+/// a source value has nothing to compare.
+fn already_holds((key, action): &(FieldKey, Action), current: &[InputRow]) -> bool {
+    let Action::SetSourceValue { value, .. } = action else {
+        return true;
+    };
+    let now = current
+        .iter()
+        .find(|row| row.source == key.0)
+        .and_then(|row| row.value(key.1));
+    matches_sent(value, now.as_ref())
 }
 
 /// A name is compared trimmed: the receiver pads it with spaces.
@@ -1363,6 +1413,32 @@ mod tests {
             Some(1),
             "still held after Apply"
         );
+    }
+
+    /// Apply is offered while it sends a change or reports one the receiver made meanwhile,
+    /// not when every change is held.
+    #[test]
+    fn apply_is_offered_only_with_a_change_to_send_or_report() {
+        let window = held_level();
+        let mut emptied = state();
+        for info in emptied.sources.values_mut() {
+            info.level = None;
+        }
+        let held = rows_without(&emptied, &[QueryTarget::SourceLevels]);
+        assert!(!window.can_apply(&held, true), "every change held");
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = applying(&[]);
+        window.end_apply();
+        assert!(!window.can_apply(&rows, true), "no change");
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        assert!(window.can_apply(&rows, true));
+        assert!(!window.can_apply(&rows, false), "offline");
+        let mut changed = state();
+        source_mut(&mut changed, AUX2).level = Some(-4);
+        let changed = input_rows(&changed, Some(&page()));
+        assert!(window.can_apply(&changed, true), "reports the change");
     }
 
     #[test]

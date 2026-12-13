@@ -297,7 +297,7 @@ impl Action {
 
 /// Who asked for an action; the history files an Inputs apply as one entry and an undo as the
 /// undo of its entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Origin {
     Click,
     /// One change of an Inputs apply; the changes with the same token are one history entry.

@@ -236,12 +236,7 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
             })
         }
         Action::SetSourceValue { source, value } => {
-            set_from(source_value(state, *source, value.field()), |value| {
-                Action::SetSourceValue {
-                    source: *source,
-                    value,
-                }
-            })
+            source_restore(*source, source_value(state, *source, value.field()))
         }
         Action::SetHdcp { source, .. } => {
             set_from(hdcp_of(state, *source), |setting| Action::SetHdcp {
@@ -431,6 +426,11 @@ fn control_reported(state: &ReceiverState, control: ControlId) -> Option<Reporte
         | ControlId::HdmiSetting(_)
         | ControlId::HdmiRead => None,
     }
+}
+
+/// Puts a field of `source` back to `before`.
+pub fn source_restore(source: KnownSource, before: Option<InputValue>) -> Restore {
+    set_from(before, |value| Action::SetSourceValue { source, value })
 }
 
 fn set_from<T>(before: Option<T>, build: impl FnOnce(T) -> Action) -> Restore {

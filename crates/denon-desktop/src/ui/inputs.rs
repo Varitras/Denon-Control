@@ -571,6 +571,7 @@ fn footer(
         notice_line(ui, tr(language, problem_text(*problem)));
     }
     let applying = window.is_applying();
+    let can_apply = window.can_apply(current, online);
     let mut close = false;
     ui.horizontal(|ui| {
         let noun = if count == 1 {
@@ -582,7 +583,6 @@ fn footer(
         if applying {
             ui.label(tr(language, Text::InputsApplying));
         }
-        let can_apply = count > 0 && problems.is_empty() && !applying && online;
         if ui
             .add_enabled(can_apply, egui::Button::new(tr(language, Text::Apply)))
             .clicked()

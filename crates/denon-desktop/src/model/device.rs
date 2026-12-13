@@ -21,7 +21,9 @@ use super::hdmi::PeriodicRead;
 use super::history::{Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, undo_now};
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
+    source_restore,
 };
+use super::inputs::{FieldKey, InputValue, moved_by_write, source_row};
 use super::library::LibraryView;
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
@@ -202,6 +204,9 @@ pub struct DeviceModel {
     history_batches: BTreeMap<u64, u64>,
     /// Batch tokens closed while some of their changes were still unanswered.
     closing_batches: BTreeSet<u64>,
+    /// Per Inputs apply or undo: the value each field one of its own writes may move
+    /// (`moved_by_write`) had right before the first such write; see `keep`.
+    values_before_own_write: BTreeMap<Origin, BTreeMap<FieldKey, Option<InputValue>>>,
     awaited_afters: Vec<AwaitedAfter>,
     undo_runs: Vec<UndoRun>,
     /// Undos held because a value changed since they were decided; see `take_paused_undos`.
@@ -244,6 +249,7 @@ impl DeviceModel {
             deferred_volumes: BTreeMap::new(),
             history_batches: BTreeMap::new(),
             closing_batches: BTreeSet::new(),
+            values_before_own_write: BTreeMap::new(),
             awaited_afters: Vec::new(),
             undo_runs: Vec::new(),
             paused_undos: Vec::new(),
@@ -831,6 +837,25 @@ impl DeviceModel {
         std::mem::take(&mut self.paused_undos)
     }
 
+    /// Whether the undo of `entry` moved the value of `key` by its own earlier write while that
+    /// value was still the one decided on: the receiver's move is the undo's doing.
+    fn moved_by_own_write(&self, entry: u64, decided: &DecidedValues, key: &GroupKey) -> bool {
+        let GroupKey::Control(ControlId::SourceSetup(source, field)) = key else {
+            return false;
+        };
+        let before_write = self
+            .values_before_own_write
+            .get(&Origin::Undo(entry))
+            .and_then(|values| values.get(&(*source, *field)));
+        let Some(before_write) = before_write else {
+            return false;
+        };
+        let before_write = before_write.clone().map(Reported::SourceValue);
+        decided
+            .iter()
+            .any(|(decided_key, value)| decided_key == key && *value == before_write)
+    }
+
     /// Whether the value of `key` differs from the one the undo was decided on. A change the
     /// decision did not compare is not held.
     fn changed_since_decided(&self, decided: &DecidedValues, key: &GroupKey) -> bool {
@@ -852,12 +877,21 @@ impl DeviceModel {
             let entry = run.entry;
             let Some(action) = run.left.pop_front() else {
                 let run = self.undo_runs.remove(index);
+                self.values_before_own_write.remove(&Origin::Undo(entry));
                 self.history.close_batch(run.batch);
                 continue;
             };
             let key = group_key(&action);
             let starts = !run.started.contains(&key);
-            if starts && self.changed_since_decided(&self.undo_runs[index].decided, &key) {
+            let moved =
+                starts && self.moved_by_own_write(entry, &self.undo_runs[index].decided, &key);
+            // A set of the value the receiver already has may get no answer and would end the
+            // undo as not confirmed.
+            if moved && sent_value(&action) == undo_now(self, &key) {
+                continue;
+            }
+            if starts && !moved && self.changed_since_decided(&self.undo_runs[index].decided, &key)
+            {
                 let mut run = self.undo_runs.remove(index);
                 run.left.push_front(action);
                 self.end_undo(run, false);
@@ -909,6 +943,7 @@ impl DeviceModel {
             left,
             ..
         } = run;
+        self.values_before_own_write.remove(&Origin::Undo(entry));
         if !confirmed {
             let unconfirmed = in_flight.map(|(_, action)| action);
             let not_taken_back: Vec<Action> = unconfirmed.into_iter().chain(left).collect();
@@ -1130,12 +1165,20 @@ impl DeviceModel {
             .speaker_layout()
             .map(|layout| layout.unit)
             .filter(|_| is_distance);
+        let (before, restore) = match self.value_before_own_write(origin, action) {
+            Some((source, value)) => (
+                value.clone().map(Reported::SourceValue),
+                source_restore(source, value),
+            ),
+            None => (reported(self, &key), restore_for(self, action)),
+        };
+        self.remember_before_own_write(origin, action);
         let change = Change {
             key,
             action: action.clone(),
             request: request_id.number(),
-            restore: restore_for(self, action),
-            before: reported(self, &key),
+            restore,
+            before,
             after: None,
             distance_unit,
         };
@@ -1145,6 +1188,44 @@ impl DeviceModel {
             clock: clock.to_owned(),
         };
         self.recordings.insert(request_id, recording);
+    }
+
+    /// The value the source field `action` sets had before an earlier write of the same apply or
+    /// undo moved it; the state then holds the receiver's move, not the value to go back to.
+    fn value_before_own_write(
+        &self,
+        origin: Origin,
+        action: &Action,
+    ) -> Option<(KnownSource, Option<InputValue>)> {
+        let Action::SetSourceValue { source, value } = action else {
+            return None;
+        };
+        let before = self
+            .values_before_own_write
+            .get(&origin)?
+            .get(&(*source, value.field()))?;
+        Some((*source, before.clone()))
+    }
+
+    /// Keeps, for a write of an apply or undo that may move another field of its source, that
+    /// field's value now, unless an earlier write of the same apply or undo kept it already.
+    fn remember_before_own_write(&mut self, origin: Origin, action: &Action) {
+        let Action::SetSourceValue { source, value } = action else {
+            return;
+        };
+        // A click is no batch: nothing of its own follows it.
+        if origin == Origin::Click {
+            return;
+        }
+        let Some(moved) = moved_by_write(value.field()) else {
+            return;
+        };
+        let now = source_row(&self.state, *source).value(moved);
+        self.values_before_own_write
+            .entry(origin)
+            .or_default()
+            .entry((*source, moved))
+            .or_insert(now);
     }
 
     /// Files a confirmed change; the time is the last tick's, as `on_result` has none.
@@ -1217,6 +1298,7 @@ impl DeviceModel {
             .collect();
         for token in answered {
             self.closing_batches.remove(&token);
+            self.values_before_own_write.remove(&Origin::Batch(token));
             if let Some(entry) = self.history_batches.remove(&token) {
                 self.history.close_batch(entry);
             }
