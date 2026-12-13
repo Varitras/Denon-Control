@@ -656,7 +656,7 @@ fn source_setup_command(source: KnownSource, value: &InputValue) -> Result<Comma
 mod tests {
     use denon_core::{
         Channel, ChannelLevel, Command, ConnectionState, DeviceDetail, DeviceDetailKind,
-        KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, QuietRefusal,
+        KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, MenuKey, QuietRefusal,
         ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode, Source, VideoProcessing,
         Volume, Zone, Zone2Setting, Zone2SettingKind,
     };
@@ -1082,6 +1082,24 @@ mod tests {
     fn lfe_outside_its_range_is_refused() {
         assert_eq!(command(&Action::Lfe(1), false), Err(Refusal::OutOfRange));
         assert_eq!(command(&Action::Lfe(-11), false), Err(Refusal::OutOfRange));
+    }
+
+    #[test]
+    fn menu_actions_map_to_their_commands() {
+        for key in MenuKey::ALL {
+            let action = Action::MenuKey(key);
+            assert_eq!(
+                command(&action, false),
+                Ok(Command::MenuKey(key)),
+                "{key:?}"
+            );
+            assert_eq!(action.control(), ControlId::MenuKey(key));
+        }
+        for open in [true, false] {
+            let action = Action::OnScreenMenu { open };
+            assert_eq!(command(&action, false), Ok(Command::OnScreenMenu { open }));
+            assert_eq!(action.control(), ControlId::OnScreenMenu);
+        }
     }
 
     #[test]

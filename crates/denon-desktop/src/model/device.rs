@@ -1717,9 +1717,9 @@ mod tests {
 
     use denon_core::{
         Capabilities, Changed, ConnectionState, Error, Event, HeosPlayback, KnownSoundMode,
-        KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, PlayState, PlaybackCommand, QueueCommand,
-        QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu,
-        SoundModeMenuEntry, SourceInfo, Volume, Zone,
+        KnownSoundModeCategory, MAXIMUM_SET_DECIBELS, MenuKey, PlayState, PlaybackCommand,
+        QueueCommand, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
+        SoundModeMenu, SoundModeMenuEntry, SourceInfo, Volume, Zone,
     };
     use denon_core::{LibraryIds, LibraryItem, LibraryItemKind, LibraryPage};
     use tokio::time::Instant;
@@ -1731,6 +1731,7 @@ mod tests {
     use crate::model::history_values::{Reported, Restore};
     use crate::model::inputs::InputValue;
     use crate::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
+    use crate::model::remote::{self, RemoteKey};
     use crate::text::Language;
 
     fn capabilities(zones: u8) -> Capabilities {
@@ -4982,5 +4983,66 @@ mod tests {
             model.tick(1.5, false).is_empty(),
             "the drag's value stays back"
         );
+    }
+
+    fn remote_model() -> DeviceModel {
+        let mut model = online_model();
+        model.state.main.power = Some(true);
+        model.state.main.muted = Some(false);
+        model
+    }
+
+    #[test]
+    fn menu_keys_are_not_listed_in_the_history() {
+        let mut model = remote_model();
+        let menu_actions = [
+            Action::MenuKey(MenuKey::Enter),
+            Action::OnScreenMenu { open: true },
+        ];
+        for action in &menu_actions {
+            let request = send(&mut model, action, 1.0);
+            model.on_result(request, Ok(()));
+        }
+        model.tick(2.0, false);
+        assert!(entries(&model).is_empty());
+
+        let mute = remote::action(RemoteKey::Mute, &model);
+        let request = send(&mut model, &mute, 3.0);
+        model.state.main.muted = Some(true);
+        model.tick(3.5, false);
+        model.on_result(request, Ok(()));
+        assert_eq!(entries(&model).len(), 1);
+    }
+
+    #[test]
+    fn a_held_menu_key_is_dropped_while_its_press_is_pending() {
+        let mut model = remote_model();
+        let up = Action::MenuKey(MenuKey::CursorUp);
+        let first = send(&mut model, &up, 1.0);
+        assert_eq!(
+            model.submit(&up, Origin::Click, 1.1, CLOCK, false),
+            Outcome::Dropped
+        );
+        send(&mut model, &Action::MenuKey(MenuKey::CursorDown), 1.2);
+        model.on_result(first, Ok(()));
+        send(&mut model, &up, 1.3);
+    }
+
+    #[test]
+    fn a_menu_key_while_the_receiver_is_off_is_dropped() {
+        let mut model = remote_model();
+        model.state.main.power = Some(false);
+        let actions = [
+            Action::MenuKey(MenuKey::Enter),
+            Action::OnScreenMenu { open: true },
+        ];
+        for action in &actions {
+            assert_eq!(
+                model.submit(action, Origin::Click, 1.0, CLOCK, false),
+                Outcome::Dropped,
+                "{action:?}"
+            );
+            assert!(!is_pending(&model, action.control()), "{action:?}");
+        }
     }
 }

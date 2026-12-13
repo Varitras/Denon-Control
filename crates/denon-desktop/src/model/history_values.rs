@@ -553,7 +553,7 @@ mod tests {
         BrowseEntry, BrowseEntryKind, Channel, ChannelLevel, ConnectionState, Connector,
         ConnectorKind, CrossoverGroup, CrossoverSetting, DeviceDetail, HdcpSetting,
         KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory,
-        KnownSource, LibraryIds, LibraryItem, LibraryItemKind, MenuMode, PlaybackCommand,
+        KnownSource, LibraryIds, LibraryItem, LibraryItemKind, MenuKey, MenuMode, PlaybackCommand,
         QueueCommand, QueueMode, ReceiverState, SignalFormat, SleepTimer, Snapshot, SoundDetail,
         SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo,
         Volume, Zone, Zone2Channel, Zone2Setting, ZoneState, menu_sound_mode,
@@ -1125,7 +1125,9 @@ mod tests {
             | Action::OpenLibrary
             | Action::Queue(_)
             | Action::ExtendQueue
-            | Action::RefreshHdmi => {}
+            | Action::RefreshHdmi
+            | Action::MenuKey(_)
+            | Action::OnScreenMenu { .. } => {}
         }
     }
 
@@ -1327,6 +1329,8 @@ mod tests {
                 Set,
             ),
             (Action::RefreshHdmi, Unrecorded),
+            (Action::MenuKey(MenuKey::Enter), Unrecorded),
+            (Action::OnScreenMenu { open: true }, Unrecorded),
         ]
     }
 
