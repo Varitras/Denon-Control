@@ -99,10 +99,11 @@ pub struct Dashboard {
     input_setup_read_requested: Option<String>,
     /// A factory reset confirmed in the Inputs window, with its device; the app sends it.
     input_defaults_requested: Option<(String, InputDefaults)>,
-    /// The Inputs window closed; the app ends its reads.
-    input_setup_closed: Option<String>,
-    /// The speaker setup's reads ended; the app forgets its details.
-    speaker_setup_closed: Option<String>,
+    /// The devices whose Inputs reads ended this frame; the app forgets their details. Several
+    /// can end in one frame (two receivers, a window and an undo).
+    input_setup_closed: Vec<String>,
+    /// The devices whose speaker setup reads ended this frame; the app forgets their details.
+    speaker_setup_closed: Vec<String>,
     /// The last history batch token handed to an Inputs apply; tokens are never reused.
     last_history_batch: u64,
     /// History batch tokens of Inputs applies that ended, with their device; the app closes
@@ -251,8 +252,8 @@ impl Dashboard {
             input_window: InputWindow::default(),
             input_setup_read_requested: None,
             input_defaults_requested: None,
-            input_setup_closed: None,
-            speaker_setup_closed: None,
+            input_setup_closed: Vec::new(),
+            speaker_setup_closed: Vec::new(),
             last_history_batch: 0,
             ended_history_batches: Vec::new(),
             showing_history: None,
@@ -782,14 +783,14 @@ impl Dashboard {
         self.input_setup_read_requested.take()
     }
 
-    /// The device whose Inputs window closed since the last call.
-    pub fn take_input_setup_close(&mut self) -> Option<String> {
-        self.input_setup_closed.take()
+    /// The devices whose Inputs reads ended since the last call.
+    pub fn take_input_setup_closes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.input_setup_closed)
     }
 
-    /// The device whose speaker setup reads ended since the last call.
-    pub fn take_speaker_setup_close(&mut self) -> Option<String> {
-        self.speaker_setup_closed.take()
+    /// The devices whose speaker setup reads ended since the last call.
+    pub fn take_speaker_setup_closes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.speaker_setup_closed)
     }
 
     /// A factory reset the Inputs window confirmed since the last call, with its device.
@@ -847,7 +848,7 @@ impl Dashboard {
             .collect();
         if response.closed {
             self.showing_inputs = None;
-            self.input_setup_closed = Some(model.name.clone());
+            self.input_setup_closed.push(model.name.clone());
             self.input_window.close();
         }
         let ended = self.input_window.take_ended_batches();
@@ -873,7 +874,7 @@ impl Dashboard {
             .collect();
         if response.closed {
             self.showing_speaker_setup = None;
-            self.speaker_setup_closed = Some(model.name.clone());
+            self.speaker_setup_closed.push(model.name.clone());
         }
         requests
     }
@@ -1101,14 +1102,15 @@ impl Dashboard {
     /// Plans a pending undo again once its own read answered, failed reads included: the
     /// question then says the value is unknown. A setup window opened meanwhile, or a later
     /// read that replaced the undo's own, drops the undo: the window's draft would go stale
-    /// under it, and a later read is no answer to this Ctrl+Z.
+    /// under it, and a later read is no answer to this Ctrl+Z. A dropped undo still hands its
+    /// read to `end_undo_reads`, which ends it unless a window of that kind owns it.
     fn resume_undo(&mut self, devices: &[DeviceModel]) {
         let Some(pending) = &self.pending_undo else {
             return;
         };
         let model = devices.iter().find(|model| model.name == pending.device);
         let Some(model) = model.filter(|_| !self.setup_window_open()) else {
-            self.pending_undo = None;
+            self.drop_pending_undo();
             return;
         };
         let (started, answered) = match pending.read {
@@ -1125,17 +1127,24 @@ impl Dashboard {
             ),
         };
         if started > pending.read_number {
-            self.pending_undo = None;
+            self.drop_pending_undo();
             return;
         }
         if started < pending.read_number || !answered {
             return;
         }
         let entry = pending.entry;
-        let read = pending.read;
-        self.pending_undo = None;
+        self.drop_pending_undo();
         self.undo(model, entry, true);
-        let used = (model.name.clone(), read);
+    }
+
+    /// Ends the wait of the pending undo and registers its read, which only `end_undo_reads`
+    /// ends: nothing else knows it.
+    fn drop_pending_undo(&mut self) {
+        let Some(pending) = self.pending_undo.take() else {
+            return;
+        };
+        let used = (pending.device, pending.read);
         if !self.undo_reads.contains(&used) {
             self.undo_reads.push(used);
         }
@@ -1160,8 +1169,8 @@ impl Dashboard {
                 continue;
             }
             match read {
-                UndoRead::SourceSetup => self.input_setup_closed = Some(device),
-                UndoRead::SpeakerSetup => self.speaker_setup_closed = Some(device),
+                UndoRead::SourceSetup => self.input_setup_closed.push(device),
+                UndoRead::SpeakerSetup => self.speaker_setup_closed.push(device),
             }
         }
     }

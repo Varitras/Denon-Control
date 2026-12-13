@@ -263,7 +263,7 @@ fn harness_in(
                     model.close_history_batch(token);
                 }
             }
-            if let Some(device) = fixture.dashboard.take_input_setup_close() {
+            for device in fixture.dashboard.take_input_setup_closes() {
                 let model = fixture
                     .devices
                     .iter_mut()
@@ -273,7 +273,7 @@ fn harness_in(
                 }
                 fixture.input_setups_closed.push(device);
             }
-            if let Some(device) = fixture.dashboard.take_speaker_setup_close() {
+            for device in fixture.dashboard.take_speaker_setup_closes() {
                 let model = fixture
                     .devices
                     .iter_mut()

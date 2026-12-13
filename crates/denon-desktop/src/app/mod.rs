@@ -337,10 +337,10 @@ impl DenonApp {
                 if let Some(device) = dashboard.take_dirac_read_request() {
                     session.read_dirac_slots(&device);
                 }
-                if let Some(device) = dashboard.take_input_setup_close() {
+                for device in dashboard.take_input_setup_closes() {
                     session.forget_input_setup(&device);
                 }
-                if let Some(device) = dashboard.take_speaker_setup_close() {
+                for device in dashboard.take_speaker_setup_closes() {
                     session.forget_speaker_setup(&device);
                 }
                 if let Some(device) = dashboard.take_speaker_setup_read_request() {
