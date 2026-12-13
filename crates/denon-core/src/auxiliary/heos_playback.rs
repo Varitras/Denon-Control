@@ -45,6 +45,7 @@ pub(crate) enum SessionRequest {
     /// Answered with the queue revision that shows the edit.
     Queue {
         command: QueueCommand,
+        seen_revision: Option<u64>,
         reply: oneshot::Sender<Result<u64, Error>>,
     },
     /// Answered with the revision that shows the next page.
@@ -189,6 +190,34 @@ fn changes_queue(command: &QueueCommand) -> bool {
     )
 }
 
+/// qids are positions: an edit by position made on another order than the followed one, or
+/// while the followed one could not be read, would hit the entry now at that place. This is
+/// where every caller's edit passes, however late it arrives.
+fn require_positions_unchanged(
+    playback: &HeosPlayback,
+    command: &QueueCommand,
+    seen_revision: Option<u64>,
+) -> Result<(), Error> {
+    let Some(seen) = seen_revision else {
+        return Ok(());
+    };
+    if !command.names_a_position() {
+        return Ok(());
+    }
+    if playback.queue_stale {
+        return Err(Error::QueueChanged(
+            "the queue could not be read since".to_owned(),
+        ));
+    }
+    if playback.queue_revision != seen {
+        return Err(Error::QueueChanged(format!(
+            "revision {} instead of {seen}",
+            playback.queue_revision
+        )));
+    }
+    Ok(())
+}
+
 /// Hands `caused` to the actor; a closed channel ends the session at its next request.
 async fn publish(updates: &mpsc::Sender<HeosUpdate>, caused: Vec<HeosUpdate>) {
     for update in caused {
@@ -232,12 +261,17 @@ impl Auxiliary {
     }
 
     /// Runs a queue edit; the answer is the queue revision that shows it, or 0 on a one-shot
-    /// link, which publishes nothing.
-    pub(crate) async fn control_queue(&self, command: QueueCommand) -> Result<u64, Error> {
+    /// link, which publishes nothing and so has no revision to check.
+    pub(crate) async fn control_queue(
+        &self,
+        command: QueueCommand,
+        seen_revision: Option<u64>,
+    ) -> Result<u64, Error> {
         let session_command = command.clone();
         self.on_heos(
             |reply| SessionRequest::Queue {
                 command: session_command,
+                seen_revision,
                 reply,
             },
             async |link| link.send_queue(&command).await.map(|()| 0),
@@ -401,8 +435,14 @@ impl Auxiliary {
                 let read = read_queue_pages(link, 0, usize::MAX).await;
                 answer(reply, read.map(|loaded| loaded.entries))
             }
-            SessionRequest::Queue { command, reply } => {
-                let result = self.edit_queue(link, followed, updates, &command).await;
+            SessionRequest::Queue {
+                command,
+                seen_revision,
+                reply,
+            } => {
+                let result = self
+                    .edit_queue(link, followed, updates, &command, seen_revision)
+                    .await;
                 answer(reply, result)
             }
             SessionRequest::ExtendQueue { reply } => {
@@ -421,7 +461,9 @@ impl Auxiliary {
         followed: &mut Followed,
         updates: &mpsc::Sender<HeosUpdate>,
         command: &QueueCommand,
+        seen_revision: Option<u64>,
     ) -> Result<u64, Error> {
+        require_positions_unchanged(&followed.playback, command, seen_revision)?;
         {
             let _turn = self.take_turn().await?;
             link.send_queue(command).await?;

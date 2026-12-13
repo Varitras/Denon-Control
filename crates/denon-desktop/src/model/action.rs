@@ -372,6 +372,9 @@ pub enum Outcome {
     Queue {
         command: QueueCommand,
         request: RequestId,
+        /// The queue revision shown when the edit was made; the core refuses an edit by
+        /// position on any other.
+        seen_revision: u64,
     },
     /// The next queue page; the id comes back with the revision that shows it.
     ExtendQueue { request: RequestId },
@@ -414,6 +417,8 @@ pub enum Refusal {
     SignedOut,
     /// The favourite's place holds another one now; the user chooses again from a fresh list.
     FavouriteMoved,
+    /// The queue changed since the one an edit by position was made on.
+    QueueChanged,
     Other,
 }
 
@@ -431,6 +436,7 @@ impl From<&Error> for Refusal {
             Error::Unsupported(_) => Self::Unsupported,
             Error::HeosSignedOut(_) => Self::SignedOut,
             Error::FavouriteMoved(_) => Self::FavouriteMoved,
+            Error::QueueChanged(_) => Self::QueueChanged,
             _ => Self::Other,
         }
     }

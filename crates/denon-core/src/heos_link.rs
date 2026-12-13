@@ -222,10 +222,10 @@ impl HeosLink {
             self.require_station().await?;
         }
         if let LibraryRequest::Play(item) = request
-            && item.ids.preset.is_some()
+            && let Some(place) = item.ids.preset
         {
             let favourites = self.library_page(LibrarySection::Favourites).await?;
-            require_favourite_in_place(&favourites, item)?;
+            require_favourite_in_place(&favourites, item, place)?;
         }
         let request = request.request(self.own_player_id()?);
         self.request(&request).await.map(drop)
@@ -403,8 +403,9 @@ impl HeosLink {
 pub(crate) fn require_favourite_in_place(
     favourites: &LibraryPage,
     item: &LibraryItem,
+    place: usize,
 ) -> Result<(), Error> {
-    if favourites.holds_favourite(item) {
+    if favourites.holds_favourite(item, place) {
         return Ok(());
     }
     Err(Error::FavouriteMoved(format!(

@@ -633,10 +633,16 @@ impl ReceiverHandle {
     /// Plays, removes or moves a queue entry, clears the queue or saves it as a playlist;
     /// refused off the HEOS source like `control_playback`. Answers with the queue revision
     /// the snapshot reaches once it shows the edit, or shows the queue stale when HEOS refused
-    /// the read after it (0 when no session follows the queue).
-    pub async fn control_queue(&self, command: QueueCommand) -> Result<u64, Error> {
+    /// the read after it (0 when no session follows the queue). With `seen_revision`, an edit
+    /// by position is refused with `Error::QueueChanged` unless the followed queue is still
+    /// that revision and not stale; `None` checks nothing.
+    pub async fn control_queue(
+        &self,
+        command: QueueCommand,
+        seen_revision: Option<u64>,
+    ) -> Result<u64, Error> {
         self.require_heos_source().await?;
-        self.auxiliary.control_queue(command).await
+        self.auxiliary.control_queue(command, seen_revision).await
     }
 
     /// Reads the next page of the queue into the snapshot, or a stale queue again from its
@@ -670,9 +676,9 @@ impl ReceiverHandle {
     /// the switch; an unconfirmed switch plays nothing, and neither does a favourite whose place
     /// holds another one now, which is checked before switching too.
     pub async fn select_source_and_play(&self, item: &LibraryItem) -> Result<(), Error> {
-        if item.ids.preset.is_some() {
+        if let Some(place) = item.ids.preset {
             let favourites = self.read_library(LibrarySection::Favourites).await?;
-            require_favourite_in_place(&favourites, item)?;
+            require_favourite_in_place(&favourites, item, place)?;
         }
         let switch = Command::SelectSource {
             zone: Zone::Main,

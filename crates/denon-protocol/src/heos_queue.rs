@@ -37,6 +37,14 @@ pub enum QueueCommand {
 }
 
 impl QueueCommand {
+    /// qids are places in the queue, so these commands address whatever entry is there now.
+    pub fn names_a_position(&self) -> bool {
+        matches!(
+            self,
+            Self::Play { .. } | Self::Remove { .. } | Self::Move { .. }
+        )
+    }
+
     /// The HEOS command after `heos://`, naming `player_id`.
     pub fn request(&self, player_id: i64) -> String {
         let player = format!("{PLAYER_ID_KEY}={player_id}");

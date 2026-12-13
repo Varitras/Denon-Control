@@ -386,7 +386,11 @@ fn entry(value: &Value, source_id: i64, parent: Option<&str>) -> Option<BrowseEn
     // `add_to_queue` takes as every song there.
     let names_itself =
         container || kind == BrowseEntryKind::Station || text(value, "mid").is_some();
-    let playable = text(value, "playable") == Some(YES) && can_queue && names_itself;
+    // Likewise a folder without its own id would be queued by its parent's; a server is entered
+    // by its source id instead.
+    let names_its_folder = !container || is_server || own_container.is_some();
+    let playable =
+        text(value, "playable") == Some(YES) && can_queue && names_itself && names_its_folder;
     if !container && !playable {
         return None;
     }

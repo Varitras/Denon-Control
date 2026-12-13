@@ -1,7 +1,7 @@
 //! The queue card: the HEOS queue page by page, each entry playable, movable and removable,
 //! the whole queue clearable and savable. Draws the model and reports actions, never sends.
 
-use denon_core::QueueCommand;
+use denon_core::{QueueCommand, QueueEntry};
 use eframe::egui::{
     Align, DragAndDrop, Id, Label, LayerId, Layout, Order, Popup, PopupCloseBehavior, RichText,
     Role, ScrollArea, Sense, Stroke, TextEdit, TextStyle, Ui, Vec2, WidgetInfo, vec2,
@@ -12,8 +12,8 @@ use super::theme::{RADIUS_SMALL, Tokens};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::queue::{
-    QueueRow, QueueVersion, QueueView, move_for_drop, move_to_end, play_next, queue_row,
-    queue_titles, queue_view,
+    QueueRow, QueueView, keeps_order, move_for_drop, move_to_end, play_next, queue_row,
+    queue_titles, queue_view, shown_queue,
 };
 use crate::text::{Language, Text, tr};
 
@@ -31,11 +31,11 @@ const PLAYING_MARK: &str = "▶";
 const PLAYING_ROW_TINT: f32 = 0.15;
 const MENU_MARK: &str = "…";
 
-/// The entry being dragged by its handle, and the queue it was picked from.
-#[derive(Debug, Clone, Copy)]
+/// The entry being dragged by its handle, and the entries shown when it was picked up.
+#[derive(Debug, Clone)]
 struct QueueDrag {
     queue_id: i64,
-    version: QueueVersion,
+    shown: Vec<QueueEntry>,
 }
 
 pub fn show(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut Vec<Action>) {
@@ -156,7 +156,7 @@ fn list(
                 let Some(row) = queue_row(model, index, language) else {
                     continue;
                 };
-                let before = entry_row(ui, &row, view, row_height, language, actions);
+                let before = entry_row(ui, model, &row, view, row_height, language, actions);
                 drop_before = drop_before.or(before);
             }
             let reached_end = rows.end >= view.loaded;
@@ -164,13 +164,14 @@ fn list(
                 actions.push(Action::ExtendQueue);
             }
         });
-    finish_drop(ui, view, drop_before, actions);
+    finish_drop(ui, model, drop_before, actions);
 }
 
 /// One entry: handle, position, playing mark, title over details, and its menu. Returns where
 /// a dragged entry would land when the pointer is over this row.
 fn entry_row(
     ui: &mut Ui,
+    model: &DeviceModel,
     row: &QueueRow,
     view: &QueueView,
     row_height: f32,
@@ -186,7 +187,7 @@ fn entry_row(
     }
     let writable = !view.stale;
     let response = ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
-        ui.add_enabled_ui(writable, |ui| drag_handle(ui, row, view.version, language));
+        ui.add_enabled_ui(writable, |ui| drag_handle(ui, row, model, language));
         let position = RichText::new(row.queue_id.to_string()).color(tokens.text_dim);
         ui.add_sized([POSITION_WIDTH, row_height], Label::new(position));
         let mark = if row.playing { PLAYING_MARK } else { "" };
@@ -214,14 +215,17 @@ fn entry_row(
 }
 
 /// Drag only; the entry menu's moves serve the keyboard.
-fn drag_handle(ui: &mut Ui, row: &QueueRow, version: QueueVersion, language: Language) {
+fn drag_handle(ui: &mut Ui, row: &QueueRow, model: &DeviceModel, language: Language) {
     let (rect, response) = ui.allocate_exact_size(HANDLE_SIZE, Sense::DRAG);
     let label = format!("{}: {}", tr(language, Text::DragHandle), row.title);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &label));
     paint_drag_handle(ui, rect);
     if response.drag_started() {
-        let queue_id = row.queue_id;
-        DragAndDrop::set_payload(ui.ctx(), QueueDrag { queue_id, version });
+        let drag = QueueDrag {
+            queue_id: row.queue_id,
+            shown: shown_queue(model).to_vec(),
+        };
+        DragAndDrop::set_payload(ui.ctx(), drag);
     }
 }
 
@@ -289,8 +293,8 @@ fn drop_slot(ui: &Ui, row: &QueueRow, rect: eframe::egui::Rect) -> Option<i64> {
 }
 
 /// On release the dragged entry moves in front of the entry hovered last; released away from
-/// the rows, or after the queue changed under the drag, it stays where it is.
-fn finish_drop(ui: &Ui, view: &QueueView, hovered: Option<i64>, actions: &mut Vec<Action>) {
+/// the rows, or after the queue's order changed under the drag, it stays where it is.
+fn finish_drop(ui: &Ui, model: &DeviceModel, hovered: Option<i64>, actions: &mut Vec<Action>) {
     let Some(dragged) = DragAndDrop::payload::<QueueDrag>(ui.ctx()) else {
         return;
     };
@@ -306,7 +310,7 @@ fn finish_drop(ui: &Ui, view: &QueueView, hovered: Option<i64>, actions: &mut Ve
     }
     let before = ui.data_mut(|data| data.remove_temp::<i64>(id));
     DragAndDrop::clear_payload(ui.ctx());
-    if dragged.version != view.version {
+    if !keeps_order(&dragged.shown, shown_queue(model)) {
         return;
     }
     if let Some(command) = before.and_then(|before| move_for_drop(dragged.queue_id, before)) {

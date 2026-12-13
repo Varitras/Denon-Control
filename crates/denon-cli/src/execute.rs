@@ -86,7 +86,7 @@ pub async fn queue(
         return Ok(output::write_queue(stdout, &result?, json)?);
     };
     let command = translate::queue_command(edit);
-    let result = handle.control_queue(command.clone()).await;
+    let result = handle.control_queue(command.clone(), None).await;
     handle.shutdown().await;
     result?;
     Ok(output::write_queue_result(

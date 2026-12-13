@@ -20,6 +20,10 @@ pub enum Error {
     /// the text is HEOS's own.
     #[error("HEOS service not available: {0}")]
     HeosServiceUnavailable(String),
+    /// The queue changed, or could not be read, since the one an edit by position was made on;
+    /// nothing was sent.
+    #[error("queue changed: {0}")]
+    QueueChanged(String),
     /// The favourite's place in the list holds another favourite now; the list must be read
     /// again before choosing.
     #[error("favourite moved: {0}")]

@@ -81,12 +81,9 @@ pub struct LibraryPage {
 }
 
 impl LibraryPage {
-    /// Whether a favourites page still lists `item` at its place: HEOS plays a favourite by
+    /// Whether a favourites page still lists `item` at `place`: HEOS plays a favourite by
     /// place, and another controller's edit moves the next one up without an event.
-    pub fn holds_favourite(&self, item: &LibraryItem) -> bool {
-        let Some(place) = item.ids.preset else {
-            return true;
-        };
+    pub fn holds_favourite(&self, item: &LibraryItem, place: usize) -> bool {
         self.items.iter().any(|listed| {
             listed.ids.preset == Some(place)
                 && listed.name == item.name

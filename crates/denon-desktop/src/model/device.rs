@@ -29,7 +29,6 @@ use super::inputs::{FieldKey, InputValue, moved_by_write, source_row};
 use super::library::LibraryView;
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
-use super::queue::names_a_position;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
 use super::sources::SourcesView;
 use super::throttle::VolumeThrottle;
@@ -94,6 +93,7 @@ impl Notice {
             Self::Refused(Refusal::Unsupported) => Text::NoticeUnsupported,
             Self::Refused(Refusal::SignedOut) => Text::SignInHeos,
             Self::Refused(Refusal::FavouriteMoved) => Text::NoticeFavouriteMoved,
+            Self::Refused(Refusal::QueueChanged) => Text::QueueStale,
             Self::Refused(Refusal::Other) => Text::NoticeFailed,
             Self::Unconfirmed => Text::ReceiverDidNotConfirm,
             Self::DiracNotTaken => Text::ReceiverDidNotTakeDirac,
@@ -205,9 +205,12 @@ pub struct DeviceModel {
     /// The queue revision a page load was refused at; loading is offered again once the queue
     /// changes, so a page HEOS keeps refusing is not asked for every frame.
     queue_load_refused_at: Option<u64>,
-    /// Counts the ended HEOS playback sessions: each session numbers its queue revisions from
-    /// the start again, so a revision only means something together with its session.
+    /// Changes whenever a HEOS playback session may have ended: each session numbers its queue
+    /// revisions from the start again, so a revision only means something together with its
+    /// session.
     queue_session: u64,
+    /// The session each queue request was made in, until its answer arrives.
+    queue_request_sessions: BTreeMap<RequestId, u64>,
     library_reread: bool,
     /// The covers of the titles shown, by URL.
     pub covers: CoverCache,
@@ -263,6 +266,7 @@ impl DeviceModel {
             queue_load: None,
             queue_load_refused_at: None,
             queue_session: 0,
+            queue_request_sessions: BTreeMap::new(),
             library_reread: false,
             covers: CoverCache::default(),
             connection: ConnectionState::Disconnected,
@@ -1073,7 +1077,7 @@ impl DeviceModel {
             return Outcome::Library { change, request };
         }
         let writes_by_position =
-            matches!(action, Action::Queue(command) if names_a_position(command));
+            matches!(action, Action::Queue(command) if command.names_a_position());
         if writes_by_position && self.queue_stale() {
             return Outcome::Dropped;
         }
@@ -1081,9 +1085,12 @@ impl DeviceModel {
             let request =
                 self.pending
                     .register_with_timeout(ControlId::Queue, now, HEOS_TIMEOUT_SECONDS);
+            self.queue_request_sessions
+                .insert(request, self.queue_session);
             return Outcome::Queue {
                 command: command.clone(),
                 request,
+                seen_revision: self.queue_revision(),
             };
         }
         if *action == Action::ExtendQueue {
@@ -1091,6 +1098,8 @@ impl DeviceModel {
                 self.pending
                     .register_with_timeout(ControlId::QueueLoad, now, HEOS_TIMEOUT_SECONDS);
             self.queue_load = Some(request);
+            self.queue_request_sessions
+                .insert(request, self.queue_session);
             return Outcome::ExtendQueue { request };
         }
         if let Action::Playback(command) = action {
@@ -1516,7 +1525,10 @@ impl DeviceModel {
         if is_page_load {
             self.queue_load = None;
         }
+        let made_in = self.queue_request_sessions.remove(&request_id);
+        let session_ended = made_in.is_some_and(|session| session != self.queue_session);
         match result {
+            Ok(_) if session_ended => self.on_result(request_id, Ok(())),
             Ok(revision) => {
                 self.queue_waits.push((request_id, revision));
                 self.end_queue_waits();
@@ -1533,11 +1545,6 @@ impl DeviceModel {
     /// Whether the last page load was refused and the queue has not changed since.
     pub fn queue_load_refused(&self) -> bool {
         self.queue_load_refused_at == Some(self.queue_revision())
-    }
-
-    /// Changes with every ended HEOS playback session; see `queue_session`.
-    pub fn queue_session(&self) -> u64 {
-        self.queue_session
     }
 
     fn queue_stale(&self) -> bool {

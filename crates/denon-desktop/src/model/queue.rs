@@ -2,7 +2,7 @@
 //! places in the queue (measured 2026-12-06), so move targets come from qids, never from the
 //! row a list happens to show.
 
-use denon_core::{MediaKind, QueueCommand};
+use denon_core::{MediaKind, QueueCommand, QueueEntry};
 
 use super::device::DeviceModel;
 use crate::text::{Language, Text, tr};
@@ -19,13 +19,6 @@ pub struct QueueRow {
     pub playing: bool,
 }
 
-/// Which queue a gesture started on: qids name other entries once either part changed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct QueueVersion {
-    pub session: u64,
-    pub revision: u64,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueView {
     /// Entries read so far; rows are built only for those drawn.
@@ -36,9 +29,8 @@ pub struct QueueView {
     pub can_load_more: bool,
     /// HEOS refused the last read: the rows are an older order, so no write by position.
     pub stale: bool,
-    /// Nothing read and not known to be empty.
+    /// Nothing could be read, so the queue is unknown rather than empty.
     pub unread: bool,
-    pub version: QueueVersion,
 }
 
 /// `None` while HEOS reports no player of the receiver.
@@ -52,20 +44,8 @@ pub fn queue_view(model: &DeviceModel) -> Option<QueueView> {
         playing: playing_queue_id(model),
         can_load_more: !playback.queue_complete && !model.queue_load_refused() && !stale,
         stale,
-        unread: nothing_read && (stale || !playback.queue_complete),
-        version: QueueVersion {
-            session: model.queue_session(),
-            revision: playback.queue_revision,
-        },
+        unread: nothing_read && stale,
     })
-}
-
-/// qids are places in the queue, so these commands address whatever entry is there now.
-pub fn names_a_position(command: &QueueCommand) -> bool {
-    matches!(
-        command,
-        QueueCommand::Play { .. } | QueueCommand::Remove { .. } | QueueCommand::Move { .. }
-    )
 }
 
 pub fn queue_row(model: &DeviceModel, index: usize, language: Language) -> Option<QueueRow> {
@@ -84,6 +64,21 @@ pub fn queue_row(model: &DeviceModel, index: usize, language: Language) -> Optio
         details: (!details.is_empty()).then(|| details.join(DETAIL_SEPARATOR)),
         playing: playing_queue_id(model) == Some(entry.queue_id),
     })
+}
+
+/// The entries read so far; empty while HEOS reports no player of the receiver.
+pub fn shown_queue(model: &DeviceModel) -> &[QueueEntry] {
+    model
+        .state
+        .playback
+        .as_ref()
+        .map_or(&[], |playback| playback.queue.as_slice())
+}
+
+/// Whether every qid of `before` still names the same entry in `after`: a read that only
+/// appended entries keeps them, any other change may have moved them.
+pub fn keeps_order(before: &[QueueEntry], after: &[QueueEntry]) -> bool {
+    after.starts_with(before)
 }
 
 /// A station reports a qid too (fixture `heos_now_playing.json`) while no queue entry plays.
