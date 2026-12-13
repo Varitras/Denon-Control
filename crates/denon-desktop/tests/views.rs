@@ -11410,3 +11410,180 @@ fn the_inputs_window_stays_on_a_small_screen_at_the_owners_zoom() {
         "the level is at {level:?}, the window at {window:?}"
     );
 }
+
+/// What the app does with the volume actions of the frame just drawn, at `now`: the values the
+/// throttle let through go out first, then the frame's actions. Each volume sent is added to
+/// `wire` with its request, in the order it went out.
+fn send_frame_volumes(
+    harness: &mut Harness<'_, Fixture>,
+    now: f64,
+    wire: &mut Vec<(RequestId, f32)>,
+) {
+    let actions = take_actions(harness);
+    let model = &mut harness.state_mut().devices[0];
+    let mut sent = model.tick(now, false);
+    for (_, action) in actions {
+        if let Outcome::Send(command, request) =
+            model.submit(&action, Origin::Click, now, CLOCK, false)
+        {
+            sent.push((request, command));
+        }
+    }
+    for (request, command) in sent {
+        if let denon_core::Command::SetVolume { volume, .. } = command {
+            wire.push((request, volume.decibels()));
+        }
+    }
+}
+
+/// The receiver confirms `request` and reports `decibels` for `zone`.
+fn echo_volume(harness: &mut Harness<'_, Fixture>, zone: Zone, request: RequestId, decibels: f32) {
+    let model = &mut harness.state_mut().devices[0];
+    model.on_result(request, Ok(()));
+    let reported = match zone {
+        Zone::Main => &mut model.state.main.volume,
+        Zone::Zone2 => &mut model.state.zone2.volume,
+    };
+    *reported = Some(volume(decibels));
+}
+
+/// The volume the receiver ends on: the last value sent once the throttle let everything out.
+fn final_volume(
+    harness: &mut Harness<'_, Fixture>,
+    now: f64,
+    wire: &mut Vec<(RequestId, f32)>,
+) -> f32 {
+    send_frame_volumes(harness, now, wire);
+    wire.last().expect("a volume was sent").1
+}
+
+/// Sets the first volume slider of the tab shown as a screen reader does, in one frame.
+fn set_slider(harness: &mut Harness<'_, Fixture>, decibels: f32) {
+    harness
+        .get_all_by_role(Role::Slider)
+        .next()
+        .expect("a volume slider")
+        .set_value_accesskit(f64::from(decibels));
+    harness.step();
+}
+
+/// The slider started each frame at the reported volume: back on it before the waiting value
+/// went out, the waiting value went out instead of the one the slider was left on.
+#[test]
+fn volume_returned_to_the_reported_step_before_the_next_send_ends_there() {
+    let mut ends = Vec::new();
+    for zone in [Zone::Main, Zone::Zone2] {
+        let mut state = playing_state();
+        state.main.volume = Some(volume(-40.0));
+        state.zone2.volume = Some(volume(-40.0));
+        let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+        if zone == Zone::Zone2 {
+            open_tab(&mut harness, Text::TabZone2);
+        }
+        let mut wire = Vec::new();
+        set_slider(&mut harness, -30.0);
+        send_frame_volumes(&mut harness, 0.0, &mut wire);
+        let (first, _) = wire[0];
+        echo_volume(&mut harness, zone, first, -30.0);
+        set_slider(&mut harness, -28.0);
+        send_frame_volumes(&mut harness, 0.016, &mut wire);
+        set_slider(&mut harness, -30.0);
+        send_frame_volumes(&mut harness, 0.032, &mut wire);
+        ends.push((zone, final_volume(&mut harness, 0.11, &mut wire)));
+    }
+    assert_eq!(ends, [(Zone::Main, -30.0), (Zone::Zone2, -30.0)]);
+}
+
+/// The value sent last never answered: back on the reported step, the receiver stayed on it.
+#[test]
+fn volume_returned_to_the_reported_step_while_the_last_send_is_unanswered_ends_there() {
+    let mut state = playing_state();
+    state.main.volume = Some(volume(-40.0));
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, state)], WIDE);
+    let mut wire = Vec::new();
+    set_slider(&mut harness, -30.0);
+    send_frame_volumes(&mut harness, 0.0, &mut wire);
+    let (first, _) = wire[0];
+    echo_volume(&mut harness, Zone::Main, first, -30.0);
+    set_slider(&mut harness, -28.0);
+    send_frame_volumes(&mut harness, 0.12, &mut wire);
+    assert_eq!(wire.len(), 2, "{wire:?}");
+    set_slider(&mut harness, -30.0);
+    send_frame_volumes(&mut harness, 0.14, &mut wire);
+    assert_eq!(
+        final_volume(&mut harness, 0.25, &mut wire),
+        -30.0,
+        "{wire:?}"
+    );
+}
+
+/// A screen reader sets the volume away and back to the reported value within one send
+/// interval: the value in between went out last.
+#[test]
+fn volume_set_back_to_the_reported_value_by_a_screen_reader_ends_there() {
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, playing_state())], WIDE);
+    let mut wire = Vec::new();
+    for (now, decibels) in [(0.0, -25.0), (0.016, -5.0), (0.032, -30.0)] {
+        set_slider(&mut harness, decibels);
+        send_frame_volumes(&mut harness, now, &mut wire);
+    }
+    assert_eq!(
+        final_volume(&mut harness, 0.11, &mut wire),
+        -30.0,
+        "{wire:?}"
+    );
+}
+
+/// A key step started from the reported volume, not from the step before it that had no echo
+/// yet: right then left ended half a decibel below the start.
+#[test]
+fn volume_keys_right_then_left_before_the_echo_end_at_the_start() {
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, playing_state())], WIDE);
+    harness.get_by_role(Role::Slider).focus();
+    // egui keeps the arrows for the slider only from the second frame with focus on.
+    harness.run_steps(2);
+    let mut wire = Vec::new();
+    for (now, key) in [(0.0, Key::ArrowRight), (0.016, Key::ArrowLeft)] {
+        harness.key_press(key);
+        harness.step();
+        send_frame_volumes(&mut harness, now, &mut wire);
+    }
+    assert_eq!(
+        final_volume(&mut harness, 0.11, &mut wire),
+        -30.0,
+        "{wire:?}"
+    );
+}
+
+/// A fast flick far up and back to the reported volume while the first value had no answer:
+/// the flick's top went out and the receiver ended over 30 dB louder than released.
+#[test]
+fn volume_dragged_back_to_the_reported_step_after_an_unanswered_flick_ends_there() {
+    let mut state = playing_state();
+    state.main.volume = Some(volume(-40.0));
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, state)], WIDE);
+    let rect = harness.get_by_role(Role::Slider).rect();
+    let centre = rect.center();
+    let start = Pos2::new(centre.x + 0.12 * rect.width(), centre.y);
+    let loud = Pos2::new(centre.x + 0.38 * rect.width(), centre.y);
+    let mut wire = Vec::new();
+    harness.hover_at(start);
+    harness.run_steps(2);
+    harness.drag_at(start);
+    harness.step();
+    send_frame_volumes(&mut harness, 0.0, &mut wire);
+    harness.hover_at(loud);
+    harness.step();
+    send_frame_volumes(&mut harness, 0.016, &mut wire);
+    harness.hover_at(centre);
+    harness.step();
+    send_frame_volumes(&mut harness, 0.032, &mut wire);
+    harness.drop_at(centre);
+    harness.step();
+    send_frame_volumes(&mut harness, 0.048, &mut wire);
+    assert_eq!(
+        final_volume(&mut harness, 0.11, &mut wire),
+        -40.0,
+        "{wire:?}"
+    );
+}
