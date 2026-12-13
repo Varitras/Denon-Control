@@ -2033,6 +2033,52 @@ fn speaker_setup_without_answers_says_so() {
     );
 }
 
+/// A speaker setup read that left `unanswered` unanswered.
+fn speaker_read_without(
+    layout: Option<SpeakerLayout>,
+    unanswered: &[SpeakerSetupKind],
+) -> SpeakerSetupDetails {
+    let answered = SpeakerSetupKind::ALL
+        .into_iter()
+        .filter(|kind| !unanswered.contains(kind))
+        .map(QueryTarget::SpeakerSetup)
+        .collect();
+    SpeakerSetupDetails::Read(SpeakerSetupRead { layout, answered })
+}
+
+/// The read left the distances and crossovers unanswered, yet the dialog showed the values known
+/// before as read and stepped from them.
+#[test]
+fn a_speaker_value_of_an_unanswered_list_is_not_read_and_cannot_be_changed() {
+    let mut model = with_speaker_setup(Some(speaker_layout()));
+    let unanswered = [SpeakerSetupKind::Distances, SpeakerSetupKind::Crossovers];
+    model.speaker_setup_details = Some(speaker_read_without(Some(speaker_layout()), &unanswered));
+    let mut harness = harness(vec![model], WIDE);
+    open_speaker_setup(&mut harness);
+    let distance = row_label(KnownChannel::SurroundLeft, Text::SpeakerDistance);
+    assert_eq!(
+        buttons_in_row(&harness, &distance),
+        vec![true, true],
+        "an unread distance cannot be stepped"
+    );
+    assert!(
+        harness.query_by_label("4.0 ms").is_none(),
+        "not shown as read"
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::SetupNotRead))
+            .is_some()
+    );
+    assert!(!has_combo_in_row(&harness, "FRO"), "no crossover choice");
+    let level = row_label(KnownChannel::SurroundLeft, Text::SpeakerLevel);
+    assert_eq!(
+        buttons_in_row(&harness, &level),
+        vec![false, false],
+        "an answered list stays changeable"
+    );
+}
+
 /// The `+` and `−` buttons on the line of `label`, by their text, with "disabled".
 fn step_buttons(harness: &Harness<'_, Fixture>, label: &str) -> Vec<(String, bool)> {
     let row = harness.get_by_label(label).rect();
@@ -8234,6 +8280,122 @@ fn an_edit_survives_the_read_after_a_reconnect() {
             .get_by_label(english(Text::Apply))
             .accesskit_node()
             .is_disabled()
+    );
+}
+
+/// Answers a fresh read as `answer_inputs_again` does, with `unanswered` left unanswered.
+fn answer_inputs_without(harness: &mut Harness<'_, Fixture>, unanswered: &[QueryTarget]) {
+    harness.step();
+    let model = &mut harness.state_mut().devices[0];
+    let Some(InputSetupDetails::Read(read)) = model.input_setup().cloned() else {
+        panic!("a test model with a read");
+    };
+    let answered = SOURCE_SETUP_LISTS
+        .into_iter()
+        .filter(|list| !unanswered.contains(list))
+        .collect();
+    let number = model.start_input_setup_read();
+    model.answer_input_setup_read(
+        number,
+        InputSetupDetails::Read(InputSetupRead {
+            page: read.page,
+            answered,
+        }),
+    );
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The read left the levels unanswered, yet the window showed the levels known before as read
+/// and let them be changed.
+#[test]
+fn a_partly_answered_read_shows_the_unanswered_field_greyed_and_not_editable() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    harness.get_by_label(english(Text::Inputs)).click();
+    answer_inputs_without(&mut harness, &[QueryTarget::SourceLevels]);
+    let level_label = field("AUX2", Text::InputsLevel);
+    let level = harness.get_by_label(&level_label);
+    assert!(level.accesskit_node().is_disabled(), "not editable");
+    assert_eq!(
+        level.accesskit_node().value().as_deref(),
+        Some(english(Text::SetupNotRead)),
+        "not shown as read"
+    );
+    assert!(!has_combo_in_row(&harness, &level_label));
+    let name_label = field("AUX2", Text::InputsName);
+    let name = harness.get_by_label(&name_label);
+    assert!(
+        !name.accesskit_node().is_disabled(),
+        "an answered list stays editable"
+    );
+}
+
+/// After a reconnect the read left the names unanswered: the typed name was dropped as "changed
+/// on the receiver", although the receiver's name was only not known.
+#[test]
+fn an_edit_whose_list_the_reconnect_read_left_unanswered_is_kept_and_not_sent() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    let lost = || -> Snapshot { unreachable!("connection events carry no state") };
+    let model = &mut harness.state_mut().devices[0];
+    model.apply(&Event::Connection(ConnectionState::Disconnected), lost);
+    model.apply(&Event::Connection(ConnectionState::Online), lost);
+    // The reconnect emptied the state, and the names list stayed unanswered.
+    for info in model.state.sources.values_mut() {
+        info.name = None;
+    }
+    harness.run_steps(SETTLE_FRAMES);
+    answer_inputs_without(&mut harness, &[QueryTarget::SourceNames]);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsChangedOnReceiver))
+            .is_none(),
+        "not dropped as changed"
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsCannotBeChecked))
+            .is_some(),
+        "marked"
+    );
+    assert!(harness.query_by_label("1 change").is_some(), "kept");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness.state().actions.is_empty(),
+        "not sent while unknown: {:?}",
+        harness.state().actions
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsCannotBeChecked))
+            .is_some()
+    );
+    assert!(harness.query_by_label("1 change").is_some(), "still kept");
+    let model = &mut harness.state_mut().devices[0];
+    for (token, info) in &mut model.state.sources {
+        info.name = Some(token.clone());
+    }
+    answer_inputs_without(&mut harness, &[]);
+    let name_label = field("AUX2", Text::InputsName);
+    let name = harness.get_by_label(&name_label);
+    assert_eq!(name.accesskit_node().value().as_deref(), Some("Player"));
+    assert!(!name.accesskit_node().is_disabled());
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let sent: Vec<Action> = harness
+        .state_mut()
+        .actions
+        .drain(..)
+        .map(|(_, action)| action)
+        .collect();
+    assert_eq!(
+        sent,
+        [Action::SetSourceValue {
+            source: KnownSource::Aux2,
+            value: InputValue::Name("Player".to_owned()),
+        }],
+        "sent once the read answered the names"
     );
 }
 
