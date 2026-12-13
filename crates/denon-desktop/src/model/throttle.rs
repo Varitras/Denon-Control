@@ -30,6 +30,11 @@ impl VolumeThrottle {
         self.waiting.take()
     }
 
+    /// The value held back for the next send, if any.
+    pub fn waiting(&self) -> Option<f32> {
+        self.waiting
+    }
+
     /// When `due` will next have something, for `request_repaint_after`; `None` when idle.
     pub fn next_deadline(&self) -> Option<f64> {
         self.waiting?;

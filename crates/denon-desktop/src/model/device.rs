@@ -225,6 +225,8 @@ pub struct DeviceModel {
     hdmi_periodic: PeriodicRead,
     pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
+    /// The newest absolute volume sent per zone, with its request; see `volume_intent`.
+    sent_volumes: BTreeMap<Zone, (RequestId, f32)>,
     notice: Option<Notice>,
     progress_anchor: Option<ProgressAnchor>,
     last_tick: Option<f64>,
@@ -277,6 +279,7 @@ impl DeviceModel {
             hdmi_periodic: PeriodicRead::default(),
             pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
+            sent_volumes: BTreeMap::new(),
             notice: None,
             progress_anchor: None,
             last_tick: None,
@@ -577,6 +580,20 @@ impl DeviceModel {
             return limit;
         }
         limit.min(MAXIMUM_QUIET_DECIBELS)
+    }
+
+    /// The volume last asked for in `zone` that the receiver has not confirmed yet: the value
+    /// the throttle holds back, else the newest one sent and still unanswered. The slider starts
+    /// from it, not from the reported volume: moved back to the reported value before the
+    /// receiver answered, the slider would see no change and the value in between would stay.
+    pub fn volume_intent(&self, zone: Zone) -> Option<f32> {
+        let waiting = self.throttles.get(&zone).and_then(VolumeThrottle::waiting);
+        let unanswered = self
+            .sent_volumes
+            .get(&zone)
+            .filter(|(request, _)| self.pending.is_in_flight(*request))
+            .map(|(_, decibels)| *decibels);
+        waiting.or(unanswered)
     }
 
     /// Sources the receiver marks as used, as (token, display name); the name is the user's
@@ -1128,6 +1145,7 @@ impl DeviceModel {
             return Outcome::Deferred;
         }
         let request_id = self.pending.register(control, now);
+        self.note_sent_volume(action, request_id);
         Outcome::Send(command, request_id)
     }
 
@@ -1177,6 +1195,20 @@ impl DeviceModel {
         }
     }
 
+    /// A step moves from whatever the receiver has, so after it no absolute value is the one
+    /// asked for.
+    fn note_sent_volume(&mut self, action: &Action, request_id: RequestId) {
+        match action {
+            Action::SetVolume { zone, decibels } => {
+                self.sent_volumes.insert(*zone, (request_id, *decibels));
+            }
+            Action::StepVolume { zone, .. } => {
+                self.sent_volumes.remove(zone);
+            }
+            _ => {}
+        }
+    }
+
     /// Whether the throttle holds the action back. A step sent now makes an older waiting
     /// volume of that zone obsolete.
     fn throttle_defers(&mut self, action: &Action, now: f64) -> bool {
@@ -1208,6 +1240,7 @@ impl DeviceModel {
         match to_command(&action, self, loud) {
             Ok(command) => {
                 let request_id = self.pending.register(action.control(), now);
+                self.note_sent_volume(&action, request_id);
                 // The before is read now; the history keeps the first of a drag.
                 if let Some((origin, clock)) = deferred {
                     self.keep(request_id, &action, origin, &clock);

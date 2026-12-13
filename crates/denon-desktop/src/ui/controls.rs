@@ -204,7 +204,10 @@ pub(crate) fn volume_rows(
     }
 
     let ceiling = model.volume_ceiling(zone, view.loud);
-    let mut value = current.unwrap_or(MINIMUM_VOLUME_DECIBELS);
+    let mut value = model
+        .volume_intent(zone)
+        .or(current)
+        .unwrap_or(MINIMUM_VOLUME_DECIBELS);
     // `Edits` reports a receiver volume above the ceiling as it is; `Always` would report the
     // ceiling instead of the receiver's real value.
     let volume_slider = Slider::new(&mut value, MINIMUM_VOLUME_DECIBELS..=ceiling)
