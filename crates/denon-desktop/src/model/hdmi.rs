@@ -922,4 +922,15 @@ mod tests {
         model.tick(2.0, false);
         assert_eq!(model.next_deadline(), None);
     }
+
+    /// A family the receiver could report but no TV has must sort, not overflow the line count.
+    #[test]
+    fn a_family_beyond_any_line_count_still_sorts() {
+        let television = HdmiTelevision {
+            resolutions: vec![resolution("480p", &[]), resolution("8000000K", &[(60, "")])],
+            ..HdmiTelevision::default()
+        };
+        let (_, rows) = raster(&television);
+        assert_eq!(rows[0].family, "8000000K");
+    }
 }

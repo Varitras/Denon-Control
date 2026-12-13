@@ -205,3 +205,20 @@ fn unplayable_entries_are_not_counted_as_more() {
     let page = heos_library_page(&message, LibrarySection::Playlists, &sources()).expect("page");
     assert_eq!(page.total, page.items.len());
 }
+
+/// `add_to_queue` with only the TRACKS container would queue every track of the history.
+#[test]
+fn a_history_track_without_a_media_id_is_left_out() {
+    let message = parse_heos_line(
+        r#"{"heos": {"command": "browse/browse", "result": "success", "message": "sid=1026&cid=TRACKS&range=0,99&returned=2&count=2"}, "payload": [{"container": "no", "type": "song", "playable": "yes", "name": "No id"}, {"container": "no", "type": "song", "mid": "t-2", "playable": "yes", "name": "With id"}]}"#,
+    )
+    .expect("HEOS line");
+    let page = heos_library_page(
+        &message,
+        LibrarySection::History(HistoryKind::Tracks),
+        &sources(),
+    )
+    .expect("page");
+    let names: Vec<&str> = page.items.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(names, ["With id"]);
+}

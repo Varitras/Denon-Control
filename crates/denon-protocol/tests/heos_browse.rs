@@ -336,3 +336,32 @@ fn entry_names_arrive_on_one_line() {
     .expect("page");
     assert_eq!(playlists.items[0].name, "Rock  Roll");
 }
+
+/// `add_to_queue` with only the folder's id queues every song in it, so a song HEOS lists
+/// without its media id cannot be played on its own.
+#[test]
+fn a_song_without_a_media_id_is_not_played_as_its_folder() {
+    let page = heos_browse_page(
+        &reply(
+            r#"{"heos": {"command": "browse/browse", "result": "success", "message": "sid=-1000&cid=usb1/all&range=0,99&returned=2&count=2"}, "payload": [{"container": "no", "type": "song", "playable": "yes", "name": "Song 1"}, {"container": "no", "type": "song", "mid": "t-2", "playable": "yes", "name": "Song 2"}]}"#,
+        ),
+        &usb_level("usb1/all", "All"),
+    )
+    .expect("page");
+    let playable: Vec<&str> = page
+        .entries
+        .iter()
+        .filter(|entry| entry.playable)
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(playable, ["Song 2"]);
+}
+
+/// A page start at the largest place leaves no room for the entries after it.
+#[test]
+fn a_page_starting_beyond_any_list_is_refused() {
+    let line = r#"{"heos": {"command": "browse/browse", "result": "success", "message": "sid=-1000&range=START,START&returned=1&count=1"}, "payload": [{"container": "yes", "type": "container", "cid": "1", "playable": "no", "name": "Folder"}]}"#
+        .replace("START", &usize::MAX.to_string());
+    let result = heos_browse_page(&reply(&line), &top(USB_SERVER, "USB"));
+    assert!(result.is_err(), "{result:?}");
+}

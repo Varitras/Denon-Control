@@ -650,4 +650,34 @@ mod tests {
             })
         ));
     }
+
+    /// A reply without its range parses as starting at 0; taken as the next page it would
+    /// list the first entries a second time.
+    #[test]
+    fn a_next_page_from_another_place_is_not_appended() {
+        let first = SourcesRead::Level {
+            location: tunein(),
+            start: 0,
+        };
+        let mut view = None;
+        begin_read(&mut view, &first);
+        let page = |start: usize, name: &str| BrowsePage {
+            entries: vec![entry(name, BrowseEntryKind::Station, false, true)],
+            start,
+            next: start + 1,
+            total: 2,
+        };
+        apply_answer(&mut view, &first, Ok(SourcesAnswer::Page(page(0, "One"))));
+        let next = view
+            .as_ref()
+            .and_then(SourcesView::more)
+            .expect("a next page");
+        begin_read(&mut view, &next);
+        apply_answer(&mut view, &next, Ok(SourcesAnswer::Page(page(0, "Two"))));
+        let Some(SourcesView::Level { entries, state, .. }) = &view else {
+            panic!("a level, got {view:?}");
+        };
+        assert_eq!(entries.len(), 1);
+        assert_eq!(*state, ReadState::Failed(SourcesFailure::Other));
+    }
 }
