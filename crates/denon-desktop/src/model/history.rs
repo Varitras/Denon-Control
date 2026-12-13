@@ -150,12 +150,12 @@ impl History {
             // Consecutive changes of one control merge in every batch, not only the steps of an
             // undo.
             match entry.changes.last_mut() {
-                Some(last) if last.key == change.key => merge(last, change),
+                Some(last) if same_group(last, &change) => merge(last, change),
                 _ => entry.changes.push(change),
             }
             return entry.id;
         }
-        if let Some(entry) = self.mergeable(kind, &change.key, at) {
+        if let Some(entry) = self.mergeable(kind, &change, at) {
             entry.at = at;
             merge(&mut entry.changes[0], change);
             return entry.id;
@@ -351,7 +351,7 @@ impl History {
             };
             let list = read_list(&change.key);
             if let Some(list) = list
-                && !read_done
+                && (!read_done || !model.setup_read_current(list))
             {
                 return UndoPlan::Read(read_for(list));
             }
@@ -416,7 +416,7 @@ impl History {
         self.entries().map(|entry| words.row(entry)).collect()
     }
 
-    fn mergeable(&mut self, kind: EntryKind, key: &GroupKey, at: f64) -> Option<&mut Entry> {
+    fn mergeable(&mut self, kind: EntryKind, change: &Change, at: f64) -> Option<&mut Entry> {
         if kind != EntryKind::Change {
             return None;
         }
@@ -424,7 +424,7 @@ impl History {
             entry.kind == EntryKind::Change
                 && !entry.undone
                 && entry.changes.len() == 1
-                && entry.changes[0].key == *key
+                && same_group(&entry.changes[0], change)
                 && at - entry.at <= HISTORY_GROUP_SECONDS
         })
     }
@@ -474,8 +474,12 @@ fn other_speaker_preset(
     key: &GroupKey,
     preset: Option<SpeakerPreset>,
 ) -> bool {
-    let is_speaker_setup = matches!(read_list(key), Some(QueryTarget::SpeakerSetup(_)));
-    is_speaker_setup && model.speaker_preset() != preset
+    is_speaker_setup(key) && model.speaker_preset() != preset
+}
+
+/// Whether `key` is a value each speaker preset holds its own of.
+pub fn is_speaker_setup(key: &GroupKey) -> bool {
+    matches!(read_list(key), Some(QueryTarget::SpeakerSetup(_)))
 }
 
 fn other_distance_unit(
@@ -566,6 +570,14 @@ fn read_for(list: QueryTarget) -> UndoRead {
         QueryTarget::SpeakerSetup(_) => UndoRead::SpeakerSetup,
         _ => UndoRead::SourceSetup,
     }
+}
+
+/// Whether `newer` continues `kept`: the same control on the same speaker setup. A preset or
+/// distance unit switched between them would leave one entry no undo can write back.
+fn same_group(kept: &Change, newer: &Change) -> bool {
+    kept.key == newer.key
+        && kept.speaker_preset == newer.speaker_preset
+        && kept.distance_unit == newer.distance_unit
 }
 
 /// The first change's way back stays (its before is the group's before); steps add up.

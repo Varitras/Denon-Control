@@ -19,7 +19,8 @@ use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
 use super::history::{
-    Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, other_speaker_setup, undo_now,
+    Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, is_speaker_setup,
+    other_speaker_setup, undo_now,
 };
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
@@ -192,6 +193,12 @@ pub struct DeviceModel {
     speaker_setup_reread: bool,
     /// The number of speaker setup reads started; see `start_speaker_setup_read`.
     speaker_setup_reads: u64,
+    /// The number of speaker preset switches the receiver reported.
+    preset_switches: u64,
+    /// `preset_switches` when the last speaker setup read started, and whether a preset switch
+    /// was on its way then; see `setup_read_current`.
+    speaker_read_switches: u64,
+    speaker_read_during_switch: bool,
     /// Read on demand only; `None` while the library dialog is closed.
     pub library: Option<LibraryView>,
     /// The library dialog's Sources tab; `None` while it is not shown.
@@ -261,6 +268,9 @@ impl DeviceModel {
             input_setup_reread: false,
             speaker_setup_reread: false,
             speaker_setup_reads: 0,
+            preset_switches: 0,
+            speaker_read_switches: 0,
+            speaker_read_during_switch: false,
             library: None,
             sources: None,
             favourites_change: None,
@@ -381,21 +391,39 @@ impl DeviceModel {
     }
 
     /// A preset switch loads another speaker configuration, so a setup read before (its present
-    /// speakers and unit come from the Web Control page) is read again. The first report after
-    /// connecting is no switch.
+    /// speakers and unit come from the Web Control page) is read again, and no undo compares
+    /// against it any more. The first report after connecting is no switch.
     fn note_preset_switch(&mut self) {
         let preset_known = self
             .state
             .device
             .details
             .contains_key(&DeviceDetailKind::SpeakerPreset);
-        if preset_known && self.speaker_setup_details.is_some() {
+        if !preset_known {
+            return;
+        }
+        self.preset_switches += 1;
+        if self.speaker_setup_details.is_some() {
             self.speaker_setup_reread = true;
         }
     }
 
+    /// Whether a speaker preset switch was sent and the receiver has not confirmed it yet.
+    fn speaker_preset_switching(&self) -> bool {
+        self.pending
+            .is_pending(ControlId::DeviceDetail(DeviceDetailKind::SpeakerPreset))
+    }
+
+    /// Whether speaker setup value `key` waits for a preset switch: until the receiver confirms
+    /// it, nothing tells which preset a read value came from or a write lands in.
+    fn waits_for_preset_switch(&self, key: &GroupKey) -> bool {
+        self.speaker_preset_switching() && is_speaker_setup(key)
+    }
+
     /// Starts a speaker setup read; returns its number. Its answer replaces the details.
     pub fn start_speaker_setup_read(&mut self) -> u64 {
+        self.speaker_read_switches = self.preset_switches;
+        self.speaker_read_during_switch = self.speaker_preset_switching();
         self.speaker_setup_reads += 1;
         self.speaker_setup_details = Some(SpeakerSetupDetails::Reading);
         self.speaker_setup_reads
@@ -443,6 +471,9 @@ impl DeviceModel {
     /// left unanswered, or a failed read, leaves the value known before, which may be out of
     /// date.
     pub fn setup_list_answered(&self, list: QueryTarget) -> bool {
+        if !self.setup_read_current(list) {
+            return false;
+        }
         let speaker_list = matches!(list, QueryTarget::SpeakerSetup(_));
         let answered: &[QueryTarget] =
             match (speaker_list, &self.speaker_setup_details, &self.input_setup) {
@@ -451,6 +482,17 @@ impl DeviceModel {
                 _ => &[],
             };
         answered.contains(&list)
+    }
+
+    /// Whether the setup read the model holds for `list` can still tell the receiver's values:
+    /// a speaker setup read started before a preset switch was confirmed may hold the preset
+    /// before. A source setup read always can.
+    pub fn setup_read_current(&self, list: QueryTarget) -> bool {
+        if !matches!(list, QueryTarget::SpeakerSetup(_)) {
+            return true;
+        }
+        let switched_since = self.speaker_read_switches != self.preset_switches;
+        !switched_since && !self.speaker_read_during_switch
     }
 
     /// The state of the Inputs read.
@@ -860,7 +902,10 @@ impl DeviceModel {
                 .chain(&run.left)
                 .any(|action| group_key(action) == change.key)
         });
-        self.pending.is_pending(control) || volume_waiting || undo_under_way
+        self.pending.is_pending(control)
+            || volume_waiting
+            || undo_under_way
+            || self.waits_for_preset_switch(&change.key)
     }
 
     /// The values the undo of entry `entry` is decided on; see `History::undo_decided`.
@@ -891,7 +936,7 @@ impl DeviceModel {
             return None;
         };
         let key = group_key(&first);
-        if self.changed_since_decided(&decided, &key) {
+        if self.changed_since_decided(&decided, &key) || self.waits_for_preset_switch(&key) {
             self.paused_undos.push(entry);
             return None;
         }
@@ -976,8 +1021,10 @@ impl DeviceModel {
             let starts = !run.started.contains(&key);
             let moved =
                 starts && self.moved_by_own_write(entry, &self.undo_runs[index].decided, &key);
-            if starts && !moved && self.changed_since_decided(&self.undo_runs[index].decided, &key)
-            {
+            let changed = starts
+                && !moved
+                && self.changed_since_decided(&self.undo_runs[index].decided, &key);
+            if changed || self.waits_for_preset_switch(&key) {
                 let mut run = self.undo_runs.remove(index);
                 run.left.push_front(action);
                 self.end_undo(run, false);
