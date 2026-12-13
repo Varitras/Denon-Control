@@ -223,9 +223,15 @@ pub(crate) fn volume_rows(
         .inner
         .labelled_by(label.id);
     // The slider runs in decibels; a screen reader hears the value as the screen writes it.
+    // While a volume is on its way the slider holds that one, so its text names it too.
+    let holds_another = current.is_some() && Some(value) != current;
+    let slider_text = match Volume::from_decibels(value) {
+        Ok(level) if holds_another => volume(language, level, view.appearance.volume_scale, zone),
+        _ => value_text.clone(),
+    };
     response.widget_info(|| {
         let mut info = WidgetInfo::slider(current.is_some(), f64::from(value), "");
-        info.current_text_value = Some(value_text.clone());
+        info.current_text_value = Some(slider_text.clone());
         info
     });
     // egui's slider follows any mouse button; only the left one, the keyboard and a screen reader

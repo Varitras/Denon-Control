@@ -11,8 +11,8 @@ use denon_core::{
     KnownSoundMode, KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
     MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal,
     ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerPreset,
-    SpeakerSetupRead, Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_directly_settable,
-    menu_sound_mode, selection_deadline,
+    SpeakerSetupRead, Volume, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
+    is_directly_settable, menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
@@ -160,6 +160,33 @@ struct AwaitedMove {
     until: Option<f64>,
 }
 
+/// A value sent whose report is still to come. The core hands a result over on another path
+/// than the event with the receiver's new value, so a confirmation can arrive a frame before
+/// that report: only the report, a failure or the end of the wait for it ends the value.
+#[derive(Debug, Clone, Copy)]
+struct AwaitedReport<T> {
+    request: RequestId,
+    value: T,
+    sent_at: f64,
+    confirmed: bool,
+}
+
+impl<T> AwaitedReport<T> {
+    fn new(request: RequestId, value: T, sent_at: f64) -> Self {
+        Self {
+            request,
+            value,
+            sent_at,
+            confirmed: false,
+        }
+    }
+
+    /// The report would have come by now; also the request's own timeout.
+    fn given_up(&self, now: f64) -> bool {
+        now >= self.sent_at + PENDING_TIMEOUT_SECONDS
+    }
+}
+
 /// An undo under way: its actions go out one after another, each once the previous one is
 /// confirmed, as a change of steps waits for each confirmation.
 #[derive(Debug, Clone)]
@@ -222,7 +249,8 @@ pub struct DeviceModel {
     /// The covers of the titles shown, by URL.
     pub covers: CoverCache,
     pub connection: ConnectionState,
-    /// Always the receiver's own report; a control shows this, never what was clicked.
+    /// Always the receiver's own report; a control shows this, never what was clicked, except
+    /// the volume slider, which shows `volume_intent` while a volume is on its way.
     pub state: ReceiverState,
     pub capabilities: Option<Capabilities>,
     /// The core still reads the speaker map on this connection.
@@ -232,8 +260,11 @@ pub struct DeviceModel {
     hdmi_periodic: PeriodicRead,
     pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
-    /// The newest absolute volume sent per zone, with its request; see `volume_intent`.
-    sent_volumes: BTreeMap<Zone, (RequestId, f32)>,
+    /// The newest absolute volume sent per zone until the receiver reports it; see
+    /// `volume_intent`.
+    sent_volumes: BTreeMap<Zone, AwaitedReport<f32>>,
+    /// The speaker preset switch sent last, until the receiver reports a preset.
+    preset_switch: Option<AwaitedReport<SpeakerPreset>>,
     notice: Option<Notice>,
     progress_anchor: Option<ProgressAnchor>,
     last_tick: Option<f64>,
@@ -252,7 +283,8 @@ pub struct DeviceModel {
     awaited_moves: Vec<AwaitedMove>,
     awaited_afters: Vec<AwaitedAfter>,
     undo_runs: Vec<UndoRun>,
-    /// Undos held because a value changed since they were decided; see `take_paused_undos`.
+    /// Undos held because a value changed since they were decided or a speaker preset switch is
+    /// on its way; see `take_paused_undos`.
     paused_undos: Vec<u64>,
 }
 
@@ -290,6 +322,7 @@ impl DeviceModel {
             pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
             sent_volumes: BTreeMap::new(),
+            preset_switch: None,
             notice: None,
             progress_anchor: None,
             last_tick: None,
@@ -327,6 +360,7 @@ impl DeviceModel {
         self.set_connection(snapshot.connection);
         self.fill_awaited_afters();
         self.file_awaited_moves();
+        self.end_reported_volumes();
     }
 
     /// `snapshot` is only called for events that change the state: the core has already applied
@@ -334,6 +368,7 @@ impl DeviceModel {
     pub fn apply(&mut self, event: &Event, snapshot: impl FnOnce() -> Snapshot) {
         if let Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(_))) = event {
             self.note_preset_switch();
+            self.preset_switch = None;
         }
         if ends_connection(event) {
             self.forget_unsent();
@@ -366,6 +401,9 @@ impl DeviceModel {
         for throttle in self.throttles.values_mut() {
             throttle.discard_waiting();
         }
+        // The requests of a lost connection get no report on the new one.
+        self.sent_volumes.clear();
+        self.preset_switch = None;
         self.progress_anchor = None;
     }
 
@@ -408,14 +446,13 @@ impl DeviceModel {
         }
     }
 
-    /// Whether a speaker preset switch was sent and the receiver has not confirmed it yet.
+    /// Whether a speaker preset switch was sent and the receiver has not reported a preset since.
     fn speaker_preset_switching(&self) -> bool {
-        self.pending
-            .is_pending(ControlId::DeviceDetail(DeviceDetailKind::SpeakerPreset))
+        self.preset_switch.is_some()
     }
 
-    /// Whether speaker setup value `key` waits for a preset switch: until the receiver confirms
-    /// it, nothing tells which preset a read value came from or a write lands in.
+    /// Whether speaker setup value `key` waits for a preset switch: until the receiver reports
+    /// the preset, nothing tells which preset a read value came from or a write lands in.
     fn waits_for_preset_switch(&self, key: &GroupKey) -> bool {
         self.speaker_preset_switching() && is_speaker_setup(key)
     }
@@ -467,9 +504,9 @@ impl DeviceModel {
         self.speaker_setup_details = Some(answer);
     }
 
-    /// Whether the setup read the model holds got the receiver's answer for `list`. A list
-    /// left unanswered, or a failed read, leaves the value known before, which may be out of
-    /// date.
+    /// Whether the setup read the model holds got the receiver's answer for `list` and still
+    /// tells its values (`setup_read_current`). A list left unanswered, or a failed read, leaves
+    /// the value known before, which may be out of date.
     pub fn setup_list_answered(&self, list: QueryTarget) -> bool {
         if !self.setup_read_current(list) {
             return false;
@@ -624,18 +661,46 @@ impl DeviceModel {
         limit.min(MAXIMUM_QUIET_DECIBELS)
     }
 
-    /// The volume last asked for in `zone` that the receiver has not confirmed yet: the value
-    /// the throttle holds back, else the newest one sent and still unanswered. The slider starts
-    /// from it, not from the reported volume: moved back to the reported value before the
-    /// receiver answered, the slider would see no change and the value in between would stay.
+    /// The volume last asked for in `zone` that the receiver has not reported yet: the value
+    /// the throttle holds back, else the newest one sent until the receiver reports it, the
+    /// request fails or the wait for it ends. The slider starts from it, not from the reported
+    /// volume: moved back to the reported value before the report, the slider would see no
+    /// change and the value in between would stay.
     pub fn volume_intent(&self, zone: Zone) -> Option<f32> {
         let waiting = self.throttles.get(&zone).and_then(VolumeThrottle::waiting);
-        let unanswered = self
-            .sent_volumes
-            .get(&zone)
-            .filter(|(request, _)| self.pending.is_in_flight(*request))
-            .map(|(_, decibels)| *decibels);
-        waiting.or(unanswered)
+        let sent = self.sent_volumes.get(&zone).map(|sent| sent.value);
+        waiting.or(sent)
+    }
+
+    /// Ends each confirmed volume the receiver now reports. One still unanswered stays: an
+    /// older value's report can equal it while it is on its way.
+    fn end_reported_volumes(&mut self) {
+        let main = self.state.main.volume.map(Volume::decibels);
+        let zone2 = self.state.zone2.volume.map(Volume::decibels);
+        self.sent_volumes.retain(|zone, sent| {
+            let reported = match zone {
+                Zone::Main => main,
+                Zone::Zone2 => zone2,
+            };
+            !sent.confirmed || reported != Some(sent.value)
+        });
+    }
+
+    /// Ends what was sent for request `request_id` once its result arrived: a failure ends it,
+    /// a confirmation waits for the report.
+    fn answer_awaited_reports(&mut self, request_id: RequestId, confirmed: bool) {
+        if !confirmed {
+            self.sent_volumes
+                .retain(|_, sent| sent.request != request_id);
+            self.preset_switch = self
+                .preset_switch
+                .filter(|switch| switch.request != request_id);
+            return;
+        }
+        for sent in self.sent_volumes.values_mut() {
+            sent.confirmed |= sent.request == request_id;
+        }
+        self.end_reported_volumes();
     }
 
     /// Sources the receiver marks as used, as (token, display name); the name is the user's
@@ -702,6 +767,8 @@ impl DeviceModel {
     pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
         self.hdmi_periodic.tick();
         self.expire_stale(now);
+        self.sent_volumes.retain(|_, sent| !sent.given_up(now));
+        self.preset_switch = self.preset_switch.filter(|switch| !switch.given_up(now));
         self.expire_awaited_moves(now);
         self.anchor_progress(now);
         let zones: Vec<Zone> = self.throttles.keys().copied().collect();
@@ -878,8 +945,9 @@ impl DeviceModel {
     }
 
     /// Whether a control of entry `entry` still waits for the receiver: a value of its own on the
-    /// way (a dragged volume) or an undo of the same control under way. Compared now, the value
-    /// would look changed since, or already back, while the answer is still to come.
+    /// way (a dragged volume), an undo of the same control under way, or for a speaker setup
+    /// value a speaker preset switch on its way. Compared now, the value would look changed
+    /// since, or already back, while the answer is still to come.
     fn undo_waits_for_receiver(&self, entry: u64) -> bool {
         self.history
             .reversible_changes(entry)
@@ -916,11 +984,12 @@ impl DeviceModel {
     /// Takes back the entry `entry` with the actions of its plan, through the same checks as a
     /// click. `decided` holds the values the plan compared; each change is compared again right
     /// before its first action goes out, and one that changed since holds the undo for a new
-    /// decision (`take_paused_undos`). Submits the first action and returns its outcome;
+    /// decision (`take_paused_undos`), as does a speaker preset switch on its way before any
+    /// speaker setup action. Submits the first action and returns its outcome;
     /// `next_undo` sends the others. The entry counts as undone once the first action is sent,
     /// and opens again for whatever a refusal, a lost answer or a hold leaves. `None` when
     /// nothing went out: without actions (every value is back already) the entry is only
-    /// marked undone; a first value changed since holds the undo.
+    /// marked undone; a first value changed since, or a preset switch on its way, holds the undo.
     pub fn start_undo(
         &mut self,
         entry: u64,
@@ -961,8 +1030,9 @@ impl DeviceModel {
         !self.undo_runs.is_empty()
     }
 
-    /// The entries whose undo held because a value changed since it was decided; each is to be
-    /// planned again, which asks about that value.
+    /// The entries whose undo held because a value changed since it was decided or a speaker
+    /// preset switch is on its way; each is to be planned again, which asks about that value or
+    /// waits for the switch.
     pub fn take_paused_undos(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.paused_undos)
     }
@@ -1125,7 +1195,14 @@ impl DeviceModel {
         let waiting = self.pending.is_pending(control) && !action.ignores_pending();
         let menu_unavailable =
             sends_to_the_menu(action) && availability(self) != RemoteAvailability::Available;
-        if !self.can_control() || waiting || menu_unavailable || self.is_already_set(action) {
+        // Into an unknown preset: the switch's report tells which preset a write would land in.
+        let preset_unknown = self.waits_for_preset_switch(&group_key(action));
+        if !self.can_control()
+            || waiting
+            || menu_unavailable
+            || preset_unknown
+            || self.is_already_set(action)
+        {
             return Outcome::Dropped;
         }
         if let Action::SoundModeEntry { category, name } = action {
@@ -1192,7 +1269,7 @@ impl DeviceModel {
             return Outcome::Deferred;
         }
         let request_id = self.pending.register(control, now);
-        self.note_sent_volume(action, request_id);
+        self.note_sent(action, request_id, now);
         Outcome::Send(command, request_id)
     }
 
@@ -1242,15 +1319,20 @@ impl DeviceModel {
         }
     }
 
-    /// A step moves from whatever the receiver has, so after it no absolute value is the one
-    /// asked for.
-    fn note_sent_volume(&mut self, action: &Action, request_id: RequestId) {
+    /// Keeps the newest absolute volume sent for `volume_intent`, and a speaker preset switch
+    /// until its report; a step moves from whatever the receiver has, so after it no absolute
+    /// value is the one asked for.
+    fn note_sent(&mut self, action: &Action, request_id: RequestId, now: f64) {
         match action {
             Action::SetVolume { zone, decibels } => {
-                self.sent_volumes.insert(*zone, (request_id, *decibels));
+                let sent = AwaitedReport::new(request_id, *decibels, now);
+                self.sent_volumes.insert(*zone, sent);
             }
             Action::StepVolume { zone, .. } => {
                 self.sent_volumes.remove(zone);
+            }
+            Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(preset)) => {
+                self.preset_switch = Some(AwaitedReport::new(request_id, *preset, now));
             }
             _ => {}
         }
@@ -1287,7 +1369,7 @@ impl DeviceModel {
         match to_command(&action, self, loud) {
             Ok(command) => {
                 let request_id = self.pending.register(action.control(), now);
-                self.note_sent_volume(&action, request_id);
+                self.note_sent(&action, request_id, now);
                 // The before is read now; the history keeps the first of a drag.
                 if let Some((origin, clock)) = deferred {
                     self.keep(request_id, &action, origin, &clock);
@@ -1693,6 +1775,7 @@ impl DeviceModel {
             self.close_answered_batches();
             return;
         };
+        self.answer_awaited_reports(request_id, result.is_ok());
         if let (Ok(()), Some(recording)) = (&result, recording) {
             self.file(recording);
         }

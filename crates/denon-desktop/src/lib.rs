@@ -1205,8 +1205,9 @@ impl Dashboard {
         });
     }
 
-    /// The model held the undo of `entry` on `device`: a value changed since it was decided.
-    /// It is planned again on the next frame, which asks about that value.
+    /// The model held the undo of `entry` on `device`: a value changed since it was decided, or
+    /// a speaker preset switch is on its way. It is planned again on the next frame, which asks
+    /// about that value or waits for the switch.
     pub fn undo_again(&mut self, device: String, entry: u64) {
         self.undos_to_plan_again.push((device, entry));
     }

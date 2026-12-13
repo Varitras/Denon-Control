@@ -572,12 +572,17 @@ fn read_for(list: QueryTarget) -> UndoRead {
     }
 }
 
-/// Whether `newer` continues `kept`: the same control on the same speaker setup. A preset or
-/// distance unit switched between them would leave one entry no undo can write back.
+/// Whether `newer` continues `kept`: the same control, and for a speaker setup value the same
+/// preset and distance unit. A switch between them would leave one entry no undo can write
+/// back.
 fn same_group(kept: &Change, newer: &Change) -> bool {
-    kept.key == newer.key
-        && kept.speaker_preset == newer.speaker_preset
-        && kept.distance_unit == newer.distance_unit
+    if kept.key != newer.key {
+        return false;
+    }
+    if !is_speaker_setup(&kept.key) {
+        return true;
+    }
+    kept.speaker_preset == newer.speaker_preset && kept.distance_unit == newer.distance_unit
 }
 
 /// The first change's way back stays (its before is the group's before); steps add up.
