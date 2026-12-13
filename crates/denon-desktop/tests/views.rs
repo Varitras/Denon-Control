@@ -2522,6 +2522,91 @@ fn an_empty_queue_says_so() {
     assert!(button_disabled(&harness, english(Text::QueueSave)));
 }
 
+fn stale_queue_harness(loaded: usize, count: usize) -> Harness<'static, Fixture> {
+    let mut state = queue_state(loaded, count);
+    if let Some(playback) = state.playback.as_mut() {
+        playback.queue_complete = false;
+        playback.queue_stale = true;
+    }
+    harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE)
+}
+
+fn asked_to_read_the_queue(harness: &Harness<'_, Fixture>) -> bool {
+    harness
+        .state()
+        .actions
+        .iter()
+        .any(|(_, action)| *action == Action::ExtendQueue)
+}
+
+/// A refused first read leaves the queue unknown; calling it empty would be a guess.
+#[test]
+fn a_refused_first_queue_read_does_not_say_empty() {
+    let mut harness = stale_queue_harness(0, 0);
+    assert!(harness.query_by_label(english(Text::QueueEmpty)).is_none());
+    assert!(harness.query_by_label(english(Text::QueueUnread)).is_some());
+    assert!(!asked_to_read_the_queue(&harness));
+    click_label(&mut harness, english(Text::QueueReadAgain));
+    assert!(asked_to_read_the_queue(&harness));
+}
+
+/// The old rows stay for orientation, but every write by position waits for a fresh read.
+#[test]
+fn a_stale_queue_keeps_its_rows_and_offers_no_position_writes() {
+    let mut harness = stale_queue_harness(4, 4);
+    assert!(harness.query_by_label("SONG_1").is_some());
+    assert!(harness.query_by_label(english(Text::QueueStale)).is_some());
+    let menu = format!("{}: SONG_3", english(Text::QueueEntryActions));
+    assert!(button_disabled(&harness, &menu));
+    assert!(button_disabled(&harness, &handle_label("SONG_3")));
+    harness
+        .ctx
+        .options_mut(|options| options.input_options.max_double_click_delay = 2.0);
+    harness.get_by_label("SONG_3").click();
+    harness.step();
+    harness.get_by_label("SONG_3").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(queue_command(&harness), None);
+    click_label(&mut harness, english(Text::QueueReadAgain));
+    assert!(asked_to_read_the_queue(&harness));
+}
+
+/// qids are positions: a drop after the queue changed would move the entry now at the
+/// dragged place.
+#[test]
+fn a_drop_after_the_queue_changed_moves_nothing() {
+    let mut harness = queue_harness(4, 4);
+    harness.get_by_label("SONG_4").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let from = harness
+        .get_by_label(&handle_label("SONG_4"))
+        .rect()
+        .center();
+    let target = harness.get_by_label("SONG_1").rect();
+    let to = eframe::egui::pos2(target.center().x, target.top() + 1.0);
+    harness.hover_at(from);
+    harness.run_steps(2);
+    harness.drag_at(from);
+    harness.run_steps(2);
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        harness.run_steps(2);
+        if step == 2 {
+            let playback = harness.state_mut().devices[0]
+                .state
+                .playback
+                .as_mut()
+                .expect("playback");
+            playback.queue[2].song = Some("SONG_4".to_owned());
+            playback.queue[3].song = Some("SONG_3".to_owned());
+            playback.queue_revision += 1;
+        }
+    }
+    harness.drop_at(to);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(queue_command(&harness), None);
+}
+
 #[test]
 fn scrolling_to_the_end_asks_for_more() {
     let mut harness = queue_harness(50, 120);

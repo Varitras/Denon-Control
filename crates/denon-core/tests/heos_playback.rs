@@ -733,3 +733,74 @@ async fn now_playing_is_reread_after_a_queue_edit() {
     })
     .await;
 }
+
+/// qids are positions: after an edit whose re-read HEOS refused, the rows shown are the old
+/// order, and the answer must not let the caller take them for the new one.
+#[tokio::test]
+async fn an_edit_whose_reread_is_refused_answers_a_stale_queue() {
+    let (receiver, handle, mut events) = playing_queue(4).await;
+    let before = handle
+        .snapshot()
+        .state
+        .playback
+        .expect("playback")
+        .queue_revision;
+    receiver.fail_heos_command("player/get_queue", "Busy");
+    let revision = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 })
+        .await
+        .expect("removed");
+    assert!(revision > before, "answered the old revision {revision}");
+    let playback = published(&mut events, revision).await;
+    assert!(playback.queue_stale);
+    assert_eq!(songs(&playback), ["S1", "S2", "S3", "S4"]);
+    assert_eq!(
+        receiver.heos_queue_requests(),
+        ["player/remove_from_queue?pid=1&qid=1"]
+    );
+}
+
+/// Reading again shows the queue as it is now and never repeats the edit.
+#[tokio::test]
+async fn a_stale_queue_is_read_again_without_repeating_the_edit() {
+    let (receiver, handle, mut events) = playing_queue(4).await;
+    receiver.fail_heos_command("player/get_queue", "Busy");
+    let revision = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 })
+        .await
+        .expect("removed");
+    assert!(published(&mut events, revision).await.queue_stale);
+    let revision = handle.extend_queue().await.expect("read again");
+    let playback = published(&mut events, revision).await;
+    assert!(!playback.queue_stale);
+    assert_eq!(songs(&playback), ["S2", "S3", "S4"]);
+    assert_eq!(receiver.heos_queue(), ["S2", "S3", "S4"]);
+    assert_eq!(
+        receiver.heos_queue_requests(),
+        ["player/remove_from_queue?pid=1&qid=1"]
+    );
+}
+
+/// A refused first read leaves the queue unknown, which is not an empty queue.
+#[tokio::test]
+async fn a_refused_first_queue_read_is_stale_not_empty() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_heos_queue(&["S1", "S2", "S3"]);
+    receiver.fail_heos_command("player/get_queue", "Busy");
+    let handle = Receiver::spawn_with_ports(device(&receiver), receiver.device_ports());
+    let mut events = handle.subscribe();
+    wait_for(&mut events, |event| {
+        *event == Event::Connection(ConnectionState::Online)
+    })
+    .await;
+    receiver.inject_line("SINET");
+    let event = wait_for(&mut events, |event| {
+        playback_where(event, |playback| playback.mode.is_some())
+    })
+    .await;
+    let Event::Changed(Changed::Playback(Some(playback))) = event else {
+        unreachable!("matched a playback change");
+    };
+    assert!(playback.queue.is_empty() && !playback.queue_complete);
+    assert!(playback.queue_stale);
+}

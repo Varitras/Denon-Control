@@ -2414,6 +2414,75 @@ mod tests {
         assert!(!model.queue_load_refused());
     }
 
+    fn end_playback_session(model: &mut DeviceModel) {
+        let mut snapshot = snapshot(ConnectionState::Online, 2);
+        snapshot.state = model.state.clone();
+        snapshot.state.playback = None;
+        model.apply(&Event::Changed(Changed::Playback(None)), || snapshot);
+    }
+
+    /// A new session numbers its queue from the start again, so a refusal of the old one
+    /// must not block its pages.
+    #[test]
+    fn a_page_refused_in_an_ended_session_does_not_block_the_next_session() {
+        let mut model = online_model();
+        show_queue_revision(&mut model, 1);
+        let request = queue_request(&mut model, Action::ExtendQueue);
+        model.on_queue_result(request, Err(Error::DeviceReported("Busy".to_owned())));
+        assert!(model.queue_load_refused());
+        end_playback_session(&mut model);
+        show_queue_revision(&mut model, 1);
+        assert!(!model.queue_load_refused());
+    }
+
+    /// The revision an edit was answered with belongs to its session; a new one reaching that
+    /// number shows another queue.
+    #[test]
+    fn a_queue_wait_ends_with_its_playback_session() {
+        let mut model = online_model();
+        show_queue_revision(&mut model, 4);
+        let request = remove_first(&mut model);
+        model.on_queue_result(request, Ok(5));
+        end_playback_session(&mut model);
+        assert!(!model.pending().is_pending(ControlId::Queue));
+    }
+
+    /// qids are positions: while the queue shown may be out of date, a write by position could
+    /// hit another entry.
+    #[test]
+    fn position_writes_are_dropped_while_the_queue_is_stale() {
+        let mut model = online_model();
+        let mut snapshot = snapshot(ConnectionState::Online, 2);
+        let playback = HeosPlayback {
+            queue_revision: 3,
+            queue_stale: true,
+            ..HeosPlayback::default()
+        };
+        snapshot.state.playback = Some(playback.clone());
+        model.apply(&Event::Changed(Changed::Playback(Some(playback))), || {
+            snapshot
+        });
+        let by_position = [
+            QueueCommand::Play { queue_id: 2 },
+            QueueCommand::Remove { queue_id: 2 },
+            QueueCommand::Move { queue_id: 2, to: 1 },
+        ];
+        for command in by_position {
+            let outcome = model.submit(&Action::Queue(command), Origin::Click, 0.0, CLOCK, false);
+            assert!(matches!(outcome, Outcome::Dropped), "{outcome:?}");
+        }
+        assert!(matches!(
+            model.submit(
+                &Action::Queue(QueueCommand::Clear),
+                Origin::Click,
+                0.0,
+                CLOCK,
+                false
+            ),
+            Outcome::Queue { .. }
+        ));
+    }
+
     #[test]
     fn playback_is_dropped_while_pending() {
         let mut model = online_model();
