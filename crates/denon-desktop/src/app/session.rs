@@ -281,8 +281,8 @@ impl Session {
         }
     }
 
-    /// An undo's own speaker setup read ended: nothing reads it for a window, and a late
-    /// answer is dropped.
+    /// The speaker setup's reads ended: its window closed, or the undo its read was for ended.
+    /// Nothing reads it again, and a late answer is dropped.
     pub fn forget_speaker_setup(&mut self, device: &str) {
         if let Some(model) = model_named(&mut self.models, device) {
             model.forget_speaker_setup();

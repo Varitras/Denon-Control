@@ -233,9 +233,12 @@ impl Auxiliary {
     ) -> Result<WebSelection, Error> {
         let _turn = self.take_turn().await?;
         let base = self.web_control_base().await?;
-        if !is_online() {
-            return Err(Error::Connection(NOT_ONLINE.to_owned()));
-        }
+        // Each set is a write: a connection that dropped after the first one sends no second.
+        let online = || {
+            is_online()
+                .then_some(())
+                .ok_or_else(|| Error::Connection(NOT_ONLINE.to_owned()))
+        };
         let http = self.http()?;
         let list_url = format!(
             "{base}{AJAX_PREFIX}{WEB_SOUND_MODE_AREA}{AJAX_SUFFIX}?{AJAX_TYPE_PARAMETER}{WEB_SOUND_MODE_LIST_TYPE}"
@@ -245,6 +248,7 @@ impl Auxiliary {
         };
         let mut list = parse_web_sound_mode_list(&http.get(&list_url).await?)?;
         if list.category != category {
+            online()?;
             http.get(&set_url(web_sound_mode_category_query(category)))
                 .await?;
             list = parse_web_sound_mode_list(&http.get(&list_url).await?)?;
@@ -268,6 +272,7 @@ impl Auxiliary {
         if entry.active {
             return Ok(WebSelection::AlreadyActive);
         }
+        online()?;
         http.get(&set_url(web_sound_mode_entry_query(entry.index)))
             .await?;
         Ok(WebSelection::Sent)

@@ -148,6 +148,8 @@ struct HeldAction {
     origin: Origin,
     question: String,
     confirm: Text,
+    /// For an undo: the values it was decided on, compared again once it is confirmed.
+    decided: DecidedValues,
 }
 
 impl HeldAction {
@@ -176,6 +178,7 @@ impl HeldAction {
             origin,
             question,
             confirm,
+            decided: Vec::new(),
         }
     }
 }
@@ -918,12 +921,11 @@ impl Dashboard {
             return None;
         }
         if let Origin::Undo(entry) = held.origin {
-            // The user confirmed this single action just now; nothing follows it to compare.
             self.undo_requests.push(UndoRequest {
                 device: held.device,
                 entry,
                 actions: vec![held.action],
-                decided: Vec::new(),
+                decided: held.decided,
             });
             return None;
         }
@@ -1071,7 +1073,7 @@ impl Dashboard {
         {
             let origin = Origin::Undo(entry);
             let held = HeldAction::new(model, self.view.language, action.clone(), origin);
-            self.confirming = Some(held);
+            self.confirming = Some(HeldAction { decided, ..held });
             return;
         }
         self.undo_requests.push(UndoRequest {

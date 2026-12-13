@@ -521,7 +521,7 @@ texts! {
     HistoryReasonQueue => ("Eine Änderung der Warteschlange lässt sich nicht zurücknehmen", "A queue change cannot be taken back"),
     HistoryReasonNothingChanged => ("Am Receiver hat sich nichts geändert", "Nothing changed on the receiver"),
     HistoryReasonUnknown => ("Der vorherige Wert ist unbekannt", "The previous value is unknown"),
-    HistoryReasonSleepRunning => ("Ein laufender Sleep-Timer lässt sich nicht zurücksetzen", "A running sleep timer cannot be set back"),
+    HistoryReasonSleepRunning => ("Ein laufender Einschlaf-Timer lässt sich nicht zurücknehmen", "A running sleep timer cannot be taken back"),
     HistoryReasonUndone => ("Rückgängig gemacht", "Undone"),
     HistoryUndoPrefix => ("Rückgängig: ", "Undo: "),
     HistorySystemPower => ("Receiver Ein/Aus", "Receiver power"),

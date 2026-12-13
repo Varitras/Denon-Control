@@ -3471,11 +3471,11 @@ mod tests {
         );
         assert_eq!(
             first_row(&model, Language::German).undo,
-            Err("Ein laufender Sleep-Timer lässt sich nicht zurücksetzen".to_owned())
+            Err("Ein laufender Einschlaf-Timer lässt sich nicht zurücknehmen".to_owned())
         );
         assert_eq!(
             first_row(&model, Language::English).undo,
-            Err("A running sleep timer cannot be set back".to_owned())
+            Err("A running sleep timer cannot be taken back".to_owned())
         );
     }
 
