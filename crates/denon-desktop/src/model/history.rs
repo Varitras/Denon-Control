@@ -43,7 +43,7 @@ pub struct Change {
     /// on; that read is forgotten once its window closes, the history row stays.
     pub distance_unit: Option<DistanceUnit>,
     /// The speaker preset active when the change was filed: each preset holds its own speaker
-    /// setup, so its values are no values of the other one.
+    /// setup, so an undo must not write into another one.
     pub speaker_preset: Option<SpeakerPreset>,
 }
 
@@ -333,6 +333,10 @@ impl History {
         if let Some(reason) = undo_blocker(entry) {
             return UndoPlan::Blocked(reason);
         }
+        // The preset is known without a read, so a read it would refuse anyway is not started.
+        if on_other_speaker_preset(entry, model) {
+            return UndoPlan::Blocked(Text::HistoryReasonOtherSpeakerSetup);
+        }
         let words = Words {
             language,
             scale,
@@ -351,12 +355,7 @@ impl History {
             {
                 return UndoPlan::Read(read_for(list));
             }
-            if other_speaker_setup(
-                model,
-                &change.key,
-                change.speaker_preset,
-                change.distance_unit,
-            ) {
+            if other_distance_unit(model, &change.key, change.distance_unit) {
                 return UndoPlan::Blocked(Text::HistoryReasonOtherSpeakerSetup);
             }
             let now = undo_now(model, &change.key);
@@ -468,6 +467,8 @@ pub fn other_speaker_setup(
     other_speaker_preset(model, key, preset) || other_distance_unit(model, key, distance_unit)
 }
 
+/// A preset unknown when the change was filed and known now blocks too: nothing tells that it
+/// was the same one.
 fn other_speaker_preset(
     model: &DeviceModel,
     key: &GroupKey,
@@ -484,6 +485,14 @@ fn other_distance_unit(
 ) -> bool {
     let is_distance = matches!(key, GroupKey::Control(ControlId::SpeakerDistance(_)));
     is_distance && model.distance_unit() != distance_unit
+}
+
+fn on_other_speaker_preset(entry: &Entry, model: &DeviceModel) -> bool {
+    entry
+        .changes
+        .iter()
+        .filter(|change| is_reversible(&change.restore))
+        .any(|change| other_speaker_preset(model, &change.key, change.speaker_preset))
 }
 
 fn is_reversible(restore: &Restore) -> bool {
@@ -663,7 +672,7 @@ impl Words<'_> {
     }
 
     fn undo_availability(&self, entry: &Entry) -> Result<(), String> {
-        let reason = undo_blocker(entry).or_else(|| self.other_speaker_setup(entry));
+        let reason = undo_blocker(entry).or_else(|| self.speaker_setup_blocker(entry));
         match reason {
             Some(reason) => Err(self.tr(reason)),
             None => Ok(()),
@@ -673,17 +682,14 @@ impl Words<'_> {
     /// The row tells what the undo's plan refuses as far as it is known before the read: the
     /// preset is always reported, the distance unit only by the last speaker setup read still
     /// kept.
-    fn other_speaker_setup(&self, entry: &Entry) -> Option<Text> {
+    fn speaker_setup_blocker(&self, entry: &Entry) -> Option<Text> {
         let unit_known = self.model.distance_unit().is_some();
-        let other = entry
+        let other_unit = entry
             .changes
             .iter()
             .filter(|change| is_reversible(&change.restore))
-            .any(|change| {
-                let other_unit = other_distance_unit(self.model, &change.key, change.distance_unit);
-                other_speaker_preset(self.model, &change.key, change.speaker_preset)
-                    || (unit_known && other_unit)
-            });
+            .any(|change| other_distance_unit(self.model, &change.key, change.distance_unit));
+        let other = on_other_speaker_preset(entry, self.model) || (unit_known && other_unit);
         other.then_some(Text::HistoryReasonOtherSpeakerSetup)
     }
 

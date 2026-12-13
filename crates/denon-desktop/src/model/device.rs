@@ -398,6 +398,7 @@ impl DeviceModel {
         self.speaker_layout().map(|layout| layout.unit)
     }
 
+    /// The active speaker preset; `None` on a receiver without presets or before it reported.
     pub fn speaker_preset(&self) -> Option<SpeakerPreset> {
         match self
             .state
