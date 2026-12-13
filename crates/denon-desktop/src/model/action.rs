@@ -412,6 +412,8 @@ pub enum Refusal {
     Unsupported,
     /// HEOS needs a signed-in account; the user signs in in the HEOS app.
     SignedOut,
+    /// The favourite's place holds another one now; the user chooses again from a fresh list.
+    FavouriteMoved,
     Other,
 }
 
@@ -428,6 +430,7 @@ impl From<&Error> for Refusal {
             Error::DeviceReported(_) => Self::DeviceReported,
             Error::Unsupported(_) => Self::Unsupported,
             Error::HeosSignedOut(_) => Self::SignedOut,
+            Error::FavouriteMoved(_) => Self::FavouriteMoved,
             _ => Self::Other,
         }
     }

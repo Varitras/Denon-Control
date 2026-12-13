@@ -93,6 +93,7 @@ impl Notice {
             Self::Refused(Refusal::DeviceReported) => Text::NoticeDeviceReported,
             Self::Refused(Refusal::Unsupported) => Text::NoticeUnsupported,
             Self::Refused(Refusal::SignedOut) => Text::SignInHeos,
+            Self::Refused(Refusal::FavouriteMoved) => Text::NoticeFavouriteMoved,
             Self::Refused(Refusal::Other) => Text::NoticeFailed,
             Self::Unconfirmed => Text::ReceiverDidNotConfirm,
             Self::DiracNotTaken => Text::ReceiverDidNotTakeDirac,
@@ -1596,6 +1597,9 @@ impl DeviceModel {
         if changed_favourites {
             self.favourites_change = None;
             self.library_reread = result.is_ok();
+        }
+        if matches!(result, Err(Error::FavouriteMoved(_))) {
+            self.library_reread = true;
         }
         let recording = self.recordings.remove(&request_id);
         let Some(control) = self.pending.answer(request_id) else {

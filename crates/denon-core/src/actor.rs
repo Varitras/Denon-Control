@@ -42,7 +42,7 @@ use crate::connection::{
     BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
 };
 use crate::error::Error;
-use crate::heos_link::{BrowseAnswer, HEOS_PORT};
+use crate::heos_link::{BrowseAnswer, HEOS_PORT, require_favourite_in_place};
 use crate::http::{DEVICE_INFO_PORT, DIRAC_PORT, WEB_CONTROL_HTTP_PORT, WEB_CONTROL_HTTPS_PORT};
 use crate::queue::{CommandQueue, Priority, QueuedCommand};
 use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
@@ -658,7 +658,8 @@ impl ReceiverHandle {
     }
 
     /// Starts a favourite, history entry or playlist; refused off the HEOS source like
-    /// `control_playback`.
+    /// `control_playback`, and with `Error::FavouriteMoved` when the favourite's place holds
+    /// another one now.
     pub async fn play_library_item(&self, item: &LibraryItem) -> Result<(), Error> {
         self.require_heos_source().await?;
         let request = LibraryRequest::Play(item.clone());
@@ -666,8 +667,13 @@ impl ReceiverHandle {
     }
 
     /// Switches the main zone to the HEOS source and plays `item` once the receiver confirmed
-    /// the switch; an unconfirmed switch plays nothing.
+    /// the switch; an unconfirmed switch plays nothing, and neither does a favourite whose place
+    /// holds another one now, which is checked before switching too.
     pub async fn select_source_and_play(&self, item: &LibraryItem) -> Result<(), Error> {
+        if item.ids.preset.is_some() {
+            let favourites = self.read_library(LibrarySection::Favourites).await?;
+            require_favourite_in_place(&favourites, item)?;
+        }
         let switch = Command::SelectSource {
             zone: Zone::Main,
             source: Source::Known(KnownSource::Network),

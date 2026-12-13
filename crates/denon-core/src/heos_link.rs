@@ -9,12 +9,12 @@ use std::time::Duration;
 use denon_protocol::{
     BrowsePage, BrowseRequest, ENABLE_CHANGE_EVENTS, GET_MUSIC_SOURCES_COMMAND,
     GET_NOW_PLAYING_COMMAND, GET_PLAY_MODE_COMMAND, GET_PLAY_STATE_COMMAND, GET_PLAYERS_COMMAND,
-    HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, LibraryPage, LibraryRequest, LibrarySection,
-    MediaKind, MusicSource, MusicSources, NowPlaying, PLAYER_ID_KEY, PlayMode, PlayState,
-    PlaybackCommand, QueueCommand, QueuePage, REGISTER_FOR_CHANGE_EVENTS_COMMAND, SearchCriterion,
-    heos_browse_page, heos_library_page, heos_music_source_list, heos_music_sources,
-    heos_now_playing, heos_play_mode, heos_play_state, heos_players, heos_queue,
-    heos_search_criteria, heos_search_page, parse_heos_line, queue_page_request,
+    HEOS_SCHEME, HeosMessage, HeosPlayer, HeosResult, LibraryItem, LibraryPage, LibraryRequest,
+    LibrarySection, MediaKind, MusicSource, MusicSources, NowPlaying, PLAYER_ID_KEY, PlayMode,
+    PlayState, PlaybackCommand, QueueCommand, QueuePage, REGISTER_FOR_CHANGE_EVENTS_COMMAND,
+    SearchCriterion, heos_browse_page, heos_library_page, heos_music_source_list,
+    heos_music_sources, heos_now_playing, heos_play_mode, heos_play_state, heos_players,
+    heos_queue, heos_search_criteria, heos_search_page, parse_heos_line, queue_page_request,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -221,6 +221,12 @@ impl HeosLink {
         if *request == LibraryRequest::AddFavourite {
             self.require_station().await?;
         }
+        if let LibraryRequest::Play(item) = request
+            && item.ids.preset.is_some()
+        {
+            let favourites = self.library_page(LibrarySection::Favourites).await?;
+            require_favourite_in_place(&favourites, item)?;
+        }
         let request = request.request(self.own_player_id()?);
         self.request(&request).await.map(drop)
     }
@@ -391,6 +397,20 @@ impl HeosLink {
         parse_heos_line(&String::from_utf8_lossy(&bytes))
             .map_err(|error| Error::Connection(format!("HEOS sent an unreadable line: {error}")))
     }
+}
+
+/// `play_preset` names a place, so the place is checked against a fresh read right before.
+pub(crate) fn require_favourite_in_place(
+    favourites: &LibraryPage,
+    item: &LibraryItem,
+) -> Result<(), Error> {
+    if favourites.holds_favourite(item) {
+        return Ok(());
+    }
+    Err(Error::FavouriteMoved(format!(
+        "{} is no longer at its place in the favourites",
+        item.name
+    )))
 }
 
 #[cfg(test)]

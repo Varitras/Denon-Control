@@ -179,6 +179,7 @@ texts! {
     NoticeUnsupported => ("Vom Receiver nicht unterstützt", "Not supported by the receiver"),
     NoticeFailed => ("Anfrage fehlgeschlagen", "Request failed"),
     NoticeUnreachable => ("Receiver nicht erreichbar", "Receiver not reachable"),
+    NoticeFavouriteMoved => ("Die Favoriten haben sich geändert – bitte neu wählen.", "The favourites changed – choose again."),
     SettingsUnreadable => ("Die gespeicherten Einstellungen konnten nicht gelesen werden.", "The saved settings could not be read."),
     SetUpAgain => ("Neu einrichten", "Set up again"),
     SetupBackupFailed => ("Die alten Einstellungen konnten nicht gesichert werden.", "The old settings could not be saved as a backup."),
