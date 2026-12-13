@@ -593,6 +593,8 @@ fn footer(
     });
     ui.add_space(SECTION_GAP);
     ui.horizontal(|ui| {
+        let again = egui::Button::new(tr(language, Text::InputsReadAgain));
+        let _ = ui.add_enabled(window.can_read_again(online), again);
         let can_reset = page.is_some() && online && !applying;
         let assignment = egui::Button::new(tr(language, Text::InputsAssignmentDefaults));
         if ui.add_enabled(can_reset, assignment).clicked() {

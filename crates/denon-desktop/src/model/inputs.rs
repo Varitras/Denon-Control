@@ -712,6 +712,14 @@ impl InputWindow {
         !plan.actions.is_empty() || !plan.stale.is_empty()
     }
 
+    /// Whether the window may read the receiver again.
+    pub fn can_read_again(&self, _online: bool) -> bool {
+        false
+    }
+
+    /// The window starts a read of its own.
+    pub fn read_again(&mut self, _reads_started: u64) {}
+
     /// The user asked to close: while Apply sends, the Stop question opens, with edits not
     /// applied the Discard question; returns whether the window closes now.
     pub fn ask_to_close(&mut self) -> bool {
@@ -1439,6 +1447,44 @@ mod tests {
         source_mut(&mut changed, AUX2).level = Some(-4);
         let changed = input_rows(&changed, Some(&page()));
         assert!(window.can_apply(&changed, true), "reports the change");
+    }
+
+    /// The button's own read replaces what the window shows, but not its draft.
+    #[test]
+    fn read_again_owns_only_newer_answers_and_keeps_the_draft() {
+        let mut window = held_level();
+        assert!(window.owns(2));
+        window.read_again(2);
+        assert!(!window.owns(2), "the old answer is not the new read's");
+        assert!(window.owns(3));
+        assert_eq!(
+            window.draft.as_ref().map(InputDraft::changes_count),
+            Some(1),
+            "draft kept"
+        );
+        window.follow(3, &input_rows(&state(), Some(&page())));
+        let draft = window.draft.as_ref().expect("a draft");
+        assert_eq!(
+            draft
+                .plan(&input_rows(&state(), Some(&page())))
+                .actions
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn read_again_is_off_while_applying_asking_or_offline() {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &rows);
+        assert!(window.can_read_again(true));
+        assert!(!window.can_read_again(false), "offline");
+        window.question = Some(InputQuestion::Discard);
+        assert!(!window.can_read_again(true), "question open");
+        window.question = None;
+        let window = applying(&[(AUX2, InputValue::Level(2))]);
+        assert!(!window.can_read_again(true), "applying");
     }
 
     #[test]

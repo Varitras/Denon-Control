@@ -7924,6 +7924,7 @@ fn closing_with_changes_asks_first() {
     let mut harness = harness(vec![with_inputs(true)], WIDE);
     open_inputs(&mut harness);
     type_name(&mut harness, "AUX2", "Player");
+    assert!(!read_again_button(&harness).accesskit_node().is_disabled());
     harness.get_by_label(english(Text::Cancel)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(
@@ -8416,6 +8417,167 @@ fn apply_is_disabled_while_every_change_is_held() {
     assert!(
         !apply.accesskit_node().is_disabled(),
         "sendable once the read answered the names"
+    );
+}
+
+fn read_again_button<'a>(harness: &'a Harness<'_, Fixture>) -> egui_kittest::Node<'a> {
+    harness.get_by_label(english(Text::InputsReadAgain))
+}
+
+/// A held edit waited for a reconnect, because nothing in the window could read again.
+#[test]
+fn read_again_reads_again_and_a_held_edit_becomes_sendable() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    let _ = harness
+        .state_mut()
+        .dashboard
+        .take_input_setup_read_request();
+    type_name(&mut harness, "AUX2", "Player");
+    answer_inputs_without(&mut harness, &[QueryTarget::SourceNames]);
+    assert!(
+        harness
+            .get_by_label(english(Text::Apply))
+            .accesskit_node()
+            .is_disabled(),
+        "held: nothing to send"
+    );
+    assert!(!read_again_button(&harness).accesskit_node().is_disabled());
+    read_again_button(&harness).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness
+            .state_mut()
+            .dashboard
+            .take_input_setup_read_request(),
+        Some(LIVING_ROOM.to_owned()),
+        "the same read the window starts with"
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsReading))
+            .is_some(),
+        "reading"
+    );
+    answer_inputs_without(&mut harness, &[]);
+    assert!(
+        !harness
+            .get_by_label(english(Text::Apply))
+            .accesskit_node()
+            .is_disabled(),
+        "sendable once the read answered the names"
+    );
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let sent: Vec<Action> = harness
+        .state_mut()
+        .actions
+        .drain(..)
+        .map(|(_, action)| action)
+        .collect();
+    assert_eq!(
+        sent,
+        [Action::SetSourceValue {
+            source: KnownSource::Aux2,
+            value: InputValue::Name("Player".to_owned()),
+        }]
+    );
+}
+
+/// The read the button starts replaced the draft, so edits typed before it were lost.
+#[test]
+fn the_draft_is_kept_across_read_again() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    type_name(&mut harness, "CD", "Disc");
+    let _ = harness
+        .state_mut()
+        .dashboard
+        .take_input_setup_read_request();
+    read_again_button(&harness).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .state_mut()
+            .dashboard
+            .take_input_setup_read_request()
+            .is_some(),
+        "reads again"
+    );
+    let model = &mut harness.state_mut().devices[0];
+    model.state.sources.get_mut("CD").expect("CD").name = Some("Compact".to_owned());
+    answer_inputs_without(&mut harness, &[]);
+    let value = |harness: &Harness<'_, Fixture>, source: &str| {
+        harness
+            .get_by_label(&field(source, Text::InputsName))
+            .accesskit_node()
+            .value()
+    };
+    assert_eq!(value(&harness, "AUX2").as_deref(), Some("Player"), "kept");
+    assert_eq!(value(&harness, "CD").as_deref(), Some("Compact"), "changed");
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsChangedOnReceiver))
+            .is_some()
+    );
+    assert!(harness.query_by_label("1 change").is_some());
+}
+
+#[test]
+fn read_again_is_off_while_applying() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    assert!(!read_again_button(&harness).accesskit_node().is_disabled());
+    type_name(&mut harness, "AUX2", "Player");
+    type_name(&mut harness, "CD", "Disc");
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.step();
+    assert!(read_again_button(&harness).accesskit_node().is_disabled());
+}
+
+#[test]
+fn read_again_is_off_while_a_question_is_open() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    type_name(&mut harness, "AUX2", "Player");
+    assert!(!read_again_button(&harness).accesskit_node().is_disabled());
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsDiscardQuestion))
+            .is_some()
+    );
+    assert!(read_again_button(&harness).accesskit_node().is_disabled());
+}
+
+#[test]
+fn read_again_is_off_while_offline() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_inputs(&mut harness);
+    assert!(!read_again_button(&harness).accesskit_node().is_disabled());
+    let lost = || -> Snapshot { unreachable!("connection events carry no state") };
+    let model = &mut harness.state_mut().devices[0];
+    model.apply(&Event::Connection(ConnectionState::Disconnected), lost);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(read_again_button(&harness).accesskit_node().is_disabled());
+}
+
+#[test]
+fn read_again_is_not_offered_while_the_window_reads() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    harness.get_by_label(english(Text::Inputs)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsReading))
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsReadAgain))
+            .is_none()
     );
 }
 

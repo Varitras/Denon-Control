@@ -290,6 +290,7 @@ texts! {
     SetupNotRead => ("nicht gelesen", "not read"),
     Inputs => ("Eingänge…", "Inputs…"),
     InputsReading => ("Eingänge werden gelesen…", "Reading the inputs…"),
+    InputsReadAgain => ("Neu lesen", "Read again"),
     InputsUnavailable => ("Die Eingänge konnten nicht gelesen werden.", "The inputs could not be read."),
     InputsSource => ("Quelle", "Source"),
     InputsName => ("Name", "Name"),
