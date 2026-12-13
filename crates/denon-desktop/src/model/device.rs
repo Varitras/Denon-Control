@@ -7,18 +7,20 @@ use std::time::SystemTime;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
-    Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, InputSetupRead, KnownSoundMode,
-    KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
+    DistanceUnit, Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, InputSetupRead,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
     MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal,
-    ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerSetupRead,
-    Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_directly_settable, menu_sound_mode,
-    selection_deadline,
+    ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerPreset,
+    SpeakerSetupRead, Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_directly_settable,
+    menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
-use super::history::{Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, undo_now};
+use super::history::{
+    Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, other_speaker_setup, undo_now,
+};
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
     source_restore,
@@ -388,6 +390,23 @@ impl DeviceModel {
         match &self.speaker_setup_details {
             Some(SpeakerSetupDetails::Read(read)) => read.layout.as_ref(),
             None | Some(SpeakerSetupDetails::Reading | SpeakerSetupDetails::Failed) => None,
+        }
+    }
+
+    /// The unit of the distances, from the last speaker setup read.
+    pub fn distance_unit(&self) -> Option<DistanceUnit> {
+        self.speaker_layout().map(|layout| layout.unit)
+    }
+
+    pub fn speaker_preset(&self) -> Option<SpeakerPreset> {
+        match self
+            .state
+            .device
+            .details
+            .get(&DeviceDetailKind::SpeakerPreset)
+        {
+            Some(DeviceDetail::SpeakerPreset(preset)) => Some(*preset),
+            _ => None,
         }
     }
 
@@ -887,17 +906,23 @@ impl DeviceModel {
         };
         let before_write = before_write.clone().map(Reported::SourceValue);
         decided
+            .values
             .iter()
             .any(|(decided_key, value)| decided_key == key && *value == before_write)
     }
 
-    /// Whether the value of `key` differs from the one the undo was decided on. A change the
-    /// decision did not compare is not held.
+    /// Whether the value of `key` differs from the one the undo was decided on, or now belongs
+    /// to another speaker setup. A change the decision did not compare is not held.
     fn changed_since_decided(&self, decided: &DecidedValues, key: &GroupKey) -> bool {
-        decided
+        let Some((_, value)) = decided
+            .values
             .iter()
             .find(|(decided_key, _)| decided_key == key)
-            .is_some_and(|(_, value)| undo_now(self, key) != *value)
+        else {
+            return false;
+        };
+        undo_now(self, key) != *value
+            || other_speaker_setup(self, key, decided.speaker_preset, decided.distance_unit)
     }
 
     /// The next action of an undo whose previous action is confirmed; the caller sends it and
@@ -1219,10 +1244,7 @@ impl DeviceModel {
         }
         let key = group_key(action);
         let is_distance = matches!(action, Action::SpeakerDistance { .. });
-        let distance_unit = self
-            .speaker_layout()
-            .map(|layout| layout.unit)
-            .filter(|_| is_distance);
+        let distance_unit = self.distance_unit().filter(|_| is_distance);
         let (before, restore) = match self.value_before_own_write(origin, action) {
             Some((source, value)) => (
                 value.clone().map(Reported::SourceValue),
@@ -1239,6 +1261,7 @@ impl DeviceModel {
             before,
             after: None,
             distance_unit,
+            speaker_preset: self.speaker_preset(),
         };
         Recording {
             change,
@@ -1405,6 +1428,7 @@ impl DeviceModel {
                 before: awaited.before.map(Reported::SourceValue),
                 after: Some(Reported::SourceValue(value)),
                 distance_unit: None,
+                speaker_preset: None,
             };
             self.history.add_moved(awaited.entry, change);
         }
@@ -3900,7 +3924,7 @@ mod tests {
     }
 
     fn start(model: &mut DeviceModel, entry: u64, actions: Vec<Action>) -> RequestId {
-        match model.start_undo(entry, actions, Vec::new(), 5.0, CLOCK, false) {
+        match model.start_undo(entry, actions, DecidedValues::default(), 5.0, CLOCK, false) {
             Some(Outcome::Send(_, request)) => request,
             other => panic!("expected a send, got {other:?}"),
         }
@@ -4368,6 +4392,7 @@ mod tests {
             before: reported(&model, &group_key(&level(3))),
             after: sent_value(&level(3)),
             distance_unit: None,
+            speaker_preset: None,
         };
         assert_eq!(change.restore, Restore::Set(vec![level(0)]));
         let id = model
@@ -4959,7 +4984,14 @@ mod tests {
             plan(&model, id, false),
             UndoPlan::Blocked(Text::HistoryNotConnected)
         );
-        let outcome = model.start_undo(id, vec![unmute()], Vec::new(), 5.0, CLOCK, false);
+        let outcome = model.start_undo(
+            id,
+            vec![unmute()],
+            DecidedValues::default(),
+            5.0,
+            CLOCK,
+            false,
+        );
         assert_eq!(outcome, Some(Outcome::Dropped));
         assert!(!model.history().entry(id).unwrap().undone);
     }
@@ -5003,7 +5035,7 @@ mod tests {
         model.state.main.volume = Some(volume(-10.0));
         let loud = vec![set_main_volume(5.0)];
         assert_eq!(plan(&model, id, false), UndoPlan::Send(loud.clone()));
-        let outcome = model.start_undo(id, loud, Vec::new(), 5.0, CLOCK, false);
+        let outcome = model.start_undo(id, loud, DecidedValues::default(), 5.0, CLOCK, false);
         assert_eq!(outcome, Some(Outcome::Refused));
         assert!(matches!(
             model.notice(),
@@ -5014,7 +5046,14 @@ mod tests {
         let mut model = online_model();
         let id = muted_entry(&mut model);
         send(&mut model, &unmute(), 4.0);
-        let outcome = model.start_undo(id, vec![unmute()], Vec::new(), 5.0, CLOCK, false);
+        let outcome = model.start_undo(
+            id,
+            vec![unmute()],
+            DecidedValues::default(),
+            5.0,
+            CLOCK,
+            false,
+        );
         assert_eq!(outcome, Some(Outcome::Dropped));
         assert_eq!(model.history().newest_to_undo(), Some(id));
         assert_eq!(entries(&model).len(), 1);
@@ -5029,7 +5068,7 @@ mod tests {
         let outcome = model.start_undo(
             id,
             vec![set_main_volume(-35.0)],
-            Vec::new(),
+            DecidedValues::default(),
             1.01,
             CLOCK,
             false,
@@ -5231,7 +5270,7 @@ mod tests {
         model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
         assert_eq!(plan(&model, id, false), UndoPlan::Send(Vec::new()));
         assert_eq!(
-            model.start_undo(id, Vec::new(), Vec::new(), 15.0, CLOCK, false),
+            model.start_undo(id, Vec::new(), DecidedValues::default(), 15.0, CLOCK, false),
             None
         );
         assert!(model.history().entry(id).unwrap().undone);
@@ -5262,7 +5301,7 @@ mod tests {
         let outcome = model.start_undo(
             id,
             vec![set_main_volume(-35.0)],
-            Vec::new(),
+            DecidedValues::default(),
             1.06,
             CLOCK,
             false,

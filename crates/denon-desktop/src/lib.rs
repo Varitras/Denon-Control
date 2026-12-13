@@ -185,7 +185,7 @@ impl HeldAction {
             origin,
             question,
             confirm,
-            decided: Vec::new(),
+            decided: DecidedValues::default(),
         }
     }
 }

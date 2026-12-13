@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 use denon_core::{
     AutoStandby, CrossoverSetting, DeviceDetail, DimmerLevel, DistanceUnit, InputField,
-    QueryTarget, SpeakerSetupKind, Zone, Zone2Setting, Zone2SettingKind,
+    QueryTarget, SpeakerPreset, SpeakerSetupKind, Zone, Zone2Setting, Zone2SettingKind,
 };
 
 use super::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
@@ -42,6 +42,9 @@ pub struct Change {
     /// The unit of a distance's raw values, from the speaker setup read the change was made
     /// on; that read is forgotten once its window closes, the history row stays.
     pub distance_unit: Option<DistanceUnit>,
+    /// The speaker preset active when the change was filed: each preset holds its own speaker
+    /// setup, so its values are no values of the other one.
+    pub speaker_preset: Option<SpeakerPreset>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,8 +87,14 @@ pub enum UndoPlan {
     Blocked(Text),
 }
 
-/// The value each change of an undo was compared against when the undo was decided.
-pub type DecidedValues = Vec<(GroupKey, Option<Reported>)>;
+/// What an undo was decided on, compared again right before each change goes out.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DecidedValues {
+    /// The value each change was compared against.
+    pub values: Vec<(GroupKey, Option<Reported>)>,
+    pub speaker_preset: Option<SpeakerPreset>,
+    pub distance_unit: Option<DistanceUnit>,
+}
 
 /// The read that brings the receiver's current values of a setup window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -342,6 +351,14 @@ impl History {
             {
                 return UndoPlan::Read(read_for(list));
             }
+            if other_speaker_setup(
+                model,
+                &change.key,
+                change.speaker_preset,
+                change.distance_unit,
+            ) {
+                return UndoPlan::Blocked(Text::HistoryReasonOtherSpeakerSetup);
+            }
             let now = undo_now(model, &change.key);
             // The receiver drops a set of the value it has, so the undo would never go out.
             let already_back = now.is_some() && now == change.before;
@@ -370,14 +387,19 @@ impl History {
     /// undo decided on it, so each change is compared again right before it goes out.
     pub fn undo_decided(&self, id: u64, model: &DeviceModel) -> DecidedValues {
         let Some(entry) = self.entry(id) else {
-            return Vec::new();
+            return DecidedValues::default();
         };
-        entry
+        let values = entry
             .changes
             .iter()
             .filter(|change| is_reversible(&change.restore))
             .map(|change| (change.key, undo_now(model, &change.key)))
-            .collect()
+            .collect();
+        DecidedValues {
+            values,
+            speaker_preset: model.speaker_preset(),
+            distance_unit: model.distance_unit(),
+        }
     }
 
     /// Newest first, worded in `language` from the typed changes.
@@ -431,6 +453,37 @@ impl History {
 pub fn undo_now(model: &DeviceModel, key: &GroupKey) -> Option<Reported> {
     let answered = read_list(key).is_none_or(|list| model.setup_list_answered(list));
     reported(model, key).filter(|_| answered)
+}
+
+/// Whether a speaker setup value of `key`, known while `preset` was active and its distances
+/// were in `distance_unit`, belongs to another setup now: another preset holds another
+/// calibration, and a distance's raw number means another length in another unit. Two unknown
+/// presets are a receiver without presets.
+pub fn other_speaker_setup(
+    model: &DeviceModel,
+    key: &GroupKey,
+    preset: Option<SpeakerPreset>,
+    distance_unit: Option<DistanceUnit>,
+) -> bool {
+    other_speaker_preset(model, key, preset) || other_distance_unit(model, key, distance_unit)
+}
+
+fn other_speaker_preset(
+    model: &DeviceModel,
+    key: &GroupKey,
+    preset: Option<SpeakerPreset>,
+) -> bool {
+    let is_speaker_setup = matches!(read_list(key), Some(QueryTarget::SpeakerSetup(_)));
+    is_speaker_setup && model.speaker_preset() != preset
+}
+
+fn other_distance_unit(
+    model: &DeviceModel,
+    key: &GroupKey,
+    distance_unit: Option<DistanceUnit>,
+) -> bool {
+    let is_distance = matches!(key, GroupKey::Control(ControlId::SpeakerDistance(_)));
+    is_distance && model.distance_unit() != distance_unit
 }
 
 fn is_reversible(restore: &Restore) -> bool {
@@ -610,10 +663,28 @@ impl Words<'_> {
     }
 
     fn undo_availability(&self, entry: &Entry) -> Result<(), String> {
-        match undo_blocker(entry) {
+        let reason = undo_blocker(entry).or_else(|| self.other_speaker_setup(entry));
+        match reason {
             Some(reason) => Err(self.tr(reason)),
             None => Ok(()),
         }
+    }
+
+    /// The row tells what the undo's plan refuses as far as it is known before the read: the
+    /// preset is always reported, the distance unit only by the last speaker setup read still
+    /// kept.
+    fn other_speaker_setup(&self, entry: &Entry) -> Option<Text> {
+        let unit_known = self.model.distance_unit().is_some();
+        let other = entry
+            .changes
+            .iter()
+            .filter(|change| is_reversible(&change.restore))
+            .any(|change| {
+                let other_unit = other_distance_unit(self.model, &change.key, change.distance_unit);
+                other_speaker_preset(self.model, &change.key, change.speaker_preset)
+                    || (unit_known && other_unit)
+            });
+        other.then_some(Text::HistoryReasonOtherSpeakerSetup)
     }
 
     /// "Volume Main zone: now -20.0 dB, after the change -28.0 dB".
@@ -860,6 +931,7 @@ mod tests {
             before: Some(Reported::Volume(volume(before))),
             after: Some(Reported::Volume(volume(after))),
             distance_unit: None,
+            speaker_preset: None,
         }
     }
 
@@ -878,6 +950,7 @@ mod tests {
             before: Some(Reported::Flag(!muted)),
             after: Some(Reported::Flag(muted)),
             distance_unit: None,
+            speaker_preset: None,
         }
     }
 
@@ -897,6 +970,7 @@ mod tests {
             before: Some(Reported::Level(level(0.0))),
             after: Some(Reported::Level(level(0.5))),
             distance_unit: None,
+            speaker_preset: None,
         }
     }
 

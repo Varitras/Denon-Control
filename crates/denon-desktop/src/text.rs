@@ -561,6 +561,7 @@ texts! {
     HistoryReasonUnknown => ("Der vorherige Wert ist unbekannt", "The previous value is unknown"),
     HistoryReasonSleepRunning => ("Ein laufender Einschlaf-Timer lässt sich nicht zurücknehmen", "A running sleep timer cannot be taken back"),
     HistoryReasonUndone => ("Rückgängig gemacht", "Undone"),
+    HistoryReasonOtherSpeakerSetup => ("Inzwischen ist ein anderer Lautsprecher-Preset oder eine andere Abstandseinheit aktiv", "Another speaker preset or distance unit is active now"),
     HistoryUndoPrefix => ("Rückgängig: ", "Undo: "),
     HistorySystemPower => ("Receiver Ein/Aus", "Receiver power"),
     HistoryValueUnknown => ("–", "–"),
