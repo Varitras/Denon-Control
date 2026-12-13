@@ -27,6 +27,7 @@ use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Key, Modifiers, Role, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use tokio::io::AsyncWriteExt;
 use tokio::net::UdpSocket;
 use tokio::sync::{Notify, mpsc};
 
@@ -49,6 +50,8 @@ const ZERO_DECIBEL_LINE: &str = "MV80";
 /// test once looked for `MV805`, which a step never sends).
 const STEP_UP_LINE: &str = "MVUP";
 const STEP_UP_LABEL: &str = "+";
+/// Positions computed from the same row agree to within this.
+const SAME_LINE: f32 = 1.0;
 
 fn english(text: Text) -> &'static str {
     tr(Language::English, text)
@@ -1549,4 +1552,166 @@ async fn while_the_stop_question_is_open() {
         after <= before + MOST_IN_FLIGHT,
         "{before} names before the pause, {after} after, of {edits}"
     );
+}
+
+/// The lines the receiver got since the first `skip` ones.
+fn lines_since(simulator: &SimulatedReceiver, skip: usize) -> Vec<String> {
+    simulator
+        .sent_lines()
+        .into_iter()
+        .skip(skip)
+        .map(|(_, line)| line)
+        .collect()
+}
+
+/// Sets `line` on the receiver as a second control would, over its own connection.
+async fn set_from_another_control(running: &Running, line: &str) {
+    let mut other = tokio::net::TcpStream::connect(running.simulator.telnet_address())
+        .await
+        .expect("a second connection");
+    other
+        .write_all(format!("{line}\r").as_bytes())
+        .await
+        .expect("the set");
+    tokio::time::sleep(QUIET).await;
+}
+
+/// Presses Ctrl+Z and answers each question with "Undo anyway" until the lines the receiver got
+/// since are `done`; returns how often it asked and those lines. Stops answering after a few
+/// rounds, so an undo that keeps asking ends the wait.
+async fn undo_anyway_until(
+    running: &mut Running,
+    done: impl Fn(&[String]) -> bool,
+) -> (usize, Vec<String>) {
+    const MOST_QUESTIONS: usize = 3;
+    let before = running.simulator.sent_lines().len();
+    running
+        .harness
+        .key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    let deadline = Instant::now() + WAIT_DEADLINE;
+    let mut questions = 0;
+    while Instant::now() < deadline && questions <= MOST_QUESTIONS {
+        running.harness.step();
+        if done(&lines_since(&running.simulator, before)) {
+            break;
+        }
+        if running
+            .harness
+            .query_by_label(english(Text::HistoryUndoAnyway))
+            .is_some()
+        {
+            running
+                .harness
+                .get_by_label(english(Text::HistoryUndoAnyway))
+                .click();
+            questions += 1;
+            running.harness.run_steps(SETTLE_FRAMES);
+        }
+        let _ = tokio::time::timeout(WAIT_SLICE, running.wakes.recv()).await;
+    }
+    running.step_until_quiet().await;
+    (questions, lines_since(&running.simulator, before))
+}
+
+/// Whether one of `lines` is `line`; a name goes out padded with spaces.
+fn has_line(lines: &[String], line: &str) -> bool {
+    lines.iter().any(|sent| sent.trim_end() == line)
+}
+
+/// Another control renamed AUX2 after the rename: "Undo anyway" writes the old name instead of
+/// reading and asking again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn undo_anyway_of_a_name_changed_elsewhere_writes_it_back() {
+    const BACK: &str = "SSFUNAUX2 AUX2";
+    let mut running = Running::online().await;
+    rename_aux2(&mut running).await;
+    set_from_another_control(&running, "SSFUNAUX2 Other").await;
+    running.step_until_quiet().await;
+    let (questions, lines) = undo_anyway_until(&mut running, |lines| has_line(lines, BACK)).await;
+    running.harness.state_mut().close();
+    assert_eq!(questions, 1, "asked once: {:?}", name_writes(&lines));
+    assert!(has_line(&lines, BACK), "{:?}", name_writes(&lines));
+}
+
+/// Another control changed the front left distance after it was stepped: "Undo anyway" writes
+/// the distance before instead of reading and asking again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn undo_anyway_of_a_speaker_distance_changed_elsewhere_writes_it_back() {
+    const ROW: &str = "FL Distance";
+    const BACK: &str = "SSSDEFL 0000";
+    let mut running = Running::online().await;
+    running
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::SpeakerSetup))
+        .click();
+    running
+        .step_until(|harness| harness.query_by_label(ROW).is_some())
+        .await;
+    // The window grows and moves while the rest of the read arrives.
+    running.step_until_quiet().await;
+    running.harness.run_steps(SETTLE_FRAMES);
+    let row = running.harness.get_by_label(ROW).rect();
+    running
+        .harness
+        .get_all_by_label(STEP_UP_LABEL)
+        .find(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .expect("the distance's step up")
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running.step_until_quiet().await;
+    running.harness.get_by_label(english(Text::Close)).click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    assert!(running.harness.query_by_label(ROW).is_none(), "closed");
+    assert!(
+        has_line(&lines_since(&running.simulator, 0), "SSSDEFL 0001"),
+        "stepped"
+    );
+    set_from_another_control(&running, "SSSDEFL 0005").await;
+    running.step_until_quiet().await;
+    let (questions, lines) = undo_anyway_until(&mut running, |lines| has_line(lines, BACK)).await;
+    running.harness.state_mut().close();
+    let distances: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.starts_with("SSSDE"))
+        .collect();
+    assert_eq!(questions, 1, "asked once: {distances:?}");
+    assert!(has_line(&lines, BACK), "{distances:?}");
+}
+
+/// Whether `lines` hold a name of `source` other than `applied`: the name before is back.
+fn name_back(lines: &[String], source: &str, applied: &str) -> bool {
+    let prefix = format!("SSFUN{source} ");
+    name_writes(lines)
+        .iter()
+        .any(|line| line.starts_with(&prefix) && !line.ends_with(applied))
+}
+
+/// An Apply of two names is one entry: its undo reads once, asks nothing and writes both names
+/// back, instead of one read and one entry per name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn undo_of_two_applied_names_reads_once_and_writes_both_back() {
+    let mut running = Running::online().await;
+    show_inputs(&mut running).await;
+    let harness = &mut running.harness;
+    for (field, name) in [("AUX2 Name", "Player"), ("CD Name", "Disc")] {
+        harness.get_by_label(field).focus();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.get_by_label(field).type_text(name);
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    harness.get_by_label(english(Text::Apply)).click();
+    running
+        .step_until(|harness| harness.query_by_label("0 changes").is_some())
+        .await;
+    running.harness.get_by_label(english(Text::Cancel)).click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running.step_until_quiet().await;
+    let both_back =
+        |lines: &[String]| name_back(lines, "AUX2", "Player") && name_back(lines, "CD", "Disc");
+    let (questions, lines) = undo_anyway_until(&mut running, both_back).await;
+    running.harness.state_mut().close();
+    let reads = lines.iter().filter(|line| *line == "SSFUN ?").count();
+    assert_eq!(questions, 0, "nothing asked: {:?}", name_writes(&lines));
+    assert!(both_back(&lines), "{:?}", name_writes(&lines));
+    assert_eq!(reads, 1, "one read for one undo");
 }

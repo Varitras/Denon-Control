@@ -85,6 +85,11 @@ struct Fixture {
     /// Each undo the dashboard asked for, as the app hands it to the model: its device, its
     /// actions and what `start_undo` decided.
     undos: Vec<(String, Vec<Action>, Option<Outcome>)>,
+    /// The devices whose Inputs read the dashboard ended, each forgotten by its model as the app
+    /// does in the same frame.
+    input_setups_closed: Vec<String>,
+    /// The same for the speaker setup read.
+    speaker_setups_closed: Vec<String>,
     /// Each test's own state folder: the window remembers its tab there, and a shared folder
     /// would carry one test's tab into the next.
     _state_folder: Option<tempfile::TempDir>,
@@ -214,6 +219,8 @@ fn harness_in(
         requests: Vec::new(),
         confirms: false,
         undos: Vec::new(),
+        input_setups_closed: Vec::new(),
+        speaker_setups_closed: Vec::new(),
         _state_folder: None,
     };
     let mut harness = Harness::builder().with_size(size).build_ui_state(
@@ -255,6 +262,26 @@ fn harness_in(
                 if let Some(model) = model {
                     model.close_history_batch(token);
                 }
+            }
+            if let Some(device) = fixture.dashboard.take_input_setup_close() {
+                let model = fixture
+                    .devices
+                    .iter_mut()
+                    .find(|model| model.name == device);
+                if let Some(model) = model {
+                    model.forget_input_setup();
+                }
+                fixture.input_setups_closed.push(device);
+            }
+            if let Some(device) = fixture.dashboard.take_speaker_setup_close() {
+                let model = fixture
+                    .devices
+                    .iter_mut()
+                    .find(|model| model.name == device);
+                if let Some(model) = model {
+                    model.forget_speaker_setup();
+                }
+                fixture.speaker_setups_closed.push(device);
             }
         },
         fixture,
@@ -8333,7 +8360,7 @@ fn closing_the_window_ends_its_reads() {
     harness.get_by_label(english(Text::Cancel)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(
-        harness.state_mut().dashboard.take_input_setup_close(),
+        take_input_setup_close(&mut harness),
         Some(LIVING_ROOM.to_owned())
     );
 }
@@ -8900,6 +8927,17 @@ fn click_undo(harness: &mut Harness<'_, Fixture>, position: usize) {
 fn press_ctrl_z(harness: &mut Harness<'_, Fixture>) {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The device whose Inputs read ended since the last call; the harness already let its model
+/// forget the read, as the app does.
+fn take_input_setup_close(harness: &mut Harness<'_, Fixture>) -> Option<String> {
+    std::mem::take(&mut harness.state_mut().input_setups_closed).pop()
+}
+
+/// The same for the speaker setup read.
+fn take_speaker_setup_close(harness: &mut Harness<'_, Fixture>) -> Option<String> {
+    std::mem::take(&mut harness.state_mut().speaker_setups_closed).pop()
 }
 
 fn sent_undos(harness: &Harness<'_, Fixture>) -> Vec<(String, Vec<Action>)> {
@@ -9539,20 +9577,74 @@ fn history_undo_waiting_for_its_read_is_dropped_when_the_inputs_window_opens() {
     );
 }
 
-/// The undo's read was its own: once the undo went out nothing keeps the Inputs page read, or
-/// every reconnect would read it again.
+/// The receiver confirms the action the last undo sent.
+fn confirm_undo_sent(harness: &mut Harness<'_, Fixture>) {
+    let (_, _, outcome) = harness.state().undos.last().expect("an undo");
+    let request = outcome
+        .as_ref()
+        .and_then(Outcome::request)
+        .expect("the undo went out");
+    harness.state_mut().devices[0].on_result(request, Ok(()));
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The undo's read was its own: once the undo ended nothing keeps the Inputs page read, or
+/// every reconnect would read it again. Until then the undo compares its values against it.
 #[test]
 fn history_undo_of_a_source_value_does_not_leave_the_inputs_read_open() {
     let mut harness = harness(vec![with_unread_source_change()], WIDE);
     press_ctrl_z(&mut harness);
     let read = start_source_read(&mut harness);
-    assert_eq!(harness.state_mut().dashboard.take_input_setup_close(), None);
+    assert_eq!(take_input_setup_close(&mut harness), None);
     answer_source_read(&mut harness, read, 3);
     assert_eq!(sent_undos(&harness).len(), 1);
     assert_eq!(
-        harness.state_mut().dashboard.take_input_setup_close(),
+        take_input_setup_close(&mut harness),
+        None,
+        "still under way"
+    );
+    confirm_undo_sent(&mut harness);
+    assert_eq!(
+        take_input_setup_close(&mut harness),
         Some(LIVING_ROOM.to_owned())
     );
+}
+
+/// An Apply of two levels is one entry: after its read the undo sends the second level once the
+/// first is confirmed, instead of holding it as changed since.
+#[test]
+fn history_undo_of_two_source_values_sends_both_after_one_read() {
+    let mut model = with_inputs(true);
+    for source in [KnownSource::Aux2, KnownSource::Cd] {
+        let action = Action::SetSourceValue {
+            source,
+            value: InputValue::Level(3),
+        };
+        let request = model
+            .submit(&action, Origin::Batch(1), 0.0, CLOCK, false)
+            .request()
+            .expect("sent");
+        model
+            .state
+            .sources
+            .get_mut(source.token())
+            .expect("source")
+            .level = Some(3);
+        model.on_result(request, Ok(()));
+    }
+    model.close_history_batch(1);
+    let mut harness = harness(vec![model], WIDE);
+    press_ctrl_z(&mut harness);
+    let read = start_source_read(&mut harness);
+    answer_source_read(&mut harness, read, 3);
+    let (_, actions, first) = harness.state_mut().undos.pop().expect("an undo");
+    assert_eq!(actions.len(), 2);
+    let first = first.and_then(|outcome| outcome.request()).expect("sent");
+    let model = &mut harness.state_mut().devices[0];
+    model.on_result(first, Ok(()));
+    let next = model.next_undo(1.0, CLOCK, false);
+    assert!(next.is_some(), "the second level goes back too");
+    assert!(model.take_paused_undos().is_empty(), "nothing held");
 }
 
 /// The living room with the centre speaker's level turned from 0 to 1 dB; the speaker setup
@@ -9610,7 +9702,7 @@ fn history_undo_of_a_speaker_value_reads_first() {
     );
 }
 
-/// Same for the speaker setup: its read ends with the undo.
+/// Same for the speaker setup: its read ends once the undo ended.
 #[test]
 fn history_undo_of_a_speaker_value_does_not_leave_the_speaker_read_open() {
     let mut harness = harness(vec![with_unread_speaker_change()], WIDE);
@@ -9620,7 +9712,13 @@ fn history_undo_of_a_speaker_value_does_not_leave_the_speaker_read_open() {
     answer_speaker_read(&mut harness);
     assert_eq!(sent_undos(&harness).len(), 1);
     assert_eq!(
-        harness.state_mut().dashboard.take_speaker_setup_close(),
+        take_speaker_setup_close(&mut harness),
+        None,
+        "still under way"
+    );
+    confirm_undo_sent(&mut harness);
+    assert_eq!(
+        take_speaker_setup_close(&mut harness),
         Some(LIVING_ROOM.to_owned())
     );
 }
@@ -9738,7 +9836,7 @@ fn no_next_write_in_the_stop_confirmation_frame() {
     harness.get_by_label(english(Text::InputsStop)).click();
     confirm_first_name(&mut harness, &action, request);
     harness.step();
-    let closed = harness.state_mut().dashboard.take_input_setup_close();
+    let closed = take_input_setup_close(&mut harness);
     assert!(closed.is_some(), "closed");
     assert!(harness.state().actions.is_empty(), "nothing more sent");
 }
@@ -9817,14 +9915,6 @@ fn undos_after_leaving_inputs(left: InputsLeft) -> usize {
         .query_by_label(&field("CD", Text::InputsName))
         .is_some();
     assert_eq!(shown, matches!(left, InputsLeft::Asking), "{left:?}");
-    if harness
-        .state_mut()
-        .dashboard
-        .take_input_setup_close()
-        .is_some()
-    {
-        harness.state_mut().devices[0].forget_input_setup();
-    }
     press_ctrl_z(&mut harness);
     sent_undos(&harness).len()
 }
@@ -9941,10 +10031,7 @@ fn a_long_undo_question_keeps_its_buttons_in_the_smallest_window() {
 fn closing_the_speaker_setup_window_ends_its_reads() {
     let mut harness = harness(vec![with_speaker_setup(None)], WIDE);
     open_speaker_setup(&mut harness);
-    assert_eq!(
-        harness.state_mut().dashboard.take_speaker_setup_close(),
-        None
-    );
+    assert_eq!(take_speaker_setup_close(&mut harness), None);
     harness.get_by_label(english(Text::Close)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(
@@ -9952,7 +10039,7 @@ fn closing_the_speaker_setup_window_ends_its_reads() {
         "closed"
     );
     assert_eq!(
-        harness.state_mut().dashboard.take_speaker_setup_close(),
+        take_speaker_setup_close(&mut harness),
         Some(LIVING_ROOM.to_owned())
     );
 }
