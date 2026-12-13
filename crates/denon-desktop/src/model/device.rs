@@ -4106,6 +4106,230 @@ mod tests {
         assert_eq!(plan(&model, id, true), UndoPlan::Send(vec![back]));
     }
 
+    const OTHER_SPEAKER_SETUP: &str = "Another speaker preset or distance unit is active now";
+
+    /// Each kind of speaker setup change as the value before it, the value after it and another
+    /// value, all of the same control.
+    fn speaker_setup_changes() -> [[Action; 3]; 5] {
+        use denon_core::{CrossoverGroup, KnownChannel};
+        let channel = KnownChannel::Center;
+        let level = |decibels| Action::SpeakerLevel { channel, decibels };
+        let distance = |raw| Action::SpeakerDistance { channel, raw };
+        let crossover = |hertz| Action::Crossover {
+            group: CrossoverGroup::Front,
+            hertz,
+        };
+        [
+            [level(0.0), level(-1.0), level(2.5)],
+            [distance(300), distance(320), distance(250)],
+            [crossover(80), crossover(100), crossover(120)],
+            [
+                Action::TactileTransducerLevel(0),
+                Action::TactileTransducerLevel(-3),
+                Action::TactileTransducerLevel(2),
+            ],
+            [
+                Action::TactileTransducerLowPass(80),
+                Action::TactileTransducerLowPass(100),
+                Action::TactileTransducerLowPass(120),
+            ],
+        ]
+    }
+
+    /// Makes the receiver hold the speaker setup value `action` sets.
+    fn hold_speaker_value(model: &mut DeviceModel, action: &Action) {
+        let setup = &mut model.state.speaker_setup;
+        match action {
+            Action::SpeakerLevel { channel, decibels } => {
+                let level = denon_core::ChannelLevel::from_decibels(*decibels).unwrap();
+                setup
+                    .levels
+                    .insert(denon_core::Channel::Known(*channel), level);
+            }
+            Action::SpeakerDistance { channel, raw } => {
+                setup
+                    .distances
+                    .insert(denon_core::Channel::Known(*channel), *raw);
+            }
+            Action::Crossover { group, hertz } => {
+                let setting = denon_core::CrossoverSetting::Hertz(*hertz);
+                setup.crossovers.insert(*group, setting);
+            }
+            Action::TactileTransducerLevel(decibels) => {
+                setup.tactile_transducer.level = Some(*decibels);
+            }
+            Action::TactileTransducerLowPass(hertz) => {
+                setup.tactile_transducer.low_pass = Some(*hertz);
+            }
+            other => panic!("not a speaker setup value: {other:?}"),
+        }
+    }
+
+    fn set_speaker_preset(model: &mut DeviceModel, preset: Option<denon_core::SpeakerPreset>) {
+        let kind = DeviceDetailKind::SpeakerPreset;
+        match preset {
+            Some(preset) => {
+                let detail = DeviceDetail::SpeakerPreset(preset);
+                model.state.device.details.insert(kind, detail);
+            }
+            None => {
+                model.state.device.details.remove(&kind);
+            }
+        }
+    }
+
+    /// A speaker setup read in which the receiver answered every list, with its distances in
+    /// `unit`.
+    fn speaker_read_in(unit: denon_core::DistanceUnit) -> SpeakerSetupDetails {
+        let layout = denon_core::SpeakerLayout {
+            unit,
+            maximum_milliseconds: 50,
+            channels: vec![denon_core::KnownChannel::Center],
+        };
+        SpeakerSetupDetails::Read(SpeakerSetupRead {
+            layout: Some(layout),
+            answered: denon_core::SpeakerSetupKind::ALL
+                .map(QueryTarget::SpeakerSetup)
+                .to_vec(),
+        })
+    }
+
+    fn read_speaker_setup(model: &mut DeviceModel, answer: SpeakerSetupDetails) {
+        let read = model.start_speaker_setup_read();
+        model.answer_speaker_setup_read(read, answer);
+    }
+
+    /// The change of `before` to `after`, confirmed while `preset` was active and the distances
+    /// were read in metres.
+    fn speaker_change_on(
+        model: &mut DeviceModel,
+        preset: Option<denon_core::SpeakerPreset>,
+        before: &Action,
+        after: &Action,
+    ) -> u64 {
+        set_speaker_preset(model, preset);
+        read_speaker_setup(model, speaker_read_in(denon_core::DistanceUnit::Metres));
+        hold_speaker_value(model, before);
+        let request = send(model, after, 1.0);
+        hold_speaker_value(model, after);
+        model.on_result(request, Ok(()));
+        entries(model)[0].id
+    }
+
+    fn assert_other_speaker_setup(model: &DeviceModel, entry: u64, case: &str) {
+        let planned = model.plan_undo(Language::English, VolumeScale::Decibels, entry, true);
+        let UndoPlan::Blocked(reason) = planned else {
+            panic!("{case}: expected a blocked undo, got {planned:?}");
+        };
+        assert_eq!(tr(Language::English, reason), OTHER_SPEAKER_SETUP, "{case}");
+        assert!(!model.undo_under_way(), "{case}: nothing is sent");
+    }
+
+    /// Probe 2026-12-13: a level changed on preset 1 and taken back after a switch to preset 2,
+    /// which held the same value, went out to preset 2 without a question. Each preset holds its
+    /// own calibration, so the undo of a speaker setup change made on another one is refused.
+    #[test]
+    fn undo_after_a_speaker_preset_switch_is_blocked() {
+        use denon_core::SpeakerPreset;
+        for [before, after, other] in speaker_setup_changes() {
+            for now in [&after, &other] {
+                let mut model = online_model();
+                let entry =
+                    speaker_change_on(&mut model, Some(SpeakerPreset::One), &before, &after);
+                set_speaker_preset(&mut model, Some(SpeakerPreset::Two));
+                read_speaker_setup(
+                    &mut model,
+                    speaker_read_in(denon_core::DistanceUnit::Metres),
+                );
+                hold_speaker_value(&mut model, now);
+                assert_other_speaker_setup(&model, entry, &format!("{after:?}, now {now:?}"));
+                let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+                assert_eq!(rows[0].undo, Err(OTHER_SPEAKER_SETUP.to_owned()));
+            }
+        }
+    }
+
+    /// A preset that was known and is not known now may be another one.
+    #[test]
+    fn undo_after_the_speaker_preset_became_unknown_is_blocked() {
+        let [before, after, _] = &speaker_setup_changes()[0];
+        let mut model = online_model();
+        let entry = speaker_change_on(
+            &mut model,
+            Some(denon_core::SpeakerPreset::One),
+            before,
+            after,
+        );
+        set_speaker_preset(&mut model, None);
+        assert_other_speaker_setup(&model, entry, "preset unknown now");
+    }
+
+    /// The control: on the same preset, and on a receiver without presets, each kind goes back
+    /// without a question.
+    #[test]
+    fn undo_on_the_same_speaker_preset_sends_the_value_before() {
+        for preset in [Some(denon_core::SpeakerPreset::One), None] {
+            for [before, after, _] in speaker_setup_changes() {
+                let mut model = online_model();
+                let entry = speaker_change_on(&mut model, preset, &before, &after);
+                read_speaker_setup(
+                    &mut model,
+                    speaker_read_in(denon_core::DistanceUnit::Metres),
+                );
+                assert_eq!(
+                    plan(&model, entry, true),
+                    UndoPlan::Send(vec![before.clone()]),
+                    "{preset:?}, {after:?}"
+                );
+            }
+        }
+    }
+
+    /// A distance's raw number means another length in another unit.
+    #[test]
+    fn undo_of_a_distance_after_the_distance_unit_changed_is_blocked() {
+        let [before, after, _] = &speaker_setup_changes()[1];
+        let preset = Some(denon_core::SpeakerPreset::One);
+        let mut model = online_model();
+        let entry = speaker_change_on(&mut model, preset, before, after);
+        read_speaker_setup(&mut model, speaker_read_in(denon_core::DistanceUnit::Feet));
+        assert_other_speaker_setup(&model, entry, "feet now");
+
+        let mut model = online_model();
+        let entry = speaker_change_on(&mut model, preset, before, after);
+        read_speaker_setup(&mut model, speaker_read());
+        assert_other_speaker_setup(&model, entry, "unit unknown now");
+    }
+
+    /// A preset switch after the undo was decided and before it goes out holds it, and planned
+    /// again it is refused.
+    #[test]
+    fn undo_held_by_a_speaker_preset_switch_after_the_decision() {
+        use denon_core::SpeakerPreset;
+        let [before, after, _] = &speaker_setup_changes()[0];
+        let mut model = online_model();
+        let entry = speaker_change_on(&mut model, Some(SpeakerPreset::One), before, after);
+        read_speaker_setup(
+            &mut model,
+            speaker_read_in(denon_core::DistanceUnit::Metres),
+        );
+        assert_eq!(
+            plan(&model, entry, true),
+            UndoPlan::Send(vec![before.clone()])
+        );
+        let decided = model.undo_decided(entry);
+
+        set_speaker_preset(&mut model, Some(SpeakerPreset::Two));
+        read_speaker_setup(
+            &mut model,
+            speaker_read_in(denon_core::DistanceUnit::Metres),
+        );
+        let outcome = model.start_undo(entry, vec![before.clone()], decided, 5.0, CLOCK, false);
+        assert_eq!(outcome, None, "held, not sent");
+        assert_eq!(model.take_paused_undos(), vec![entry]);
+        assert_other_speaker_setup(&model, entry, "planned again");
+    }
+
     /// An answer of an earlier speaker setup read is no answer to the read started since.
     #[test]
     fn an_older_speaker_setup_answer_is_dropped() {
