@@ -18,9 +18,7 @@ use denon_core::{
 use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
-use super::history::{
-    Change, DecidedValues, EntryKind, History, HistoryRow, NOT_SENT, UndoPlan, undo_now,
-};
+use super::history::{Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, undo_now};
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
     source_restore,
@@ -45,6 +43,10 @@ const HEOS_TIMEOUT_SECONDS: f64 =
     PENDING_TIMEOUT_SECONDS + HEOS_REPLIES_PER_REQUEST * HEOS_REPLY_DEADLINE.as_secs_f64();
 /// How often the shown HEOS position moves on while playing.
 const PROGRESS_STEP_SECONDS: f64 = 1.0;
+/// How long after an apply or undo ended a source's input mode its own connector write moved
+/// may still arrive: the receiver reports it after the connector's echo (about 0.1 s later,
+/// probe 2026-12-13). A later change of that mode is someone else's.
+const OWN_WRITE_FOLLOW_UP_SECONDS: f64 = 1.0;
 
 /// How a device is shown at a glance, derived from the connection and the whole-receiver
 /// power.
@@ -135,6 +137,20 @@ struct AwaitedAfter {
     before: Option<Reported>,
 }
 
+/// A source field an own write of an ended apply or undo may still move, by the receiver's
+/// report that follows that write's echo; see `settle_own_writes`.
+#[derive(Debug, Clone)]
+struct AwaitedMove {
+    /// The apply's or undo's entry.
+    entry: u64,
+    key: FieldKey,
+    /// The field's value right before the own write.
+    before: Option<InputValue>,
+    /// Set by the first tick after the apply or undo ended: an answer may come long after the
+    /// last tick.
+    until: Option<f64>,
+}
+
 /// An undo under way: its actions go out one after another, each once the previous one is
 /// confirmed, as a change of steps waits for each confirmation.
 #[derive(Debug, Clone)]
@@ -209,6 +225,7 @@ pub struct DeviceModel {
     /// Per Inputs apply or undo: the value each field one of its own writes may move
     /// (`moved_by_write`) had right before the first such write; see `keep`.
     values_before_own_write: BTreeMap<Origin, BTreeMap<FieldKey, Option<InputValue>>>,
+    awaited_moves: Vec<AwaitedMove>,
     awaited_afters: Vec<AwaitedAfter>,
     undo_runs: Vec<UndoRun>,
     /// Undos held because a value changed since they were decided; see `take_paused_undos`.
@@ -252,6 +269,7 @@ impl DeviceModel {
             history_batches: BTreeMap::new(),
             closing_batches: BTreeSet::new(),
             values_before_own_write: BTreeMap::new(),
+            awaited_moves: Vec::new(),
             awaited_afters: Vec::new(),
             undo_runs: Vec::new(),
             paused_undos: Vec::new(),
@@ -278,6 +296,7 @@ impl DeviceModel {
         self.hdmi_read = snapshot.hdmi_read;
         self.set_connection(snapshot.connection);
         self.fill_awaited_afters();
+        self.file_awaited_moves();
     }
 
     /// `snapshot` is only called for events that change the state: the core has already applied
@@ -320,6 +339,8 @@ impl DeviceModel {
     fn set_connection(&mut self, connection: ConnectionState) {
         if connection != ConnectionState::Online {
             self.forget_unsent();
+            // A new connection reads every value afresh, which is no move of an own write.
+            self.awaited_moves.clear();
         }
         let was_offline = self.connection != ConnectionState::Online;
         let back_online = was_offline && connection == ConnectionState::Online;
@@ -584,6 +605,7 @@ impl DeviceModel {
     pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
         self.hdmi_periodic.tick();
         self.expire_stale(now);
+        self.expire_awaited_moves(now);
         self.anchor_progress(now);
         let zones: Vec<Zone> = self.throttles.keys().copied().collect();
         zones
@@ -609,6 +631,12 @@ impl DeviceModel {
             .chain(flushes)
             .chain(progress_step)
             .chain(self.hdmi_periodic.next_deadline())
+            .chain(self.awaited_moves.iter().map(|awaited| {
+                // A wait not yet started needs a tick at once to start it.
+                awaited
+                    .until
+                    .unwrap_or_else(|| self.last_tick.unwrap_or_default())
+            }))
             .reduce(f64::min)
     }
 
@@ -879,7 +907,7 @@ impl DeviceModel {
             let entry = run.entry;
             let Some(action) = run.left.pop_front() else {
                 let run = self.undo_runs.remove(index);
-                self.values_before_own_write.remove(&Origin::Undo(entry));
+                self.settle_own_writes(Origin::Undo(entry), run.batch);
                 self.history.close_batch(run.batch);
                 continue;
             };
@@ -943,7 +971,7 @@ impl DeviceModel {
             left,
             ..
         } = run;
-        self.values_before_own_write.remove(&Origin::Undo(entry));
+        self.settle_own_writes(Origin::Undo(entry), batch);
         if !confirmed {
             let unconfirmed = in_flight.map(|(_, action)| action);
             let not_taken_back: Vec<Action> = unconfirmed.into_iter().chain(left).collect();
@@ -966,7 +994,7 @@ impl DeviceModel {
         loud: bool,
     ) -> Outcome {
         if self.held_after_own_write(origin, action) {
-            let recording = self.recording(NOT_SENT, action, origin, clock);
+            let recording = self.recording(None, action, origin, clock);
             self.file(recording);
             return Outcome::AlreadyHeld;
         }
@@ -1158,14 +1186,14 @@ impl DeviceModel {
     }
 
     fn keep(&mut self, request_id: RequestId, action: &Action, origin: Origin, clock: &str) {
-        let recording = self.recording(request_id.number(), action, origin, clock);
+        let recording = self.recording(Some(request_id.number()), action, origin, clock);
         self.recordings.insert(request_id, recording);
     }
 
     /// The change `action` makes, with the value before it and the way back, for the history.
     fn recording(
         &mut self,
-        request: u64,
+        request: Option<u64>,
         action: &Action,
         origin: Origin,
         clock: &str,
@@ -1247,6 +1275,9 @@ impl DeviceModel {
         let Some(moved) = moved_by_write(value.field()) else {
             return;
         };
+        // From this write on, a move of the field is this apply's or undo's.
+        self.awaited_moves
+            .retain(|awaited| awaited.key != (*source, moved));
         let now = source_row(&self.state, *source).value(moved);
         self.values_before_own_write
             .entry(origin)
@@ -1285,6 +1316,10 @@ impl DeviceModel {
         let entry = self.history.file(at, clock, kind, change, batch);
         // The newest change of a control decides its after; an older one waits no longer.
         self.awaited_afters.retain(|awaited| awaited.key != key);
+        // A value set since is no longer the move of an earlier own write.
+        self.awaited_moves.retain(|awaited| {
+            key != GroupKey::Control(ControlId::SourceSetup(awaited.key.0, awaited.key.1))
+        });
         if awaits_report {
             self.awaited_afters
                 .push(AwaitedAfter { entry, key, before });
@@ -1298,6 +1333,75 @@ impl DeviceModel {
             return Some(sent);
         }
         reported(self, &change.key).filter(|now| Some(now) != change.before.as_ref())
+    }
+
+    /// Ends what an apply or undo kept of its own writes. A source field one of them may move
+    /// (`moved_by_write`) and that the apply or undo did not set itself is the receiver's doing
+    /// while it moves after that write: it is listed in `entry` without being sent, so an undo
+    /// sets it back too. The receiver may report the move only after the write's echo, so the
+    /// field is awaited until `OWN_WRITE_FOLLOW_UP_SECONDS` after the end.
+    fn settle_own_writes(&mut self, origin: Origin, entry: u64) {
+        let Some(values) = self.values_before_own_write.remove(&origin) else {
+            return;
+        };
+        let changes = self.history.changes_of(entry);
+        let set_by_entry = |key: GroupKey| changes.iter().any(|change| change.key == key);
+        for ((source, field), before) in values {
+            let key = GroupKey::Control(ControlId::SourceSetup(source, field));
+            let written_by_entry = changes.iter().any(|change| {
+                let GroupKey::Control(ControlId::SourceSetup(written, written_field)) = change.key
+                else {
+                    return false;
+                };
+                written == source && moved_by_write(written_field) == Some(field)
+            });
+            if !written_by_entry || set_by_entry(key) {
+                continue;
+            }
+            self.awaited_moves.push(AwaitedMove {
+                entry,
+                key: (source, field),
+                before,
+                until: None,
+            });
+        }
+        self.file_awaited_moves();
+    }
+
+    fn file_awaited_moves(&mut self) {
+        for awaited in std::mem::take(&mut self.awaited_moves) {
+            let (source, field) = awaited.key;
+            let now = source_row(&self.state, source).value(field);
+            let Some(value) = now.filter(|now| Some(now) != awaited.before.as_ref()) else {
+                self.awaited_moves.push(awaited);
+                continue;
+            };
+            let action = Action::SetSourceValue {
+                source,
+                value: value.clone(),
+            };
+            let change = Change {
+                key: group_key(&action),
+                action,
+                request: None,
+                restore: source_restore(source, awaited.before.clone()),
+                before: awaited.before.map(Reported::SourceValue),
+                after: Some(Reported::SourceValue(value)),
+                distance_unit: None,
+            };
+            self.history.add_moved(awaited.entry, change);
+        }
+    }
+
+    /// Starts the wait of each move awaited since the last tick, and ends the waits that ran
+    /// out.
+    fn expire_awaited_moves(&mut self, now: f64) {
+        self.awaited_moves.retain_mut(|awaited| {
+            let until = *awaited
+                .until
+                .get_or_insert(now + OWN_WRITE_FOLLOW_UP_SECONDS);
+            now < until
+        });
     }
 
     fn fill_awaited_afters(&mut self) {
@@ -1325,10 +1429,12 @@ impl DeviceModel {
             .collect();
         for token in answered {
             self.closing_batches.remove(&token);
-            self.values_before_own_write.remove(&Origin::Batch(token));
-            if let Some(entry) = self.history_batches.remove(&token) {
-                self.history.close_batch(entry);
-            }
+            let Some(entry) = self.history_batches.remove(&token) else {
+                self.values_before_own_write.remove(&Origin::Batch(token));
+                continue;
+            };
+            self.settle_own_writes(Origin::Batch(token), entry);
+            self.history.close_batch(entry);
         }
     }
 
@@ -3962,7 +4068,7 @@ mod tests {
         let change = Change {
             key: group_key(&level(3)),
             action: level(3),
-            request: 0,
+            request: Some(0),
             restore: restore_for(&model, &level(3)),
             before: reported(&model, &group_key(&level(3))),
             after: sent_value(&level(3)),
@@ -4355,7 +4461,7 @@ mod tests {
             .expect("listed")
             .changes
             .iter()
-            .map(|change| change.key.clone())
+            .map(|change| change.key)
             .collect();
         assert_eq!(
             keys,

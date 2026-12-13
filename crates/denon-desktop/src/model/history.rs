@@ -25,18 +25,16 @@ pub const HISTORY_GROUP_SECONDS: f64 = 2.0;
 
 const ARROW: &str = " → ";
 
-/// `Change::request` of a change listed without being sent (`Outcome::AlreadyHeld`).
-pub const NOT_SENT: u64 = 0;
-
 /// One confirmed change of one control.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     pub key: GroupKey,
     /// The action sent last; the first of a group when nothing merged into it.
     pub action: Action,
-    /// The request that sent `action`, or `NOT_SENT`; a merge keeps the newest request's action
-    /// and after.
-    pub request: u64,
+    /// The request that sent `action`; `None` for a change listed without being sent, a value
+    /// the receiver took on by itself after an own write. A merge keeps the newest action and
+    /// after.
+    pub request: Option<u64>,
     pub restore: Restore,
     pub before: Option<Reported>,
     /// The value the receiver reported once it confirmed.
@@ -208,12 +206,7 @@ impl History {
 
     /// The value the receiver reported for a change filed before that report arrived.
     pub fn set_after(&mut self, id: u64, key: &GroupKey, after: Reported) {
-        let entry = self
-            .entries
-            .iter_mut()
-            .chain(self.open_batches.iter_mut())
-            .find(|entry| entry.id == id);
-        let change = entry.and_then(|entry| {
+        let change = self.listed_or_open_mut(id).and_then(|entry| {
             entry
                 .changes
                 .iter_mut()
@@ -223,6 +216,30 @@ impl History {
         if let Some(change) = change {
             change.after = Some(after);
         }
+    }
+
+    /// Adds to entry `id`, listed or still collecting, a change the receiver made by itself after
+    /// one of the entry's own writes; it arrives after the change that caused it.
+    pub fn add_moved(&mut self, id: u64, change: Change) {
+        if let Some(entry) = self.listed_or_open_mut(id) {
+            entry.changes.push(change);
+        }
+    }
+
+    /// The changes of entry `id`, listed or still collecting.
+    pub fn changes_of(&self, id: u64) -> &[Change] {
+        self.entries
+            .iter()
+            .chain(&self.open_batches)
+            .find(|entry| entry.id == id)
+            .map_or(&[], |entry| &entry.changes)
+    }
+
+    fn listed_or_open_mut(&mut self, id: u64) -> Option<&mut Entry> {
+        self.entries
+            .iter_mut()
+            .chain(self.open_batches.iter_mut())
+            .find(|entry| entry.id == id)
     }
 
     /// Newest first.
@@ -491,8 +508,7 @@ fn read_for(list: QueryTarget) -> UndoRead {
 
 /// The first change's way back stays (its before is the group's before); steps add up.
 fn merge(kept: &mut Change, newer: Change) {
-    // The core answers merged requests in either order; only a newer request knows the later value.
-    if newer.request >= kept.request {
+    if is_newer(newer.request, kept.request) {
         kept.action = newer.action;
         kept.after = newer.after;
         kept.request = newer.request;
@@ -500,6 +516,16 @@ fn merge(kept: &mut Change, newer: Change) {
     if let (Restore::Steps(kept_steps), Restore::Steps(added)) = (&mut kept.restore, newer.restore)
     {
         kept_steps.extend(added);
+    }
+}
+
+/// Whether a change filed after another one holds the later value. The core answers merged
+/// requests in either order, so between two sent changes only the newer request knows it; a
+/// change listed without being sent was filed when the receiver showed its value.
+fn is_newer(newer: Option<u64>, kept: Option<u64>) -> bool {
+    match (newer, kept) {
+        (Some(newer), Some(kept)) => newer >= kept,
+        _ => true,
     }
 }
 
@@ -825,7 +851,7 @@ mod tests {
                 zone: Zone::Main,
                 decibels: after,
             },
-            request: 0,
+            request: Some(0),
             restore: Restore::Set(vec![Action::SetVolume {
                 zone: Zone::Main,
                 decibels: before,
@@ -843,7 +869,7 @@ mod tests {
                 zone: Zone::Main,
                 muted,
             },
-            request: 0,
+            request: Some(0),
             restore: Restore::Set(vec![Action::Mute {
                 zone: Zone::Main,
                 muted: !muted,
@@ -862,7 +888,7 @@ mod tests {
                 channel: KnownChannel::Center,
                 up,
             },
-            request: 0,
+            request: Some(0),
             restore: Restore::Steps(vec![Action::StepChannelLevel {
                 channel: KnownChannel::Center,
                 up: !up,
