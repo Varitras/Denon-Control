@@ -35,7 +35,7 @@ use crate::model::inputs::InputWindow;
 use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
 use crate::model::library::LibraryQuestion;
 use crate::model::order::{back_into_card, move_part, place_part, to_other_column};
-use crate::model::remote::{self as remote_keys, RemoteAvailability};
+use crate::model::remote::{self as remote_model, RemoteAvailability};
 use crate::model::sources::SourcesRead;
 use crate::settings::{
     DesktopState, RECEIVER_NAMES_BY_DEFAULT, SavedWindow, StartTab, load_state, save_state,
@@ -1015,22 +1015,38 @@ impl Dashboard {
             || self.showing_dirac.is_some()
     }
 
+    /// Whether keys reach the remote: it holds the keyboard, the receiver can take menu keys
+    /// and nothing else owns the keyboard. The window shows the same answer.
+    fn remote_listening(&self, ctx: &Context, model: &DeviceModel) -> bool {
+        let available = remote_model::availability(model) == RemoteAvailability::Available;
+        self.showing_remote
+            && self.remote_has_keyboard
+            && available
+            && !self.remote_keyboard_blocked(ctx)
+    }
+
     /// The menu keys pressed on the keyboard while the remote holds it, one action per press:
     /// a key held down repeats as the system repeats it.
     fn remote_keys(&self, ctx: &Context, model: &DeviceModel) -> Vec<Action> {
-        let available = remote_keys::availability(model) == RemoteAvailability::Available;
-        let listening = self.showing_remote && self.remote_has_keyboard && available;
-        if !listening || self.remote_keyboard_blocked(ctx) {
+        if !self.remote_listening(ctx, model) {
             return Vec::new();
         }
         let mut actions = Vec::new();
         for key in remote::KEYBOARD_KEYS {
-            // `consume_key` would fold two presses of one frame into one.
-            let presses = ctx.input_mut(|input| input.count_and_consume_key(Modifiers::NONE, key));
+            // `consume_key` would fold two presses of one frame into one; a key pressed with
+            // Shift, Alt or Ctrl is another shortcut, which the logical match would also take.
+            let presses = ctx.input_mut(|input| {
+                let plain = input.modifiers.matches_exact(Modifiers::NONE);
+                if plain {
+                    input.count_and_consume_key(Modifiers::NONE, key)
+                } else {
+                    0
+                }
+            });
             let Some(remote_key) = remote::keyboard_key(key) else {
                 continue;
             };
-            let action = remote_keys::action(remote_key, model);
+            let action = remote_model::action(remote_key, model);
             actions.extend(std::iter::repeat_n(action, presses));
         }
         actions
@@ -1042,11 +1058,11 @@ impl Dashboard {
         if !self.showing_remote {
             return None;
         }
-        let availability = remote_keys::availability(model);
+        let availability = remote_model::availability(model);
         let view = RemoteView {
             availability,
-            menu_open: remote_keys::menu_shown_open(model),
-            keyboard: self.remote_has_keyboard && availability == RemoteAvailability::Available,
+            menu_open: remote_model::menu_shown_open(model),
+            keyboard: self.remote_listening(ctx, model),
             top,
         };
         let response = remote::show(ctx, self.view.language, view);
@@ -1061,7 +1077,7 @@ impl Dashboard {
             self.showing_remote = false;
             self.remote_has_keyboard = false;
         }
-        response.pressed.map(|key| remote_keys::action(key, model))
+        response.pressed.map(|key| remote_model::action(key, model))
     }
 
     fn history(&mut self, ctx: &Context, devices: &[DeviceModel]) {
