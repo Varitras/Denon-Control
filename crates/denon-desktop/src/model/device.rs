@@ -4470,6 +4470,147 @@ mod tests {
         );
     }
 
+    /// The keys of the changes the entry lists.
+    fn change_keys(model: &DeviceModel, id: u64) -> Vec<GroupKey> {
+        let entry = model.history().entry(id).expect("listed");
+        entry.changes.iter().map(|change| change.key).collect()
+    }
+
+    /// A connector-only apply, then an event that moves AUX2's mode to automatic after `end` ran:
+    /// the receiver kept the mode at first, so the move is not the apply's if `end` ended the wait.
+    fn mode_moved_after(end: impl FnOnce(&mut DeviceModel)) -> Vec<GroupKey> {
+        use denon_core::{KnownSource, SourceInputMode};
+        let mut model = online_model();
+        let id = analog_connector_apply(&mut model, SourceInputMode::Hdmi);
+        end(&mut model);
+        receiver_reports_mode(&mut model, KnownSource::Aux2, SourceInputMode::Auto);
+        change_keys(&model, id)
+    }
+
+    /// Every way the wait for a mode the receiver moves ends before the move arrives. The first
+    /// three guard behaviour that was right already; the fourth (the event comes before the
+    /// result of the own write) is the case that attributed the own write to the earlier entry.
+    #[test]
+    fn a_wait_for_a_moved_mode_ends_with_each_path_that_ends_it() {
+        use denon_core::{Connector, SourceInputMode};
+        let connector_only = [group_key(&aux2_analog(Connector::Off))];
+        let own_mode_write = |model: &mut DeviceModel, answered: bool| {
+            let request = model
+                .submit(
+                    &aux2_mode(SourceInputMode::Auto),
+                    Origin::Batch(44),
+                    0.2,
+                    CLOCK,
+                    false,
+                )
+                .request()
+                .expect("the mode goes out");
+            if answered {
+                model.on_result(request, Ok(()));
+            }
+        };
+        let cases: [(&str, Box<dyn FnOnce(&mut DeviceModel)>); 5] = [
+            (
+                "the wait ran out",
+                Box::new(|model| {
+                    let _ = model.tick(5.0, false);
+                }),
+            ),
+            (
+                "the connection was lost",
+                Box::new(|model| {
+                    model.apply(
+                        &Event::Connection(ConnectionState::Disconnected),
+                        no_snapshot,
+                    );
+                    model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+                }),
+            ),
+            (
+                "an own connector write of the source followed",
+                Box::new(|model| {
+                    let _ = model.submit(
+                        &aux2_analog(Connector::Off),
+                        Origin::Batch(44),
+                        0.2,
+                        CLOCK,
+                        false,
+                    );
+                }),
+            ),
+            (
+                "an own write of the mode was filed",
+                Box::new(move |model| own_mode_write(model, true)),
+            ),
+            (
+                "an own write of the mode was sent and not yet answered",
+                Box::new(move |model| own_mode_write(model, false)),
+            ),
+        ];
+        for (name, end) in cases {
+            assert_eq!(mode_moved_after(end), connector_only, "{name}");
+        }
+    }
+
+    /// The receiver's move can arrive before the connector's result; it is listed from the
+    /// moment the apply is over, without a further event.
+    #[test]
+    fn a_mode_moved_before_the_connector_result_is_listed_once_the_apply_is_over() {
+        use denon_core::{Connector, KnownSource, SourceInputMode};
+        let mut model = online_model();
+        report_aux2_analog(&mut model, Connector::Off, SourceInputMode::Hdmi);
+        answer_source_setup_read(&mut model);
+        let request = model
+            .submit(
+                &aux2_analog(Connector::Analog(4)),
+                Origin::Batch(43),
+                0.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the connector goes out");
+        report_aux2_analog(&mut model, Connector::Analog(4), SourceInputMode::Hdmi);
+        receiver_reports_mode(&mut model, KnownSource::Aux2, SourceInputMode::Auto);
+        model.on_result(request, Ok(()));
+        model.close_history_batch(43);
+        let _ = model.tick(0.1, false);
+
+        let id = entries(&model)[0].id;
+        assert_eq!(
+            change_keys(&model, id),
+            [
+                group_key(&aux2_analog(Connector::Analog(4))),
+                group_key(&aux2_mode(SourceInputMode::Auto))
+            ]
+        );
+    }
+
+    /// Without a confirmed connector the apply set nothing the receiver could move a mode for.
+    #[test]
+    fn a_mode_moved_after_an_unconfirmed_connector_is_not_listed() {
+        use denon_core::{Connector, KnownSource, SourceInputMode};
+        let mut model = online_model();
+        report_aux2_analog(&mut model, Connector::Off, SourceInputMode::Hdmi);
+        answer_source_setup_read(&mut model);
+        let request = model
+            .submit(
+                &aux2_analog(Connector::Analog(4)),
+                Origin::Batch(43),
+                0.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the connector goes out");
+        model.on_result(request, Err(Error::Connection("down".to_owned())));
+        model.close_history_batch(43);
+        let _ = model.tick(0.1, false);
+        receiver_reports_mode(&mut model, KnownSource::Aux2, SourceInputMode::Auto);
+
+        assert!(entries(&model).is_empty());
+    }
+
     /// A change listed without being sent carried request number 0, which is also the number of
     /// the first request a model sends.
     #[test]
