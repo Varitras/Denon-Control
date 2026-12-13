@@ -451,4 +451,24 @@ mod tests {
         assert_eq!(confirmations.next_deadline(), None);
         assert_eq!(confirmations.written(3), None);
     }
+
+    /// The entry exists before the line is written, so a failed write reaches the caller.
+    #[tokio::test]
+    async fn a_menu_key_whose_write_failed_reports_the_connection_error() {
+        let start = Instant::now();
+        let mut confirmations = Confirmations::default();
+        let (reply, answer) = oneshot::channel();
+        confirmations.expect(
+            3,
+            "MNENT".to_owned(),
+            ConfirmationRule::Unanswered,
+            start,
+            COMMAND_CONFIRM_DEADLINE,
+            vec![reply],
+        );
+        let lost = Error::Connection("broken pipe".to_owned());
+        confirmations.fail_all(&lost);
+        assert_eq!(answer.await.unwrap(), Err(lost));
+        assert_eq!(confirmations.written(3), None);
+    }
 }

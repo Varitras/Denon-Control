@@ -10920,12 +10920,59 @@ fn remote_keyboard_is_ignored_while_typing_or_asking() {
         open_remote(&mut harness);
         give_remote_the_keyboard(&mut harness);
         setup(&mut harness);
-        let held = remote_key(&harness, Text::RemoteKeyboardActive);
-        assert!(held.rect().is_positive(), "{case}");
+        assert!(
+            harness
+                .query_by_label(english(Text::RemoteKeyboardActive))
+                .is_none(),
+            "{case}: claims the keyboard"
+        );
         take_actions(&mut harness);
         press_key(&mut harness, Key::ArrowUp);
         assert!(take_actions(&mut harness).is_empty(), "{case}");
     }
+}
+
+/// The Inputs window is no modal question but still owns the keyboard.
+#[test]
+fn remote_menu_key_is_not_sent_while_the_inputs_window_is_open() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    open_remote(&mut harness);
+    give_remote_the_keyboard(&mut harness);
+    // A pointer click would take the keyboard back from the remote.
+    harness
+        .get_by_label(english(Text::Inputs))
+        .click_accesskit();
+    answer_inputs_again(&mut harness);
+    assert!(
+        harness
+            .query_by_label(&field("SAT/CBL", Text::InputsName))
+            .is_some()
+    );
+    take_actions(&mut harness);
+    press_key(&mut harness, Key::ArrowUp);
+    let sent = take_actions(&mut harness);
+    assert!(sent.is_empty(), "{sent:?}");
+}
+
+/// Shift or Alt turn an arrow into another shortcut; only the plain key is the remote's.
+#[test]
+fn remote_keyboard_ignores_keys_pressed_with_a_modifier() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_remote(&mut harness);
+    give_remote_the_keyboard(&mut harness);
+    take_actions(&mut harness);
+    for modifiers in [Modifiers::SHIFT, Modifiers::ALT] {
+        for key in [Key::ArrowUp, Key::Enter, Key::Backspace] {
+            harness.key_press_modifiers(modifiers, key);
+            harness.run_steps(SETTLE_FRAMES);
+            assert!(
+                take_actions(&mut harness).is_empty(),
+                "{modifiers:?} {key:?}"
+            );
+        }
+    }
+    press_key(&mut harness, Key::ArrowUp);
+    assert_eq!(take_actions(&mut harness).len(), 1);
 }
 
 #[test]
