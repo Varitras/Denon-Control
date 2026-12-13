@@ -10176,3 +10176,88 @@ fn ctrl_z_during_a_drag_waits_for_its_answer() {
         vec![(LIVING_ROOM.to_owned(), vec![main_volume(-30.0)])]
     );
 }
+
+/// A reconnect read the Inputs page again while an undo waited for its own read: the later read
+/// replaced it and the undo is dropped, so nothing else ends the read the undo started.
+#[test]
+fn history_a_dropped_undo_read_replaced_by_a_later_one_is_closed() {
+    let mut harness = harness(vec![with_unread_source_change()], WIDE);
+    press_ctrl_z(&mut harness);
+    let _undo_read = start_source_read(&mut harness);
+    let later = harness.state_mut().devices[0].start_input_setup_read();
+    harness.run_steps(SETTLE_FRAMES);
+    answer_source_read(&mut harness, later, 3);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(&harness).is_empty(), "the undo was dropped");
+    assert_eq!(
+        take_input_setup_close(&mut harness),
+        Some(LIVING_ROOM.to_owned())
+    );
+    assert!(harness.state().devices[0].input_setup().is_none());
+}
+
+/// The speaker setup window opened under a waiting source undo: the undo is dropped, and the
+/// Inputs read it started is no window's, so it ends.
+#[test]
+fn history_a_source_undo_dropped_by_the_speaker_window_closes_its_read() {
+    let mut harness = harness(vec![with_unread_source_change()], WIDE);
+    press_ctrl_z(&mut harness);
+    let _undo_read = start_source_read(&mut harness);
+    harness.get_by_label(english(Text::SpeakerSetup)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(&harness).is_empty(), "the undo was dropped");
+    assert_eq!(
+        take_input_setup_close(&mut harness),
+        Some(LIVING_ROOM.to_owned())
+    );
+    assert!(harness.state().devices[0].input_setup().is_none());
+}
+
+/// The same for a speaker undo dropped by the Inputs window.
+#[test]
+fn history_a_speaker_undo_dropped_by_the_inputs_window_closes_its_read() {
+    let mut harness = harness(vec![with_unread_speaker_change()], WIDE);
+    press_ctrl_z(&mut harness);
+    start_speaker_read(&mut harness);
+    harness.get_by_label(english(Text::Inputs)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(&harness).is_empty(), "the undo was dropped");
+    assert_eq!(
+        take_speaker_setup_close(&mut harness),
+        Some(LIVING_ROOM.to_owned())
+    );
+}
+
+/// An undo of one receiver ends in the frame in which another receiver's Inputs window closes:
+/// both reads end, neither close overwrites the other.
+#[test]
+fn history_two_inputs_reads_ending_in_one_frame_are_both_closed() {
+    let mut studio = with_inputs(true);
+    studio.name = STUDIO.to_owned();
+    let mut harness = harness(vec![with_unread_source_change(), studio], WIDE);
+    press_ctrl_z(&mut harness);
+    let read = start_source_read(&mut harness);
+    answer_source_read(&mut harness, read, 3);
+    assert_eq!(sent_undos(&harness).len(), 1);
+    harness.get_by_label(STUDIO).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Inputs)).click();
+    harness.step();
+    let studio_read = harness.state_mut().devices[1].start_input_setup_read();
+    let answer = harness.state().devices[1]
+        .input_setup()
+        .cloned()
+        .expect("a test model with a read");
+    harness.state_mut().devices[1].answer_input_setup_read(studio_read, answer);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().input_setups_closed.is_empty(), "both open");
+    let (_, _, outcome) = harness.state().undos.last().expect("an undo");
+    let request = outcome.as_ref().and_then(Outcome::request).expect("sent");
+    harness.state_mut().devices[0].on_result(request, Ok(()));
+    // One frame sees the Close click and the undo's end together.
+    harness.get_by_label(english(Text::Close)).click_accesskit();
+    harness.step();
+    let mut closed = std::mem::take(&mut harness.state_mut().input_setups_closed);
+    closed.sort();
+    assert_eq!(closed, vec![LIVING_ROOM.to_owned(), STUDIO.to_owned()]);
+}
