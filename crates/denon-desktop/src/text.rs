@@ -19,6 +19,10 @@ pub enum Language {
     English,
 }
 
+impl Language {
+    pub const ALL: [Language; 2] = [Language::German, Language::English];
+}
+
 #[cfg(windows)]
 const FIREWALL_HINT_GERMAN: &str =
     "Wenn Windows nach einer Firewall-Freigabe gefragt hat, erlaube sie und suche erneut.";
@@ -331,6 +335,18 @@ texts! {
     InputsStop => ("Rest nicht senden", "Stop the rest"),
     InputsWait => ("Weiter warten", "Keep waiting"),
     SpeakerConfiguration => ("Konfiguration", "Configuration"),
+    SpeakerFront => ("Front", "Front"),
+    SpeakerCenter => ("Center", "Center"),
+    SpeakerSurround => ("Surround", "Surround"),
+    SpeakerSurroundBack => ("Surround Back", "Surround back"),
+    SubwooferLayout => ("Subwoofer-Anordnung", "Subwoofer layout"),
+    SubwooferDirectional => ("Gerichtet", "Directional"),
+    LeftRight => ("Links/Rechts", "Left/right"),
+    FrontBack => ("Vorne/Hinten", "Front/back"),
+    SpeakerYes => ("Ja", "Yes"),
+    SpeakerNo => ("Nein", "No"),
+    TwoSpeakers => ("2 Lautsprecher", "2 speakers"),
+    SpeakerStandard => ("Standard", "Standard"),
     SpeakerLevel => ("Pegel", "Level"),
     SpeakerDistance => ("Abstand", "Distance"),
     Crossovers => ("Trennfrequenzen", "Crossovers"),
@@ -501,6 +517,24 @@ texts! {
     QueueEntryActions => ("Aktionen", "Actions"),
     UnknownTitle => ("Unbekannter Titel", "Unknown title"),
     HdmiCard => ("TV und HDMI", "TV and HDMI"),
+    RemoteTitle => ("Fernbedienung", "Remote"),
+    RemoteSetup => ("Setup", "Setup"),
+    RemoteChannelLevel => ("Kanalpegel", "CH Level"),
+    RemoteInfo => ("Info", "Info"),
+    RemoteUp => ("Nach oben", "Up"),
+    RemoteDown => ("Nach unten", "Down"),
+    RemoteLeft => ("Nach links", "Left"),
+    RemoteRight => ("Nach rechts", "Right"),
+    RemoteEnter => ("OK", "Enter"),
+    RemoteBack => ("Zurück", "Back"),
+    RemoteOptions => ("Optionen", "Option"),
+    RemoteVolumeDown => ("Leiser", "Volume down"),
+    RemoteVolumeUp => ("Lauter", "Volume up"),
+    RemoteKeys => ("Pfeiltasten, Enter, Rücktaste", "Arrow keys, Enter, Backspace"),
+    RemoteKeyboardActive => ("Tastatur aktiv", "Keyboard active"),
+    RemoteClickToUse => ("Zum Benutzen hier klicken", "Click here to use the keyboard"),
+    RemoteNotConnected => ("Receiver nicht verbunden", "Receiver not connected"),
+    RemoteReceiverOff => ("Receiver ist aus", "Receiver is off"),
     NoTelevision => ("Kein Fernseher angeschlossen", "No TV connected"),
     TelevisionHdr => ("HDR", "HDR"),
     TelevisionFeatures => ("Merkmale", "Features"),
@@ -705,11 +739,9 @@ fn language_for(identifier: u16) -> Language {
 mod tests {
     use super::*;
 
-    const LANGUAGES: [Language; 2] = [Language::German, Language::English];
-
     #[test]
     fn every_text_is_non_empty_in_both_languages() {
-        for language in LANGUAGES {
+        for language in Language::ALL {
             for text in Text::ALL {
                 assert!(!tr(language, text).is_empty(), "{text:?} in {language:?}");
             }
@@ -721,7 +753,7 @@ mod tests {
     /// reason says "zurücknehmen".
     #[test]
     fn the_running_sleep_timer_reason_uses_the_words_of_the_window() {
-        for language in LANGUAGES {
+        for language in Language::ALL {
             let reason = tr(language, Text::HistoryReasonSleepRunning).to_lowercase();
             let timer = tr(language, Text::SleepTimer).to_lowercase();
             assert!(reason.contains(&timer), "{reason:?} names {timer:?}");
@@ -753,7 +785,7 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn no_text_names_windows_on_another_system() {
-        for language in LANGUAGES {
+        for language in Language::ALL {
             for text in Text::ALL {
                 assert!(!tr(language, text).contains("Windows"), "{text:?}");
             }

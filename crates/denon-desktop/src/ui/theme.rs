@@ -430,6 +430,9 @@ fn style(tokens: &Tokens) -> Style {
     style.spacing.tooltip_width = TOOLTIP_WIDTH;
     // egui's floating bars lay over the content and covered the end of drop-down entries.
     style.spacing.scroll = ScrollStyle::solid();
+    // The handle then takes the text colour of its state; the card colour it took otherwise sat
+    // on a bar of nearly the same shade.
+    style.spacing.scroll.foreground_color = true;
     style
 }
 
@@ -511,6 +514,38 @@ mod tests {
         apply(&ctx, true, &Appearance::default());
         for theme in [Theme::Light, Theme::Dark] {
             assert!(!ctx.style_of(theme).spacing.scroll.floating, "{theme:?}");
+        }
+    }
+
+    /// The bar's handle took the card colour (`bg_fill` of a resting widget) on a bar drawn in the
+    /// field colour: the horizontal bar of the Inputs table was invisible.
+    #[test]
+    fn the_scroll_bar_handle_stands_out_from_its_bar_and_the_window() {
+        for dark in [true, false] {
+            let (ctx, _) = tokens_for(&Appearance::default(), dark);
+            let style = ctx.global_style();
+            let widgets = &style.visuals.widgets;
+            for (state, visuals) in [
+                ("resting", &widgets.inactive),
+                ("hovered", &widgets.hovered),
+                ("dragged", &widgets.active),
+            ] {
+                let handle = if style.spacing.scroll.foreground_color {
+                    visuals.fg_stroke.color
+                } else {
+                    visuals.bg_fill
+                };
+                for (behind, name) in [
+                    (style.visuals.extreme_bg_color, "bar"),
+                    (style.visuals.window_fill, "window"),
+                ] {
+                    let ratio = contrast(relative_luminance(handle), relative_luminance(behind));
+                    assert!(
+                        ratio >= MINIMUM_GRAPHIC_CONTRAST,
+                        "dark {dark}: {state} handle on the {name}: {ratio:.2}"
+                    );
+                }
+            }
         }
     }
 

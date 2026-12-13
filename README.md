@@ -8,8 +8,7 @@ remote control or the receiver's on-screen menu.
 > and keep the remote control at hand.
 
 Tested on an **AVC-X3800H** (reading and changing settings) and an **AVR-X3600H** (reading only).
-Other Denon receivers of the HEOS generation may work but are not tested. The Linux version has not
-been tried with a receiver yet.
+Other Denon receivers of the HEOS generation may work but are not tested.
 
 ## What you can do
 
@@ -103,8 +102,15 @@ control.
 - **Settings:** language, the tab to open at start, light or dark theme, zoom and all colours;
   symbols with words, or words only, on buttons, tabs and rows; the volume in dB or on the
   receiver's 0–98 scale; settings that do not apply right now shown greyed out instead of left out.
-- **Header buttons** beside the device menu: the inputs, the speaker setup, Dirac details (on a
-  receiver with Dirac), device info and the history. When they do not fit, the device menu lists them.
+- **Header buttons** beside the device menu: the remote, the inputs, the speaker setup, Dirac
+  details (on a receiver with Dirac), device info and the history. When they do not fit, the
+  device menu lists all but the remote.
+- **Remote** (in the header): a small window with the keys for the receiver's on-screen menu
+  (Setup, CH Level, Info, arrows, Enter, Back, Option) and the main zone's volume and mute.
+  Setup opens or closes the receiver's setup menu on the TV. Click into the window to also use the
+  keyboard (arrow keys, Enter, Backspace); click outside to give the keyboard back. The keys are
+  greyed while the receiver is not connected or switched off. Menu keys are not listed in the
+  history, volume and mute are. The window is closed again when you restart the app.
 - **Device menu:** searching for more receivers, renaming or removing a receiver, and switching
   the whole receiver off.
 - **Inputs…**: per source the name, which HDMI, digital and analog connector it

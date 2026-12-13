@@ -72,6 +72,12 @@ const INPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES I";
 const OUTPUT_RESOLUTION_PREFIX: &str = "SSINFSIGRES O";
 const DIMMER_PREFIX: &str = "DIM ";
 const AUTO_STANDBY_PREFIX: &str = "STBY";
+const ON_SCREEN_MENU_PREFIX: &str = "MNMEN";
+const ON_SCREEN_MENU_OPEN_LINE: &str = "MNMEN ON";
+const ON_SCREEN_MENU_CLOSED_LINE: &str = "MNMEN OFF";
+const MENU_KEY_PREFIX: &str = "MN";
+const MENU_BACK: &str = "MNRTN";
+const MENU_LEFT: &str = "MNCLT";
 const ZONE2_QUICK_SELECT_PREFIX: &str = "Z2QUICK";
 const MAIN_QUICK_SELECT_PREFIX: &str = "MSQUICK";
 const CHANNEL_LEVEL_PREFIX: &str = "CV";
@@ -379,6 +385,8 @@ pub(super) struct TelnetState {
     maximum_volume: Option<Volume>,
     sound_mode: Option<SoundMode>,
     sound_mode_menu: Option<MenuModel>,
+    /// Closed unless the fixture says otherwise; the X3600H capture has no `MNMEN` line.
+    on_screen_menu: bool,
     sound_details: Vec<String>,
     device_details: Vec<String>,
     /// Lines the simulator only replays as query answers, in fixture order.
@@ -398,6 +406,7 @@ impl TelnetState {
             maximum_volume: None,
             sound_mode: None,
             sound_mode_menu: None,
+            on_screen_menu: false,
             sound_details: Vec::new(),
             device_details: Vec::new(),
             static_lines: Vec::new(),
@@ -452,6 +461,7 @@ impl TelnetState {
             StateChange::ZoneSource { zone, source } => self.zone_mut(zone).source = Some(source),
             StateChange::MaximumVolume(volume) => self.maximum_volume = Some(volume),
             StateChange::SoundMode(mode) => self.sound_mode = Some(mode),
+            StateChange::OnScreenMenu(open) => self.on_screen_menu = open,
             _ => {}
         }
     }
@@ -512,6 +522,8 @@ impl TelnetState {
             ]
         } else if stem == ZONE_2.mute {
             vec![self.mute_line(Zone::Zone2)]
+        } else if stem == ON_SCREEN_MENU_PREFIX {
+            vec![Some(menu_line(self.on_screen_menu).to_owned())]
         } else {
             self.static_answer(stem).into_iter().map(Some).collect()
         };
@@ -557,6 +569,9 @@ impl TelnetState {
             return self.step_volume(line == VOLUME_UP);
         }
         if let Some(lines) = self.step_channel_level(line) {
+            return lines;
+        }
+        if let Some(lines) = self.apply_menu_key(line) {
             return lines;
         }
         if let Some(lines) = self.apply_menu_command(line) {
@@ -621,6 +636,31 @@ impl TelnetState {
         *menu = trial;
         self.sound_mode = Some(SoundMode::from_token(&menu.active_token()));
         Some(lines)
+    }
+
+    /// The on-screen menu. The simulator has no menu tree, so an open menu counts as the top
+    /// level: back and left close it. Measured 2026-12-13: a set of the state the menu already
+    /// has gets no echo, and the other keys get no answer.
+    fn apply_menu_key(&mut self, line: &str) -> Option<Vec<String>> {
+        if let StateChange::OnScreenMenu(open) = parse_line(line.as_bytes()) {
+            let changed = self.on_screen_menu != open;
+            self.on_screen_menu = open;
+            return Some(
+                changed
+                    .then(|| menu_line(open).to_owned())
+                    .into_iter()
+                    .collect(),
+            );
+        }
+        if !line.starts_with(MENU_KEY_PREFIX) {
+            return None;
+        }
+        let closes = line == MENU_BACK || line == MENU_LEFT;
+        if closes && self.on_screen_menu {
+            self.on_screen_menu = false;
+            return Some(vec![ON_SCREEN_MENU_CLOSED_LINE.to_owned()]);
+        }
+        Some(Vec::new())
     }
 
     /// Sound mode lines the menu model decides; the main zone must be on, like for any mode.
@@ -827,9 +867,9 @@ impl TelnetState {
                 self.replace_static(TACTILE_LOW_PASS_PREFIX, line);
                 Some(self.static_answer(TACTILE_PREFIX))
             }
-            SpeakerSetupLine::Configuration { .. } | SpeakerSetupLine::TactileTransducerOn(_) => {
-                None
-            }
+            SpeakerSetupLine::Configuration { .. }
+            | SpeakerSetupLine::SurroundBackCount(_)
+            | SpeakerSetupLine::TactileTransducerOn(_) => None,
         }
     }
 
@@ -1078,7 +1118,16 @@ fn is_core(change: &StateChange) -> bool {
             | StateChange::ZoneSource { .. }
             | StateChange::MaximumVolume(_)
             | StateChange::SoundMode(_)
+            | StateChange::OnScreenMenu(_)
     )
+}
+
+fn menu_line(open: bool) -> &'static str {
+    if open {
+        ON_SCREEN_MENU_OPEN_LINE
+    } else {
+        ON_SCREEN_MENU_CLOSED_LINE
+    }
 }
 
 #[cfg(test)]
@@ -1166,6 +1215,42 @@ mod tests {
         assert_eq!(answer(&mut state, "MV?"), ["MV47", "MVMAX 80"]);
         assert_eq!(answer(&mut state, "Z2?"), ["Z2ON", "Z2SOURCE", "Z262"]);
         assert_eq!(answer(&mut state, "MU?"), ["MUON"]);
+    }
+
+    #[test]
+    fn the_menu_set_echoes_a_change_and_answers_its_query() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert_eq!(answer(&mut state, "MNMEN?"), ["MNMEN OFF"]);
+        assert_eq!(answer(&mut state, "MNMEN ON"), ["MNMEN ON"]);
+        assert_eq!(answer(&mut state, "MNMEN ON"), Vec::<String>::new());
+        assert_eq!(answer(&mut state, "MNMEN?"), ["MNMEN ON"]);
+    }
+
+    #[test]
+    fn back_and_left_close_an_open_menu() {
+        let mut state = state(SimulatorProfile::X3800h);
+        answer(&mut state, "MNMEN ON");
+        assert_eq!(answer(&mut state, "MNCUP"), Vec::<String>::new());
+        assert_eq!(answer(&mut state, "MNRTN"), ["MNMEN OFF"]);
+        assert_eq!(answer(&mut state, "MNRTN"), Vec::<String>::new());
+        answer(&mut state, "MNMEN ON");
+        assert_eq!(answer(&mut state, "MNCLT"), ["MNMEN OFF"]);
+    }
+
+    #[test]
+    fn other_menu_keys_get_no_answer() {
+        let mut state = state(SimulatorProfile::X3800h);
+        answer(&mut state, "MNMEN ON");
+        for key in ["MNCDN", "MNCRT", "MNENT", "MNOPT", "MNINF", "MNCHL"] {
+            assert_eq!(answer(&mut state, key), Vec::<String>::new(), "{key}");
+        }
+        assert_eq!(answer(&mut state, "MNMEN?"), ["MNMEN ON"]);
+    }
+
+    #[test]
+    fn the_x3600h_profile_answers_the_menu_query() {
+        let mut state = state(SimulatorProfile::X3600h);
+        assert_eq!(answer(&mut state, "MNMEN?"), ["MNMEN OFF"]);
     }
 
     /// Measured 2026-12-11: a source list set is answered with the whole list, and a connector

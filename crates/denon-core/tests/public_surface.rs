@@ -8,7 +8,7 @@ use denon_core::{
     Command, Configuration, ConnectionState, DeviceConfiguration, DeviceIdentifier, Devices,
     DiracChannel, DiracSlot, DiracSlotState, DynamicCompression, DynamicVolumeLevel, Error, Event,
     HeosPlayer, Identity, KnownChannel, KnownDynamicCompression, KnownDynamicVolumeLevel,
-    KnownMultEqMode, KnownSoundMode, KnownSource, MultEqMode, NowPlaying, ProtocolError,
+    KnownMultEqMode, KnownSoundMode, KnownSource, MenuKey, MultEqMode, NowPlaying, ProtocolError,
     QueryTarget, Receiver, ReceiverState, SignalState, SimulatedReceiver, SimulatorProfile,
     SleepTimer, Snapshot, SoundMode, Source, SourceInfo, SpeakerMap, Startup, Volume,
     VolumeDisplay, XmlElement, Zone, Zone2AutoStandby, Zone2Channel, Zone2Channels, Zone2HdmiAudio,
@@ -54,6 +54,8 @@ fn read_everything(snapshot: &Snapshot) {
         channel: Zone2Channel::FrontLeft,
         decibels: 0,
     };
+    let _: Option<bool> = state.on_screen_menu;
+    let _ = Command::MenuKey(MenuKey::Enter);
     let map: Option<&SpeakerMap> = state.speaker_map.as_ref();
     let _: Option<&ChannelCell> = map.and_then(|map| map.input_signal.first());
 }

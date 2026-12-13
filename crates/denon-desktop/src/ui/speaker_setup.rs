@@ -15,8 +15,8 @@ use super::widgets::{
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
 use crate::model::speaker_setup::{
-    SpeakerRow, crossover_groups, dirac_warning, distance_step, distance_text, is_read,
-    speaker_rows,
+    SpeakerRow, configuration_rows, crossover_groups, crossover_name, dirac_warning, distance_step,
+    distance_text, is_read, speaker_rows,
 };
 use crate::model::steps;
 use crate::text::{Language, Text, decibels, tr};
@@ -88,12 +88,10 @@ fn setup_sections(
     if !is_read(read, SpeakerSetupKind::Configuration) {
         not_read_label(ui, language);
     }
-    let configuration = setup
-        .configuration
-        .iter()
-        .filter(|_| is_read(read, SpeakerSetupKind::Configuration));
-    for (name, value) in configuration {
-        value_row(ui, name, value);
+    if is_read(read, SpeakerSetupKind::Configuration) {
+        for row in configuration_rows(setup) {
+            value_row(ui, &row.label.text(language), &row.value.text(language));
+        }
     }
     ui.add_space(SECTION_GAP);
     if layout.is_none() {
@@ -110,24 +108,20 @@ fn setup_sections(
     section_label(ui, tr(language, Text::Crossovers));
     let crossovers_read = is_read(read, SpeakerSetupKind::Crossovers);
     for (group, setting) in crossover_groups(setup, layout) {
+        let name = crossover_name(group).text(language);
         if !crossovers_read {
-            not_read_row(ui, language, group.token());
+            not_read_row(ui, language, &name);
             continue;
         }
         // Setting Full Band was never tested on a receiver; the group is shown, not offered frequencies.
         let CrossoverSetting::Hertz(current) = setting else {
-            value_row(ui, group.token(), tr(language, Text::FullBand));
+            value_row(ui, &name, tr(language, Text::FullBand));
             continue;
         };
         let pending = model.pending().is_pending(ControlId::Crossover(group));
-        let chosen = combo_row(
-            ui,
-            group.token(),
-            group.token(),
-            hertz(current),
-            pending,
-            |ui| hertz_choices(ui, current),
-        );
+        let chosen = combo_row(ui, &name, group.token(), hertz(current), pending, |ui| {
+            hertz_choices(ui, current)
+        });
         if let Some(hertz) = chosen {
             actions.push(Action::Crossover { group, hertz });
         }

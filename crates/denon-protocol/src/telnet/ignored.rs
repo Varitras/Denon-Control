@@ -13,7 +13,6 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
         "DC",
         "digital input mode (DCAUTO; the device sends no separator)",
     ),
-    ("MNMEN ", "on-screen menu open or closed"),
     (
         "MNZST ",
         "zone status burst header; the lines that follow are parsed individually",

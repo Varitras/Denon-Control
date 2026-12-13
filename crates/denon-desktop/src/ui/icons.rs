@@ -66,8 +66,15 @@ const PRESET: char = '\u{EF11}';
 /// The history window's button shares the delay rows' clock; the subset holds it already.
 pub const HISTORY: char = DELAY;
 
+/// The on-screen menu remote's arrow keys and its window button.
+pub const CHEVRON_UP: char = '\u{EA62}';
+pub const CHEVRON_DOWN: char = '\u{EA5F}';
+pub const CHEVRON_LEFT: char = '\u{EA60}';
+pub const CHEVRON_RIGHT: char = '\u{EA61}';
+pub const REMOTE: char = '\u{F792}';
+
 /// Every symbol above, for the subset font and its test.
-pub const ALL: [char; 54] = [
+pub const ALL: [char; 59] = [
     DEVICE_MENU,
     CUSTOMISE,
     SETTINGS,
@@ -122,6 +129,11 @@ pub const ALL: [char; 54] = [
     VIDEO,
     UPSCALE,
     PRESET,
+    CHEVRON_UP,
+    CHEVRON_DOWN,
+    CHEVRON_LEFT,
+    CHEVRON_RIGHT,
+    REMOTE,
 ];
 
 /// `text` without the symbols in it, for what a screen reader reads: the symbols are

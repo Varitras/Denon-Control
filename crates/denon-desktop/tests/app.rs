@@ -1715,3 +1715,36 @@ async fn undo_of_two_applied_names_reads_once_and_writes_both_back() {
     assert!(both_back(&lines), "{:?}", name_writes(&lines));
     assert_eq!(reads, 1, "one read for one undo");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_remote_key_reaches_the_receiver() {
+    let mut running = Running::online().await;
+    running
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::RemoteTitle))
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running
+        .harness
+        .get_by_role_and_label(Role::Window, english(Text::RemoteTitle))
+        .get_by_label(english(Text::RemoteUp))
+        .click();
+    let deadline = Instant::now() + WAIT_DEADLINE;
+    loop {
+        running.harness.step();
+        let sent = running
+            .simulator
+            .sent_lines()
+            .iter()
+            .any(|(_, line)| line == "MNCUP");
+        if sent {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the key never reached the receiver"
+        );
+        tokio::time::sleep(WAIT_SLICE).await;
+    }
+    running.harness.state_mut().close();
+}

@@ -35,6 +35,7 @@ use crate::model::inputs::InputWindow;
 use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
 use crate::model::library::LibraryQuestion;
 use crate::model::order::{back_into_card, move_part, place_part, to_other_column};
+use crate::model::remote::{self as remote_model, RemoteAvailability};
 use crate::model::sources::SourcesRead;
 use crate::settings::{
     DesktopState, RECEIVER_NAMES_BY_DEFAULT, SavedWindow, StartTab, load_state, save_state,
@@ -44,6 +45,7 @@ use crate::ui::customise::{CustomRequest, Edit};
 use crate::ui::device_dialog::DialogKind;
 use crate::ui::header::{self, Answer, CustomiseButtons, HeaderRequest};
 use crate::ui::history::HistoryAnswer;
+use crate::ui::remote::{self, RemoteView};
 use crate::ui::{ViewState, layout, theme};
 use crate::window::remembered_window;
 
@@ -135,6 +137,10 @@ pub struct Dashboard {
     search_requested: bool,
     /// The device menu asked to rename or remove the shown device; the app answers it.
     dialog_requested: Option<DialogKind>,
+    /// The remote window for the on-screen menu is open; not remembered between runs.
+    showing_remote: bool,
+    /// The remote window was clicked last and takes the menu keys from the keyboard.
+    remote_has_keyboard: bool,
     theme_applied: bool,
     /// The zoom egui reported last frame; a change not made here came from Ctrl + Plus/Minus.
     seen_zoom: f32,
@@ -269,6 +275,8 @@ impl Dashboard {
             confirming_library: None,
             search_requested: false,
             dialog_requested: None,
+            showing_remote: false,
+            remote_has_keyboard: false,
             theme_applied: false,
             seen_zoom: DEFAULT_ZOOM_FACTOR,
         }
@@ -285,6 +293,7 @@ impl Dashboard {
             self.handle(request, devices);
         }
         ui.separator();
+        let remote_top = ui.cursor().top();
         self.end_undo_reads(devices);
         self.resume_undo(devices);
         self.plan_held_undos(devices);
@@ -295,6 +304,8 @@ impl Dashboard {
             return Vec::new();
         };
         self.undo_shortcut(ui.ctx(), model);
+        // Before the dashboard is drawn, so none of its widgets sees the keys taken here.
+        let remote_actions = self.remote_keys(ui.ctx(), model);
         let mut actions = Vec::new();
         let mut edit = Edit::new(
             model_key
@@ -352,6 +363,11 @@ impl Dashboard {
         requests.extend(self.inputs(ui.ctx(), devices));
         requests.extend(self.library(ui.ctx(), devices));
         requests.extend(self.library_confirmation(ui.ctx()));
+        let remote_actions =
+            remote_actions
+                .into_iter()
+                .chain(self.remote_window(ui.ctx(), model, remote_top));
+        requests.extend(remote_actions.map(|action| Request::click(&model.name, action)));
         requests
     }
 
@@ -490,6 +506,10 @@ impl Dashboard {
             HeaderRequest::AskSystemPowerOff => {
                 self.confirming_power_off =
                     devices.get(self.selected).map(|model| model.name.clone());
+            }
+            HeaderRequest::ToggleRemote => {
+                self.showing_remote = !self.showing_remote;
+                self.remote_has_keyboard = false;
             }
         }
     }
@@ -982,6 +1002,82 @@ impl Dashboard {
         if let Some(entry) = model.history().newest_to_undo() {
             self.undo(model, entry, false);
         }
+    }
+
+    /// The keyboard belongs to whatever the user types into or answers, which every window
+    /// drawn as a modal over the dashboard is.
+    fn remote_keyboard_blocked(&self, ctx: &Context) -> bool {
+        ctx.text_edit_focused()
+            || self.any_modal_open()
+            || self.setup_window_open()
+            || self.showing_history.is_some()
+            || self.showing_info.is_some()
+            || self.showing_dirac.is_some()
+    }
+
+    /// Whether keys reach the remote: it holds the keyboard, the receiver can take menu keys
+    /// and nothing else owns the keyboard. The window shows the same answer.
+    fn remote_listening(&self, ctx: &Context, model: &DeviceModel) -> bool {
+        let available = remote_model::availability(model) == RemoteAvailability::Available;
+        self.showing_remote
+            && self.remote_has_keyboard
+            && available
+            && !self.remote_keyboard_blocked(ctx)
+    }
+
+    /// The menu keys pressed on the keyboard while the remote holds it, one action per press:
+    /// a key held down repeats as the system repeats it.
+    fn remote_keys(&self, ctx: &Context, model: &DeviceModel) -> Vec<Action> {
+        if !self.remote_listening(ctx, model) {
+            return Vec::new();
+        }
+        let mut actions = Vec::new();
+        for key in remote::KEYBOARD_KEYS {
+            // `consume_key` would fold two presses of one frame into one; a key pressed with
+            // Shift, Alt or Ctrl is another shortcut, which the logical match would also take.
+            let presses = ctx.input_mut(|input| {
+                let plain = input.modifiers.matches_exact(Modifiers::NONE);
+                if plain {
+                    input.count_and_consume_key(Modifiers::NONE, key)
+                } else {
+                    0
+                }
+            });
+            let Some(remote_key) = remote::keyboard_key(key) else {
+                continue;
+            };
+            let action = remote_model::action(remote_key, model);
+            actions.extend(std::iter::repeat_n(action, presses));
+        }
+        actions
+    }
+
+    /// Draws the remote window for the shown receiver and returns the key clicked in it. A
+    /// click anywhere gives the window the keyboard or takes it back.
+    fn remote_window(&mut self, ctx: &Context, model: &DeviceModel, top: f32) -> Option<Action> {
+        if !self.showing_remote {
+            return None;
+        }
+        let availability = remote_model::availability(model);
+        let view = RemoteView {
+            availability,
+            menu_open: remote_model::menu_shown_open(model),
+            keyboard: self.remote_listening(ctx, model),
+            top,
+        };
+        let response = remote::show(ctx, self.view.language, view);
+        let click = ctx.input(|input| {
+            let clicked = input.pointer.any_click();
+            clicked.then(|| input.pointer.interact_pos()).flatten()
+        });
+        if let (Some(place), Some(area)) = (click, response.area) {
+            self.remote_has_keyboard = area.contains(place);
+        }
+        if response.closed {
+            self.showing_remote = false;
+            self.remote_has_keyboard = false;
+        }
+        response.pressed.map(|key| remote_model::action(key, model))
     }
 
     fn history(&mut self, ctx: &Context, devices: &[DeviceModel]) {

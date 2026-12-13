@@ -28,6 +28,9 @@ pub(crate) const SPEAKER_SETUP_LIST_CONFIRM_DEADLINE: Duration = Duration::from_
 /// A speaker preset switch is echoed after 0.97-1.94 s, behind the preset's whole speaker setup
 /// (write probe 2026-10-25).
 pub(crate) const SPEAKER_PRESET_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// The on-screen menu echoed its set after 0.17-0.21 s, but after 1.68 s during a state burst
+/// (X3800H probes 2026-12-13).
+pub(crate) const ON_SCREEN_MENU_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// No command waits longer; front ends keep their own safety nets above it.
 pub const LONGEST_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 
@@ -85,6 +88,9 @@ pub(crate) fn confirm_deadline(command: &Command) -> Duration {
     );
     if is_speaker_preset {
         return SPEAKER_PRESET_CONFIRM_DEADLINE;
+    }
+    if matches!(command, Command::OnScreenMenu { .. }) {
+        return ON_SCREEN_MENU_CONFIRM_DEADLINE;
     }
     COMMAND_CONFIRM_DEADLINE
 }
@@ -156,6 +162,25 @@ impl Confirmations {
             .collect()
     }
 
+    /// A command the receiver never answers is carried out once its line is written; `None`
+    /// for every other command, which waits for its line.
+    pub fn written(&mut self, ticket: u64) -> Option<Resolved> {
+        let position = self.awaited.iter().position(|awaited| {
+            awaited.ticket == ticket && awaited.rule == ConfirmationRule::Unanswered
+        })?;
+        let awaited = self.awaited.remove(position);
+        let confirmation = Confirmation {
+            line: awaited.line,
+            latency: Duration::ZERO,
+            sent: true,
+        };
+        answer(awaited.replies, &Ok(confirmation));
+        Some(Resolved {
+            ticket,
+            confirmed: true,
+        })
+    }
+
     pub fn expire(&mut self, now: Instant) -> Vec<Resolved> {
         let (expired, waiting) = std::mem::take(&mut self.awaited)
             .into_iter()
@@ -186,6 +211,7 @@ impl Confirmations {
         self.awaited.iter().any(|awaited| match &awaited.rule {
             ConfirmationRule::Exact(expected) => discriminant(expected) == discriminant(change),
             ConfirmationRule::Family(family) => family.contains(change),
+            ConfirmationRule::Unanswered => false,
         })
     }
 
@@ -218,6 +244,7 @@ mod tests {
             MAIN_ZONE_SLOW_CONFIRM_DEADLINE,
             SPEAKER_SETUP_LIST_CONFIRM_DEADLINE,
             SPEAKER_PRESET_CONFIRM_DEADLINE,
+            ON_SCREEN_MENU_CONFIRM_DEADLINE,
         ] {
             assert!(deadline <= LONGEST_CONFIRM_DEADLINE);
         }
@@ -378,5 +405,70 @@ mod tests {
         assert_eq!(first_answer.await.unwrap(), Err(Error::Shutdown));
         assert_eq!(second_answer.await.unwrap(), Err(Error::Shutdown));
         assert_eq!(confirmations.next_deadline(), None);
+    }
+
+    /// Probe 150739: the receiver echoed `MNMEN ON` after 1.68 s during a state burst.
+    #[test]
+    fn the_setup_menu_waits_for_its_slow_echo() {
+        for open in [true, false] {
+            let command = Command::OnScreenMenu { open };
+            assert_eq!(confirm_deadline(&command), ON_SCREEN_MENU_CONFIRM_DEADLINE);
+        }
+        assert!(ON_SCREEN_MENU_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
+        let key = Command::MenuKey(denon_protocol::MenuKey::Enter);
+        assert_eq!(confirm_deadline(&key), COMMAND_CONFIRM_DEADLINE);
+    }
+
+    #[tokio::test]
+    async fn a_written_menu_key_is_answered_at_once() {
+        let start = Instant::now();
+        let mut confirmations = Confirmations::default();
+        let (reply, answer) = oneshot::channel();
+        confirmations.expect(
+            3,
+            "MNENT".to_owned(),
+            ConfirmationRule::Unanswered,
+            start,
+            COMMAND_CONFIRM_DEADLINE,
+            vec![reply],
+        );
+        let menu_closed = StateChange::OnScreenMenu(false);
+        assert!(confirmations.on_change(&menu_closed, start).is_empty());
+        for change in [menu_closed, volume_change("50")] {
+            assert!(!confirmations.may_change(&change), "{change:?}");
+        }
+        assert_eq!(
+            confirmations.written(3),
+            Some(Resolved {
+                ticket: 3,
+                confirmed: true
+            })
+        );
+        let confirmation = answer.await.unwrap().unwrap();
+        assert_eq!(confirmation.line, "MNENT");
+        assert!(confirmation.sent);
+        assert_eq!(confirmation.latency, Duration::ZERO);
+        assert_eq!(confirmations.next_deadline(), None);
+        assert_eq!(confirmations.written(3), None);
+    }
+
+    /// The entry exists before the line is written, so a failed write reaches the caller.
+    #[tokio::test]
+    async fn a_menu_key_whose_write_failed_reports_the_connection_error() {
+        let start = Instant::now();
+        let mut confirmations = Confirmations::default();
+        let (reply, answer) = oneshot::channel();
+        confirmations.expect(
+            3,
+            "MNENT".to_owned(),
+            ConfirmationRule::Unanswered,
+            start,
+            COMMAND_CONFIRM_DEADLINE,
+            vec![reply],
+        );
+        let lost = Error::Connection("broken pipe".to_owned());
+        confirmations.fail_all(&lost);
+        assert_eq!(answer.await.unwrap(), Err(lost));
+        assert_eq!(confirmations.written(3), None);
     }
 }

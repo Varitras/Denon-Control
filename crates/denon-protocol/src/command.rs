@@ -164,7 +164,41 @@ pub enum Command {
         source: Source,
         format: SignalFormat,
     },
+    /// A key of the receiver's remote for its on-screen menu. The receiver answers none of them.
+    MenuKey(MenuKey),
+    /// Opens or closes the on-screen setup menu (`MNMEN ON`/`MNMEN OFF`).
+    OnScreenMenu {
+        open: bool,
+    },
     Query(QueryTarget),
+}
+
+/// The keys of the receiver's remote that move through its on-screen menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MenuKey {
+    CursorUp,
+    CursorDown,
+    CursorLeft,
+    CursorRight,
+    Enter,
+    Back,
+    Options,
+    Info,
+    ChannelLevel,
+}
+
+impl MenuKey {
+    pub const ALL: [MenuKey; 9] = [
+        Self::CursorUp,
+        Self::CursorDown,
+        Self::CursorLeft,
+        Self::CursorRight,
+        Self::Enter,
+        Self::Back,
+        Self::Options,
+        Self::Info,
+        Self::ChannelLevel,
+    ];
 }
 
 /// A state read sent during synchronisation; `telnet()` gives the measured query line.
@@ -219,6 +253,8 @@ pub enum QueryTarget {
     Eco,
     Dimmer,
     AutoStandby,
+    /// Whether the on-screen setup menu is open.
+    OnScreenMenu,
     Zone2QuickSelect,
     /// The whole sound mode menu, all categories.
     SoundModeMenu,
@@ -270,6 +306,7 @@ pub enum ChangeFamily {
     Eco,
     Dimmer,
     AutoStandby,
+    OnScreenMenu,
     SoundDetail(SoundDetailKind),
     DeviceDetail(DeviceDetailKind),
     Zone2Setting(Zone2SettingKind),
@@ -346,7 +383,8 @@ impl ChangeFamily {
             | (Self::DynamicCompression, StateChange::DynamicCompression(_))
             | (Self::Eco, StateChange::Eco(_))
             | (Self::Dimmer, StateChange::Dimmer(_))
-            | (Self::AutoStandby, StateChange::AutoStandby(_)) => true,
+            | (Self::AutoStandby, StateChange::AutoStandby(_))
+            | (Self::OnScreenMenu, StateChange::OnScreenMenu(_)) => true,
             (Self::SoundDetail(kind), StateChange::SoundDetail(detail)) => detail.kind() == kind,
             (Self::SourceConnector(wanted), StateChange::SourceConnector { kind, .. }) => {
                 *kind == wanted
@@ -382,6 +420,9 @@ pub enum ConfirmationRule {
     Exact(StateChange),
     /// Any line of the family confirms (queries, relative steps).
     Family(ChangeFamily),
+    /// The receiver answers nothing, so no line confirms. Only for commands that set no value
+    /// (the menu keys): a value set always needs an echo or a `Command::query_after`.
+    Unanswered,
 }
 
 impl ConfirmationRule {
@@ -389,6 +430,7 @@ impl ConfirmationRule {
         match self {
             Self::Exact(expected) => expected == change,
             Self::Family(family) => family.contains(change),
+            Self::Unanswered => false,
         }
     }
 }
@@ -454,6 +496,7 @@ impl QueryTarget {
             Self::Eco => ChangeFamily::Eco,
             Self::Dimmer => ChangeFamily::Dimmer,
             Self::AutoStandby => ChangeFamily::AutoStandby,
+            Self::OnScreenMenu => ChangeFamily::OnScreenMenu,
             Self::SoundDetail(kind) => ChangeFamily::SoundDetail(kind),
             Self::DeviceDetail(kind) => ChangeFamily::DeviceDetail(kind),
             Self::Zone2Setting(kind) => ChangeFamily::Zone2Setting(kind),
@@ -590,16 +633,21 @@ impl Command {
             Self::StepChannelLevel { channel, .. } => {
                 return ConfirmationRule::Family(ChangeFamily::ChannelLevel(*channel));
             }
+            Self::MenuKey(_) => return ConfirmationRule::Unanswered,
+            Self::OnScreenMenu { open } => StateChange::OnScreenMenu(*open),
             Self::Query(target) => return ConfirmationRule::Family(target.family()),
         };
         ConfirmationRule::Exact(expected)
     }
 
     /// A query to send right after this set: the receiver echoes a level set only for the
-    /// playing source (2026-12-11), so the list answers for the others.
+    /// playing source (2026-12-11), so the list answers for the others. A menu set of the state
+    /// the menu already has gets no echo (probes 2026-12-13), and the app's state may be
+    /// stale (the menu also closes by timeout and from the remote), so the answer confirms it.
     pub fn query_after(&self) -> Option<QueryTarget> {
         match self {
             Self::SetSourceLevel { .. } => Some(QueryTarget::SourceLevels),
+            Self::OnScreenMenu { .. } => Some(QueryTarget::OnScreenMenu),
             _ => None,
         }
     }

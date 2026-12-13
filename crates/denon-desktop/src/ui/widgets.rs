@@ -41,8 +41,8 @@ const TAB_UNDERLINE_HEIGHT: f32 = 2.0;
 const READING_SIZE: f32 = 22.0;
 const NOTICE_MARKER: &str = "·";
 const PENDING_MARKER: &str = "…";
-const MINUS: &str = "−";
-const PLUS: &str = "+";
+pub(crate) const MINUS: &str = "−";
+pub(crate) const PLUS: &str = "+";
 pub const COMBO_WIDTH: f32 = 170.0;
 
 /// Shown where the receiver has not reported a value yet.

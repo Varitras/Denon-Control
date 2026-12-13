@@ -48,6 +48,7 @@ struct TactileTransducerReport {
 struct SpeakerSetupReport {
     unit: Option<&'static str>,
     configuration: BTreeMap<String, String>,
+    surround_back_count: Option<String>,
     speakers: Vec<SpeakerReport>,
     crossovers: BTreeMap<&'static str, CrossoverReport>,
     tactile_transducer: TactileTransducerReport,
@@ -75,6 +76,7 @@ impl SpeakerSetupReport {
         Self {
             unit: layout.map(|layout| layout.unit.symbol()),
             configuration: setup.configuration.clone(),
+            surround_back_count: setup.surround_back_count.clone(),
             speakers,
             crossovers: setup
                 .crossovers
@@ -95,6 +97,9 @@ impl SpeakerSetupReport {
             .iter()
             .map(|(name, value)| row(format!("Configuration {name}"), value))
             .collect();
+        if let Some(count) = &self.surround_back_count {
+            rows.push(row("Configuration SBK count".to_owned(), count));
+        }
         for speaker in &self.speakers {
             rows.push(row(
                 format!("Speaker {} level", speaker.channel),
@@ -143,6 +148,7 @@ pub fn write_speaker_setup(
 pub fn speaker_setup_text(line: &SpeakerSetupLine) -> String {
     match line {
         SpeakerSetupLine::Configuration { name, value } => format!("configuration {name} {value}"),
+        SpeakerSetupLine::SurroundBackCount(count) => format!("configuration SBK count {count}"),
         SpeakerSetupLine::Level { channel, level } => {
             format!("level {channel} {}", decibels(level.decibels()))
         }

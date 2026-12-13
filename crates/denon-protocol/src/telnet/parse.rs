@@ -153,6 +153,9 @@ const RULES: &[(&str, Rule)] = &[
     ("STBY", |value| {
         non_empty(value).map(|setting| StateChange::AutoStandby(AutoStandby::from_token(setting)))
     }),
+    ("MNMEN ", |value| {
+        switch(value).map(StateChange::OnScreenMenu)
+    }),
     ("CV", channel_volume),
     ("OPDLSSL", dirac_slot),
     ("OPINFASP ", |value| {

@@ -19,6 +19,10 @@ pub const MAXIMUM_DISTANCE_RAW: u16 = 1800;
 const DISTANCE_DIGITS: usize = 4;
 const HERTZ_DIGITS: usize = 3;
 const FULL_BAND: &str = "FUL";
+/// `SSSPCSBK` is sent twice (probes 2026-11-14): presence, then count. The two are told apart by
+/// the value, not the order, which a single pushed change does not carry.
+const SURROUND_BACK: &str = "SBK";
+const PRESENCE_VALUES: [&str; 2] = ["YES", "NO"];
 const VALUE_SEPARATOR: char = ' ';
 const UNIT_ELEMENT: &str = "Unit";
 const MILLISECONDS_MAXIMUM_ELEMENT: &str = "MsecMax";
@@ -118,7 +122,7 @@ impl CrossoverGroup {
             Self::Front => "FRO",
             Self::Center => "CEN",
             Self::Surround => "SUA",
-            Self::SurroundBack => "SBK",
+            Self::SurroundBack => SURROUND_BACK,
             Self::FrontHeight => "FRH",
             Self::TopFront => "TFR",
             Self::TopMiddle => "TPM",
@@ -210,6 +214,9 @@ pub enum SpeakerSetupLine {
         name: String,
         value: String,
     },
+    /// The second `SSSPCSBK` line: the number of surround back speakers (`2SP`), as opposed to
+    /// the first line's presence (`YES`/`NO`).
+    SurroundBackCount(String),
     /// Setup (calibration) level, not the `CV` channel level adjust.
     Level {
         channel: Channel,
@@ -233,7 +240,9 @@ pub enum SpeakerSetupLine {
 impl SpeakerSetupLine {
     pub fn kind(&self) -> SpeakerSetupKind {
         match self {
-            Self::Configuration { .. } => SpeakerSetupKind::Configuration,
+            Self::Configuration { .. } | Self::SurroundBackCount(_) => {
+                SpeakerSetupKind::Configuration
+            }
             Self::Level { .. } => SpeakerSetupKind::Levels,
             Self::Distance { .. } => SpeakerSetupKind::Distances,
             Self::Crossover { .. } => SpeakerSetupKind::Crossovers,
@@ -245,6 +254,10 @@ impl SpeakerSetupLine {
 
     pub(crate) fn configuration(value: &str) -> Option<Self> {
         let (name, value) = split(value)?;
+        let is_count = name == SURROUND_BACK && !PRESENCE_VALUES.contains(&value);
+        if is_count {
+            return Some(Self::SurroundBackCount(value.to_owned()));
+        }
         Some(Self::Configuration {
             name: name.to_owned(),
             value: value.to_owned(),
@@ -333,8 +346,10 @@ fn offered_hertz(value: &str) -> Option<u16> {
 /// The speaker setup as the receiver reported it; a value missing from a map is unknown.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SpeakerSetup {
-    /// `SSSPC` name -> value; a name sent twice keeps the latest value.
+    /// `SSSPC` name -> value; a name sent twice keeps the latest value. `SBK` holds the presence
+    /// of surround back speakers, their count is `surround_back_count`.
     pub configuration: BTreeMap<String, String>,
+    pub surround_back_count: Option<String>,
     pub levels: BTreeMap<Channel, ChannelLevel>,
     pub distances: BTreeMap<Channel, u16>,
     pub crossovers: BTreeMap<CrossoverGroup, CrossoverSetting>,
@@ -368,6 +383,9 @@ impl SpeakerSetup {
         match line {
             SpeakerSetupLine::Configuration { name, value } => {
                 store_entry(&mut self.configuration, name.clone(), value.clone())
+            }
+            SpeakerSetupLine::SurroundBackCount(count) => {
+                store_value(&mut self.surround_back_count, count.clone())
             }
             SpeakerSetupLine::Level { channel, level } => {
                 store_entry(&mut self.levels, channel.clone(), *level)

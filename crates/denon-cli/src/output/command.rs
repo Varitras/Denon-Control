@@ -222,6 +222,8 @@ pub fn describe(command: &Command) -> (String, String) {
         Command::SetSourceSignalFormat { source, format } => {
             (format!("Source {source} 4K/8K format"), format.to_string())
         }
+        Command::MenuKey(key) => ("Menu key".to_owned(), format!("{key:?}")),
+        Command::OnScreenMenu { open } => ("On-screen menu".to_owned(), on_off(*open)),
         Command::Query(target) => ("Query".to_owned(), format!("{target:?}")),
     }
 }
@@ -242,6 +244,18 @@ mod tests {
         assert_eq!(
             describe(&step),
             ("Sound mode".to_owned(), "step back".to_owned())
+        );
+    }
+
+    #[test]
+    fn describes_menu_keys_and_the_setup_menu() {
+        assert_eq!(
+            describe(&Command::OnScreenMenu { open: true }),
+            ("On-screen menu".to_owned(), "on".to_owned())
+        );
+        assert_eq!(
+            describe(&Command::MenuKey(denon_core::MenuKey::CursorUp)),
+            ("Menu key".to_owned(), "CursorUp".to_owned())
         );
     }
 

@@ -181,7 +181,7 @@ fn setup(line: &str) -> StateChange {
     StateChange::SpeakerSetup(setup_line(line).unwrap_or_else(|| panic!("{line}")))
 }
 
-/// `SSSPC ?` sends `SSSPCSBK NO`, then `SSSPCSBK 2SP`: the configuration keeps the latest value.
+/// A repeated state change keeps the latest value.
 #[test]
 fn state_keeps_the_latest_speaker_setup_value() {
     let mut state = ReceiverState::default();
@@ -192,8 +192,8 @@ fn state_keeps_the_latest_speaker_setup_value() {
     state.apply(setup("SSTTRLEV 40"));
     state.apply(setup("SSTTRLPF 090"));
     state.apply(setup("SSTTR OFF"));
-    state.apply(setup("SSSPCSBK NO"));
-    state.apply(setup("SSSPCSBK 2SP"));
+    state.apply(setup("SSSPCSWF 2SP"));
+    state.apply(setup("SSSPCSWF NON"));
     let speakers = &state.speaker_setup;
     assert_eq!(
         speakers.levels.get(&known(KnownChannel::FrontLeft)),
@@ -216,8 +216,8 @@ fn state_keeps_the_latest_speaker_setup_value() {
         }
     );
     assert_eq!(
-        speakers.configuration.get("SBK").map(String::as_str),
-        Some("2SP")
+        speakers.configuration.get("SWF").map(String::as_str),
+        Some("NON")
     );
 }
 
@@ -386,4 +386,56 @@ fn layout_skips_speakers_the_page_does_not_show() {
     assert!(!layout.channels.contains(&KnownChannel::Center));
     assert!(!layout.channels.contains(&KnownChannel::SurroundBackLeft));
     assert_eq!(layout.channels.len(), 6);
+}
+
+/// `SSSPC ?` sends `SSSPCSBK NO`, then `SSSPCSBK 2SP`: the first line tells whether surround back
+/// speakers are present, the second is their count. The count must not replace the presence.
+#[test]
+fn surround_back_count_does_not_replace_the_presence() {
+    let mut state = ReceiverState::default();
+    state.apply(setup("SSSPCSBK NO"));
+    state.apply(setup("SSSPCSBK 2SP"));
+    let speakers = &state.speaker_setup;
+    assert_eq!(
+        speakers.configuration.get("SBK").map(String::as_str),
+        Some("NO")
+    );
+    assert_eq!(speakers.surround_back_count.as_deref(), Some("2SP"));
+}
+
+/// The read of 2026-12-13 with the menu on "Directional" and "Front/back".
+#[test]
+fn recorded_configuration_keeps_every_name() {
+    let mut state = ReceiverState::default();
+    for line in [
+        "SSSPCFRO YES",
+        "SSSPCCEN NO",
+        "SSSPCSUA YES",
+        "SSSPCSBK NO",
+        "SSSPCSBK 2SP",
+        "SSSPCSWM DRC",
+        "SSSPCSWL 2FR",
+        "SSSPCSWF 2SP",
+    ] {
+        state.apply(setup(line));
+    }
+    let speakers = &state.speaker_setup;
+    let stored: Vec<(&str, &str)> = speakers
+        .configuration
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    assert_eq!(
+        stored,
+        [
+            ("CEN", "NO"),
+            ("FRO", "YES"),
+            ("SBK", "NO"),
+            ("SUA", "YES"),
+            ("SWF", "2SP"),
+            ("SWL", "2FR"),
+            ("SWM", "DRC"),
+        ]
+    );
+    assert_eq!(speakers.surround_back_count.as_deref(), Some("2SP"));
 }

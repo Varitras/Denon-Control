@@ -19,6 +19,7 @@ pub mod order;
 pub mod pending;
 pub mod progress;
 pub mod queue;
+pub mod remote;
 pub mod setting_control;
 pub mod sound_details;
 pub mod sources;

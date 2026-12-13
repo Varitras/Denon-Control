@@ -619,3 +619,20 @@ fn sensitive_families_never_reach_diagnostics() {
         assert!(!debug.contains(secret), "{secret} in {debug}");
     }
 }
+
+#[test]
+fn on_screen_menu_lines_are_parsed() {
+    assert_eq!(parsed("MNMEN ON"), StateChange::OnScreenMenu(true));
+    assert_eq!(parsed("MNMEN OFF"), StateChange::OnScreenMenu(false));
+    assert_eq!(
+        parsed("MNMEN XX"),
+        StateChange::Unrecognised("MNMEN XX".to_owned())
+    );
+    let mut state = ReceiverState::default();
+    assert_eq!(
+        state.apply(StateChange::OnScreenMenu(true)),
+        Some(Changed::OnScreenMenu(true))
+    );
+    assert_eq!(state.apply(StateChange::OnScreenMenu(true)), None);
+    assert_eq!(state.on_screen_menu, Some(true));
+}

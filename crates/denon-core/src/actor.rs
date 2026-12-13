@@ -114,7 +114,7 @@ pub struct Confirmation {
     /// From sending to the confirming line; zero when nothing was sent.
     pub latency: Duration,
     /// False when the value was already current and nothing went out; true when the line was
-    /// sent and the receiver confirmed it.
+    /// sent and confirmed, or, for a command the receiver never answers, written.
     pub sent: bool,
 }
 
@@ -314,9 +314,10 @@ pub struct ReceiverHandle {
 impl ReceiverHandle {
     /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
     /// passed (1 s; 3 s for source and quick select in either zone, zone 2 power-on, sound mode
-    /// commands, speaker setup lists and the speaker preset). Fails at once while the receiver is not
-    /// online. A set whose value the receiver has not reported yet (the command startup reads
-    /// only power and volume) reads that value first: the receiver sends no echo for a value
+    /// commands, speaker setup lists, the speaker preset and the on-screen menu set). A menu key,
+    /// which the receiver never answers, resolves once written. Fails at once while the receiver
+    /// is not online. A set whose value the receiver has not reported yet (the command startup
+    /// reads only power and volume) reads that value first: the receiver sends no echo for a value
     /// it already has, so the set could only end unconfirmed. A set the receiver does not echo
     /// (`Command::query_after`) is followed by that query.
     #[must_use = "a command can be refused or stay unconfirmed"]
@@ -1194,15 +1195,18 @@ impl Actor {
             }
         );
         let input_channels_changed = matches!(changed, Changed::InputChannels(_));
-        let hdmi_may_change = matches!(
+        let main_zone_switched_on = matches!(
             changed,
-            Changed::InputResolution(_)
-                | Changed::OutputResolution(_)
-                | Changed::ZonePower {
-                    zone: Zone::Main,
-                    on: true
-                }
+            Changed::ZonePower {
+                zone: Zone::Main,
+                on: true
+            }
         );
+        let hdmi_may_change = main_zone_switched_on
+            || matches!(
+                changed,
+                Changed::InputResolution(_) | Changed::OutputResolution(_)
+            );
         // A speaker preset switch loads another speaker configuration without an `OPINF` line;
         // the first report after connecting is no switch.
         let signal_channels_changed = preset_switched
@@ -1247,6 +1251,10 @@ impl Actor {
         }
         if hdmi_may_change && online {
             self.request_hdmi_round(Instant::now());
+        }
+        // Standby may close the on-screen menu without a line.
+        if main_zone_switched_on && online {
+            self.read_unpushed(QueryTarget::OnScreenMenu);
         }
     }
 
@@ -1837,6 +1845,9 @@ impl Actor {
         if let Err(error) = result {
             return self.fail(now, error);
         }
+        if let Some(resolved) = self.confirmations.written(item.ticket) {
+            self.on_resolved(resolved, now);
+        }
         if item.command == (Command::SystemPower { on: true }) {
             self.queue.hold_after_power_on(now);
         }
@@ -1848,11 +1859,15 @@ impl Actor {
     /// at the cost of a paced slot. Not while a sent command of the same kind still waits,
     /// because the receiver may yet move away from the value. Quick select recall and the
     /// sleep timer are actions, not value setters: recalling the current slot reapplies its
-    /// settings and setting the timer restarts it, so they are always sent.
+    /// settings and setting the timer restarts it, so they are always sent. The on-screen menu
+    /// also changes by timeout and from the physical remote without a line, so the state held
+    /// for it may be stale; its set is always sent and followed by its query.
     fn is_already_current(&self, command: &Command, rule: &ConfirmationRule) -> bool {
         if matches!(
             command,
-            Command::QuickSelectRecall { .. } | Command::Sleep { .. }
+            Command::QuickSelectRecall { .. }
+                | Command::Sleep { .. }
+                | Command::OnScreenMenu { .. }
         ) {
             return false;
         }
