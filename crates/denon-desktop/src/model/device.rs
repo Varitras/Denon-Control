@@ -4246,7 +4246,6 @@ mod tests {
             panic!("{case}: expected a blocked undo, got {planned:?}");
         };
         assert_eq!(tr(Language::English, reason), OTHER_SPEAKER_SETUP, "{case}");
-        assert!(!model.undo_under_way(), "{case}: nothing is sent");
     }
 
     /// Probe 2026-12-13: a level changed on preset 1 and taken back after a switch to preset 2,
@@ -4350,8 +4349,70 @@ mod tests {
         );
         let outcome = model.start_undo(entry, vec![before.clone()], decided, 5.0, CLOCK, false);
         assert_eq!(outcome, None, "held, not sent");
+        assert_eq!(model.next_deadline(), None, "nothing waits for an answer");
         assert_eq!(model.take_paused_undos(), vec![entry]);
         assert_other_speaker_setup(&model, entry, "planned again");
+    }
+
+    /// The preset is known without a read: an undo it refuses reads nothing first.
+    #[test]
+    fn undo_refused_by_the_speaker_preset_reads_nothing_first() {
+        use denon_core::SpeakerPreset;
+        for [before, after, _] in speaker_setup_changes() {
+            let mut model = online_model();
+            let entry = speaker_change_on(&mut model, Some(SpeakerPreset::One), &before, &after);
+            set_speaker_preset(&mut model, Some(SpeakerPreset::Two));
+            let planned = plan(&model, entry, false);
+            assert_eq!(
+                planned,
+                UndoPlan::Blocked(Text::HistoryReasonOtherSpeakerSetup),
+                "{after:?}"
+            );
+        }
+    }
+
+    /// The second level of an undo of two is held when the preset switched while the first one
+    /// went out.
+    #[test]
+    fn undo_held_by_a_speaker_preset_switch_between_its_actions() {
+        use denon_core::{KnownChannel, SpeakerPreset};
+        let level = |channel, decibels| Action::SpeakerLevel { channel, decibels };
+        let channels = [KnownChannel::Center, KnownChannel::FrontLeft];
+        let mut model = online_model();
+        set_speaker_preset(&mut model, Some(SpeakerPreset::One));
+        read_speaker_setup(
+            &mut model,
+            speaker_read_in(denon_core::DistanceUnit::Metres),
+        );
+        for channel in channels {
+            hold_speaker_value(&mut model, &level(channel, 0.0));
+            let request = model
+                .submit(&level(channel, -1.0), Origin::Batch(1), 1.0, CLOCK, false)
+                .request()
+                .expect("sent");
+            hold_speaker_value(&mut model, &level(channel, -1.0));
+            model.on_result(request, Ok(()));
+        }
+        model.close_history_batch(1);
+        let entry = entries(&model)[0].id;
+        let UndoPlan::Send(actions) = plan(&model, entry, true) else {
+            panic!("expected a send");
+        };
+        assert_eq!(actions.len(), 2);
+        let decided = model.undo_decided(entry);
+        let first = model
+            .start_undo(entry, actions, decided, 5.0, CLOCK, false)
+            .and_then(|outcome| outcome.request())
+            .expect("the first level went out");
+
+        set_speaker_preset(&mut model, Some(SpeakerPreset::Two));
+        hold_speaker_value(&mut model, &level(channels[0], 0.0));
+        model.on_result(first, Ok(()));
+        assert!(
+            model.next_undo(6.0, CLOCK, false).is_none(),
+            "held, not sent"
+        );
+        assert_eq!(model.take_paused_undos(), vec![entry]);
     }
 
     /// An answer of an earlier speaker setup read is no answer to the read started since.

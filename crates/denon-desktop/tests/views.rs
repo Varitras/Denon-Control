@@ -10122,6 +10122,81 @@ fn answer_speaker_read(harness: &mut Harness<'_, Fixture>) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
+/// `with_speaker_setup` on preset 1 with the distances in milliseconds, the centre's distance
+/// changed from 3.0 to 3.2 ms; its read was forgotten since, as once the window closed.
+fn with_speaker_distance_change_on_preset_one() -> (DeviceModel, Action) {
+    let mut model = with_speaker_setup(Some(speaker_layout()));
+    let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::One);
+    model.state.device.details.insert(preset.kind(), preset);
+    let to_longer = Action::SpeakerDistance {
+        channel: KnownChannel::Center,
+        raw: 320,
+    };
+    confirmed_change(&mut model, &to_longer, 0.0);
+    model
+        .state
+        .speaker_setup
+        .distances
+        .insert(Channel::Known(KnownChannel::Center), 320);
+    model.speaker_setup_details = None;
+    (model, to_longer)
+}
+
+/// The preset is known without a read: an undo on another preset reads nothing, sends nothing
+/// and its row says why.
+#[test]
+fn history_undo_on_another_speaker_preset_reads_nothing() {
+    let (mut model, _) = with_speaker_distance_change_on_preset_one();
+    let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::Two);
+    model.state.device.details.insert(preset.kind(), preset);
+    let mut harness = harness(vec![model], WIDE);
+    press_ctrl_z(&mut harness);
+    assert_eq!(
+        harness
+            .state_mut()
+            .dashboard
+            .take_speaker_setup_read_request(),
+        None
+    );
+    assert!(sent_undos(&harness).is_empty());
+    open_history(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::HistoryReasonOtherSpeakerSetup))
+            .is_some()
+    );
+}
+
+/// Only the read tells the distance unit. An undo it refuses ended without a sign before: the
+/// read ended, the unit was unknown again, and each click read once more.
+#[test]
+fn history_undo_refused_after_its_read_shows_why() {
+    let (model, _) = with_speaker_distance_change_on_preset_one();
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    start_speaker_read(&mut harness);
+    let in_metres = SpeakerLayout {
+        unit: DistanceUnit::Metres,
+        ..speaker_layout()
+    };
+    harness.state_mut().devices[0].speaker_setup_details = Some(speaker_read(Some(in_metres)));
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(&harness).is_empty(), "nothing sent");
+    assert_eq!(
+        take_speaker_setup_close(&mut harness),
+        Some(LIVING_ROOM.to_owned()),
+        "the undo's read ended"
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::HistoryReasonOtherSpeakerSetup))
+            .is_some(),
+        "the row says why"
+    );
+    assert_eq!(undo_buttons(&harness), 0, "no second read on a click");
+}
+
 #[test]
 fn history_undo_of_a_speaker_value_reads_first() {
     let mut harness = harness(vec![with_unread_speaker_change()], WIDE);
