@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
+use denon_core::MenuKey;
 use denon_core::QuickSelectName;
 use denon_core::{
     AutoStandby, Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
@@ -54,11 +55,13 @@ use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::history::{self, HistoryAnswer};
 use denon_desktop::ui::icons;
 use denon_desktop::ui::layout::CARD_WIDTH;
+use denon_desktop::ui::remote;
 use denon_desktop::ui::testing;
-use denon_desktop::ui::theme::Tokens;
+use denon_desktop::ui::theme::{FAMILY_MEDIUM, Tokens};
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{
-    Context, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Role, Theme, Vec2,
+    Color32, Context, FontFamily, FontId, Key, Modifiers, PointerButton, Pos2, RawInput, Rect,
+    Role, Theme, Vec2,
 };
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -10632,4 +10635,398 @@ fn history_an_undo_replaced_by_another_one_closes_its_read() {
         take_speaker_setup_close(&mut harness),
         Some(LIVING_ROOM.to_owned())
     );
+}
+
+/// Every key of the remote window, by the text it is named with.
+const REMOTE_KEYS: [Text; 13] = [
+    Text::RemoteSetup,
+    Text::RemoteChannelLevel,
+    Text::RemoteInfo,
+    Text::RemoteUp,
+    Text::RemoteDown,
+    Text::RemoteLeft,
+    Text::RemoteRight,
+    Text::RemoteEnter,
+    Text::RemoteBack,
+    Text::RemoteOptions,
+    Text::RemoteVolumeDown,
+    Text::Mute,
+    Text::RemoteVolumeUp,
+];
+
+fn open_remote(harness: &mut Harness<'_, Fixture>) {
+    let language = harness.state().dashboard.view.language;
+    harness
+        .get_by_role_and_label(Role::Button, tr(language, Text::RemoteTitle))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn remote_shown(harness: &Harness<'_, Fixture>) -> bool {
+    let language = harness.state().dashboard.view.language;
+    harness
+        .query_by_role_and_label(Role::Window, tr(language, Text::RemoteTitle))
+        .is_some()
+}
+
+/// A widget inside the remote window: "Mute" and "Close" also exist outside it.
+fn remote_key<'tree>(
+    harness: &'tree Harness<'_, Fixture>,
+    text: Text,
+) -> egui_kittest::Node<'tree> {
+    let language = harness.state().dashboard.view.language;
+    harness
+        .get_by_role_and_label(Role::Window, tr(language, Text::RemoteTitle))
+        .get_by_label(tr(language, text))
+}
+
+/// A click on the hint gives the remote the keyboard.
+fn give_remote_the_keyboard(harness: &mut Harness<'_, Fixture>) {
+    remote_key(harness, Text::RemoteClickToUse).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        remote_key(harness, Text::RemoteKeyboardActive)
+            .rect()
+            .is_positive()
+    );
+}
+
+fn press_key(harness: &mut Harness<'_, Fixture>, key: Key) {
+    harness.key_press(key);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn take_actions(harness: &mut Harness<'_, Fixture>) -> Vec<(String, Action)> {
+    std::mem::take(&mut harness.state_mut().actions)
+}
+
+fn living_room_connected(connection: ConnectionState, main_power: Option<bool>) -> DeviceModel {
+    let mut state = playing_state();
+    state.main.power = main_power;
+    DeviceModel::from_snapshot(
+        LIVING_ROOM,
+        Snapshot {
+            connection,
+            state,
+            capabilities: Some(capabilities(2, true)),
+            speaker_map_expected: false,
+            hdmi_read: Default::default(),
+        },
+    )
+}
+
+#[test]
+fn remote_opens_from_the_header_and_closes_with_its_cross() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    assert!(!remote_shown(&harness));
+    open_remote(&mut harness);
+    for text in REMOTE_KEYS {
+        assert!(remote_key(&harness, text).rect().is_positive(), "{text:?}");
+    }
+    remote_key(&harness, Text::Close).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!remote_shown(&harness));
+    open_remote(&mut harness);
+    assert!(remote_shown(&harness));
+    open_remote(&mut harness);
+    assert!(!remote_shown(&harness));
+}
+
+#[test]
+fn remote_stays_open_when_the_language_changes() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_remote(&mut harness);
+    let before = harness
+        .get_by_role_and_label(Role::Window, english(Text::RemoteTitle))
+        .rect();
+    harness
+        .state_mut()
+        .dashboard
+        .change_language(Language::German);
+    harness.run_steps(SETTLE_FRAMES);
+    let after = harness
+        .get_by_role_and_label(Role::Window, tr(Language::German, Text::RemoteTitle))
+        .rect();
+    assert!(
+        (after.min - before.min).length() < SAME_LINE,
+        "{before:?} {after:?}"
+    );
+}
+
+#[test]
+fn remote_key_clicks_hand_out_their_actions() {
+    let cases = [
+        (Text::RemoteUp, Action::MenuKey(MenuKey::CursorUp)),
+        (
+            Text::RemoteChannelLevel,
+            Action::MenuKey(MenuKey::ChannelLevel),
+        ),
+        (Text::RemoteSetup, Action::OnScreenMenu { open: true }),
+        (
+            Text::RemoteVolumeDown,
+            Action::StepVolume {
+                zone: Zone::Main,
+                up: false,
+            },
+        ),
+        (Text::Mute, main_mute(true)),
+    ];
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_remote(&mut harness);
+    for (text, action) in cases {
+        take_actions(&mut harness);
+        remote_key(&harness, text).click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(
+            take_actions(&mut harness),
+            vec![(LIVING_ROOM.to_owned(), action)],
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn remote_setup_key_looks_toggled_while_the_menu_is_open() {
+    for (menu, toggled) in [(Some(true), Toggled::True), (None, Toggled::False)] {
+        let mut model = living_room();
+        model.state.on_screen_menu = menu;
+        let mut harness = harness(vec![model], WIDE);
+        open_remote(&mut harness);
+        let setup = remote_key(&harness, Text::RemoteSetup);
+        assert_eq!(setup.accesskit_node().toggled(), Some(toggled), "{menu:?}");
+    }
+}
+
+/// Every key is greyed and a key press sends nothing; the window stays open.
+fn assert_remote_greyed(harness: &mut Harness<'_, Fixture>, hint: Text) {
+    for text in REMOTE_KEYS {
+        let key = remote_key(harness, text);
+        assert!(key.accesskit_node().is_disabled(), "{text:?}");
+    }
+    remote_key(harness, hint).click();
+    harness.run_steps(SETTLE_FRAMES);
+    take_actions(harness);
+    press_key(harness, Key::ArrowUp);
+    assert!(take_actions(harness).is_empty());
+    assert!(remote_shown(harness));
+}
+
+#[test]
+fn remote_keys_are_greyed_while_not_connected() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_remote(&mut harness);
+    give_remote_the_keyboard(&mut harness);
+    let retry_at = tokio::time::Instant::now();
+    harness.state_mut().devices[0] =
+        living_room_connected(ConnectionState::Waiting { retry_at }, Some(true));
+    harness.run_steps(SETTLE_FRAMES);
+    let button = harness.get_by_role_and_label(Role::Button, english(Text::RemoteTitle));
+    assert!(button.accesskit_node().is_disabled());
+    assert_remote_greyed(&mut harness, Text::RemoteNotConnected);
+}
+
+#[test]
+fn remote_keys_are_greyed_while_the_receiver_is_off() {
+    let model = living_room_connected(ConnectionState::Online, Some(false));
+    let mut harness = harness(vec![model], WIDE);
+    open_remote(&mut harness);
+    let button = harness.get_by_role_and_label(Role::Button, english(Text::RemoteTitle));
+    assert!(!button.accesskit_node().is_disabled());
+    assert_remote_greyed(&mut harness, Text::RemoteReceiverOff);
+}
+
+#[test]
+fn remote_keyboard_works_only_after_a_click_in_the_window() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_remote(&mut harness);
+    take_actions(&mut harness);
+    press_key(&mut harness, Key::ArrowUp);
+    assert!(take_actions(&mut harness).is_empty());
+    give_remote_the_keyboard(&mut harness);
+    let keys = [
+        (Key::ArrowDown, MenuKey::CursorDown),
+        (Key::Enter, MenuKey::Enter),
+        (Key::Backspace, MenuKey::Back),
+    ];
+    for (key, menu_key) in keys {
+        press_key(&mut harness, key);
+        assert_eq!(
+            take_actions(&mut harness),
+            vec![(LIVING_ROOM.to_owned(), Action::MenuKey(menu_key))],
+            "{key:?}"
+        );
+    }
+    press_key(&mut harness, Key::Escape);
+    assert!(take_actions(&mut harness).is_empty());
+    assert!(remote_shown(&harness));
+    harness
+        .get_all_by_label(english(Text::MainZone))
+        .next()
+        .expect("the main zone card")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    take_actions(&mut harness);
+    press_key(&mut harness, Key::ArrowUp);
+    assert!(take_actions(&mut harness).is_empty());
+    assert!(
+        remote_key(&harness, Text::RemoteClickToUse)
+            .rect()
+            .is_positive()
+    );
+}
+
+/// The remote keeps the keyboard while a text field gets the focus or a question or window
+/// opens over the dashboard (opened without a pointer click, which would take it back), yet no
+/// key reaches the receiver.
+#[test]
+fn remote_keyboard_is_ignored_while_typing_or_asking() {
+    type Setup = fn(&mut Harness<'_, Fixture>);
+    let cases: [(&str, Setup); 4] = [
+        ("typing", |harness| {
+            harness.get_by_label(english(Text::Search)).focus();
+            harness.run_steps(SETTLE_FRAMES);
+        }),
+        ("power-off question", |harness| {
+            harness
+                .get_by_label(english(Text::DeviceMenu))
+                .click_accesskit();
+            harness.run_steps(SETTLE_FRAMES);
+            harness
+                .get_by_label(english(Text::SwitchReceiverOff))
+                .click_accesskit();
+            harness.run_steps(SETTLE_FRAMES);
+            assert!(
+                harness
+                    .query_by_label(english(Text::ConfirmSwitchReceiverOff))
+                    .is_some()
+            );
+        }),
+        ("settings dialog", |harness| {
+            harness
+                .get_by_label(english(Text::Settings))
+                .click_accesskit();
+            harness.run_steps(SETTLE_FRAMES);
+        }),
+        ("history window", |harness| {
+            harness
+                .get_by_role_and_label(Role::Button, english(Text::History))
+                .click_accesskit();
+            harness.run_steps(SETTLE_FRAMES);
+        }),
+    ];
+    for (case, setup) in cases {
+        let mut harness = harness(vec![living_room()], WIDE);
+        start_customising(&mut harness);
+        open_remote(&mut harness);
+        give_remote_the_keyboard(&mut harness);
+        setup(&mut harness);
+        let held = remote_key(&harness, Text::RemoteKeyboardActive);
+        assert!(held.rect().is_positive(), "{case}");
+        take_actions(&mut harness);
+        press_key(&mut harness, Key::ArrowUp);
+        assert!(take_actions(&mut harness).is_empty(), "{case}");
+    }
+}
+
+#[test]
+fn remote_follows_the_receiver_shown_in_the_header() {
+    let mut studio = device(STUDIO, 1, false, playing_state());
+    studio.state.on_screen_menu = Some(true);
+    let mut harness = harness(vec![living_room(), studio], WIDE);
+    open_remote(&mut harness);
+    let setup = remote_key(&harness, Text::RemoteSetup);
+    assert_eq!(setup.accesskit_node().toggled(), Some(Toggled::False));
+    harness.get_by_label(STUDIO).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let setup = remote_key(&harness, Text::RemoteSetup);
+    assert_eq!(setup.accesskit_node().toggled(), Some(Toggled::True));
+    take_actions(&mut harness);
+    remote_key(&harness, Text::RemoteUp).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        take_actions(&mut harness),
+        vec![(STUDIO.to_owned(), Action::MenuKey(MenuKey::CursorUp))]
+    );
+}
+
+#[test]
+fn remote_does_not_block_the_dashboard() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    open_remote(&mut harness);
+    take_actions(&mut harness);
+    harness
+        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
+        .next()
+        .expect("the main zone's mute switch")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        take_actions(&mut harness),
+        vec![(LIVING_ROOM.to_owned(), main_mute(true))]
+    );
+    assert!(remote_shown(&harness));
+}
+
+#[test]
+fn remote_fits_the_smallest_window() {
+    let content = Rect::from_min_size(Pos2::ZERO, SMALLEST_WINDOW);
+    let font = FontId::new(
+        remote::KEY_TEXT_SIZE,
+        FontFamily::Name(FAMILY_MEDIUM.into()),
+    );
+    for language in [Language::English, Language::German] {
+        for labels in ["symbols_and_text", "text"] {
+            let mut harness = smallest_header(language, labels);
+            open_remote(&mut harness);
+            let case = format!("{language:?} {labels}");
+            let window = harness
+                .get_by_role_and_label(Role::Window, tr(language, Text::RemoteTitle))
+                .rect();
+            assert!(content.contains_rect(window), "{case}: {window:?}");
+            for text in [Text::RemoteEnter, Text::RemoteVolumeUp] {
+                let rect = remote_key(&harness, text).rect();
+                assert!(content.contains_rect(rect), "{case} {text:?}: {rect:?}");
+            }
+            for text in REMOTE_KEYS {
+                let rect = remote_key(&harness, text).rect();
+                let large = rect.width() >= remote::REMOTE_KEY_WIDTH - SAME_LINE
+                    && rect.height() >= remote::REMOTE_KEY_HEIGHT - SAME_LINE;
+                assert!(large, "{case} {text:?}: {rect:?}");
+            }
+            for text in [Text::RemoteChannelLevel, Text::RemoteOptions] {
+                let word = tr(language, text).to_owned();
+                let width = harness.ctx.fonts_mut(|fonts| {
+                    fonts
+                        .layout_no_wrap(word, font.clone(), Color32::WHITE)
+                        .size()
+                        .x
+                });
+                let rect = remote_key(&harness, text).rect();
+                let room = width + 2.0 * remote::KEY_PADDING;
+                assert!(
+                    rect.width() >= room - SAME_LINE,
+                    "{case} {text:?}: {rect:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn remote_button_stays_in_the_header_when_the_setup_buttons_move_to_the_menu() {
+    for language in [Language::English, Language::German] {
+        let harness = smallest_header(language, "text");
+        assert!(
+            harness
+                .query_by_label(tr(language, Text::History))
+                .is_none(),
+            "{language:?}: the setup windows sit in the device menu"
+        );
+        let tab = harness.get_by_label(LIVING_ROOM).rect();
+        let rect = harness
+            .get_by_role_and_label(Role::Button, tr(language, Text::RemoteTitle))
+            .rect();
+        let inside = rect.left() >= tab.right() && rect.right() <= SMALLEST_WINDOW.x;
+        assert!(inside, "{language:?} at {rect:?}");
+    }
 }
