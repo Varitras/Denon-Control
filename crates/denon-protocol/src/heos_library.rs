@@ -259,7 +259,10 @@ pub(crate) fn page_total(
     let count: usize = field(fields, COUNT_KEY)?
         .parse()
         .map_err(|_| malformed("list count is not a number"))?;
-    Ok(count.max(start + shown).saturating_sub(shown - kept))
+    let reached = start
+        .checked_add(shown)
+        .ok_or_else(|| malformed("page range beyond any list"))?;
+    Ok(count.max(reached).saturating_sub(shown - kept))
 }
 
 fn item(
@@ -284,7 +287,9 @@ fn item(
         LibrarySection::History(HistoryKind::Stations) => {
             (LibraryItemKind::Station, container.map(str::to_owned), None)
         }
+        // Without its media id, `add_to_queue` would take the whole TRACKS container.
         LibrarySection::History(HistoryKind::Tracks) => {
+            text("mid")?;
             (LibraryItemKind::Track, container.map(str::to_owned), None)
         }
         LibrarySection::Playlists => (

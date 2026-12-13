@@ -195,7 +195,8 @@ impl BrowsePage {
         if self.next == self.start {
             return 0;
         }
-        self.total.saturating_sub(self.start + self.entries.len())
+        self.total
+            .saturating_sub(self.start.saturating_add(self.entries.len()))
     }
 }
 
@@ -285,7 +286,7 @@ impl BrowseRequest {
 }
 
 fn range(start: usize) -> String {
-    let last = start + LIBRARY_DISPLAY_LIMIT - 1;
+    let last = start.saturating_add(LIBRARY_DISPLAY_LIMIT - 1);
     format!("{RANGE_KEY}={start},{last}")
 }
 
@@ -351,10 +352,13 @@ fn page(
         .filter_map(|value| entry(value, source_id, parent))
         .collect();
     let total = page_total(fields, start, listed.len(), entries.len())?;
+    let next = start
+        .checked_add(listed.len())
+        .ok_or_else(|| malformed("page range beyond any list"))?;
     Ok(BrowsePage {
         entries,
         start,
-        next: start + listed.len(),
+        next,
         total,
     })
 }
@@ -378,7 +382,11 @@ fn entry(value: &Value, source_id: i64, parent: Option<&str>) -> Option<BrowseEn
     // `add_to_queue` needs the container an entry was listed in; a search hit has none, and
     // only a station plays without one (`play_stream`).
     let can_queue = kind == BrowseEntryKind::Station || container_id.is_some();
-    let playable = text(value, "playable") == Some(YES) && can_queue;
+    // Without its media id an item would be queued as the folder it was listed in, which
+    // `add_to_queue` takes as every song there.
+    let names_itself =
+        container || kind == BrowseEntryKind::Station || text(value, "mid").is_some();
+    let playable = text(value, "playable") == Some(YES) && can_queue && names_itself;
     if !container && !playable {
         return None;
     }

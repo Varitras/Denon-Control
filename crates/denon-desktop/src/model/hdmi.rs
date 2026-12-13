@@ -152,7 +152,11 @@ fn family_rank(family: &str) -> (u32, bool) {
         .unwrap_or(family.len());
     let number: u32 = family[..digits_end].parse().unwrap_or_default();
     let in_k = family[digits_end..].starts_with(K_SUFFIX);
-    let lines = if in_k { number * LINES_PER_K } else { number };
+    let lines = if in_k {
+        number.saturating_mul(LINES_PER_K)
+    } else {
+        number
+    };
     (lines, family.contains(PROGRESSIVE))
 }
 
