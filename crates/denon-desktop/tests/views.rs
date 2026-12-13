@@ -11587,3 +11587,199 @@ fn volume_dragged_back_to_the_reported_step_after_an_unanswered_flick_ends_there
         "{wire:?}"
     );
 }
+
+/// The receiver reports speaker preset `preset`, as its confirmation of a switch does.
+fn report_speaker_preset(model: &mut DeviceModel, preset: SpeakerPreset) {
+    let detail = DeviceDetail::SpeakerPreset(preset);
+    let mut state = model.state.clone();
+    state.device.details.insert(detail.kind(), detail);
+    model.apply(
+        &Event::Changed(denon_core::Changed::DeviceDetail(detail)),
+        || Snapshot {
+            connection: ConnectionState::Online,
+            state,
+            capabilities: Some(capabilities(2, true)),
+            speaker_map_expected: false,
+            hdmi_read: Default::default(),
+        },
+    );
+}
+
+/// A speaker setup read of every list, started and answered now.
+fn read_speaker_setup(model: &mut DeviceModel) {
+    let read = model.start_speaker_setup_read();
+    model.answer_speaker_setup_read(read, speaker_read(Some(speaker_layout())));
+}
+
+/// On preset 1 the front left level went from -1 to 0 dB, with the speaker setup read.
+fn with_front_left_level_change() -> (DeviceModel, u64) {
+    let mut model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+    let key = Channel::Known(KnownChannel::FrontLeft);
+    let level = |decibels| ChannelLevel::from_decibels(decibels).expect("a level");
+    model
+        .state
+        .speaker_setup
+        .levels
+        .insert(key.clone(), level(-1.0));
+    read_speaker_setup(&mut model);
+    let change = Action::SpeakerLevel {
+        channel: KnownChannel::FrontLeft,
+        decibels: 0.0,
+    };
+    let entry = confirmed_change(&mut model, &change, 0.0);
+    model.state.speaker_setup.levels.insert(key, level(0.0));
+    (model, entry)
+}
+
+fn front_left_level(decibels: f32) -> Action {
+    Action::SpeakerLevel {
+        channel: KnownChannel::FrontLeft,
+        decibels,
+    }
+}
+
+/// Sends the switch to preset 2; its confirmation is still to come.
+fn switch_to_preset_two(model: &mut DeviceModel, now: f64) -> RequestId {
+    let switch = Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two));
+    let Outcome::Send(_, request) = model.submit(&switch, Origin::Click, now, CLOCK, false) else {
+        panic!("the preset switch is sent");
+    };
+    request
+}
+
+/// The preset switch was still on its way: the undo read and wrote the speaker setup of
+/// whichever preset the receiver had loaded by then.
+#[test]
+fn speaker_undo_waits_while_a_preset_switch_is_pending() {
+    use denon_desktop::appearance::VolumeScale;
+    use denon_desktop::model::history::UndoPlan;
+    let (mut model, entry) = with_front_left_level_change();
+    switch_to_preset_two(&mut model, 3.0);
+    let waiting = UndoPlan::Blocked(Text::HistoryUndoWaiting);
+    for read_done in [false, true] {
+        let plan = model.plan_undo(Language::English, VolumeScale::Decibels, entry, read_done);
+        assert_eq!(plan, waiting, "read done: {read_done}");
+    }
+}
+
+/// An undo decided before the preset switch went out still sent its speaker value into the
+/// switch.
+#[test]
+fn speaker_undo_started_during_a_preset_switch_sends_nothing() {
+    use denon_desktop::appearance::VolumeScale;
+    use denon_desktop::model::history::UndoPlan;
+    let (mut model, entry) = with_front_left_level_change();
+    let plan = model.plan_undo(Language::English, VolumeScale::Decibels, entry, true);
+    assert_eq!(plan, UndoPlan::Send(vec![front_left_level(-1.0)]));
+    let decided = model.undo_decided(entry);
+    switch_to_preset_two(&mut model, 3.0);
+    let outcome = model.start_undo(
+        entry,
+        vec![front_left_level(-1.0)],
+        decided,
+        3.1,
+        CLOCK,
+        false,
+    );
+    assert!(!matches!(outcome, Some(Outcome::Send(..))), "{outcome:?}");
+}
+
+/// Only the first action of a speaker value was checked: the next one of an undo under way
+/// went out while the preset switch was on its way.
+#[test]
+fn speaker_undo_under_way_sends_no_next_action_during_a_preset_switch() {
+    let (mut model, entry) = with_front_left_level_change();
+    let decided = model.undo_decided(entry);
+    let actions = vec![front_left_level(-0.5), front_left_level(-1.0)];
+    let outcome = model.start_undo(entry, actions, decided, 3.0, CLOCK, false);
+    let Some(Outcome::Send(_, first)) = outcome else {
+        panic!("the first action is sent, not {outcome:?}");
+    };
+    switch_to_preset_two(&mut model, 3.1);
+    model.on_result(first, Ok(()));
+    let next = model.next_undo(3.2, CLOCK, false);
+    assert_eq!(next, None);
+}
+
+/// A read answered before the receiver confirmed the preset counted as the values of that
+/// preset, though it may hold the preset before.
+#[test]
+fn speaker_undo_after_a_preset_switch_reads_again() {
+    use denon_desktop::appearance::VolumeScale;
+    use denon_desktop::model::history::{UndoPlan, UndoRead};
+    let mut model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two));
+    let key = Channel::Known(KnownChannel::FrontLeft);
+    let level = |decibels| ChannelLevel::from_decibels(decibels).expect("a level");
+    model
+        .state
+        .speaker_setup
+        .levels
+        .insert(key.clone(), level(-1.0));
+    read_speaker_setup(&mut model);
+    let entry = confirmed_change(&mut model, &front_left_level(0.0), 0.0);
+    model.state.speaker_setup.levels.insert(key, level(0.0));
+    report_speaker_preset(&mut model, SpeakerPreset::One);
+    let switch = switch_to_preset_two(&mut model, 5.0);
+    read_speaker_setup(&mut model);
+    model.on_result(switch, Ok(()));
+    report_speaker_preset(&mut model, SpeakerPreset::Two);
+    let plan = model.plan_undo(Language::English, VolumeScale::Decibels, entry, true);
+    assert_eq!(plan, UndoPlan::Read(UndoRead::SpeakerSetup));
+}
+
+/// Two edits of one speaker value within the grouping time merged into one entry although the
+/// preset changed between them; that entry could not be taken back.
+#[test]
+fn speaker_edits_on_two_presets_are_two_entries() {
+    let mut model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+    let key = Channel::Known(KnownChannel::FrontLeft);
+    let level = |decibels| ChannelLevel::from_decibels(decibels).expect("a level");
+    let mut entries = Vec::new();
+    for (now, preset, after) in [
+        (0.0, SpeakerPreset::One, 0.0),
+        (1.5, SpeakerPreset::Two, 0.5),
+    ] {
+        report_speaker_preset(&mut model, preset);
+        read_speaker_setup(&mut model);
+        model
+            .state
+            .speaker_setup
+            .levels
+            .insert(key.clone(), level(-1.0));
+        entries.push(confirmed_change(&mut model, &front_left_level(after), now));
+        model
+            .state
+            .speaker_setup
+            .levels
+            .insert(key.clone(), level(after));
+    }
+    assert_ne!(entries[0], entries[1]);
+}
+
+/// The same for two distance edits made while the receiver used two distance units.
+#[test]
+fn speaker_distance_edits_in_two_units_are_two_entries() {
+    let mut model = with_speaker_setup(Some(speaker_layout()));
+    let mut entries = Vec::new();
+    for (now, unit, raw) in [
+        (0.0, DistanceUnit::Milliseconds, 320),
+        (1.5, DistanceUnit::Metres, 330),
+    ] {
+        let layout = SpeakerLayout {
+            unit,
+            ..speaker_layout()
+        };
+        model.speaker_setup_details = Some(speaker_read(Some(layout)));
+        let change = Action::SpeakerDistance {
+            channel: KnownChannel::Center,
+            raw,
+        };
+        entries.push(confirmed_change(&mut model, &change, now));
+        model
+            .state
+            .speaker_setup
+            .distances
+            .insert(Channel::Known(KnownChannel::Center), raw);
+    }
+    assert_ne!(entries[0], entries[1]);
+}
