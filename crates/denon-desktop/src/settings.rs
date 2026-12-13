@@ -420,6 +420,27 @@ hidden = [\"item.lfe\"]
         assert!(state.customisations["Test"].hidden.contains("item.lfe"));
     }
 
+    /// A file that is not even text blocked every later store and was never moved aside.
+    #[test]
+    fn a_state_file_that_is_not_text_is_kept_and_replaced() {
+        const NOT_TEXT: [u8; 2] = [0xFF, 0xFE];
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(folder.path().join(STATE_FILE), NOT_TEXT).expect("write");
+        let before = load_state(folder.path());
+        let now = DesktopState {
+            language: Some(Language::German),
+            ..before.clone()
+        };
+        store_changes(folder.path(), &before, &now).expect("store");
+        let kept = fs::read_dir(folder.path())
+            .expect("folder")
+            .map(|entry| entry.expect("entry").path())
+            .filter_map(|path| fs::read(path).ok())
+            .any(|content| content == NOT_TEXT);
+        assert!(kept);
+        assert_eq!(load_state(folder.path()).language, Some(Language::German));
+    }
+
     /// A newer version's entry stays in the file when this version stores its own changes.
     #[test]
     fn a_store_keeps_entries_this_version_does_not_know() {

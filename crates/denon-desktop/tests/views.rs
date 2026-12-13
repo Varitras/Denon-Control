@@ -3398,6 +3398,29 @@ fn two_windows_keep_each_others_preferences() {
     assert_eq!(stored.language, Some(Language::English));
 }
 
+/// A container key renamed since the file was written loads under its new name; taking its order
+/// back left the old name in the file, and the next start brought the order back.
+#[test]
+fn a_reset_order_under_a_renamed_key_does_not_come_back() {
+    const RENAMED: &str = "section.track_details";
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(
+        folder.path().join("denon-desktop.state.toml"),
+        "[customisations.Test.order]\n\"item.now_playing_info\" = [\"a\", \"b\"]\n\"section.main_zone\" = [\"c\", \"d\"]\n",
+    )
+    .expect("write");
+    let mut dashboard = Dashboard::new(Language::English, folder.path().to_path_buf());
+    let order = &mut dashboard
+        .customisations
+        .get_mut("Test")
+        .expect("loaded")
+        .order;
+    assert!(order.remove(RENAMED).is_some());
+    dashboard.change_language(Language::German);
+    let stored = load_state(folder.path());
+    assert!(!stored.customisations["Test"].order.contains_key(RENAMED));
+}
+
 /// Within the appearance, too, each window writes only the values it changed.
 #[test]
 fn two_windows_keep_each_others_appearance() {
