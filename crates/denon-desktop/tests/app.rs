@@ -1201,6 +1201,119 @@ async fn enter_on_a_name_that_cannot_be_used_keeps_the_field_focused() {
     assert!(editing.harness.get_by_role(Role::TextInput).is_focused());
 }
 
+/// Steps the volume of `device` up and waits until its history offers the undo.
+async fn file_a_history_entry(editing: &mut Editing, device: &str) {
+    editing.harness.get_by_label(device).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+    editing
+        .harness
+        .get_all_by_label(STEP_UP_LABEL)
+        .next()
+        .expect("a volume step")
+        .click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+    editing.click(Text::History);
+    editing
+        .step_until(|harness| harness.query_by_label(english(Text::Undo)).is_some())
+        .await;
+    editing.click(Text::Close);
+}
+
+/// Whether the history of `device` still offers the undo of its entry.
+fn history_offers_undo(editing: &mut Editing, device: &str) -> bool {
+    editing.harness.get_by_label(device).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+    editing.click(Text::History);
+    editing.harness.get_by_label(english(Text::HistoryTitle));
+    let offered = editing
+        .harness
+        .query_by_label(english(Text::Undo))
+        .is_some();
+    editing.click(Text::Close);
+    offered
+}
+
+/// Confirming the dialog with the name it opened with wrote a backup, reconnected every receiver
+/// and emptied every history.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renaming_to_the_same_name_changes_nothing() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    file_a_history_entry(&mut editing, DEVICE).await;
+    let before = std::fs::read_to_string(editing.configuration_path()).expect("read");
+
+    editing.menu_item(Text::DeviceRename);
+    editing.click(Text::RenameApply);
+
+    assert!(
+        editing
+            .harness
+            .query_by_label(english(Text::RenameApply))
+            .is_none()
+    );
+    assert_eq!(editing.backups(), 0);
+    let after = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(after, before);
+    assert!(history_offers_undo(&mut editing, DEVICE));
+}
+
+/// The restart after renaming one receiver emptied the history of the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renaming_one_receiver_keeps_the_history_of_the_other() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    file_a_history_entry(&mut editing, DEVICE).await;
+    editing.harness.get_by_label(SECOND_DEVICE).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+    editing.click(Text::RenameApply);
+    editing
+        .step_until(|harness| harness.query_by_label(NEW_NAME).is_some())
+        .await;
+    editing
+        .step_until(|harness| online_devices(harness) == devices.len())
+        .await;
+
+    assert!(history_offers_undo(&mut editing, DEVICE));
+}
+
+/// The dialog compared the file with what it read when it opened, so a receiver replaced before
+/// that was removed in place of the one the dashboard shows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removing_a_receiver_replaced_before_the_dialog_opened_is_refused() {
+    let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
+    let replaced =
+        format!("[[devices]]\nname = \"{DEVICE}\"\nhost = \"{SIMULATED_RECEIVER_HOST}\"\n");
+    std::fs::write(editing.configuration_path(), &replaced).expect("write");
+
+    editing.menu_item(Text::DeviceRemove);
+    editing.click(Text::DeviceRemove);
+
+    editing
+        .harness
+        .get_by_label_contains(english(Text::NoticeDialogConfigurationChanged));
+    let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(content, replaced);
+    assert_eq!(editing.backups(), 0);
+}
+
+/// Set up again moved a file aside that had been repaired while the message was shown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_up_again_starts_with_a_file_repaired_meanwhile() {
+    let mut searching = Searching::start_with_file(true, Some("[[devices]\nbroken")).await;
+    assert_settings_message(&searching.harness);
+    let repaired = format!("[[devices]]\nname = \"{DEVICE}\"\nhost = \"{ALIAS_HOST}\"\n");
+    std::fs::write(searching.configuration_path(), &repaired).expect("write");
+
+    searching.click(Text::SetUpAgain);
+
+    let content = std::fs::read_to_string(searching.configuration_path()).expect("read");
+    assert_eq!(content, repaired);
+    searching.step_until(is_online).await;
+}
+
 #[test]
 fn the_message_window_switches_the_language() {
     let folder = tempfile::tempdir().expect("temporary folder");
