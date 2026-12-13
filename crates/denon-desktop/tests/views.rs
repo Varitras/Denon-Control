@@ -48,7 +48,7 @@ use denon_desktop::model::history::HistoryRow;
 use denon_desktop::model::inputs::InputValue;
 use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
-use denon_desktop::model::pending::RequestId;
+use denon_desktop::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::{StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
@@ -2520,6 +2520,130 @@ fn an_empty_queue_says_so() {
     assert!(harness.query_by_label(english(Text::QueueEmpty)).is_some());
     assert!(button_disabled(&harness, english(Text::QueueClear)));
     assert!(button_disabled(&harness, english(Text::QueueSave)));
+}
+
+fn stale_queue_harness(loaded: usize, count: usize) -> Harness<'static, Fixture> {
+    let mut state = queue_state(loaded, count);
+    if let Some(playback) = state.playback.as_mut() {
+        playback.queue_complete = false;
+        playback.queue_stale = true;
+    }
+    harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE)
+}
+
+fn asked_to_read_the_queue(harness: &Harness<'_, Fixture>) -> bool {
+    harness
+        .state()
+        .actions
+        .iter()
+        .any(|(_, action)| *action == Action::ExtendQueue)
+}
+
+/// A refused first read leaves the queue unknown; calling it empty would be a guess.
+#[test]
+fn a_refused_first_queue_read_does_not_say_empty() {
+    let mut harness = stale_queue_harness(0, 0);
+    assert!(harness.query_by_label(english(Text::QueueEmpty)).is_none());
+    assert!(harness.query_by_label(english(Text::QueueUnread)).is_some());
+    assert!(!asked_to_read_the_queue(&harness));
+    click_label(&mut harness, english(Text::QueueReadAgain));
+    assert!(asked_to_read_the_queue(&harness));
+}
+
+/// The old rows stay for orientation, but every write by position waits for a fresh read.
+#[test]
+fn a_stale_queue_keeps_its_rows_and_offers_no_position_writes() {
+    let mut harness = stale_queue_harness(4, 4);
+    assert!(harness.query_by_label("SONG_1").is_some());
+    assert!(harness.query_by_label(english(Text::QueueStale)).is_some());
+    let menu = format!("{}: SONG_3", english(Text::QueueEntryActions));
+    assert!(button_disabled(&harness, &menu));
+    assert!(button_disabled(&harness, &handle_label("SONG_3")));
+    harness
+        .ctx
+        .options_mut(|options| options.input_options.max_double_click_delay = 2.0);
+    harness.get_by_label("SONG_3").click();
+    harness.step();
+    harness.get_by_label("SONG_3").click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(queue_command(&harness), None);
+    click_label(&mut harness, english(Text::QueueReadAgain));
+    assert!(asked_to_read_the_queue(&harness));
+}
+
+/// A next page appended during the drag moves no entry, so the drop still counts.
+#[test]
+fn a_drop_after_more_entries_were_loaded_still_moves() {
+    let mut harness = queue_harness(4, 6);
+    harness.get_by_label("SONG_4").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let from = harness
+        .get_by_label(&handle_label("SONG_4"))
+        .rect()
+        .center();
+    let target = harness.get_by_label("SONG_1").rect();
+    let to = eframe::egui::pos2(target.center().x, target.top() + 1.0);
+    harness.hover_at(from);
+    harness.run_steps(2);
+    harness.drag_at(from);
+    harness.run_steps(2);
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        harness.run_steps(2);
+        if step == 2 {
+            let more = queue_state(6, 6).playback.expect("playback").queue;
+            let playback = harness.state_mut().devices[0]
+                .state
+                .playback
+                .as_mut()
+                .expect("playback");
+            playback.queue = more;
+            playback.queue_complete = true;
+            playback.queue_revision += 1;
+        }
+    }
+    harness.drop_at(to);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        queue_command(&harness),
+        Some(QueueCommand::Move { queue_id: 4, to: 1 })
+    );
+}
+
+/// qids are positions: a drop after the queue changed would move the entry now at the
+/// dragged place.
+#[test]
+fn a_drop_after_the_queue_changed_moves_nothing() {
+    let mut harness = queue_harness(4, 4);
+    harness.get_by_label("SONG_4").scroll_to_me();
+    harness.run_steps(SETTLE_FRAMES);
+    let from = harness
+        .get_by_label(&handle_label("SONG_4"))
+        .rect()
+        .center();
+    let target = harness.get_by_label("SONG_1").rect();
+    let to = eframe::egui::pos2(target.center().x, target.top() + 1.0);
+    harness.hover_at(from);
+    harness.run_steps(2);
+    harness.drag_at(from);
+    harness.run_steps(2);
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        harness.run_steps(2);
+        if step == 2 {
+            let playback = harness.state_mut().devices[0]
+                .state
+                .playback
+                .as_mut()
+                .expect("playback");
+            playback.queue[2].song = Some("SONG_4".to_owned());
+            playback.queue[3].song = Some("SONG_3".to_owned());
+            playback.queue_revision += 1;
+        }
+    }
+    harness.drop_at(to);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(queue_command(&harness), None);
 }
 
 #[test]
@@ -10122,6 +10246,81 @@ fn answer_speaker_read(harness: &mut Harness<'_, Fixture>) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
+/// `with_speaker_setup` on preset 1 with the distances in milliseconds, the centre's distance
+/// changed from 3.0 to 3.2 ms; its read was forgotten since, as once the window closed.
+fn with_speaker_distance_change_on_preset_one() -> (DeviceModel, Action) {
+    let mut model = with_speaker_setup(Some(speaker_layout()));
+    let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::One);
+    model.state.device.details.insert(preset.kind(), preset);
+    let to_longer = Action::SpeakerDistance {
+        channel: KnownChannel::Center,
+        raw: 320,
+    };
+    confirmed_change(&mut model, &to_longer, 0.0);
+    model
+        .state
+        .speaker_setup
+        .distances
+        .insert(Channel::Known(KnownChannel::Center), 320);
+    model.speaker_setup_details = None;
+    (model, to_longer)
+}
+
+/// The preset is known without a read: an undo on another preset reads nothing, sends nothing
+/// and its row says why.
+#[test]
+fn history_undo_on_another_speaker_preset_reads_nothing() {
+    let (mut model, _) = with_speaker_distance_change_on_preset_one();
+    let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::Two);
+    model.state.device.details.insert(preset.kind(), preset);
+    let mut harness = harness(vec![model], WIDE);
+    press_ctrl_z(&mut harness);
+    assert_eq!(
+        harness
+            .state_mut()
+            .dashboard
+            .take_speaker_setup_read_request(),
+        None
+    );
+    assert!(sent_undos(&harness).is_empty());
+    open_history(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::HistoryReasonOtherSpeakerSetup))
+            .is_some()
+    );
+}
+
+/// Only the read tells the distance unit. An undo it refuses ended without a sign before: the
+/// read ended, the unit was unknown again, and each click read once more.
+#[test]
+fn history_undo_refused_after_its_read_shows_why() {
+    let (model, _) = with_speaker_distance_change_on_preset_one();
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    start_speaker_read(&mut harness);
+    let in_metres = SpeakerLayout {
+        unit: DistanceUnit::Metres,
+        ..speaker_layout()
+    };
+    harness.state_mut().devices[0].speaker_setup_details = Some(speaker_read(Some(in_metres)));
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(&harness).is_empty(), "nothing sent");
+    assert_eq!(
+        take_speaker_setup_close(&mut harness),
+        Some(LIVING_ROOM.to_owned()),
+        "the undo's read ended"
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::HistoryReasonOtherSpeakerSetup))
+            .is_some(),
+        "the row says why"
+    );
+    assert_eq!(undo_buttons(&harness), 0, "no second read on a click");
+}
+
 #[test]
 fn history_undo_of_a_speaker_value_reads_first() {
     let mut harness = harness(vec![with_unread_speaker_change()], WIDE);
@@ -11210,4 +11409,558 @@ fn the_inputs_window_stays_on_a_small_screen_at_the_owners_zoom() {
         level.right() <= window.right() && level.left() >= window.left(),
         "the level is at {level:?}, the window at {window:?}"
     );
+}
+
+/// What the app does with the volume actions of the frame just drawn, at `now`: the values the
+/// throttle let through go out first, then the frame's actions. Each volume sent is added to
+/// `wire` with its request, in the order it went out.
+fn send_frame_volumes(
+    harness: &mut Harness<'_, Fixture>,
+    now: f64,
+    wire: &mut Vec<(RequestId, f32)>,
+) {
+    let actions = take_actions(harness);
+    let model = &mut harness.state_mut().devices[0];
+    let mut sent = model.tick(now, false);
+    for (_, action) in actions {
+        if let Outcome::Send(command, request) =
+            model.submit(&action, Origin::Click, now, CLOCK, false)
+        {
+            sent.push((request, command));
+        }
+    }
+    for (request, command) in sent {
+        if let denon_core::Command::SetVolume { volume, .. } = command {
+            wire.push((request, volume.decibels()));
+        }
+    }
+}
+
+/// The receiver confirms `request` and reports `decibels` for `zone`.
+fn echo_volume(harness: &mut Harness<'_, Fixture>, zone: Zone, request: RequestId, decibels: f32) {
+    let model = &mut harness.state_mut().devices[0];
+    model.on_result(request, Ok(()));
+    let reported = match zone {
+        Zone::Main => &mut model.state.main.volume,
+        Zone::Zone2 => &mut model.state.zone2.volume,
+    };
+    *reported = Some(volume(decibels));
+}
+
+/// The volume the receiver ends on: the last value sent once the throttle let everything out.
+fn final_volume(
+    harness: &mut Harness<'_, Fixture>,
+    now: f64,
+    wire: &mut Vec<(RequestId, f32)>,
+) -> f32 {
+    send_frame_volumes(harness, now, wire);
+    wire.last().expect("a volume was sent").1
+}
+
+/// Sets the first volume slider of the tab shown as a screen reader does, in one frame.
+fn set_slider(harness: &mut Harness<'_, Fixture>, decibels: f32) {
+    harness
+        .get_all_by_role(Role::Slider)
+        .next()
+        .expect("a volume slider")
+        .set_value_accesskit(f64::from(decibels));
+    harness.step();
+}
+
+/// The slider started each frame at the reported volume: back on it before the waiting value
+/// went out, the waiting value went out instead of the one the slider was left on.
+#[test]
+fn volume_returned_to_the_reported_step_before_the_next_send_ends_there() {
+    let mut ends = Vec::new();
+    for zone in [Zone::Main, Zone::Zone2] {
+        let mut state = playing_state();
+        state.main.volume = Some(volume(-40.0));
+        state.zone2.volume = Some(volume(-40.0));
+        let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+        if zone == Zone::Zone2 {
+            open_tab(&mut harness, Text::TabZone2);
+        }
+        let mut wire = Vec::new();
+        set_slider(&mut harness, -30.0);
+        send_frame_volumes(&mut harness, 0.0, &mut wire);
+        let (first, _) = wire[0];
+        echo_volume(&mut harness, zone, first, -30.0);
+        set_slider(&mut harness, -28.0);
+        send_frame_volumes(&mut harness, 0.016, &mut wire);
+        set_slider(&mut harness, -30.0);
+        send_frame_volumes(&mut harness, 0.032, &mut wire);
+        ends.push((zone, final_volume(&mut harness, 0.11, &mut wire)));
+    }
+    assert_eq!(ends, [(Zone::Main, -30.0), (Zone::Zone2, -30.0)]);
+}
+
+/// The value sent last never answered: back on the reported step, the receiver stayed on it.
+#[test]
+fn volume_returned_to_the_reported_step_while_the_last_send_is_unanswered_ends_there() {
+    let mut state = playing_state();
+    state.main.volume = Some(volume(-40.0));
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, state)], WIDE);
+    let mut wire = Vec::new();
+    set_slider(&mut harness, -30.0);
+    send_frame_volumes(&mut harness, 0.0, &mut wire);
+    let (first, _) = wire[0];
+    echo_volume(&mut harness, Zone::Main, first, -30.0);
+    set_slider(&mut harness, -28.0);
+    send_frame_volumes(&mut harness, 0.12, &mut wire);
+    assert_eq!(wire.len(), 2, "{wire:?}");
+    set_slider(&mut harness, -30.0);
+    send_frame_volumes(&mut harness, 0.14, &mut wire);
+    assert_eq!(
+        final_volume(&mut harness, 0.25, &mut wire),
+        -30.0,
+        "{wire:?}"
+    );
+}
+
+/// A screen reader sets the volume away and back to the reported value within one send
+/// interval: the value in between went out last.
+#[test]
+fn volume_set_back_to_the_reported_value_by_a_screen_reader_ends_there() {
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, playing_state())], WIDE);
+    let mut wire = Vec::new();
+    for (now, decibels) in [(0.0, -25.0), (0.016, -5.0), (0.032, -30.0)] {
+        set_slider(&mut harness, decibels);
+        send_frame_volumes(&mut harness, now, &mut wire);
+    }
+    assert_eq!(
+        final_volume(&mut harness, 0.11, &mut wire),
+        -30.0,
+        "{wire:?}"
+    );
+}
+
+/// A key step started from the reported volume, not from the step before it that had no echo
+/// yet: right then left ended half a decibel below the start.
+#[test]
+fn volume_keys_right_then_left_before_the_echo_end_at_the_start() {
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, playing_state())], WIDE);
+    harness.get_by_role(Role::Slider).focus();
+    // egui keeps the arrows for the slider only from the second frame with focus on.
+    harness.run_steps(2);
+    let mut wire = Vec::new();
+    for (now, key) in [(0.0, Key::ArrowRight), (0.016, Key::ArrowLeft)] {
+        harness.key_press(key);
+        harness.step();
+        send_frame_volumes(&mut harness, now, &mut wire);
+    }
+    assert_eq!(
+        final_volume(&mut harness, 0.11, &mut wire),
+        -30.0,
+        "{wire:?}"
+    );
+}
+
+/// A fast flick far up and back to the reported volume while the first value had no answer:
+/// the flick's top went out and the receiver ended over 30 dB louder than released.
+#[test]
+fn volume_dragged_back_to_the_reported_step_after_an_unanswered_flick_ends_there() {
+    let mut state = playing_state();
+    state.main.volume = Some(volume(-40.0));
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, state)], WIDE);
+    let rect = harness.get_by_role(Role::Slider).rect();
+    let centre = rect.center();
+    let start = Pos2::new(centre.x + 0.12 * rect.width(), centre.y);
+    let loud = Pos2::new(centre.x + 0.38 * rect.width(), centre.y);
+    let mut wire = Vec::new();
+    harness.hover_at(start);
+    harness.run_steps(2);
+    harness.drag_at(start);
+    harness.step();
+    send_frame_volumes(&mut harness, 0.0, &mut wire);
+    harness.hover_at(loud);
+    harness.step();
+    send_frame_volumes(&mut harness, 0.016, &mut wire);
+    harness.hover_at(centre);
+    harness.step();
+    send_frame_volumes(&mut harness, 0.032, &mut wire);
+    harness.drop_at(centre);
+    harness.step();
+    send_frame_volumes(&mut harness, 0.048, &mut wire);
+    assert_eq!(
+        final_volume(&mut harness, 0.11, &mut wire),
+        -40.0,
+        "{wire:?}"
+    );
+}
+
+/// The receiver reports speaker preset `preset`, as its confirmation of a switch does.
+fn report_speaker_preset(model: &mut DeviceModel, preset: SpeakerPreset) {
+    let detail = DeviceDetail::SpeakerPreset(preset);
+    let mut state = model.state.clone();
+    state.device.details.insert(detail.kind(), detail);
+    model.apply(
+        &Event::Changed(denon_core::Changed::DeviceDetail(detail)),
+        || Snapshot {
+            connection: ConnectionState::Online,
+            state,
+            capabilities: Some(capabilities(2, true)),
+            speaker_map_expected: false,
+            hdmi_read: Default::default(),
+        },
+    );
+}
+
+/// A speaker setup read of every list, started and answered now.
+fn read_speaker_setup(model: &mut DeviceModel) {
+    let read = model.start_speaker_setup_read();
+    model.answer_speaker_setup_read(read, speaker_read(Some(speaker_layout())));
+}
+
+/// On preset 1 the front left level went from -1 to 0 dB, with the speaker setup read.
+fn with_front_left_level_change() -> (DeviceModel, u64) {
+    let mut model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+    let key = Channel::Known(KnownChannel::FrontLeft);
+    let level = |decibels| ChannelLevel::from_decibels(decibels).expect("a level");
+    model
+        .state
+        .speaker_setup
+        .levels
+        .insert(key.clone(), level(-1.0));
+    read_speaker_setup(&mut model);
+    let change = Action::SpeakerLevel {
+        channel: KnownChannel::FrontLeft,
+        decibels: 0.0,
+    };
+    let entry = confirmed_change(&mut model, &change, 0.0);
+    model.state.speaker_setup.levels.insert(key, level(0.0));
+    (model, entry)
+}
+
+fn front_left_level(decibels: f32) -> Action {
+    Action::SpeakerLevel {
+        channel: KnownChannel::FrontLeft,
+        decibels,
+    }
+}
+
+/// Sends the switch to preset 2; its confirmation is still to come.
+fn switch_to_preset_two(model: &mut DeviceModel, now: f64) -> RequestId {
+    let switch = Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two));
+    let Outcome::Send(_, request) = model.submit(&switch, Origin::Click, now, CLOCK, false) else {
+        panic!("the preset switch is sent");
+    };
+    request
+}
+
+/// The preset switch was still on its way: the undo read and wrote the speaker setup of
+/// whichever preset the receiver had loaded by then.
+#[test]
+fn speaker_undo_waits_while_a_preset_switch_is_pending() {
+    use denon_desktop::appearance::VolumeScale;
+    use denon_desktop::model::history::UndoPlan;
+    let (mut model, entry) = with_front_left_level_change();
+    switch_to_preset_two(&mut model, 3.0);
+    let waiting = UndoPlan::Blocked(Text::HistoryUndoWaiting);
+    for read_done in [false, true] {
+        let plan = model.plan_undo(Language::English, VolumeScale::Decibels, entry, read_done);
+        assert_eq!(plan, waiting, "read done: {read_done}");
+    }
+}
+
+/// An undo decided before the preset switch went out still sent its speaker value into the
+/// switch.
+#[test]
+fn speaker_undo_started_during_a_preset_switch_sends_nothing() {
+    use denon_desktop::appearance::VolumeScale;
+    use denon_desktop::model::history::UndoPlan;
+    let (mut model, entry) = with_front_left_level_change();
+    let plan = model.plan_undo(Language::English, VolumeScale::Decibels, entry, true);
+    assert_eq!(plan, UndoPlan::Send(vec![front_left_level(-1.0)]));
+    let decided = model.undo_decided(entry);
+    switch_to_preset_two(&mut model, 3.0);
+    let outcome = model.start_undo(
+        entry,
+        vec![front_left_level(-1.0)],
+        decided,
+        3.1,
+        CLOCK,
+        false,
+    );
+    assert!(!matches!(outcome, Some(Outcome::Send(..))), "{outcome:?}");
+}
+
+/// Only the first action of a speaker value was checked: the next one of an undo under way
+/// went out while the preset switch was on its way.
+#[test]
+fn speaker_undo_under_way_sends_no_next_action_during_a_preset_switch() {
+    let (mut model, entry) = with_front_left_level_change();
+    let decided = model.undo_decided(entry);
+    let actions = vec![front_left_level(-0.5), front_left_level(-1.0)];
+    let outcome = model.start_undo(entry, actions, decided, 3.0, CLOCK, false);
+    let Some(Outcome::Send(_, first)) = outcome else {
+        panic!("the first action is sent, not {outcome:?}");
+    };
+    switch_to_preset_two(&mut model, 3.1);
+    model.on_result(first, Ok(()));
+    let next = model.next_undo(3.2, CLOCK, false);
+    assert_eq!(next, None);
+}
+
+/// A read answered before the receiver confirmed the preset counted as the values of that
+/// preset, though it may hold the preset before.
+#[test]
+fn speaker_undo_after_a_preset_switch_reads_again() {
+    use denon_desktop::appearance::VolumeScale;
+    use denon_desktop::model::history::{UndoPlan, UndoRead};
+    let mut model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two));
+    let key = Channel::Known(KnownChannel::FrontLeft);
+    let level = |decibels| ChannelLevel::from_decibels(decibels).expect("a level");
+    model
+        .state
+        .speaker_setup
+        .levels
+        .insert(key.clone(), level(-1.0));
+    read_speaker_setup(&mut model);
+    let entry = confirmed_change(&mut model, &front_left_level(0.0), 0.0);
+    model.state.speaker_setup.levels.insert(key, level(0.0));
+    report_speaker_preset(&mut model, SpeakerPreset::One);
+    let switch = switch_to_preset_two(&mut model, 5.0);
+    read_speaker_setup(&mut model);
+    model.on_result(switch, Ok(()));
+    report_speaker_preset(&mut model, SpeakerPreset::Two);
+    let plan = model.plan_undo(Language::English, VolumeScale::Decibels, entry, true);
+    assert_eq!(plan, UndoPlan::Read(UndoRead::SpeakerSetup));
+}
+
+/// Two edits of one speaker value within the grouping time merged into one entry although the
+/// preset changed between them; that entry could not be taken back.
+#[test]
+fn speaker_edits_on_two_presets_are_two_entries() {
+    let mut model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+    let key = Channel::Known(KnownChannel::FrontLeft);
+    let level = |decibels| ChannelLevel::from_decibels(decibels).expect("a level");
+    let mut entries = Vec::new();
+    for (now, preset, after) in [
+        (0.0, SpeakerPreset::One, 0.0),
+        (1.5, SpeakerPreset::Two, 0.5),
+    ] {
+        report_speaker_preset(&mut model, preset);
+        read_speaker_setup(&mut model);
+        model
+            .state
+            .speaker_setup
+            .levels
+            .insert(key.clone(), level(-1.0));
+        entries.push(confirmed_change(&mut model, &front_left_level(after), now));
+        model
+            .state
+            .speaker_setup
+            .levels
+            .insert(key.clone(), level(after));
+    }
+    assert_ne!(entries[0], entries[1]);
+}
+
+/// The same for two distance edits made while the receiver used two distance units.
+#[test]
+fn speaker_distance_edits_in_two_units_are_two_entries() {
+    let mut model = with_speaker_setup(Some(speaker_layout()));
+    let mut entries = Vec::new();
+    for (now, unit, raw) in [
+        (0.0, DistanceUnit::Milliseconds, 320),
+        (1.5, DistanceUnit::Metres, 330),
+    ] {
+        let layout = SpeakerLayout {
+            unit,
+            ..speaker_layout()
+        };
+        model.speaker_setup_details = Some(speaker_read(Some(layout)));
+        let change = Action::SpeakerDistance {
+            channel: KnownChannel::Center,
+            raw,
+        };
+        entries.push(confirmed_change(&mut model, &change, now));
+        model
+            .state
+            .speaker_setup
+            .distances
+            .insert(Channel::Known(KnownChannel::Center), raw);
+    }
+    assert_ne!(entries[0], entries[1]);
+}
+
+fn unconfirmed(command: &str) -> denon_core::Error {
+    denon_core::Error::Unconfirmed {
+        command: command.to_owned(),
+    }
+}
+
+/// The number the volume slider holds.
+fn slider_value(harness: &Harness<'_, Fixture>) -> Option<f64> {
+    harness
+        .get_all_by_role(Role::Slider)
+        .next()
+        .expect("a volume slider")
+        .accesskit_node()
+        .numeric_value()
+}
+
+/// A read answered before the switch went out holds the preset before it.
+#[test]
+fn speaker_undo_after_a_switch_sent_after_its_read_reads_again() {
+    use denon_desktop::appearance::VolumeScale;
+    use denon_desktop::model::history::{UndoPlan, UndoRead};
+    let mut model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two));
+    let key = Channel::Known(KnownChannel::FrontLeft);
+    let level = |decibels| ChannelLevel::from_decibels(decibels).expect("a level");
+    model
+        .state
+        .speaker_setup
+        .levels
+        .insert(key.clone(), level(-1.0));
+    read_speaker_setup(&mut model);
+    let entry = confirmed_change(&mut model, &front_left_level(0.0), 0.0);
+    model.state.speaker_setup.levels.insert(key, level(0.0));
+    report_speaker_preset(&mut model, SpeakerPreset::One);
+    read_speaker_setup(&mut model);
+    let switch = switch_to_preset_two(&mut model, 5.0);
+    report_speaker_preset(&mut model, SpeakerPreset::Two);
+    model.on_result(switch, Ok(()));
+    let plan = model.plan_undo(Language::English, VolumeScale::Decibels, entry, true);
+    assert_eq!(plan, UndoPlan::Read(UndoRead::SpeakerSetup));
+}
+
+/// A read made while a switch was on its way may hold either preset, also when the switch
+/// then failed without a report.
+#[test]
+fn speaker_undo_after_a_read_during_a_failed_switch_reads_again() {
+    use denon_desktop::appearance::VolumeScale;
+    use denon_desktop::model::history::{UndoPlan, UndoRead};
+    let (mut model, entry) = with_front_left_level_change();
+    let switch = switch_to_preset_two(&mut model, 3.0);
+    read_speaker_setup(&mut model);
+    model.on_result(switch, Err(unconfirmed("SPPR 2")));
+    let plan = model.plan_undo(Language::English, VolumeScale::Decibels, entry, true);
+    assert_eq!(plan, UndoPlan::Read(UndoRead::SpeakerSetup));
+}
+
+/// The core hands a result over before the event that reports the new preset can arrive: a
+/// confirmed switch without its report is still on its way.
+#[test]
+fn speaker_undo_waits_for_the_preset_report_after_the_switch_is_confirmed() {
+    use denon_desktop::appearance::VolumeScale;
+    use denon_desktop::model::history::UndoPlan;
+    let (mut model, entry) = with_front_left_level_change();
+    let switch = switch_to_preset_two(&mut model, 3.0);
+    model.on_result(switch, Ok(()));
+    let plan = model.plan_undo(Language::English, VolumeScale::Decibels, entry, false);
+    assert_eq!(plan, UndoPlan::Blocked(Text::HistoryUndoWaiting));
+    report_speaker_preset(&mut model, SpeakerPreset::Two);
+    let plan = model.plan_undo(Language::English, VolumeScale::Decibels, entry, false);
+    assert_eq!(
+        plan,
+        UndoPlan::Blocked(Text::HistoryReasonOtherSpeakerSetup)
+    );
+}
+
+/// A speaker setup edit went out while a preset switch was on its way, into whichever preset
+/// the receiver had loaded by then.
+#[test]
+fn speaker_setup_edit_during_a_preset_switch_is_held() {
+    let (mut model, _) = with_front_left_level_change();
+    switch_to_preset_two(&mut model, 3.0);
+    let edit = model.submit(&front_left_level(0.5), Origin::Click, 3.1, CLOCK, false);
+    assert_eq!(edit, Outcome::Dropped);
+}
+
+/// A failed or given-up volume and a volume step end the slider's own value: it shows the
+/// receiver's again.
+#[test]
+fn volume_slider_shows_the_report_once_its_value_failed_or_a_step_went_out() {
+    let mut state = playing_state();
+    state.main.volume = Some(volume(-40.0));
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, state)], WIDE);
+    let mut wire = Vec::new();
+    set_slider(&mut harness, -28.0);
+    send_frame_volumes(&mut harness, 0.0, &mut wire);
+    let (failed, _) = wire[0];
+    harness.state_mut().devices[0].on_result(failed, Err(unconfirmed("MV52")));
+    harness.step();
+    assert_eq!(harness.state().devices[0].volume_intent(Zone::Main), None);
+    assert_eq!(slider_value(&harness), Some(-40.0), "after a failure");
+
+    set_slider(&mut harness, -28.0);
+    send_frame_volumes(&mut harness, 1.0, &mut wire);
+    let given_up = 1.0 + PENDING_TIMEOUT_SECONDS;
+    send_frame_volumes(&mut harness, given_up, &mut wire);
+    harness.step();
+    assert_eq!(harness.state().devices[0].volume_intent(Zone::Main), None);
+    assert_eq!(slider_value(&harness), Some(-40.0), "after giving up");
+
+    let now = given_up + 1.0;
+    set_slider(&mut harness, -28.0);
+    send_frame_volumes(&mut harness, now, &mut wire);
+    let (confirmed, _) = *wire.last().expect("the third value");
+    let step = Action::StepVolume {
+        zone: Zone::Main,
+        up: true,
+    };
+    let model = &mut harness.state_mut().devices[0];
+    // Confirmed without its report yet; a step waits for the confirmation.
+    model.on_result(confirmed, Ok(()));
+    assert!(matches!(
+        model.submit(&step, Origin::Click, now + 0.2, CLOCK, false),
+        Outcome::Send(..)
+    ));
+    harness.step();
+    assert_eq!(harness.state().devices[0].volume_intent(Zone::Main), None);
+    assert_eq!(slider_value(&harness), Some(-40.0), "after a step");
+}
+
+/// The core hands a result over before the event with the receiver's value can arrive: the
+/// slider fell back to the old report and a move back to it sent nothing.
+#[test]
+fn volume_slider_stays_on_a_confirmed_value_until_it_is_reported() {
+    let mut state = playing_state();
+    state.main.volume = Some(volume(-40.0));
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, state)], WIDE);
+    let mut wire = Vec::new();
+    set_slider(&mut harness, -30.0);
+    send_frame_volumes(&mut harness, 0.0, &mut wire);
+    let (first, _) = wire[0];
+    harness.state_mut().devices[0].on_result(first, Ok(()));
+    harness.step();
+    assert_eq!(slider_value(&harness), Some(-30.0));
+    set_slider(&mut harness, -40.0);
+    send_frame_volumes(&mut harness, 0.016, &mut wire);
+    assert_eq!(
+        final_volume(&mut harness, 0.11, &mut wire),
+        -40.0,
+        "{wire:?}"
+    );
+}
+
+/// A screen reader heard the reported volume as text beside the slider's own number.
+#[test]
+fn volume_slider_reads_the_value_on_its_way_as_text() {
+    let mut state = playing_state();
+    state.main.volume = Some(volume(-40.0));
+    let mut harness = harness(vec![device(LIVING_ROOM, 1, true, state)], WIDE);
+    let mut wire = Vec::new();
+    set_slider(&mut harness, -30.0);
+    send_frame_volumes(&mut harness, 0.0, &mut wire);
+    harness.step();
+    let slider = harness
+        .get_all_by_role(Role::Slider)
+        .next()
+        .expect("slider");
+    let node = slider.accesskit_node();
+    assert_eq!(node.numeric_value(), Some(-30.0));
+    assert_eq!(node.value().as_deref(), Some("-30.0 dB"));
+}
+
+/// A volume drag that crossed a speaker preset switch became two entries.
+#[test]
+fn volume_changes_across_a_preset_switch_are_one_entry() {
+    let mut model = with_device_detail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
+    let first = confirmed_change(&mut model, &main_volume(-28.0), 0.0);
+    model.state.main.volume = Some(volume(-28.0));
+    report_speaker_preset(&mut model, SpeakerPreset::Two);
+    let second = confirmed_change(&mut model, &main_volume(-26.0), 1.0);
+    assert_eq!(first, second);
 }

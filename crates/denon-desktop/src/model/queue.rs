@@ -2,7 +2,7 @@
 //! places in the queue (measured 2026-12-06), so move targets come from qids, never from the
 //! row a list happens to show.
 
-use denon_core::{MediaKind, QueueCommand};
+use denon_core::{MediaKind, QueueCommand, QueueEntry};
 
 use super::device::DeviceModel;
 use crate::text::{Language, Text, tr};
@@ -27,16 +27,24 @@ pub struct QueueView {
     /// The qid of the entry playing now.
     pub playing: Option<i64>,
     pub can_load_more: bool,
+    /// HEOS refused the last read: the rows are an older order, so no write by position.
+    pub stale: bool,
+    /// Nothing could be read, so the queue is unknown rather than empty.
+    pub unread: bool,
 }
 
 /// `None` while HEOS reports no player of the receiver.
 pub fn queue_view(model: &DeviceModel) -> Option<QueueView> {
     let playback = model.state.playback.as_ref()?;
+    let stale = playback.queue_stale;
+    let nothing_read = playback.queue.is_empty();
     Some(QueueView {
         loaded: playback.queue.len(),
         count: playback.queue_count,
         playing: playing_queue_id(model),
-        can_load_more: !playback.queue_complete && !model.queue_load_refused(),
+        can_load_more: !playback.queue_complete && !model.queue_load_refused() && !stale,
+        stale,
+        unread: nothing_read && stale,
     })
 }
 
@@ -56,6 +64,21 @@ pub fn queue_row(model: &DeviceModel, index: usize, language: Language) -> Optio
         details: (!details.is_empty()).then(|| details.join(DETAIL_SEPARATOR)),
         playing: playing_queue_id(model) == Some(entry.queue_id),
     })
+}
+
+/// The entries read so far; empty while HEOS reports no player of the receiver.
+pub fn shown_queue(model: &DeviceModel) -> &[QueueEntry] {
+    model
+        .state
+        .playback
+        .as_ref()
+        .map_or(&[], |playback| playback.queue.as_slice())
+}
+
+/// Whether every qid of `before` still names the same entry in `after`: a read that only
+/// appended entries keeps them, any other change may have moved them.
+pub fn keeps_order(before: &[QueueEntry], after: &[QueueEntry]) -> bool {
+    after.starts_with(before)
 }
 
 /// A station reports a qid too (fixture `heos_now_playing.json`) while no queue entry plays.

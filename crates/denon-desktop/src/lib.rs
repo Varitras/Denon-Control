@@ -117,6 +117,8 @@ pub struct Dashboard {
     confirming_undo: Option<UndoQuestion>,
     /// An undo waiting for the read of a setup window's values before it is planned again.
     pending_undo: Option<PendingUndo>,
+    /// The device and entry whose undo its read refused, with the reason; see `undo`.
+    refused_undo: Option<(String, u64, Text)>,
     /// The setup reads undos were planned on, by device; see `end_undo_reads`.
     undo_reads: Vec<(String, UndoRead)>,
     /// Undos the app starts after this frame.
@@ -185,7 +187,7 @@ impl HeldAction {
             origin,
             question,
             confirm,
-            decided: Vec::new(),
+            decided: DecidedValues::default(),
         }
     }
 }
@@ -265,6 +267,7 @@ impl Dashboard {
             showing_history: None,
             confirming_undo: None,
             pending_undo: None,
+            refused_undo: None,
             undo_requests: Vec::new(),
             undos_to_plan_again: Vec::new(),
             undo_reads: Vec::new(),
@@ -1094,10 +1097,20 @@ impl Dashboard {
             .as_ref()
             .filter(|pending| pending.device == model.name)
             .map(|pending| pending.entry);
-        let rows = model.history_rows(language, self.view.appearance.volume_scale, reading);
+        let mut rows = model.history_rows(language, self.view.appearance.volume_scale, reading);
+        if let Some((device, entry, reason)) = &self.refused_undo
+            && *device == model.name
+        {
+            for row in rows.iter_mut().filter(|row| row.id == *entry) {
+                row.undo = Err(tr(language, *reason).to_owned());
+            }
+        }
         match ui::history::show(ctx, language, &rows, self.setup_window_open()) {
             HistoryAnswer::None => {}
-            HistoryAnswer::Close => self.showing_history = None,
+            HistoryAnswer::Close => {
+                self.showing_history = None;
+                self.refused_undo = None;
+            }
             HistoryAnswer::Undo(entry) => self.undo(model, entry, false),
         }
     }
@@ -1113,6 +1126,7 @@ impl Dashboard {
         if waits_for_its_read {
             return;
         }
+        self.refused_undo = None;
         let language = self.view.language;
         let scale = self.view.appearance.volume_scale;
         match model.plan_undo(language, scale, entry, read_done) {
@@ -1154,6 +1168,12 @@ impl Dashboard {
                     read_number: started + 1,
                 });
             }
+            // A reason only the undo's read found is gone from the row once that read ends, so
+            // the row keeps it until the next plan or until the window closes; without it a click
+            // did nothing visible and read again.
+            UndoPlan::Blocked(reason) if read_done => {
+                self.refused_undo = Some((model.name.clone(), entry, reason));
+            }
             UndoPlan::Blocked(_) => {}
         }
     }
@@ -1185,8 +1205,9 @@ impl Dashboard {
         });
     }
 
-    /// The model held the undo of `entry` on `device`: a value changed since it was decided.
-    /// It is planned again on the next frame, which asks about that value.
+    /// The model held the undo of `entry` on `device`: a value changed since it was decided, or
+    /// a speaker preset switch is on its way. It is planned again on the next frame, which asks
+    /// about that value or waits for the switch.
     pub fn undo_again(&mut self, device: String, entry: u64) {
         self.undos_to_plan_again.push((device, entry));
     }

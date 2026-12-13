@@ -80,6 +80,18 @@ pub struct LibraryPage {
     pub total: usize,
 }
 
+impl LibraryPage {
+    /// Whether a favourites page still lists `item` at `place`: HEOS plays a favourite by
+    /// place, and another controller's edit moves the next one up without an event.
+    pub fn holds_favourite(&self, item: &LibraryItem, place: usize) -> bool {
+        self.items.iter().any(|listed| {
+            listed.ids.preset == Some(place)
+                && listed.name == item.name
+                && listed.ids.media_id == item.ids.media_id
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MusicSources {
     pub favourites: i64,
@@ -244,7 +256,10 @@ pub(crate) fn page_total(
     let count: usize = field(fields, COUNT_KEY)?
         .parse()
         .map_err(|_| malformed("list count is not a number"))?;
-    Ok(count.max(start + shown).saturating_sub(shown - kept))
+    let reached = start
+        .checked_add(shown)
+        .ok_or_else(|| malformed("page range beyond any list"))?;
+    Ok(count.max(reached).saturating_sub(shown - kept))
 }
 
 fn item(
@@ -269,7 +284,9 @@ fn item(
         LibrarySection::History(HistoryKind::Stations) => {
             (LibraryItemKind::Station, container.map(str::to_owned), None)
         }
+        // Without its media id, `add_to_queue` would take the whole TRACKS container.
         LibrarySection::History(HistoryKind::Tracks) => {
+            text("mid")?;
             (LibraryItemKind::Track, container.map(str::to_owned), None)
         }
         LibrarySection::Playlists => (

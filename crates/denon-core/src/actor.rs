@@ -42,7 +42,7 @@ use crate::connection::{
     BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
 };
 use crate::error::Error;
-use crate::heos_link::{BrowseAnswer, HEOS_PORT};
+use crate::heos_link::{BrowseAnswer, HEOS_PORT, require_favourite_in_place};
 use crate::http::{DEVICE_INFO_PORT, DIRAC_PORT, WEB_CONTROL_HTTP_PORT, WEB_CONTROL_HTTPS_PORT};
 use crate::queue::{CommandQueue, Priority, QueuedCommand};
 use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
@@ -632,14 +632,22 @@ impl ReceiverHandle {
 
     /// Plays, removes or moves a queue entry, clears the queue or saves it as a playlist;
     /// refused off the HEOS source like `control_playback`. Answers with the queue revision
-    /// the snapshot reaches once it shows the edit (0 when no session follows the queue).
-    pub async fn control_queue(&self, command: QueueCommand) -> Result<u64, Error> {
+    /// the snapshot reaches once it shows the edit, or shows the queue stale when HEOS refused
+    /// the read after it (0 when no session follows the queue). With `seen_revision`, an edit
+    /// by position is refused with `Error::QueueChanged` unless the followed queue is still
+    /// that revision and not stale; `None` checks nothing.
+    pub async fn control_queue(
+        &self,
+        command: QueueCommand,
+        seen_revision: Option<u64>,
+    ) -> Result<u64, Error> {
         self.require_heos_source().await?;
-        self.auxiliary.control_queue(command).await
+        self.auxiliary.control_queue(command, seen_revision).await
     }
 
-    /// Reads the next page of the queue into the snapshot; answers with the revision that
-    /// shows it. Only while a session follows the HEOS source.
+    /// Reads the next page of the queue into the snapshot, or a stale queue again from its
+    /// start; answers with the revision that shows it. Only while a session follows the HEOS
+    /// source.
     pub async fn extend_queue(&self) -> Result<u64, Error> {
         self.auxiliary.extend_queue().await
     }
@@ -656,7 +664,8 @@ impl ReceiverHandle {
     }
 
     /// Starts a favourite, history entry or playlist; refused off the HEOS source like
-    /// `control_playback`.
+    /// `control_playback`, and with `Error::FavouriteMoved` when the favourite's place holds
+    /// another one now.
     pub async fn play_library_item(&self, item: &LibraryItem) -> Result<(), Error> {
         self.require_heos_source().await?;
         let request = LibraryRequest::Play(item.clone());
@@ -664,8 +673,13 @@ impl ReceiverHandle {
     }
 
     /// Switches the main zone to the HEOS source and plays `item` once the receiver confirmed
-    /// the switch; an unconfirmed switch plays nothing.
+    /// the switch; an unconfirmed switch plays nothing, and neither does a favourite whose place
+    /// holds another one now, which is checked before switching too.
     pub async fn select_source_and_play(&self, item: &LibraryItem) -> Result<(), Error> {
+        if let Some(place) = item.ids.preset {
+            let favourites = self.read_library(LibrarySection::Favourites).await?;
+            require_favourite_in_place(&favourites, item, place)?;
+        }
         let switch = Command::SelectSource {
             zone: Zone::Main,
             source: Source::Known(KnownSource::Network),

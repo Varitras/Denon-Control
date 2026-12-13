@@ -140,6 +140,7 @@ enum Work {
     Queue {
         request: RequestId,
         command: QueueCommand,
+        seen_revision: u64,
     },
     ExtendQueue {
         request: RequestId,
@@ -274,8 +275,14 @@ impl Bridge {
         device: &str,
         request: RequestId,
         command: QueueCommand,
+        seen_revision: u64,
     ) -> Result<(), SubmitError> {
-        self.queue(device, Work::Queue { request, command })
+        let work = Work::Queue {
+            request,
+            command,
+            seen_revision,
+        };
+        self.queue(device, work)
     }
 
     /// Reads the next queue page; the outcome arrives as `BridgeMessage::QueueResult`.
@@ -475,10 +482,14 @@ async fn run_job(job: Job, outbox: Outbox) {
             request,
             result: job.handle.control_playback(command).await,
         },
-        Work::Queue { request, command } => BridgeMessage::QueueResult {
+        Work::Queue {
+            request,
+            command,
+            seen_revision,
+        } => BridgeMessage::QueueResult {
             device: job.device,
             request,
-            result: job.handle.control_queue(command).await,
+            result: job.handle.control_queue(command, Some(seen_revision)).await,
         },
         Work::ExtendQueue { request } => BridgeMessage::QueueResult {
             device: job.device,

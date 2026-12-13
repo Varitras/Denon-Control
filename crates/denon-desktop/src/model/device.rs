@@ -7,18 +7,21 @@ use std::time::SystemTime;
 
 use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
-    Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, InputSetupRead, KnownSoundMode,
-    KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
+    DistanceUnit, Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, InputSetupRead,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
     MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal,
-    ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerSetupRead,
-    Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_directly_settable, menu_sound_mode,
-    selection_deadline,
+    ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerPreset,
+    SpeakerSetupRead, Volume, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
+    is_directly_settable, menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
-use super::history::{Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, undo_now};
+use super::history::{
+    Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, is_speaker_setup,
+    other_speaker_setup, undo_now,
+};
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
     source_restore,
@@ -72,6 +75,8 @@ pub enum Notice {
     Refused(Refusal),
     /// The receiver did not echo the request in time.
     Unconfirmed,
+    /// The receiver did not echo a Dirac slot set although the main zone is on.
+    DiracNotTaken,
     /// The connection was down or shut down.
     Unreachable,
 }
@@ -88,8 +93,11 @@ impl Notice {
             Self::Refused(Refusal::DeviceReported) => Text::NoticeDeviceReported,
             Self::Refused(Refusal::Unsupported) => Text::NoticeUnsupported,
             Self::Refused(Refusal::SignedOut) => Text::SignInHeos,
+            Self::Refused(Refusal::FavouriteMoved) => Text::NoticeFavouriteMoved,
+            Self::Refused(Refusal::QueueChanged) => Text::QueueStale,
             Self::Refused(Refusal::Other) => Text::NoticeFailed,
             Self::Unconfirmed => Text::ReceiverDidNotConfirm,
+            Self::DiracNotTaken => Text::ReceiverDidNotTakeDirac,
             Self::Unreachable => Text::NoticeUnreachable,
         }
     }
@@ -152,6 +160,33 @@ struct AwaitedMove {
     until: Option<f64>,
 }
 
+/// A value sent whose report is still to come. The core hands a result over on another path
+/// than the event with the receiver's new value, so a confirmation can arrive a frame before
+/// that report: only the report, a failure or the end of the wait for it ends the value.
+#[derive(Debug, Clone, Copy)]
+struct AwaitedReport<T> {
+    request: RequestId,
+    value: T,
+    sent_at: f64,
+    confirmed: bool,
+}
+
+impl<T> AwaitedReport<T> {
+    fn new(request: RequestId, value: T, sent_at: f64) -> Self {
+        Self {
+            request,
+            value,
+            sent_at,
+            confirmed: false,
+        }
+    }
+
+    /// The report would have come by now; also the request's own timeout.
+    fn given_up(&self, now: f64) -> bool {
+        now >= self.sent_at + PENDING_TIMEOUT_SECONDS
+    }
+}
+
 /// An undo under way: its actions go out one after another, each once the previous one is
 /// confirmed, as a change of steps waits for each confirmation.
 #[derive(Debug, Clone)]
@@ -185,6 +220,12 @@ pub struct DeviceModel {
     speaker_setup_reread: bool,
     /// The number of speaker setup reads started; see `start_speaker_setup_read`.
     speaker_setup_reads: u64,
+    /// The number of speaker preset switches the receiver reported.
+    preset_switches: u64,
+    /// `preset_switches` when the last speaker setup read started, and whether a preset switch
+    /// was on its way then; see `setup_read_current`.
+    speaker_read_switches: u64,
+    speaker_read_during_switch: bool,
     /// Read on demand only; `None` while the library dialog is closed.
     pub library: Option<LibraryView>,
     /// The library dialog's Sources tab; `None` while it is not shown.
@@ -198,11 +239,18 @@ pub struct DeviceModel {
     /// The queue revision a page load was refused at; loading is offered again once the queue
     /// changes, so a page HEOS keeps refusing is not asked for every frame.
     queue_load_refused_at: Option<u64>,
+    /// Changes whenever a HEOS playback session may have ended: each session numbers its queue
+    /// revisions from the start again, so a revision only means something together with its
+    /// session.
+    queue_session: u64,
+    /// The session each queue request was made in, until its answer arrives.
+    queue_request_sessions: BTreeMap<RequestId, u64>,
     library_reread: bool,
     /// The covers of the titles shown, by URL.
     pub covers: CoverCache,
     pub connection: ConnectionState,
-    /// Always the receiver's own report; a control shows this, never what was clicked.
+    /// Always the receiver's own report; a control shows this, never what was clicked, except
+    /// the volume slider, which shows `volume_intent` while a volume is on its way.
     pub state: ReceiverState,
     pub capabilities: Option<Capabilities>,
     /// The core still reads the speaker map on this connection.
@@ -212,6 +260,11 @@ pub struct DeviceModel {
     hdmi_periodic: PeriodicRead,
     pending: PendingRequests,
     throttles: BTreeMap<Zone, VolumeThrottle>,
+    /// The newest absolute volume sent per zone until the receiver reports it; see
+    /// `volume_intent`.
+    sent_volumes: BTreeMap<Zone, AwaitedReport<f32>>,
+    /// The speaker preset switch sent last, until the receiver reports a preset.
+    preset_switch: Option<AwaitedReport<SpeakerPreset>>,
     notice: Option<Notice>,
     progress_anchor: Option<ProgressAnchor>,
     last_tick: Option<f64>,
@@ -230,7 +283,8 @@ pub struct DeviceModel {
     awaited_moves: Vec<AwaitedMove>,
     awaited_afters: Vec<AwaitedAfter>,
     undo_runs: Vec<UndoRun>,
-    /// Undos held because a value changed since they were decided; see `take_paused_undos`.
+    /// Undos held because a value changed since they were decided or a speaker preset switch is
+    /// on its way; see `take_paused_undos`.
     paused_undos: Vec<u64>,
 }
 
@@ -246,12 +300,17 @@ impl DeviceModel {
             input_setup_reread: false,
             speaker_setup_reread: false,
             speaker_setup_reads: 0,
+            preset_switches: 0,
+            speaker_read_switches: 0,
+            speaker_read_during_switch: false,
             library: None,
             sources: None,
             favourites_change: None,
             queue_waits: Vec::new(),
             queue_load: None,
             queue_load_refused_at: None,
+            queue_session: 0,
+            queue_request_sessions: BTreeMap::new(),
             library_reread: false,
             covers: CoverCache::default(),
             connection: ConnectionState::Disconnected,
@@ -262,6 +321,8 @@ impl DeviceModel {
             hdmi_periodic: PeriodicRead::default(),
             pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
+            sent_volumes: BTreeMap::new(),
+            preset_switch: None,
             notice: None,
             progress_anchor: None,
             last_tick: None,
@@ -299,6 +360,7 @@ impl DeviceModel {
         self.set_connection(snapshot.connection);
         self.fill_awaited_afters();
         self.file_awaited_moves();
+        self.end_reported_volumes();
     }
 
     /// `snapshot` is only called for events that change the state: the core has already applied
@@ -306,12 +368,16 @@ impl DeviceModel {
     pub fn apply(&mut self, event: &Event, snapshot: impl FnOnce() -> Snapshot) {
         if let Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(_))) = event {
             self.note_preset_switch();
+            self.preset_switch = None;
         }
         if ends_connection(event) {
             self.forget_unsent();
         }
         if ends_playback_continuity(event) {
             self.progress_anchor = None;
+        }
+        if ends_playback_session(event) {
+            self.end_queue_session();
         }
         match event {
             Event::Changed(_) | Event::StateReset => {
@@ -335,6 +401,9 @@ impl DeviceModel {
         for throttle in self.throttles.values_mut() {
             throttle.discard_waiting();
         }
+        // The requests of a lost connection get no report on the new one.
+        self.sent_volumes.clear();
+        self.preset_switch = None;
         self.progress_anchor = None;
     }
 
@@ -360,21 +429,38 @@ impl DeviceModel {
     }
 
     /// A preset switch loads another speaker configuration, so a setup read before (its present
-    /// speakers and unit come from the Web Control page) is read again. The first report after
-    /// connecting is no switch.
+    /// speakers and unit come from the Web Control page) is read again, and no undo compares
+    /// against it any more. The first report after connecting is no switch.
     fn note_preset_switch(&mut self) {
         let preset_known = self
             .state
             .device
             .details
             .contains_key(&DeviceDetailKind::SpeakerPreset);
-        if preset_known && self.speaker_setup_details.is_some() {
+        if !preset_known {
+            return;
+        }
+        self.preset_switches += 1;
+        if self.speaker_setup_details.is_some() {
             self.speaker_setup_reread = true;
         }
     }
 
+    /// Whether a speaker preset switch was sent and the receiver has not reported a preset since.
+    fn speaker_preset_switching(&self) -> bool {
+        self.preset_switch.is_some()
+    }
+
+    /// Whether speaker setup value `key` waits for a preset switch: until the receiver reports
+    /// the preset, nothing tells which preset a read value came from or a write lands in.
+    fn waits_for_preset_switch(&self, key: &GroupKey) -> bool {
+        self.speaker_preset_switching() && is_speaker_setup(key)
+    }
+
     /// Starts a speaker setup read; returns its number. Its answer replaces the details.
     pub fn start_speaker_setup_read(&mut self) -> u64 {
+        self.speaker_read_switches = self.preset_switches;
+        self.speaker_read_during_switch = self.speaker_preset_switching();
         self.speaker_setup_reads += 1;
         self.speaker_setup_details = Some(SpeakerSetupDetails::Reading);
         self.speaker_setup_reads
@@ -385,6 +471,24 @@ impl DeviceModel {
         match &self.speaker_setup_details {
             Some(SpeakerSetupDetails::Read(read)) => read.layout.as_ref(),
             None | Some(SpeakerSetupDetails::Reading | SpeakerSetupDetails::Failed) => None,
+        }
+    }
+
+    /// The unit of the distances, from the last speaker setup read.
+    pub fn distance_unit(&self) -> Option<DistanceUnit> {
+        self.speaker_layout().map(|layout| layout.unit)
+    }
+
+    /// The active speaker preset; `None` on a receiver without presets or before it reported.
+    pub fn speaker_preset(&self) -> Option<SpeakerPreset> {
+        match self
+            .state
+            .device
+            .details
+            .get(&DeviceDetailKind::SpeakerPreset)
+        {
+            Some(DeviceDetail::SpeakerPreset(preset)) => Some(*preset),
+            _ => None,
         }
     }
 
@@ -400,10 +504,13 @@ impl DeviceModel {
         self.speaker_setup_details = Some(answer);
     }
 
-    /// Whether the setup read the model holds got the receiver's answer for `list`. A list
-    /// left unanswered, or a failed read, leaves the value known before, which may be out of
-    /// date.
+    /// Whether the setup read the model holds got the receiver's answer for `list` and still
+    /// tells its values (`setup_read_current`). A list left unanswered, or a failed read, leaves
+    /// the value known before, which may be out of date.
     pub fn setup_list_answered(&self, list: QueryTarget) -> bool {
+        if !self.setup_read_current(list) {
+            return false;
+        }
         let speaker_list = matches!(list, QueryTarget::SpeakerSetup(_));
         let answered: &[QueryTarget] =
             match (speaker_list, &self.speaker_setup_details, &self.input_setup) {
@@ -412,6 +519,17 @@ impl DeviceModel {
                 _ => &[],
             };
         answered.contains(&list)
+    }
+
+    /// Whether the setup read the model holds for `list` can still tell the receiver's values:
+    /// a speaker setup read started before a preset switch was confirmed may hold the preset
+    /// before. A source setup read always can.
+    pub fn setup_read_current(&self, list: QueryTarget) -> bool {
+        if !matches!(list, QueryTarget::SpeakerSetup(_)) {
+            return true;
+        }
+        let switched_since = self.speaker_read_switches != self.preset_switches;
+        !switched_since && !self.speaker_read_during_switch
     }
 
     /// The state of the Inputs read.
@@ -543,6 +661,48 @@ impl DeviceModel {
         limit.min(MAXIMUM_QUIET_DECIBELS)
     }
 
+    /// The volume last asked for in `zone` that the receiver has not reported yet: the value
+    /// the throttle holds back, else the newest one sent until the receiver reports it, the
+    /// request fails or the wait for it ends. The slider starts from it, not from the reported
+    /// volume: moved back to the reported value before the report, the slider would see no
+    /// change and the value in between would stay.
+    pub fn volume_intent(&self, zone: Zone) -> Option<f32> {
+        let waiting = self.throttles.get(&zone).and_then(VolumeThrottle::waiting);
+        let sent = self.sent_volumes.get(&zone).map(|sent| sent.value);
+        waiting.or(sent)
+    }
+
+    /// Ends each confirmed volume the receiver now reports. One still unanswered stays: an
+    /// older value's report can equal it while it is on its way.
+    fn end_reported_volumes(&mut self) {
+        let main = self.state.main.volume.map(Volume::decibels);
+        let zone2 = self.state.zone2.volume.map(Volume::decibels);
+        self.sent_volumes.retain(|zone, sent| {
+            let reported = match zone {
+                Zone::Main => main,
+                Zone::Zone2 => zone2,
+            };
+            !sent.confirmed || reported != Some(sent.value)
+        });
+    }
+
+    /// Ends what was sent for request `request_id` once its result arrived: a failure ends it,
+    /// a confirmation waits for the report.
+    fn answer_awaited_reports(&mut self, request_id: RequestId, confirmed: bool) {
+        if !confirmed {
+            self.sent_volumes
+                .retain(|_, sent| sent.request != request_id);
+            self.preset_switch = self
+                .preset_switch
+                .filter(|switch| switch.request != request_id);
+            return;
+        }
+        for sent in self.sent_volumes.values_mut() {
+            sent.confirmed |= sent.request == request_id;
+        }
+        self.end_reported_volumes();
+    }
+
     /// Sources the receiver marks as used, as (token, display name); the name is the user's
     /// rename when there is one.
     pub fn sources_in_use(&self) -> Vec<(String, String)> {
@@ -607,6 +767,8 @@ impl DeviceModel {
     pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
         self.hdmi_periodic.tick();
         self.expire_stale(now);
+        self.sent_volumes.retain(|_, sent| !sent.given_up(now));
+        self.preset_switch = self.preset_switch.filter(|switch| !switch.given_up(now));
         self.expire_awaited_moves(now);
         self.anchor_progress(now);
         let zones: Vec<Zone> = self.throttles.keys().copied().collect();
@@ -783,8 +945,9 @@ impl DeviceModel {
     }
 
     /// Whether a control of entry `entry` still waits for the receiver: a value of its own on the
-    /// way (a dragged volume) or an undo of the same control under way. Compared now, the value
-    /// would look changed since, or already back, while the answer is still to come.
+    /// way (a dragged volume), an undo of the same control under way, or for a speaker setup
+    /// value a speaker preset switch on its way. Compared now, the value would look changed
+    /// since, or already back, while the answer is still to come.
     fn undo_waits_for_receiver(&self, entry: u64) -> bool {
         self.history
             .reversible_changes(entry)
@@ -807,7 +970,10 @@ impl DeviceModel {
                 .chain(&run.left)
                 .any(|action| group_key(action) == change.key)
         });
-        self.pending.is_pending(control) || volume_waiting || undo_under_way
+        self.pending.is_pending(control)
+            || volume_waiting
+            || undo_under_way
+            || self.waits_for_preset_switch(&change.key)
     }
 
     /// The values the undo of entry `entry` is decided on; see `History::undo_decided`.
@@ -818,11 +984,12 @@ impl DeviceModel {
     /// Takes back the entry `entry` with the actions of its plan, through the same checks as a
     /// click. `decided` holds the values the plan compared; each change is compared again right
     /// before its first action goes out, and one that changed since holds the undo for a new
-    /// decision (`take_paused_undos`). Submits the first action and returns its outcome;
+    /// decision (`take_paused_undos`), as does a speaker preset switch on its way before any
+    /// speaker setup action. Submits the first action and returns its outcome;
     /// `next_undo` sends the others. The entry counts as undone once the first action is sent,
     /// and opens again for whatever a refusal, a lost answer or a hold leaves. `None` when
     /// nothing went out: without actions (every value is back already) the entry is only
-    /// marked undone; a first value changed since holds the undo.
+    /// marked undone; a first value changed since, or a preset switch on its way, holds the undo.
     pub fn start_undo(
         &mut self,
         entry: u64,
@@ -838,7 +1005,7 @@ impl DeviceModel {
             return None;
         };
         let key = group_key(&first);
-        if self.changed_since_decided(&decided, &key) {
+        if self.changed_since_decided(&decided, &key) || self.waits_for_preset_switch(&key) {
             self.paused_undos.push(entry);
             return None;
         }
@@ -863,8 +1030,9 @@ impl DeviceModel {
         !self.undo_runs.is_empty()
     }
 
-    /// The entries whose undo held because a value changed since it was decided; each is to be
-    /// planned again, which asks about that value.
+    /// The entries whose undo held because a value changed since it was decided or a speaker
+    /// preset switch is on its way; each is to be planned again, which asks about that value or
+    /// waits for the switch.
     pub fn take_paused_undos(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.paused_undos)
     }
@@ -884,17 +1052,23 @@ impl DeviceModel {
         };
         let before_write = before_write.clone().map(Reported::SourceValue);
         decided
+            .values
             .iter()
             .any(|(decided_key, value)| decided_key == key && *value == before_write)
     }
 
-    /// Whether the value of `key` differs from the one the undo was decided on. A change the
-    /// decision did not compare is not held.
+    /// Whether the value of `key` differs from the one the undo was decided on, or now belongs
+    /// to another speaker setup. A change the decision did not compare is not held.
     fn changed_since_decided(&self, decided: &DecidedValues, key: &GroupKey) -> bool {
-        decided
+        let Some((_, value)) = decided
+            .values
             .iter()
             .find(|(decided_key, _)| decided_key == key)
-            .is_some_and(|(_, value)| undo_now(self, key) != *value)
+        else {
+            return false;
+        };
+        undo_now(self, key) != *value
+            || other_speaker_setup(self, key, decided.speaker_preset, decided.distance_unit)
     }
 
     /// The next action of an undo whose previous action is confirmed; the caller sends it and
@@ -917,8 +1091,10 @@ impl DeviceModel {
             let starts = !run.started.contains(&key);
             let moved =
                 starts && self.moved_by_own_write(entry, &self.undo_runs[index].decided, &key);
-            if starts && !moved && self.changed_since_decided(&self.undo_runs[index].decided, &key)
-            {
+            let changed = starts
+                && !moved
+                && self.changed_since_decided(&self.undo_runs[index].decided, &key);
+            if changed || self.waits_for_preset_switch(&key) {
                 let mut run = self.undo_runs.remove(index);
                 run.left.push_front(action);
                 self.end_undo(run, false);
@@ -1019,7 +1195,14 @@ impl DeviceModel {
         let waiting = self.pending.is_pending(control) && !action.ignores_pending();
         let menu_unavailable =
             sends_to_the_menu(action) && availability(self) != RemoteAvailability::Available;
-        if !self.can_control() || waiting || menu_unavailable || self.is_already_set(action) {
+        // Into an unknown preset: the switch's report tells which preset a write would land in.
+        let preset_unknown = self.waits_for_preset_switch(&group_key(action));
+        if !self.can_control()
+            || waiting
+            || menu_unavailable
+            || preset_unknown
+            || self.is_already_set(action)
+        {
             return Outcome::Dropped;
         }
         if let Action::SoundModeEntry { category, name } = action {
@@ -1034,13 +1217,21 @@ impl DeviceModel {
             }
             return Outcome::Library { change, request };
         }
+        let writes_by_position =
+            matches!(action, Action::Queue(command) if command.names_a_position());
+        if writes_by_position && self.queue_stale() {
+            return Outcome::Dropped;
+        }
         if let Action::Queue(command) = action {
             let request =
                 self.pending
                     .register_with_timeout(ControlId::Queue, now, HEOS_TIMEOUT_SECONDS);
+            self.queue_request_sessions
+                .insert(request, self.queue_session);
             return Outcome::Queue {
                 command: command.clone(),
                 request,
+                seen_revision: self.queue_revision(),
             };
         }
         if *action == Action::ExtendQueue {
@@ -1048,6 +1239,8 @@ impl DeviceModel {
                 self.pending
                     .register_with_timeout(ControlId::QueueLoad, now, HEOS_TIMEOUT_SECONDS);
             self.queue_load = Some(request);
+            self.queue_request_sessions
+                .insert(request, self.queue_session);
             return Outcome::ExtendQueue { request };
         }
         if let Action::Playback(command) = action {
@@ -1076,6 +1269,7 @@ impl DeviceModel {
             return Outcome::Deferred;
         }
         let request_id = self.pending.register(control, now);
+        self.note_sent(action, request_id, now);
         Outcome::Send(command, request_id)
     }
 
@@ -1125,6 +1319,25 @@ impl DeviceModel {
         }
     }
 
+    /// Keeps the newest absolute volume sent for `volume_intent`, and a speaker preset switch
+    /// until its report; a step moves from whatever the receiver has, so after it no absolute
+    /// value is the one asked for.
+    fn note_sent(&mut self, action: &Action, request_id: RequestId, now: f64) {
+        match action {
+            Action::SetVolume { zone, decibels } => {
+                let sent = AwaitedReport::new(request_id, *decibels, now);
+                self.sent_volumes.insert(*zone, sent);
+            }
+            Action::StepVolume { zone, .. } => {
+                self.sent_volumes.remove(zone);
+            }
+            Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(preset)) => {
+                self.preset_switch = Some(AwaitedReport::new(request_id, *preset, now));
+            }
+            _ => {}
+        }
+    }
+
     /// Whether the throttle holds the action back. A step sent now makes an older waiting
     /// volume of that zone obsolete.
     fn throttle_defers(&mut self, action: &Action, now: f64) -> bool {
@@ -1156,6 +1369,7 @@ impl DeviceModel {
         match to_command(&action, self, loud) {
             Ok(command) => {
                 let request_id = self.pending.register(action.control(), now);
+                self.note_sent(&action, request_id, now);
                 // The before is read now; the history keeps the first of a drag.
                 if let Some((origin, clock)) = deferred {
                     self.keep(request_id, &action, origin, &clock);
@@ -1170,9 +1384,15 @@ impl DeviceModel {
     }
 
     fn expire_stale(&mut self, now: f64) {
-        let replaceable = matches!(self.notice, None | Some(Notice::Unconfirmed));
-        if self.pending.expire(now) && replaceable {
-            self.notice = Some(Notice::Unconfirmed);
+        let replaceable = matches!(
+            self.notice,
+            None | Some(Notice::Unconfirmed | Notice::DiracNotTaken)
+        );
+        let given_up = self.pending.expire(now);
+        if let Some(newest) = given_up.last()
+            && replaceable
+        {
+            self.notice = Some(self.unconfirmed_notice(*newest));
         }
         let pending = &self.pending;
         self.recordings
@@ -1210,10 +1430,7 @@ impl DeviceModel {
         }
         let key = group_key(action);
         let is_distance = matches!(action, Action::SpeakerDistance { .. });
-        let distance_unit = self
-            .speaker_layout()
-            .map(|layout| layout.unit)
-            .filter(|_| is_distance);
+        let distance_unit = self.distance_unit().filter(|_| is_distance);
         let (before, restore) = match self.value_before_own_write(origin, action) {
             Some((source, value)) => (
                 value.clone().map(Reported::SourceValue),
@@ -1230,6 +1447,7 @@ impl DeviceModel {
             before,
             after: None,
             distance_unit,
+            speaker_preset: self.speaker_preset(),
         };
         Recording {
             change,
@@ -1396,6 +1614,7 @@ impl DeviceModel {
                 before: awaited.before.map(Reported::SourceValue),
                 after: Some(Reported::SourceValue(value)),
                 distance_unit: None,
+                speaker_preset: None,
             };
             self.history.add_moved(awaited.entry, change);
         }
@@ -1468,7 +1687,10 @@ impl DeviceModel {
         if is_page_load {
             self.queue_load = None;
         }
+        let made_in = self.queue_request_sessions.remove(&request_id);
+        let session_ended = made_in.is_some_and(|session| session != self.queue_session);
         match result {
+            Ok(_) if session_ended => self.on_result(request_id, Ok(())),
             Ok(revision) => {
                 self.queue_waits.push((request_id, revision));
                 self.end_queue_waits();
@@ -1485,6 +1707,37 @@ impl DeviceModel {
     /// Whether the last page load was refused and the queue has not changed since.
     pub fn queue_load_refused(&self) -> bool {
         self.queue_load_refused_at == Some(self.queue_revision())
+    }
+
+    fn queue_stale(&self) -> bool {
+        self.state
+            .playback
+            .as_ref()
+            .is_some_and(|playback| playback.queue_stale)
+    }
+
+    /// The revisions waited for belong to the ended session; a request still waiting is
+    /// answered, since its edit was made.
+    fn end_queue_session(&mut self) {
+        self.queue_session += 1;
+        self.queue_load_refused_at = None;
+        if let Some(request_id) = self.queue_load.take() {
+            self.pending.answer(request_id);
+        }
+        for (request_id, _) in std::mem::take(&mut self.queue_waits) {
+            self.on_result(request_id, Ok(()));
+        }
+    }
+
+    /// The standby hint misleads for a Dirac slot the receiver refuses with the zone on: a
+    /// subwoofer mode other than the calibrated one blocked every slot (seen 2026-12-13), and
+    /// with the right one the receiver still dropped a slot to Off in six of nine tries.
+    fn unconfirmed_notice(&self, control: ControlId) -> Notice {
+        let zone_is_on = self.state.main.power == Some(true);
+        if control == ControlId::Dirac && zone_is_on {
+            return Notice::DiracNotTaken;
+        }
+        Notice::Unconfirmed
     }
 
     fn queue_revision(&self) -> u64 {
@@ -1514,11 +1767,15 @@ impl DeviceModel {
             self.favourites_change = None;
             self.library_reread = result.is_ok();
         }
+        if matches!(result, Err(Error::FavouriteMoved(_))) {
+            self.library_reread = true;
+        }
         let recording = self.recordings.remove(&request_id);
-        if !self.pending.answer(request_id) {
+        let Some(control) = self.pending.answer(request_id) else {
             self.close_answered_batches();
             return;
-        }
+        };
+        self.answer_awaited_reports(request_id, result.is_ok());
         if let (Ok(()), Some(recording)) = (&result, recording) {
             self.file(recording);
         }
@@ -1526,7 +1783,7 @@ impl DeviceModel {
         self.close_answered_batches();
         self.notice = match result {
             Ok(_) => None,
-            Err(Error::Unconfirmed { .. }) => Some(Notice::Unconfirmed),
+            Err(Error::Unconfirmed { .. }) => Some(self.unconfirmed_notice(control)),
             Err(Error::Connection(_) | Error::Shutdown) => Some(Notice::Unreachable),
             Err(other) => {
                 tracing::warn!(error = %other, ?request_id, "request refused");
@@ -1701,6 +1958,10 @@ fn ends_connection(event: &Event) -> bool {
         | Event::SpeakerMapExpected(_)
         | Event::HdmiRead => false,
     }
+}
+
+fn ends_playback_session(event: &Event) -> bool {
+    matches!(event, Event::Changed(Changed::Playback(None))) || ends_connection(event)
 }
 
 /// A new title or playback without a position: time counted before belongs to what played before.
@@ -2369,6 +2630,117 @@ mod tests {
         assert!(!model.queue_load_refused());
     }
 
+    fn end_playback_session(model: &mut DeviceModel) {
+        let mut snapshot = snapshot(ConnectionState::Online, 2);
+        snapshot.state = model.state.clone();
+        snapshot.state.playback = None;
+        model.apply(&Event::Changed(Changed::Playback(None)), || snapshot);
+    }
+
+    /// A new session numbers its queue from the start again, so a refusal of the old one
+    /// must not block its pages.
+    #[test]
+    fn a_page_refused_in_an_ended_session_does_not_block_the_next_session() {
+        let mut model = online_model();
+        show_queue_revision(&mut model, 1);
+        let request = queue_request(&mut model, Action::ExtendQueue);
+        model.on_queue_result(request, Err(Error::DeviceReported("Busy".to_owned())));
+        assert!(model.queue_load_refused());
+        end_playback_session(&mut model);
+        show_queue_revision(&mut model, 1);
+        assert!(!model.queue_load_refused());
+    }
+
+    /// The revision an edit was answered with belongs to its session; a new one reaching that
+    /// number shows another queue.
+    #[test]
+    fn a_queue_wait_ends_with_its_playback_session() {
+        let mut model = online_model();
+        show_queue_revision(&mut model, 4);
+        let request = remove_first(&mut model);
+        model.on_queue_result(request, Ok(5));
+        end_playback_session(&mut model);
+        assert!(!model.pending().is_pending(ControlId::Queue));
+    }
+
+    /// An answer from a session that has ended names a revision of that session; the new one
+    /// may never reach it.
+    #[test]
+    fn a_queue_answer_after_its_session_ended_ends_the_wait_at_once() {
+        let mut model = online_model();
+        show_queue_revision(&mut model, 4);
+        let request = remove_first(&mut model);
+        end_playback_session(&mut model);
+        show_queue_revision(&mut model, 1);
+        model.on_queue_result(request, Ok(5));
+        assert!(!model.pending().is_pending(ControlId::Queue));
+    }
+
+    /// The core refuses an edit by position on a queue that changed since the one shown, so
+    /// the edit names the revision drawn.
+    #[test]
+    fn a_queue_edit_names_the_revision_shown() {
+        let mut model = online_model();
+        show_queue_revision(&mut model, 4);
+        let outcome = model.submit(
+            &Action::Queue(QueueCommand::Remove { queue_id: 1 }),
+            Origin::Click,
+            0.0,
+            CLOCK,
+            false,
+        );
+        let Outcome::Queue {
+            seen_revision,
+            request,
+            ..
+        } = outcome
+        else {
+            panic!("a queue edit, got {outcome:?}");
+        };
+        assert_eq!(seen_revision, 4);
+        model.on_queue_result(request, Err(Error::QueueChanged("moved".to_owned())));
+        assert_eq!(
+            model.notice(),
+            Some(&Notice::Refused(Refusal::QueueChanged))
+        );
+    }
+
+    /// qids are positions: while the queue shown may be out of date, a write by position could
+    /// hit another entry.
+    #[test]
+    fn position_writes_are_dropped_while_the_queue_is_stale() {
+        let mut model = online_model();
+        let mut snapshot = snapshot(ConnectionState::Online, 2);
+        let playback = HeosPlayback {
+            queue_revision: 3,
+            queue_stale: true,
+            ..HeosPlayback::default()
+        };
+        snapshot.state.playback = Some(playback.clone());
+        model.apply(&Event::Changed(Changed::Playback(Some(playback))), || {
+            snapshot
+        });
+        let by_position = [
+            QueueCommand::Play { queue_id: 2 },
+            QueueCommand::Remove { queue_id: 2 },
+            QueueCommand::Move { queue_id: 2, to: 1 },
+        ];
+        for command in by_position {
+            let outcome = model.submit(&Action::Queue(command), Origin::Click, 0.0, CLOCK, false);
+            assert!(matches!(outcome, Outcome::Dropped), "{outcome:?}");
+        }
+        assert!(matches!(
+            model.submit(
+                &Action::Queue(QueueCommand::Clear),
+                Origin::Click,
+                0.0,
+                CLOCK,
+                false
+            ),
+            Outcome::Queue { .. }
+        ));
+    }
+
     #[test]
     fn playback_is_dropped_while_pending() {
         let mut model = online_model();
@@ -2897,6 +3269,37 @@ mod tests {
         }
     }
 
+    fn dirac_unconfirmed() -> Error {
+        Error::Unconfirmed {
+            command: "PSDIRAC 1".to_owned(),
+        }
+    }
+
+    /// Measured 2026-12-13: with the subwoofer mode set to directional no Dirac slot was taken
+    /// while the zone was on; the standby hint pointed the wrong way.
+    #[test]
+    fn unconfirmed_dirac_set_with_the_zone_on_asks_about_the_speaker_configuration() {
+        let mut answered = online_model();
+        answered.state.main.power = Some(true);
+        let request_id = send(&mut answered, &Action::Dirac(Some(1)), 1.0);
+        answered.on_result(request_id, Err(dirac_unconfirmed()));
+        assert_eq!(answered.notice(), Some(&Notice::DiracNotTaken));
+        let mut expired = online_model();
+        expired.state.main.power = Some(true);
+        send(&mut expired, &Action::Dirac(Some(1)), 1.0);
+        expired.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
+        assert_eq!(expired.notice(), Some(&Notice::DiracNotTaken));
+    }
+
+    #[test]
+    fn unconfirmed_dirac_set_with_the_zone_off_keeps_the_standby_hint() {
+        let mut model = online_model();
+        model.state.main.power = Some(false);
+        let request_id = send(&mut model, &Action::Dirac(Some(1)), 1.0);
+        model.on_result(request_id, Err(dirac_unconfirmed()));
+        assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
+    }
+
     #[test]
     fn unconfirmed_and_unreachable_results_set_their_notice() {
         let mut model = online_model();
@@ -3300,6 +3703,7 @@ mod tests {
             ),
             (Notice::Refused(Refusal::Other), Text::NoticeFailed),
             (Notice::Unconfirmed, Text::ReceiverDidNotConfirm),
+            (Notice::DiracNotTaken, Text::ReceiverDidNotTakeDirac),
             (Notice::Unreachable, Text::NoticeUnreachable),
         ];
         for (notice, text) in expected {
@@ -3308,6 +3712,16 @@ mod tests {
                 assert!(!tr(language, notice.text()).is_empty(), "{notice:?}");
             }
         }
+    }
+
+    /// The receiver drops a Dirac slot to Off only some of the time (probes 2026-12-13), so the
+    /// note asks to try again before it points at the speaker configuration.
+    #[test]
+    fn dirac_not_taken_notice_asks_to_try_again() {
+        let german = tr(Language::German, Text::ReceiverDidNotTakeDirac);
+        let english = tr(Language::English, Text::ReceiverDidNotTakeDirac);
+        assert!(german.contains("erneut versuchen"), "{german}");
+        assert!(english.contains("try again"), "{english}");
     }
 
     /// While the receiver is still being dialled nothing is read yet; a note there would blink
@@ -3838,7 +4252,7 @@ mod tests {
     }
 
     fn start(model: &mut DeviceModel, entry: u64, actions: Vec<Action>) -> RequestId {
-        match model.start_undo(entry, actions, Vec::new(), 5.0, CLOCK, false) {
+        match model.start_undo(entry, actions, DecidedValues::default(), 5.0, CLOCK, false) {
             Some(Outcome::Send(_, request)) => request,
             other => panic!("expected a send, got {other:?}"),
         }
@@ -4044,6 +4458,291 @@ mod tests {
         assert_eq!(plan(&model, id, true), UndoPlan::Send(vec![back]));
     }
 
+    const OTHER_SPEAKER_SETUP: &str = "Another speaker preset or distance unit is active now";
+
+    /// Each kind of speaker setup change as the value before it, the value after it and another
+    /// value, all of the same control.
+    fn speaker_setup_changes() -> [[Action; 3]; 5] {
+        use denon_core::{CrossoverGroup, KnownChannel};
+        let channel = KnownChannel::Center;
+        let level = |decibels| Action::SpeakerLevel { channel, decibels };
+        let distance = |raw| Action::SpeakerDistance { channel, raw };
+        let crossover = |hertz| Action::Crossover {
+            group: CrossoverGroup::Front,
+            hertz,
+        };
+        [
+            [level(0.0), level(-1.0), level(2.5)],
+            [distance(300), distance(320), distance(250)],
+            [crossover(80), crossover(100), crossover(120)],
+            [
+                Action::TactileTransducerLevel(0),
+                Action::TactileTransducerLevel(-3),
+                Action::TactileTransducerLevel(2),
+            ],
+            [
+                Action::TactileTransducerLowPass(80),
+                Action::TactileTransducerLowPass(100),
+                Action::TactileTransducerLowPass(120),
+            ],
+        ]
+    }
+
+    /// Makes the receiver hold the speaker setup value `action` sets.
+    fn hold_speaker_value(model: &mut DeviceModel, action: &Action) {
+        let setup = &mut model.state.speaker_setup;
+        match action {
+            Action::SpeakerLevel { channel, decibels } => {
+                let level = denon_core::ChannelLevel::from_decibels(*decibels).unwrap();
+                setup
+                    .levels
+                    .insert(denon_core::Channel::Known(*channel), level);
+            }
+            Action::SpeakerDistance { channel, raw } => {
+                setup
+                    .distances
+                    .insert(denon_core::Channel::Known(*channel), *raw);
+            }
+            Action::Crossover { group, hertz } => {
+                let setting = denon_core::CrossoverSetting::Hertz(*hertz);
+                setup.crossovers.insert(*group, setting);
+            }
+            Action::TactileTransducerLevel(decibels) => {
+                setup.tactile_transducer.level = Some(*decibels);
+            }
+            Action::TactileTransducerLowPass(hertz) => {
+                setup.tactile_transducer.low_pass = Some(*hertz);
+            }
+            other => panic!("not a speaker setup value: {other:?}"),
+        }
+    }
+
+    fn set_speaker_preset(model: &mut DeviceModel, preset: Option<denon_core::SpeakerPreset>) {
+        let kind = DeviceDetailKind::SpeakerPreset;
+        match preset {
+            Some(preset) => {
+                let detail = DeviceDetail::SpeakerPreset(preset);
+                model.state.device.details.insert(kind, detail);
+            }
+            None => {
+                model.state.device.details.remove(&kind);
+            }
+        }
+    }
+
+    /// A speaker setup read in which the receiver answered every list, with its distances in
+    /// `unit`.
+    fn speaker_read_in(unit: denon_core::DistanceUnit) -> SpeakerSetupDetails {
+        let layout = denon_core::SpeakerLayout {
+            unit,
+            maximum_milliseconds: 50,
+            channels: vec![denon_core::KnownChannel::Center],
+        };
+        SpeakerSetupDetails::Read(SpeakerSetupRead {
+            layout: Some(layout),
+            answered: denon_core::SpeakerSetupKind::ALL
+                .map(QueryTarget::SpeakerSetup)
+                .to_vec(),
+        })
+    }
+
+    fn read_speaker_setup(model: &mut DeviceModel, answer: SpeakerSetupDetails) {
+        let read = model.start_speaker_setup_read();
+        model.answer_speaker_setup_read(read, answer);
+    }
+
+    /// The change of `before` to `after`, confirmed while `preset` was active and the distances
+    /// were read in metres.
+    fn speaker_change_on(
+        model: &mut DeviceModel,
+        preset: Option<denon_core::SpeakerPreset>,
+        before: &Action,
+        after: &Action,
+    ) -> u64 {
+        set_speaker_preset(model, preset);
+        read_speaker_setup(model, speaker_read_in(denon_core::DistanceUnit::Metres));
+        hold_speaker_value(model, before);
+        let request = send(model, after, 1.0);
+        hold_speaker_value(model, after);
+        model.on_result(request, Ok(()));
+        entries(model)[0].id
+    }
+
+    fn assert_other_speaker_setup(model: &DeviceModel, entry: u64, case: &str) {
+        let planned = model.plan_undo(Language::English, VolumeScale::Decibels, entry, true);
+        let UndoPlan::Blocked(reason) = planned else {
+            panic!("{case}: expected a blocked undo, got {planned:?}");
+        };
+        assert_eq!(tr(Language::English, reason), OTHER_SPEAKER_SETUP, "{case}");
+    }
+
+    /// Probe 2026-12-13: a level changed on preset 1 and taken back after a switch to preset 2,
+    /// which held the same value, went out to preset 2 without a question. Each preset holds its
+    /// own calibration, so the undo of a speaker setup change made on another one is refused.
+    #[test]
+    fn undo_after_a_speaker_preset_switch_is_blocked() {
+        use denon_core::SpeakerPreset;
+        for [before, after, other] in speaker_setup_changes() {
+            for now in [&after, &other] {
+                let mut model = online_model();
+                let entry =
+                    speaker_change_on(&mut model, Some(SpeakerPreset::One), &before, &after);
+                set_speaker_preset(&mut model, Some(SpeakerPreset::Two));
+                read_speaker_setup(
+                    &mut model,
+                    speaker_read_in(denon_core::DistanceUnit::Metres),
+                );
+                hold_speaker_value(&mut model, now);
+                assert_other_speaker_setup(&model, entry, &format!("{after:?}, now {now:?}"));
+                let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+                assert_eq!(rows[0].undo, Err(OTHER_SPEAKER_SETUP.to_owned()));
+            }
+        }
+    }
+
+    /// A preset that was known and is not known now may be another one.
+    #[test]
+    fn undo_after_the_speaker_preset_became_unknown_is_blocked() {
+        let [before, after, _] = &speaker_setup_changes()[0];
+        let mut model = online_model();
+        let entry = speaker_change_on(
+            &mut model,
+            Some(denon_core::SpeakerPreset::One),
+            before,
+            after,
+        );
+        set_speaker_preset(&mut model, None);
+        assert_other_speaker_setup(&model, entry, "preset unknown now");
+    }
+
+    /// The control: on the same preset, and on a receiver without presets, each kind goes back
+    /// without a question.
+    #[test]
+    fn undo_on_the_same_speaker_preset_sends_the_value_before() {
+        for preset in [Some(denon_core::SpeakerPreset::One), None] {
+            for [before, after, _] in speaker_setup_changes() {
+                let mut model = online_model();
+                let entry = speaker_change_on(&mut model, preset, &before, &after);
+                read_speaker_setup(
+                    &mut model,
+                    speaker_read_in(denon_core::DistanceUnit::Metres),
+                );
+                assert_eq!(
+                    plan(&model, entry, true),
+                    UndoPlan::Send(vec![before.clone()]),
+                    "{preset:?}, {after:?}"
+                );
+            }
+        }
+    }
+
+    /// A distance's raw number means another length in another unit.
+    #[test]
+    fn undo_of_a_distance_after_the_distance_unit_changed_is_blocked() {
+        let [before, after, _] = &speaker_setup_changes()[1];
+        let preset = Some(denon_core::SpeakerPreset::One);
+        let mut model = online_model();
+        let entry = speaker_change_on(&mut model, preset, before, after);
+        read_speaker_setup(&mut model, speaker_read_in(denon_core::DistanceUnit::Feet));
+        assert_other_speaker_setup(&model, entry, "feet now");
+
+        let mut model = online_model();
+        let entry = speaker_change_on(&mut model, preset, before, after);
+        read_speaker_setup(&mut model, speaker_read());
+        assert_other_speaker_setup(&model, entry, "unit unknown now");
+    }
+
+    /// A preset switch after the undo was decided and before it goes out holds it, and planned
+    /// again it is refused.
+    #[test]
+    fn undo_held_by_a_speaker_preset_switch_after_the_decision() {
+        use denon_core::SpeakerPreset;
+        let [before, after, _] = &speaker_setup_changes()[0];
+        let mut model = online_model();
+        let entry = speaker_change_on(&mut model, Some(SpeakerPreset::One), before, after);
+        read_speaker_setup(
+            &mut model,
+            speaker_read_in(denon_core::DistanceUnit::Metres),
+        );
+        assert_eq!(
+            plan(&model, entry, true),
+            UndoPlan::Send(vec![before.clone()])
+        );
+        let decided = model.undo_decided(entry);
+
+        set_speaker_preset(&mut model, Some(SpeakerPreset::Two));
+        read_speaker_setup(
+            &mut model,
+            speaker_read_in(denon_core::DistanceUnit::Metres),
+        );
+        let outcome = model.start_undo(entry, vec![before.clone()], decided, 5.0, CLOCK, false);
+        assert_eq!(outcome, None, "held, not sent");
+        assert_eq!(model.next_deadline(), None, "nothing waits for an answer");
+        assert_eq!(model.take_paused_undos(), vec![entry]);
+        assert_other_speaker_setup(&model, entry, "planned again");
+    }
+
+    /// The preset is known without a read: an undo it refuses reads nothing first.
+    #[test]
+    fn undo_refused_by_the_speaker_preset_reads_nothing_first() {
+        use denon_core::SpeakerPreset;
+        for [before, after, _] in speaker_setup_changes() {
+            let mut model = online_model();
+            let entry = speaker_change_on(&mut model, Some(SpeakerPreset::One), &before, &after);
+            set_speaker_preset(&mut model, Some(SpeakerPreset::Two));
+            let planned = plan(&model, entry, false);
+            assert_eq!(
+                planned,
+                UndoPlan::Blocked(Text::HistoryReasonOtherSpeakerSetup),
+                "{after:?}"
+            );
+        }
+    }
+
+    /// The second level of an undo of two is held when the preset switched while the first one
+    /// went out.
+    #[test]
+    fn undo_held_by_a_speaker_preset_switch_between_its_actions() {
+        use denon_core::{KnownChannel, SpeakerPreset};
+        let level = |channel, decibels| Action::SpeakerLevel { channel, decibels };
+        let channels = [KnownChannel::Center, KnownChannel::FrontLeft];
+        let mut model = online_model();
+        set_speaker_preset(&mut model, Some(SpeakerPreset::One));
+        read_speaker_setup(
+            &mut model,
+            speaker_read_in(denon_core::DistanceUnit::Metres),
+        );
+        for channel in channels {
+            hold_speaker_value(&mut model, &level(channel, 0.0));
+            let request = model
+                .submit(&level(channel, -1.0), Origin::Batch(1), 1.0, CLOCK, false)
+                .request()
+                .expect("sent");
+            hold_speaker_value(&mut model, &level(channel, -1.0));
+            model.on_result(request, Ok(()));
+        }
+        model.close_history_batch(1);
+        let entry = entries(&model)[0].id;
+        let UndoPlan::Send(actions) = plan(&model, entry, true) else {
+            panic!("expected a send");
+        };
+        assert_eq!(actions.len(), 2);
+        let decided = model.undo_decided(entry);
+        let first = model
+            .start_undo(entry, actions, decided, 5.0, CLOCK, false)
+            .and_then(|outcome| outcome.request())
+            .expect("the first level went out");
+
+        set_speaker_preset(&mut model, Some(SpeakerPreset::Two));
+        hold_speaker_value(&mut model, &level(channels[0], 0.0));
+        model.on_result(first, Ok(()));
+        assert!(
+            model.next_undo(6.0, CLOCK, false).is_none(),
+            "held, not sent"
+        );
+        assert_eq!(model.take_paused_undos(), vec![entry]);
+    }
+
     /// An answer of an earlier speaker setup read is no answer to the read started since.
     #[test]
     fn an_older_speaker_setup_answer_is_dropped() {
@@ -4082,6 +4781,7 @@ mod tests {
             before: reported(&model, &group_key(&level(3))),
             after: sent_value(&level(3)),
             distance_unit: None,
+            speaker_preset: None,
         };
         assert_eq!(change.restore, Restore::Set(vec![level(0)]));
         let id = model
@@ -4673,7 +5373,14 @@ mod tests {
             plan(&model, id, false),
             UndoPlan::Blocked(Text::HistoryNotConnected)
         );
-        let outcome = model.start_undo(id, vec![unmute()], Vec::new(), 5.0, CLOCK, false);
+        let outcome = model.start_undo(
+            id,
+            vec![unmute()],
+            DecidedValues::default(),
+            5.0,
+            CLOCK,
+            false,
+        );
         assert_eq!(outcome, Some(Outcome::Dropped));
         assert!(!model.history().entry(id).unwrap().undone);
     }
@@ -4717,7 +5424,7 @@ mod tests {
         model.state.main.volume = Some(volume(-10.0));
         let loud = vec![set_main_volume(5.0)];
         assert_eq!(plan(&model, id, false), UndoPlan::Send(loud.clone()));
-        let outcome = model.start_undo(id, loud, Vec::new(), 5.0, CLOCK, false);
+        let outcome = model.start_undo(id, loud, DecidedValues::default(), 5.0, CLOCK, false);
         assert_eq!(outcome, Some(Outcome::Refused));
         assert!(matches!(
             model.notice(),
@@ -4728,7 +5435,14 @@ mod tests {
         let mut model = online_model();
         let id = muted_entry(&mut model);
         send(&mut model, &unmute(), 4.0);
-        let outcome = model.start_undo(id, vec![unmute()], Vec::new(), 5.0, CLOCK, false);
+        let outcome = model.start_undo(
+            id,
+            vec![unmute()],
+            DecidedValues::default(),
+            5.0,
+            CLOCK,
+            false,
+        );
         assert_eq!(outcome, Some(Outcome::Dropped));
         assert_eq!(model.history().newest_to_undo(), Some(id));
         assert_eq!(entries(&model).len(), 1);
@@ -4743,7 +5457,7 @@ mod tests {
         let outcome = model.start_undo(
             id,
             vec![set_main_volume(-35.0)],
-            Vec::new(),
+            DecidedValues::default(),
             1.01,
             CLOCK,
             false,
@@ -4945,7 +5659,7 @@ mod tests {
         model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
         assert_eq!(plan(&model, id, false), UndoPlan::Send(Vec::new()));
         assert_eq!(
-            model.start_undo(id, Vec::new(), Vec::new(), 15.0, CLOCK, false),
+            model.start_undo(id, Vec::new(), DecidedValues::default(), 15.0, CLOCK, false),
             None
         );
         assert!(model.history().entry(id).unwrap().undone);
@@ -4976,7 +5690,7 @@ mod tests {
         let outcome = model.start_undo(
             id,
             vec![set_main_volume(-35.0)],
-            Vec::new(),
+            DecidedValues::default(),
             1.06,
             CLOCK,
             false,

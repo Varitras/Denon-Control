@@ -440,8 +440,12 @@ fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome) {
         Outcome::Library { change, request } => {
             change_library(bridge, model, request, change);
         }
-        Outcome::Queue { command, request } => {
-            let handed = bridge.control_queue(&model.name, request, command);
+        Outcome::Queue {
+            command,
+            request,
+            seen_revision,
+        } => {
+            let handed = bridge.control_queue(&model.name, request, command, seen_revision);
             hand_over(model, request, handed);
         }
         Outcome::ExtendQueue { request } => {
@@ -859,6 +863,42 @@ mod tests {
                 )
             })
             .await;
+    }
+
+    /// Another controller removed the first favourite: its place now holds the next one, so
+    /// the play is refused with a note and the list is read again for a new choice.
+    #[tokio::test]
+    async fn a_favourite_moved_elsewhere_is_refused_with_a_note_and_read_again() {
+        let mut fixture = Fixture::online().await;
+        fixture
+            .simulator
+            .set_heos_favourites(&["Morning", "Evening"]);
+        let page = read_favourites(&mut fixture).await;
+        fixture.simulator.set_heos_favourites(&["Evening"]);
+        let action = Action::PlayLibraryItem {
+            item: page.items[0].clone(),
+            switch_to_net: true,
+        };
+
+        fixture.session.dispatch(
+            vec![Request::click(DEVICE, action)],
+            FIRST_SEND,
+            CLOCK,
+            false,
+        );
+
+        fixture
+            .receive_until(|session| {
+                matches!(
+                    &session.models()[0].library,
+                    Some(LibraryView::Read(_, page)) if names(page) == ["Evening"]
+                )
+            })
+            .await;
+        assert_eq!(
+            fixture.notice(),
+            Some(&Notice::Refused(Refusal::FavouriteMoved))
+        );
     }
 
     fn sources_view(fixture: &Fixture) -> Option<&SourcesView> {

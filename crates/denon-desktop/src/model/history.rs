@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 use denon_core::{
     AutoStandby, CrossoverSetting, DeviceDetail, DimmerLevel, DistanceUnit, InputField,
-    QueryTarget, SpeakerSetupKind, Zone, Zone2Setting, Zone2SettingKind,
+    QueryTarget, SpeakerPreset, SpeakerSetupKind, Zone, Zone2Setting, Zone2SettingKind,
 };
 
 use super::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
@@ -42,6 +42,9 @@ pub struct Change {
     /// The unit of a distance's raw values, from the speaker setup read the change was made
     /// on; that read is forgotten once its window closes, the history row stays.
     pub distance_unit: Option<DistanceUnit>,
+    /// The speaker preset active when the change was filed: each preset holds its own speaker
+    /// setup, so an undo must not write into another one.
+    pub speaker_preset: Option<SpeakerPreset>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,8 +87,14 @@ pub enum UndoPlan {
     Blocked(Text),
 }
 
-/// The value each change of an undo was compared against when the undo was decided.
-pub type DecidedValues = Vec<(GroupKey, Option<Reported>)>;
+/// What an undo was decided on, compared again right before each change goes out.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DecidedValues {
+    /// The value each change was compared against.
+    pub values: Vec<(GroupKey, Option<Reported>)>,
+    pub speaker_preset: Option<SpeakerPreset>,
+    pub distance_unit: Option<DistanceUnit>,
+}
 
 /// The read that brings the receiver's current values of a setup window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,12 +150,12 @@ impl History {
             // Consecutive changes of one control merge in every batch, not only the steps of an
             // undo.
             match entry.changes.last_mut() {
-                Some(last) if last.key == change.key => merge(last, change),
+                Some(last) if same_group(last, &change) => merge(last, change),
                 _ => entry.changes.push(change),
             }
             return entry.id;
         }
-        if let Some(entry) = self.mergeable(kind, &change.key, at) {
+        if let Some(entry) = self.mergeable(kind, &change, at) {
             entry.at = at;
             merge(&mut entry.changes[0], change);
             return entry.id;
@@ -324,6 +333,10 @@ impl History {
         if let Some(reason) = undo_blocker(entry) {
             return UndoPlan::Blocked(reason);
         }
+        // The preset is known without a read, so a read it would refuse anyway is not started.
+        if on_other_speaker_preset(entry, model) {
+            return UndoPlan::Blocked(Text::HistoryReasonOtherSpeakerSetup);
+        }
         let words = Words {
             language,
             scale,
@@ -338,9 +351,12 @@ impl History {
             };
             let list = read_list(&change.key);
             if let Some(list) = list
-                && !read_done
+                && (!read_done || !model.setup_read_current(list))
             {
                 return UndoPlan::Read(read_for(list));
+            }
+            if other_distance_unit(model, &change.key, change.distance_unit) {
+                return UndoPlan::Blocked(Text::HistoryReasonOtherSpeakerSetup);
             }
             let now = undo_now(model, &change.key);
             // The receiver drops a set of the value it has, so the undo would never go out.
@@ -370,14 +386,19 @@ impl History {
     /// undo decided on it, so each change is compared again right before it goes out.
     pub fn undo_decided(&self, id: u64, model: &DeviceModel) -> DecidedValues {
         let Some(entry) = self.entry(id) else {
-            return Vec::new();
+            return DecidedValues::default();
         };
-        entry
+        let values = entry
             .changes
             .iter()
             .filter(|change| is_reversible(&change.restore))
             .map(|change| (change.key, undo_now(model, &change.key)))
-            .collect()
+            .collect();
+        DecidedValues {
+            values,
+            speaker_preset: model.speaker_preset(),
+            distance_unit: model.distance_unit(),
+        }
     }
 
     /// Newest first, worded in `language` from the typed changes.
@@ -395,7 +416,7 @@ impl History {
         self.entries().map(|entry| words.row(entry)).collect()
     }
 
-    fn mergeable(&mut self, kind: EntryKind, key: &GroupKey, at: f64) -> Option<&mut Entry> {
+    fn mergeable(&mut self, kind: EntryKind, change: &Change, at: f64) -> Option<&mut Entry> {
         if kind != EntryKind::Change {
             return None;
         }
@@ -403,7 +424,7 @@ impl History {
             entry.kind == EntryKind::Change
                 && !entry.undone
                 && entry.changes.len() == 1
-                && entry.changes[0].key == *key
+                && same_group(&entry.changes[0], change)
                 && at - entry.at <= HISTORY_GROUP_SECONDS
         })
     }
@@ -431,6 +452,51 @@ impl History {
 pub fn undo_now(model: &DeviceModel, key: &GroupKey) -> Option<Reported> {
     let answered = read_list(key).is_none_or(|list| model.setup_list_answered(list));
     reported(model, key).filter(|_| answered)
+}
+
+/// Whether a speaker setup value of `key`, known while `preset` was active and its distances
+/// were in `distance_unit`, belongs to another setup now: another preset holds another
+/// calibration, and a distance's raw number means another length in another unit. Two unknown
+/// presets are a receiver without presets.
+pub fn other_speaker_setup(
+    model: &DeviceModel,
+    key: &GroupKey,
+    preset: Option<SpeakerPreset>,
+    distance_unit: Option<DistanceUnit>,
+) -> bool {
+    other_speaker_preset(model, key, preset) || other_distance_unit(model, key, distance_unit)
+}
+
+/// A preset unknown when the change was filed and known now blocks too: nothing tells that it
+/// was the same one.
+fn other_speaker_preset(
+    model: &DeviceModel,
+    key: &GroupKey,
+    preset: Option<SpeakerPreset>,
+) -> bool {
+    is_speaker_setup(key) && model.speaker_preset() != preset
+}
+
+/// Whether `key` is a value each speaker preset holds its own of.
+pub fn is_speaker_setup(key: &GroupKey) -> bool {
+    matches!(read_list(key), Some(QueryTarget::SpeakerSetup(_)))
+}
+
+fn other_distance_unit(
+    model: &DeviceModel,
+    key: &GroupKey,
+    distance_unit: Option<DistanceUnit>,
+) -> bool {
+    let is_distance = matches!(key, GroupKey::Control(ControlId::SpeakerDistance(_)));
+    is_distance && model.distance_unit() != distance_unit
+}
+
+fn on_other_speaker_preset(entry: &Entry, model: &DeviceModel) -> bool {
+    entry
+        .changes
+        .iter()
+        .filter(|change| is_reversible(&change.restore))
+        .any(|change| other_speaker_preset(model, &change.key, change.speaker_preset))
 }
 
 fn is_reversible(restore: &Restore) -> bool {
@@ -504,6 +570,19 @@ fn read_for(list: QueryTarget) -> UndoRead {
         QueryTarget::SpeakerSetup(_) => UndoRead::SpeakerSetup,
         _ => UndoRead::SourceSetup,
     }
+}
+
+/// Whether `newer` continues `kept`: the same control, and for a speaker setup value the same
+/// preset and distance unit. A switch between them would leave one entry no undo can write
+/// back.
+fn same_group(kept: &Change, newer: &Change) -> bool {
+    if kept.key != newer.key {
+        return false;
+    }
+    if !is_speaker_setup(&kept.key) {
+        return true;
+    }
+    kept.speaker_preset == newer.speaker_preset && kept.distance_unit == newer.distance_unit
 }
 
 /// The first change's way back stays (its before is the group's before); steps add up.
@@ -610,10 +689,25 @@ impl Words<'_> {
     }
 
     fn undo_availability(&self, entry: &Entry) -> Result<(), String> {
-        match undo_blocker(entry) {
+        let reason = undo_blocker(entry).or_else(|| self.speaker_setup_blocker(entry));
+        match reason {
             Some(reason) => Err(self.tr(reason)),
             None => Ok(()),
         }
+    }
+
+    /// The row tells what the undo's plan refuses as far as it is known before the read: the
+    /// preset is always reported, the distance unit only by the last speaker setup read still
+    /// kept.
+    fn speaker_setup_blocker(&self, entry: &Entry) -> Option<Text> {
+        let unit_known = self.model.distance_unit().is_some();
+        let other_unit = entry
+            .changes
+            .iter()
+            .filter(|change| is_reversible(&change.restore))
+            .any(|change| other_distance_unit(self.model, &change.key, change.distance_unit));
+        let other = on_other_speaker_preset(entry, self.model) || (unit_known && other_unit);
+        other.then_some(Text::HistoryReasonOtherSpeakerSetup)
     }
 
     /// "Volume Main zone: now -20.0 dB, after the change -28.0 dB".
@@ -860,6 +954,7 @@ mod tests {
             before: Some(Reported::Volume(volume(before))),
             after: Some(Reported::Volume(volume(after))),
             distance_unit: None,
+            speaker_preset: None,
         }
     }
 
@@ -878,6 +973,7 @@ mod tests {
             before: Some(Reported::Flag(!muted)),
             after: Some(Reported::Flag(muted)),
             distance_unit: None,
+            speaker_preset: None,
         }
     }
 
@@ -897,6 +993,7 @@ mod tests {
             before: Some(Reported::Level(level(0.0))),
             after: Some(Reported::Level(level(0.5))),
             distance_unit: None,
+            speaker_preset: None,
         }
     }
 

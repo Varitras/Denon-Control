@@ -45,6 +45,7 @@ pub(crate) enum SessionRequest {
     /// Answered with the queue revision that shows the edit.
     Queue {
         command: QueueCommand,
+        seen_revision: Option<u64>,
         reply: oneshot::Sender<Result<u64, Error>>,
     },
     /// Answered with the revision that shows the next page.
@@ -128,8 +129,23 @@ impl Followed {
         self.playback.queue.extend(loaded.entries);
         self.playback.queue_count = loaded.count;
         self.playback.queue_complete = loaded.complete;
+        self.playback.queue_stale = false;
         self.playback.queue_revision += 1;
         self.queue_next = loaded.next_start;
+    }
+
+    /// Keeps the entries shown under the next revision, so a caller waiting for its edit is
+    /// answered with a queue that says it could not be read rather than the old one.
+    fn mark_queue_stale(&mut self) {
+        self.playback.queue_stale = true;
+        self.playback.queue_revision += 1;
+    }
+
+    fn take_queue_read(&mut self, read: Option<LoadedQueue>) {
+        match read {
+            Some(loaded) => self.take_queue(loaded, false),
+            None => self.mark_queue_stale(),
+        }
     }
 }
 
@@ -172,6 +188,34 @@ fn changes_queue(command: &QueueCommand) -> bool {
         command,
         QueueCommand::Remove { .. } | QueueCommand::Move { .. } | QueueCommand::Clear
     )
+}
+
+/// qids are positions: an edit by position made on another order than the followed one, or
+/// while the followed one could not be read, would hit the entry now at that place. This is
+/// where every caller's edit passes, however late it arrives.
+fn require_positions_unchanged(
+    playback: &HeosPlayback,
+    command: &QueueCommand,
+    seen_revision: Option<u64>,
+) -> Result<(), Error> {
+    let Some(seen) = seen_revision else {
+        return Ok(());
+    };
+    if !command.names_a_position() {
+        return Ok(());
+    }
+    if playback.queue_stale {
+        return Err(Error::QueueChanged(
+            "the queue could not be read since".to_owned(),
+        ));
+    }
+    if playback.queue_revision != seen {
+        return Err(Error::QueueChanged(format!(
+            "revision {} instead of {seen}",
+            playback.queue_revision
+        )));
+    }
+    Ok(())
 }
 
 /// Hands `caused` to the actor; a closed channel ends the session at its next request.
@@ -217,12 +261,17 @@ impl Auxiliary {
     }
 
     /// Runs a queue edit; the answer is the queue revision that shows it, or 0 on a one-shot
-    /// link, which publishes nothing.
-    pub(crate) async fn control_queue(&self, command: QueueCommand) -> Result<u64, Error> {
+    /// link, which publishes nothing and so has no revision to check.
+    pub(crate) async fn control_queue(
+        &self,
+        command: QueueCommand,
+        seen_revision: Option<u64>,
+    ) -> Result<u64, Error> {
         let session_command = command.clone();
         self.on_heos(
             |reply| SessionRequest::Queue {
                 command: session_command,
+                seen_revision,
                 reply,
             },
             async |link| link.send_queue(&command).await.map(|()| 0),
@@ -324,9 +373,7 @@ impl Auxiliary {
                 player_id: link.player_id()?,
             };
             let first_page = read_queue_pages(&mut link, 0, QUEUE_PAGE_SIZE).await;
-            if let Some(loaded) = unless_refused(first_page)? {
-                followed.take_queue(loaded, false);
-            }
+            followed.take_queue_read(unless_refused(first_page)?);
             followed
         };
         if updates
@@ -388,8 +435,14 @@ impl Auxiliary {
                 let read = read_queue_pages(link, 0, usize::MAX).await;
                 answer(reply, read.map(|loaded| loaded.entries))
             }
-            SessionRequest::Queue { command, reply } => {
-                let result = self.edit_queue(link, followed, updates, &command).await;
+            SessionRequest::Queue {
+                command,
+                seen_revision,
+                reply,
+            } => {
+                let result = self
+                    .edit_queue(link, followed, updates, &command, seen_revision)
+                    .await;
                 answer(reply, result)
             }
             SessionRequest::ExtendQueue { reply } => {
@@ -408,7 +461,9 @@ impl Auxiliary {
         followed: &mut Followed,
         updates: &mpsc::Sender<HeosUpdate>,
         command: &QueueCommand,
+        seen_revision: Option<u64>,
     ) -> Result<u64, Error> {
+        require_positions_unchanged(&followed.playback, command, seen_revision)?;
         {
             let _turn = self.take_turn().await?;
             link.send_queue(command).await?;
@@ -447,7 +502,7 @@ impl Auxiliary {
     }
 
     /// Reads again every page loaded so far, and now playing, whose qid follows its track.
-    /// A refused read keeps what is shown.
+    /// A refused read keeps what is shown, marked stale.
     async fn reread_queue(
         &self,
         link: &mut HeosLink,
@@ -459,20 +514,25 @@ impl Auxiliary {
             let loaded = unless_refused(read_queue_pages(link, 0, until).await)?;
             (loaded, unless_refused(link.now_playing().await)?)
         };
-        if let Some(loaded) = loaded {
-            followed.take_queue(loaded, false);
-        }
+        followed.take_queue_read(loaded);
         let mut caused: Vec<HeosUpdate> = media.into_iter().map(HeosUpdate::Media).collect();
         caused.push(HeosUpdate::Playback(followed.playback.clone()));
         Ok(caused)
     }
 
+    /// A stale queue is read again from its start instead: a page appended to it would mix
+    /// two orders.
     async fn extend_followed_queue(
         &self,
         link: &mut HeosLink,
         followed: &mut Followed,
         updates: &mpsc::Sender<HeosUpdate>,
     ) -> Result<u64, Error> {
+        if followed.playback.queue_stale {
+            let caused = self.reread_queue(link, followed).await?;
+            publish(updates, caused).await;
+            return Ok(followed.playback.queue_revision);
+        }
         if followed.playback.queue_complete {
             return Ok(followed.playback.queue_revision);
         }

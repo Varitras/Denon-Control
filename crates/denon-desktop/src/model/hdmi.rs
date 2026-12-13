@@ -152,7 +152,11 @@ fn family_rank(family: &str) -> (u32, bool) {
         .unwrap_or(family.len());
     let number: u32 = family[..digits_end].parse().unwrap_or_default();
     let in_k = family[digits_end..].starts_with(K_SUFFIX);
-    let lines = if in_k { number * LINES_PER_K } else { number };
+    let lines = if in_k {
+        number.saturating_mul(LINES_PER_K)
+    } else {
+        number
+    };
     (lines, family.contains(PROGRESSIVE))
 }
 
@@ -921,5 +925,16 @@ mod tests {
         assert_eq!(model.next_deadline(), Some(HDMI_PERIODIC));
         model.tick(2.0, false);
         assert_eq!(model.next_deadline(), None);
+    }
+
+    /// A family the receiver could report but no TV has must sort, not overflow the line count.
+    #[test]
+    fn a_family_beyond_any_line_count_still_sorts() {
+        let television = HdmiTelevision {
+            resolutions: vec![resolution("480p", &[]), resolution("8000000K", &[(60, "")])],
+            ..HdmiTelevision::default()
+        };
+        let (_, rows) = raster(&television);
+        assert_eq!(rows[0].family, "8000000K");
     }
 }
