@@ -2363,6 +2363,51 @@ async fn graphic_eq_is_taken_only_without_room_correction() {
     );
 }
 
+/// The Dirac lines sent since `from`, in order.
+fn dirac_lines_sent(receiver: &SimulatedReceiver, from: usize) -> Vec<String> {
+    receiver.sent_lines()[from..]
+        .iter()
+        .map(|(_, line)| line.clone())
+        .filter(|line| line.starts_with("PSDIRAC"))
+        .collect()
+}
+
+/// Probe 2026-12-13 on the X3800H: a slot set while another slot is active is echoed, then the
+/// receiver answers `PSDIRAC OFF` and Dirac stays off; from Off the slot is taken.
+#[tokio::test(start_paused = true)]
+async fn direct_dirac_slot_switch_ends_on_the_new_slot() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    assert_eq!(
+        handle.snapshot().state.audio.dirac_active_slot,
+        Some(Some(2))
+    );
+    let before = receiver.sent_lines().len();
+    let result = handle.send(Command::DiracSlot(Some(1))).await;
+    assert!(result.is_ok(), "{result:?}");
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    assert_eq!(
+        handle.snapshot().state.audio.dirac_active_slot,
+        Some(Some(1))
+    );
+    assert_eq!(
+        dirac_lines_sent(&receiver, before),
+        ["PSDIRAC OFF", "PSDIRAC 1"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn dirac_off_and_a_slot_from_off_are_single_commands() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    for (slot, line) in [(None, "PSDIRAC OFF"), (Some(1), "PSDIRAC 1")] {
+        let before = receiver.sent_lines().len();
+        let result = handle.send(Command::DiracSlot(slot)).await;
+        assert!(result.is_ok(), "{result:?}");
+        tokio::time::sleep(CONFIRM_DEADLINE).await;
+        assert_eq!(handle.snapshot().state.audio.dirac_active_slot, Some(slot));
+        assert_eq!(dirac_lines_sent(&receiver, before), [line]);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn receiver_names_are_read_once_after_going_online() {
     let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h).await;

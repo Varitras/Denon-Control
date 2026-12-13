@@ -65,6 +65,9 @@ const SOUND_MODE_MENU_QUERY: &str = "OPSMLALL ?";
 const LFE_PREFIX: &str = "PSLFE ";
 const DIRAC_PREFIX: &str = "PSDIRAC ";
 const DIRAC_OFF_LINE: &str = "PSDIRAC OFF";
+/// Measured 2026-12-13 on the X3800H: a slot set while another slot is active is echoed, then
+/// `PSDIRAC OFF` follows 225 ms after the set and Dirac stays off.
+const DIRAC_SWITCH_FALLS_OFF_AFTER: Duration = Duration::from_millis(225);
 const MULTEQ_PREFIX: &str = "PSMULTEQ:";
 const MULTEQ_OFF_LINE: &str = "PSMULTEQ:OFF";
 const CHANNEL_LAYOUT_PREFIX: &str = "SSINFAISFOR ";
@@ -227,9 +230,13 @@ impl TelnetSide {
         if is_hdmi_field_query(&line) && !self.hdmi_answering.load(Ordering::SeqCst) {
             return;
         }
+        let falls_off = inner.state.is_direct_dirac_switch(&line);
         let lines = inner.state.handle_command(&line);
         if lines.is_empty() {
             return;
+        }
+        if falls_off {
+            self.follow_with_dirac_off();
         }
         if let Some(pair) = volume_limit_pair(&line) {
             let real_limit = inner.state.maximum_volume_line();
@@ -272,6 +279,18 @@ impl TelnetSide {
             side.clients.broadcast(&encode(&lines));
         });
         true
+    }
+
+    fn follow_with_dirac_off(self: &Arc<Self>) {
+        let side = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(DIRAC_SWITCH_FALLS_OFF_AFTER).await;
+            lock(&side.inner)
+                .state
+                .replace_static(DIRAC_PREFIX, DIRAC_OFF_LINE);
+            side.clients
+                .broadcast(&encode(&[DIRAC_OFF_LINE.to_owned()]));
+        });
     }
 
     fn send_list_slowly(self: &Arc<Self>, mut lines: Vec<String>) {
@@ -554,6 +573,22 @@ impl TelnetState {
                 .all(|line| line.trim_end() == off)
         };
         !(is_off(DIRAC_PREFIX, DIRAC_OFF_LINE) && is_off(MULTEQ_PREFIX, MULTEQ_OFF_LINE))
+    }
+
+    /// A slot set while another slot is active; the receiver does not stay on the new slot.
+    fn is_direct_dirac_switch(&self, line: &str) -> bool {
+        let StateChange::DiracActiveSlot(Some(requested)) = parse_line(line.as_bytes()) else {
+            return false;
+        };
+        self.static_lines
+            .iter()
+            .filter(|held| held.starts_with(DIRAC_PREFIX))
+            .any(|held| {
+                matches!(
+                    parse_line(held.as_bytes()),
+                    StateChange::DiracActiveSlot(Some(active)) if active != requested
+                )
+            })
     }
 
     fn static_answer(&self, prefix: &str) -> Vec<String> {
@@ -1523,6 +1558,22 @@ mod tests {
     /// On the real clock a busy test machine delays the simulator's reads by
     /// tens of milliseconds, so it cannot tell a 30 ms gap from a 120 ms one. The 100 ms rule
     /// is judged with the paused clock only, where the gaps are exact.
+    #[tokio::test(start_paused = true)]
+    async fn a_direct_dirac_slot_switch_falls_off_and_a_switch_from_off_stays() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let (mut reader, mut writer) = connect(receiver.telnet_address()).await;
+        served(&receiver, 1).await;
+        writer.send("PSDIRAC 1").await.expect("send");
+        assert_eq!(
+            lines_until_silent(&mut reader).await,
+            ["PSDIRAC 1", "PSDIRAC OFF"]
+        );
+        paced_send(&mut writer, "PSDIRAC 1").await;
+        assert_eq!(lines_until_silent(&mut reader).await, ["PSDIRAC 1"]);
+        paced_send(&mut writer, "PSDIRAC ?").await;
+        assert_eq!(line(&mut reader).await, "PSDIRAC 1");
+    }
+
     #[tokio::test]
     async fn real_clock_does_not_judge_the_interval() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;

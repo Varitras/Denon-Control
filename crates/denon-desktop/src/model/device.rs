@@ -72,6 +72,8 @@ pub enum Notice {
     Refused(Refusal),
     /// The receiver did not echo the request in time.
     Unconfirmed,
+    /// The receiver did not echo a Dirac slot set although the main zone is on.
+    DiracNotTaken,
     /// The connection was down or shut down.
     Unreachable,
 }
@@ -90,6 +92,7 @@ impl Notice {
             Self::Refused(Refusal::SignedOut) => Text::SignInHeos,
             Self::Refused(Refusal::Other) => Text::NoticeFailed,
             Self::Unconfirmed => Text::ReceiverDidNotConfirm,
+            Self::DiracNotTaken => Text::ReceiverDidNotTakeDirac,
             Self::Unreachable => Text::NoticeUnreachable,
         }
     }
@@ -2897,6 +2900,37 @@ mod tests {
         }
     }
 
+    fn dirac_unconfirmed() -> Error {
+        Error::Unconfirmed {
+            command: "PSDIRAC 1".to_owned(),
+        }
+    }
+
+    /// Measured 2026-12-13: with the subwoofer mode set to directional no Dirac slot was taken
+    /// while the zone was on; the standby hint sent the owner the wrong way.
+    #[test]
+    fn unconfirmed_dirac_set_with_the_zone_on_asks_about_the_speaker_configuration() {
+        let mut answered = online_model();
+        answered.state.main.power = Some(true);
+        let request_id = send(&mut answered, &Action::Dirac(Some(1)), 1.0);
+        answered.on_result(request_id, Err(dirac_unconfirmed()));
+        assert_eq!(answered.notice(), Some(&Notice::DiracNotTaken));
+        let mut expired = online_model();
+        expired.state.main.power = Some(true);
+        send(&mut expired, &Action::Dirac(Some(1)), 1.0);
+        expired.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
+        assert_eq!(expired.notice(), Some(&Notice::DiracNotTaken));
+    }
+
+    #[test]
+    fn unconfirmed_dirac_set_with_the_zone_off_keeps_the_standby_hint() {
+        let mut model = online_model();
+        model.state.main.power = Some(false);
+        let request_id = send(&mut model, &Action::Dirac(Some(1)), 1.0);
+        model.on_result(request_id, Err(dirac_unconfirmed()));
+        assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
+    }
+
     #[test]
     fn unconfirmed_and_unreachable_results_set_their_notice() {
         let mut model = online_model();
@@ -3300,6 +3334,7 @@ mod tests {
             ),
             (Notice::Refused(Refusal::Other), Text::NoticeFailed),
             (Notice::Unconfirmed, Text::ReceiverDidNotConfirm),
+            (Notice::DiracNotTaken, Text::ReceiverDidNotTakeDirac),
             (Notice::Unreachable, Text::NoticeUnreachable),
         ];
         for (notice, text) in expected {
