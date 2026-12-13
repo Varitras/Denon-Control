@@ -104,7 +104,7 @@ control.
   symbols with words, or words only, on buttons, tabs and rows; the volume in dB or on the
   receiver's 0–98 scale; settings that do not apply right now shown greyed out instead of left out.
 - **Header buttons** beside the device menu: the inputs, the speaker setup, Dirac details (on a
-  receiver with Dirac) and device info. When they do not fit, the device menu lists them.
+  receiver with Dirac), device info and the history. When they do not fit, the device menu lists them.
 - **Device menu:** searching for more receivers, renaming or removing a receiver, and switching
   the whole receiver off.
 - **Inputs…**: per source the name, which HDMI, digital and analog connector it
@@ -116,6 +116,12 @@ control.
   the playing source: the HDCP version (the copy protection the player uses) and the 4K/8K
   format; for TV Audio and CD they are only shown. Changing either asks first, because the
   picture can go black. The card reads again every 30 seconds while it is shown.
+- **History** (in the header): the changes the receiver confirmed in this session, newest first,
+  with **Undo** where the value before is known. **Ctrl+Z** takes back the newest change and
+  goes one change further back with each press. Playback, favourites, queue changes, quick
+  select, a running sleep timer and factory resets are listed with the reason they cannot be
+  taken back. A factory reset is listed as soon as it is requested, because the app cannot
+  always check the result. The list starts empty and is not kept when you close the app.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations
   and tracks, playlists, and the music sources, with a search where the source offers one. The
   receiver must be signed in to a HEOS account (in the HEOS app).

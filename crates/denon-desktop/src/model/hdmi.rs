@@ -894,6 +894,25 @@ mod tests {
         assert!(!silent.wants_hdmi_refresh(0.0));
     }
 
+    /// The core reads the card's values right after connecting; asking before that round ended
+    /// queued a second one at once.
+    #[test]
+    fn the_first_read_of_a_connection_waits_for_the_round_of_the_core() {
+        let mut model = model(playing("BD"), HdmiRead::default());
+        assert!(!model.wants_hdmi_refresh(0.0), "the core's round runs");
+        let answered = snapshot(playing("BD"), offered());
+        model.apply(&Event::HdmiRead, || answered);
+        assert!(!model.wants_hdmi_refresh(1.0), "just read");
+        assert!(model.wants_hdmi_refresh(1.0 + HDMI_PERIODIC));
+
+        let reconnected = snapshot(playing("BD"), HdmiRead::default());
+        model.apply(&Event::StateReset, || reconnected);
+        assert!(
+            !model.wants_hdmi_refresh(100.0),
+            "the new connection's round runs"
+        );
+    }
+
     #[test]
     fn the_periodic_read_sets_a_deadline_only_while_drawn() {
         let mut model = model(playing("BD"), offered());

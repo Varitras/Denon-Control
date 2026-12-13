@@ -54,7 +54,23 @@ fn the_pages_give_columns_limit_and_default_names() {
         .into()
     );
     assert_eq!(page.name_limit, 16);
-    assert_eq!(source(&page, "MPLAY").default_name, "Media Player");
+    assert_eq!(
+        source(&page, "MPLAY").default_name.as_deref(),
+        Some("Media Player")
+    );
+}
+
+#[test]
+fn a_missing_or_empty_default_name_stays_unknown() {
+    let assign = parse_xml_tree("<InputAssign></InputAssign>").unwrap();
+    let hide = parse_xml_tree("<HideSources></HideSources>").unwrap();
+    let rename = parse_xml_tree(
+        "<SourceRename><Source index=\"8\"><Rename>AUX2</Rename></Source><Source index=\"9\"><Default> </Default><Rename>CD</Rename></Source></SourceRename>",
+    )
+    .unwrap();
+    let page = parse_input_setup(&assign, &rename, &hide).unwrap();
+    assert_eq!(source(&page, "AUX2").default_name, None);
+    assert_eq!(source(&page, "CD").default_name, None);
 }
 
 #[test]
@@ -148,16 +164,36 @@ fn unknown_web_index_is_left_out() {
     )
     .unwrap();
     let rename = parse_xml_tree(
-        "<SourceRename><CharacterMax>16</CharacterMax><Source index=\"99\"><Default>X</Default><Rename>X</Rename></Source></SourceRename>",
+        "<SourceRename><CharacterMax>16</CharacterMax><Source index=\"99\"><Default>X</Default><Rename>X</Rename></Source><Source index=\"9\"><Default>CD</Default><Rename>CD</Rename></Source></SourceRename>",
     )
     .unwrap();
     let hide = parse_xml_tree("<HideSources></HideSources>").unwrap();
-    assert!(
-        parse_input_setup(&assign, &rename, &hide)
-            .unwrap()
-            .sources
-            .is_empty()
-    );
+    let tokens: Vec<String> = parse_input_setup(&assign, &rename, &hide)
+        .unwrap()
+        .sources
+        .iter()
+        .map(|entry| entry.source.to_string())
+        .collect();
+    assert_eq!(tokens, ["CD"]);
+}
+
+/// A rename page under the right root without one known source counted as a page with no
+/// sources, so the window lost the names Telnet had given.
+#[test]
+fn a_rename_page_without_a_known_source_is_not_an_inputs_page() {
+    let assign = parse_xml_tree("<InputAssign></InputAssign>").unwrap();
+    let hide = parse_xml_tree("<HideSources></HideSources>").unwrap();
+    for rename in [
+        "<SourceRename/>",
+        "<SourceRename><CharacterMax>16</CharacterMax></SourceRename>",
+        "<SourceRename><Source index=\"99\"><Default>X</Default><Rename>X</Rename></Source></SourceRename>",
+    ] {
+        let rename = parse_xml_tree(rename).unwrap();
+        assert!(
+            parse_input_setup(&assign, &rename, &hide).is_err(),
+            "{rename:?}"
+        );
+    }
 }
 
 #[test]

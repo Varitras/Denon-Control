@@ -1,7 +1,7 @@
 //! The mirror of one receiver: what the UI shows, whether it may send, and what is awaiting a
 //! confirmation. Time is passed in as plain seconds so nothing here depends on a window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::RangeInclusive;
 use std::time::SystemTime;
 
@@ -9,21 +9,28 @@ use denon_core::{
     Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
     Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, InputSetupRead, KnownSoundMode,
     KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
-    MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QuietRefusal, ReceiverState,
-    Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerLayout, Zone,
-    Zone2Channel, Zone2Setting, Zone2Settings, is_directly_settable, menu_sound_mode,
+    MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal,
+    ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerSetupRead,
+    Zone, Zone2Channel, Zone2Setting, Zone2Settings, is_directly_settable, menu_sound_mode,
     selection_deadline,
 };
 
-use super::action::{Action, ControlId, Outcome, Refusal, to_command};
+use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
+use super::history::{Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, undo_now};
+use super::history_values::{
+    GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
+    source_restore,
+};
+use super::inputs::{FieldKey, InputValue, moved_by_write, source_row};
 use super::library::LibraryView;
 use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
 use super::progress::ProgressAnchor;
 use super::sources::SourcesView;
 use super::throttle::VolumeThrottle;
-use crate::text::Text;
+use crate::appearance::VolumeScale;
+use crate::text::{Language, Text, tr};
 
 /// Zone 2 exists on receivers that report at least this many zones.
 const ZONES_WITH_ZONE2: u8 = 2;
@@ -36,6 +43,10 @@ const HEOS_TIMEOUT_SECONDS: f64 =
     PENDING_TIMEOUT_SECONDS + HEOS_REPLIES_PER_REQUEST * HEOS_REPLY_DEADLINE.as_secs_f64();
 /// How often the shown HEOS position moves on while playing.
 const PROGRESS_STEP_SECONDS: f64 = 1.0;
+/// How long after an apply or undo ended a source's input mode its own connector write moved
+/// may still arrive: the receiver reports it after the connector's echo (about 0.1 s later,
+/// probe 2026-12-13). A later change of that mode is someone else's.
+const OWN_WRITE_FOLLOW_UP_SECONDS: f64 = 1.0;
 
 /// How a device is shown at a glance, derived from the connection and the whole-receiver
 /// power.
@@ -88,8 +99,7 @@ impl Notice {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpeakerSetupDetails {
     Reading,
-    /// `None` without the distances page: no unit and no list of present speakers.
-    Read(Option<SpeakerLayout>),
+    Read(SpeakerSetupRead),
     Failed,
 }
 
@@ -109,6 +119,53 @@ pub enum DiracDetails {
     Failed,
 }
 
+/// A sent change, kept until its answer files it in the history.
+#[derive(Debug, Clone)]
+struct Recording {
+    /// Without its after: that is read once the receiver confirmed.
+    change: Change,
+    origin: Origin,
+    clock: String,
+}
+
+/// A filed change whose after only the receiver's report tells (a step), answered before that
+/// report arrived: results and state events reach the model in either order.
+#[derive(Debug, Clone)]
+struct AwaitedAfter {
+    entry: u64,
+    key: GroupKey,
+    before: Option<Reported>,
+}
+
+/// A source field an own write of an ended apply or undo may still move, by the receiver's
+/// report that follows that write's echo; see `settle_own_writes`.
+#[derive(Debug, Clone)]
+struct AwaitedMove {
+    /// The apply's or undo's entry.
+    entry: u64,
+    key: FieldKey,
+    /// The field's value right before the own write.
+    before: Option<InputValue>,
+    /// Set by the first tick after the apply or undo ended: an answer may come long after the
+    /// last tick.
+    until: Option<f64>,
+}
+
+/// An undo under way: its actions go out one after another, each once the previous one is
+/// confirmed, as a change of steps waits for each confirmation.
+#[derive(Debug, Clone)]
+struct UndoRun {
+    /// The entry taken back.
+    entry: u64,
+    /// The history batch the confirmed actions are filed in, as one undo entry.
+    batch: u64,
+    in_flight: Option<(RequestId, Action)>,
+    left: VecDeque<Action>,
+    decided: DecidedValues,
+    /// The changes whose first action went out: their later steps follow the undo's own value.
+    started: Vec<GroupKey>,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeviceModel {
     pub name: String,
@@ -125,6 +182,8 @@ pub struct DeviceModel {
     input_setup_reread: bool,
     /// A reconnect emptied a speaker setup that was read; see `take_speaker_setup_reread`.
     speaker_setup_reread: bool,
+    /// The number of speaker setup reads started; see `start_speaker_setup_read`.
+    speaker_setup_reads: u64,
     /// Read on demand only; `None` while the library dialog is closed.
     pub library: Option<LibraryView>,
     /// The library dialog's Sources tab; `None` while it is not shown.
@@ -155,6 +214,23 @@ pub struct DeviceModel {
     notice: Option<Notice>,
     progress_anchor: Option<ProgressAnchor>,
     last_tick: Option<f64>,
+    history: History,
+    recordings: BTreeMap<RequestId, Recording>,
+    /// Who asked for the volume a zone's throttle holds back, and when.
+    deferred_volumes: BTreeMap<Zone, (Origin, String)>,
+    /// The history entry of each batch token (`Origin::Batch`), opened with its first change.
+    history_batches: BTreeMap<u64, u64>,
+    /// Batch tokens closed while some of their changes were still unanswered.
+    closing_batches: BTreeSet<u64>,
+    /// Per Inputs apply or undo: the value each field one of its own writes may move
+    /// (`moved_by_write`) had right before the first such write; see `remember_before_own_write`
+    /// and `settle_own_writes`.
+    values_before_own_write: BTreeMap<Origin, BTreeMap<FieldKey, Option<InputValue>>>,
+    awaited_moves: Vec<AwaitedMove>,
+    awaited_afters: Vec<AwaitedAfter>,
+    undo_runs: Vec<UndoRun>,
+    /// Undos held because a value changed since they were decided; see `take_paused_undos`.
+    paused_undos: Vec<u64>,
 }
 
 impl DeviceModel {
@@ -168,6 +244,7 @@ impl DeviceModel {
             input_setup_answered: 0,
             input_setup_reread: false,
             speaker_setup_reread: false,
+            speaker_setup_reads: 0,
             library: None,
             sources: None,
             favourites_change: None,
@@ -187,6 +264,16 @@ impl DeviceModel {
             notice: None,
             progress_anchor: None,
             last_tick: None,
+            history: History::default(),
+            recordings: BTreeMap::new(),
+            deferred_volumes: BTreeMap::new(),
+            history_batches: BTreeMap::new(),
+            closing_batches: BTreeSet::new(),
+            values_before_own_write: BTreeMap::new(),
+            awaited_moves: Vec::new(),
+            awaited_afters: Vec::new(),
+            undo_runs: Vec::new(),
+            paused_undos: Vec::new(),
         };
         model.resync(snapshot);
         model
@@ -209,6 +296,8 @@ impl DeviceModel {
         self.speaker_map_expected = snapshot.speaker_map_expected;
         self.hdmi_read = snapshot.hdmi_read;
         self.set_connection(snapshot.connection);
+        self.fill_awaited_afters();
+        self.file_awaited_moves();
     }
 
     /// `snapshot` is only called for events that change the state: the core has already applied
@@ -251,6 +340,8 @@ impl DeviceModel {
     fn set_connection(&mut self, connection: ConnectionState) {
         if connection != ConnectionState::Online {
             self.forget_unsent();
+            // A new connection reads every value afresh, which is no move of an own write.
+            self.awaited_moves.clear();
         }
         let was_offline = self.connection != ConnectionState::Online;
         let back_online = was_offline && connection == ConnectionState::Online;
@@ -279,6 +370,47 @@ impl DeviceModel {
         if preset_known && self.speaker_setup_details.is_some() {
             self.speaker_setup_reread = true;
         }
+    }
+
+    /// Starts a speaker setup read; returns its number. Its answer replaces the details.
+    pub fn start_speaker_setup_read(&mut self) -> u64 {
+        self.speaker_setup_reads += 1;
+        self.speaker_setup_details = Some(SpeakerSetupDetails::Reading);
+        self.speaker_setup_reads
+    }
+
+    /// The distances page of the last speaker setup read, which tells the unit.
+    pub fn speaker_layout(&self) -> Option<&denon_core::SpeakerLayout> {
+        match &self.speaker_setup_details {
+            Some(SpeakerSetupDetails::Read(read)) => read.layout.as_ref(),
+            None | Some(SpeakerSetupDetails::Reading | SpeakerSetupDetails::Failed) => None,
+        }
+    }
+
+    pub fn speaker_setup_reads(&self) -> u64 {
+        self.speaker_setup_reads
+    }
+
+    /// The answer of read `read`; one of an older read or of a forgotten one is dropped.
+    pub fn answer_speaker_setup_read(&mut self, read: u64, answer: SpeakerSetupDetails) {
+        if read != self.speaker_setup_reads || self.speaker_setup_details.is_none() {
+            return;
+        }
+        self.speaker_setup_details = Some(answer);
+    }
+
+    /// Whether the setup read the model holds got the receiver's answer for `list`. A list
+    /// left unanswered, or a failed read, leaves the value known before, which may be out of
+    /// date.
+    pub fn setup_list_answered(&self, list: QueryTarget) -> bool {
+        let speaker_list = matches!(list, QueryTarget::SpeakerSetup(_));
+        let answered: &[QueryTarget] =
+            match (speaker_list, &self.speaker_setup_details, &self.input_setup) {
+                (true, Some(SpeakerSetupDetails::Read(read)), _) => &read.answered,
+                (false, _, Some(InputSetupDetails::Read(read))) => &read.answered,
+                _ => &[],
+            };
+        answered.contains(&list)
     }
 
     /// The state of the Inputs read.
@@ -318,6 +450,13 @@ impl DeviceModel {
         self.input_setup = None;
         self.input_setup_reads += 1;
         self.input_setup_reread = false;
+    }
+
+    /// Nothing reads the speaker setup for a window any more: it is not read again, and an
+    /// answer still on its way is dropped.
+    pub fn forget_speaker_setup(&mut self) {
+        self.speaker_setup_details = None;
+        self.speaker_setup_reread = false;
     }
 
     /// Whether a reconnect emptied the source lists of an open Inputs window; answered once.
@@ -467,6 +606,7 @@ impl DeviceModel {
     pub fn tick(&mut self, now: f64, loud: bool) -> Vec<(RequestId, Command)> {
         self.hdmi_periodic.tick();
         self.expire_stale(now);
+        self.expire_awaited_moves(now);
         self.anchor_progress(now);
         let zones: Vec<Zone> = self.throttles.keys().copied().collect();
         zones
@@ -492,14 +632,21 @@ impl DeviceModel {
             .chain(flushes)
             .chain(progress_step)
             .chain(self.hdmi_periodic.next_deadline())
+            .chain(self.awaited_moves.iter().map(|awaited| {
+                // A wait not yet started needs a tick at once to start it.
+                awaited
+                    .until
+                    .unwrap_or_else(|| self.last_tick.unwrap_or_default())
+            }))
             .reduce(f64::min)
     }
 
     /// Called for a frame that drew some part of the TV and HDMI card: true when a read is due
-    /// (`HDMI_PERIODIC`), the receiver is online and its model answers the reads.
+    /// (`HDMI_PERIODIC`), the receiver is online and its model answers the reads. The core reads
+    /// once after connecting; until that round ended (`HdmiOffered::Unknown`) nothing is asked.
     pub fn wants_hdmi_refresh(&mut self, now: f64) -> bool {
         let online = self.connection == ConnectionState::Online;
-        let allowed = online && self.hdmi_read.offered != HdmiOffered::NotOffered;
+        let allowed = online && self.hdmi_read.offered == HdmiOffered::Offered;
         self.hdmi_periodic.wants(now, allowed)
     }
 
@@ -562,10 +709,311 @@ impl DeviceModel {
         self.notice.as_ref()
     }
 
+    /// The changes of this session.
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// No further change joins the batch token; its entry is listed once the changes sent so
+    /// far are answered.
+    pub fn close_history_batch(&mut self, token: u64) {
+        self.closing_batches.insert(token);
+        self.close_answered_batches();
+    }
+
+    /// Lists an action sent outside `submit` that has no value to take back.
+    pub fn record_action(&mut self, at: f64, clock: &str, text: Text) {
+        self.history.file_action(at, clock.to_owned(), text);
+    }
+
+    /// The history's rows, newest first; while the receiver cannot be controlled, an entry
+    /// that could be taken back says so instead. `reading` is the entry whose undo waits for its
+    /// read; it and an entry whose control waits for the receiver offer no second undo.
+    pub fn history_rows(
+        &self,
+        language: Language,
+        scale: VolumeScale,
+        reading: Option<u64>,
+    ) -> Vec<HistoryRow> {
+        let mut rows = self.history.rows(language, scale, self);
+        for row in rows.iter_mut().filter(|row| row.undo.is_ok()) {
+            if let Some(waiting) = self.undo_waiting(row.id, reading) {
+                row.undo = Err(tr(language, waiting).to_owned());
+            }
+        }
+        if !self.can_control() {
+            let offline = tr(language, Text::HistoryNotConnected);
+            for row in rows.iter_mut().filter(|row| row.undo.is_ok()) {
+                row.undo = Err(offline.to_owned());
+            }
+        }
+        rows
+    }
+
+    /// What taking back the entry `entry` needs first; see `History::plan_undo`.
+    pub fn plan_undo(
+        &self,
+        language: Language,
+        scale: VolumeScale,
+        entry: u64,
+        read_done: bool,
+    ) -> UndoPlan {
+        if !self.can_control() {
+            return UndoPlan::Blocked(Text::HistoryNotConnected);
+        }
+        let plan = self
+            .history
+            .plan_undo(entry, language, scale, self, read_done);
+        let blocked = matches!(plan, UndoPlan::Blocked(_));
+        if !blocked && self.undo_waits_for_receiver(entry) {
+            return UndoPlan::Blocked(Text::HistoryUndoWaiting);
+        }
+        plan
+    }
+
+    /// What the undo of entry `entry` waits for, if anything; `reading` is the entry whose undo
+    /// waits for its read.
+    fn undo_waiting(&self, entry: u64, reading: Option<u64>) -> Option<Text> {
+        if reading == Some(entry) {
+            return Some(Text::HistoryUndoReading);
+        }
+        self.undo_waits_for_receiver(entry)
+            .then_some(Text::HistoryUndoWaiting)
+    }
+
+    /// Whether a control of entry `entry` still waits for the receiver: a value of its own on the
+    /// way (a dragged volume) or an undo of the same control under way. Compared now, the value
+    /// would look changed since, or already back, while the answer is still to come.
+    fn undo_waits_for_receiver(&self, entry: u64) -> bool {
+        self.history
+            .reversible_changes(entry)
+            .any(|change| self.control_waits(change))
+    }
+
+    fn control_waits(&self, change: &Change) -> bool {
+        let control = change.action.control();
+        let volume_waiting = match control {
+            ControlId::Volume(zone) => self
+                .throttles
+                .get(&zone)
+                .is_some_and(|throttle| throttle.next_deadline().is_some()),
+            _ => false,
+        };
+        let undo_under_way = self.undo_runs.iter().any(|run| {
+            run.in_flight
+                .iter()
+                .map(|(_, action)| action)
+                .chain(&run.left)
+                .any(|action| group_key(action) == change.key)
+        });
+        self.pending.is_pending(control) || volume_waiting || undo_under_way
+    }
+
+    /// The values the undo of entry `entry` is decided on; see `History::undo_decided`.
+    pub fn undo_decided(&self, entry: u64) -> DecidedValues {
+        self.history.undo_decided(entry, self)
+    }
+
+    /// Takes back the entry `entry` with the actions of its plan, through the same checks as a
+    /// click. `decided` holds the values the plan compared; each change is compared again right
+    /// before its first action goes out, and one that changed since holds the undo for a new
+    /// decision (`take_paused_undos`). Submits the first action and returns its outcome;
+    /// `next_undo` sends the others. The entry counts as undone once the first action is sent,
+    /// and opens again for whatever a refusal, a lost answer or a hold leaves. `None` when
+    /// nothing went out: without actions (every value is back already) the entry is only
+    /// marked undone; a first value changed since holds the undo.
+    pub fn start_undo(
+        &mut self,
+        entry: u64,
+        actions: Vec<Action>,
+        decided: DecidedValues,
+        now: f64,
+        clock: &str,
+        loud: bool,
+    ) -> Option<Outcome> {
+        let mut left = VecDeque::from(actions);
+        let Some(first) = left.pop_front() else {
+            self.history.mark_undone(entry);
+            return None;
+        };
+        let key = group_key(&first);
+        if self.changed_since_decided(&decided, &key) {
+            self.paused_undos.push(entry);
+            return None;
+        }
+        let outcome = self.submit(&first, Origin::Undo(entry), now, clock, loud);
+        if let Some(request_id) = outcome.request() {
+            self.history.mark_undone(entry);
+            let batch = self.history.begin_batch();
+            self.undo_runs.push(UndoRun {
+                entry,
+                batch,
+                in_flight: Some((request_id, first)),
+                left,
+                decided,
+                started: vec![key],
+            });
+        }
+        Some(outcome)
+    }
+
+    /// Whether an undo still sends or waits for its answers.
+    pub fn undo_under_way(&self) -> bool {
+        !self.undo_runs.is_empty()
+    }
+
+    /// The entries whose undo held because a value changed since it was decided; each is to be
+    /// planned again, which asks about that value.
+    pub fn take_paused_undos(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.paused_undos)
+    }
+
+    /// Whether the undo of `entry` moved the value of `key` by its own earlier write while that
+    /// value was still the one decided on: the receiver's move is the undo's doing.
+    fn moved_by_own_write(&self, entry: u64, decided: &DecidedValues, key: &GroupKey) -> bool {
+        let GroupKey::Control(ControlId::SourceSetup(source, field)) = key else {
+            return false;
+        };
+        let before_write = self
+            .values_before_own_write
+            .get(&Origin::Undo(entry))
+            .and_then(|values| values.get(&(*source, *field)));
+        let Some(before_write) = before_write else {
+            return false;
+        };
+        let before_write = before_write.clone().map(Reported::SourceValue);
+        decided
+            .iter()
+            .any(|(decided_key, value)| decided_key == key && *value == before_write)
+    }
+
+    /// Whether the value of `key` differs from the one the undo was decided on. A change the
+    /// decision did not compare is not held.
+    fn changed_since_decided(&self, decided: &DecidedValues, key: &GroupKey) -> bool {
+        decided
+            .iter()
+            .find(|(decided_key, _)| decided_key == key)
+            .is_some_and(|(_, value)| undo_now(self, key) != *value)
+    }
+
+    /// The next action of an undo whose previous action is confirmed; the caller sends it and
+    /// reports its result under the returned id. An action that cannot go out ends its undo.
+    pub fn next_undo(&mut self, now: f64, clock: &str, loud: bool) -> Option<(RequestId, Command)> {
+        loop {
+            let index = self
+                .undo_runs
+                .iter()
+                .position(|run| run.in_flight.is_none())?;
+            let run = &mut self.undo_runs[index];
+            let entry = run.entry;
+            let Some(action) = run.left.pop_front() else {
+                let run = self.undo_runs.remove(index);
+                self.settle_own_writes(Origin::Undo(entry), run.batch);
+                self.history.close_batch(run.batch);
+                continue;
+            };
+            let key = group_key(&action);
+            let starts = !run.started.contains(&key);
+            let moved =
+                starts && self.moved_by_own_write(entry, &self.undo_runs[index].decided, &key);
+            if starts && !moved && self.changed_since_decided(&self.undo_runs[index].decided, &key)
+            {
+                let mut run = self.undo_runs.remove(index);
+                run.left.push_front(action);
+                self.end_undo(run, false);
+                self.paused_undos.push(entry);
+                continue;
+            }
+            self.undo_runs[index].started.push(key);
+            let outcome = self.submit(&action, Origin::Undo(entry), now, clock, loud);
+            if let Outcome::Send(command, request_id) = outcome {
+                self.undo_runs[index].in_flight = Some((request_id, action));
+                return Some((request_id, command));
+            }
+            if outcome == Outcome::AlreadyHeld {
+                continue;
+            }
+            // Only sets and steps follow the first action, and both are sent as commands.
+            if let Some(request_id) = outcome.request() {
+                self.cancel_pending(request_id);
+            }
+            let mut run = self.undo_runs.remove(index);
+            run.left.push_front(action);
+            self.end_undo(run, false);
+        }
+    }
+
+    /// Moves the undo whose action was `request_id` on: a confirmation frees the next action,
+    /// anything else ends the undo.
+    fn answer_undo(&mut self, request_id: RequestId, confirmed: bool) {
+        let index = self.undo_runs.iter().position(|run| {
+            run.in_flight
+                .as_ref()
+                .is_some_and(|(sent, _)| *sent == request_id)
+        });
+        let Some(index) = index else {
+            return;
+        };
+        let run = &mut self.undo_runs[index];
+        if confirmed && !run.left.is_empty() {
+            run.in_flight = None;
+            return;
+        }
+        let run = self.undo_runs.remove(index);
+        self.end_undo(run, confirmed);
+    }
+
+    /// Lists the undo entry; an undo cut short opens the entry again for what did not go back.
+    fn end_undo(&mut self, run: UndoRun, confirmed: bool) {
+        let UndoRun {
+            entry,
+            batch,
+            in_flight,
+            left,
+            ..
+        } = run;
+        self.settle_own_writes(Origin::Undo(entry), batch);
+        if !confirmed {
+            let unconfirmed = in_flight.map(|(_, action)| action);
+            let not_taken_back: Vec<Action> = unconfirmed.into_iter().chain(left).collect();
+            self.history.reopen(entry, &not_taken_back);
+        }
+        self.history.close_batch(batch);
+    }
+
     /// Decides what an action does. A control that still awaits its confirmation drops further
     /// actions (each stepper step is confirmed before the next), except absolute volumes, which
     /// the zone's throttle paces: a volume that comes too soon is `Deferred` until `tick`.
-    pub fn submit(&mut self, action: &Action, now: f64, loud: bool) -> Outcome {
+    /// A change the history lists keeps its value before under the request id; `clock` is the
+    /// time of day its entry shows.
+    pub fn submit(
+        &mut self,
+        action: &Action,
+        origin: Origin,
+        now: f64,
+        clock: &str,
+        loud: bool,
+    ) -> Outcome {
+        if self.held_after_own_write(origin, action) {
+            let recording = self.recording(None, action, origin, clock);
+            self.file(recording);
+            return Outcome::AlreadyHeld;
+        }
+        let outcome = self.decide(action, origin, now, loud);
+        if !records(action) {
+            return outcome;
+        }
+        if let Some(request) = outcome.request() {
+            self.keep(request, action, origin, clock);
+        }
+        if let (Outcome::Deferred, Action::SetVolume { zone, .. }) = (&outcome, action) {
+            self.deferred_volumes
+                .insert(*zone, (origin, clock.to_owned()));
+        }
+        outcome
+    }
+
+    fn decide(&mut self, action: &Action, origin: Origin, now: f64, loud: bool) -> Outcome {
         let control = action.control();
         let waiting = self.pending.is_pending(control) && !action.ignores_pending();
         if !self.can_control() || waiting || self.is_already_set(action) {
@@ -615,7 +1063,13 @@ impl DeviceModel {
                 return Outcome::Refused;
             }
         };
-        if self.throttle_defers(action, now) {
+        // An undo is one value, not a drag; held back, it would have no request for its undo to
+        // wait on. A drag's value still waiting would overwrite it once due.
+        let is_undo = matches!(origin, Origin::Undo(_));
+        if is_undo && let Action::SetVolume { zone, .. } = action {
+            self.throttles.entry(*zone).or_default().discard_waiting();
+        }
+        if !is_undo && self.throttle_defers(action, now) {
             return Outcome::Deferred;
         }
         let request_id = self.pending.register(control, now);
@@ -695,9 +1149,14 @@ impl DeviceModel {
         }
         let decibels = throttle.due(now)?;
         let action = Action::SetVolume { zone, decibels };
+        let deferred = self.deferred_volumes.remove(&zone);
         match to_command(&action, self, loud) {
             Ok(command) => {
                 let request_id = self.pending.register(action.control(), now);
+                // The before is read now; the history keeps the first of a drag.
+                if let Some((origin, clock)) = deferred {
+                    self.keep(request_id, &action, origin, &clock);
+                }
                 Some((request_id, command))
             }
             Err(refusal) => {
@@ -712,11 +1171,284 @@ impl DeviceModel {
         if self.pending.expire(now) && replaceable {
             self.notice = Some(Notice::Unconfirmed);
         }
+        let pending = &self.pending;
+        self.recordings
+            .retain(|request_id, _| pending.is_in_flight(*request_id));
+        let expired_undos: Vec<RequestId> = self
+            .undo_runs
+            .iter()
+            .filter_map(|run| run.in_flight.as_ref().map(|(request_id, _)| *request_id))
+            .filter(|request_id| !pending.is_in_flight(*request_id))
+            .collect();
+        for request_id in expired_undos {
+            self.answer_undo(request_id, false);
+        }
+        self.close_answered_batches();
+    }
+
+    fn keep(&mut self, request_id: RequestId, action: &Action, origin: Origin, clock: &str) {
+        let recording = self.recording(Some(request_id.number()), action, origin, clock);
+        self.recordings.insert(request_id, recording);
+    }
+
+    /// The change `action` makes, with the value before it and the way back, for the history.
+    fn recording(
+        &mut self,
+        request: Option<u64>,
+        action: &Action,
+        origin: Origin,
+        clock: &str,
+    ) -> Recording {
+        if let Origin::Batch(token) = origin {
+            let history = &mut self.history;
+            self.history_batches
+                .entry(token)
+                .or_insert_with(|| history.begin_batch());
+        }
+        let key = group_key(action);
+        let is_distance = matches!(action, Action::SpeakerDistance { .. });
+        let distance_unit = self
+            .speaker_layout()
+            .map(|layout| layout.unit)
+            .filter(|_| is_distance);
+        let (before, restore) = match self.value_before_own_write(origin, action) {
+            Some((source, value)) => (
+                value.clone().map(Reported::SourceValue),
+                source_restore(source, value),
+            ),
+            None => (reported(self, &key), restore_for(self, action)),
+        };
+        self.remember_before_own_write(origin, action);
+        let change = Change {
+            key,
+            action: action.clone(),
+            request,
+            restore,
+            before,
+            after: None,
+            distance_unit,
+        };
+        Recording {
+            change,
+            origin,
+            clock: clock.to_owned(),
+        }
+    }
+
+    /// Whether the receiver already holds the source value `action` sets, after an earlier write
+    /// of the same apply or undo moved that field (`moved_by_write`). A set of the value it has
+    /// may get no answer and would end as not confirmed, so it is not sent; it is still listed,
+    /// or an undo of the entry would leave the field to the receiver's own choice.
+    fn held_after_own_write(&self, origin: Origin, action: &Action) -> bool {
+        if self.value_before_own_write(origin, action).is_none() {
+            return false;
+        }
+        sent_value(action) == undo_now(self, &group_key(action))
+    }
+
+    /// The value the source field `action` sets had before an earlier write of the same apply or
+    /// undo moved it; the state then holds the receiver's move, not the value to go back to.
+    fn value_before_own_write(
+        &self,
+        origin: Origin,
+        action: &Action,
+    ) -> Option<(KnownSource, Option<InputValue>)> {
+        let Action::SetSourceValue { source, value } = action else {
+            return None;
+        };
+        let before = self
+            .values_before_own_write
+            .get(&origin)?
+            .get(&(*source, value.field()))?;
+        Some((*source, before.clone()))
+    }
+
+    /// Keeps, for a write of an apply or undo that may move another field of its source, that
+    /// field's value now, unless an earlier write of the same apply or undo kept it already.
+    fn remember_before_own_write(&mut self, origin: Origin, action: &Action) {
+        let Action::SetSourceValue { source, value } = action else {
+            return;
+        };
+        // The field is set from here on, so a later report of it is no move of an earlier
+        // write. The report may come before this write's result is filed.
+        self.awaited_moves
+            .retain(|awaited| awaited.key != (*source, value.field()));
+        // A click is no batch: nothing of its own follows it.
+        if origin == Origin::Click {
+            return;
+        }
+        let Some(moved) = moved_by_write(value.field()) else {
+            return;
+        };
+        // From this write on, a move of the field is this apply's or undo's.
+        self.awaited_moves
+            .retain(|awaited| awaited.key != (*source, moved));
+        let now = source_row(&self.state, *source).value(moved);
+        self.values_before_own_write
+            .entry(origin)
+            .or_default()
+            .entry((*source, moved))
+            .or_insert(now);
+    }
+
+    /// Files a confirmed change; the time is the last tick's, as `on_result` has none.
+    fn file(&mut self, recording: Recording) {
+        let Recording {
+            mut change,
+            origin,
+            clock,
+        } = recording;
+        let key = change.key;
+        let before = change.before.clone();
+        change.after = self.after_of(&change);
+        let reversible = !matches!(change.restore, Restore::NotReversible(_));
+        let awaits_report = reversible && change.after.is_none();
+        let kind = match origin {
+            Origin::Undo(of) => EntryKind::Undo { of },
+            Origin::Click | Origin::Batch(_) if reversible => EntryKind::Change,
+            Origin::Click | Origin::Batch(_) => EntryKind::Action,
+        };
+        let batch = match origin {
+            Origin::Batch(token) => self.history_batches.get(&token).copied(),
+            Origin::Undo(of) => self
+                .undo_runs
+                .iter()
+                .find(|run| run.entry == of)
+                .map(|run| run.batch),
+            Origin::Click => None,
+        };
+        let at = self.last_tick.unwrap_or_default();
+        let entry = self.history.file(at, clock, kind, change, batch);
+        // The newest change of a control decides its after; an older one waits no longer.
+        self.awaited_afters.retain(|awaited| awaited.key != key);
+        // A value set since is no longer the move of an earlier own write.
+        self.awaited_moves.retain(|awaited| {
+            key != GroupKey::Control(ControlId::SourceSetup(awaited.key.0, awaited.key.1))
+        });
+        if awaits_report {
+            self.awaited_afters
+                .push(AwaitedAfter { entry, key, before });
+        }
+    }
+
+    /// A set's from the action; otherwise the report, once it differs from the value before:
+    /// until the change's event arrives the state still shows that value.
+    fn after_of(&self, change: &Change) -> Option<Reported> {
+        if let Some(sent) = sent_value(&change.action) {
+            return Some(sent);
+        }
+        reported(self, &change.key).filter(|now| Some(now) != change.before.as_ref())
+    }
+
+    /// Ends what an apply or undo kept of its own writes. A source field one of them may move
+    /// (`moved_by_write`) and that the apply or undo did not set itself is the receiver's doing
+    /// while it moves after that write: it is listed in `entry` without being sent, so an undo
+    /// sets it back too. The receiver may report the move only after the write's echo, so the
+    /// field is awaited until `OWN_WRITE_FOLLOW_UP_SECONDS` after the end.
+    fn settle_own_writes(&mut self, origin: Origin, entry: u64) {
+        let Some(values) = self.values_before_own_write.remove(&origin) else {
+            return;
+        };
+        let changes = self.history.changes_of(entry);
+        let set_by_entry = |key: GroupKey| changes.iter().any(|change| change.key == key);
+        for ((source, field), before) in values {
+            let key = GroupKey::Control(ControlId::SourceSetup(source, field));
+            let written_by_entry = changes.iter().any(|change| {
+                let GroupKey::Control(ControlId::SourceSetup(written, written_field)) = change.key
+                else {
+                    return false;
+                };
+                written == source && moved_by_write(written_field) == Some(field)
+            });
+            if !written_by_entry || set_by_entry(key) {
+                continue;
+            }
+            self.awaited_moves.push(AwaitedMove {
+                entry,
+                key: (source, field),
+                before,
+                until: None,
+            });
+        }
+        self.file_awaited_moves();
+    }
+
+    fn file_awaited_moves(&mut self) {
+        for awaited in std::mem::take(&mut self.awaited_moves) {
+            let (source, field) = awaited.key;
+            let now = source_row(&self.state, source).value(field);
+            let Some(value) = now.filter(|now| Some(now) != awaited.before.as_ref()) else {
+                self.awaited_moves.push(awaited);
+                continue;
+            };
+            let action = Action::SetSourceValue {
+                source,
+                value: value.clone(),
+            };
+            let change = Change {
+                key: group_key(&action),
+                action,
+                request: None,
+                restore: source_restore(source, awaited.before.clone()),
+                before: awaited.before.map(Reported::SourceValue),
+                after: Some(Reported::SourceValue(value)),
+                distance_unit: None,
+            };
+            self.history.add_moved(awaited.entry, change);
+        }
+    }
+
+    /// Starts the wait of each move awaited since the last tick, and ends the waits that ran
+    /// out.
+    fn expire_awaited_moves(&mut self, now: f64) {
+        self.awaited_moves.retain_mut(|awaited| {
+            let until = *awaited
+                .until
+                .get_or_insert(now + OWN_WRITE_FOLLOW_UP_SECONDS);
+            now < until
+        });
+    }
+
+    fn fill_awaited_afters(&mut self) {
+        for awaited in std::mem::take(&mut self.awaited_afters) {
+            let reported_after =
+                reported(self, &awaited.key).filter(|now| Some(now) != awaited.before.as_ref());
+            match reported_after {
+                Some(after) => self.history.set_after(awaited.entry, &awaited.key, after),
+                None => self.awaited_afters.push(awaited),
+            }
+        }
+    }
+
+    fn close_answered_batches(&mut self) {
+        let recordings = &self.recordings;
+        let answered: Vec<u64> = self
+            .closing_batches
+            .iter()
+            .copied()
+            .filter(|token| {
+                !recordings
+                    .values()
+                    .any(|recording| recording.origin == Origin::Batch(*token))
+            })
+            .collect();
+        for token in answered {
+            self.closing_batches.remove(&token);
+            let Some(entry) = self.history_batches.remove(&token) else {
+                self.values_before_own_write.remove(&Origin::Batch(token));
+                continue;
+            };
+            self.settle_own_writes(Origin::Batch(token), entry);
+            self.history.close_batch(entry);
+        }
     }
 
     /// Releases a request that was submitted but never reached the receiver.
     pub fn cancel_pending(&mut self, request_id: RequestId) {
         self.pending.cancel(request_id);
+        self.recordings.remove(&request_id);
+        self.answer_undo(request_id, false);
+        self.close_answered_batches();
     }
 
     /// A request the bridge would not take: releases it and tells the user that the receiver
@@ -779,9 +1511,16 @@ impl DeviceModel {
             self.favourites_change = None;
             self.library_reread = result.is_ok();
         }
+        let recording = self.recordings.remove(&request_id);
         if !self.pending.answer(request_id) {
+            self.close_answered_batches();
             return;
         }
+        if let (Ok(()), Some(recording)) = (&result, recording) {
+            self.file(recording);
+        }
+        self.answer_undo(request_id, result.is_ok());
+        self.close_answered_batches();
         self.notice = match result {
             Ok(_) => None,
             Err(Error::Unconfirmed { .. }) => Some(Notice::Unconfirmed),
@@ -986,8 +1725,13 @@ mod tests {
     use tokio::time::Instant;
 
     use super::*;
-    use crate::model::action::{Action, ControlId, Outcome, Refusal};
+    use crate::appearance::VolumeScale;
+    use crate::model::action::{Action, ControlId, Origin, Outcome, Refusal};
+    use crate::model::history::{Entry, EntryKind, UndoPlan, UndoRead};
+    use crate::model::history_values::{Reported, Restore};
+    use crate::model::inputs::InputValue;
     use crate::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
+    use crate::text::Language;
 
     fn capabilities(zones: u8) -> Capabilities {
         Capabilities {
@@ -1001,6 +1745,30 @@ mod tests {
             sources: Vec::new(),
             quick_select_slots: None,
         }
+    }
+
+    /// A speaker setup read in which the receiver answered every list.
+    fn speaker_read() -> SpeakerSetupDetails {
+        SpeakerSetupDetails::Read(SpeakerSetupRead {
+            layout: None,
+            answered: denon_core::SpeakerSetupKind::ALL
+                .map(QueryTarget::SpeakerSetup)
+                .to_vec(),
+        })
+    }
+
+    /// A source setup read in which the receiver answered every list.
+    fn source_read() -> InputSetupDetails {
+        InputSetupDetails::Read(InputSetupRead {
+            page: None,
+            answered: denon_core::SOURCE_SETUP_LISTS.to_vec(),
+        })
+    }
+
+    /// The source setup read an undo starts, answered for every list.
+    fn answer_source_setup_read(model: &mut DeviceModel) {
+        let read = model.start_input_setup_read();
+        model.answer_input_setup_read(read, source_read());
     }
 
     fn snapshot(connection: ConnectionState, zones: u8) -> Snapshot {
@@ -1036,14 +1804,17 @@ mod tests {
                 decibels: -40.0,
             };
             assert!(matches!(
-                model.submit(&first, 0.0, false),
+                model.submit(&first, Origin::Click, 0.0, CLOCK, false),
                 Outcome::Send(..)
             ));
             let waiting = Action::SetVolume {
                 zone,
                 decibels: -39.0,
             };
-            assert_eq!(model.submit(&waiting, 0.05, false), Outcome::Deferred);
+            assert_eq!(
+                model.submit(&waiting, Origin::Click, 0.05, CLOCK, false),
+                Outcome::Deferred
+            );
             model.apply(&Event::Connection(ConnectionState::Disconnected), || {
                 snapshot(ConnectionState::Disconnected, 2)
             });
@@ -1063,12 +1834,15 @@ mod tests {
             zone: Zone::Main,
             decibels: -40.0,
         };
-        model.submit(&first, 0.0, false);
+        model.submit(&first, Origin::Click, 0.0, CLOCK, false);
         let waiting = Action::SetVolume {
             zone: Zone::Main,
             decibels: -39.0,
         };
-        assert_eq!(model.submit(&waiting, 0.05, false), Outcome::Deferred);
+        assert_eq!(
+            model.submit(&waiting, Origin::Click, 0.05, CLOCK, false),
+            Outcome::Deferred
+        );
         model.apply(&Event::Changed(Changed::Media(None)), || {
             snapshot(ConnectionState::Online, 2)
         });
@@ -1100,13 +1874,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_forgotten_speaker_setup_is_not_read_again() {
+        let mut model = online_model();
+        model.speaker_setup_details = Some(speaker_read());
+        model.forget_speaker_setup();
+        let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert!(!model.take_speaker_setup_reread());
+    }
+
     /// A reconnect empties the state; the model asks for a new speaker
     /// setup read once it is online again, also while the window is minimised (no `ui()` then).
     #[test]
     fn speaker_setup_reads_again_after_a_reconnect() {
         let mut model = online_model();
         assert!(!model.take_speaker_setup_reread());
-        model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+        model.speaker_setup_details = Some(speaker_read());
         let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
         model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
         assert!(!model.take_speaker_setup_reread(), "no reconnect yet");
@@ -1130,7 +1918,7 @@ mod tests {
     fn the_input_setup_is_read_again_after_a_reconnect() {
         let mut model = online_model();
         let read = model.start_input_setup_read();
-        model.answer_input_setup_read(read, InputSetupDetails::Read(InputSetupRead { page: None }));
+        model.answer_input_setup_read(read, source_read());
         let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
         model.apply(
             &Event::Connection(ConnectionState::Disconnected),
@@ -1149,7 +1937,7 @@ mod tests {
         let mut model = online_model();
         let read = model.start_input_setup_read();
         model.forget_input_setup();
-        model.answer_input_setup_read(read, InputSetupDetails::Read(InputSetupRead { page: None }));
+        model.answer_input_setup_read(read, source_read());
         assert_eq!(model.input_setup(), None, "a late answer");
         let no_snapshot = || -> Snapshot { unreachable!("connection events carry no state") };
         model.apply(
@@ -1176,7 +1964,7 @@ mod tests {
         let switched_to =
             |preset| Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(preset)));
         let mut model = online_model();
-        model.speaker_setup_details = Some(SpeakerSetupDetails::Read(None));
+        model.speaker_setup_details = Some(speaker_read());
         model.apply(&switched_to(SpeakerPreset::One), || {
             snapshot_with(Some(SpeakerPreset::One))
         });
@@ -1207,7 +1995,8 @@ mod tests {
             zone: Zone::Main,
             on: true,
         };
-        let Outcome::Send(_, request_id) = model.submit(&action, 0.0, false) else {
+        let Outcome::Send(_, request_id) = model.submit(&action, Origin::Click, 0.0, CLOCK, false)
+        else {
             panic!("the action is sent");
         };
         model.on_result(request_id, Err(Error::Connection("down".to_owned())));
@@ -1257,7 +2046,7 @@ mod tests {
             item: favourite(),
             switch_to_net: true,
         };
-        model.submit(&action, 0.0, false);
+        model.submit(&action, Origin::Click, 0.0, CLOCK, false);
         model.tick(HEOS_STILL_ANSWERING, false);
         assert!(model.pending().is_pending(ControlId::Library));
     }
@@ -1265,7 +2054,13 @@ mod tests {
     #[test]
     fn a_playback_command_stays_locked_while_heos_may_still_answer() {
         let mut model = online_model();
-        model.submit(&Action::Playback(PlaybackCommand::Next), 0.0, false);
+        model.submit(
+            &Action::Playback(PlaybackCommand::Next),
+            Origin::Click,
+            0.0,
+            CLOCK,
+            false,
+        );
         model.tick(HEOS_STILL_ANSWERING, false);
         assert!(model.pending().is_pending(ControlId::Playback));
     }
@@ -1278,9 +2073,13 @@ mod tests {
             LibrarySection::Favourites,
             LibraryPage::default(),
         ));
-        let Outcome::Library { request, .. } =
-            model.submit(&Action::RemoveFavourite(favourite()), 0.0, false)
-        else {
+        let Outcome::Library { request, .. } = model.submit(
+            &Action::RemoveFavourite(favourite()),
+            Origin::Click,
+            0.0,
+            CLOCK,
+            false,
+        ) else {
             panic!("a library request");
         };
         model.tick(1000.0, false);
@@ -1294,7 +2093,8 @@ mod tests {
     #[test]
     fn a_signed_out_command_tells_to_sign_in() {
         let mut model = online_model();
-        let Outcome::Library { request, .. } = model.submit(&Action::AddFavourite, 0.0, false)
+        let Outcome::Library { request, .. } =
+            model.submit(&Action::AddFavourite, Origin::Click, 0.0, CLOCK, false)
         else {
             panic!("a library request");
         };
@@ -1349,7 +2149,7 @@ mod tests {
             category: KnownSoundModeCategory::Movie,
             name: "Multi In + DSurr".to_owned(),
         };
-        let outcome = model.submit(&action, 10.0, false);
+        let outcome = model.submit(&action, Origin::Click, 10.0, CLOCK, false);
         let Outcome::SelectSoundModeEntry { category, name, .. } = outcome else {
             panic!("a menu selection, got {outcome:?}");
         };
@@ -1447,7 +2247,13 @@ mod tests {
     #[test]
     fn playback_action_is_submitted_with_a_request_id() {
         let mut model = online_model();
-        let outcome = model.submit(&Action::Playback(PlaybackCommand::Pause), 0.0, false);
+        let outcome = model.submit(
+            &Action::Playback(PlaybackCommand::Pause),
+            Origin::Click,
+            0.0,
+            CLOCK,
+            false,
+        );
         let Outcome::Playback { command, .. } = outcome else {
             panic!("a playback command, got {outcome:?}");
         };
@@ -1456,7 +2262,7 @@ mod tests {
     }
 
     fn queue_request(model: &mut DeviceModel, action: Action) -> RequestId {
-        match model.submit(&action, 0.0, false) {
+        match model.submit(&action, Origin::Click, 0.0, CLOCK, false) {
             Outcome::Queue { request, .. } | Outcome::ExtendQueue { request } => request,
             other => panic!("a queue request, got {other:?}"),
         }
@@ -1562,9 +2368,21 @@ mod tests {
     #[test]
     fn playback_is_dropped_while_pending() {
         let mut model = online_model();
-        model.submit(&Action::Playback(PlaybackCommand::Pause), 0.0, false);
+        model.submit(
+            &Action::Playback(PlaybackCommand::Pause),
+            Origin::Click,
+            0.0,
+            CLOCK,
+            false,
+        );
         assert_eq!(
-            model.submit(&Action::Playback(PlaybackCommand::Play), 0.1, false),
+            model.submit(
+                &Action::Playback(PlaybackCommand::Play),
+                Origin::Click,
+                0.1,
+                CLOCK,
+                false
+            ),
             Outcome::Dropped
         );
     }
@@ -1576,7 +2394,10 @@ mod tests {
             category: KnownSoundModeCategory::Movie,
             name: "Multi Ch In".to_owned(),
         };
-        assert_eq!(model.submit(&action, 0.0, false), Outcome::Dropped);
+        assert_eq!(
+            model.submit(&action, Origin::Click, 0.0, CLOCK, false),
+            Outcome::Dropped
+        );
         assert!(!model.pending().is_pending(ControlId::SoundMode));
         assert_eq!(model.notice(), None);
     }
@@ -1598,7 +2419,7 @@ mod tests {
             Action::SetZone2Setting(Zone2Setting::Channels(Zone2Channels::Mono)),
         ] {
             assert_eq!(
-                model.submit(&action, 0.0, false),
+                model.submit(&action, Origin::Click, 0.0, CLOCK, false),
                 Outcome::Dropped,
                 "{action:?}"
             );
@@ -1606,7 +2427,7 @@ mod tests {
         }
         let other = Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::One));
         assert!(matches!(
-            model.submit(&other, 0.0, false),
+            model.submit(&other, Origin::Click, 0.0, CLOCK, false),
             Outcome::Send(..)
         ));
     }
@@ -1616,7 +2437,10 @@ mod tests {
         let mut model = online_model();
         model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
         let action = Action::SoundMode(KnownSoundMode::Stereo);
-        assert_eq!(model.submit(&action, 0.0, false), Outcome::Dropped);
+        assert_eq!(
+            model.submit(&action, Origin::Click, 0.0, CLOCK, false),
+            Outcome::Dropped
+        );
         assert_eq!(model.notice(), None);
     }
 
@@ -1627,7 +2451,8 @@ mod tests {
             category: KnownSoundModeCategory::Movie,
             name: "Mono Movie".to_owned(),
         };
-        let Outcome::SelectSoundModeEntry { request, .. } = model.submit(&action, 0.0, false)
+        let Outcome::SelectSoundModeEntry { request, .. } =
+            model.submit(&action, Origin::Click, 0.0, CLOCK, false)
         else {
             panic!("a menu selection");
         };
@@ -1738,7 +2563,8 @@ mod tests {
             zone: Zone::Main,
             on: true,
         };
-        let Outcome::Send(_, request_id) = model.submit(&action, 0.0, false) else {
+        let Outcome::Send(_, request_id) = model.submit(&action, Origin::Click, 0.0, CLOCK, false)
+        else {
             panic!("the action is sent");
         };
         assert!(model.pending().is_pending(action.control()));
@@ -1903,7 +2729,7 @@ mod tests {
             decibels: model.volume_ceiling(Zone::Main, true),
         };
         assert!(matches!(
-            model.submit(&ceiling, 1.0, true),
+            model.submit(&ceiling, Origin::Click, 1.0, CLOCK, true),
             Outcome::Send(..)
         ));
     }
@@ -2021,7 +2847,7 @@ mod tests {
     }
 
     fn send(model: &mut DeviceModel, action: &Action, now: f64) -> RequestId {
-        match model.submit(action, now, false) {
+        match model.submit(action, Origin::Click, now, CLOCK, false) {
             Outcome::Send(_, request_id) => request_id,
             other => panic!("expected a send, got {other:?}"),
         }
@@ -2104,7 +2930,9 @@ mod tests {
                 zone: Zone::Main,
                 decibels: 5.0,
             },
+            Origin::Click,
             1.0,
+            CLOCK,
             false,
         );
         assert!(matches!(outcome, Outcome::Refused));
@@ -2124,16 +2952,22 @@ mod tests {
             up: true,
         };
         let request_id = send(&mut model, &step, 1.0);
-        assert!(matches!(model.submit(&step, 1.1, false), Outcome::Dropped));
+        assert!(matches!(
+            model.submit(&step, Origin::Click, 1.1, CLOCK, false),
+            Outcome::Dropped
+        ));
         model.on_result(request_id, Ok(()));
-        assert!(matches!(model.submit(&step, 1.2, false), Outcome::Send(..)));
+        assert!(matches!(
+            model.submit(&step, Origin::Click, 1.2, CLOCK, false),
+            Outcome::Send(..)
+        ));
     }
 
     #[test]
     fn set_volume_is_not_dropped_while_pending() {
         let mut model = online_model();
-        let first = model.submit(&set_main_volume(-40.0), 1.0, false);
-        let second = model.submit(&set_main_volume(-39.0), 1.1, false);
+        let first = model.submit(&set_main_volume(-40.0), Origin::Click, 1.0, CLOCK, false);
+        let second = model.submit(&set_main_volume(-39.0), Origin::Click, 1.1, CLOCK, false);
         assert!(matches!(first, Outcome::Send(..)));
         assert!(matches!(second, Outcome::Send(..)));
     }
@@ -2149,9 +2983,15 @@ mod tests {
         let first = send(&mut model, &set_main_volume(-40.0), 1.0);
         let second = send(&mut model, &set_main_volume(-39.0), 1.1);
         model.on_result(first, Ok(()));
-        assert!(matches!(model.submit(&step, 1.2, false), Outcome::Dropped));
+        assert!(matches!(
+            model.submit(&step, Origin::Click, 1.2, CLOCK, false),
+            Outcome::Dropped
+        ));
         model.on_result(second, Ok(()));
-        assert!(matches!(model.submit(&step, 1.3, false), Outcome::Send(..)));
+        assert!(matches!(
+            model.submit(&step, Origin::Click, 1.3, CLOCK, false),
+            Outcome::Send(..)
+        ));
     }
 
     #[test]
@@ -2174,7 +3014,7 @@ mod tests {
         assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
         assert_eq!(model.notice(), None);
         assert!(matches!(
-            model.submit(&mute(Zone::Main), 1.1, false),
+            model.submit(&mute(Zone::Main), Origin::Click, 1.1, CLOCK, false),
             Outcome::Send(..)
         ));
     }
@@ -2236,7 +3076,7 @@ mod tests {
         assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
         assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
         assert!(matches!(
-            model.submit(&mute(Zone::Main), 5.0, false),
+            model.submit(&mute(Zone::Main), Origin::Click, 5.0, CLOCK, false),
             Outcome::Send(..)
         ));
     }
@@ -2278,8 +3118,8 @@ mod tests {
         let mut model = online_model();
         let control = ControlId::Volume(Zone::Main);
         send(&mut model, &set_main_volume(-40.0), 1.0);
-        let second = model.submit(&set_main_volume(-39.0), 1.02, false);
-        let third = model.submit(&set_main_volume(-38.0), 1.04, false);
+        let second = model.submit(&set_main_volume(-39.0), Origin::Click, 1.02, CLOCK, false);
+        let third = model.submit(&set_main_volume(-38.0), Origin::Click, 1.04, CLOCK, false);
         assert!(matches!(second, Outcome::Deferred));
         assert!(matches!(third, Outcome::Deferred));
         assert_eq!(model.pending().in_flight(control), 1);
@@ -2300,13 +3140,13 @@ mod tests {
     #[test]
     fn each_zone_has_its_own_throttle() {
         let mut model = online_model();
-        model.submit(&set_main_volume(-40.0), 1.0, false);
+        model.submit(&set_main_volume(-40.0), Origin::Click, 1.0, CLOCK, false);
         let zone2 = Action::SetVolume {
             zone: Zone::Zone2,
             decibels: -40.0,
         };
         assert!(matches!(
-            model.submit(&zone2, 1.01, false),
+            model.submit(&zone2, Origin::Click, 1.01, CLOCK, false),
             Outcome::Send(..)
         ));
     }
@@ -2314,12 +3154,15 @@ mod tests {
     #[test]
     fn a_deferred_volume_is_checked_again_when_it_is_due() {
         let mut model = online_model();
-        model.submit(&set_main_volume(-40.0), 1.0, false);
+        model.submit(&set_main_volume(-40.0), Origin::Click, 1.0, CLOCK, false);
         let loud = Action::SetVolume {
             zone: Zone::Main,
             decibels: 3.0,
         };
-        assert!(matches!(model.submit(&loud, 1.01, true), Outcome::Deferred));
+        assert!(matches!(
+            model.submit(&loud, Origin::Click, 1.01, CLOCK, true),
+            Outcome::Deferred
+        ));
         assert!(model.tick(1.2, false).is_empty());
         assert!(matches!(model.notice(), Some(Notice::Refused(_))));
         assert_eq!(model.next_deadline(), Some(1.0 + PENDING_TIMEOUT_SECONDS));
@@ -2328,8 +3171,8 @@ mod tests {
     #[test]
     fn a_deferred_volume_is_discarded_when_the_device_cannot_be_controlled() {
         let mut model = online_model();
-        model.submit(&set_main_volume(-40.0), 1.0, false);
-        model.submit(&set_main_volume(-39.0), 1.01, false);
+        model.submit(&set_main_volume(-40.0), Origin::Click, 1.0, CLOCK, false);
+        model.submit(&set_main_volume(-39.0), Origin::Click, 1.01, CLOCK, false);
         model.apply(
             &Event::Connection(ConnectionState::Synchronising),
             no_snapshot,
@@ -2342,15 +3185,15 @@ mod tests {
     #[test]
     fn a_volume_dropped_offline_does_not_count_as_sent() {
         let mut model = online_model();
-        model.submit(&set_main_volume(-40.0), 1.0, false);
-        model.submit(&set_main_volume(-39.0), 1.01, false);
+        model.submit(&set_main_volume(-40.0), Origin::Click, 1.0, CLOCK, false);
+        model.submit(&set_main_volume(-39.0), Origin::Click, 1.01, CLOCK, false);
         model.apply(
             &Event::Connection(ConnectionState::Synchronising),
             no_snapshot,
         );
         model.tick(1.1, false);
         model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
-        let outcome = model.submit(&set_main_volume(-38.0), 1.15, false);
+        let outcome = model.submit(&set_main_volume(-38.0), Origin::Click, 1.15, CLOCK, false);
         assert!(matches!(outcome, Outcome::Send(..)));
     }
 
@@ -2359,14 +3202,14 @@ mod tests {
         let mut model = online_model();
         model.state.main.volume = Some(volume(-30.0));
         let first = send(&mut model, &set_main_volume(-40.0), 1.0);
-        model.submit(&set_main_volume(-39.0), 1.01, false);
+        model.submit(&set_main_volume(-39.0), Origin::Click, 1.01, CLOCK, false);
         model.on_result(first, Ok(()));
         let step = Action::StepVolume {
             zone: Zone::Main,
             up: true,
         };
         assert!(matches!(
-            model.submit(&step, 1.02, false),
+            model.submit(&step, Origin::Click, 1.02, CLOCK, false),
             Outcome::Send(..)
         ));
         assert!(model.tick(1.2, false).is_empty());
@@ -2380,11 +3223,11 @@ mod tests {
             on: true,
         };
         assert!(matches!(
-            model.submit(&mute(Zone::Main), 1.0, false),
+            model.submit(&mute(Zone::Main), Origin::Click, 1.0, CLOCK, false),
             Outcome::Send(..)
         ));
         assert!(matches!(
-            model.submit(&power, 1.0, false),
+            model.submit(&power, Origin::Click, 1.0, CLOCK, false),
             Outcome::Send(..)
         ));
     }
@@ -2397,7 +3240,7 @@ mod tests {
             no_snapshot,
         );
         assert!(matches!(
-            model.submit(&mute(Zone::Main), 1.0, false),
+            model.submit(&mute(Zone::Main), Origin::Click, 1.0, CLOCK, false),
             Outcome::Dropped
         ));
         assert!(!is_pending(&model, ControlId::Mute(Zone::Main)));
@@ -2491,5 +3334,1653 @@ mod tests {
         assert!(model.awaits_speaker_map());
         model.apply(&Event::SpeakerMapExpected(false), || snapshot.clone());
         assert!(!model.awaits_speaker_map());
+    }
+
+    const CLOCK: &str = "12:00:00";
+
+    fn entries(model: &DeviceModel) -> Vec<&Entry> {
+        model.history().entries().collect()
+    }
+
+    fn zone_mut(state: &mut ReceiverState, zone: Zone) -> &mut denon_core::ZoneState {
+        match zone {
+            Zone::Main => &mut state.main,
+            Zone::Zone2 => &mut state.zone2,
+        }
+    }
+
+    #[test]
+    fn a_confirmed_change_files_one_entry() {
+        let mut model = online_model();
+        model.state.main.muted = Some(false);
+        let request = send(&mut model, &mute(Zone::Main), 1.0);
+        assert!(entries(&model).is_empty(), "nothing before the answer");
+        model.state.main.muted = Some(true);
+        model.tick(1.5, false);
+        model.on_result(request, Ok(()));
+
+        let entries = entries(&model);
+        assert_eq!(entries.len(), 1);
+        let entry = entries[0];
+        assert_eq!(entry.kind, EntryKind::Change);
+        assert_eq!(entry.clock, CLOCK);
+        assert_eq!(entry.at, 1.5);
+        let change = &entry.changes[0];
+        assert_eq!(change.action, mute(Zone::Main));
+        assert_eq!(change.before, Some(Reported::Flag(false)));
+        assert_eq!(change.after, Some(Reported::Flag(true)));
+        assert_eq!(
+            change.restore,
+            Restore::Set(vec![Action::Mute {
+                zone: Zone::Main,
+                muted: false
+            }])
+        );
+    }
+
+    #[test]
+    fn a_refused_change_files_nothing() {
+        let unconfirmed = Error::Unconfirmed {
+            command: "MUON".to_owned(),
+        };
+        for error in [unconfirmed, Error::DeviceReported("4".to_owned())] {
+            let mut model = online_model();
+            model.state.main.muted = Some(false);
+            let request = send(&mut model, &mute(Zone::Main), 1.0);
+            model.on_result(request, Err(error));
+            assert!(entries(&model).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_change_dropped_as_already_set_files_nothing() {
+        let mut model = online_model();
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        let action = Action::SoundMode(KnownSoundMode::Stereo);
+        let outcome = model.submit(&action, Origin::Click, 1.0, CLOCK, false);
+        assert_eq!(outcome, Outcome::Dropped);
+        model.tick(2.0, false);
+        assert!(entries(&model).is_empty());
+    }
+
+    #[test]
+    fn an_expired_request_files_nothing() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-35.0));
+        let expired = send(&mut model, &set_main_volume(-30.0), 0.0);
+        model.tick(PENDING_TIMEOUT_SECONDS + 0.1, false);
+        model.on_result(expired, Ok(()));
+        assert!(entries(&model).is_empty());
+
+        model.state.main.volume = Some(volume(-32.0));
+        let request = send(&mut model, &set_main_volume(-25.0), 10.0);
+        model.state.main.volume = Some(volume(-25.0));
+        model.on_result(request, Ok(()));
+        let entries = entries(&model);
+        assert_eq!(entries.len(), 1);
+        let change = &entries[0].changes[0];
+        assert_eq!(change.before, Some(Reported::Volume(volume(-32.0))));
+        assert_eq!(change.after, Some(Reported::Volume(volume(-25.0))));
+    }
+
+    #[test]
+    fn a_volume_drag_is_one_entry_from_before_the_drag() {
+        for zone in [Zone::Main, Zone::Zone2] {
+            let mut model = online_model();
+            zone_mut(&mut model.state, zone).power = Some(true);
+            zone_mut(&mut model.state, zone).volume = Some(volume(-35.0));
+            let drag = |decibels| Action::SetVolume { zone, decibels };
+            let first = send(&mut model, &drag(-34.0), 0.0);
+            let deferred = model.submit(&drag(-32.0), Origin::Click, 0.05, CLOCK, false);
+            assert_eq!(deferred, Outcome::Deferred, "{zone:?}");
+            let flushed = model.tick(0.1, false);
+            assert_eq!(flushed.len(), 1, "{zone:?}");
+            let second = flushed[0].0;
+            let third = send(&mut model, &drag(-30.0), 0.3);
+            for (request, decibels) in [(first, -34.0), (second, -32.0), (third, -30.0)] {
+                zone_mut(&mut model.state, zone).volume = Some(volume(decibels));
+                model.on_result(request, Ok(()));
+            }
+
+            let entries = entries(&model);
+            assert_eq!(entries.len(), 1, "{zone:?}");
+            let change = &entries[0].changes[0];
+            assert_eq!(
+                change.before,
+                Some(Reported::Volume(volume(-35.0))),
+                "{zone:?}"
+            );
+            assert_eq!(
+                change.after,
+                Some(Reported::Volume(volume(-30.0))),
+                "{zone:?}"
+            );
+            assert_eq!(change.restore, Restore::Set(vec![drag(-35.0)]), "{zone:?}");
+        }
+    }
+
+    #[test]
+    fn merged_volumes_answered_newest_first_file_the_newest_value() {
+        let mut model = online_model();
+        model.state.main.power = Some(true);
+        model.state.main.volume = Some(volume(-35.0));
+        let drag = |decibels| Action::SetVolume {
+            zone: Zone::Main,
+            decibels,
+        };
+        let first = send(&mut model, &drag(-32.0), 0.0);
+        let second = send(&mut model, &drag(-30.0), 0.3);
+        model.state.main.volume = Some(volume(-30.0));
+        model.on_result(second, Ok(()));
+        model.on_result(first, Ok(()));
+
+        let entries = entries(&model);
+        assert_eq!(entries.len(), 1);
+        let change = &entries[0].changes[0];
+        assert_eq!(change.after, Some(Reported::Volume(volume(-30.0))));
+        assert_eq!(change.action, drag(-30.0));
+        assert_eq!(change.restore, Restore::Set(vec![drag(-35.0)]));
+        assert_eq!(
+            plan(&model, entries[0].id, false),
+            UndoPlan::Send(vec![drag(-35.0)])
+        );
+    }
+
+    #[test]
+    fn a_source_value_changed_on_the_receiver_is_read_before_the_undo_asks() {
+        let mut model = online_model();
+        apply_inputs(&mut model, [false; 3]);
+        let id = entries(&model)[0].id;
+        // Known from an earlier read, then changed on the receiver without the app seeing it.
+        assert!(
+            model
+                .state
+                .sources
+                .get(KnownSource::BluRay.token())
+                .unwrap()
+                .level
+                .is_some()
+        );
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Read(UndoRead::SourceSetup)
+        );
+        assert!(!matches!(plan(&model, id, true), UndoPlan::Read(_)));
+    }
+
+    const INPUTS_APPLIED: [KnownSource; 3] =
+        [KnownSource::BluRay, KnownSource::Game1, KnownSource::Aux2];
+
+    /// Sends one level change per source as one Inputs apply; `refused` names the answers that
+    /// fail. The batch is closed once the last change is sent and before it is answered.
+    fn apply_inputs(model: &mut DeviceModel, refused: [bool; 3]) {
+        for source in INPUTS_APPLIED {
+            let info = denon_core::SourceInfo {
+                level: Some(0),
+                ..Default::default()
+            };
+            model.state.sources.insert(source.token().to_owned(), info);
+        }
+        // The Inputs window's own token: the model opens the history entry with its first change.
+        let batch = 41;
+        for (index, source) in INPUTS_APPLIED.into_iter().enumerate() {
+            let action = Action::SetSourceValue {
+                source,
+                value: InputValue::Level(3),
+            };
+            let now = index as f64;
+            let outcome = model.submit(&action, Origin::Batch(batch), now, CLOCK, false);
+            let Outcome::Send(_, request) = outcome else {
+                panic!("expected a send, got {outcome:?}");
+            };
+            let last = index == INPUTS_APPLIED.len() - 1;
+            if last {
+                model.close_history_batch(batch);
+            }
+            assert!(entries(model).is_empty(), "filed before the last answer");
+            if refused[index] {
+                model.on_result(request, Err(Error::DeviceReported("4".to_owned())));
+                continue;
+            }
+            let info = model.state.sources.get_mut(source.token()).unwrap();
+            info.level = Some(3);
+            model.on_result(request, Ok(()));
+        }
+    }
+
+    #[test]
+    fn an_inputs_apply_is_one_entry() {
+        let mut model = online_model();
+        apply_inputs(&mut model, [false; 3]);
+        let filed = entries(&model);
+        assert_eq!(filed.len(), 1);
+        assert_eq!(filed[0].changes.len(), 3);
+        assert_eq!(
+            filed[0].changes[0].restore,
+            Restore::Set(vec![Action::SetSourceValue {
+                source: KnownSource::BluRay,
+                value: InputValue::Level(0)
+            }])
+        );
+
+        let mut model = online_model();
+        apply_inputs(&mut model, [false, true, false]);
+        let filed = entries(&model);
+        assert_eq!(filed.len(), 1);
+        assert_eq!(filed[0].changes.len(), 2);
+
+        let mut model = online_model();
+        apply_inputs(&mut model, [true; 3]);
+        assert!(entries(&model).is_empty());
+    }
+
+    /// The bridge forwards results and state events on separate tasks, so a result can
+    /// arrive before the event that carries the new value.
+    #[test]
+    fn a_set_answered_before_its_event_files_the_value_sent() {
+        let mut model = online_model();
+        model.state.main.muted = Some(false);
+        let request = send(&mut model, &mute(Zone::Main), 1.0);
+        model.on_result(request, Ok(()));
+        let filed = entries(&model);
+        assert_eq!(filed[0].changes[0].after, Some(Reported::Flag(true)));
+    }
+
+    #[test]
+    fn a_step_answered_before_its_event_takes_the_value_reported_next() {
+        let channel = denon_core::Channel::Known(denon_core::KnownChannel::Center);
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let mut model = online_model();
+        model
+            .state
+            .audio
+            .channel_volumes
+            .insert(channel.clone(), level(0.0));
+        let step = Action::StepChannelLevel {
+            channel: denon_core::KnownChannel::Center,
+            up: true,
+        };
+        let request = send(&mut model, &step, 1.0);
+        model.on_result(request, Ok(()));
+        assert_eq!(
+            entries(&model)[0].changes[0].after,
+            None,
+            "not reported yet"
+        );
+
+        let mut unrelated = snapshot(ConnectionState::Online, 2);
+        unrelated.state = model.state.clone();
+        unrelated.state.main.muted = Some(true);
+        model.apply(&Event::StateReset, || unrelated.clone());
+        assert_eq!(
+            entries(&model)[0].changes[0].after,
+            None,
+            "another control moved"
+        );
+
+        let mut stepped = unrelated.clone();
+        stepped
+            .state
+            .audio
+            .channel_volumes
+            .insert(channel.clone(), level(0.5));
+        model.apply(&Event::StateReset, || stepped.clone());
+        assert_eq!(
+            entries(&model)[0].changes[0].after,
+            Some(Reported::Level(level(0.5)))
+        );
+    }
+
+    #[test]
+    fn a_step_whose_event_came_first_files_the_value_reported() {
+        let channel = denon_core::Channel::Known(denon_core::KnownChannel::Center);
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let mut model = online_model();
+        model
+            .state
+            .audio
+            .channel_volumes
+            .insert(channel.clone(), level(0.0));
+        let step = Action::StepChannelLevel {
+            channel: denon_core::KnownChannel::Center,
+            up: false,
+        };
+        let request = send(&mut model, &step, 1.0);
+        model
+            .state
+            .audio
+            .channel_volumes
+            .insert(channel.clone(), level(-0.5));
+        model.on_result(request, Ok(()));
+        assert_eq!(
+            entries(&model)[0].changes[0].after,
+            Some(Reported::Level(level(-0.5)))
+        );
+    }
+
+    #[test]
+    fn each_receiver_keeps_its_own_history() {
+        let mut living_room = online_model();
+        let mut studio = DeviceModel::from_snapshot("Studio", snapshot(ConnectionState::Online, 2));
+        living_room.state.main.muted = Some(false);
+        studio.state.main.muted = Some(false);
+        let request = send(&mut living_room, &mute(Zone::Main), 1.0);
+        living_room.state.main.muted = Some(true);
+        living_room.on_result(request, Ok(()));
+        assert_eq!(entries(&living_room).len(), 1);
+        assert!(entries(&studio).is_empty());
+    }
+
+    fn first_row(model: &DeviceModel, language: Language) -> crate::model::history::HistoryRow {
+        model
+            .history_rows(language, VolumeScale::Decibels, None)
+            .remove(0)
+    }
+
+    #[test]
+    fn a_running_sleep_timer_has_its_own_reason() {
+        let mut model = online_model();
+        model.state.main.sleep = Some(denon_core::SleepTimer::Minutes(45));
+        confirm(
+            &mut model,
+            &Action::Sleep {
+                zone: Zone::Main,
+                minutes: None,
+            },
+            1.0,
+        );
+        assert_eq!(
+            first_row(&model, Language::German).undo,
+            Err("Ein laufender Einschlaf-Timer lässt sich nicht zurücknehmen".to_owned())
+        );
+        assert_eq!(
+            first_row(&model, Language::English).undo,
+            Err("A running sleep timer cannot be taken back".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_quick_select_row_names_its_slot() {
+        let mut model = online_model();
+        confirm(&mut model, &Action::QuickSelect(2), 1.0);
+        assert_eq!(first_row(&model, Language::German).label, "Schnellwahl 2");
+        assert_eq!(first_row(&model, Language::English).label, "Quick select 2");
+    }
+
+    #[test]
+    fn a_zone2_quick_select_row_names_its_slot() {
+        let mut model = online_model();
+        confirm(&mut model, &Action::Zone2QuickSelect(3), 1.0);
+        assert_eq!(
+            first_row(&model, Language::English).label,
+            "Quick select 3 Zone 2"
+        );
+    }
+
+    #[test]
+    fn a_speaker_distance_row_shows_the_unit_of_the_setup_window() {
+        let mut model = online_model();
+        let channel = denon_core::KnownChannel::FrontLeft;
+        model
+            .state
+            .speaker_setup
+            .distances
+            .insert(denon_core::Channel::Known(channel), 360);
+        model.speaker_setup_details = Some(SpeakerSetupDetails::Read(SpeakerSetupRead {
+            layout: Some(denon_core::SpeakerLayout {
+                unit: denon_core::DistanceUnit::Metres,
+                maximum_milliseconds: 50,
+                channels: vec![channel],
+            }),
+            answered: Vec::new(),
+        }));
+        confirm(
+            &mut model,
+            &Action::SpeakerDistance { channel, raw: 390 },
+            1.0,
+        );
+        assert_eq!(
+            first_row(&model, Language::English).values,
+            "3.60 m → 3.90 m"
+        );
+        assert_eq!(
+            first_row(&model, Language::German).values,
+            "3,60 m → 3,90 m"
+        );
+    }
+
+    #[test]
+    fn a_reset_is_listed_as_requested_not_as_done() {
+        use crate::model::inputs::reset_history_text;
+        let cases = [
+            (
+                denon_core::InputDefaults::Names,
+                "Zurücksetzen der Quellnamen angefordert",
+                "Source name reset requested",
+            ),
+            (
+                denon_core::InputDefaults::Assignment,
+                "Zurücksetzen der Anschlüsse angefordert",
+                "Connector reset requested",
+            ),
+        ];
+        for (defaults, german, english) in cases {
+            let mut model = online_model();
+            model.record_action(3.0, CLOCK, reset_history_text(defaults));
+            assert_eq!(first_row(&model, Language::German).label, german);
+            assert_eq!(first_row(&model, Language::English).label, english);
+        }
+    }
+
+    #[test]
+    fn the_not_connected_reason_starts_with_a_capital() {
+        let mut model = online_model();
+        model.state.main.muted = Some(false);
+        confirm(&mut model, &mute(Zone::Main), 1.0);
+        model.apply(&Event::Connection(ConnectionState::Disconnected), || {
+            snapshot(ConnectionState::Disconnected, 1)
+        });
+        for language in [Language::German, Language::English] {
+            let Err(reason) = first_row(&model, language).undo else {
+                panic!("offline entry offers undo");
+            };
+            let first = reason.chars().next().unwrap();
+            assert!(first.is_uppercase(), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_factory_reset_is_listed_not_reversible() {
+        let mut model = online_model();
+        model.record_action(3.0, CLOCK, Text::HistoryNamesResetRequested);
+        let entries = entries(&model);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].kind, EntryKind::Action);
+        assert_eq!(model.history().newest_to_undo(), None);
+        let rows = model
+            .history()
+            .rows(Language::German, VolumeScale::Decibels, &model);
+        assert_eq!(rows[0].label, "Zurücksetzen der Quellnamen angefordert");
+        assert_eq!(rows[0].time, CLOCK);
+        assert_eq!(rows[0].values, "");
+        assert_eq!(
+            rows[0].undo,
+            Err("Der vorherige Stand wird nicht gemerkt".to_owned())
+        );
+    }
+
+    fn confirm(model: &mut DeviceModel, action: &Action, now: f64) -> u64 {
+        let request = send(model, action, now);
+        model.on_result(request, Ok(()));
+        entries(model)[0].id
+    }
+
+    fn plan(model: &DeviceModel, entry: u64, read_done: bool) -> UndoPlan {
+        model.plan_undo(Language::German, VolumeScale::Decibels, entry, read_done)
+    }
+
+    fn unmute() -> Action {
+        Action::Mute {
+            zone: Zone::Main,
+            muted: false,
+        }
+    }
+
+    fn muted_entry(model: &mut DeviceModel) -> u64 {
+        model.state.main.muted = Some(false);
+        let id = confirm(model, &mute(Zone::Main), 1.0);
+        model.state.main.muted = Some(true);
+        id
+    }
+
+    fn start(model: &mut DeviceModel, entry: u64, actions: Vec<Action>) -> RequestId {
+        match model.start_undo(entry, actions, Vec::new(), 5.0, CLOCK, false) {
+            Some(Outcome::Send(_, request)) => request,
+            other => panic!("expected a send, got {other:?}"),
+        }
+    }
+
+    fn inputs_set_to(level: i8, sources: &[KnownSource]) -> Vec<Action> {
+        sources
+            .iter()
+            .map(|source| Action::SetSourceValue {
+                source: *source,
+                value: InputValue::Level(level),
+            })
+            .collect()
+    }
+
+    fn set_level(model: &mut DeviceModel, source: KnownSource, level: i8) {
+        model.state.sources.get_mut(source.token()).unwrap().level = Some(level);
+    }
+
+    fn sent_action(model: &DeviceModel, request: RequestId) -> Action {
+        model.recordings[&request].change.action.clone()
+    }
+
+    #[test]
+    fn undo_sends_the_value_before() {
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        assert_eq!(plan(&model, id, false), UndoPlan::Send(vec![unmute()]));
+        let request = start(&mut model, id, vec![unmute()]);
+        assert_eq!(sent_action(&model, request), unmute());
+        assert!(model.history().entry(id).unwrap().undone);
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Blocked(Text::HistoryReasonUndone)
+        );
+    }
+
+    /// While the undo of the newer entry waits for its answer, the older entry of the same
+    /// control waits too, in the plan and in its row; once answered it can be taken back.
+    #[test]
+    fn an_entry_whose_control_is_being_undone_waits() {
+        let mut model = online_model();
+        let older = muted_entry(&mut model);
+        model.tick(10.0, false);
+        let newer = confirm(&mut model, &unmute(), 10.0);
+        model.state.main.muted = Some(false);
+        let request = start(&mut model, newer, vec![mute(Zone::Main)]);
+        let waiting = UndoPlan::Blocked(Text::HistoryUndoWaiting);
+        assert_eq!(plan(&model, older, false), waiting);
+        let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+        let row = rows.iter().find(|row| row.id == older).unwrap();
+        assert_eq!(row.undo, Err("Waiting for the receiver…".to_owned()));
+        model.state.main.muted = Some(true);
+        model.on_result(request, Ok(()));
+        assert_eq!(plan(&model, older, false), UndoPlan::Send(vec![unmute()]));
+    }
+
+    #[test]
+    fn a_value_changed_since_asks_first() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-35.0));
+        let id = confirm(&mut model, &set_main_volume(-28.0), 1.0);
+        model.state.main.volume = Some(volume(-20.0));
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Ask {
+                lines: vec![
+                    "Lautstärke Hauptzone: jetzt -20,0 dB, nach der Änderung -28,0 dB".to_owned()
+                ],
+                actions: vec![set_main_volume(-35.0)],
+            }
+        );
+        let english = model.plan_undo(Language::English, VolumeScale::Decibels, id, false);
+        let UndoPlan::Ask { lines, .. } = english else {
+            panic!("expected a question, got {english:?}");
+        };
+        assert_eq!(
+            lines,
+            ["Volume Main zone: now -20.0 dB, after the change -28.0 dB"]
+        );
+
+        model.state.main.volume = Some(volume(-28.0));
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Send(vec![set_main_volume(-35.0)])
+        );
+    }
+
+    #[test]
+    fn an_unknown_source_value_reads_first() {
+        let mut model = online_model();
+        apply_inputs(&mut model, [false; 3]);
+        let id = entries(&model)[0].id;
+        for source in INPUTS_APPLIED {
+            model.state.sources.get_mut(source.token()).unwrap().level = None;
+        }
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Read(UndoRead::SourceSetup)
+        );
+        let asked = plan(&model, id, true);
+        let UndoPlan::Ask { lines, actions } = asked else {
+            panic!("expected a question, got {asked:?}");
+        };
+        assert_eq!(lines.len(), 3);
+        assert_eq!(
+            lines[0],
+            format!(
+                "Pegel ({}): jetzt unbekannt, nach der Änderung 3,0 dB",
+                KnownSource::BluRay.token()
+            )
+        );
+        assert_eq!(actions, inputs_set_to(0, &INPUTS_APPLIED));
+    }
+
+    #[test]
+    fn an_unknown_speaker_value_reads_first() {
+        let channel = denon_core::KnownChannel::Center;
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let mut model = online_model();
+        let levels = &mut model.state.speaker_setup.levels;
+        levels.insert(denon_core::Channel::Known(channel), level(0.0));
+        let action = Action::SpeakerLevel {
+            channel,
+            decibels: 1.0,
+        };
+        let id = confirm(&mut model, &action, 1.0);
+        model.state.speaker_setup.levels.clear();
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Read(UndoRead::SpeakerSetup)
+        );
+        assert!(matches!(plan(&model, id, true), UndoPlan::Ask { .. }));
+    }
+
+    /// A source value counts only as far as the read answered its list: the levels the model
+    /// holds equal the values after the apply, yet an unanswered list of levels is asked
+    /// about; once answered they go back without a question.
+    #[test]
+    fn a_source_value_counts_only_if_the_read_answered_its_list() {
+        let mut model = online_model();
+        apply_inputs(&mut model, [false; 3]);
+        let id = entries(&model)[0].id;
+        let mut answered = denon_core::SOURCE_SETUP_LISTS.to_vec();
+        answered.retain(|list| *list != QueryTarget::SourceLevels);
+        let read = model.start_input_setup_read();
+        let partly = InputSetupRead {
+            page: None,
+            answered,
+        };
+        model.answer_input_setup_read(read, InputSetupDetails::Read(partly));
+        let asked = plan(&model, id, true);
+        let UndoPlan::Ask { lines, actions } = asked else {
+            panic!("expected a question, got {asked:?}");
+        };
+        assert_eq!(lines.len(), INPUTS_APPLIED.len());
+        assert!(lines.iter().all(|line| line.contains("jetzt unbekannt")));
+        assert_eq!(actions, inputs_set_to(0, &INPUTS_APPLIED));
+
+        let read = model.start_input_setup_read();
+        model.answer_input_setup_read(read, InputSetupDetails::Failed);
+        assert!(matches!(plan(&model, id, true), UndoPlan::Ask { .. }));
+
+        answer_source_setup_read(&mut model);
+        assert_eq!(
+            plan(&model, id, true),
+            UndoPlan::Send(inputs_set_to(0, &INPUTS_APPLIED))
+        );
+    }
+
+    /// The same for the speaker setup: another list answered is no answer for the levels.
+    #[test]
+    fn a_speaker_value_counts_only_if_the_read_answered_its_list() {
+        let channel = denon_core::KnownChannel::Center;
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let mut model = online_model();
+        let levels = &mut model.state.speaker_setup.levels;
+        levels.insert(denon_core::Channel::Known(channel), level(0.0));
+        let to_one = Action::SpeakerLevel {
+            channel,
+            decibels: 1.0,
+        };
+        let request = send(&mut model, &to_one, 1.0);
+        let levels = &mut model.state.speaker_setup.levels;
+        levels.insert(denon_core::Channel::Known(channel), level(1.0));
+        model.on_result(request, Ok(()));
+        let id = entries(&model)[0].id;
+        let distances = QueryTarget::SpeakerSetup(denon_core::SpeakerSetupKind::Distances);
+        let read = model.start_speaker_setup_read();
+        let partly = SpeakerSetupRead {
+            layout: None,
+            answered: vec![distances],
+        };
+        model.answer_speaker_setup_read(read, SpeakerSetupDetails::Read(partly));
+        assert!(matches!(plan(&model, id, true), UndoPlan::Ask { .. }));
+
+        let read = model.start_speaker_setup_read();
+        model.answer_speaker_setup_read(read, speaker_read());
+        let back = Action::SpeakerLevel {
+            channel,
+            decibels: 0.0,
+        };
+        assert_eq!(plan(&model, id, true), UndoPlan::Send(vec![back]));
+    }
+
+    /// An answer of an earlier speaker setup read is no answer to the read started since.
+    #[test]
+    fn an_older_speaker_setup_answer_is_dropped() {
+        let mut model = online_model();
+        let older = model.start_speaker_setup_read();
+        model.start_speaker_setup_read();
+        model.answer_speaker_setup_read(older, speaker_read());
+        assert_eq!(
+            model.speaker_setup_details,
+            Some(SpeakerSetupDetails::Reading)
+        );
+    }
+
+    /// `SetZone2Setting` names both zone 2 channel levels with one kind, so their value is never
+    /// reported under it. The dashboard sends `Zone2ChannelLevel` instead; a channel level sent
+    /// as a setting is refused, and a change filed under that kind is asked about, not guessed.
+    #[test]
+    fn a_zone2_channel_level_set_as_a_setting_asks_with_its_value_unknown() {
+        let mut model = online_model();
+        model.state.zone2_settings.front_left = Some(0);
+        let level = |decibels| {
+            Action::SetZone2Setting(Zone2Setting::ChannelLevel {
+                channel: Zone2Channel::FrontLeft,
+                decibels,
+            })
+        };
+        let outcome = model.submit(&level(3), Origin::Click, 1.0, CLOCK, false);
+        assert_eq!(outcome, Outcome::Refused);
+        assert!(entries(&model).is_empty());
+
+        let change = Change {
+            key: group_key(&level(3)),
+            action: level(3),
+            request: Some(0),
+            restore: restore_for(&model, &level(3)),
+            before: reported(&model, &group_key(&level(3))),
+            after: sent_value(&level(3)),
+            distance_unit: None,
+        };
+        assert_eq!(change.restore, Restore::Set(vec![level(0)]));
+        let id = model
+            .history
+            .file(1.0, CLOCK.to_owned(), EntryKind::Change, change, None);
+        model.state.zone2_settings.front_left = Some(3);
+        let asked = plan(&model, id, true);
+        let UndoPlan::Ask { lines, actions } = asked else {
+            panic!("expected a question, got {asked:?}");
+        };
+        assert!(
+            lines[0].ends_with(": jetzt unbekannt, nach der Änderung unbekannt"),
+            "{lines:?}"
+        );
+        assert_eq!(actions, vec![level(0)]);
+    }
+
+    /// The value changed while the undo's question was open: nothing goes out, the undo waits
+    /// for a new decision.
+    #[test]
+    fn a_value_changed_after_the_decision_holds_the_undo() {
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        let decided = model.undo_decided(id);
+        model.state.main.muted = Some(false);
+        let outcome = model.start_undo(id, vec![unmute()], decided, 5.0, CLOCK, false);
+        assert_eq!(outcome, None);
+        assert_eq!(model.take_paused_undos(), vec![id]);
+        assert_eq!(model.take_paused_undos(), Vec::<u64>::new());
+        assert!(!model.history().entry(id).unwrap().undone);
+        let decided_again = model.undo_decided(id);
+        let outcome = model.start_undo(id, vec![unmute()], decided_again, 6.0, CLOCK, false);
+        assert!(outcome.is_some(), "decided on the value now: it goes on");
+    }
+
+    fn aux2_connector(connector: denon_core::Connector) -> Action {
+        Action::SetSourceValue {
+            source: denon_core::KnownSource::Aux2,
+            value: InputValue::Connector(denon_core::ConnectorKind::Hdmi, connector),
+        }
+    }
+
+    fn aux2_mode(mode: denon_core::SourceInputMode) -> Action {
+        Action::SetSourceValue {
+            source: denon_core::KnownSource::Aux2,
+            value: InputValue::InputMode(mode),
+        }
+    }
+
+    /// The receiver reports AUX2's HDMI connector and input mode.
+    fn report_aux2(
+        model: &mut DeviceModel,
+        connector: denon_core::Connector,
+        mode: denon_core::SourceInputMode,
+    ) {
+        let info = model.state.sources.entry("AUX2".to_owned()).or_default();
+        info.connectors
+            .insert(denon_core::ConnectorKind::Hdmi, connector);
+        info.input_mode = Some(mode);
+    }
+
+    /// The mode the receiver gives a source whose HDMI connector it lost (probe 2026-12-11).
+    fn analog_mode() -> denon_core::SourceInputMode {
+        denon_core::SourceInputMode::Other("ANA".to_owned())
+    }
+
+    /// Applies AUX2's HDMI connector off and its input mode HDMI from connector 6 and the
+    /// automatic mode, the receiver moving the mode to analog after the connector; returns the
+    /// apply's entry.
+    fn connector_and_mode_apply(model: &mut DeviceModel) -> u64 {
+        use denon_core::{Connector, SourceInputMode};
+        report_aux2(model, Connector::Hdmi(6), SourceInputMode::Auto);
+        let batch = 41;
+        let request = model
+            .submit(
+                &aux2_connector(Connector::Off),
+                Origin::Batch(batch),
+                0.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the connector goes out");
+        report_aux2(model, Connector::Off, analog_mode());
+        model.on_result(request, Ok(()));
+        let request = model
+            .submit(
+                &aux2_mode(SourceInputMode::Hdmi),
+                Origin::Batch(batch),
+                1.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the mode goes out");
+        model.close_history_batch(batch);
+        report_aux2(model, Connector::Off, SourceInputMode::Hdmi);
+        model.on_result(request, Ok(()));
+        entries(model)[0].id
+    }
+
+    /// Takes back the entry `entry` of `connector_and_mode_apply`; restoring the connector gives
+    /// the source its automatic mode again (probe 2026-12-11). Returns the undo's actions.
+    fn undo_connector_and_mode_apply(model: &mut DeviceModel, entry: u64) -> Vec<Action> {
+        use denon_core::{Connector, SourceInputMode};
+        answer_source_setup_read(model);
+        let UndoPlan::Send(actions) = plan(model, entry, true) else {
+            panic!("nothing changed since the apply");
+        };
+        let decided = model.undo_decided(entry);
+        let request = model
+            .start_undo(entry, actions.clone(), decided, 5.0, CLOCK, false)
+            .and_then(|outcome| outcome.request())
+            .expect("the connector goes back");
+        report_aux2(model, Connector::Hdmi(6), SourceInputMode::Auto);
+        model.on_result(request, Ok(()));
+        let _ = model.next_undo(6.0, CLOCK, false);
+        actions
+    }
+
+    /// Setting a connector of a source makes the receiver move that source's input mode by
+    /// itself (probe 2026-12-11). The undo of an apply of both stopped at the mode as changed
+    /// since, although only its own connector had moved it.
+    #[test]
+    fn the_undo_of_a_connector_and_mode_apply_runs_through_without_a_question() {
+        use denon_core::{Connector, SourceInputMode};
+        let mut model = online_model();
+        let id = connector_and_mode_apply(&mut model);
+        let actions = undo_connector_and_mode_apply(&mut model, id);
+        assert_eq!(model.take_paused_undos(), Vec::<u64>::new(), "no question");
+        assert_eq!(
+            actions,
+            [
+                aux2_connector(Connector::Hdmi(6)),
+                aux2_mode(SourceInputMode::Auto)
+            ],
+            "the mode goes back to its value before the apply, not the one the connector gave"
+        );
+        assert!(!model.undo_under_way());
+        assert!(model.history().entry(id).expect("kept").undone);
+    }
+
+    /// The undo above sends no mode, as restoring the connector already gave it back. Its entry
+    /// listed only the connector, so undoing that undo set the connector alone and the receiver
+    /// chose the mode itself (analog) instead of the HDMI mode the user had applied.
+    #[test]
+    fn the_undo_of_the_undo_of_a_connector_and_mode_apply_puts_the_chosen_mode_back() {
+        use denon_core::{Connector, SourceInputMode};
+        let mut model = online_model();
+        let id = connector_and_mode_apply(&mut model);
+        undo_connector_and_mode_apply(&mut model, id);
+        let undo = entries(&model)[0];
+        assert_eq!(undo.kind, EntryKind::Undo { of: id });
+        let mode = undo
+            .changes
+            .iter()
+            .find(|change| change.action == aux2_mode(SourceInputMode::Auto))
+            .expect("the undo lists the mode it gave back");
+        assert_eq!(
+            (&mode.before, &mode.after),
+            (
+                &Some(Reported::SourceValue(InputValue::InputMode(
+                    SourceInputMode::Hdmi
+                ))),
+                &Some(Reported::SourceValue(InputValue::InputMode(
+                    SourceInputMode::Auto
+                )))
+            )
+        );
+        let undo = undo.id;
+
+        let UndoPlan::Send(actions) = plan(&model, undo, true) else {
+            panic!("nothing changed since the undo");
+        };
+        assert_eq!(
+            actions,
+            [
+                aux2_connector(Connector::Off),
+                aux2_mode(SourceInputMode::Hdmi)
+            ]
+        );
+        let decided = model.undo_decided(undo);
+        let request = model
+            .start_undo(undo, actions, decided, 7.0, CLOCK, false)
+            .and_then(|outcome| outcome.request())
+            .expect("the connector goes off again");
+        report_aux2(&mut model, Connector::Off, analog_mode());
+        model.on_result(request, Ok(()));
+        let (request, _) = model
+            .next_undo(8.0, CLOCK, false)
+            .expect("the mode HDMI goes out: the receiver chose analog");
+        assert_eq!(model.take_paused_undos(), Vec::<u64>::new(), "no question");
+        report_aux2(&mut model, Connector::Off, SourceInputMode::Hdmi);
+        model.on_result(request, Ok(()));
+        assert!(!model.undo_under_way());
+    }
+
+    /// After the apply's own connector the receiver may already hold the mode the user chose;
+    /// that mode was neither sent nor listed, so the apply's undo set the connector alone and
+    /// the mode the user had before (HDMI) was lost.
+    #[test]
+    fn the_apply_lists_an_input_mode_the_receiver_took_on_by_itself() {
+        use denon_core::{Connector, SourceInputMode};
+        let mut model = online_model();
+        report_aux2(&mut model, Connector::Hdmi(6), SourceInputMode::Hdmi);
+        // The Inputs window applies what its read brought.
+        answer_source_setup_read(&mut model);
+        let batch = 42;
+        let request = model
+            .submit(
+                &aux2_connector(Connector::Off),
+                Origin::Batch(batch),
+                0.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the connector goes out");
+        report_aux2(&mut model, Connector::Off, analog_mode());
+        model.on_result(request, Ok(()));
+        let outcome = model.submit(
+            &aux2_mode(analog_mode()),
+            Origin::Batch(batch),
+            1.0,
+            CLOCK,
+            false,
+        );
+        assert_eq!(
+            outcome.request(),
+            None,
+            "the receiver has the mode already: a set of it may get no answer"
+        );
+        model.close_history_batch(batch);
+        let id = entries(&model)[0].id;
+
+        assert_eq!(
+            plan(&model, id, true),
+            UndoPlan::Send(vec![
+                aux2_connector(Connector::Hdmi(6)),
+                aux2_mode(SourceInputMode::Hdmi)
+            ])
+        );
+    }
+
+    fn aux2_analog(connector: denon_core::Connector) -> Action {
+        Action::SetSourceValue {
+            source: denon_core::KnownSource::Aux2,
+            value: InputValue::Connector(denon_core::ConnectorKind::Analog, connector),
+        }
+    }
+
+    /// The receiver reports AUX2's analog connector and input mode.
+    fn report_aux2_analog(
+        model: &mut DeviceModel,
+        connector: denon_core::Connector,
+        mode: denon_core::SourceInputMode,
+    ) {
+        let info = model.state.sources.entry("AUX2".to_owned()).or_default();
+        info.connectors
+            .insert(denon_core::ConnectorKind::Analog, connector);
+        info.input_mode = Some(mode);
+    }
+
+    /// The receiver reports a source's input mode in an event of its own, as it does after a
+    /// connector's echo (probe 2026-12-13).
+    fn receiver_reports_mode(
+        model: &mut DeviceModel,
+        source: denon_core::KnownSource,
+        mode: denon_core::SourceInputMode,
+    ) {
+        let mut state = model.state.clone();
+        state
+            .sources
+            .entry(source.token().to_owned())
+            .or_default()
+            .input_mode = Some(mode);
+        model.resync(Snapshot {
+            connection: ConnectionState::Online,
+            state,
+            capabilities: model.capabilities.clone(),
+            speaker_map_expected: false,
+            hdmi_read: Default::default(),
+        });
+    }
+
+    /// Applies AUX2's analog connector 4 alone, from the read connector `Off` and input mode
+    /// `mode`; the batch is closed once the connector's echo arrived. Returns the entry.
+    fn analog_connector_apply(model: &mut DeviceModel, mode: denon_core::SourceInputMode) -> u64 {
+        use denon_core::Connector;
+        report_aux2_analog(model, Connector::Off, mode.clone());
+        answer_source_setup_read(model);
+        let batch = 43;
+        let request = model
+            .submit(
+                &aux2_analog(Connector::Analog(4)),
+                Origin::Batch(batch),
+                0.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the connector goes out");
+        report_aux2_analog(model, Connector::Analog(4), mode);
+        model.on_result(request, Ok(()));
+        model.close_history_batch(batch);
+        let _ = model.tick(0.1, false);
+        entries(model)[0].id
+    }
+
+    /// Putting a connector back on a source makes the receiver reset a mode set by hand to
+    /// automatic, after the connector's echo (probe 2026-12-13). The apply of the connector alone
+    /// listed only the connector, so its undo left the source on automatic.
+    #[test]
+    fn a_connector_only_apply_lists_the_mode_the_receiver_reset_and_its_undo_restores_both() {
+        use denon_core::{Connector, KnownSource, SourceInputMode};
+        let mut model = online_model();
+        let id = analog_connector_apply(&mut model, SourceInputMode::Hdmi);
+        receiver_reports_mode(&mut model, KnownSource::Aux2, SourceInputMode::Auto);
+
+        let entry = model.history().entry(id).expect("listed");
+        let mode = entry
+            .changes
+            .iter()
+            .find(|change| change.key == group_key(&aux2_mode(SourceInputMode::Auto)))
+            .expect("the apply lists the mode the receiver reset");
+        assert_eq!(
+            (&mode.before, &mode.after),
+            (
+                &Some(Reported::SourceValue(InputValue::InputMode(
+                    SourceInputMode::Hdmi
+                ))),
+                &Some(Reported::SourceValue(InputValue::InputMode(
+                    SourceInputMode::Auto
+                )))
+            )
+        );
+        let UndoPlan::Send(actions) = plan(&model, id, true) else {
+            panic!("nothing changed since the apply");
+        };
+        assert_eq!(
+            actions,
+            [
+                aux2_analog(Connector::Off),
+                aux2_mode(SourceInputMode::Hdmi)
+            ],
+            "the connector goes back first, then the mode set by hand"
+        );
+        let decided = model.undo_decided(id);
+        let request = model
+            .start_undo(id, actions, decided, 5.0, CLOCK, false)
+            .and_then(|outcome| outcome.request())
+            .expect("the connector goes off again");
+        report_aux2_analog(&mut model, Connector::Off, SourceInputMode::Auto);
+        model.on_result(request, Ok(()));
+        let (request, _) = model
+            .next_undo(6.0, CLOCK, false)
+            .expect("the mode set by hand goes out");
+        assert_eq!(model.take_paused_undos(), Vec::<u64>::new(), "no question");
+        report_aux2_analog(&mut model, Connector::Off, SourceInputMode::Hdmi);
+        model.on_result(request, Ok(()));
+        assert!(!model.undo_under_way());
+        assert!(model.history().entry(id).expect("kept").undone);
+    }
+
+    /// Only a move that follows the own connector write of the same source is the apply's: a
+    /// mode change of another source, and one after the receiver's follow-up, are someone
+    /// else's.
+    #[test]
+    fn an_outside_mode_change_is_not_listed_with_a_connector_apply() {
+        use denon_core::{KnownSource, SourceInputMode};
+        let mut model = online_model();
+        model
+            .state
+            .sources
+            .entry("AUX1".to_owned())
+            .or_default()
+            .input_mode = Some(SourceInputMode::Auto);
+        let id = analog_connector_apply(&mut model, SourceInputMode::Hdmi);
+        receiver_reports_mode(&mut model, KnownSource::Aux1, SourceInputMode::Hdmi);
+        let _ = model.tick(5.0, false);
+        receiver_reports_mode(&mut model, KnownSource::Aux2, SourceInputMode::Auto);
+
+        let keys: Vec<GroupKey> = model
+            .history()
+            .entry(id)
+            .expect("listed")
+            .changes
+            .iter()
+            .map(|change| change.key)
+            .collect();
+        assert_eq!(
+            keys,
+            [group_key(&aux2_analog(denon_core::Connector::Off))],
+            "only the connector"
+        );
+    }
+
+    type EndOfWait = Box<dyn FnOnce(&mut DeviceModel)>;
+
+    fn change_keys(model: &DeviceModel, id: u64) -> Vec<GroupKey> {
+        let entry = model.history().entry(id).expect("listed");
+        entry.changes.iter().map(|change| change.key).collect()
+    }
+
+    /// A connector-only apply, then an event that moves AUX2's mode to automatic after `end` ran:
+    /// the receiver kept the mode at first, so the move is not the apply's if `end` ended the wait.
+    fn mode_moved_after(end: impl FnOnce(&mut DeviceModel)) -> Vec<GroupKey> {
+        use denon_core::{KnownSource, SourceInputMode};
+        let mut model = online_model();
+        let id = analog_connector_apply(&mut model, SourceInputMode::Hdmi);
+        end(&mut model);
+        receiver_reports_mode(&mut model, KnownSource::Aux2, SourceInputMode::Auto);
+        change_keys(&model, id)
+    }
+
+    /// Every way the wait for a mode the receiver moves ends before the move arrives. The first
+    /// four guard behaviour that was right already; the last (the event comes before the result
+    /// of the own write) is the case that attributed the own write to the earlier entry.
+    #[test]
+    fn a_wait_for_a_moved_mode_ends_with_each_path_that_ends_it() {
+        use denon_core::{Connector, SourceInputMode};
+        let connector_only = [group_key(&aux2_analog(Connector::Off))];
+        let own_mode_write = |model: &mut DeviceModel, answered: bool| {
+            let request = model
+                .submit(
+                    &aux2_mode(SourceInputMode::Auto),
+                    Origin::Batch(44),
+                    0.2,
+                    CLOCK,
+                    false,
+                )
+                .request()
+                .expect("the mode goes out");
+            if answered {
+                model.on_result(request, Ok(()));
+            }
+        };
+        let cases: [(&str, EndOfWait); 5] = [
+            (
+                "the wait ran out",
+                Box::new(|model| {
+                    let _ = model.tick(5.0, false);
+                }),
+            ),
+            (
+                "the connection was lost",
+                Box::new(|model| {
+                    model.apply(
+                        &Event::Connection(ConnectionState::Disconnected),
+                        no_snapshot,
+                    );
+                    model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+                }),
+            ),
+            (
+                "an own connector write of the source followed",
+                Box::new(|model| {
+                    let _ = model.submit(
+                        &aux2_analog(Connector::Off),
+                        Origin::Batch(44),
+                        0.2,
+                        CLOCK,
+                        false,
+                    );
+                }),
+            ),
+            (
+                "an own write of the mode was filed",
+                Box::new(move |model| own_mode_write(model, true)),
+            ),
+            (
+                "an own write of the mode was sent and not yet answered",
+                Box::new(move |model| own_mode_write(model, false)),
+            ),
+        ];
+        for (name, end) in cases {
+            assert_eq!(mode_moved_after(end), connector_only, "{name}");
+        }
+    }
+
+    /// The receiver's move can arrive before the connector's result; it is listed from the
+    /// moment the apply is over, without a further event.
+    #[test]
+    fn a_mode_moved_before_the_connector_result_is_listed_once_the_apply_is_over() {
+        use denon_core::{Connector, KnownSource, SourceInputMode};
+        let mut model = online_model();
+        report_aux2_analog(&mut model, Connector::Off, SourceInputMode::Hdmi);
+        answer_source_setup_read(&mut model);
+        let request = model
+            .submit(
+                &aux2_analog(Connector::Analog(4)),
+                Origin::Batch(43),
+                0.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the connector goes out");
+        report_aux2_analog(&mut model, Connector::Analog(4), SourceInputMode::Hdmi);
+        receiver_reports_mode(&mut model, KnownSource::Aux2, SourceInputMode::Auto);
+        model.on_result(request, Ok(()));
+        model.close_history_batch(43);
+        let _ = model.tick(0.1, false);
+
+        let id = entries(&model)[0].id;
+        assert_eq!(
+            change_keys(&model, id),
+            [
+                group_key(&aux2_analog(Connector::Analog(4))),
+                group_key(&aux2_mode(SourceInputMode::Auto))
+            ]
+        );
+    }
+
+    /// Without a confirmed connector the apply set nothing the receiver could move a mode for.
+    #[test]
+    fn a_mode_moved_after_an_unconfirmed_connector_is_not_listed() {
+        use denon_core::{Connector, KnownSource, SourceInputMode};
+        let mut model = online_model();
+        report_aux2_analog(&mut model, Connector::Off, SourceInputMode::Hdmi);
+        answer_source_setup_read(&mut model);
+        let request = model
+            .submit(
+                &aux2_analog(Connector::Analog(4)),
+                Origin::Batch(43),
+                0.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the connector goes out");
+        model.on_result(request, Err(Error::Connection("down".to_owned())));
+        model.close_history_batch(43);
+        let _ = model.tick(0.1, false);
+        receiver_reports_mode(&mut model, KnownSource::Aux2, SourceInputMode::Auto);
+
+        assert!(entries(&model).is_empty());
+    }
+
+    /// A change listed without being sent carried request number 0, which is also the number of
+    /// the first request a model sends.
+    #[test]
+    fn a_change_listed_without_sending_is_not_taken_for_request_zero() {
+        use denon_core::{Connector, SourceInputMode};
+        let mut model = online_model();
+        report_aux2(&mut model, Connector::Hdmi(6), SourceInputMode::Hdmi);
+        answer_source_setup_read(&mut model);
+        let batch = 44;
+        let request = model
+            .submit(
+                &aux2_connector(Connector::Off),
+                Origin::Batch(batch),
+                0.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the connector goes out");
+        assert_eq!(request.number(), 0, "the model's first request");
+        report_aux2(&mut model, Connector::Off, analog_mode());
+        model.on_result(request, Ok(()));
+        let outcome = model.submit(
+            &aux2_mode(analog_mode()),
+            Origin::Batch(batch),
+            1.0,
+            CLOCK,
+            false,
+        );
+        assert_eq!(outcome, Outcome::AlreadyHeld);
+        model.close_history_batch(batch);
+
+        let changes = &entries(&model)[0].changes;
+        assert_eq!(changes.len(), 2);
+        assert_ne!(
+            changes[0].request, changes[1].request,
+            "the sent connector and the mode listed without sending"
+        );
+    }
+
+    #[test]
+    fn an_offline_receiver_cannot_undo() {
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        assert_eq!(
+            plan(&model, id, false),
+            UndoPlan::Blocked(Text::HistoryNotConnected)
+        );
+        let outcome = model.start_undo(id, vec![unmute()], Vec::new(), 5.0, CLOCK, false);
+        assert_eq!(outcome, Some(Outcome::Dropped));
+        assert!(!model.history().entry(id).unwrap().undone);
+    }
+
+    #[test]
+    fn an_offline_receiver_lists_its_entries_as_not_connected() {
+        let mut model = online_model();
+        muted_entry(&mut model);
+        let undo = |model: &DeviceModel| {
+            model.history_rows(Language::German, VolumeScale::Decibels, None)[0]
+                .undo
+                .clone()
+        };
+        assert_eq!(undo(&model), Ok(()));
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        assert_eq!(undo(&model), Err("Nicht verbunden".to_owned()));
+    }
+
+    #[test]
+    fn undo_is_possible_again_after_reconnect() {
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        model.apply(
+            &Event::Connection(ConnectionState::Disconnected),
+            no_snapshot,
+        );
+        model.apply(&Event::Connection(ConnectionState::Online), no_snapshot);
+        assert_eq!(plan(&model, id, false), UndoPlan::Send(vec![unmute()]));
+        start(&mut model, id, vec![unmute()]);
+    }
+
+    #[test]
+    fn an_undo_that_is_not_sent_leaves_the_entry_open() {
+        // The value before (+5 dB) is above the quiet limit, which only "Allow loud" lifts.
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(5.0));
+        let id = confirm(&mut model, &set_main_volume(-10.0), 1.0);
+        model.state.main.volume = Some(volume(-10.0));
+        let loud = vec![set_main_volume(5.0)];
+        assert_eq!(plan(&model, id, false), UndoPlan::Send(loud.clone()));
+        let outcome = model.start_undo(id, loud, Vec::new(), 5.0, CLOCK, false);
+        assert_eq!(outcome, Some(Outcome::Refused));
+        assert!(matches!(
+            model.notice(),
+            Some(Notice::Refused(Refusal::Quiet(_)))
+        ));
+        assert_eq!(model.history().newest_to_undo(), Some(id));
+
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        send(&mut model, &unmute(), 4.0);
+        let outcome = model.start_undo(id, vec![unmute()], Vec::new(), 5.0, CLOCK, false);
+        assert_eq!(outcome, Some(Outcome::Dropped));
+        assert_eq!(model.history().newest_to_undo(), Some(id));
+        assert_eq!(entries(&model).len(), 1);
+    }
+
+    #[test]
+    fn an_undo_volume_is_not_held_back_by_the_throttle() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-35.0));
+        let id = confirm(&mut model, &set_main_volume(-30.0), 1.0);
+        model.state.main.volume = Some(volume(-30.0));
+        let outcome = model.start_undo(
+            id,
+            vec![set_main_volume(-35.0)],
+            Vec::new(),
+            1.01,
+            CLOCK,
+            false,
+        );
+        assert!(matches!(outcome, Some(Outcome::Send(..))), "{outcome:?}");
+    }
+
+    #[test]
+    fn a_refused_undo_reopens_the_entry() {
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        let request = start(&mut model, id, vec![unmute()]);
+        model.on_result(request, Err(Error::DeviceReported("4".to_owned())));
+        assert!(!model.history().entry(id).unwrap().undone);
+        assert_eq!(model.history().newest_to_undo(), Some(id));
+        assert_eq!(entries(&model).len(), 1, "no undo entry");
+
+        let mut model = online_model();
+        let id = muted_entry(&mut model);
+        start(&mut model, id, vec![unmute()]);
+        model.tick(5.0 + PENDING_TIMEOUT_SECONDS + 0.1, false);
+        assert_eq!(model.history().newest_to_undo(), Some(id));
+
+        let mut model = online_model();
+        apply_inputs(&mut model, [false, true, false]);
+        let [first, _, last] = INPUTS_APPLIED;
+        let id = entries(&model)[0].id;
+        let request = start(&mut model, id, inputs_set_to(0, &[first, last]));
+        set_level(&mut model, first, 0);
+        model.on_result(request, Ok(()));
+        let (request, _) = model
+            .next_undo(6.0, CLOCK, false)
+            .expect("the second change");
+        model.on_result(request, Err(Error::DeviceReported("4".to_owned())));
+
+        let reopened = model.history().entry(id).unwrap();
+        assert!(!reopened.undone);
+        assert_eq!(reopened.changes.len(), 1);
+        assert_eq!(
+            reopened.changes[0].restore,
+            Restore::Set(inputs_set_to(0, &[last]))
+        );
+        let filed = entries(&model);
+        assert_eq!(filed.len(), 2);
+        assert_eq!(filed[0].kind, EntryKind::Undo { of: id });
+        assert_eq!(filed[0].changes.len(), 1);
+        assert_eq!(model.next_undo(7.0, CLOCK, false), None);
+    }
+
+    #[test]
+    fn undoing_steps_sends_opposite_steps() {
+        let channel = denon_core::KnownChannel::Center;
+        let key = denon_core::Channel::Known(channel);
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let mut model = online_model();
+        model
+            .state
+            .audio
+            .channel_volumes
+            .insert(key.clone(), level(0.0));
+        let up = Action::StepChannelLevel { channel, up: true };
+        let down = Action::StepChannelLevel { channel, up: false };
+        for (index, decibels) in [0.5, 1.0, 1.5].into_iter().enumerate() {
+            let request = send(&mut model, &up, index as f64 * 0.5);
+            let volumes = &mut model.state.audio.channel_volumes;
+            volumes.insert(key.clone(), level(decibels));
+            model.on_result(request, Ok(()));
+        }
+        let id = entries(&model)[0].id;
+        let steps = vec![down.clone(), down.clone(), down.clone()];
+        assert_eq!(plan(&model, id, false), UndoPlan::Send(steps.clone()));
+
+        let mut request = start(&mut model, id, steps);
+        let mut sent = vec![sent_action(&model, request)];
+        for decibels in [1.0, 0.5, 0.0] {
+            assert_eq!(
+                model.next_undo(6.0, CLOCK, false),
+                None,
+                "one step at a time"
+            );
+            let volumes = &mut model.state.audio.channel_volumes;
+            volumes.insert(key.clone(), level(decibels));
+            model.on_result(request, Ok(()));
+            let Some((next, _)) = model.next_undo(6.0, CLOCK, false) else {
+                break;
+            };
+            sent.push(sent_action(&model, next));
+            request = next;
+        }
+        assert_eq!(sent, vec![down.clone(), down.clone(), down]);
+
+        let filed = entries(&model);
+        assert_eq!(filed[0].kind, EntryKind::Undo { of: id });
+        assert_eq!(filed[0].changes.len(), 1);
+        let change = &filed[0].changes[0];
+        assert_eq!(
+            change.restore,
+            Restore::Steps(vec![up.clone(), up.clone(), up])
+        );
+        assert_eq!(change.before, Some(Reported::Level(level(1.5))));
+        assert_eq!(change.after, Some(Reported::Level(level(0.0))));
+    }
+
+    /// The level moved on by hand after three steps up, so "undo anyway" took three steps down
+    /// from the new level and landed on a level the channel never had.
+    #[test]
+    fn undoing_steps_after_a_hand_change_goes_back_to_the_level_before() {
+        let channel = denon_core::KnownChannel::Center;
+        let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
+        let mut model = online_model();
+        let set_level = |model: &mut DeviceModel, decibels| {
+            let volumes = &mut model.state.audio.channel_volumes;
+            volumes.insert(denon_core::Channel::Known(channel), level(decibels));
+        };
+        set_level(&mut model, 0.0);
+        let up = Action::StepChannelLevel { channel, up: true };
+        for (index, decibels) in [0.5, 1.0, 1.5].into_iter().enumerate() {
+            let request = send(&mut model, &up, index as f64 * 0.5);
+            set_level(&mut model, decibels);
+            model.on_result(request, Ok(()));
+        }
+        let id = entries(&model)[0].id;
+        set_level(&mut model, 2.0);
+        let down = Action::StepChannelLevel { channel, up: false };
+        let UndoPlan::Ask { actions, .. } = plan(&model, id, false) else {
+            panic!("a changed level is asked about");
+        };
+        assert_eq!(actions, vec![down; 4], "from 2.0 dB back to 0.0 dB");
+    }
+
+    /// Runs the undo of a confirmed three-source apply to its end; returns the apply's entry.
+    fn undo_inputs(model: &mut DeviceModel) -> u64 {
+        apply_inputs(model, [false; 3]);
+        let id = entries(model)[0].id;
+        let restore = inputs_set_to(0, &INPUTS_APPLIED);
+        assert_eq!(
+            plan(model, id, false),
+            UndoPlan::Read(UndoRead::SourceSetup)
+        );
+        answer_source_setup_read(model);
+        assert_eq!(plan(model, id, true), UndoPlan::Send(restore.clone()));
+        let mut request = start(model, id, restore.clone());
+        let mut sent = vec![sent_action(model, request)];
+        for source in INPUTS_APPLIED {
+            assert_eq!(
+                model.next_undo(6.0, CLOCK, false),
+                None,
+                "waits for the answer"
+            );
+            set_level(model, source, 0);
+            model.on_result(request, Ok(()));
+            let Some((next, _)) = model.next_undo(6.0, CLOCK, false) else {
+                break;
+            };
+            sent.push(sent_action(model, next));
+            request = next;
+        }
+        assert_eq!(sent, restore);
+        id
+    }
+
+    #[test]
+    fn an_inputs_undo_sends_one_change_after_another() {
+        let mut model = online_model();
+        undo_inputs(&mut model);
+        assert_eq!(model.next_undo(7.0, CLOCK, false), None);
+    }
+
+    #[test]
+    fn a_confirmed_undo_files_an_undo_entry() {
+        let mut model = online_model();
+        let id = undo_inputs(&mut model);
+        let filed = entries(&model);
+        assert_eq!(filed.len(), 2);
+        assert_eq!(filed[0].kind, EntryKind::Undo { of: id });
+        assert_eq!(filed[0].changes.len(), 3);
+        assert!(filed[1].undone);
+        assert_eq!(model.history().newest_to_undo(), None);
+
+        let undo = filed[0].id;
+        assert_eq!(
+            plan(&model, undo, true),
+            UndoPlan::Send(inputs_set_to(3, &INPUTS_APPLIED))
+        );
+    }
+
+    /// A value set back by hand is not set again: the receiver would not answer a set of the
+    /// mode it has, so the undo would never go out and Ctrl+Z would stop at this entry.
+    #[test]
+    fn an_undo_already_done_by_hand_does_not_stick() {
+        let mut model = online_model();
+        let earlier = muted_entry(&mut model);
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        let id = confirm(
+            &mut model,
+            &Action::SoundMode(KnownSoundMode::MonoMovie),
+            10.0,
+        );
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        assert_eq!(plan(&model, id, false), UndoPlan::Send(Vec::new()));
+        assert_eq!(
+            model.start_undo(id, Vec::new(), Vec::new(), 15.0, CLOCK, false),
+            None
+        );
+        assert!(model.history().entry(id).unwrap().undone);
+        assert!(model.pending().next_deadline().is_none(), "nothing sent");
+        assert_eq!(entries(&model).len(), 2, "no undo entry");
+        assert_eq!(model.history().newest_to_undo(), Some(earlier));
+
+        let mut model = online_model();
+        apply_inputs(&mut model, [false; 3]);
+        let id = entries(&model)[0].id;
+        let [first, second, third] = INPUTS_APPLIED;
+        set_level(&mut model, second, 0);
+        answer_source_setup_read(&mut model);
+        assert_eq!(
+            plan(&model, id, true),
+            UndoPlan::Send(inputs_set_to(0, &[first, third]))
+        );
+    }
+
+    #[test]
+    fn an_undo_volume_ends_a_waiting_drag() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-35.0));
+        let id = confirm(&mut model, &set_main_volume(-30.0), 1.0);
+        model.state.main.volume = Some(volume(-30.0));
+        let deferred = model.submit(&set_main_volume(-29.0), Origin::Click, 1.05, CLOCK, false);
+        assert_eq!(deferred, Outcome::Deferred);
+        let outcome = model.start_undo(
+            id,
+            vec![set_main_volume(-35.0)],
+            Vec::new(),
+            1.06,
+            CLOCK,
+            false,
+        );
+        assert!(matches!(outcome, Some(Outcome::Send(..))), "{outcome:?}");
+        assert!(
+            model.tick(1.5, false).is_empty(),
+            "the drag's value stays back"
+        );
     }
 }

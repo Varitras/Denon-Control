@@ -3,29 +3,62 @@
 
 use denon_core::{
     Channel, ChannelLevel, CrossoverGroup, CrossoverSetting, DistanceUnit, KnownChannel,
-    ReceiverState, SpeakerLayout, SpeakerSetup,
+    QueryTarget, ReceiverState, SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupRead,
 };
+
+use crate::text::{Language, measure};
 
 /// One step of the Web Control app in feet: 0.1 ft.
 const FEET_STEP: f32 = 0.1;
 
-/// One present speaker; `None` while the receiver has not reported the value.
+/// A distance in the unit of the distances page; without the page there is no unit and the
+/// raw value is shown.
+pub fn distance_text(language: Language, raw: u16, unit: Option<DistanceUnit>) -> String {
+    let Some(unit) = unit else {
+        return raw.to_string();
+    };
+    measure(language, unit.value(raw), unit.decimals(), unit.symbol())
+}
+
+/// Whether `read` answered the list `kind`. A value of a list it left unanswered is the one
+/// known before, which may be out of date: the dialog does not show it or step from it.
+pub fn is_read(read: &SpeakerSetupRead, kind: SpeakerSetupKind) -> bool {
+    read.answered.contains(&QueryTarget::SpeakerSetup(kind))
+}
+
+/// One present speaker; `None` while the receiver has not reported the value or the read did
+/// not answer its list (`level_read`, `distance_read`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpeakerRow {
     pub channel: KnownChannel,
     pub level: Option<ChannelLevel>,
     pub distance_raw: Option<u16>,
+    pub level_read: bool,
+    pub distance_read: bool,
 }
 
-/// The present speakers (`SpeakerSetup::present_channels`) with their level and distance.
-pub fn speaker_rows(setup: &SpeakerSetup, layout: Option<&SpeakerLayout>) -> Vec<SpeakerRow> {
+/// The present speakers (`SpeakerSetup::present_channels`) with their level and distance as far
+/// as `read` answered them.
+pub fn speaker_rows(setup: &SpeakerSetup, read: &SpeakerSetupRead) -> Vec<SpeakerRow> {
+    let level_read = is_read(read, SpeakerSetupKind::Levels);
+    let distance_read = is_read(read, SpeakerSetupKind::Distances);
     setup
-        .present_channels(layout)
+        .present_channels(read.layout.as_ref())
         .into_iter()
         .map(|channel| SpeakerRow {
             channel,
-            level: setup.levels.get(&Channel::Known(channel)).copied(),
-            distance_raw: setup.distances.get(&Channel::Known(channel)).copied(),
+            level: setup
+                .levels
+                .get(&Channel::Known(channel))
+                .copied()
+                .filter(|_| level_read),
+            distance_raw: setup
+                .distances
+                .get(&Channel::Known(channel))
+                .copied()
+                .filter(|_| distance_read),
+            level_read,
+            distance_read,
         })
         .collect()
 }
@@ -105,6 +138,16 @@ mod tests {
         }
     }
 
+    /// A read in which the receiver answered every list.
+    fn answered_read(layout: Option<SpeakerLayout>) -> SpeakerSetupRead {
+        SpeakerSetupRead {
+            layout,
+            answered: SpeakerSetupKind::ALL
+                .map(QueryTarget::SpeakerSetup)
+                .to_vec(),
+        }
+    }
+
     fn probe_setup() -> SpeakerSetup {
         let mut setup = SpeakerSetup::default();
         for channel in KnownChannel::ALL {
@@ -131,7 +174,7 @@ mod tests {
     fn rows_follow_the_layout() {
         let rows = speaker_rows(
             &probe_setup(),
-            Some(&probe_layout(DistanceUnit::Milliseconds)),
+            &answered_read(Some(probe_layout(DistanceUnit::Milliseconds))),
         );
         let channels: Vec<KnownChannel> = rows.iter().map(|row| row.channel).collect();
         assert_eq!(channels, probe_layout(DistanceUnit::Milliseconds).channels);
@@ -153,13 +196,27 @@ mod tests {
             Channel::Known(KnownChannel::FrontLeft),
             ChannelLevel::from_decibels(0.0).unwrap(),
         );
-        let rows = speaker_rows(&setup, None);
+        let rows = speaker_rows(&setup, &answered_read(None));
         let channels: Vec<KnownChannel> = rows.iter().map(|row| row.channel).collect();
         assert_eq!(
             channels,
             [KnownChannel::FrontLeft, KnownChannel::SurroundRight]
         );
         assert_eq!(rows[0].distance_raw, None);
+    }
+
+    /// A read that left the distances unanswered showed the distances known before as read.
+    #[test]
+    fn a_list_the_read_left_unanswered_gives_no_values() {
+        let mut read = answered_read(Some(probe_layout(DistanceUnit::Milliseconds)));
+        read.answered
+            .retain(|list| *list != QueryTarget::SpeakerSetup(SpeakerSetupKind::Distances));
+        let rows = speaker_rows(&probe_setup(), &read);
+        assert!(rows.iter().all(|row| !row.distance_read));
+        assert!(rows.iter().all(|row| row.distance_raw.is_none()));
+        assert!(rows.iter().all(|row| row.level_read && row.level.is_some()));
+        assert!(!is_read(&read, SpeakerSetupKind::Distances));
+        assert!(is_read(&read, SpeakerSetupKind::Crossovers));
     }
 
     #[test]

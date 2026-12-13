@@ -13,6 +13,7 @@ pub mod dirac_details;
 pub mod discovery;
 pub mod hdmi;
 pub mod header;
+pub mod history;
 pub mod icons;
 pub mod inputs;
 pub mod items;

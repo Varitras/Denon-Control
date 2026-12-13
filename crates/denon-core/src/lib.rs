@@ -22,8 +22,8 @@ mod volume_guard;
 pub use actor::DevicePorts;
 pub use actor::{
     Confirmation, EVENT_CHANNEL_CAPACITY, Event, HdmiOffered, HdmiRead, InputSetupRead,
-    LONGEST_CONFIRM_DEADLINE, NOT_ON_HEOS_SOURCE, Receiver, ReceiverHandle, Snapshot, Startup,
-    selection_deadline,
+    LONGEST_CONFIRM_DEADLINE, NOT_ON_HEOS_SOURCE, Receiver, ReceiverHandle, SOURCE_SETUP_LISTS,
+    Snapshot, SpeakerSetupRead, Startup, selection_deadline,
 };
 pub use auxiliary::is_heos_source;
 pub use configuration::{Configuration, DeviceConfiguration};

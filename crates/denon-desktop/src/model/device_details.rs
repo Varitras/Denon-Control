@@ -3,14 +3,14 @@
 
 use denon_core::{
     BluetoothOutput, DeviceDetail, DeviceDetailKind, DeviceSettings, FrontSpeakers,
-    HdmiAudioOutput, HdmiMonitor, InputMode, SETTABLE_DEVICE_DETAILS, SpeakerPreset,
-    SpeakerSelection, VideoProcessing,
+    HdmiAudioOutput, HdmiMonitor, InputMode, KnownAutoStandby, KnownDimmerLevel,
+    SETTABLE_DEVICE_DETAILS, SpeakerPreset, SpeakerSelection, VideoProcessing,
 };
 
 use crate::model::action::{Action, ControlId};
 use crate::model::layout::{ItemId, ServiceKind};
 use crate::model::setting_control::{Choice, SWITCH_STATES, choices};
-use crate::text::Text;
+use crate::text::{Language, Text, tr};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DetailRow {
@@ -150,7 +150,7 @@ pub fn label(kind: DeviceDetailKind) -> Text {
     }
 }
 
-fn value(detail: &DeviceDetail) -> Text {
+pub(crate) fn value(detail: &DeviceDetail) -> Text {
     let switch = |on: bool| if on { Text::On } else { Text::Off };
     match detail {
         DeviceDetail::HdmiMonitor(monitor) => match monitor {
@@ -199,6 +199,30 @@ fn value(detail: &DeviceDetail) -> Text {
             FrontSpeakers::AAndB => Text::SpeakerAAndB,
         },
     }
+}
+
+const STANDBY_MINUTES_15: u16 = 15;
+const STANDBY_MINUTES_30: u16 = 30;
+const STANDBY_MINUTES_60: u16 = 60;
+
+pub fn dimmer_text(language: Language, level: KnownDimmerLevel) -> String {
+    let text = match level {
+        KnownDimmerLevel::Bright => Text::DimmerBright,
+        KnownDimmerLevel::Dim => Text::DimmerDim,
+        KnownDimmerLevel::Dark => Text::DimmerDark,
+        KnownDimmerLevel::Off => Text::Off,
+    };
+    tr(language, text).to_owned()
+}
+
+pub fn auto_standby_text(language: Language, setting: KnownAutoStandby) -> String {
+    let minutes = match setting {
+        KnownAutoStandby::Minutes15 => STANDBY_MINUTES_15,
+        KnownAutoStandby::Minutes30 => STANDBY_MINUTES_30,
+        KnownAutoStandby::Minutes60 => STANDBY_MINUTES_60,
+        KnownAutoStandby::Off => return tr(language, Text::Off).to_owned(),
+    };
+    format!("{minutes} {}", tr(language, Text::Minutes))
 }
 
 #[cfg(test)]

@@ -59,6 +59,9 @@ const SPEAKER_MAP_KIND: u16 = 2;
 const AUDYSSEY_AREA: &str = "audio";
 const AUDYSSEY_KIND: u16 = 9;
 
+/// Why a write over HTTP is refused while Telnet is down.
+pub(crate) const NOT_ONLINE: &str = "receiver is not online";
+
 /// What a Web Control sound mode selection did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WebSelection {
@@ -196,10 +199,19 @@ impl Auxiliary {
         Ok(parse_input_setup(&assign, &rename, &hide)?)
     }
 
-    /// The receiver's own factory reset of the assignment or of the names.
-    pub(crate) async fn set_input_defaults(&self, defaults: InputDefaults) -> Result<(), Error> {
+    /// The receiver's own factory reset of the assignment or of the names. `is_online` is asked
+    /// once the turn is held, right before the request: the turn can wait behind Telnet reads,
+    /// and a dropped connection frees it.
+    pub(crate) async fn set_input_defaults(
+        &self,
+        defaults: InputDefaults,
+        is_online: impl Fn() -> bool,
+    ) -> Result<(), Error> {
         let _turn = self.take_turn().await?;
         let base = self.web_control_base().await?;
+        if !is_online() {
+            return Err(Error::Connection(NOT_ONLINE.to_owned()));
+        }
         let query = input_defaults_request(defaults);
         self.http()?
             .get(&format!(
@@ -211,14 +223,22 @@ impl Auxiliary {
 
     /// Sets the entry `name` of `category` over Web Control: the list of the category the
     /// receiver shows, a category set first when it is another one, then the entry by name. One
-    /// turn for the whole exchange, so no other Web Control read lands between.
+    /// turn for the whole exchange, so no other Web Control read lands between. `is_online` is
+    /// asked once the turn is held, as for `set_input_defaults`.
     pub(crate) async fn select_web_sound_mode(
         &self,
         category: KnownSoundModeCategory,
         name: &str,
+        is_online: impl Fn() -> bool,
     ) -> Result<WebSelection, Error> {
         let _turn = self.take_turn().await?;
         let base = self.web_control_base().await?;
+        // Each set is a write: a connection that dropped after the first one sends no second.
+        let online = || {
+            is_online()
+                .then_some(())
+                .ok_or_else(|| Error::Connection(NOT_ONLINE.to_owned()))
+        };
         let http = self.http()?;
         let list_url = format!(
             "{base}{AJAX_PREFIX}{WEB_SOUND_MODE_AREA}{AJAX_SUFFIX}?{AJAX_TYPE_PARAMETER}{WEB_SOUND_MODE_LIST_TYPE}"
@@ -228,6 +248,7 @@ impl Auxiliary {
         };
         let mut list = parse_web_sound_mode_list(&http.get(&list_url).await?)?;
         if list.category != category {
+            online()?;
             http.get(&set_url(web_sound_mode_category_query(category)))
                 .await?;
             list = parse_web_sound_mode_list(&http.get(&list_url).await?)?;
@@ -251,6 +272,7 @@ impl Auxiliary {
         if entry.active {
             return Ok(WebSelection::AlreadyActive);
         }
+        online()?;
         http.get(&set_url(web_sound_mode_entry_query(entry.index)))
             .await?;
         Ok(WebSelection::Sent)
@@ -462,7 +484,7 @@ mod tests {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let selection = harness(&receiver)
             .auxiliary
-            .select_web_sound_mode(KnownSoundModeCategory::Movie, "Multi In + DSurr")
+            .select_web_sound_mode(KnownSoundModeCategory::Movie, "Multi In + DSurr", || true)
             .await;
         assert_eq!(selection, Ok(WebSelection::Sent));
         assert_eq!(receiver.web_sound_mode_sets(), 1);
@@ -473,7 +495,9 @@ mod tests {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let selection = harness(&receiver)
             .auxiliary
-            .select_web_sound_mode(KnownSoundModeCategory::Music, "Multi In + Neural:X")
+            .select_web_sound_mode(KnownSoundModeCategory::Music, "Multi In + Neural:X", || {
+                true
+            })
             .await;
         assert_eq!(selection, Ok(WebSelection::Sent));
         assert_eq!(receiver.web_sound_mode_sets(), 2);
@@ -486,7 +510,7 @@ mod tests {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let selection = harness(&receiver)
             .auxiliary
-            .select_web_sound_mode(KnownSoundModeCategory::Music, "Stereo")
+            .select_web_sound_mode(KnownSoundModeCategory::Music, "Stereo", || true)
             .await;
         assert_eq!(selection, Ok(WebSelection::AlreadyActive));
         assert_eq!(receiver.web_sound_mode_sets(), 1);
@@ -506,9 +530,34 @@ mod tests {
         receiver.replace_ajax_page(WEB_SOUND_MODE_AREA, "9", movie_page);
         let selection = harness(&receiver)
             .auxiliary
-            .select_web_sound_mode(KnownSoundModeCategory::Music, "Multi In + Neural:X")
+            .select_web_sound_mode(KnownSoundModeCategory::Music, "Multi In + Neural:X", || {
+                true
+            })
             .await;
         assert!(selection.is_err(), "{selection:?}");
+        assert_eq!(receiver.web_sound_mode_sets(), 1, "only the category set");
+    }
+
+    /// The connection dropped after the category set: the entry set still went out, while
+    /// the selection reported an error.
+    #[tokio::test]
+    async fn a_drop_after_the_category_set_sends_no_entry() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let checks = AtomicUsize::new(0);
+        let online_for_the_first_check = || checks.fetch_add(1, Ordering::SeqCst) == 0;
+        let selection = harness(&receiver)
+            .auxiliary
+            .select_web_sound_mode(
+                KnownSoundModeCategory::Music,
+                "Multi In + Neural:X",
+                online_for_the_first_check,
+            )
+            .await;
+        assert!(
+            matches!(selection, Err(Error::Connection(_))),
+            "{selection:?}"
+        );
         assert_eq!(receiver.web_sound_mode_sets(), 1, "only the category set");
     }
 
@@ -517,7 +566,7 @@ mod tests {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let selection = harness(&receiver)
             .auxiliary
-            .select_web_sound_mode(KnownSoundModeCategory::Movie, "Rock Arena")
+            .select_web_sound_mode(KnownSoundModeCategory::Movie, "Rock Arena", || true)
             .await;
         assert!(
             matches!(selection, Err(Error::Unsupported(_))),
@@ -532,7 +581,7 @@ mod tests {
         receiver.set_http_available(false);
         let selection = harness(&receiver)
             .auxiliary
-            .select_web_sound_mode(KnownSoundModeCategory::Movie, "Multi In + DSurr")
+            .select_web_sound_mode(KnownSoundModeCategory::Movie, "Multi In + DSurr", || true)
             .await;
         assert!(selection.is_err(), "{selection:?}");
     }

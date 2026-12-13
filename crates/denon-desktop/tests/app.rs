@@ -27,6 +27,7 @@ use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Key, Modifiers, Role, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use tokio::io::AsyncWriteExt;
 use tokio::net::UdpSocket;
 use tokio::sync::{Notify, mpsc};
 
@@ -49,6 +50,8 @@ const ZERO_DECIBEL_LINE: &str = "MV80";
 /// test once looked for `MV805`, which a step never sends).
 const STEP_UP_LINE: &str = "MVUP";
 const STEP_UP_LABEL: &str = "+";
+/// Positions computed from the same row agree to within this.
+const SAME_LINE: f32 = 1.0;
 
 fn english(text: Text) -> &'static str {
     tr(Language::English, text)
@@ -1295,4 +1298,420 @@ async fn speaker_setup_is_read_again_after_a_reconnect() {
     running
         .step_until(|harness| harness.query_by_label("4.0 ms").is_some())
         .await;
+}
+
+/// Opens the Inputs window and waits for its read.
+async fn show_inputs(running: &mut Running) {
+    running
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::Inputs))
+        .click();
+    running
+        .step_until(|harness| harness.query_by_label("Blu-ray Name").is_some())
+        .await;
+    running.harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The receiver's rename page as recorded, with `edit` applied.
+fn rename_page(edit: impl FnOnce(String) -> String) -> String {
+    let path = format!(
+        "{}/../denon-protocol/tests/fixtures/http/ajax_inputs_3_x3800h.xml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    edit(std::fs::read_to_string(path).expect("fixture"))
+}
+
+/// A rename page under the right root but without rows hid the names Telnet had given and
+/// offered a reset nothing could check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_empty_rename_page_keeps_the_telnet_names() {
+    let mut running = Running::online().await;
+    running
+        .simulator
+        .replace_ajax_page("inputs", "3", "<SourceRename/>".to_owned());
+    running
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::Inputs))
+        .click();
+    running
+        .step_until(|harness| {
+            harness
+                .query_by_label(english(Text::InputsNoPage))
+                .is_some()
+        })
+        .await;
+    let harness = &mut running.harness;
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("AUX2 Name").is_some());
+    let reset_enabled = harness
+        .query_by_label(english(Text::InputsNamesDefaults))
+        .is_some_and(|node| !node.accesskit_node().is_disabled());
+    assert!(!reset_enabled);
+}
+
+/// A rename page without AUX2's own name left the row without a label and, after a name reset,
+/// judged the unchanged AUX2 as not reset against an empty name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_source_without_its_own_name_is_labelled_by_its_token_and_not_judged() {
+    let mut running = Running::online().await;
+    let page = rename_page(|page| page.replace("<Default>AUX2</Default>", ""));
+    running.simulator.replace_ajax_page("inputs", "3", page);
+    show_inputs(&mut running).await;
+    assert!(
+        running.harness.query_by_label("AUX2 Name").is_some(),
+        "labelled by its token"
+    );
+    let reads = running.simulator.ajax_reads("inputs", "3");
+    let harness = &mut running.harness;
+    harness
+        .get_by_label(english(Text::InputsNamesDefaults))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::InputsReset)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let deadline = Instant::now() + WAIT_DEADLINE;
+    while running.simulator.ajax_reads("inputs", "3") <= reads {
+        assert!(Instant::now() < deadline, "no read after the reset");
+        tokio::time::sleep(WAIT_SLICE).await;
+        running.harness.step();
+    }
+    running.step_until_quiet().await;
+    let harness = &mut running.harness;
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotReset))
+            .is_none(),
+        "no verdict without the receiver's own name"
+    );
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNameResetUnverifiable))
+            .is_some(),
+        "the row says it cannot be checked"
+    );
+}
+
+/// The new names among `lines`, queries left out.
+fn name_writes(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| line.starts_with("SSFUN") && !line.ends_with('?'))
+        .cloned()
+        .collect()
+}
+
+/// Renames AUX2 to "Player" in the Inputs window and closes it.
+async fn rename_aux2(running: &mut Running) {
+    show_inputs(running).await;
+    let harness = &mut running.harness;
+    harness.get_by_label("AUX2 Name").focus();
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.get_by_label("AUX2 Name").type_text("Player");
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Apply)).click();
+    running
+        .step_until(|harness| harness.query_by_label("0 changes").is_some())
+        .await;
+    let harness = &mut running.harness;
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("AUX2 Name").is_none(), "closed");
+    running.step_until_quiet().await;
+}
+
+/// What an undo did: whether it asked first, and the lines the receiver got after Ctrl+Z.
+struct UndoSeen {
+    asked: bool,
+    lines: Vec<String>,
+}
+
+/// Renames AUX2, lets `quieten` stop some of the receiver's answers and presses Ctrl+Z; waits
+/// until the undo asks or writes a name.
+async fn undo_rename_after(quieten: impl FnOnce(&SimulatedReceiver)) -> UndoSeen {
+    let mut running = Running::online().await;
+    rename_aux2(&mut running).await;
+    let before = running.simulator.sent_lines().len();
+    quieten(&running.simulator);
+    running
+        .harness
+        .key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    let deadline = Instant::now() + WAIT_DEADLINE;
+    loop {
+        running.harness.step();
+        let asked = running
+            .harness
+            .query_by_label(english(Text::HistoryUndoAnyway))
+            .is_some();
+        let lines: Vec<String> = running
+            .simulator
+            .sent_lines()
+            .into_iter()
+            .skip(before)
+            .map(|(_, line)| line)
+            .collect();
+        if asked || !name_writes(&lines).is_empty() {
+            running.harness.state_mut().close();
+            return UndoSeen { asked, lines };
+        }
+        assert!(Instant::now() < deadline, "neither asked nor written");
+        tokio::time::sleep(WAIT_SLICE).await;
+    }
+}
+
+/// The receiver stopped answering while the connection stayed open: the read before the undo
+/// brings no value, so the undo asks instead of writing the cached name back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unanswered_refresh_requires_confirmation_before_undo() {
+    let seen = undo_rename_after(|simulator| simulator.set_answering(false)).await;
+    assert!(
+        seen.lines.iter().any(|line| line == "SSFUN ?"),
+        "the undo read the names"
+    );
+    assert_eq!(name_writes(&seen.lines), Vec::<String>::new());
+    assert!(seen.asked);
+}
+
+/// Only the list of names went unanswered: the undo of a name asks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_partly_answered_refresh_asks_about_the_unanswered_list() {
+    let seen = undo_rename_after(|simulator| simulator.set_unanswered(&["SSFUN ?"])).await;
+    assert_eq!(name_writes(&seen.lines), Vec::<String>::new());
+    assert!(seen.asked, "the name's list was not answered");
+}
+
+/// Another list went unanswered, the names were answered unchanged since the rename: the undo
+/// writes the old name without a question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_freshly_answered_unchanged_name_is_undone_without_a_question() {
+    let seen = undo_rename_after(|simulator| simulator.set_unanswered(&["SSSLV ?"])).await;
+    assert!(!seen.asked);
+    let writes = name_writes(&seen.lines);
+    assert!(
+        writes.iter().any(|line| line.starts_with("SSFUNAUX2 AUX2")),
+        "{writes:?}"
+    );
+}
+
+/// Stop asked while Apply sends: however long the question stays open, no further name leaves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn while_the_stop_question_is_open() {
+    const LABELS: [&str; 10] = [
+        "CBL/SAT",
+        "Media Player",
+        "Blu-ray",
+        "Game",
+        "AUX1",
+        "AUX2",
+        "TV Audio",
+        "CD",
+        "Phono",
+        "Tuner",
+    ];
+    const MOST_IN_FLIGHT: usize = 1;
+    const PAUSE: Duration = Duration::from_secs(3);
+    let mut running = Running::online().await;
+    show_inputs(&mut running).await;
+    let harness = &mut running.harness;
+    let mut edits = 0;
+    for label in LABELS {
+        let field = format!("{label} Name");
+        if harness.query_by_label(&field).is_none() {
+            continue;
+        }
+        harness.get_by_label(&field).focus();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness
+            .get_by_label(&field)
+            .type_text(&format!("Demo{edits}"));
+        harness.run_steps(SETTLE_FRAMES);
+        edits += 1;
+    }
+    harness.get_by_label(&format!("{edits} changes"));
+    let writes = |simulator: &SimulatedReceiver| {
+        simulator
+            .sent_lines()
+            .iter()
+            .filter(|(_, line)| line.starts_with("SSFUN") && line.contains(" Demo"))
+            .count()
+    };
+    harness.get_by_label(english(Text::Apply)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.get_by_label(english(Text::InputsStop));
+    let before = writes(&running.simulator);
+    let until = Instant::now() + PAUSE;
+    while Instant::now() < until {
+        tokio::time::sleep(WAIT_SLICE).await;
+        running.harness.step();
+    }
+    let after = writes(&running.simulator);
+    running.harness.state_mut().close();
+    assert!(
+        after <= before + MOST_IN_FLIGHT,
+        "{before} names before the pause, {after} after, of {edits}"
+    );
+}
+
+/// The lines the receiver got since the first `skip` ones.
+fn lines_since(simulator: &SimulatedReceiver, skip: usize) -> Vec<String> {
+    simulator
+        .sent_lines()
+        .into_iter()
+        .skip(skip)
+        .map(|(_, line)| line)
+        .collect()
+}
+
+/// Sets `line` on the receiver as a second control would, over its own connection.
+async fn set_from_another_control(running: &Running, line: &str) {
+    let mut other = tokio::net::TcpStream::connect(running.simulator.telnet_address())
+        .await
+        .expect("a second connection");
+    other
+        .write_all(format!("{line}\r").as_bytes())
+        .await
+        .expect("the set");
+    tokio::time::sleep(QUIET).await;
+}
+
+/// Presses Ctrl+Z and answers each question with "Undo anyway" until the lines the receiver got
+/// since are `done`; returns how often it asked and those lines. Stops answering after a few
+/// rounds, so an undo that keeps asking ends the wait.
+async fn undo_anyway_until(
+    running: &mut Running,
+    done: impl Fn(&[String]) -> bool,
+) -> (usize, Vec<String>) {
+    const MOST_QUESTIONS: usize = 3;
+    let before = running.simulator.sent_lines().len();
+    running
+        .harness
+        .key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    let deadline = Instant::now() + WAIT_DEADLINE;
+    let mut questions = 0;
+    while Instant::now() < deadline && questions <= MOST_QUESTIONS {
+        running.harness.step();
+        if done(&lines_since(&running.simulator, before)) {
+            break;
+        }
+        if running
+            .harness
+            .query_by_label(english(Text::HistoryUndoAnyway))
+            .is_some()
+        {
+            running
+                .harness
+                .get_by_label(english(Text::HistoryUndoAnyway))
+                .click();
+            questions += 1;
+            running.harness.run_steps(SETTLE_FRAMES);
+        }
+        let _ = tokio::time::timeout(WAIT_SLICE, running.wakes.recv()).await;
+    }
+    running.step_until_quiet().await;
+    (questions, lines_since(&running.simulator, before))
+}
+
+/// Whether one of `lines` is `line`; a name goes out padded with spaces.
+fn has_line(lines: &[String], line: &str) -> bool {
+    lines.iter().any(|sent| sent.trim_end() == line)
+}
+
+/// Another control renamed AUX2 after the rename: "Undo anyway" writes the old name instead of
+/// reading and asking again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn undo_anyway_of_a_name_changed_elsewhere_writes_it_back() {
+    const BACK: &str = "SSFUNAUX2 AUX2";
+    let mut running = Running::online().await;
+    rename_aux2(&mut running).await;
+    set_from_another_control(&running, "SSFUNAUX2 Other").await;
+    running.step_until_quiet().await;
+    let (questions, lines) = undo_anyway_until(&mut running, |lines| has_line(lines, BACK)).await;
+    running.harness.state_mut().close();
+    assert_eq!(questions, 1, "asked once: {:?}", name_writes(&lines));
+    assert!(has_line(&lines, BACK), "{:?}", name_writes(&lines));
+}
+
+/// Another control changed the front left distance after it was stepped: "Undo anyway" writes
+/// the distance before instead of reading and asking again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn undo_anyway_of_a_speaker_distance_changed_elsewhere_writes_it_back() {
+    const ROW: &str = "FL Distance";
+    const BACK: &str = "SSSDEFL 0000";
+    let mut running = Running::online().await;
+    running
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::SpeakerSetup))
+        .click();
+    running
+        .step_until(|harness| harness.query_by_label(ROW).is_some())
+        .await;
+    // The window grows and moves while the rest of the read arrives.
+    running.step_until_quiet().await;
+    running.harness.run_steps(SETTLE_FRAMES);
+    let row = running.harness.get_by_label(ROW).rect();
+    running
+        .harness
+        .get_all_by_label(STEP_UP_LABEL)
+        .find(|node| (node.rect().center().y - row.center().y).abs() < SAME_LINE)
+        .expect("the distance's step up")
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running.step_until_quiet().await;
+    running.harness.get_by_label(english(Text::Close)).click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    assert!(running.harness.query_by_label(ROW).is_none(), "closed");
+    assert!(
+        has_line(&lines_since(&running.simulator, 0), "SSSDEFL 0001"),
+        "stepped"
+    );
+    set_from_another_control(&running, "SSSDEFL 0005").await;
+    running.step_until_quiet().await;
+    let (questions, lines) = undo_anyway_until(&mut running, |lines| has_line(lines, BACK)).await;
+    running.harness.state_mut().close();
+    let distances: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.starts_with("SSSDE"))
+        .collect();
+    assert_eq!(questions, 1, "asked once: {distances:?}");
+    assert!(has_line(&lines, BACK), "{distances:?}");
+}
+
+/// Whether `lines` hold a name of `source` other than `applied`: the name before is back.
+fn name_back(lines: &[String], source: &str, applied: &str) -> bool {
+    let prefix = format!("SSFUN{source} ");
+    name_writes(lines)
+        .iter()
+        .any(|line| line.starts_with(&prefix) && !line.ends_with(applied))
+}
+
+/// An Apply of two names is one entry: its undo reads once, asks nothing and writes both names
+/// back, instead of one read and one entry per name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn undo_of_two_applied_names_reads_once_and_writes_both_back() {
+    let mut running = Running::online().await;
+    show_inputs(&mut running).await;
+    let harness = &mut running.harness;
+    for (field, name) in [("AUX2 Name", "Player"), ("CD Name", "Disc")] {
+        harness.get_by_label(field).focus();
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.get_by_label(field).type_text(name);
+        harness.run_steps(SETTLE_FRAMES);
+    }
+    harness.get_by_label(english(Text::Apply)).click();
+    running
+        .step_until(|harness| harness.query_by_label("0 changes").is_some())
+        .await;
+    running.harness.get_by_label(english(Text::Cancel)).click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running.step_until_quiet().await;
+    let both_back =
+        |lines: &[String]| name_back(lines, "AUX2", "Player") && name_back(lines, "CD", "Disc");
+    let (questions, lines) = undo_anyway_until(&mut running, both_back).await;
+    running.harness.state_mut().close();
+    let reads = lines.iter().filter(|line| *line == "SSFUN ?").count();
+    assert_eq!(questions, 0, "nothing asked: {:?}", name_writes(&lines));
+    assert!(both_back(&lines), "{:?}", name_writes(&lines));
+    assert_eq!(reads, 1, "one read for one undo");
 }

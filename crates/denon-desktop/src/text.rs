@@ -287,8 +287,10 @@ texts! {
     SpeakerSetup => ("Lautsprecher-Setup…", "Speaker setup…"),
     SpeakerSetupReading => ("Das Lautsprecher-Setup wird gelesen…", "Reading the speaker setup…"),
     SpeakerSetupUnavailable => ("Das Lautsprecher-Setup konnte nicht gelesen werden.", "The speaker setup could not be read."),
+    SetupNotRead => ("nicht gelesen", "not read"),
     Inputs => ("Eingänge…", "Inputs…"),
     InputsReading => ("Eingänge werden gelesen…", "Reading the inputs…"),
+    InputsReadAgain => ("Neu lesen", "Read again"),
     InputsUnavailable => ("Die Eingänge konnten nicht gelesen werden.", "The inputs could not be read."),
     InputsSource => ("Quelle", "Source"),
     InputsName => ("Name", "Name"),
@@ -309,6 +311,8 @@ texts! {
     InputsNotTaken => ("Nicht übernommen", "Not taken"),
     InputsChangedOnReceiver => ("Am Receiver geändert", "Changed on the receiver"),
     InputsNotReset => ("Nicht zurückgesetzt", "Not reset"),
+    InputsCannotBeChecked => ("Nicht prüfbar", "Cannot be checked"),
+    InputsNameResetUnverifiable => ("Zurücksetzen nicht prüfbar", "Reset cannot be checked"),
     InputsNamesResetUnverified => ("Ob der Receiver die Namen zurückgesetzt hat, lässt sich ohne seine Weboberfläche nicht prüfen.", "Whether the receiver reset the names cannot be checked without its web interface."),
     InputsResetUnverified => ("Ob der Receiver die Anschlüsse zurückgesetzt hat, lässt sich nicht prüfen.", "Whether the receiver reset the connectors cannot be checked."),
     InputsNameEmpty => ("Name fehlt", "Name missing"),
@@ -514,6 +518,32 @@ texts! {
     SignalFormatStandard => ("Standard", "Standard"),
     SignalFormatEnhanced => ("Erweitert", "Enhanced"),
     ChangeHdmiSetting => ("Ändern", "Change"),
+    HistoryReasonNotKept => ("Der vorherige Stand wird nicht gemerkt", "The previous state is not kept"),
+    HistoryReasonPlayback => ("Wiedergabe lässt sich nicht zurücknehmen", "Playback cannot be taken back"),
+    HistoryReasonFavourite => ("Favoriten lassen sich hier nicht zurücknehmen", "Favourites cannot be taken back here"),
+    HistoryReasonQueue => ("Eine Änderung der Warteschlange lässt sich nicht zurücknehmen", "A queue change cannot be taken back"),
+    HistoryReasonNothingChanged => ("Am Receiver hat sich nichts geändert", "Nothing changed on the receiver"),
+    HistoryReasonUnknown => ("Der vorherige Wert ist unbekannt", "The previous value is unknown"),
+    HistoryReasonSleepRunning => ("Ein laufender Einschlaf-Timer lässt sich nicht zurücknehmen", "A running sleep timer cannot be taken back"),
+    HistoryReasonUndone => ("Rückgängig gemacht", "Undone"),
+    HistoryUndoPrefix => ("Rückgängig: ", "Undo: "),
+    HistorySystemPower => ("Receiver Ein/Aus", "Receiver power"),
+    HistoryValueUnknown => ("–", "–"),
+    HistoryNamesResetRequested => ("Zurücksetzen der Quellnamen angefordert", "Source name reset requested"),
+    HistoryConnectorsResetRequested => ("Zurücksetzen der Anschlüsse angefordert", "Connector reset requested"),
+    HistoryNotConnected => ("Nicht verbunden", "Not connected"),
+    HistoryNow => ("jetzt", "now"),
+    HistoryAfterChange => ("nach der Änderung", "after the change"),
+    HistoryValueNotKnown => ("unbekannt", "unknown"),
+    History => ("Verlauf", "History"),
+    HistoryTitle => ("Verlauf dieser Sitzung", "History of this session"),
+    HistoryEmpty => ("Noch keine Änderungen in dieser Sitzung.", "No changes in this session yet."),
+    Undo => ("Rückgängig", "Undo"),
+    HistoryChangedSince => ("Seit dieser Änderung wurde am Receiver etwas geändert:", "Something was changed on the receiver since:"),
+    HistoryUndoAnyway => ("Trotzdem rückgängig machen", "Undo anyway"),
+    HistoryUndoReading => ("Liest…", "Reading…"),
+    HistoryUndoWaiting => ("Wartet auf den Receiver…", "Waiting for the receiver…"),
+    HistorySetupWindowOpen => ("Erst das Fenster Eingänge oder Lautsprecher-Setup schließen", "Close the Inputs or speaker setup window first"),
 }
 
 pub fn tr(language: Language, text: Text) -> &'static str {
@@ -684,6 +714,22 @@ mod tests {
                 assert!(!tr(language, text).is_empty(), "{text:?} in {language:?}");
             }
         }
+    }
+
+    /// The reason named the timer "Sleep-Timer" and said "zurücksetzen", which reads like the
+    /// factory reset in the same history; the window calls it "Einschlaf-Timer" and every other
+    /// reason says "zurücknehmen".
+    #[test]
+    fn the_running_sleep_timer_reason_uses_the_words_of_the_window() {
+        for language in LANGUAGES {
+            let reason = tr(language, Text::HistoryReasonSleepRunning).to_lowercase();
+            let timer = tr(language, Text::SleepTimer).to_lowercase();
+            assert!(reason.contains(&timer), "{reason:?} names {timer:?}");
+        }
+        let german = tr(Language::German, Text::HistoryReasonSleepRunning);
+        assert!(german.ends_with("zurücknehmen"), "{german:?}");
+        let english = tr(Language::English, Text::HistoryReasonSleepRunning);
+        assert!(english.ends_with("taken back"), "{english:?}");
     }
 
     #[test]

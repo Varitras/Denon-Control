@@ -63,6 +63,8 @@ const SAMPLE_RATE: char = '\u{EA59}';
 const VIDEO: char = '\u{ED22}';
 const UPSCALE: char = '\u{EA28}';
 const PRESET: char = '\u{EF11}';
+/// The history window's button shares the delay rows' clock; the subset holds it already.
+pub const HISTORY: char = DELAY;
 
 /// Every symbol above, for the subset font and its test.
 pub const ALL: [char; 54] = [

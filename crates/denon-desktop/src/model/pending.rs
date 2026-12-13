@@ -16,6 +16,13 @@ pub const PENDING_TIMEOUT_SECONDS: f64 =
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RequestId(u64);
 
+impl RequestId {
+    /// Ids only grow, so a larger number was sent later.
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Request {
     control: ControlId,
@@ -62,6 +69,11 @@ impl PendingRequests {
             },
         );
         id
+    }
+
+    /// Whether the request still awaits its result: not answered, cancelled or given up on.
+    pub fn is_in_flight(&self, id: RequestId) -> bool {
+        self.in_flight.contains_key(&id)
     }
 
     pub fn is_pending(&self, control: ControlId) -> bool {

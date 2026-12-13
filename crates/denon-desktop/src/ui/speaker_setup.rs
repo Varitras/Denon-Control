@@ -3,9 +3,10 @@
 //! and reports actions; the rows come from `model::speaker_setup`.
 
 use denon_core::{
-    CROSSOVER_HERTZ, ChannelLevel, CrossoverSetting, KnownChannel, SpeakerLayout, SpeakerSetup,
+    CROSSOVER_HERTZ, ChannelLevel, CrossoverSetting, SpeakerLayout, SpeakerSetup, SpeakerSetupKind,
+    SpeakerSetupRead,
 };
-use eframe::egui::{Context, Id, Modal, ScrollArea, Ui};
+use eframe::egui::{Context, Id, Label, Modal, ScrollArea, Ui};
 
 use super::widgets::{
     StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice, limited_stepper_row, section_label,
@@ -13,9 +14,12 @@ use super::widgets::{
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
-use crate::model::speaker_setup::{crossover_groups, dirac_warning, distance_step, speaker_rows};
+use crate::model::speaker_setup::{
+    SpeakerRow, crossover_groups, dirac_warning, distance_step, distance_text, is_read,
+    speaker_rows,
+};
 use crate::model::steps;
-use crate::text::{Language, Text, decibels, measure, tr};
+use crate::text::{Language, Text, decibels, tr};
 
 const MODAL_ID: &str = "speaker-setup";
 const MODAL_MINIMUM_WIDTH: f32 = 460.0;
@@ -43,11 +47,11 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> SpeakerSe
             Some(SpeakerSetupDetails::Failed) => {
                 ui.label(tr(language, Text::SpeakerSetupUnavailable));
             }
-            Some(SpeakerSetupDetails::Read(layout)) => {
+            Some(SpeakerSetupDetails::Read(read)) => {
                 ScrollArea::vertical()
                     .max_height(LIST_MAXIMUM_HEIGHT)
                     .show(ui, |ui| {
-                        setup_sections(ui, language, model, layout.as_ref(), &mut actions);
+                        setup_sections(ui, language, model, read, &mut actions);
                     });
             }
         }
@@ -65,9 +69,10 @@ fn setup_sections(
     ui: &mut Ui,
     language: Language,
     model: &DeviceModel,
-    layout: Option<&SpeakerLayout>,
+    read: &SpeakerSetupRead,
     actions: &mut Vec<Action>,
 ) {
+    let layout = read.layout.as_ref();
     if dirac_warning(&model.state) {
         ui.label(tr(language, Text::DiracCalibrationWarning));
         ui.add_space(SECTION_GAP);
@@ -80,31 +85,35 @@ fn setup_sections(
         return;
     }
     section_label(ui, tr(language, Text::SpeakerConfiguration));
-    for (name, value) in &setup.configuration {
+    if !is_read(read, SpeakerSetupKind::Configuration) {
+        not_read_label(ui, language);
+    }
+    let configuration = setup
+        .configuration
+        .iter()
+        .filter(|_| is_read(read, SpeakerSetupKind::Configuration));
+    for (name, value) in configuration {
         value_row(ui, name, value);
     }
     ui.add_space(SECTION_GAP);
     if layout.is_none() {
         ui.label(tr(language, Text::DistanceWithoutUnit));
     }
-    for row in speaker_rows(setup, layout) {
+    for row in speaker_rows(setup, read) {
         let token = row.channel.token();
         ui.push_id(("speaker", token), |ui| {
-            level_row(ui, language, model, row.channel, row.level, actions);
-            distance_row(
-                ui,
-                language,
-                model,
-                layout,
-                row.channel,
-                row.distance_raw,
-                actions,
-            );
+            level_row(ui, language, model, &row, actions);
+            distance_row(ui, language, model, layout, &row, actions);
         });
     }
     ui.add_space(SECTION_GAP);
     section_label(ui, tr(language, Text::Crossovers));
+    let crossovers_read = is_read(read, SpeakerSetupKind::Crossovers);
     for (group, setting) in crossover_groups(setup, layout) {
+        if !crossovers_read {
+            not_read_row(ui, language, group.token());
+            continue;
+        }
         // Setting Full Band was never tested on a receiver; the group is shown, not offered frequencies.
         let CrossoverSetting::Hertz(current) = setting else {
             value_row(ui, group.token(), tr(language, Text::FullBand));
@@ -124,19 +133,39 @@ fn setup_sections(
         }
     }
     ui.add_space(SECTION_GAP);
+    if !is_read(read, SpeakerSetupKind::TactileTransducer) {
+        section_label(ui, tr(language, Text::TactileTransducer));
+        not_read_row(ui, language, tr(language, Text::TactileTransducer));
+        return;
+    }
     tactile_transducer(ui, language, model, actions);
+}
+
+fn not_read_label(ui: &mut Ui, language: Language) {
+    ui.add_enabled(false, Label::new(tr(language, Text::SetupNotRead)));
+}
+
+/// A value of a list the read did not answer: greyed "not read", nothing to change.
+fn not_read_row(ui: &mut Ui, language: Language, label: &str) {
+    ui.add_enabled_ui(false, |ui| {
+        value_row(ui, label, tr(language, Text::SetupNotRead));
+    });
 }
 
 fn level_row(
     ui: &mut Ui,
     language: Language,
     model: &DeviceModel,
-    channel: KnownChannel,
-    level: Option<ChannelLevel>,
+    row: &SpeakerRow,
     actions: &mut Vec<Action>,
 ) {
+    let channel = row.channel;
     let label = format!("{} {}", channel.token(), tr(language, Text::SpeakerLevel));
-    let current = level.map(|level| level.decibels());
+    if !row.level_read {
+        not_read_stepper(ui, language, &label);
+        return;
+    }
+    let current = row.level.map(ChannelLevel::decibels);
     let value_text = current.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
         |value| decibels(language, value),
@@ -150,33 +179,49 @@ fn level_row(
     }
 }
 
+/// A stepper of a list the read did not answer: greyed "not read", both directions disabled.
+fn not_read_stepper(ui: &mut Ui, language: Language, label: &str) {
+    let neither = StepperLimits {
+        down: false,
+        up: false,
+    };
+    ui.add_enabled_ui(false, |ui| {
+        let marker = tr(language, Text::SetupNotRead);
+        limited_stepper_row(ui, label, marker, false, neither)
+    });
+}
+
 /// Without the distances page there is no unit: the raw value is shown only.
 fn distance_row(
     ui: &mut Ui,
     language: Language,
     model: &DeviceModel,
     layout: Option<&SpeakerLayout>,
-    channel: KnownChannel,
-    raw: Option<u16>,
+    row: &SpeakerRow,
     actions: &mut Vec<Action>,
 ) {
+    let channel = row.channel;
+    let raw = row.distance_raw;
     let label = format!(
         "{} {}",
         channel.token(),
         tr(language, Text::SpeakerDistance)
     );
-    let Some(layout) = layout else {
-        let value = raw.map_or_else(|| UNKNOWN_VALUE.to_owned(), |raw| raw.to_string());
-        value_row(ui, &label, &value);
+    if !row.distance_read {
+        match layout {
+            Some(_) => not_read_stepper(ui, language, &label),
+            None => not_read_row(ui, language, &label),
+        }
         return;
-    };
+    }
     let value_text = raw.map_or_else(
         || UNKNOWN_VALUE.to_owned(),
-        |raw| {
-            let unit = layout.unit;
-            measure(language, unit.value(raw), unit.decimals(), unit.symbol())
-        },
+        |raw| distance_text(language, raw, layout.map(|layout| layout.unit)),
     );
+    let Some(layout) = layout else {
+        value_row(ui, &label, &value_text);
+        return;
+    };
     let next = |up: bool| distance_step(raw?, layout, up);
     let can_step = StepperLimits {
         down: next(false).is_some(),

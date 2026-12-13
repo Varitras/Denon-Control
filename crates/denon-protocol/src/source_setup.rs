@@ -255,7 +255,8 @@ impl SourceName {
 /// `None` for a value outside the page's range: no receiver answer may enter the state there.
 pub(crate) fn level_from_raw(raw: &str) -> Option<i8> {
     let raw: i16 = raw.parse().ok()?;
-    let decibels = i8::try_from(raw - i16::from(LEVEL_ZERO)).ok()?;
+    // `parse` accepts a sign, so the bottom of the range would overflow a plain subtraction.
+    let decibels = i8::try_from(raw.checked_sub(i16::from(LEVEL_ZERO))?).ok()?;
     SOURCE_LEVEL_DECIBELS
         .contains(&decibels)
         .then_some(decibels)

@@ -245,6 +245,28 @@ fn levels_outside_the_range_are_not_taken() {
     }
 }
 
+/// A raw level near the bottom of the signed 16-bit range overflowed while 50 was subtracted.
+#[test]
+fn extreme_negative_levels_are_rejected_without_a_panic() {
+    for line in [
+        "SSSLVAUX2 -32769",
+        "SSSLVAUX2 -32768",
+        "SSSLVAUX2 -32719",
+        "SSSLVAUX2 -32718",
+        "SSSLVAUX2 32767",
+    ] {
+        let state = state_after(&["SSSLVAUX2 50", line]);
+        assert_eq!(state.sources["AUX2"].level, Some(0), "{line}");
+    }
+    for (line, decibels) in [
+        ("SSSLVAUX2 38", -12),
+        ("SSSLVAUX2 50", 0),
+        ("SSSLVAUX2 62", 12),
+    ] {
+        assert_eq!(state_after(&[line]).sources["AUX2"].level, Some(decibels));
+    }
+}
+
 /// An optical token in the HDMI list was taken as AUX2's HDMI connector.
 #[test]
 fn a_connector_of_another_list_is_not_taken() {

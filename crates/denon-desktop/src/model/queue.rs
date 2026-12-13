@@ -238,8 +238,10 @@ mod tests {
             playback.queue_complete = false;
         }
         assert!(queue_view(&model).expect("view").can_load_more);
+        let action = crate::model::action::Action::ExtendQueue;
+        let origin = crate::model::action::Origin::Click;
         let crate::model::action::Outcome::ExtendQueue { request } =
-            model.submit(&crate::model::action::Action::ExtendQueue, 0.0, false)
+            model.submit(&action, origin, 0.0, "12:00:00", false)
         else {
             panic!("a page load");
         };

@@ -34,6 +34,9 @@ use crate::ui::header;
 use crate::ui::problem as problem_view;
 use crate::ui::setup as setup_view;
 
+/// The time of day a history entry shows.
+const HISTORY_CLOCK_FORMAT: &str = "%H:%M:%S";
+
 pub struct DenonApp {
     /// The executable's folder, where `config.toml` lives.
     folder: PathBuf,
@@ -295,11 +298,16 @@ impl DenonApp {
         let now = ctx.input(|input| input.time);
         let loud = self.dashboard.view.loud;
         session.receive();
-        session.tick(now, loud);
+        session.tick(now, &history_clock(), loud);
+        for (device, entry) in session.take_paused_undos() {
+            self.dashboard.undo_again(device, entry);
+        }
         request_repaint_at_deadline(ctx, session, now);
     }
 
     pub fn draw(&mut self, ui: &mut Ui) {
+        let app_dialog_open = self.device_dialog.is_some() || self.menu_search.is_some();
+        self.dashboard.set_app_dialog_open(app_dialog_open);
         match &mut self.content {
             Content::Running(session) => {
                 let dashboard = &mut self.dashboard;
@@ -307,12 +315,33 @@ impl DenonApp {
                     .show(ui, |ui| dashboard.show(ui, session.models()))
                     .inner;
                 let now = ui.input(|input| input.time);
-                session.dispatch(requests, now, dashboard.view.loud);
+                let clock = history_clock();
+                session.dispatch(requests, now, &clock, dashboard.view.loud);
+                for undo in dashboard.take_undo_requests() {
+                    session.start_undo(undo, now, &clock, dashboard.view.loud);
+                }
+                let paused = session.take_paused_undos();
+                if !paused.is_empty() {
+                    // Planned again in the next frame, which nothing else would draw.
+                    ui.ctx().request_repaint();
+                }
+                for (device, entry) in paused {
+                    dashboard.undo_again(device, entry);
+                }
+                for (device, token) in dashboard.take_ended_history_batches() {
+                    session.close_history_batch(&device, token);
+                }
                 if let Some(device) = dashboard.take_hdmi_card_drawn() {
                     session.hdmi_card_drawn(&device, now);
                 }
                 if let Some(device) = dashboard.take_dirac_read_request() {
                     session.read_dirac_slots(&device);
+                }
+                for device in dashboard.take_input_setup_closes() {
+                    session.forget_input_setup(&device);
+                }
+                for device in dashboard.take_speaker_setup_closes() {
+                    session.forget_speaker_setup(&device);
                 }
                 if let Some(device) = dashboard.take_speaker_setup_read_request() {
                     session.read_speaker_setup(&device);
@@ -320,11 +349,8 @@ impl DenonApp {
                 if let Some(device) = dashboard.take_input_setup_read_request() {
                     session.read_input_setup(&device);
                 }
-                if let Some(device) = dashboard.take_input_setup_close() {
-                    session.forget_input_setup(&device);
-                }
                 if let Some((device, defaults)) = dashboard.take_input_defaults_request() {
-                    session.set_input_defaults(&device, defaults);
+                    session.set_input_defaults(&device, defaults, now, &clock);
                 }
                 match dashboard.take_library_request() {
                     Some((device, Some(section))) => session.read_library(&device, section),
@@ -597,6 +623,13 @@ impl eframe::App for DenonApp {
         self.dashboard.store_window();
         self.close();
     }
+}
+
+/// The time of day the history shows for a change sent now.
+fn history_clock() -> String {
+    chrono::Local::now()
+        .format(HISTORY_CLOCK_FORMAT)
+        .to_string()
 }
 
 /// A repaint is requested only for a reason: a deadline of a model. Everything else wakes the

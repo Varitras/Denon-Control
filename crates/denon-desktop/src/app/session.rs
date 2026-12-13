@@ -6,8 +6,9 @@ use std::time::Duration;
 use denon_core::{Command, InputDefaults, KnownSoundModeCategory, LibrarySection, PlaybackCommand};
 
 use crate::bridge::{Bridge, BridgeMessage, SubmitError};
-use crate::model::action::{Action, Outcome};
+use crate::model::action::{Outcome, Request, UndoRequest};
 use crate::model::device::{DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails};
+use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
 use crate::model::sources::{self, SourcesFailure, SourcesRead};
@@ -195,18 +196,22 @@ impl Session {
                 };
                 model.answer_input_setup_read(read, details);
             }
-            BridgeMessage::SpeakerSetup { device, result } => {
+            BridgeMessage::SpeakerSetup {
+                device,
+                read,
+                result,
+            } => {
                 let Some(model) = model_named(&mut self.models, &device) else {
                     return;
                 };
                 let details = match result {
-                    Ok(layout) => SpeakerSetupDetails::Read(layout),
+                    Ok(read) => SpeakerSetupDetails::Read(read),
                     Err(error) => {
                         tracing::warn!(%device, %error, "speaker setup unavailable");
                         SpeakerSetupDetails::Failed
                     }
                 };
-                model.speaker_setup_details = Some(details);
+                model.answer_speaker_setup_read(read, details);
             }
         }
     }
@@ -216,10 +221,10 @@ impl Session {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
-        model.speaker_setup_details = Some(SpeakerSetupDetails::Reading);
-        if let Err(error) = self.bridge.read_speaker_setup(device) {
+        let read = model.start_speaker_setup_read();
+        if let Err(error) = self.bridge.read_speaker_setup(device, read) {
             tracing::warn!(%device, ?error, "speaker setup read not handed to the bridge");
-            model.speaker_setup_details = Some(SpeakerSetupDetails::Failed);
+            model.answer_speaker_setup_read(read, SpeakerSetupDetails::Failed);
         }
     }
 
@@ -236,7 +241,15 @@ impl Session {
     }
 
     /// Sends the receiver's own reset of the inputs; the model reads again meanwhile.
-    pub fn set_input_defaults(&mut self, device: &str, defaults: InputDefaults) {
+    /// The reset is listed in the history once handed over, worded as requested: the bridge
+    /// learns the outcome later, and a connector reset cannot be checked at all.
+    pub fn set_input_defaults(
+        &mut self,
+        device: &str,
+        defaults: InputDefaults,
+        now: f64,
+        clock: &str,
+    ) {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
@@ -249,6 +262,15 @@ impl Session {
         if let Err(error) = self.bridge.set_input_defaults(device, defaults, read) {
             tracing::warn!(%device, ?error, "inputs reset not handed to the bridge");
             model.answer_input_setup_read(read, InputSetupDetails::Failed);
+            return;
+        }
+        model.record_action(now, clock, reset_history_text(defaults));
+    }
+
+    /// An Inputs apply ended: its history entry is listed once its changes are answered.
+    pub fn close_history_batch(&mut self, device: &str, token: u64) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.close_history_batch(token);
         }
     }
 
@@ -256,6 +278,14 @@ impl Session {
     pub fn forget_input_setup(&mut self, device: &str) {
         if let Some(model) = model_named(&mut self.models, device) {
             model.forget_input_setup();
+        }
+    }
+
+    /// The speaker setup's reads ended: its window closed, or the undo its read was for ended.
+    /// Nothing reads it again, and a late answer is dropped.
+    pub fn forget_speaker_setup(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.forget_speaker_setup();
         }
     }
 
@@ -321,46 +351,57 @@ impl Session {
         }
     }
 
-    /// Lets the models expire stale requests and send volumes whose throttle interval is over.
-    pub fn tick(&mut self, now: f64, loud: bool) {
+    /// Lets the models expire stale requests, send volumes whose throttle interval is over and
+    /// the next action of an undo whose previous one is confirmed. `clock` is the time of day
+    /// the history shows.
+    pub fn tick(&mut self, now: f64, clock: &str, loud: bool) {
         for model in &mut self.models {
             for (request, command) in model.tick(now, loud) {
+                send(&self.bridge, model, request, command);
+            }
+            while let Some((request, command)) = model.next_undo(now, clock, loud) {
                 send(&self.bridge, model, request, command);
             }
         }
     }
 
     /// Hands what the user asked of which device (by name) to the models; what they accept goes
-    /// to the bridge.
-    pub fn dispatch(&mut self, requests: Vec<(String, Action)>, now: f64, loud: bool) {
-        for (device, action) in requests {
-            let Some(model) = model_named(&mut self.models, &device) else {
+    /// to the bridge. `clock` is the time of day the history shows for these changes.
+    pub fn dispatch(&mut self, requests: Vec<Request>, now: f64, clock: &str, loud: bool) {
+        for request in requests {
+            let Some(model) = model_named(&mut self.models, &request.device) else {
                 continue;
             };
-            match model.submit(&action, now, loud) {
-                Outcome::Send(command, request) => send(&self.bridge, model, request, command),
-                Outcome::SelectSoundModeEntry {
-                    category,
-                    name,
-                    request,
-                } => select_entry(&self.bridge, model, request, category, name),
-                Outcome::Playback { command, request } => {
-                    control_playback(&self.bridge, model, request, command);
-                }
-                Outcome::Library { change, request } => {
-                    change_library(&self.bridge, model, request, change);
-                }
-                Outcome::Queue { command, request } => {
-                    let handed = self.bridge.control_queue(&model.name, request, command);
-                    hand_over(model, request, handed);
-                }
-                Outcome::ExtendQueue { request } => {
-                    let handed = self.bridge.extend_queue(&model.name, request);
-                    hand_over(model, request, handed);
-                }
-                Outcome::Deferred | Outcome::Dropped | Outcome::Refused => {}
-            }
+            let outcome = model.submit(&request.action, request.origin, now, clock, loud);
+            hand_outcome(&self.bridge, model, outcome);
         }
+    }
+
+    /// Takes back a history entry: its first action goes to the bridge as a click's would,
+    /// `tick` sends the others once each is confirmed.
+    pub fn start_undo(&mut self, undo: UndoRequest, now: f64, clock: &str, loud: bool) {
+        let Some(model) = model_named(&mut self.models, &undo.device) else {
+            return;
+        };
+        let outcome = model.start_undo(undo.entry, undo.actions, undo.decided, now, clock, loud);
+        if let Some(outcome) = outcome {
+            hand_outcome(&self.bridge, model, outcome);
+        }
+    }
+
+    /// The undos the models held because a value changed since they were decided, by device
+    /// name; each is to be planned again.
+    pub fn take_paused_undos(&mut self) -> Vec<(String, u64)> {
+        self.models
+            .iter_mut()
+            .flat_map(|model| {
+                let device = model.name.clone();
+                model
+                    .take_paused_undos()
+                    .into_iter()
+                    .map(move |entry| (device.clone(), entry))
+            })
+            .collect()
     }
 
     /// How long until a model needs `tick` again; `None` when nothing is due, so an idle window
@@ -382,6 +423,33 @@ impl Session {
 
 fn model_named<'a>(models: &'a mut [DeviceModel], name: &str) -> Option<&'a mut DeviceModel> {
     models.iter_mut().find(|model| model.name == name)
+}
+
+/// Hands what `submit` decided to the bridge; a request it refuses is reported as not sent.
+fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome) {
+    match outcome {
+        Outcome::Send(command, request) => send(bridge, model, request, command),
+        Outcome::SelectSoundModeEntry {
+            category,
+            name,
+            request,
+        } => select_entry(bridge, model, request, category, name),
+        Outcome::Playback { command, request } => {
+            control_playback(bridge, model, request, command);
+        }
+        Outcome::Library { change, request } => {
+            change_library(bridge, model, request, change);
+        }
+        Outcome::Queue { command, request } => {
+            let handed = bridge.control_queue(&model.name, request, command);
+            hand_over(model, request, handed);
+        }
+        Outcome::ExtendQueue { request } => {
+            let handed = bridge.extend_queue(&model.name, request);
+            hand_over(model, request, handed);
+        }
+        Outcome::Deferred | Outcome::Dropped | Outcome::AlreadyHeld | Outcome::Refused => {}
+    }
 }
 
 fn send(bridge: &Bridge, model: &mut DeviceModel, request: RequestId, command: Command) {
@@ -445,17 +513,20 @@ mod tests {
     use denon_core::{
         Capabilities, Configuration, ConnectionState, DeviceConfiguration, KnownSource,
         LibraryPage, LibrarySection, QuietRefusal, ReceiverState, SimulatedReceiver,
-        SimulatorProfile, Snapshot, Source, Zone,
+        SimulatorProfile, Snapshot, Source, Volume, Zone,
     };
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::model::action::{ControlId, Refusal};
+    use crate::appearance::VolumeScale;
+    use crate::model::action::{Action, ControlId, Refusal};
     use crate::model::cover::CoverState;
     use crate::model::device::Notice;
+    use crate::model::history::{EntryKind, UndoPlan};
     use crate::model::library::{LibraryFailure, LibraryView};
     use crate::model::pending::PENDING_TIMEOUT_SECONDS;
     use crate::model::sources::{ReadState, SourcesRead, SourcesView};
+    use crate::text::Language;
 
     const DEVICE: &str = "Living room";
     const WAIT_DEADLINE: Duration = Duration::from_secs(30);
@@ -464,6 +535,7 @@ mod tests {
     const FIRST_SEND: f64 = 10.0;
     const INSIDE_INTERVAL: f64 = 10.01;
     const AFTER_INTERVAL: f64 = 10.2;
+    const CLOCK: &str = "12:00:00";
 
     struct Fixture {
         simulator: SimulatedReceiver,
@@ -511,12 +583,12 @@ mod tests {
             }
         }
 
-        fn volume(decibels: f32) -> Vec<(String, Action)> {
+        fn volume(decibels: f32) -> Vec<Request> {
             let action = Action::SetVolume {
                 zone: Zone::Main,
                 decibels,
             };
-            vec![(DEVICE.to_owned(), action)]
+            vec![Request::click(DEVICE, action)]
         }
 
         fn in_flight(&self) -> usize {
@@ -539,7 +611,7 @@ mod tests {
 
         fixture
             .session
-            .dispatch(Fixture::volume(0.5), FIRST_SEND, false);
+            .dispatch(Fixture::volume(0.5), FIRST_SEND, CLOCK, false);
 
         assert_eq!(fixture.notice(), Some(&above_quiet()));
         assert_eq!(fixture.in_flight(), 0);
@@ -551,7 +623,7 @@ mod tests {
 
         fixture
             .session
-            .dispatch(Fixture::volume(0.5), FIRST_SEND, true);
+            .dispatch(Fixture::volume(0.5), FIRST_SEND, CLOCK, true);
 
         assert_eq!(fixture.in_flight(), 1);
         assert_eq!(fixture.notice(), None);
@@ -573,13 +645,13 @@ mod tests {
         let mut fixture = Fixture::online().await;
         fixture
             .session
-            .dispatch(Fixture::volume(-30.0), FIRST_SEND, true);
+            .dispatch(Fixture::volume(-30.0), FIRST_SEND, CLOCK, true);
         fixture
             .session
-            .dispatch(Fixture::volume(0.5), INSIDE_INTERVAL, true);
+            .dispatch(Fixture::volume(0.5), INSIDE_INTERVAL, CLOCK, true);
         assert_eq!(fixture.in_flight(), 1, "the second volume waits");
 
-        fixture.session.tick(AFTER_INTERVAL, false);
+        fixture.session.tick(AFTER_INTERVAL, CLOCK, false);
 
         assert_eq!(fixture.in_flight(), 1, "nothing more was sent");
         assert_eq!(fixture.notice(), Some(&above_quiet()));
@@ -590,12 +662,12 @@ mod tests {
         let mut fixture = Fixture::online().await;
         fixture
             .session
-            .dispatch(Fixture::volume(-30.0), FIRST_SEND, true);
+            .dispatch(Fixture::volume(-30.0), FIRST_SEND, CLOCK, true);
         fixture
             .session
-            .dispatch(Fixture::volume(0.5), INSIDE_INTERVAL, true);
+            .dispatch(Fixture::volume(0.5), INSIDE_INTERVAL, CLOCK, true);
 
-        fixture.session.tick(AFTER_INTERVAL, true);
+        fixture.session.tick(AFTER_INTERVAL, CLOCK, true);
 
         assert_eq!(fixture.in_flight(), 2);
     }
@@ -607,12 +679,56 @@ mod tests {
 
         fixture
             .session
-            .dispatch(Fixture::volume(-30.0), FIRST_SEND, false);
+            .dispatch(Fixture::volume(-30.0), FIRST_SEND, CLOCK, false);
 
         let timeout = Duration::from_secs_f64(PENDING_TIMEOUT_SECONDS);
         assert_eq!(fixture.session.repaint_delay(FIRST_SEND), Some(timeout));
         let overdue = FIRST_SEND + PENDING_TIMEOUT_SECONDS + 1.0;
         assert_eq!(fixture.session.repaint_delay(overdue), Some(Duration::ZERO));
+    }
+
+    /// The first action of an undo goes to the receiver as a click's would.
+    #[tokio::test]
+    async fn an_undo_reaches_the_receiver() {
+        const CHANGED: f32 = -42.5;
+        let mut fixture = Fixture::online().await;
+        fixture
+            .session
+            .dispatch(Fixture::volume(CHANGED), FIRST_SEND, CLOCK, false);
+        fixture
+            .receive_until(|session| {
+                let model = &session.models()[0];
+                let reported = model.state.main.volume.map(Volume::decibels);
+                model.history().newest_to_undo().is_some() && reported == Some(CHANGED)
+            })
+            .await;
+        let model = &fixture.session.models()[0];
+        let entry = model.history().newest_to_undo().expect("the change");
+        let plan = model.plan_undo(Language::English, VolumeScale::Decibels, entry, false);
+        let UndoPlan::Send(actions) = plan else {
+            panic!("expected the value before, got {plan:?}");
+        };
+        let undo = UndoRequest {
+            device: DEVICE.to_owned(),
+            entry,
+            actions,
+            decided: model.undo_decided(entry),
+        };
+
+        fixture
+            .session
+            .start_undo(undo, AFTER_INTERVAL, CLOCK, false);
+
+        assert_eq!(fixture.in_flight(), 1);
+        fixture
+            .receive_until(|session| {
+                let undo_of = EntryKind::Undo { of: entry };
+                session.models()[0]
+                    .history()
+                    .entries()
+                    .any(|filed| filed.kind == undo_of)
+            })
+            .await;
     }
 
     fn library(fixture: &Fixture) -> Option<&LibraryView> {
@@ -694,9 +810,12 @@ mod tests {
             switch_to_net: true,
         };
 
-        fixture
-            .session
-            .dispatch(vec![(DEVICE.to_owned(), action)], FIRST_SEND, false);
+        fixture.session.dispatch(
+            vec![Request::click(DEVICE, action)],
+            FIRST_SEND,
+            CLOCK,
+            false,
+        );
 
         let is_pending =
             |session: &Session| session.models()[0].pending().is_pending(ControlId::Library);
@@ -725,9 +844,12 @@ mod tests {
         let page = read_favourites(&mut fixture).await;
         let action = Action::RemoveFavourite(page.items[1].clone());
 
-        fixture
-            .session
-            .dispatch(vec![(DEVICE.to_owned(), action)], FIRST_SEND, false);
+        fixture.session.dispatch(
+            vec![Request::click(DEVICE, action)],
+            FIRST_SEND,
+            CLOCK,
+            false,
+        );
 
         fixture
             .receive_until(|session| {
@@ -827,9 +949,12 @@ mod tests {
             mode: denon_core::QueueMode::AddToEnd,
             switch_to_net: false,
         };
-        fixture
-            .session
-            .dispatch(vec![(DEVICE.to_owned(), action)], FIRST_SEND, false);
+        fixture.session.dispatch(
+            vec![Request::click(DEVICE, action)],
+            FIRST_SEND,
+            CLOCK,
+            false,
+        );
         let is_pending =
             |session: &Session| session.models()[0].pending().is_pending(ControlId::Library);
         fixture.receive_until(|session| !is_pending(session)).await;
@@ -859,9 +984,12 @@ mod tests {
             })
             .await;
         let action = Action::Queue(denon_core::QueueCommand::Move { queue_id: 3, to: 1 });
-        fixture
-            .session
-            .dispatch(vec![(DEVICE.to_owned(), action)], FIRST_SEND, false);
+        fixture.session.dispatch(
+            vec![Request::click(DEVICE, action)],
+            FIRST_SEND,
+            CLOCK,
+            false,
+        );
         let is_pending =
             |session: &Session| session.models()[0].pending().is_pending(ControlId::Queue);
         fixture.receive_until(|session| !is_pending(session)).await;
@@ -982,8 +1110,9 @@ Connection: close
         };
 
         session.dispatch(
-            vec![("Ghost".to_owned(), action.clone())],
+            vec![Request::click("Ghost", action.clone())],
             FIRST_SEND,
+            CLOCK,
             false,
         );
 

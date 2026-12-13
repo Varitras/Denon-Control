@@ -154,6 +154,8 @@ struct TelnetInner {
     sent_lines: Vec<(Instant, String)>,
     last_arrival: HashMap<ClientId, Arrival>,
     lost_commands: usize,
+    /// Commands recorded but never answered; see `SimulatedReceiver::set_unanswered`.
+    unanswered: Vec<String>,
 }
 
 /// The HDMI field queries (`SSINFMO1INT ?`, `SSINFSIGCOS ?` …); `SSINFSIGRES` is the resolution.
@@ -188,6 +190,7 @@ impl TelnetSide {
                 sent_lines: Vec::new(),
                 last_arrival: HashMap::new(),
                 lost_commands: 0,
+                unanswered: Vec::new(),
             }),
             clients: Clients::default(),
             split_reads: AtomicBool::new(false),
@@ -212,7 +215,7 @@ impl TelnetSide {
             inner.lost_commands += 1;
             return;
         }
-        if !self.answering.load(Ordering::SeqCst) {
+        if !self.answering.load(Ordering::SeqCst) || inner.unanswered.contains(&line) {
             return;
         }
         if is_hdmi_field_query(&line) && !self.hdmi_answering.load(Ordering::SeqCst) {
@@ -325,6 +328,10 @@ impl TelnetSide {
 
     pub(super) fn sent_lines(&self) -> Vec<(Instant, String)> {
         lock(&self.inner).sent_lines.clone()
+    }
+
+    pub(super) fn set_unanswered(&self, lines: &[&str]) {
+        lock(&self.inner).unanswered = lines.iter().map(|line| (*line).to_owned()).collect();
     }
 
     pub(super) fn lost_commands(&self) -> usize {

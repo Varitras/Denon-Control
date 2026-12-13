@@ -9,11 +9,8 @@ use eframe::egui::Ui;
 use super::widgets::{RowLabel, UNKNOWN_VALUE, combo_row};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
+use crate::model::device_details::{auto_standby_text, dimmer_text};
 use crate::text::{Language, Text, tr};
-
-const STANDBY_MINUTES_15: u16 = 15;
-const STANDBY_MINUTES_30: u16 = 30;
-const STANDBY_MINUTES_60: u16 = 60;
 
 pub(crate) fn dimmer_row(
     ui: &mut Ui,
@@ -125,24 +122,4 @@ pub(crate) fn eco_text(language: Language, mode: Option<&EcoMode>) -> String {
         Some(EcoMode::Known(KnownEcoMode::Off)) => Text::Off,
     };
     tr(language, text).to_owned()
-}
-
-fn dimmer_text(language: Language, level: KnownDimmerLevel) -> String {
-    let text = match level {
-        KnownDimmerLevel::Bright => Text::DimmerBright,
-        KnownDimmerLevel::Dim => Text::DimmerDim,
-        KnownDimmerLevel::Dark => Text::DimmerDark,
-        KnownDimmerLevel::Off => Text::Off,
-    };
-    tr(language, text).to_owned()
-}
-
-fn auto_standby_text(language: Language, setting: KnownAutoStandby) -> String {
-    let minutes = match setting {
-        KnownAutoStandby::Minutes15 => STANDBY_MINUTES_15,
-        KnownAutoStandby::Minutes30 => STANDBY_MINUTES_30,
-        KnownAutoStandby::Minutes60 => STANDBY_MINUTES_60,
-        KnownAutoStandby::Off => return tr(language, Text::Off).to_owned(),
-    };
-    format!("{minutes} {}", tr(language, Text::Minutes))
 }

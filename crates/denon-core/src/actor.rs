@@ -36,7 +36,7 @@ use self::sound_mode_selection::{
     Next, Target, needs_web_or_steps, next_command, step_limit, wait_for_active, wait_for_menu,
 };
 use self::sync::{Progress, QUICK_START_QUERIES, SYNCHRONISATION_QUERIES, Synchronisation};
-use crate::auxiliary::{Auxiliary, HeosSession, HeosUpdate, is_heos_source};
+use crate::auxiliary::{Auxiliary, HeosSession, HeosUpdate, NOT_ONLINE, is_heos_source};
 use crate::configuration::DeviceConfiguration;
 use crate::connection::{
     BACKOFF_STEPS, CONNECT_DEADLINE, ConnectionMachine, ConnectionState, LIVENESS_DEADLINE,
@@ -118,10 +118,33 @@ pub struct Confirmation {
     pub sent: bool,
 }
 
+/// The Telnet lists `read_input_setup` asks for.
+pub const SOURCE_SETUP_LISTS: [QueryTarget; 7] = [
+    QueryTarget::SourceNames,
+    QueryTarget::SourceUsage,
+    QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
+    QueryTarget::SourceConnectors(ConnectorKind::Digital),
+    QueryTarget::SourceConnectors(ConnectorKind::Analog),
+    QueryTarget::SourceInputModes,
+    QueryTarget::SourceLevels,
+];
+
 /// The answer to `read_input_setup`; the values themselves are in the snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputSetupRead {
     pub page: Option<InputSetupPage>,
+    /// The lists the receiver answered in this read. A value of another list is the one known
+    /// before the read, which may be out of date.
+    pub answered: Vec<QueryTarget>,
+}
+
+/// The answer to `read_speaker_setup`; the values themselves are in the snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpeakerSetupRead {
+    /// `None` without the distances page: no unit and no list of present speakers.
+    pub layout: Option<SpeakerLayout>,
+    /// The lists the receiver answered in this read, as in `InputSetupRead`.
+    pub answered: Vec<QueryTarget>,
 }
 
 /// The connection lives here, not in `ReceiverState`, because `ConnectionState` is a core type.
@@ -401,8 +424,9 @@ impl ReceiverHandle {
     /// True once the Telnet menu names the target active after the Web Control request.
     async fn select_over_web_control(&self, target: &Target) -> Result<bool, Error> {
         let mut events = self.subscribe();
+        let is_online = || self.snapshot().connection == ConnectionState::Online;
         self.auxiliary
-            .select_web_sound_mode(target.category, &target.name)
+            .select_web_sound_mode(target.category, &target.name, is_online)
             .await?;
         Ok(wait_for_active(&mut events, target).await)
     }
@@ -420,14 +444,19 @@ impl ReceiverHandle {
     /// Queries every sound detail; a detail the model does not answer is no error.
     pub async fn read_sound_details(&self) -> Result<(), Error> {
         self.query_all(SoundDetailKind::ALL.map(QueryTarget::SoundDetail))
-            .await
+            .await?;
+        Ok(())
     }
 
     /// Sends every query at once and waits for all of them: awaited one by one, a model without
     /// answers cost one confirmation deadline per query (22 sound details, about 24 s). A query
     /// the model does not answer is no error, and one it cannot take (zone 2 on a one-zone
-    /// model) is not sent, as in the round after going online.
-    async fn query_all(&self, targets: impl IntoIterator<Item = QueryTarget>) -> Result<(), Error> {
+    /// model) is not sent, as in the round after going online. Returns the queries the receiver
+    /// answered.
+    async fn query_all(
+        &self,
+        targets: impl IntoIterator<Item = QueryTarget>,
+    ) -> Result<Vec<QueryTarget>, Error> {
         let capabilities = self.snapshot().capabilities;
         let mut queries = tokio::task::JoinSet::new();
         for target in targets {
@@ -436,16 +465,18 @@ impl ReceiverHandle {
                 continue;
             }
             let handle = self.clone();
-            queries.spawn(async move { handle.send(command).await });
+            queries.spawn(async move { (target, handle.send(command).await) });
         }
+        let mut answered = Vec::new();
         while let Some(joined) = queries.join_next().await {
-            let result = joined.map_err(|error| Error::Connection(error.to_string()))?;
+            let (target, result) = joined.map_err(|error| Error::Connection(error.to_string()))?;
             match result {
-                Ok(_) | Err(Error::Unconfirmed { .. }) => {}
+                Ok(_) => answered.push(target),
+                Err(Error::Unconfirmed { .. }) => {}
                 Err(other) => return Err(other),
             }
         }
-        Ok(())
+        Ok(answered)
     }
 
     /// Changes from now on; see `Event::StateReset` for mirroring the state from events.
@@ -471,48 +502,43 @@ impl ReceiverHandle {
         let kinds = DeviceDetailKind::ALL
             .into_iter()
             .filter(|kind| kind.query().is_some());
-        self.query_all(kinds.map(QueryTarget::DeviceDetail)).await
+        self.query_all(kinds.map(QueryTarget::DeviceDetail)).await?;
+        Ok(())
     }
 
     /// Queries every zone 2 setting; a setting the model does not answer is no error, and a
     /// one-zone model is not asked.
     pub async fn read_zone2_settings(&self) -> Result<(), Error> {
         self.query_all(Zone2SettingKind::ALL.map(QueryTarget::Zone2Setting))
-            .await
+            .await?;
+        Ok(())
     }
 
     /// Queries the speaker setup and reads the Web Control distances page for the unit and the
-    /// present speakers; `None` when that page cannot be read (unreachable, older model), the
-    /// Telnet values arrive either way.
-    pub async fn read_speaker_setup(&self) -> Result<Option<SpeakerLayout>, Error> {
-        self.query_all(SpeakerSetupKind::ALL.map(QueryTarget::SpeakerSetup))
+    /// present speakers; no layout when that page cannot be read (unreachable, older model),
+    /// the Telnet values arrive either way.
+    pub async fn read_speaker_setup(&self) -> Result<SpeakerSetupRead, Error> {
+        let answered = self
+            .query_all(SpeakerSetupKind::ALL.map(QueryTarget::SpeakerSetup))
             .await?;
-        match self
+        let layout = match self
             .read_setup(SPEAKER_SETUP_AREA, SPEAKER_DISTANCES_KIND)
             .await
         {
-            Ok(page) => Ok(parse_speaker_layout(&page)),
+            Ok(page) => parse_speaker_layout(&page),
             Err(error) => {
                 tracing::debug!(%error, "speaker distances page not read");
-                Ok(None)
+                None
             }
-        }
+        };
+        Ok(SpeakerSetupRead { layout, answered })
     }
 
     /// The source setup: every Telnet source list, then the Web Control Inputs pages for what
     /// Telnet does not tell. A page that cannot be read (older model, unreachable) leaves
     /// `page` empty; the Telnet values arrive either way.
     pub async fn read_input_setup(&self) -> Result<InputSetupRead, Error> {
-        let lists = [
-            QueryTarget::SourceNames,
-            QueryTarget::SourceUsage,
-            QueryTarget::SourceConnectors(ConnectorKind::Hdmi),
-            QueryTarget::SourceConnectors(ConnectorKind::Digital),
-            QueryTarget::SourceConnectors(ConnectorKind::Analog),
-            QueryTarget::SourceInputModes,
-            QueryTarget::SourceLevels,
-        ];
-        self.query_all(lists).await?;
+        let answered = self.query_all(SOURCE_SETUP_LISTS).await?;
         let page = match self.auxiliary.read_input_pages().await {
             Ok(page) => Some(page),
             Err(error) => {
@@ -520,7 +546,7 @@ impl ReceiverHandle {
                 None
             }
         };
-        Ok(InputSetupRead { page })
+        Ok(InputSetupRead { page, answered })
     }
 
     /// Sends the receiver's own reset of the source assignment or names (Web Control), then
@@ -528,10 +554,13 @@ impl ReceiverHandle {
     pub async fn set_input_defaults(&self, defaults: InputDefaults) -> Result<(), Error> {
         // It goes out over HTTP, which can still answer while Telnet is gone; the reset is a
         // write like any other and needs the receiver online.
-        if self.snapshot().connection != ConnectionState::Online {
-            return Err(Error::Connection("receiver is not online".to_owned()));
+        let is_online = || self.snapshot().connection == ConnectionState::Online;
+        if !is_online() {
+            return Err(Error::Connection(NOT_ONLINE.to_owned()));
         }
-        self.auxiliary.set_input_defaults(defaults).await?;
+        self.auxiliary
+            .set_input_defaults(defaults, is_online)
+            .await?;
         let lists = match defaults {
             InputDefaults::Names => vec![QueryTarget::SourceNames],
             InputDefaults::Assignment => vec![
@@ -541,7 +570,8 @@ impl ReceiverHandle {
                 QueryTarget::SourceInputModes,
             ],
         };
-        self.query_all(lists).await
+        self.query_all(lists).await?;
+        Ok(())
     }
 
     /// AirPlay, Spotify Connect and the locks, read now (after going online they are read in
@@ -1656,7 +1686,7 @@ impl Actor {
 
     fn submit(&mut self, command: Command, reply: Reply) {
         if self.machine.state() != ConnectionState::Online {
-            let error = Error::Connection("receiver is not online".to_owned());
+            let error = Error::Connection(NOT_ONLINE.to_owned());
             return answer(vec![reply], &Err(error));
         }
         if let Err(error) = self.encode_for_device(&command) {
@@ -1901,19 +1931,21 @@ impl Actor {
             Error::Connection(_) => error,
             other => Error::Connection(other.to_string()),
         };
-        self.answer_waiting(&lost, now);
+        // The connection is published before the queue frees its waiters: a write waiting for
+        // the queue checks the connection the moment it goes on.
         self.machine.on_failure(now);
         self.publish_connection();
+        self.answer_waiting(&lost, now);
     }
 
     fn stop(&mut self) {
         let now = Instant::now();
-        self.answer_waiting(&Error::Shutdown, now);
         self.reader = None;
         self.writer = None;
         self.clear_heos();
         self.machine.on_shutdown();
         self.publish_connection();
+        self.answer_waiting(&Error::Shutdown, now);
     }
 
     fn answer_waiting(&mut self, error: &Error, now: Instant) {

@@ -392,6 +392,12 @@ impl SimulatedReceiver {
         self.telnet.answering.store(answering, Ordering::SeqCst);
     }
 
+    /// These exact command lines are recorded but never answered from now on, everything else
+    /// is answered: a receiver that skips one list of a read. An empty list answers all again.
+    pub fn set_unanswered(&self, lines: &[&str]) {
+        self.telnet.set_unanswered(lines);
+    }
+
     /// While `false`, the HDMI field queries go unanswered and everything else is answered, like
     /// a model without them or a receiver that stopped answering them.
     pub fn set_hdmi_answering(&self, answering: bool) {

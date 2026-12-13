@@ -5,11 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use denon_core::{
-    Connector, ConnectorKind, InputDefaults, InputField, InputSetupPage, KnownSource,
-    ReceiverState, SOURCE_LEVEL_DECIBELS, Source, SourceInputMode, SourceName, SourceNameProblem,
+    Connector, ConnectorKind, InputDefaults, InputField, InputSetupPage, InputSetupRead,
+    KnownSource, QueryTarget, ReceiverState, SOURCE_LEVEL_DECIBELS, Source, SourceInputMode,
+    SourceName, SourceNameProblem,
 };
 
 use super::action::{Action, ControlId};
+use crate::text::{Language, Text, tr};
 
 /// One value of a source as the window shows and edits it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,9 +52,39 @@ pub struct InputRow {
     pub editable: BTreeSet<InputField>,
     /// The modes a source may be given that can also be sent.
     pub settable_modes: Vec<SourceInputMode>,
+    /// Fields whose list the read did not answer: their value is the one known before, which
+    /// may be out of date or empty after a reconnect, so it is neither shown nor edited.
+    pub unread: BTreeSet<InputField>,
 }
 
 impl InputRow {
+    pub fn is_read(&self, field: InputField) -> bool {
+        !self.unread.contains(&field)
+    }
+
+    /// Whether the user may change the field: the page allows it and the read answered it.
+    pub fn can_edit(&self, field: InputField) -> bool {
+        self.editable.contains(&field) && self.is_read(field)
+    }
+
+    /// Takes `field`'s value from `other`, leaving whether it is read as it is.
+    fn copy_field(&mut self, other: &InputRow, field: InputField) {
+        match field {
+            InputField::Name => self.name.clone_from(&other.name),
+            InputField::Usage => self.used = other.used,
+            InputField::Connector(kind) => match other.connectors.get(&kind) {
+                Some(connector) => {
+                    self.connectors.insert(kind, *connector);
+                }
+                None => {
+                    self.connectors.remove(&kind);
+                }
+            },
+            InputField::InputMode => self.input_mode.clone_from(&other.input_mode),
+            InputField::Level => self.level = other.level,
+        }
+    }
+
     pub fn value(&self, field: InputField) -> Option<InputValue> {
         match field {
             InputField::Name => self.name.clone().map(InputValue::Name),
@@ -67,27 +99,71 @@ impl InputRow {
     }
 }
 
+/// One source's row as the receiver state reports it, without the page's editing rules.
+pub fn source_row(state: &ReceiverState, source: KnownSource) -> InputRow {
+    let info = state
+        .sources
+        .get(source.token())
+        .cloned()
+        .unwrap_or_default();
+    InputRow {
+        source,
+        name: info.name,
+        default_name: None,
+        used: info.used,
+        connectors: info.connectors,
+        input_mode: info.input_mode,
+        level: info.level,
+        editable: BTreeSet::new(),
+        settable_modes: Vec::new(),
+        unread: BTreeSet::new(),
+    }
+}
+
+/// The Telnet list that reports `field`.
+pub fn field_list(field: InputField) -> QueryTarget {
+    match field {
+        InputField::Name => QueryTarget::SourceNames,
+        InputField::Usage => QueryTarget::SourceUsage,
+        InputField::Connector(kind) => QueryTarget::SourceConnectors(kind),
+        InputField::InputMode => QueryTarget::SourceInputModes,
+        InputField::Level => QueryTarget::SourceLevels,
+    }
+}
+
+/// The field of the same source the receiver may change by itself when `written` is set: taking
+/// a connector away or giving one back moves the source's input mode (probe 2026-12-11). A batch
+/// that sets both sends the connector first, and the mode's move is its own doing.
+pub fn moved_by_write(written: InputField) -> Option<InputField> {
+    match written {
+        InputField::Connector(_) => Some(InputField::InputMode),
+        InputField::Name | InputField::Usage | InputField::InputMode | InputField::Level => None,
+    }
+}
+
+fn every_field() -> impl Iterator<Item = InputField> {
+    [InputField::Name, InputField::Usage]
+        .into_iter()
+        .chain(ConnectorKind::ALL.map(InputField::Connector))
+        .chain([InputField::InputMode, InputField::Level])
+}
+
+/// The window's rows after `read`, each field of a list the read left unanswered marked unread.
+pub fn read_rows(state: &ReceiverState, read: &InputSetupRead) -> Vec<InputRow> {
+    let mut rows = input_rows(state, read.page.as_ref());
+    let unread: BTreeSet<InputField> = every_field()
+        .filter(|field| !read.answered.contains(&field_list(*field)))
+        .collect();
+    for row in &mut rows {
+        row.unread.clone_from(&unread);
+    }
+    rows
+}
+
 /// The window's rows: the page's sources in its order, or without the page every source the
 /// receiver named. A source whose token the app does not know is left out (no set can name it).
 pub fn input_rows(state: &ReceiverState, page: Option<&InputSetupPage>) -> Vec<InputRow> {
-    let row = |source: KnownSource| {
-        let info = state
-            .sources
-            .get(source.token())
-            .cloned()
-            .unwrap_or_default();
-        InputRow {
-            source,
-            name: info.name,
-            default_name: None,
-            used: info.used,
-            connectors: info.connectors,
-            input_mode: info.input_mode,
-            level: info.level,
-            editable: BTreeSet::new(),
-            settable_modes: Vec::new(),
-        }
-    };
+    let row = |source: KnownSource| source_row(state, source);
     let Some(page) = page else {
         return state
             .sources
@@ -107,7 +183,7 @@ pub fn input_rows(state: &ReceiverState, page: Option<&InputSetupPage>) -> Vec<I
         .iter()
         .filter_map(|entry| {
             let mut row = row(known(&entry.source)?);
-            row.default_name = Some(entry.default_name.clone());
+            row.default_name = entry.default_name.clone();
             row.editable = entry.changeable.clone();
             row.settable_modes = settable(entry.input_modes.iter().cloned());
             Some(row)
@@ -148,12 +224,22 @@ pub enum DraftProblem {
     LevelOutOfRange,
 }
 
-/// What Apply sends, and the edits it leaves out because the receiver changed that value since
-/// the window read it.
+/// What Apply sends, and the edits it leaves out: because the receiver changed that value since
+/// the window read it, or because the last read did not answer it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApplyPlan {
     pub actions: Vec<(FieldKey, Action)>,
     pub stale: Vec<FieldKey>,
+    pub unchecked: Vec<FieldKey>,
+}
+
+/// How a field the user edited compares with the value the edit was made against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SinceRead {
+    Same,
+    Changed,
+    /// The read did not answer the field's list, so whether the receiver changed it is unknown.
+    Unknown,
 }
 
 /// The values read when the window opened (or last applied) and the user's edits on top.
@@ -175,7 +261,7 @@ impl InputDraft {
     /// is shared by no one.
     pub fn shared_with(&self, source: KnownSource, kind: ConnectorKind) -> Vec<KnownSource> {
         let field = InputField::Connector(kind);
-        let connector = match self.value(source, field) {
+        let connector = match self.known_value(source, field) {
             Some(InputValue::Connector(_, connector)) if connector != Connector::Off => connector,
             _ => return Vec::new(),
         };
@@ -184,7 +270,7 @@ impl InputDraft {
             .map(|row| row.source)
             .filter(|other| *other != source)
             .filter(|other| {
-                self.value(*other, field) == Some(InputValue::Connector(kind, connector))
+                self.known_value(*other, field) == Some(InputValue::Connector(kind, connector))
             })
             .collect()
     }
@@ -224,7 +310,7 @@ impl InputDraft {
     pub fn set(&mut self, source: KnownSource, value: InputValue) -> Result<(), DraftProblem> {
         let field = value.field();
         let row = self.base_row(source).ok_or(DraftProblem::NotEditable)?;
-        if !row.editable.contains(&field) {
+        if !row.can_edit(field) {
             return Err(DraftProblem::NotEditable);
         }
         if let InputValue::Level(decibels) = value
@@ -259,33 +345,120 @@ impl InputDraft {
         self.edits.clear();
     }
 
+    /// Whether the receiver changed the field since the read the edit was made against: its
+    /// value in `current` is not the value read. Unknown while `current` has no answer for it.
+    pub fn since_read(&self, (source, field): FieldKey, current: &[InputRow]) -> SinceRead {
+        let Some(now_row) = current.iter().find(|row| row.source == source) else {
+            return SinceRead::Unknown;
+        };
+        if !now_row.is_read(field) {
+            return SinceRead::Unknown;
+        }
+        let read = self.base_row(source).and_then(|row| row.value(field));
+        if read == now_row.value(field) {
+            return SinceRead::Same;
+        }
+        SinceRead::Changed
+    }
+
+    /// The edits carried onto a new read `current`: an edit whose field the receiver did not
+    /// change stays; one the receiver now holds is done; one whose field the read did not answer
+    /// is held, not sent, until a read answers it; any other is dropped. Returns the note of each
+    /// held or dropped edit.
+    pub fn carried_onto(&self, current: &[InputRow]) -> (Self, BTreeMap<FieldKey, InputNote>) {
+        let mut carried = Self::new(current.to_vec());
+        let mut notes = BTreeMap::new();
+        for (key, value) in &self.edits {
+            match self.since_read(*key, current) {
+                SinceRead::Same => {
+                    // An edit the new read no longer allows is dropped with it.
+                    let _ = carried.set(key.0, value.clone());
+                }
+                SinceRead::Unknown => {
+                    carried.hold(self, *key, value.clone());
+                    notes.insert(*key, InputNote::CannotBeChecked);
+                }
+                SinceRead::Changed => {
+                    let now = current
+                        .iter()
+                        .find(|row| row.source == key.0)
+                        .and_then(|row| row.value(key.1));
+                    if !matches_sent(value, now.as_ref()) {
+                        notes.insert(*key, InputNote::ChangedOnReceiver);
+                    }
+                }
+            }
+        }
+        (carried, notes)
+    }
+
+    /// A draft on `current` with only the edits whose field `current` has no answer for.
+    pub fn held_onto(&self, current: &[InputRow]) -> Self {
+        let mut held = Self::new(current.to_vec());
+        for (key, value) in &self.edits {
+            if self.since_read(*key, current) == SinceRead::Unknown {
+                held.hold(self, *key, value.clone());
+            }
+        }
+        held
+    }
+
+    /// Keeps an edit made in `earlier` whose field this draft's read did not answer, against the
+    /// value it was made against, so a later read that answers it can still tell whether the
+    /// receiver changed it meanwhile.
+    fn hold(&mut self, earlier: &Self, (source, field): FieldKey, value: InputValue) {
+        let Some(made_against) = earlier.base_row(source) else {
+            return;
+        };
+        match self.base.iter_mut().find(|row| row.source == source) {
+            Some(row) => row.copy_field(made_against, field),
+            None => {
+                let mut row = made_against.clone();
+                row.unread = every_field().collect();
+                self.base.push(row);
+            }
+        }
+        self.edits.insert((source, field), value);
+    }
+
+    /// The value the window may show as known: the edit, else the value read; `None` for a
+    /// field the read did not answer.
+    fn known_value(&self, source: KnownSource, field: InputField) -> Option<InputValue> {
+        if let Some(edit) = self.edits.get(&(source, field)) {
+            return Some(edit.clone());
+        }
+        let row = self.base_row(source)?;
+        if !row.is_read(field) {
+            return None;
+        }
+        row.value(field)
+    }
+
     /// Sends in a fixed order: names, hiding, connectors, input modes, levels; within a field
     /// in the order of the rows. A field whose value in `current` differs from the value read
-    /// is left out as stale.
+    /// is left out as stale, one `current` has no answer for as unchecked.
     pub fn plan(&self, current: &[InputRow]) -> ApplyPlan {
         let mut keys: Vec<&FieldKey> = self.edits.keys().collect();
         keys.sort_by_key(|(source, field)| (*field, self.row_position(*source)));
         let mut plan = ApplyPlan {
             actions: Vec::new(),
             stale: Vec::new(),
+            unchecked: Vec::new(),
         };
         for key in keys {
             if !self.sends(key, &self.edits[key]) {
                 continue;
             }
-            let (source, field) = *key;
-            let read = self.base_row(source).and_then(|row| row.value(field));
-            let now = current
-                .iter()
-                .find(|row| row.source == source)
-                .and_then(|row| row.value(field));
-            if read != now {
-                plan.stale.push(*key);
-                continue;
+            match self.since_read(*key, current) {
+                SinceRead::Changed => plan.stale.push(*key),
+                SinceRead::Unknown => plan.unchecked.push(*key),
+                SinceRead::Same => {
+                    let (source, _) = *key;
+                    let value = self.edits[key].clone();
+                    plan.actions
+                        .push((*key, Action::SetSourceValue { source, value }));
+                }
             }
-            let value = self.edits[key].clone();
-            plan.actions
-                .push((*key, Action::SetSourceValue { source, value }));
         }
         plan
     }
@@ -293,16 +466,7 @@ impl InputDraft {
     /// The sent fields whose value in `current` is not what was sent.
     pub fn not_taken(sent: &[(FieldKey, Action)], current: &[InputRow]) -> Vec<FieldKey> {
         sent.iter()
-            .filter(|((source, field), action)| {
-                let Action::SetSourceValue { value, .. } = action else {
-                    return false;
-                };
-                let now = current
-                    .iter()
-                    .find(|row| row.source == *source)
-                    .and_then(|row| row.value(*field));
-                !matches_sent(value, now.as_ref())
-            })
+            .filter(|change| !already_holds(change, current))
             .map(|(key, _)| *key)
             .collect()
     }
@@ -324,8 +488,13 @@ impl InputDraft {
 pub enum InputNote {
     NotTaken,
     ChangedOnReceiver,
+    /// The read did not answer the field's list: the edit is kept and not sent until one does.
+    CannotBeChecked,
     /// The read after a name reset still shows a name other than the receiver's own.
     NotReset,
+    /// After a name reset, without the receiver's own name or the name read, nothing tells
+    /// whether this one was reset.
+    ResetUnverifiable,
 }
 
 /// The confirmation the window shows over itself.
@@ -345,6 +514,11 @@ struct Applying {
     /// The frame the last change was handed out in: the app registers it as pending only after
     /// the frame, so "nothing pending" does not mean "answered" yet.
     just_sent: bool,
+    /// The token that makes the apply's changes one history entry.
+    history_batch: Option<u64>,
+    /// Fields an own earlier write of this apply may have moved (`moved_by_write`), each still
+    /// as read when that write went out: a later difference there is not another control's.
+    moved_by_own_write: BTreeSet<FieldKey>,
 }
 
 /// The Inputs window between frames: the draft, the notes of the last Apply or reset and an open
@@ -364,15 +538,16 @@ pub struct InputWindow {
     opened_after: u64,
     /// The read the draft was built from.
     draft_read: Option<u64>,
+    /// History batch tokens of applies that ended; see `take_ended_batches`.
+    ended_batches: Vec<u64>,
 }
 
 impl InputWindow {
     /// A window opened while the model had started `reads_started` reads.
     pub fn opened_after(reads_started: u64) -> Self {
-        Self {
-            opened_after: reads_started,
-            ..Self::default()
-        }
+        let mut window = Self::default();
+        window.read_again(reads_started);
+        window
     }
 
     /// Whether the read numbered `answered` began after this window opened.
@@ -380,23 +555,37 @@ impl InputWindow {
         answered > self.opened_after
     }
 
-    /// Called every frame with the number of the answered read and the rows as the receiver
-    /// reports them now; returns the change to send next. A new read starts the draft again,
-    /// drops the notes and whatever was not sent yet (it was made against other values), and
-    /// checks a reset sent before it.
-    pub fn follow(
+    /// Called every frame, before the window is drawn, with the number of the answered read and
+    /// the rows as the receiver reports them now. A new read ends Apply, drops the notes, keeps
+    /// the edits whose values the receiver did not change (an edit typed before a reconnect
+    /// survives the read after it), holds with a note those whose list it did not answer, marks
+    /// the others, and checks a reset sent before it.
+    pub fn follow(&mut self, answered: u64, current: &[InputRow]) {
+        if self.draft_read == Some(answered) {
+            return;
+        }
+        self.notes.clear();
+        self.unverified_reset = None;
+        let (draft, notes) = match &self.draft {
+            Some(draft) => draft.carried_onto(current),
+            None => (InputDraft::new(current.to_vec()), BTreeMap::new()),
+        };
+        self.notes.extend(notes);
+        self.check_reset(answered, current);
+        self.draft = Some(draft);
+        self.draft_read = Some(answered);
+        self.end_apply();
+    }
+
+    /// Called every frame once the window and its question are handled; returns the change of
+    /// Apply to send next. Nothing new goes out while a question is open: the user may be about
+    /// to stop, and the answer comes first.
+    pub fn advance(
         &mut self,
-        answered: u64,
-        current: Vec<InputRow>,
+        current: &[InputRow],
         is_pending: impl Fn(ControlId) -> bool,
     ) -> Vec<Action> {
-        if self.draft_read != Some(answered) {
-            self.notes.clear();
-            self.unverified_reset = None;
-            self.check_reset(answered, &current);
-            self.draft = Some(InputDraft::new(current));
-            self.draft_read = Some(answered);
-            self.applying = None;
+        if self.question.is_some() {
             return Vec::new();
         }
         let Some(applying) = &mut self.applying else {
@@ -410,17 +599,52 @@ impl InputWindow {
             applying.just_sent = false;
             return Vec::new();
         }
-        if let Some(next) = applying.waiting.pop_front() {
+        // Another control can change a field while an earlier one waits for its answer: each is
+        // compared again right before it goes out, not only when Apply was clicked.
+        while let Some(next) = applying.waiting.pop_front() {
+            let since_read = self
+                .draft
+                .as_ref()
+                .map_or(SinceRead::Same, |draft| draft.since_read(next.0, current));
+            let moved_by_own_write = applying.moved_by_own_write.contains(&next.0);
+            match since_read {
+                // The receiver's own move after this apply's write: the device model lists the
+                // user's value and sends it unless the receiver holds it already.
+                SinceRead::Changed if moved_by_own_write => {}
+                SinceRead::Same => {}
+                SinceRead::Changed => {
+                    self.notes.insert(next.0, InputNote::ChangedOnReceiver);
+                    continue;
+                }
+                SinceRead::Unknown => {
+                    self.notes.insert(next.0, InputNote::CannotBeChecked);
+                    continue;
+                }
+            }
+            let (source, field) = next.0;
+            let moved = moved_by_write(field).map(|moved| (source, moved));
+            let still_as_read = |key: &FieldKey| {
+                self.draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.since_read(*key, current) == SinceRead::Same)
+            };
+            applying
+                .moved_by_own_write
+                .extend(moved.filter(still_as_read));
             let action = next.1.clone();
             applying.sent.push(next);
             applying.just_sent = true;
             return vec![action];
         }
-        for key in InputDraft::not_taken(&applying.sent, &current) {
+        for key in InputDraft::not_taken(&applying.sent, current) {
             self.notes.insert(key, InputNote::NotTaken);
         }
-        self.applying = None;
-        self.draft = Some(InputDraft::new(current));
+        self.end_apply();
+        let held = self.draft.as_ref().map_or_else(
+            || InputDraft::new(current.to_vec()),
+            |draft| draft.held_onto(current),
+        );
+        self.draft = Some(held);
         Vec::new()
     }
 
@@ -429,8 +653,12 @@ impl InputWindow {
     }
 
     /// Whether Apply's next step needs another frame: the app draws only on demand, and only an
-    /// answer from the receiver wakes it, so a step that waits for nothing must ask for one.
+    /// answer from the receiver wakes it, so a step that waits for nothing must ask for one. An
+    /// open question holds the steps until the user answers it.
     pub fn needs_frame(&self, is_pending: impl Fn(ControlId) -> bool) -> bool {
+        if self.question.is_some() {
+            return false;
+        }
         self.applying.as_ref().is_some_and(|applying| {
             let last_pending = applying
                 .sent
@@ -440,27 +668,104 @@ impl InputWindow {
         })
     }
 
-    /// The first change to send; the others follow one by one from `follow`. Edits of values
-    /// the receiver changed meanwhile are dropped with a note.
-    pub fn apply(&mut self, current: &[InputRow]) -> Vec<Action> {
+    /// Starts sending the draft; `advance` hands out its changes one by one, the first in the
+    /// same frame. Edits of values the receiver changed meanwhile are dropped with a note; edits
+    /// of values the read did not answer stay in the draft with a note.
+    pub fn apply(&mut self, current: &[InputRow]) {
         let Some(draft) = &self.draft else {
-            return Vec::new();
+            return;
         };
         let plan = draft.plan(current);
         self.notes.clear();
         for key in &plan.stale {
             self.notes.insert(*key, InputNote::ChangedOnReceiver);
         }
-        let mut waiting: VecDeque<(FieldKey, Action)> = plan.actions.into();
-        let first = waiting.pop_front();
-        let sent: Vec<(FieldKey, Action)> = first.into_iter().collect();
-        let actions = sent.iter().map(|(_, action)| action.clone()).collect();
+        for key in &plan.unchecked {
+            self.notes.insert(*key, InputNote::CannotBeChecked);
+        }
+        self.end_apply();
         self.applying = Some(Applying {
-            waiting,
-            sent,
-            just_sent: true,
+            waiting: plan.actions.into(),
+            sent: Vec::new(),
+            just_sent: false,
+            history_batch: None,
+            moved_by_own_write: BTreeSet::new(),
         });
-        actions
+    }
+
+    /// Whether Apply has a change to send or to report: a change whose value the receiver
+    /// changed meanwhile sends nothing, but Apply drops it with a note. Not while Apply sends,
+    /// offline, with a name that is not valid, or when every change is held because the read
+    /// did not answer its list.
+    pub fn can_apply(&self, current: &[InputRow], online: bool) -> bool {
+        let Some(draft) = &self.draft else {
+            return false;
+        };
+        if self.is_applying() || !online || !draft.problems().is_empty() {
+            return false;
+        }
+        let plan = draft.plan(current);
+        !plan.actions.is_empty() || !plan.stale.is_empty()
+    }
+
+    /// Whether the window may read the receiver again: not while Apply sends, while a question
+    /// waits for its answer, or offline.
+    pub fn can_read_again(&self, online: bool) -> bool {
+        online && !self.is_applying() && self.question.is_none()
+    }
+
+    /// The window starts a read of its own, after `reads_started` reads: only a later answer is
+    /// its own. The draft stays; `follow` carries it onto the answer.
+    pub fn read_again(&mut self, reads_started: u64) {
+        self.opened_after = reads_started;
+    }
+
+    /// The user asked to close: while Apply sends, the Stop question opens, with edits not
+    /// applied the Discard question; returns whether the window closes now.
+    pub fn ask_to_close(&mut self) -> bool {
+        let has_changes = self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.changes_count() > 0);
+        if self.is_applying() {
+            self.question = Some(InputQuestion::Stop);
+            return false;
+        }
+        if has_changes {
+            self.question = Some(InputQuestion::Discard);
+            return false;
+        }
+        true
+    }
+
+    /// The history batch token of the apply in progress, taken from `next_token` the first
+    /// time; `None` while not applying.
+    pub fn history_batch(&mut self, next_token: impl FnOnce() -> u64) -> Option<u64> {
+        let applying = self.applying.as_mut()?;
+        Some(*applying.history_batch.get_or_insert_with(next_token))
+    }
+
+    /// The batch tokens of the applies that ended since the last call. Closed only after the changes
+    /// handed out in the same frame are sent, so these still join them.
+    pub fn take_ended_batches(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.ended_batches)
+    }
+
+    /// Ends the apply in progress and hands its history batch to `take_ended_batches`. What is
+    /// sent stays on its way.
+    pub fn end_apply(&mut self) {
+        let batch = self
+            .applying
+            .take()
+            .and_then(|applying| applying.history_batch);
+        self.ended_batches.extend(batch);
+    }
+
+    /// The window closed: Apply ends and no question outlives it. A confirmed Discard or Stop
+    /// closes with its question still set.
+    pub fn close(&mut self) {
+        self.question = None;
+        self.end_apply();
     }
 
     /// A reset was sent after the model had started `reads_started` reads; the next read
@@ -486,7 +791,10 @@ impl InputWindow {
             return;
         }
         for row in current {
-            let (Some(name), Some(default)) = (&row.name, &row.default_name) else {
+            let name = row.name.as_ref().filter(|_| row.is_read(InputField::Name));
+            let (Some(name), Some(default)) = (name, &row.default_name) else {
+                self.notes
+                    .insert((row.source, InputField::Name), InputNote::ResetUnverifiable);
                 continue;
             };
             if name.trim() != default.trim() {
@@ -504,11 +812,53 @@ impl InputWindow {
     }
 }
 
+/// Whether `current` already holds the value of the change `(key, action)`; an action without
+/// a source value has nothing to compare.
+fn already_holds((key, action): &(FieldKey, Action), current: &[InputRow]) -> bool {
+    let Action::SetSourceValue { value, .. } = action else {
+        return true;
+    };
+    let now = current
+        .iter()
+        .find(|row| row.source == key.0)
+        .and_then(|row| row.value(key.1));
+    matches_sent(value, now.as_ref())
+}
+
 /// A name is compared trimmed: the receiver pads it with spaces.
 fn matches_sent(sent: &InputValue, now: Option<&InputValue>) -> bool {
     match (sent, now) {
         (InputValue::Name(typed), Some(InputValue::Name(name))) => typed.trim() == name,
         _ => Some(sent) == now,
+    }
+}
+
+/// The history's name for a factory reset.
+pub fn reset_history_text(defaults: InputDefaults) -> Text {
+    match defaults {
+        InputDefaults::Names => Text::HistoryNamesResetRequested,
+        InputDefaults::Assignment => Text::HistoryConnectorsResetRequested,
+    }
+}
+
+/// Written out ("Optical 2", not the receiver's "OP2"). "None" for no connector, so it cannot
+/// be taken for a value not read yet (`UNKNOWN_VALUE`).
+pub fn connector_text(language: Language, connector: Connector) -> String {
+    let (kind, number) = match connector {
+        Connector::Off => return tr(language, Text::InputsNoConnector).to_owned(),
+        Connector::Hdmi(number) => (Text::InputsHdmi, number),
+        Connector::Coaxial(number) => (Text::ConnectorCoaxial, number),
+        Connector::Optical(number) => (Text::ConnectorOptical, number),
+        Connector::Analog(number) => (Text::InputsAnalog, number),
+    };
+    format!("{} {number}", tr(language, kind))
+}
+
+pub fn column_text(kind: ConnectorKind) -> Text {
+    match kind {
+        ConnectorKind::Hdmi => Text::InputsHdmi,
+        ConnectorKind::Digital => Text::InputsDigital,
+        ConnectorKind::Analog => Text::InputsAnalog,
     }
 }
 
@@ -554,7 +904,7 @@ mod tests {
     fn page() -> InputSetupPage {
         let entry = |source: KnownSource| InputPageSource {
             source: Source::Known(source),
-            default_name: source.token().to_owned(),
+            default_name: Some(source.token().to_owned()),
             changeable: BTreeSet::from([
                 InputField::Name,
                 InputField::Usage,
@@ -773,20 +1123,449 @@ mod tests {
     fn apply_asks_for_frames_only_while_nothing_is_pending() {
         let rows = || input_rows(&state(), Some(&page()));
         let mut window = InputWindow::opened_after(0);
-        let _ = window.follow(1, rows(), |_| false);
+        window.follow(1, &rows());
         assert!(!window.needs_frame(|_| false), "not applying");
         if let Some(draft) = window.draft.as_mut() {
             draft.set(AUX2, InputValue::Level(2)).unwrap();
         }
-        let sent = window.apply(&rows());
+        window.apply(&rows());
+        let sent = window.advance(&rows(), |_| false);
         assert_eq!(sent.len(), 1);
         assert!(
             window.needs_frame(|_| true),
             "the frame it was handed out in"
         );
-        let _ = window.follow(1, rows(), |_| true);
+        let _ = window.advance(&rows(), |_| true);
         assert!(!window.needs_frame(|_| true), "waiting for the answer");
         assert!(window.needs_frame(|_| false), "answered");
+    }
+
+    #[test]
+    fn an_apply_hands_its_history_batch_over_once_answered() {
+        const BATCH: u64 = 7;
+        let rows = || input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &rows());
+        assert_eq!(window.history_batch(|| BATCH), None, "not applying");
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        window.apply(&rows());
+        assert_eq!(window.history_batch(|| BATCH), Some(BATCH));
+        assert_eq!(
+            window.history_batch(|| BATCH + 1),
+            Some(BATCH),
+            "opened once"
+        );
+        assert_eq!(window.advance(&rows(), |_| false).len(), 1);
+        let _ = window.advance(&rows(), |_| true);
+        let _ = window.advance(&rows(), |_| true);
+        assert!(window.take_ended_batches().is_empty(), "still unanswered");
+        let _ = window.advance(&rows(), |_| false);
+        assert_eq!(window.take_ended_batches(), vec![BATCH]);
+        assert!(window.take_ended_batches().is_empty(), "handed over once");
+    }
+
+    #[test]
+    fn closing_the_window_ends_its_apply() {
+        const BATCH: u64 = 7;
+        let rows = || input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &rows());
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        window.apply(&rows());
+        let _ = window.history_batch(|| BATCH);
+        window.end_apply();
+        assert!(!window.is_applying());
+        assert_eq!(window.take_ended_batches(), vec![BATCH]);
+    }
+
+    /// A window that applies new levels for AUX2 and CD and handed out the first, which the
+    /// receiver answered.
+    fn applying_two_levels() -> InputWindow {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &rows);
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+            draft.set(CD, InputValue::Level(2)).unwrap();
+        }
+        window.apply(&rows);
+        assert_eq!(window.advance(&rows, |_| false).len(), 1);
+        let _ = window.advance(&rows, |_| false);
+        window
+    }
+
+    /// The Stop question holds the next change, and asks for no frames, until it is answered;
+    /// "Wait" lets it go out.
+    #[test]
+    fn the_stop_question_holds_the_next_change() {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = applying_two_levels();
+        assert!(!window.ask_to_close(), "Stop is asked first");
+        assert_eq!(window.question, Some(InputQuestion::Stop));
+        assert!(window.advance(&rows, |_| false).is_empty());
+        assert!(!window.needs_frame(|_| false));
+        window.question = None;
+        assert!(window.needs_frame(|_| false));
+        assert_eq!(
+            window.advance(&rows, |_| false).len(),
+            1,
+            "the rest goes out"
+        );
+    }
+
+    /// Stop sends nothing more, also once the question is gone.
+    #[test]
+    fn stop_sends_nothing_more() {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = applying_two_levels();
+        assert!(!window.ask_to_close());
+        window.stop();
+        window.question = None;
+        assert!(window.advance(&rows, |_| false).is_empty());
+    }
+
+    #[test]
+    fn closing_asks_only_with_edits_or_while_applying() {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &rows);
+        assert!(window.ask_to_close(), "nothing to lose");
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        assert!(!window.ask_to_close());
+        assert_eq!(window.question, Some(InputQuestion::Discard));
+    }
+
+    #[test]
+    fn closing_leaves_no_question_and_ends_apply() {
+        let mut window = applying_two_levels();
+        assert!(!window.ask_to_close());
+        window.stop();
+        window.close();
+        assert_eq!(window.question, None);
+        assert!(!window.is_applying());
+    }
+
+    fn set_aux2(value: InputValue) -> Action {
+        Action::SetSourceValue {
+            source: AUX2,
+            value,
+        }
+    }
+
+    fn hdmi(connector: Connector) -> InputValue {
+        InputValue::Connector(ConnectorKind::Hdmi, connector)
+    }
+
+    /// The mode the receiver gives a source whose HDMI connector it lost (probe 2026-12-11).
+    fn moved_mode() -> SourceInputMode {
+        SourceInputMode::Other("ANA".to_owned())
+    }
+
+    /// A window that applies `edits` from the test state; the receiver answers every change.
+    fn applying(edits: &[(KnownSource, InputValue)]) -> InputWindow {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &rows);
+        if let Some(draft) = window.draft.as_mut() {
+            for (source, value) in edits {
+                draft.set(*source, value.clone()).unwrap();
+            }
+        }
+        window.apply(&rows);
+        window
+    }
+
+    /// Hands out Apply's next change against `now`, after the frame its predecessor went out in.
+    fn next_change(window: &mut InputWindow, now: &ReceiverState) -> Vec<Action> {
+        let rows = input_rows(now, Some(&page()));
+        let _ = window.advance(&rows, |_| false);
+        window.advance(&rows, |_| false)
+    }
+
+    /// Taking AUX2's HDMI connector away made the receiver move AUX2's input mode by itself;
+    /// Apply then skipped the user's own mode as changed on the receiver.
+    #[test]
+    fn a_connector_and_mode_of_one_source_are_both_sent_and_nothing_is_marked() {
+        let mode = InputValue::InputMode(SourceInputMode::Hdmi);
+        let mut window = applying(&[(AUX2, hdmi(Connector::Off)), (AUX2, mode.clone())]);
+        let rows = input_rows(&state(), Some(&page()));
+        assert_eq!(
+            window.advance(&rows, |_| false),
+            [set_aux2(hdmi(Connector::Off))],
+            "the connector first"
+        );
+        let mut now = state();
+        let aux2 = source_mut(&mut now, AUX2);
+        aux2.connectors.insert(ConnectorKind::Hdmi, Connector::Off);
+        aux2.input_mode = Some(moved_mode());
+        assert_eq!(next_change(&mut window, &now), [set_aux2(mode)]);
+        source_mut(&mut now, AUX2).input_mode = Some(SourceInputMode::Hdmi);
+        assert!(next_change(&mut window, &now).is_empty());
+        assert!(!window.is_applying());
+        assert!(window.notes.is_empty(), "{:?}", window.notes);
+    }
+
+    /// After the apply's own connector the receiver may already hold the mode the user chose.
+    /// Apply dropped that mode, so the history never listed it and its undo lost the mode the
+    /// source had before; the model decides whether it goes out and lists it either way.
+    #[test]
+    fn a_mode_the_receiver_took_on_after_the_own_connector_still_goes_to_the_model() {
+        let mode = InputValue::InputMode(SourceInputMode::Hdmi);
+        let mut window = applying(&[(AUX2, hdmi(Connector::Off)), (AUX2, mode.clone())]);
+        let rows = input_rows(&state(), Some(&page()));
+        assert_eq!(window.advance(&rows, |_| false).len(), 1, "the connector");
+        let mut now = state();
+        let aux2 = source_mut(&mut now, AUX2);
+        aux2.connectors.insert(ConnectorKind::Hdmi, Connector::Off);
+        aux2.input_mode = Some(SourceInputMode::Hdmi);
+        assert_eq!(next_change(&mut window, &now), [set_aux2(mode)]);
+        assert!(next_change(&mut window, &now).is_empty());
+        assert!(!window.is_applying());
+        assert!(window.notes.is_empty(), "{:?}", window.notes);
+    }
+
+    /// Another control changing an input mode stays a change on the receiver, unless this
+    /// apply's own connector write of that source came first and found the mode unchanged.
+    #[test]
+    fn an_input_mode_changed_by_another_control_during_apply_is_still_skipped() {
+        let mode = InputValue::InputMode(SourceInputMode::Hdmi);
+        let changed_on_receiver =
+            BTreeMap::from([((AUX2, InputField::InputMode), InputNote::ChangedOnReceiver)]);
+
+        // No connector of AUX2 in the apply: CD's connector goes first.
+        let mut window = applying(&[(CD, hdmi(Connector::Hdmi(1))), (AUX2, mode.clone())]);
+        let rows = input_rows(&state(), Some(&page()));
+        assert_eq!(window.advance(&rows, |_| false).len(), 1, "CD's connector");
+        let mut now = state();
+        source_mut(&mut now, CD)
+            .connectors
+            .insert(ConnectorKind::Hdmi, Connector::Hdmi(1));
+        source_mut(&mut now, AUX2).input_mode = Some(moved_mode());
+        assert!(next_change(&mut window, &now).is_empty(), "not sent");
+        assert_eq!(window.notes, changed_on_receiver);
+
+        // The mode changed before the apply's own connector of AUX2 went out.
+        let mut window = applying(&[
+            (CD, InputValue::Name("Player".to_owned())),
+            (AUX2, hdmi(Connector::Off)),
+            (AUX2, mode),
+        ]);
+        assert_eq!(window.advance(&rows, |_| false).len(), 1, "CD's name");
+        let mut now = state();
+        source_mut(&mut now, CD).name = Some("Player".to_owned());
+        source_mut(&mut now, AUX2).input_mode = Some(SourceInputMode::Earc);
+        assert_eq!(
+            next_change(&mut window, &now),
+            [set_aux2(hdmi(Connector::Off))]
+        );
+        source_mut(&mut now, AUX2)
+            .connectors
+            .insert(ConnectorKind::Hdmi, Connector::Off);
+        assert!(next_change(&mut window, &now).is_empty(), "not sent");
+        assert_eq!(window.notes, changed_on_receiver);
+    }
+
+    /// The rows of a read that left `unanswered` unanswered.
+    fn rows_without(state: &ReceiverState, unanswered: &[QueryTarget]) -> Vec<InputRow> {
+        let read = InputSetupRead {
+            page: Some(page()),
+            answered: denon_core::SOURCE_SETUP_LISTS
+                .into_iter()
+                .filter(|list| !unanswered.contains(list))
+                .collect(),
+        };
+        read_rows(state, &read)
+    }
+
+    #[test]
+    fn a_partly_answered_read_marks_the_fields_of_its_unanswered_lists_only() {
+        let rows = rows_without(&state(), &[QueryTarget::SourceLevels]);
+        assert!(
+            rows.iter()
+                .all(|row| row.unread == BTreeSet::from([InputField::Level]))
+        );
+        let mut draft = InputDraft::new(rows);
+        assert_eq!(
+            draft.set(AUX2, InputValue::Level(2)),
+            Err(DraftProblem::NotEditable)
+        );
+        assert!(draft.set(AUX2, InputValue::Used(false)).is_ok());
+        let full = rows_without(&state(), &[]);
+        assert!(full.iter().all(|row| row.unread.is_empty()), "all answered");
+        assert_eq!(full, input_rows(&state(), Some(&page())));
+    }
+
+    /// A window with a level edit for AUX2, then a read that left the levels unanswered and,
+    /// as after a reconnect, without the levels.
+    fn held_level() -> InputWindow {
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &input_rows(&state(), Some(&page())));
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        let mut emptied = state();
+        for info in emptied.sources.values_mut() {
+            info.level = None;
+        }
+        window.follow(2, &rows_without(&emptied, &[QueryTarget::SourceLevels]));
+        window
+    }
+
+    #[test]
+    fn an_edit_of_an_unanswered_list_is_held_with_a_note_and_not_sent() {
+        let mut window = held_level();
+        assert_eq!(
+            window.notes,
+            BTreeMap::from([((AUX2, InputField::Level), InputNote::CannotBeChecked)])
+        );
+        let draft = window.draft.as_ref().expect("a draft");
+        assert_eq!(draft.changes_count(), 1);
+        let mut emptied = state();
+        for info in emptied.sources.values_mut() {
+            info.level = None;
+        }
+        let current = rows_without(&emptied, &[QueryTarget::SourceLevels]);
+        assert_eq!(draft.plan(&current).unchecked, [(AUX2, InputField::Level)]);
+        window.apply(&current);
+        assert!(window.advance(&current, |_| false).is_empty(), "not sent");
+        assert!(!window.is_applying());
+        assert_eq!(
+            window.draft.as_ref().map(InputDraft::changes_count),
+            Some(1),
+            "still held after Apply"
+        );
+    }
+
+    /// Apply is offered while it sends a change or reports one the receiver made meanwhile,
+    /// not when every change is held.
+    #[test]
+    fn apply_is_offered_only_with_a_change_to_send_or_report() {
+        let window = held_level();
+        let mut emptied = state();
+        for info in emptied.sources.values_mut() {
+            info.level = None;
+        }
+        let held = rows_without(&emptied, &[QueryTarget::SourceLevels]);
+        assert!(!window.can_apply(&held, true), "every change held");
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = applying(&[]);
+        window.end_apply();
+        assert!(!window.can_apply(&rows, true), "no change");
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        assert!(window.can_apply(&rows, true));
+        assert!(!window.can_apply(&rows, false), "offline");
+        let mut changed = state();
+        source_mut(&mut changed, AUX2).level = Some(-4);
+        let changed = input_rows(&changed, Some(&page()));
+        assert!(window.can_apply(&changed, true), "reports the change");
+    }
+
+    /// The button's own read replaces what the window shows, but not its draft.
+    #[test]
+    fn read_again_owns_only_newer_answers_and_keeps_the_draft() {
+        let mut window = held_level();
+        assert!(window.owns(2));
+        window.read_again(2);
+        assert!(!window.owns(2), "the old answer is not the new read's");
+        assert!(window.owns(3));
+        assert_eq!(
+            window.draft.as_ref().map(InputDraft::changes_count),
+            Some(1),
+            "draft kept"
+        );
+        window.follow(3, &input_rows(&state(), Some(&page())));
+        let draft = window.draft.as_ref().expect("a draft");
+        assert_eq!(
+            draft
+                .plan(&input_rows(&state(), Some(&page())))
+                .actions
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn read_again_is_off_while_applying_asking_or_offline() {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &rows);
+        assert!(window.can_read_again(true));
+        assert!(!window.can_read_again(false), "offline");
+        window.question = Some(InputQuestion::Discard);
+        assert!(!window.can_read_again(true), "question open");
+        window.question = None;
+        let window = applying(&[(AUX2, InputValue::Level(2))]);
+        assert!(!window.can_read_again(true), "applying");
+    }
+
+    #[test]
+    fn a_held_edit_is_checked_against_the_value_it_was_made_against() {
+        let mut window = held_level();
+        window.follow(3, &input_rows(&state(), Some(&page())));
+        assert!(window.notes.is_empty(), "{:?}", window.notes);
+        let draft = window.draft.as_ref().expect("a draft");
+        assert_eq!(
+            draft
+                .plan(&input_rows(&state(), Some(&page())))
+                .actions
+                .len(),
+            1
+        );
+        let mut window = held_level();
+        let mut changed = state();
+        source_mut(&mut changed, AUX2).level = Some(-4);
+        window.follow(3, &input_rows(&changed, Some(&page())));
+        assert_eq!(
+            window.notes,
+            BTreeMap::from([((AUX2, InputField::Level), InputNote::ChangedOnReceiver)])
+        );
+        assert_eq!(
+            window.draft.as_ref().map(InputDraft::changes_count),
+            Some(0)
+        );
+    }
+
+    /// A read without the names and without the page lists no source: the edit of one is held
+    /// on the row it was made on, every field of it unread.
+    #[test]
+    fn an_edit_of_a_source_the_read_did_not_list_is_held() {
+        let mut window = InputWindow::opened_after(0);
+        window.follow(1, &input_rows(&state(), None));
+        if let Some(draft) = window.draft.as_mut() {
+            draft.set(AUX2, InputValue::Level(2)).unwrap();
+        }
+        window.follow(2, &[]);
+        assert_eq!(
+            window.notes,
+            BTreeMap::from([((AUX2, InputField::Level), InputNote::CannotBeChecked)])
+        );
+        let draft = window.draft.as_ref().expect("a draft");
+        assert_eq!(draft.rows().len(), 1);
+        assert!(!draft.rows()[0].is_read(InputField::Name));
+    }
+
+    /// An unread connector is not known: it names no other source as sharing it.
+    #[test]
+    fn an_unread_connector_is_shared_with_no_one() {
+        let mut both_on_one = state();
+        source_mut(&mut both_on_one, AUX2)
+            .connectors
+            .insert(ConnectorKind::Hdmi, Connector::Hdmi(1));
+        let read = InputDraft::new(rows_without(&both_on_one, &[]));
+        assert_eq!(read.shared_with(SAT, ConnectorKind::Hdmi), [AUX2]);
+        let unread = InputDraft::new(rows_without(
+            &both_on_one,
+            &[QueryTarget::SourceConnectors(ConnectorKind::Hdmi)],
+        ));
+        assert!(unread.shared_with(SAT, ConnectorKind::Hdmi).is_empty());
     }
 
     /// The receiver's names as the page gives them, with AUX2 renamed to "Player".
@@ -800,7 +1579,7 @@ mod tests {
     /// A window that has its draft from read 1 and sent the reset after it.
     fn reset_window(defaults: InputDefaults) -> InputWindow {
         let mut window = InputWindow::opened_after(0);
-        let _ = window.follow(1, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(1, &input_rows(&renamed(), Some(&page())));
         window.reset_sent(defaults, 1);
         window
     }
@@ -809,7 +1588,7 @@ mod tests {
     #[test]
     fn an_ignored_name_reset_is_reported() {
         let mut window = reset_window(InputDefaults::Names);
-        let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(2, &input_rows(&renamed(), Some(&page())));
         assert_eq!(
             window.notes,
             BTreeMap::from([((AUX2, InputField::Name), InputNote::NotReset)])
@@ -821,10 +1600,10 @@ mod tests {
         let mut state = renamed();
         source_mut(&mut state, CD).name = Some("Turntable".to_owned());
         let mut window = InputWindow::opened_after(0);
-        let _ = window.follow(1, input_rows(&state, Some(&page())), |_| false);
+        window.follow(1, &input_rows(&state, Some(&page())));
         window.reset_sent(InputDefaults::Names, 1);
         source_mut(&mut state, CD).name = Some(CD.token().to_owned());
-        let _ = window.follow(2, input_rows(&state, Some(&page())), |_| false);
+        window.follow(2, &input_rows(&state, Some(&page())));
         assert_eq!(
             window.notes,
             BTreeMap::from([((AUX2, InputField::Name), InputNote::NotReset)])
@@ -836,7 +1615,7 @@ mod tests {
         let mut window = reset_window(InputDefaults::Names);
         let mut state = renamed();
         source_mut(&mut state, AUX2).name = Some(format!("{:<16}", AUX2.token()));
-        let _ = window.follow(2, input_rows(&state, Some(&page())), |_| false);
+        window.follow(2, &input_rows(&state, Some(&page())));
         assert!(window.notes.is_empty(), "{:?}", window.notes);
         assert_eq!(window.unverified_reset, None);
     }
@@ -845,11 +1624,11 @@ mod tests {
     #[test]
     fn only_the_read_after_the_reset_is_checked() {
         let mut window = reset_window(InputDefaults::Names);
-        let _ = window.follow(1, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(1, &input_rows(&renamed(), Some(&page())));
         assert!(window.notes.is_empty());
-        let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(2, &input_rows(&renamed(), Some(&page())));
         assert_eq!(window.notes.len(), 1);
-        let _ = window.follow(3, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(3, &input_rows(&renamed(), Some(&page())));
         assert!(window.notes.is_empty(), "checked once");
     }
 
@@ -858,19 +1637,36 @@ mod tests {
     #[test]
     fn a_name_reset_without_the_page_is_reported_as_unverified() {
         let mut window = reset_window(InputDefaults::Names);
-        let _ = window.follow(2, input_rows(&renamed(), None), |_| false);
+        window.follow(2, &input_rows(&renamed(), None));
         assert!(window.notes.is_empty());
         assert_eq!(window.unverified_reset, Some(InputDefaults::Names));
+    }
+
+    /// The read after a name reset left the names unanswered: the names known before were taken
+    /// as the receiver's answer and marked "not reset".
+    #[test]
+    fn a_name_reset_whose_read_left_the_names_unanswered_is_not_checked() {
+        let mut window = reset_window(InputDefaults::Names);
+        window.follow(2, &rows_without(&renamed(), &[QueryTarget::SourceNames]));
+        assert!(
+            window
+                .notes
+                .values()
+                .all(|note| *note == InputNote::ResetUnverifiable),
+            "{:?}",
+            window.notes
+        );
+        assert_eq!(window.notes.len(), 3);
     }
 
     /// The factory connectors are not known, so the read after the reset cannot confirm it.
     #[test]
     fn an_assignment_reset_is_reported_as_unverified() {
         let mut window = reset_window(InputDefaults::Assignment);
-        let _ = window.follow(2, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(2, &input_rows(&renamed(), Some(&page())));
         assert_eq!(window.unverified_reset, Some(InputDefaults::Assignment));
         assert!(window.notes.is_empty());
-        let _ = window.follow(3, input_rows(&renamed(), Some(&page())), |_| false);
+        window.follow(3, &input_rows(&renamed(), Some(&page())));
         assert_eq!(window.unverified_reset, None, "until the next read");
     }
 }

@@ -3,7 +3,7 @@
 //! (`model::inputs`) and reports what the user asked for.
 
 use denon_core::{
-    Connector, ConnectorKind, InputDefaults, InputField, InputSetupPage, SOURCE_LEVEL_DECIBELS,
+    ConnectorKind, InputDefaults, InputField, InputSetupPage, SOURCE_LEVEL_DECIBELS,
     SourceInputMode, SourceNameProblem,
 };
 use eframe::egui::{
@@ -17,7 +17,7 @@ use crate::model::action::Action;
 use crate::model::device::{DeviceModel, InputSetupDetails};
 use crate::model::inputs::{
     DraftProblem, FieldKey, InputDraft, InputNote, InputQuestion, InputRow, InputValue,
-    InputWindow, input_rows, shown_columns,
+    InputWindow, column_text, connector_text, read_rows, shown_columns,
 };
 use crate::text::{Language, Text, tr};
 
@@ -37,6 +37,8 @@ const EDITED_STROKE_MARGIN: f32 = 1.0;
 /// What the window reports for one frame.
 pub struct InputsResponse {
     pub closed: bool,
+    /// The window started a read of its own; the app reads the receiver for it.
+    pub read_again: bool,
     pub actions: Vec<Action>,
     pub defaults: Option<InputDefaults>,
 }
@@ -50,6 +52,7 @@ pub fn show(
 ) -> InputsResponse {
     let mut response = InputsResponse {
         closed: false,
+        read_again: false,
         actions: Vec::new(),
         defaults: None,
     };
@@ -61,21 +64,16 @@ pub fn show(
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(MODAL_WIDTH.min(room.x));
-            content(ui, language, model, window, room.y, &mut response)
+            content(ui, language, model, window, room.y)
         });
-    let asked_to_close = modal.inner || modal.should_close();
-    if asked_to_close {
-        let has_changes = window
-            .draft
-            .as_ref()
-            .is_some_and(|draft| draft.changes_count() > 0);
-        if window.is_applying() {
-            window.question = Some(InputQuestion::Stop);
-        } else if has_changes {
-            window.question = Some(InputQuestion::Discard);
-        } else {
-            response.closed = true;
-        }
+    let should_close = modal.should_close();
+    let drawn = modal.inner;
+    if drawn.close_asked || should_close {
+        response.closed = window.ask_to_close();
+    }
+    if drawn.read_again && !response.closed && window.can_read_again(model.can_control()) {
+        window.read_again(model.input_setup_reads());
+        response.read_again = true;
     }
     // A reset asked for while online is not confirmed once the receiver is unreachable.
     let reset_asked = matches!(window.question, Some(InputQuestion::Defaults(_)));
@@ -86,19 +84,40 @@ pub fn show(
     if let Some(defaults) = response.defaults {
         window.reset_sent(defaults, model.input_setup_reads());
     }
+    // Only after the close request and the question: a Stop asked or confirmed in this frame
+    // comes before the next change.
+    let Some(current) = drawn.current.filter(|_| !response.closed) else {
+        return response;
+    };
+    let is_pending = |control| model.pending().is_pending(control);
+    response.actions = window.advance(&current, is_pending);
+    if window.needs_frame(is_pending) {
+        ctx.request_repaint();
+    }
     response
 }
 
-/// The receiver's name, its sources, their notes and the buttons. Returns whether the user asked
-/// to close.
+/// What the window's content reports for one frame.
+struct Drawn {
+    close_asked: bool,
+    read_again: bool,
+    /// The rows as the receiver reports them, once the window's own read answered.
+    current: Option<Vec<InputRow>>,
+}
+
+/// The receiver's name, its sources, their notes and the buttons.
 fn content(
     ui: &mut Ui,
     language: Language,
     model: &DeviceModel,
     window: &mut InputWindow,
     height: f32,
-    response: &mut InputsResponse,
-) -> bool {
+) -> Drawn {
+    let without_rows = |close_asked| Drawn {
+        close_asked,
+        read_again: false,
+        current: None,
+    };
     let top = ui.min_rect().top();
     ui.strong(&model.name);
     ui.add_space(SECTION_GAP);
@@ -107,22 +126,16 @@ fn content(
         Some(InputSetupDetails::Read(read)) if own => read,
         Some(InputSetupDetails::Failed) if own => {
             ui.label(tr(language, Text::InputsUnavailable));
-            return close_button(ui, language);
+            return without_rows(close_button(ui, language));
         }
         _ => {
             ui.label(tr(language, Text::InputsReading));
-            return close_button(ui, language);
+            return without_rows(close_button(ui, language));
         }
     };
     let page = read.page.as_ref();
-    let current = input_rows(&model.state, page);
-    let next = window.follow(model.input_setup_answered(), current.clone(), |control| {
-        model.pending().is_pending(control)
-    });
-    response.actions.extend(next);
-    if window.needs_frame(|control| model.pending().is_pending(control)) {
-        ui.ctx().request_repaint();
-    }
+    let current = read_rows(&model.state, read);
+    window.follow(model.input_setup_answered(), &current);
     if page.is_none() {
         notice_line(ui, tr(language, Text::InputsNoPage));
     }
@@ -159,11 +172,15 @@ fn content(
         });
     ui.add_space(SECTION_GAP);
     let online = model.can_control();
-    let close = footer(ui, language, page, online, &current, window, response);
+    let asked = footer(ui, language, page, online, &current, window);
     let whole = ui.min_rect().bottom() - top;
     let others = whole - list.inner_rect.height();
     ui.data_mut(|data| data.insert_temp(others_id, others));
-    close
+    Drawn {
+        close_asked: asked.close,
+        read_again: asked.read_again,
+        current: Some(current),
+    }
 }
 
 fn close_button(ui: &mut Ui, language: Language) -> bool {
@@ -220,14 +237,6 @@ fn window_notes(
         .collect()
 }
 
-fn column_text(kind: ConnectorKind) -> Text {
-    match kind {
-        ConnectorKind::Hdmi => Text::InputsHdmi,
-        ConnectorKind::Digital => Text::InputsDigital,
-        ConnectorKind::Analog => Text::InputsAnalog,
-    }
-}
-
 fn field_label(language: Language, source: &str, text: Text) -> String {
     format!("{source} {}", tr(language, text))
 }
@@ -251,6 +260,30 @@ fn labelled(response: Response, kind: Role, enabled: bool, label: &str) -> Respo
     response
 }
 
+/// A field whose list the read did not answer: greyed "not read" in place of the value known
+/// before, and not editable. Returns whether the field is such a one.
+fn unread_cell(
+    ui: &mut Ui,
+    language: Language,
+    draft: &InputDraft,
+    row: &InputRow,
+    field: InputField,
+    name: &str,
+) -> bool {
+    if row.is_read(field) {
+        return false;
+    }
+    let marker = tr(language, Text::SetupNotRead);
+    let response = ui.add_enabled(false, egui::Label::new(marker));
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::Cell, false, name);
+        info.current_text_value = Some(marker.to_owned());
+        info
+    });
+    mark_edited(ui, &response, draft.is_edited(row.source, field));
+    true
+}
+
 fn name_cell(
     ui: &mut Ui,
     language: Language,
@@ -259,7 +292,11 @@ fn name_cell(
     label: &str,
     page: Option<&InputSetupPage>,
 ) {
-    let editable = row.editable.contains(&InputField::Name);
+    let field_name = field_label(language, label, Text::InputsName);
+    if unread_cell(ui, language, draft, row, InputField::Name, &field_name) {
+        return;
+    }
+    let editable = row.can_edit(InputField::Name);
     let mut text = match draft.value(row.source, InputField::Name) {
         Some(InputValue::Name(name)) => name,
         _ => String::new(),
@@ -272,12 +309,7 @@ fn name_cell(
     let response = ui
         .add_enabled_ui(editable, |ui| ui.add_sized(size, field))
         .inner;
-    let response = labelled(
-        response,
-        Role::TextInput,
-        editable,
-        &field_label(language, label, Text::InputsName),
-    );
+    let response = labelled(response, Role::TextInput, editable, &field_name);
     if response.changed() {
         let _ = draft.set(row.source, InputValue::Name(text));
     }
@@ -294,6 +326,10 @@ fn connector_cell(
     page: Option<&InputSetupPage>,
 ) {
     let field = InputField::Connector(kind);
+    let name = field_label(language, label, column_text(kind));
+    if unread_cell(ui, language, draft, row, field, &name) {
+        return;
+    }
     let current = match draft.value(row.source, field) {
         Some(InputValue::Connector(_, connector)) => Some(connector),
         _ => None,
@@ -306,11 +342,10 @@ fn connector_cell(
         .and_then(|page| page.choices.get(&kind))
         .cloned()
         .unwrap_or_default();
-    if !row.editable.contains(&field) || choices.is_empty() {
+    if !row.can_edit(field) || choices.is_empty() {
         ui.label(text);
         return;
     }
-    let name = field_label(language, label, column_text(kind));
     let mut chosen = None;
     let inner = ComboBox::from_id_salt((MODAL_ID, row.source.token(), kind))
         .selected_text(&text)
@@ -333,20 +368,11 @@ fn connector_cell(
     mark_edited(ui, &response, draft.is_edited(row.source, field));
 }
 
-/// Written out ("Optical 2", not the receiver's "OP2"). "None" for no connector, so it cannot
-/// be taken for a value not read yet (`UNKNOWN_VALUE`).
-fn connector_text(language: Language, connector: Connector) -> String {
-    let (kind, number) = match connector {
-        Connector::Off => return tr(language, Text::InputsNoConnector).to_owned(),
-        Connector::Hdmi(number) => (Text::InputsHdmi, number),
-        Connector::Coaxial(number) => (Text::ConnectorCoaxial, number),
-        Connector::Optical(number) => (Text::ConnectorOptical, number),
-        Connector::Analog(number) => (Text::InputsAnalog, number),
-    };
-    format!("{} {number}", tr(language, kind))
-}
-
 fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &InputRow, label: &str) {
+    let name = field_label(language, label, Text::InputsMode);
+    if unread_cell(ui, language, draft, row, InputField::InputMode, &name) {
+        return;
+    }
     let current = match draft.value(row.source, InputField::InputMode) {
         Some(InputValue::InputMode(mode)) => Some(mode),
         _ => None,
@@ -354,7 +380,7 @@ fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &Inpu
     let text = current
         .as_ref()
         .map_or_else(|| UNKNOWN_VALUE.to_owned(), SourceInputMode::to_string);
-    let can_choose = row.editable.contains(&InputField::InputMode)
+    let can_choose = row.can_edit(InputField::InputMode)
         && !row.settable_modes.is_empty()
         && current.as_ref().is_some_and(SourceInputMode::is_settable);
     if !can_choose {
@@ -373,7 +399,6 @@ fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &Inpu
                 }
             }
         });
-    let name = field_label(language, label, Text::InputsMode);
     let response = labelled(inner.response, Role::ComboBox, true, &name);
     if let Some(mode) = chosen {
         let _ = draft.set(row.source, InputValue::InputMode(mode));
@@ -386,13 +411,16 @@ fn mode_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &Inpu
 }
 
 fn show_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &InputRow, label: &str) {
-    let editable = row.editable.contains(&InputField::Usage);
+    let name = field_label(language, label, Text::InputsShow);
+    if unread_cell(ui, language, draft, row, InputField::Usage, &name) {
+        return;
+    }
+    let editable = row.can_edit(InputField::Usage);
     let mut shown = matches!(
         draft.value(row.source, InputField::Usage),
         Some(InputValue::Used(true))
     );
     let response = ui.add_enabled(editable, egui::Checkbox::without_text(&mut shown));
-    let name = field_label(language, label, Text::InputsShow);
     let response = labelled(response, Role::CheckBox, editable, &name);
     if response.changed() {
         let _ = draft.set(row.source, InputValue::Used(shown));
@@ -411,12 +439,16 @@ fn level_cell(
     row: &InputRow,
     label: &str,
 ) {
+    let name = field_label(language, label, Text::InputsLevel);
+    if unread_cell(ui, language, draft, row, InputField::Level, &name) {
+        return;
+    }
     let current = match draft.value(row.source, InputField::Level) {
         Some(InputValue::Level(decibels)) => Some(decibels),
         _ => None,
     };
     let text = current.map_or_else(|| UNKNOWN_VALUE.to_owned(), level_text);
-    if !row.editable.contains(&InputField::Level) || current.is_none() {
+    if !row.can_edit(InputField::Level) || current.is_none() {
         ui.label(text);
         return;
     }
@@ -435,7 +467,6 @@ fn level_cell(
                 }
             }
         });
-    let name = field_label(language, label, Text::InputsLevel);
     let response = labelled(inner.response, Role::ComboBox, true, &name);
     if let Some(decibels) = chosen {
         let _ = draft.set(row.source, InputValue::Level(decibels));
@@ -451,17 +482,25 @@ fn level_text(decibels: i8) -> String {
     format!("{decibels:+} dB")
 }
 
-/// "also on CBL/SAT" for each connector of the row another source uses as well, with the edits
-/// of every row applied.
+/// "also on CBL/SAT" once for each other source that uses a connector of the row as well, with
+/// the edits of every row applied.
 fn shared_notes(
     language: Language,
     draft: &InputDraft,
     row: &InputRow,
     columns: &[ConnectorKind],
 ) -> Vec<String> {
-    columns
+    let mut peers = Vec::new();
+    for other in columns
         .iter()
         .flat_map(|kind| draft.shared_with(row.source, *kind))
+    {
+        if !peers.contains(&other) {
+            peers.push(other);
+        }
+    }
+    peers
+        .into_iter()
         .filter_map(|other| {
             draft
                 .rows()
@@ -492,7 +531,9 @@ fn row_notes(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, win
             .map(|note| match note {
                 InputNote::NotTaken => tr(language, Text::InputsNotTaken),
                 InputNote::ChangedOnReceiver => tr(language, Text::InputsChangedOnReceiver),
+                InputNote::CannotBeChecked => tr(language, Text::InputsCannotBeChecked),
                 InputNote::NotReset => tr(language, Text::InputsNotReset),
+                InputNote::ResetUnverifiable => tr(language, Text::InputsNameResetUnverifiable),
             })
             .collect();
         warnings.dedup();
@@ -521,8 +562,13 @@ fn problem_text(problem: DraftProblem) -> Text {
     }
 }
 
-/// The count of changes, Apply, Cancel and the factory defaults. Returns whether the user
-/// asked to close.
+/// What the footer's buttons asked for in one frame.
+struct FooterAsked {
+    close: bool,
+    read_again: bool,
+}
+
+/// The count of changes, Apply, Cancel, Read again and the factory defaults.
 fn footer(
     ui: &mut Ui,
     language: Language,
@@ -530,10 +576,13 @@ fn footer(
     online: bool,
     current: &[InputRow],
     window: &mut InputWindow,
-    response: &mut InputsResponse,
-) -> bool {
+) -> FooterAsked {
+    let mut asked = FooterAsked {
+        close: false,
+        read_again: false,
+    };
     let Some(draft) = window.draft.as_ref() else {
-        return false;
+        return asked;
     };
     let count = draft.changes_count();
     let problems = draft.problems();
@@ -541,7 +590,7 @@ fn footer(
         notice_line(ui, tr(language, problem_text(*problem)));
     }
     let applying = window.is_applying();
-    let mut close = false;
+    let can_apply = window.can_apply(current, online);
     ui.horizontal(|ui| {
         let noun = if count == 1 {
             Text::InputsChange
@@ -552,17 +601,20 @@ fn footer(
         if applying {
             ui.label(tr(language, Text::InputsApplying));
         }
-        let can_apply = count > 0 && problems.is_empty() && !applying;
         if ui
             .add_enabled(can_apply, egui::Button::new(tr(language, Text::Apply)))
             .clicked()
         {
-            response.actions = window.apply(current);
+            window.apply(current);
         }
-        close = ui.button(tr(language, Text::Cancel)).clicked();
+        asked.close = ui.button(tr(language, Text::Cancel)).clicked();
     });
     ui.add_space(SECTION_GAP);
     ui.horizontal(|ui| {
+        let again = egui::Button::new(tr(language, Text::InputsReadAgain));
+        asked.read_again = ui
+            .add_enabled(window.can_read_again(online), again)
+            .clicked();
         let can_reset = page.is_some() && online && !applying;
         let assignment = egui::Button::new(tr(language, Text::InputsAssignmentDefaults));
         if ui.add_enabled(can_reset, assignment).clicked() {
@@ -573,7 +625,7 @@ fn footer(
             window.question = Some(InputQuestion::Defaults(InputDefaults::Names));
         }
     });
-    close
+    asked
 }
 
 fn question(

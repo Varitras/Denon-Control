@@ -16,6 +16,7 @@ use denon_core::{
 
 use super::device::DeviceModel;
 use super::hdmi::HdmiSettingKind;
+use super::history::DecidedValues;
 use super::inputs::InputValue;
 use super::library::LibraryChange;
 use super::pending::RequestId;
@@ -294,6 +295,46 @@ impl Action {
     }
 }
 
+/// Who asked for an action; the history files an Inputs apply as one entry and an undo as the
+/// undo of its entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Origin {
+    Click,
+    /// One change of an Inputs apply; the changes with the same token are one history entry.
+    Batch(u64),
+    /// Takes back the history entry with this id.
+    Undo(u64),
+}
+
+/// An action for the device named `device`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub device: String,
+    pub action: Action,
+    pub origin: Origin,
+}
+
+impl Request {
+    pub fn click(device: impl Into<String>, action: Action) -> Self {
+        Self {
+            device: device.into(),
+            action,
+            origin: Origin::Click,
+        }
+    }
+}
+
+/// Takes back the history entry `entry` of the device named `device` with `actions`, the
+/// actions of its plan; `DeviceModel::start_undo` sends them one after another, each change
+/// compared again with `decided`, the values the plan was decided on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UndoRequest {
+    pub device: String,
+    pub entry: u64,
+    pub actions: Vec<Action>,
+    pub decided: DecidedValues,
+}
+
 /// What `DeviceModel::submit` decided.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
@@ -327,8 +368,26 @@ pub enum Outcome {
     Deferred,
     /// The device cannot be controlled right now, or the control still awaits its confirmation.
     Dropped,
+    /// Not sent: after an own earlier write of the same apply or undo the receiver already holds
+    /// the value. Listed in the history as a change of that apply or undo.
+    AlreadyHeld,
     /// The action was rejected before sending; the model holds the notice.
     Refused,
+}
+
+impl Outcome {
+    /// The id the result comes back with; `None` when nothing was sent.
+    pub fn request(&self) -> Option<RequestId> {
+        match self {
+            Self::Send(_, request) => Some(*request),
+            Self::SelectSoundModeEntry { request, .. }
+            | Self::Playback { request, .. }
+            | Self::Library { request, .. }
+            | Self::Queue { request, .. }
+            | Self::ExtendQueue { request } => Some(*request),
+            Self::Deferred | Self::Dropped | Self::AlreadyHeld | Self::Refused => None,
+        }
+    }
 }
 
 /// Why a request was refused, before sending or by the receiver. Typed so the UI can phrase it
