@@ -3361,6 +3361,16 @@ mod tests {
         }
     }
 
+    /// The receiver drops a Dirac slot to Off only some of the time (probes 2026-12-13), so the
+    /// note asks to try again before it points at the speaker configuration.
+    #[test]
+    fn dirac_not_taken_notice_asks_to_try_again() {
+        let german = tr(Language::German, Text::ReceiverDidNotTakeDirac);
+        let english = tr(Language::English, Text::ReceiverDidNotTakeDirac);
+        assert!(german.contains("erneut versuchen"), "{german}");
+        assert!(english.contains("try again"), "{english}");
+    }
+
     /// While the receiver is still being dialled nothing is read yet; a note there would blink
     /// with every retry against an unreachable receiver.
     #[test]
