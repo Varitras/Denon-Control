@@ -9577,6 +9577,32 @@ fn history_undo_waiting_for_its_read_is_dropped_when_the_inputs_window_opens() {
     );
 }
 
+/// A distance stepped in the speaker setup window keeps its unit in the history once the
+/// window closed and its details were forgotten.
+#[test]
+fn history_keeps_the_distance_unit_after_the_speaker_setup_closed() {
+    let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);
+    harness.state_mut().confirms = true;
+    open_speaker_setup(&mut harness);
+    click_in_row(
+        &mut harness,
+        &row_label(KnownChannel::FrontLeft, Text::SpeakerDistance),
+        "+",
+    );
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        take_speaker_setup_close(&mut harness),
+        Some(LIVING_ROOM.to_owned())
+    );
+    open_history(&mut harness);
+    assert!(
+        harness
+            .query_by_label_contains("30.0 ms \u{2192} 30.1 ms")
+            .is_some()
+    );
+}
+
 /// The receiver confirms the action the last undo sent.
 fn confirm_undo_sent(harness: &mut Harness<'_, Fixture>) {
     let (_, _, outcome) = harness.state().undos.last().expect("an undo");
