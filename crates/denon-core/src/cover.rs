@@ -8,7 +8,6 @@ use reqwest::redirect::Policy;
 use rustls_platform_verifier::BuilderVerifierExt;
 
 use crate::error::Error;
-use crate::http::with_causes;
 
 const HTTP_SCHEME: &str = "http";
 const HTTPS_SCHEME: &str = "https";
@@ -72,9 +71,21 @@ fn too_large(limits: CoverLimits) -> Error {
     Error::Connection(format!("cover larger than {} bytes", limits.max_bytes))
 }
 
-/// The address stays out: it can carry a signed query, and the text is logged.
+/// Only what failed: the text is logged, and the error's URL and causes can name the server or
+/// carry a signed query (a certificate error names the certificate's hosts).
 fn connection_error(error: reqwest::Error) -> Error {
-    Error::Connection(format!("cover download: {}", with_causes(error)))
+    let failure = if error.is_timeout() {
+        "timed out"
+    } else if error.is_connect() {
+        "could not connect"
+    } else if error.is_redirect() {
+        "redirect refused"
+    } else if error.is_body() || error.is_decode() {
+        "the answer could not be read"
+    } else {
+        "the request failed"
+    };
+    Error::Connection(format!("cover download: {failure}"))
 }
 
 /// Unlike the receiver clients, this one verifies certificates against the system trust store:

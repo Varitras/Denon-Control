@@ -418,7 +418,7 @@ fn retarget_url(url: &str, host: &str) -> Result<String, ConfigurationEditError>
     };
     parsed
         .set_host(Some(&url_host))
-        .map_err(|_| invalid(&format!("{host:?} cannot be put into web_control_url")))?;
+        .map_err(|_| invalid("the new host cannot be put into web_control_url"))?;
     Ok(parsed.into())
 }
 
@@ -443,7 +443,7 @@ fn update_host(
     let current = old.as_str().unwrap_or_default();
     if !same_host(current, old_host) {
         return Err(invalid(&format!(
-            "device {name:?} is no longer at {old_host}"
+            "device {name:?} is no longer at the address it was found at"
         )));
     }
     let decor = old.decor().clone();
