@@ -189,7 +189,7 @@ fn receiver_value_choices(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
 }
 
 /// Light or dark, zoom and two columns; the changed appearance, if any. Its Default resets the
-/// colours too.
+/// colours too, but not the volume scale and greyed-out settings, which General shows.
 fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     let language = view.language;
     let current = view.appearance;
@@ -246,7 +246,11 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     );
     ui.separator();
     if ui.button(tr(language, Text::AppearanceDefault)).clicked() {
-        chosen = Appearance::default();
+        chosen = Appearance {
+            volume_scale: current.volume_scale,
+            show_unavailable: current.show_unavailable,
+            ..Appearance::default()
+        };
     }
     (chosen != current).then_some(chosen)
 }

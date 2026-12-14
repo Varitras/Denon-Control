@@ -2,15 +2,15 @@
 //! answer. Both edit `config.toml` through the core and then restart the bridge like the
 //! receiver search does.
 
-use denon_core::Configuration;
 use denon_core::files::{
-    CONFIGURATION_FILE, NameProblem, backup_configuration, check_device_name, load_configuration,
+    CONFIGURATION_FILE, NameProblem, backup_file, check_device_name, load_configuration,
     remove_device, rename_device,
 };
 use eframe::egui::Context;
 
 use super::discovery::Notice;
-use super::{Content, DenonApp, device_names};
+use super::session::Rename;
+use super::{Content, DenonApp};
 use crate::text::Text;
 use crate::ui::device_dialog::{self as dialog_view, DialogAction, DialogKind, DialogView};
 use crate::ui::discovery::NoticeView;
@@ -23,18 +23,10 @@ pub(super) struct DeviceDialog {
     notice: Option<Notice>,
     focus_pending: bool,
     last_device: bool,
-    /// The file as it was when the dialog opened; a file that differs at apply is refused.
-    loaded: Option<Configuration>,
 }
 
 impl DeviceDialog {
-    fn new(
-        kind: DialogKind,
-        device: String,
-        last_device: bool,
-        loaded: Option<Configuration>,
-    ) -> Self {
-        let notice = loaded.is_none().then_some(Notice::ConfigurationUnreadable);
+    fn new(kind: DialogKind, device: String, last_device: bool, notice: Option<Notice>) -> Self {
         Self {
             kind,
             name: device.clone(),
@@ -42,7 +34,6 @@ impl DeviceDialog {
             notice,
             focus_pending: true,
             last_device,
-            loaded,
         }
     }
 
@@ -102,14 +93,14 @@ impl DenonApp {
             return;
         };
         let last_device = names.len() == 1;
-        let loaded = match load_configuration(&self.folder.join(CONFIGURATION_FILE)) {
-            Ok(loaded) => Some(loaded),
+        let notice = match load_configuration(&self.folder.join(CONFIGURATION_FILE)) {
+            Ok(_) => None,
             Err(error) => {
                 tracing::error!(%error, "the configuration cannot be read for the dialog");
-                None
+                Some(Notice::ConfigurationUnreadable)
             }
         };
-        self.device_dialog = Some(DeviceDialog::new(kind, device, last_device, loaded));
+        self.device_dialog = Some(DeviceDialog::new(kind, device, last_device, notice));
     }
 
     /// The names the running dashboard shows, in tab order.
@@ -124,9 +115,11 @@ impl DenonApp {
             .collect()
     }
 
-    /// Edits `config.toml` and restarts with what was written. The dialog was opened against the
-    /// devices the dashboard shows; a file that lists others now is refused. Whatever fails
-    /// leaves the file and the running dashboard as they were.
+    /// Edits `config.toml` and restarts with what was written. The edit is meant for the devices
+    /// the dashboard runs with: a file that differs from what the running dashboard was started
+    /// with is refused, also when it changed before the dialog opened. A name confirmed unchanged
+    /// only closes the dialog. Whatever fails leaves the file and the running dashboard as they
+    /// were.
     fn apply_device_dialog(&mut self, names: &[String]) {
         let Some(dialog) = &self.device_dialog else {
             return;
@@ -136,32 +129,44 @@ impl DenonApp {
         }
         let (kind, device) = (dialog.kind, dialog.device.clone());
         let new_name = dialog.name.trim().to_owned();
+        if kind == DialogKind::Rename && new_name == device {
+            self.device_dialog = None;
+            return;
+        }
+        let Content::Running(session) = &self.content else {
+            return;
+        };
         let path = self.folder.join(CONFIGURATION_FILE);
-        let loaded = dialog.loaded.clone();
         match load_configuration(&path) {
             Err(error) => {
                 tracing::error!(%error, "the configuration cannot be read");
                 self.dialog_failed(Notice::ConfigurationUnreadable);
                 return;
             }
-            Ok(current) if Some(&current) != loaded.as_ref() || device_names(&current) != names => {
+            Ok(current) if &current != session.configuration() => {
                 self.dialog_failed(Notice::DialogConfigurationChanged);
                 return;
             }
             Ok(_) => {}
         }
         let outcome = match kind {
-            DialogKind::Rename => {
-                rename_device(&path, &device, &new_name).map(|written| (written, Some(new_name)))
-            }
+            DialogKind::Rename => rename_device(&path, &device, &new_name).map(|written| {
+                let rename = Rename {
+                    from: device,
+                    to: new_name.clone(),
+                };
+                (written, Some(new_name), Some(rename))
+            }),
             DialogKind::Remove if names.len() == 1 => {
                 self.remove_last_device(&path);
                 return;
             }
-            DialogKind::Remove => remove_device(&path, &device).map(|written| (written, None)),
+            DialogKind::Remove => {
+                remove_device(&path, &device).map(|written| (written, None, None))
+            }
         };
         match outcome {
-            Ok((written, shown)) => self.restart(written, shown),
+            Ok((written, shown, rename)) => self.restart(written, shown, rename),
             Err(error) => {
                 tracing::error!(%error, "the configuration cannot be edited");
                 self.dialog_failed(Notice::EditFailed);
@@ -171,7 +176,7 @@ impl DenonApp {
 
     /// A configuration cannot be empty: the file is moved aside and the setup takes over.
     fn remove_last_device(&mut self, path: &std::path::Path) {
-        match backup_configuration(path) {
+        match backup_file(path) {
             Ok(_) => self.open_setup(),
             Err(error) => {
                 tracing::error!(%error, "the configuration cannot be moved aside");

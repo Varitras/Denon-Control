@@ -373,7 +373,7 @@ pub fn remove_device(path: &Path, name: &str) -> Result<Configuration, Configura
 }
 
 /// Moves the file aside as a backup that is never overwritten, and returns where it went.
-pub fn backup_configuration(path: &Path) -> io::Result<PathBuf> {
+pub fn backup_file(path: &Path) -> io::Result<PathBuf> {
     let backup = free_backup_path(path)?;
     fs::rename(path, &backup)?;
     Ok(backup)
@@ -1202,9 +1202,9 @@ mac = \"{OTHER_MAC}\"
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(CONFIGURATION_FILE);
         fs::write(&path, "first").unwrap();
-        backup_configuration(&path).unwrap();
+        backup_file(&path).unwrap();
         fs::write(&path, "second").unwrap();
-        backup_configuration(&path).unwrap();
+        backup_file(&path).unwrap();
 
         assert!(!path.exists());
         assert_eq!(backups(folder.path()), ["first", "second"]);

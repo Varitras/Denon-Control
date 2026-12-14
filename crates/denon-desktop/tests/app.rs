@@ -20,7 +20,7 @@ use denon_core::{
 use denon_desktop::DenonApp;
 use denon_desktop::app::search::{BoxFuture, Discoverer, Services};
 use denon_desktop::bridge::{Bridge, SHUTDOWN_DEADLINE};
-use denon_desktop::settings::{DesktopState, load_state, save_state};
+use denon_desktop::settings::{DesktopState, load_state, store_changes};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
 use eframe::egui::accesskit::Toggled;
@@ -84,7 +84,7 @@ fn problem_harness(folder: &Path) -> Harness<'static, DenonApp> {
         customisations: Default::default(),
         window: None,
     };
-    save_state(folder, &state).expect("state");
+    store_changes(folder, &DesktopState::default(), &state).expect("state");
     let mut harness = harness(DenonApp::start(Ok(folder.to_path_buf()), || {}));
     harness.run_steps(SETTLE_FRAMES);
     harness
@@ -178,7 +178,7 @@ impl Running {
             customisations: Default::default(),
             window: None,
         };
-        save_state(folder.path(), &state).expect("state");
+        store_changes(folder.path(), &DesktopState::default(), &state).expect("state");
         let configuration = Configuration {
             devices: vec![DeviceConfiguration {
                 name: DEVICE.to_owned(),
@@ -189,16 +189,12 @@ impl Running {
         };
         let ports = BTreeMap::from([(DEVICE.to_owned(), simulator.device_ports())]);
         let (wake_sender, wakes) = mpsc::unbounded_channel();
-        let bridge = Bridge::start_with_ports(configuration, ports, move || {
+        let bridge = Bridge::start_with_ports(configuration.clone(), ports, move || {
             let _ = wake_sender.send(());
         });
         let services = simulator_services(simulator.ssdp_address(), simulator.device_ports());
-        let app = DenonApp::with_bridge(
-            folder.path().to_path_buf(),
-            &[DEVICE.to_owned()],
-            bridge,
-            services,
-        );
+        let app =
+            DenonApp::with_bridge(folder.path().to_path_buf(), configuration, bridge, services);
         Self {
             simulator,
             harness: harness(app),
@@ -359,11 +355,18 @@ fn a_bridge_without_all_devices_shows_a_plain_message() {
         customisations: Default::default(),
         window: None,
     };
-    save_state(folder.path(), &state).expect("state");
+    store_changes(folder.path(), &DesktopState::default(), &state).expect("state");
     let bridge = Bridge::start(Configuration { devices: vec![] }, || {});
     let services = Services::network(|| {});
-    let names = [DEVICE.to_owned()];
-    let app = DenonApp::with_bridge(folder.path().to_path_buf(), &names, bridge, services);
+    let configured = Configuration {
+        devices: vec![DeviceConfiguration {
+            name: DEVICE.to_owned(),
+            host: SIMULATED_RECEIVER_HOST.to_owned(),
+            mac: None,
+            web_control_url: None,
+        }],
+    };
+    let app = DenonApp::with_bridge(folder.path().to_path_buf(), configured, bridge, services);
     let mut harness = harness(app);
     harness.run_steps(SETTLE_FRAMES);
 
@@ -481,7 +484,7 @@ impl Searching {
             customisations: Default::default(),
             window: None,
         };
-        save_state(folder.path(), &state).expect("state");
+        store_changes(folder.path(), &DesktopState::default(), &state).expect("state");
         if let Some(file) = file {
             std::fs::write(folder.path().join(CONFIGURATION_FILE), file).expect("write");
         }
@@ -664,6 +667,15 @@ struct Editing {
 impl Editing {
     /// `devices`: (name, host) of the configured devices; each connects to its own receiver.
     async fn online(devices: &[(&str, &str)]) -> Self {
+        let text: String = devices
+            .iter()
+            .map(|(name, host)| format!("[[devices]]\nname = \"{name}\"\nhost = \"{host}\"\n\n"))
+            .collect();
+        Self::online_with_file(devices, &text).await
+    }
+
+    /// Like `online`, with `text` as `config.toml`; it lists `devices`.
+    async fn online_with_file(devices: &[(&str, &str)], text: &str) -> Self {
         let simulator = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let mut receivers = BTreeMap::new();
         for (name, _) in devices {
@@ -680,11 +692,7 @@ impl Editing {
             customisations: Default::default(),
             window: None,
         };
-        save_state(folder.path(), &state).expect("state");
-        let text: String = devices
-            .iter()
-            .map(|(name, host)| format!("[[devices]]\nname = \"{name}\"\nhost = \"{host}\"\n\n"))
-            .collect();
+        store_changes(folder.path(), &DesktopState::default(), &state).expect("state");
         let path = folder.path().join(CONFIGURATION_FILE);
         std::fs::write(&path, text).expect("write");
         let ports_by_name = receivers
@@ -697,9 +705,9 @@ impl Editing {
             ports_by_name,
         );
         let configuration = load_configuration(&path).expect("configuration");
-        let names: Vec<String> = devices.iter().map(|(name, _)| (*name).to_owned()).collect();
-        let bridge = (services.launcher)(configuration);
-        let app = DenonApp::with_bridge(folder.path().to_path_buf(), &names, bridge, services);
+        let bridge = (services.launcher)(configuration.clone());
+        let app =
+            DenonApp::with_bridge(folder.path().to_path_buf(), configuration, bridge, services);
         let mut editing = Self {
             harness: harness(app),
             folder,
@@ -1199,6 +1207,206 @@ async fn enter_on_a_name_that_cannot_be_used_keeps_the_field_focused() {
     editing.harness.run_steps(SETTLE_FRAMES);
 
     assert!(editing.harness.get_by_role(Role::TextInput).is_focused());
+}
+
+/// Steps the volume of `device` up and waits until its history offers the undo.
+async fn file_a_history_entry(editing: &mut Editing, device: &str) {
+    editing.harness.get_by_label(device).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+    editing
+        .harness
+        .get_all_by_label(STEP_UP_LABEL)
+        .next()
+        .expect("a volume step")
+        .click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+    editing.click(Text::History);
+    editing
+        .step_until(|harness| harness.query_by_label(english(Text::Undo)).is_some())
+        .await;
+    editing.click(Text::Close);
+}
+
+/// Whether the history of `device` still offers the undo of its entry.
+fn history_offers_undo(editing: &mut Editing, device: &str) -> bool {
+    editing.harness.get_by_label(device).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+    editing.click(Text::History);
+    editing.harness.get_by_label(english(Text::HistoryTitle));
+    let offered = editing
+        .harness
+        .query_by_label(english(Text::Undo))
+        .is_some();
+    editing.click(Text::Close);
+    offered
+}
+
+/// Confirming the dialog with the name it opened with wrote a backup, reconnected every receiver
+/// and emptied every history.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renaming_to_the_same_name_changes_nothing() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    file_a_history_entry(&mut editing, DEVICE).await;
+    let before = std::fs::read_to_string(editing.configuration_path()).expect("read");
+
+    editing.menu_item(Text::DeviceRename);
+    editing.click(Text::RenameApply);
+
+    assert!(
+        editing
+            .harness
+            .query_by_label(english(Text::RenameApply))
+            .is_none()
+    );
+    assert_eq!(editing.backups(), 0);
+    let after = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(after, before);
+    assert!(history_offers_undo(&mut editing, DEVICE));
+}
+
+/// The restart after renaming one receiver emptied the history of the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renaming_one_receiver_keeps_the_history_of_the_other() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    file_a_history_entry(&mut editing, DEVICE).await;
+    editing.harness.get_by_label(SECOND_DEVICE).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+    editing.click(Text::RenameApply);
+    editing
+        .step_until(|harness| harness.query_by_label(NEW_NAME).is_some())
+        .await;
+    editing
+        .step_until(|harness| online_devices(harness) == devices.len())
+        .await;
+
+    assert!(history_offers_undo(&mut editing, DEVICE));
+}
+
+/// The dialog compared the file with what it read when it opened, so a receiver replaced before
+/// that was removed in place of the one the dashboard shows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removing_a_receiver_replaced_before_the_dialog_opened_is_refused() {
+    let mut editing = Editing::online(&[(DEVICE, ALIAS_HOST)]).await;
+    let replaced =
+        format!("[[devices]]\nname = \"{DEVICE}\"\nhost = \"{SIMULATED_RECEIVER_HOST}\"\n");
+    std::fs::write(editing.configuration_path(), &replaced).expect("write");
+
+    editing.menu_item(Text::DeviceRemove);
+    editing.click(Text::DeviceRemove);
+
+    editing
+        .harness
+        .get_by_label_contains(english(Text::NoticeDialogConfigurationChanged));
+    let content = std::fs::read_to_string(editing.configuration_path()).expect("read");
+    assert_eq!(content, replaced);
+    assert_eq!(editing.backups(), 0);
+}
+
+/// A receiver whose MAC address changed in the file is another receiver: the restart after a
+/// search does not hand it the history of the one it replaced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_mac_drops_the_history_at_the_restart() {
+    const FIRST_MAC: &str = "00:05:CD:00:00:01";
+    const OTHER_MAC: &str = "0005CD000002";
+    let devices = [(DEVICE, ALIAS_HOST)];
+    let text = format!(
+        "[[devices]]\nname = \"{DEVICE}\"\nhost = \"{ALIAS_HOST}\"\nmac = \"{FIRST_MAC}\"\n"
+    );
+    let mut editing = Editing::online_with_file(&devices, &text).await;
+    file_a_history_entry(&mut editing, DEVICE).await;
+    std::fs::write(
+        editing.configuration_path(),
+        text.replace(FIRST_MAC, OTHER_MAC),
+    )
+    .expect("write");
+
+    editing.search_from_menu().await;
+    editing.click(Text::DiscoveryApply);
+    editing
+        .step_until(|harness| harness.query_by_label(SIMULATED_RECEIVER_NAME).is_some())
+        .await;
+    editing
+        .step_until(|harness| online_devices(harness) == 2)
+        .await;
+
+    assert!(!history_offers_undo(&mut editing, DEVICE));
+}
+
+/// An undo waiting for its read when a rename restarted the connections kept waiting for a read
+/// of the old connection, and its entry showed "Reading…" for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_ends_an_undo_waiting_for_its_read() {
+    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
+    let mut editing = Editing::online(&devices).await;
+    editing
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::Inputs))
+        .click();
+    editing
+        .step_until(|harness| harness.query_by_label("AUX2 Name").is_some())
+        .await;
+    editing.harness.run_steps(SETTLE_FRAMES);
+    editing.harness.get_by_label("AUX2 Name").focus();
+    editing
+        .harness
+        .key_press_modifiers(Modifiers::COMMAND, Key::A);
+    editing
+        .harness
+        .get_by_label("AUX2 Name")
+        .type_text("Player");
+    editing.harness.run_steps(SETTLE_FRAMES);
+    editing.click(Text::Apply);
+    editing
+        .step_until(|harness| harness.query_by_label("0 changes").is_some())
+        .await;
+    editing.click(Text::Cancel);
+    // The undo's read of the names stays unanswered, so the undo still waits at the restart.
+    editing.receiver(DEVICE).set_unanswered(&["SSFUN ?"]);
+    editing
+        .harness
+        .key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    editing.harness.run_steps(SETTLE_FRAMES);
+
+    editing.harness.get_by_label(SECOND_DEVICE).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+    editing.menu_item(Text::DeviceRename);
+    editing.type_name(NEW_NAME);
+    editing.click(Text::RenameApply);
+    editing.receiver(DEVICE).set_unanswered(&[]);
+    editing
+        .step_until(|harness| online_devices(harness) == devices.len())
+        .await;
+
+    editing.harness.get_by_label(DEVICE).click();
+    editing.harness.run_steps(SETTLE_FRAMES);
+    editing.click(Text::History);
+    assert!(
+        editing
+            .harness
+            .query_by_label(english(Text::HistoryUndoReading))
+            .is_none()
+    );
+    editing.harness.get_by_label(english(Text::Undo));
+}
+
+/// Set up again moved a file aside that had been repaired while the message was shown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_up_again_starts_with_a_file_repaired_meanwhile() {
+    let mut searching = Searching::start_with_file(true, Some("[[devices]\nbroken")).await;
+    assert_settings_message(&searching.harness);
+    let repaired = format!("[[devices]]\nname = \"{DEVICE}\"\nhost = \"{ALIAS_HOST}\"\n");
+    std::fs::write(searching.configuration_path(), &repaired).expect("write");
+
+    searching.click(Text::SetUpAgain);
+
+    let content = std::fs::read_to_string(searching.configuration_path()).expect("read");
+    assert_eq!(content, repaired);
+    searching.step_until(is_online).await;
 }
 
 #[test]

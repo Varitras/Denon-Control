@@ -6,13 +6,14 @@ mod problem;
 pub mod search;
 mod session;
 
+use std::fs;
 use std::io::{self, ErrorKind};
 use std::mem;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use denon_core::files::{
-    CONFIGURATION_FILE, ConfigurationLoadError, DeviceChange, apply_changes, backup_configuration,
+    CONFIGURATION_FILE, ConfigurationLoadError, DeviceChange, apply_changes, backup_file,
     create_configuration, load_configuration,
 };
 use denon_core::{Configuration, FoundReceiver};
@@ -22,7 +23,7 @@ use self::device_dialog::DeviceDialog;
 use self::discovery::{DiscoveryState, Notice, Phase};
 use self::problem::StartupProblem;
 use self::search::{Discoverer, Lookup, LookupResult, SearchJob, Services};
-use self::session::Session;
+use self::session::{Rename, Session};
 use crate::Dashboard;
 use crate::bridge::Bridge;
 use crate::settings::load_state;
@@ -63,13 +64,17 @@ struct Failure {
     problem: StartupProblem,
     /// Moving the unusable file aside failed when the user asked to set up again.
     backup_failed: bool,
+    /// `config.toml` as it was when the problem was found; `None` without one. Set up again
+    /// moves only this file aside: one repaired meanwhile is started with instead.
+    seen: Option<Vec<u8>>,
 }
 
 impl Failure {
-    fn new(problem: StartupProblem) -> Self {
+    fn new(problem: StartupProblem, seen: Option<Vec<u8>>) -> Self {
         Self {
             problem,
             backup_failed: false,
+            seen,
         }
     }
 }
@@ -215,31 +220,11 @@ impl DenonApp {
 
     /// `start` with the given lookups and connections instead of the network's.
     pub fn start_with(folder: PathBuf, services: Services) -> Self {
-        match load_configuration(&folder.join(CONFIGURATION_FILE)) {
-            Ok(configuration) => {
-                let names = device_names(&configuration);
-                let bridge = (services.launcher)(configuration);
-                Self::with_bridge(folder, &names, bridge, services)
-            }
-            Err(ConfigurationLoadError::Missing { .. }) => Self::setup(folder, services),
-            Err(error) => {
-                tracing::error!(%error, "the configuration cannot be used");
-                let language = saved_language(&folder);
-                let problem = StartupProblem::SettingsUnusable;
-                Self::failed(folder, language, problem, services)
-            }
-        }
-    }
-
-    /// The setup screen: it searches for receivers by itself and creates `config.toml` from the
-    /// ones the user keeps.
-    fn setup(folder: PathBuf, services: Services) -> Self {
         let language = saved_language(&folder);
-        let search = Box::new(Search::new(DiscoveryState::new()));
         Self {
+            content: content_from_file(&folder, &services),
             dashboard: Dashboard::new(language, folder.clone()),
             folder,
-            content: Content::Setup(search),
             services,
             menu_search: None,
             device_dialog: None,
@@ -247,16 +232,17 @@ impl DenonApp {
     }
 
     /// Runs with an already started bridge; `start` is this with the configured receivers.
-    /// `services` serve the search from the device menu and the restart after it.
+    /// `configuration` is what the bridge was started with. `services` serve the search from the
+    /// device menu and the restart after it.
     pub fn with_bridge(
         folder: PathBuf,
-        device_names: &[String],
+        configuration: Configuration,
         bridge: Bridge,
         services: Services,
     ) -> Self {
         let language = saved_language(&folder);
         Self {
-            content: running_or_failed(device_names, bridge),
+            content: running_or_failed(configuration, bridge, &folder),
             dashboard: Dashboard::new(language, folder.clone()),
             folder,
             services,
@@ -274,7 +260,7 @@ impl DenonApp {
         Self {
             dashboard: Dashboard::new(language, folder.clone()),
             folder,
-            content: Content::Failed(Failure::new(problem)),
+            content: Content::Failed(Failure::new(problem, None)),
             services,
             menu_search: None,
             device_dialog: None,
@@ -413,10 +399,19 @@ impl DenonApp {
     }
 
     /// Moves the unusable `config.toml` aside as a backup and opens the setup screen. A file
-    /// that vanished meanwhile needs no backup; any other failure keeps the message window.
+    /// changed since the message is started with like at a normal start instead, so a repaired
+    /// file is not moved aside. A file that vanished meanwhile needs no backup; any other failure
+    /// keeps the message window.
     fn set_up_again(&mut self) {
         let path = self.folder.join(CONFIGURATION_FILE);
-        let outcome = backup_configuration(&path);
+        let Content::Failed(failure) = &self.content else {
+            return;
+        };
+        if fs::read(&path).ok() != failure.seen {
+            self.content = content_from_file(&self.folder, &self.services);
+            return;
+        }
+        let outcome = backup_file(&path);
         let vanished = outcome
             .as_ref()
             .is_err_and(|error| error.kind() == ErrorKind::NotFound);
@@ -520,7 +515,7 @@ impl DenonApp {
         match apply_changes(&path, &changes) {
             Ok(written) => {
                 let shown = self.shown_device();
-                self.restart(written, shown);
+                self.restart(written, shown, None);
             }
             Err(error) => {
                 tracing::error!(%error, "the configuration cannot be edited");
@@ -532,14 +527,26 @@ impl DenonApp {
     /// Replaces the bridge: the old one is shut down first (up to the shutdown deadline), because
     /// a receiver may allow a single Telnet client; if an old connection outlives the deadline
     /// the new ones retry until it has ended. Open notices and pending requests of the old
-    /// models are dropped with them.
-    fn restart(&mut self, configuration: Configuration, shown: Option<String>) {
+    /// models are dropped with them; the history of each receiver the new configuration still
+    /// lists goes on, under its new name after `rename`.
+    fn restart(
+        &mut self,
+        configuration: Configuration,
+        shown: Option<String>,
+        rename: Option<Rename>,
+    ) {
         let names = device_names(&configuration);
-        if let Content::Running(session) = mem::replace(&mut self.content, Content::Closed) {
+        let mut histories = Vec::new();
+        if let Content::Running(mut session) = mem::replace(&mut self.content, Content::Closed) {
+            histories = session.take_histories(&configuration, rename.as_ref());
             session.shutdown();
         }
-        let bridge = (self.services.launcher)(configuration);
-        self.content = running_or_failed(&names, bridge);
+        let bridge = (self.services.launcher)(configuration.clone());
+        self.content = running_or_failed(configuration, bridge, &self.folder);
+        if let Content::Running(session) = &mut self.content {
+            session.continue_histories(histories);
+        }
+        self.dashboard.forget_undos();
         let index = shown
             .and_then(|name| names.iter().position(|candidate| *candidate == name))
             .unwrap_or(0);
@@ -556,6 +563,7 @@ impl DenonApp {
         self.menu_search = None;
         self.device_dialog = None;
         self.content = Content::Setup(Box::new(Search::new(DiscoveryState::new())));
+        self.dashboard.forget_undos();
     }
 
     fn shown_device(&self) -> Option<String> {
@@ -588,14 +596,13 @@ impl DenonApp {
         }
         match load_configuration(&path) {
             Ok(configuration) => {
-                let names = device_names(&configuration);
-                let bridge = (self.services.launcher)(configuration);
-                self.content = running_or_failed(&names, bridge);
+                let bridge = (self.services.launcher)(configuration.clone());
+                self.content = running_or_failed(configuration, bridge, &self.folder);
             }
             Err(error) => {
                 tracing::error!(%error, "the configuration just written cannot be used");
                 let problem = StartupProblem::SettingsUnusable;
-                self.content = Content::Failed(Failure::new(problem));
+                self.content = Content::Failed(Failure::new(problem, fs::read(&path).ok()));
             }
         }
     }
@@ -645,11 +652,31 @@ fn repaint_waker(ctx: &Context) -> impl FnOnce() + Send + 'static {
     move || ctx.request_repaint()
 }
 
+/// What `config.toml` in `folder` starts: the dashboard, the setup screen when there is no
+/// file, or the message window.
+fn content_from_file(folder: &Path, services: &Services) -> Content {
+    let path = folder.join(CONFIGURATION_FILE);
+    match load_configuration(&path) {
+        Ok(configuration) => {
+            let bridge = (services.launcher)(configuration.clone());
+            running_or_failed(configuration, bridge, folder)
+        }
+        Err(ConfigurationLoadError::Missing { .. }) => {
+            Content::Setup(Box::new(Search::new(DiscoveryState::new())))
+        }
+        Err(error) => {
+            tracing::error!(%error, "the configuration cannot be used");
+            let problem = StartupProblem::SettingsUnusable;
+            Content::Failed(Failure::new(problem, fs::read(&path).ok()))
+        }
+    }
+}
+
 /// The dashboard when every configured device could start a connection, otherwise the message
 /// window naming those that could not.
-fn running_or_failed(device_names: &[String], bridge: Bridge) -> Content {
-    let session = Session::new(bridge, device_names);
-    let unstarted = session.unstarted(device_names);
+fn running_or_failed(configuration: Configuration, bridge: Bridge, folder: &Path) -> Content {
+    let session = Session::new(bridge, configuration);
+    let unstarted = session.unstarted();
     if unstarted.is_empty() {
         return Content::Running(session);
     }
@@ -658,10 +685,11 @@ fn running_or_failed(device_names: &[String], bridge: Bridge) -> Content {
         "no connection could be started for these devices"
     );
     session.shutdown();
-    Content::Failed(Failure::new(StartupProblem::SettingsUnusable))
+    let seen = fs::read(folder.join(CONFIGURATION_FILE)).ok();
+    Content::Failed(Failure::new(StartupProblem::SettingsUnusable, seen))
 }
 
-fn saved_language(folder: &std::path::Path) -> Language {
+fn saved_language(folder: &Path) -> Language {
     load_state(folder).language.unwrap_or_else(system_language)
 }
 

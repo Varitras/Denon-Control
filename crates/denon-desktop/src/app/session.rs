@@ -3,11 +3,14 @@
 
 use std::time::Duration;
 
-use denon_core::{Command, InputDefaults, KnownSoundModeCategory, LibrarySection, PlaybackCommand};
+use denon_core::{
+    Command, Configuration, InputDefaults, KnownSoundModeCategory, LibrarySection, PlaybackCommand,
+};
 
 use crate::bridge::{Bridge, BridgeMessage, SubmitError};
 use crate::model::action::{Outcome, Request, UndoRequest};
 use crate::model::device::{DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails};
+use crate::model::history::History;
 use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
@@ -15,33 +18,78 @@ use crate::model::sources::{self, SourcesFailure, SourcesRead};
 
 pub struct Session {
     bridge: Bridge,
+    /// What the bridge was started with; an edit of `config.toml` is refused once the file
+    /// differs from it.
+    configuration: Configuration,
     models: Vec<DeviceModel>,
 }
 
+/// A device's name before and after a rename.
+pub struct Rename {
+    pub from: String,
+    pub to: String,
+}
+
 impl Session {
-    /// One model per name the bridge knows, in the order given.
-    pub fn new(bridge: Bridge, device_names: &[String]) -> Self {
-        let models = device_names
+    /// One model per configured device the bridge knows, in the file's order.
+    pub fn new(bridge: Bridge, configuration: Configuration) -> Self {
+        let models = configuration
+            .devices
             .iter()
-            .filter_map(|name| {
-                let snapshot = bridge.snapshot(name)?;
-                Some(DeviceModel::from_snapshot(name.clone(), snapshot))
+            .filter_map(|device| {
+                let snapshot = bridge.snapshot(&device.name)?;
+                Some(DeviceModel::from_snapshot(device.name.clone(), snapshot))
             })
             .collect();
-        Self { bridge, models }
+        Self {
+            bridge,
+            configuration,
+            models,
+        }
     }
 
-    /// The names among `device_names` the bridge has no connection for.
-    pub fn unstarted(&self, device_names: &[String]) -> Vec<String> {
-        device_names
+    /// The configured devices the bridge has no connection for.
+    pub fn unstarted(&self) -> Vec<String> {
+        self.configuration
+            .devices
             .iter()
+            .map(|device| &device.name)
             .filter(|name| !self.models.iter().any(|model| &model.name == *name))
             .cloned()
             .collect()
     }
 
+    pub fn configuration(&self) -> &Configuration {
+        &self.configuration
+    }
+
     pub fn models(&self) -> &[DeviceModel] {
         &self.models
+    }
+
+    /// The histories of the receivers `written` still lists, under their names there; see
+    /// `same_receivers`.
+    pub fn take_histories(
+        &mut self,
+        written: &Configuration,
+        rename: Option<&Rename>,
+    ) -> Vec<(String, History)> {
+        same_receivers(&self.configuration, written, rename)
+            .into_iter()
+            .filter_map(|(before, after)| {
+                let model = model_named(&mut self.models, &before)?;
+                Some((after, model.take_history()))
+            })
+            .collect()
+    }
+
+    /// Continues each history, by device name, on the model of its receiver.
+    pub fn continue_histories(&mut self, histories: Vec<(String, History)>) {
+        for (device, history) in histories {
+            if let Some(model) = model_named(&mut self.models, &device) {
+                model.continue_history(history);
+            }
+        }
     }
 
     /// Applies everything the bridge has reported since the last call.
@@ -421,6 +469,31 @@ impl Session {
     }
 }
 
+/// Pairs each device of `written` with its entry in `before`, found by name or, for the renamed
+/// device, by its old name, as (name before, name after). A device whose MAC address changed is
+/// another receiver and has no pair; one whose address was only learned keeps its pair.
+fn same_receivers(
+    before: &Configuration,
+    written: &Configuration,
+    rename: Option<&Rename>,
+) -> Vec<(String, String)> {
+    written
+        .devices
+        .iter()
+        .filter_map(|device| {
+            let renamed = rename.filter(|rename| rename.to == device.name);
+            let name = renamed.map_or(device.name.as_str(), |rename| rename.from.as_str());
+            let earlier = before
+                .devices
+                .iter()
+                .find(|candidate| candidate.name == name)?;
+            let both_known = earlier.mac.is_some() && device.mac.is_some();
+            let replaced = both_known && earlier.mac != device.mac;
+            (!replaced).then(|| (earlier.name.clone(), device.name.clone()))
+        })
+        .collect()
+}
+
 fn model_named<'a>(models: &'a mut [DeviceModel], name: &str) -> Option<&'a mut DeviceModel> {
     models.iter_mut().find(|model| model.name == name)
 }
@@ -516,7 +589,7 @@ mod tests {
 
     use denon_core::{
         Capabilities, Configuration, ConnectionState, DeviceConfiguration, KnownSource,
-        LibraryPage, LibrarySection, QuietRefusal, ReceiverState, SimulatedReceiver,
+        LibraryPage, LibrarySection, MacAddress, QuietRefusal, ReceiverState, SimulatedReceiver,
         SimulatorProfile, Snapshot, Source, Volume, Zone,
     };
     use tokio::sync::mpsc;
@@ -560,10 +633,10 @@ mod tests {
             };
             let ports = BTreeMap::from([(DEVICE.to_owned(), simulator.device_ports())]);
             let (wake_sender, wakes) = mpsc::unbounded_channel();
-            let bridge = Bridge::start_with_ports(configuration, ports, move || {
+            let bridge = Bridge::start_with_ports(configuration.clone(), ports, move || {
                 let _ = wake_sender.send(());
             });
-            let session = Session::new(bridge, &[DEVICE.to_owned()]);
+            let session = Session::new(bridge, configuration);
             let mut fixture = Self {
                 simulator,
                 session,
@@ -1142,6 +1215,7 @@ Connection: close
         };
         let mut session = Session {
             bridge,
+            configuration: Configuration { devices: vec![] },
             models: vec![DeviceModel::from_snapshot("Ghost", snapshot)],
         };
         let action = Action::ZonePower {
@@ -1159,5 +1233,70 @@ Connection: close
         let model = &session.models()[0];
         assert!(!model.pending().is_pending(action.control()));
         assert_eq!(model.notice(), Some(&Notice::Unreachable));
+    }
+
+    const LIVING_ROOM: &str = "Living room";
+    const BEDROOM: &str = "Bedroom";
+    const DEN: &str = "Den";
+    const FIRST_MAC: &str = "02:00:00:00:00:01";
+    const OTHER_MAC: &str = "02:00:00:00:00:02";
+    const HOST: &str = "192.0.2.10";
+
+    fn device(name: &str, mac: Option<&str>) -> DeviceConfiguration {
+        DeviceConfiguration {
+            name: name.to_owned(),
+            host: HOST.to_owned(),
+            mac: mac.map(|text| MacAddress::parse(text).expect("mac")),
+            web_control_url: None,
+        }
+    }
+
+    fn configuration(devices: Vec<DeviceConfiguration>) -> Configuration {
+        Configuration { devices }
+    }
+
+    fn pair(before: &str, after: &str) -> (String, String) {
+        (before.to_owned(), after.to_owned())
+    }
+
+    #[test]
+    fn a_renamed_receiver_and_the_others_keep_their_pair() {
+        let before = configuration(vec![device(LIVING_ROOM, None), device(BEDROOM, None)]);
+        let written = configuration(vec![device(LIVING_ROOM, None), device(DEN, None)]);
+        let rename = Rename {
+            from: BEDROOM.to_owned(),
+            to: DEN.to_owned(),
+        };
+        assert_eq!(
+            same_receivers(&before, &written, Some(&rename)),
+            [pair(LIVING_ROOM, LIVING_ROOM), pair(BEDROOM, DEN)]
+        );
+    }
+
+    #[test]
+    fn a_changed_mac_is_another_receiver() {
+        let before = configuration(vec![device(LIVING_ROOM, Some(FIRST_MAC))]);
+        let written = configuration(vec![device(LIVING_ROOM, Some(OTHER_MAC))]);
+        assert!(same_receivers(&before, &written, None).is_empty());
+    }
+
+    #[test]
+    fn a_learned_mac_keeps_the_receiver() {
+        let before = configuration(vec![device(LIVING_ROOM, None)]);
+        let written = configuration(vec![device(LIVING_ROOM, Some(FIRST_MAC))]);
+        assert_eq!(
+            same_receivers(&before, &written, None),
+            [pair(LIVING_ROOM, LIVING_ROOM)]
+        );
+    }
+
+    #[test]
+    fn an_added_receiver_has_no_pair() {
+        let before = configuration(vec![device(LIVING_ROOM, None)]);
+        let written = configuration(vec![device(LIVING_ROOM, None), device(BEDROOM, None)]);
+        assert_eq!(
+            same_receivers(&before, &written, None),
+            [pair(LIVING_ROOM, LIVING_ROOM)]
+        );
     }
 }

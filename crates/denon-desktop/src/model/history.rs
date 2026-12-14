@@ -203,6 +203,15 @@ impl History {
         id
     }
 
+    /// Lists every batch still collecting changes that has any.
+    pub fn close_all_batches(&mut self) {
+        for entry in std::mem::take(&mut self.open_batches) {
+            if !entry.changes.is_empty() {
+                self.push(entry);
+            }
+        }
+    }
+
     pub fn close_batch(&mut self, batch: u64) {
         let Some(position) = self.open_batches.iter().position(|entry| entry.id == batch) else {
             return;
@@ -1072,6 +1081,27 @@ mod tests {
         history.close_batch(batch);
         assert_eq!(history.entries().count(), 1);
         assert_eq!(history.entry(id).unwrap().changes.len(), 3);
+    }
+
+    /// A restart hands the history on while an Inputs apply may still collect its changes.
+    #[test]
+    fn closing_all_batches_lists_those_with_changes() {
+        let mut history = History::default();
+        let filled = history.begin_batch();
+        history.begin_batch();
+        let kind = EntryKind::Change;
+        let id = history.file(
+            0.0,
+            "12:00:00".to_owned(),
+            kind,
+            mute_change(true),
+            Some(filled),
+        );
+        history.close_all_batches();
+        assert_eq!(
+            history.entries().map(|entry| entry.id).collect::<Vec<_>>(),
+            [id]
+        );
     }
 
     #[test]

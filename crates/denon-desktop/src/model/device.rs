@@ -877,6 +877,20 @@ impl DeviceModel {
         &self.history
     }
 
+    /// The history, for the model that replaces this one for the same receiver after a restart.
+    /// Batches still collecting are listed as they are: the rest of their changes leaves with
+    /// this model's pending requests.
+    pub fn take_history(&mut self) -> History {
+        let mut history = std::mem::take(&mut self.history);
+        history.close_all_batches();
+        history
+    }
+
+    /// Continues the history of the model this one replaces for the same receiver.
+    pub fn continue_history(&mut self, history: History) {
+        self.history = history;
+    }
+
     /// No further change joins the batch token; its entry is listed once the changes sent so
     /// far are answered.
     pub fn close_history_batch(&mut self, token: u64) {

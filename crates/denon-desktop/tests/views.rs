@@ -3348,6 +3348,121 @@ hidden = [\"item.lfe\"]
     assert!(stored.customisations["Test"].hidden.contains("item.lfe"));
 }
 
+/// A start tab a newer version wrote made the whole file load as defaults, and the next save
+/// wrote those over the user's choices.
+#[test]
+fn an_unknown_start_tab_survives_a_save_with_the_other_choices() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(
+        folder.path().join("denon-desktop.state.toml"),
+        "receiver_names = false\nstart_tab = \"future\"\n\n[customisations.Test]\nhidden = [\"item.lfe\"]\n",
+    )
+    .expect("write");
+    let mut dashboard = Dashboard::new(Language::English, folder.path().to_path_buf());
+    dashboard.change_language(Language::German);
+    let stored = load_state(folder.path());
+    assert_eq!(stored.language, Some(Language::German));
+    assert_eq!(stored.receiver_names, Some(false));
+    assert!(stored.customisations["Test"].hidden.contains("item.lfe"));
+}
+
+/// A file that is no TOML at all cannot be merged; the first save keeps it beside the new one.
+#[test]
+fn an_unreadable_state_file_is_kept_before_the_first_save() {
+    const UNREADABLE: &str = "language = [";
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(folder.path().join("denon-desktop.state.toml"), UNREADABLE).expect("write");
+    let mut dashboard = Dashboard::new(Language::English, folder.path().to_path_buf());
+    dashboard.change_language(Language::German);
+    let kept = std::fs::read_dir(folder.path())
+        .expect("folder")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.file_name() != Some("denon-desktop.state.toml".as_ref()))
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .any(|content| content == UNREADABLE);
+    assert!(kept);
+    assert_eq!(load_state(folder.path()).language, Some(Language::German));
+}
+
+/// Two open windows share one state file: a save writes only what that window changed.
+#[test]
+fn two_windows_keep_each_others_preferences() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let mut first = Dashboard::new(Language::English, folder.path().to_path_buf());
+    let mut second = Dashboard::new(Language::German, folder.path().to_path_buf());
+    first.view.receiver_names = false;
+    first.change_language(Language::German);
+    second.change_language(Language::English);
+    let stored = load_state(folder.path());
+    assert_eq!(stored.receiver_names, Some(false));
+    assert_eq!(stored.language, Some(Language::English));
+}
+
+/// A container key renamed since the file was written loads under its new name; taking its order
+/// back left the old name in the file, and the next start brought the order back.
+#[test]
+fn a_reset_order_under_a_renamed_key_does_not_come_back() {
+    const RENAMED: &str = "section.track_details";
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(
+        folder.path().join("denon-desktop.state.toml"),
+        "[customisations.Test.order]\n\"item.now_playing_info\" = [\"a\", \"b\"]\n\"section.main_zone\" = [\"c\", \"d\"]\n",
+    )
+    .expect("write");
+    let mut dashboard = Dashboard::new(Language::English, folder.path().to_path_buf());
+    let order = &mut dashboard
+        .customisations
+        .get_mut("Test")
+        .expect("loaded")
+        .order;
+    assert!(order.remove(RENAMED).is_some());
+    dashboard.change_language(Language::German);
+    let stored = load_state(folder.path());
+    assert!(!stored.customisations["Test"].order.contains_key(RENAMED));
+}
+
+/// Each window adds the customisation of its own receiver model; both stay.
+#[test]
+fn two_windows_keep_each_others_customisations() {
+    use denon_desktop::model::customisation::Customisation;
+    const FIRST_MODEL: &str = "First";
+    const SECOND_MODEL: &str = "Second";
+    let hidden = |key: &str| Customisation {
+        hidden: BTreeSet::from([key.to_owned()]),
+        ..Customisation::default()
+    };
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let mut first = Dashboard::new(Language::English, folder.path().to_path_buf());
+    let mut second = Dashboard::new(Language::English, folder.path().to_path_buf());
+    first
+        .customisations
+        .insert(FIRST_MODEL.to_owned(), hidden("item.lfe"));
+    first.change_language(Language::English);
+    second
+        .customisations
+        .insert(SECOND_MODEL.to_owned(), hidden("item.queue"));
+    second.change_language(Language::English);
+    let stored = load_state(folder.path()).customisations;
+    assert!(stored[FIRST_MODEL].hidden.contains("item.lfe"));
+    assert!(stored[SECOND_MODEL].hidden.contains("item.queue"));
+}
+
+/// Within the appearance, too, each window writes only the values it changed.
+#[test]
+fn two_windows_keep_each_others_appearance() {
+    use denon_desktop::appearance::VolumeScale;
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let mut first = Dashboard::new(Language::English, folder.path().to_path_buf());
+    let mut second = Dashboard::new(Language::English, folder.path().to_path_buf());
+    first.view.appearance.zoom_percent = 120;
+    first.change_language(Language::English);
+    second.view.appearance.volume_scale = VolumeScale::Absolute;
+    second.change_language(Language::English);
+    let stored = load_state(folder.path()).appearance;
+    assert_eq!(stored.zoom_percent, 120);
+    assert_eq!(stored.volume_scale, VolumeScale::Absolute);
+}
+
 #[test]
 fn receiver_names_are_shown_by_default() {
     let folder = tempfile::tempdir().expect("temporary folder");
@@ -5839,6 +5954,25 @@ fn appearance_default_restores() {
         .click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(stored_appearance(&harness), Appearance::default());
+}
+
+/// The volume scale and the greyed-out settings are chosen on General, so the Appearance tab's
+/// Default leaves them.
+#[test]
+fn appearance_default_keeps_the_general_settings() {
+    use denon_desktop::appearance::VolumeScale;
+    let mut harness = harness_with_state(
+        "[appearance]\nvolume_scale = \"absolute\"\nshow_unavailable = true\nzoom_percent = 120\n",
+    );
+    open_appearance_menu(&mut harness);
+    harness
+        .get_by_label(english(Text::AppearanceDefault))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let stored = stored_appearance(&harness);
+    assert_eq!(stored.zoom_percent, Appearance::default().zoom_percent);
+    assert_eq!(stored.volume_scale, VolumeScale::Absolute);
+    assert!(stored.show_unavailable);
 }
 
 /// egui keeps one popup open per window: a colour button inside the menu closed the menu and
