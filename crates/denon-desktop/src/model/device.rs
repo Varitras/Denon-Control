@@ -4767,6 +4767,117 @@ mod tests {
         assert_eq!(model.take_paused_undos(), vec![entry]);
     }
 
+    /// A zone 2 change confirmed from `before` to `after` while zone 2 was on.
+    fn zone2_change(model: &mut DeviceModel, before: Action, after: Action, now: f64) -> u64 {
+        model.state.zone2.power = Some(true);
+        match &before {
+            Action::Zone2Source(token) => {
+                model.state.zone2.source = Some(Source::from_token(token));
+            }
+            Action::Mute { muted, .. } => model.state.zone2.muted = Some(*muted),
+            Action::SetVolume { decibels, .. } => {
+                model.state.zone2.volume = Some(volume(*decibels));
+            }
+            other => panic!("not a zone 2 action: {other:?}"),
+        }
+        let request = send(model, &after, now);
+        match &after {
+            Action::Zone2Source(token) => {
+                model.state.zone2.source = Some(Source::from_token(token));
+            }
+            Action::Mute { muted, .. } => model.state.zone2.muted = Some(*muted),
+            Action::SetVolume { decibels, .. } => {
+                model.state.zone2.volume = Some(volume(*decibels));
+            }
+            other => panic!("not a zone 2 action: {other:?}"),
+        }
+        model.on_result(request, Ok(()));
+        entries(model).last().expect("the change is filed").id
+    }
+
+    fn zone2_source_change(model: &mut DeviceModel) -> u64 {
+        zone2_change(
+            model,
+            Action::Zone2Source("CD".to_owned()),
+            Action::Zone2Source("BD".to_owned()),
+            1.0,
+        )
+    }
+
+    /// `Z2<source>` switches zone 2 on, so an undo of a zone 2 source change must not go out
+    /// while zone 2 is off or its power is not known.
+    #[test]
+    fn undo_of_a_zone2_source_change_is_blocked_while_zone2_is_off() {
+        for (power, case) in [(Some(false), "off"), (None, "unknown")] {
+            let mut model = online_model();
+            let entry = zone2_source_change(&mut model);
+            model.state.zone2.power = power;
+            assert_eq!(
+                plan(&model, entry, true),
+                UndoPlan::Blocked(Text::HistoryReasonZone2Off),
+                "{case}"
+            );
+            let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+            let reason = tr(Language::English, Text::HistoryReasonZone2Off);
+            assert_eq!(rows[0].undo, Err(reason.to_owned()), "{case}");
+        }
+    }
+
+    #[test]
+    fn undo_of_a_zone2_source_change_is_planned_while_zone2_is_on() {
+        let mut model = online_model();
+        let entry = zone2_source_change(&mut model);
+        assert_eq!(
+            plan(&model, entry, true),
+            UndoPlan::Send(vec![Action::Zone2Source("CD".to_owned())])
+        );
+    }
+
+    /// Zone 2 went off between the plan and the send: the source action is refused, not sent.
+    #[test]
+    fn undo_of_a_zone2_source_change_is_refused_when_zone2_went_off_after_the_plan() {
+        let mut model = online_model();
+        let entry = zone2_source_change(&mut model);
+        let UndoPlan::Send(actions) = plan(&model, entry, true) else {
+            panic!("expected a send");
+        };
+        let decided = model.undo_decided(entry);
+        model.state.zone2.power = Some(false);
+        let outcome = model.start_undo(entry, actions, decided, 5.0, CLOCK, false);
+        assert_eq!(outcome, Some(Outcome::Refused));
+        assert_eq!(model.next_deadline(), None, "nothing waits for an answer");
+        assert_eq!(
+            model.notice().map(Notice::text),
+            Some(Text::HistoryReasonZone2Off)
+        );
+    }
+
+    /// Volume and mute of zone 2 do not switch it on; their undo stays available while it is off.
+    #[test]
+    fn undo_of_zone2_volume_and_mute_stays_planned_while_zone2_is_off() {
+        let mute = |muted| Action::Mute {
+            zone: Zone::Zone2,
+            muted,
+        };
+        let set_volume = |decibels| Action::SetVolume {
+            zone: Zone::Zone2,
+            decibels,
+        };
+        for (before, after) in [
+            (mute(false), mute(true)),
+            (set_volume(-40.0), set_volume(-30.0)),
+        ] {
+            let mut model = online_model();
+            let entry = zone2_change(&mut model, before.clone(), after, 1.0);
+            model.state.zone2.power = Some(false);
+            assert_eq!(
+                plan(&model, entry, true),
+                UndoPlan::Send(vec![before.clone()]),
+                "{before:?}"
+            );
+        }
+    }
+
     /// The Dirac slot belongs to the input it was chosen on: the main zone's source is the
     /// context of a Dirac change, like the speaker preset for a speaker setup value.
     fn tv() -> Option<Source> {
