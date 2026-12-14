@@ -15,6 +15,14 @@ const SERIAL_LETTERS: std::ops::RangeInclusive<usize> = 3..=4;
 const SERIAL_MINIMUM_DIGITS: usize = 6;
 /// Firmware versions are dotted quads (DTS 4.30.10.15), not addresses.
 const FIRMWARE_VERSION_LINE: &str = "SSINFFRM";
+/// HEOS names the signed-in account as `un=<e-mail>`.
+const ACCOUNT_KEY: &str = "un=";
+const REDACTED_MARK: &str = "REDACTED";
+const EMAIL_SEPARATORS: [char; 5] = ['.', '_', '%', '+', '-'];
+/// Holds the examples the guard must flag.
+const THIS_FILE: &str = "fixture_privacy.rs";
+/// Text files below `crates` that could embed a recording.
+const SOURCE_EXTENSIONS: [&str; 5] = ["rs", "xml", "txt", "json", "toml"];
 
 fn is_hex_run(text: &str, length: usize) -> bool {
     text.len() == length && text.chars().all(|character| character.is_ascii_hexdigit())
@@ -74,6 +82,36 @@ fn contains_serial_like(line: &str) -> bool {
     })
 }
 
+fn is_email_like(word: &str) -> bool {
+    let Some((local, domain)) = word.split_once('@') else {
+        return false;
+    };
+    !local.is_empty() && domain.split('.').filter(|part| !part.is_empty()).count() >= 2
+}
+
+/// An e-mail address, or a HEOS account name that is not redacted.
+fn contains_account_like(line: &str) -> bool {
+    let emails = line
+        .split(|character: char| {
+            !(character.is_ascii_alphanumeric()
+                || character == '@'
+                || EMAIL_SEPARATORS.contains(&character))
+        })
+        .any(is_email_like);
+    let named = line.match_indices(ACCOUNT_KEY).any(|(start, _)| {
+        let starts_word = !line[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|character| character.is_ascii_alphanumeric());
+        let value = line[start + ACCOUNT_KEY.len()..]
+            .split('&')
+            .next()
+            .unwrap_or_default();
+        starts_word && !value.is_empty() && !value.contains(REDACTED_MARK)
+    });
+    emails || named
+}
+
 /// Reasons why `line` looks like it carries a device identifier.
 fn privacy_findings(line: &str) -> Vec<&'static str> {
     let mut findings = Vec::new();
@@ -85,6 +123,9 @@ fn privacy_findings(line: &str) -> Vec<&'static str> {
     }
     if contains_serial_like(line) {
         findings.push("serial-like");
+    }
+    if contains_account_like(line) {
+        findings.push("account-like");
     }
     findings
 }
@@ -122,6 +163,32 @@ fn fixtures_contain_no_device_identifiers() {
     );
 }
 
+/// Recordings are also embedded as strings in tests and the simulator. Placeholder MACs and
+/// documentation addresses are legitimate there, an account never is.
+#[test]
+fn sources_contain_no_account() {
+    let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut violations = Vec::new();
+    for file in files_below(&crates) {
+        let is_source = file
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| SOURCE_EXTENSIONS.contains(&extension));
+        let is_guard = file.file_name().is_some_and(|name| name == THIS_FILE);
+        if !is_source || is_guard {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&fs::read(&file).expect("readable file")).into_owned();
+        for line in text.lines().filter(|line| contains_account_like(line)) {
+            violations.push(format!("{}: {line:?}", file.display()));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "remove these account names: {violations:#?}"
+    );
+}
+
 #[test]
 fn guard_detects_identifiers() {
     for (line, finding) in [
@@ -130,6 +197,11 @@ fn guard_detects_identifiers() {
         ("mac 02:00:aa:bb:cc:01", "MAC-like"),
         ("NSET1IPA 192.0.2.10", "IPv4"),
         ("VIALLS/N.ABCD012345678", "serial-like"),
+        (
+            "system/check_account?signed_in&un=listener@example.com",
+            "account-like",
+        ),
+        ("system/sign_in?un=listener&pw=", "account-like"),
     ] {
         assert!(
             privacy_findings(line).contains(&finding),
@@ -149,6 +221,8 @@ fn guard_accepts_sanitised_and_ordinary_lines() {
         "VIALLHEOSVER:3.139.173",
         "SSAEQLRSFRO 500:500:500:500:500:500:500:500:500",
         "MV555",
+        "system/check_account?signed_out",
+        "system/check_account?signed_in&un=ACCOUNT_REDACTED",
     ] {
         assert!(
             privacy_findings(line).is_empty(),

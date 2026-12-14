@@ -2,10 +2,10 @@
 //! or refreshed. Draws the model and reports what the user asked for, never sends.
 
 use denon_core::{HistoryKind, LibraryPage, LibrarySection, is_heos_source};
-use eframe::egui::{Context, Id, Modal, ScrollArea, Ui};
+use eframe::egui::{Button, Context, Id, Modal, ScrollArea, Ui};
 
 use super::header::{Answer, Question, confirm as ask};
-use super::widgets::dialog_notice;
+use super::widgets::{dialog_notice, notice_line};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::library::{LibraryClick, LibraryFailure, LibraryQuestion, LibraryView};
@@ -56,17 +56,28 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> LibraryRe
     let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
         ui.set_min_width(MODAL_MINIMUM_WIDTH);
         ui.strong(&model.name);
-        tabs(ui, shown, sources_shown, language, &mut response);
-        ui.add_space(SECTION_GAP);
-        if sources_shown {
-            super::sources::content(ui, model, language, &mut response);
-        } else {
-            content(ui, model, language, &mut response);
+        if let Some(reason) = model.unavailable_reason() {
+            notice_line(ui, tr(language, reason));
         }
+        // Every click here asks the receiver or HEOS, and `decide` drops it while unreachable.
+        ui.add_enabled_ui(model.can_control(), |ui| {
+            tabs(ui, shown, sources_shown, language, &mut response);
+            ui.add_space(SECTION_GAP);
+            if sources_shown {
+                super::sources::content(ui, model, language, &mut response);
+            } else {
+                content(ui, model, language, &mut response);
+            }
+        });
         dialog_notice(ui, language, model.notice());
         ui.add_space(SECTION_GAP);
         ui.horizontal(|ui| {
-            let refresh = ui.button(tr(language, Text::LibraryRefresh)).clicked();
+            let refresh = ui
+                .add_enabled(
+                    model.can_control(),
+                    Button::new(tr(language, Text::LibraryRefresh)),
+                )
+                .clicked();
             if refresh && sources_shown {
                 response.sources = model.sources.as_ref().map(SourcesView::again);
             } else if refresh {

@@ -31,8 +31,8 @@ pub async fn fetch_cover(url: &str) -> Result<Vec<u8>, Error> {
 }
 
 async fn fetch_within(url: &str, limits: CoverLimits) -> Result<Vec<u8>, Error> {
-    let parsed = Url::parse(url)
-        .map_err(|error| Error::Unsupported(format!("cover URL {url:?}: {error}")))?;
+    let parsed =
+        Url::parse(url).map_err(|error| Error::Unsupported(format!("cover URL: {error}")))?;
     if !is_web_scheme(parsed.scheme()) {
         return Err(Error::Unsupported(format!(
             "cover URL scheme {:?}",
@@ -71,8 +71,21 @@ fn too_large(limits: CoverLimits) -> Error {
     Error::Connection(format!("cover larger than {} bytes", limits.max_bytes))
 }
 
+/// Only what failed: the text is logged, and the error's URL and causes can name the server or
+/// carry a signed query (a certificate error names the certificate's hosts).
 fn connection_error(error: reqwest::Error) -> Error {
-    Error::Connection(format!("cover download: {error}"))
+    let failure = if error.is_timeout() {
+        "timed out"
+    } else if error.is_connect() {
+        "could not connect"
+    } else if error.is_redirect() {
+        "redirect refused"
+    } else if error.is_body() || error.is_decode() {
+        "the answer could not be read"
+    } else {
+        "the request failed"
+    };
+    Error::Connection(format!("cover download: {failure}"))
 }
 
 /// Unlike the receiver clients, this one verifies certificates against the system trust store:
@@ -302,5 +315,37 @@ mod tests {
             !server.await.expect("server task"),
             "the client finished the handshake"
         );
+    }
+
+    /// The causes of a failed download can name the server, a certificate's names for one.
+    #[tokio::test]
+    async fn a_failed_cover_download_names_only_what_failed() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        drop(listener);
+        let url = format!("http://127.0.0.1:{port}/cover.jpg");
+        let reason = fetch_within(&url, LIMITS).await.unwrap_err().to_string();
+        assert!(
+            reason.ends_with("cover download: could not connect"),
+            "{reason}"
+        );
+    }
+
+    /// A cover address can carry a signed query or a media server's path; the error text is
+    /// logged and must not.
+    #[tokio::test]
+    async fn a_failed_cover_names_no_address() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        drop(listener);
+        for url in [
+            format!("http://127.0.0.1:{port}/private-path/cover.jpg?token=private-marker"),
+            "http://exa mple.invalid/private-path/cover.jpg?token=private-marker".to_owned(),
+        ] {
+            let reason = fetch_within(&url, LIMITS).await.unwrap_err().to_string();
+            for part in ["private-marker", "private-path", "127.0.0.1", "exa mple"] {
+                assert!(!reason.contains(part), "{url}: {reason}");
+            }
+        }
     }
 }

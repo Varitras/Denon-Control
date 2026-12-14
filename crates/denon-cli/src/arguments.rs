@@ -63,7 +63,7 @@ pub enum ZoneArgument {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlotOrOff {
     Off,
-    Slot(u8),
+    Slot(u32),
 }
 
 impl FromStr for SlotOrOff {
@@ -83,7 +83,7 @@ impl FromStr for SlotOrOff {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MinutesOrOff {
     Off,
-    Minutes(u16),
+    Minutes(u32),
 }
 
 impl FromStr for MinutesOrOff {
@@ -153,7 +153,7 @@ pub enum Action {
         /// Decibels (for example -30 or -30.5), `up` or `down`
         #[arg(allow_negative_numbers = true)]
         target: String,
-        /// Number of steps after `up` / `down`; defaults to 1
+        /// Number of steps after `up` / `down`, 1 to 255; defaults to 1
         count: Option<u8>,
         /// Allow a volume above 0 dB
         #[arg(long)]
@@ -189,7 +189,7 @@ pub enum Action {
     },
     /// Set the level of one subwoofer relative to its calibration
     Subwoofer {
-        index: u8,
+        index: u32,
         #[arg(allow_negative_numbers = true)]
         decibels: f32,
     },
@@ -201,7 +201,7 @@ pub enum Action {
     /// Select a Dirac filter slot, or `off`
     Dirac { slot: SlotOrOff },
     /// Recall a quick select slot
-    Quick { slot: u8 },
+    Quick { slot: u32 },
     /// Set the sleep timer in minutes, or `off`
     Sleep {
         minutes: MinutesOrOff,

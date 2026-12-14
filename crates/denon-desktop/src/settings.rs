@@ -3,7 +3,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use denon_core::files::backup_file;
+use denon_core::files::{backup_file, toml_problem};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use toml::{Table, Value};
@@ -123,7 +123,8 @@ pub fn load_state(folder: &Path) -> DesktopState {
         }
     };
     let state: DesktopState = toml::from_str(&content).unwrap_or_else(|error| {
-        tracing::warn!("ignoring invalid {}: {error}", path.display());
+        let reason = toml_problem(&content, error.message(), error.span());
+        tracing::warn!("ignoring invalid {}: {reason}", path.display());
         DesktopState::default()
     });
     DesktopState {

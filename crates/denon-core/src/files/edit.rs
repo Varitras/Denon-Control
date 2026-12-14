@@ -278,9 +278,9 @@ fn edit_devices(
     edit: impl FnOnce(&mut ArrayOfTables) -> Result<(), ConfigurationEditError>,
 ) -> Result<Configuration, ConfigurationEditError> {
     let text = fs::read_to_string(path).map_err(ConfigurationEditError::Read)?;
-    let mut document: DocumentMut = text
-        .parse()
-        .map_err(|error: toml_edit::TomlError| ConfigurationEditError::Parse(error.to_string()))?;
+    let mut document: DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| {
+        ConfigurationEditError::Parse(super::toml_problem(&text, error.message(), error.span()))
+    })?;
     let devices = document
         .get_mut(DEVICES_KEY)
         .and_then(Item::as_array_of_tables_mut)
@@ -418,7 +418,7 @@ fn retarget_url(url: &str, host: &str) -> Result<String, ConfigurationEditError>
     };
     parsed
         .set_host(Some(&url_host))
-        .map_err(|_| invalid(&format!("{host:?} cannot be put into web_control_url")))?;
+        .map_err(|_| invalid("the new host cannot be put into web_control_url"))?;
     Ok(parsed.into())
 }
 
@@ -443,7 +443,7 @@ fn update_host(
     let current = old.as_str().unwrap_or_default();
     if !same_host(current, old_host) {
         return Err(invalid(&format!(
-            "device {name:?} is no longer at {old_host}"
+            "device {name:?} is no longer at the address it was found at"
         )));
     }
     let decor = old.decor().clone();
@@ -732,6 +732,30 @@ host = \"{NAMED_HOST}\"
         assert_eq!(written.devices.len(), 3);
     }
 
+    /// These errors are logged; the receiver's address stays out of them.
+    #[test]
+    fn a_refused_move_names_no_host() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(
+            &path,
+            "[[devices]]\nname = \"Living room\"\nhost = \"192.0.2.10\"\nweb_control_url = \"https://192.0.2.10:10443\"\n",
+        )
+        .unwrap();
+        for (old_host, new_host) in [("192.0.2.11", "192.0.2.52"), ("192.0.2.10", "bad host")] {
+            let change = DeviceChange::UpdateHost {
+                name: "Living room".to_owned(),
+                old_host: old_host.to_owned(),
+                new_host: new_host.to_owned(),
+                mac: None,
+            };
+            let reason = apply_changes(&path, &[change]).unwrap_err().to_string();
+            for host in ["192.0.2", "bad host"] {
+                assert!(!reason.contains(host), "{reason}");
+            }
+        }
+    }
+
     /// The Web Control override names the same host and moves with it.
     #[test]
     fn moved_receiver_with_web_control_url_is_updated() {
@@ -831,6 +855,22 @@ host = \"{NAMED_HOST}\"
             matches!(error, ConfigurationEditError::Parse(_)),
             "{error:?}"
         );
+    }
+
+    /// toml_edit quotes the offending line, so a MAC on it reached the log in full.
+    #[test]
+    fn an_unparsable_file_is_reported_without_its_text() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(
+            &path,
+            "[[devices]]\nname = \"a\"\nmac = \"00:05:CD:00:00:01\nhost = \"h\"\n",
+        )
+        .unwrap();
+        let change = DeviceChange::Add(found("Kitchen", "X1800H", "192.0.2.53"));
+        let reason = apply_changes(&path, &[change]).unwrap_err().to_string();
+        assert!(!reason.contains("00:05:CD"), "{reason}");
+        assert!(reason.contains("line 3"), "{reason}");
     }
 
     #[test]

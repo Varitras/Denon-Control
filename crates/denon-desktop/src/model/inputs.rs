@@ -363,16 +363,20 @@ impl InputDraft {
 
     /// The edits carried onto a new read `current`: an edit whose field the receiver did not
     /// change stays; one the receiver now holds is done; one whose field the read did not answer
-    /// is held, not sent, until a read answers it; any other is dropped. Returns the note of each
-    /// held or dropped edit.
+    /// or no longer lets the user change is held, not sent, until a read allows it; any other is
+    /// dropped. Returns the note of each held or dropped edit.
     pub fn carried_onto(&self, current: &[InputRow]) -> (Self, BTreeMap<FieldKey, InputNote>) {
         let mut carried = Self::new(current.to_vec());
         let mut notes = BTreeMap::new();
         for (key, value) in &self.edits {
             match self.since_read(*key, current) {
                 SinceRead::Same => {
-                    // An edit the new read no longer allows is dropped with it.
-                    let _ = carried.set(key.0, value.clone());
+                    // A read that no longer allows the edit (no Web Control page) cannot say
+                    // whether it may be sent, so it is held like an unanswered list.
+                    if carried.set(key.0, value.clone()).is_err() {
+                        carried.hold(self, *key, value.clone());
+                        notes.insert(*key, InputNote::CannotBeChecked);
+                    }
                 }
                 SinceRead::Unknown => {
                     carried.hold(self, *key, value.clone());
@@ -452,6 +456,7 @@ impl InputDraft {
             match self.since_read(*key, current) {
                 SinceRead::Changed => plan.stale.push(*key),
                 SinceRead::Unknown => plan.unchecked.push(*key),
+                SinceRead::Same if !can_edit_now(*key, current) => plan.unchecked.push(*key),
                 SinceRead::Same => {
                     let (source, _) = *key;
                     let value = self.edits[key].clone();
@@ -579,13 +584,16 @@ impl InputWindow {
 
     /// Called every frame once the window and its question are handled; returns the change of
     /// Apply to send next. Nothing new goes out while a question is open: the user may be about
-    /// to stop, and the answer comes first.
+    /// to stop, and the answer comes first. Nor while offline: the model would drop the change
+    /// and the field would look refused; the read after the reconnect ends Apply and keeps what
+    /// was not sent.
     pub fn advance(
         &mut self,
         current: &[InputRow],
+        online: bool,
         is_pending: impl Fn(ControlId) -> bool,
     ) -> Vec<Action> {
-        if self.question.is_some() {
+        if self.question.is_some() || !online {
             return Vec::new();
         }
         let Some(applying) = &mut self.applying else {
@@ -654,9 +662,9 @@ impl InputWindow {
 
     /// Whether Apply's next step needs another frame: the app draws only on demand, and only an
     /// answer from the receiver wakes it, so a step that waits for nothing must ask for one. An
-    /// open question holds the steps until the user answers it.
-    pub fn needs_frame(&self, is_pending: impl Fn(ControlId) -> bool) -> bool {
-        if self.question.is_some() {
+    /// open question or a lost connection holds the steps.
+    pub fn needs_frame(&self, online: bool, is_pending: impl Fn(ControlId) -> bool) -> bool {
+        if self.question.is_some() || !online {
             return false;
         }
         self.applying.as_ref().is_some_and(|applying| {
@@ -810,6 +818,14 @@ impl InputWindow {
             applying.waiting.clear();
         }
     }
+}
+
+/// Whether the page of the read behind `current` lets the user change the field.
+fn can_edit_now((source, field): FieldKey, current: &[InputRow]) -> bool {
+    current
+        .iter()
+        .find(|row| row.source == source)
+        .is_some_and(|row| row.can_edit(field))
 }
 
 /// Whether `current` already holds the value of the change `(key, action)`; an action without
@@ -1124,20 +1140,23 @@ mod tests {
         let rows = || input_rows(&state(), Some(&page()));
         let mut window = InputWindow::opened_after(0);
         window.follow(1, &rows());
-        assert!(!window.needs_frame(|_| false), "not applying");
+        assert!(!window.needs_frame(true, |_| false), "not applying");
         if let Some(draft) = window.draft.as_mut() {
             draft.set(AUX2, InputValue::Level(2)).unwrap();
         }
         window.apply(&rows());
-        let sent = window.advance(&rows(), |_| false);
+        let sent = window.advance(&rows(), true, |_| false);
         assert_eq!(sent.len(), 1);
         assert!(
-            window.needs_frame(|_| true),
+            window.needs_frame(true, |_| true),
             "the frame it was handed out in"
         );
-        let _ = window.advance(&rows(), |_| true);
-        assert!(!window.needs_frame(|_| true), "waiting for the answer");
-        assert!(window.needs_frame(|_| false), "answered");
+        let _ = window.advance(&rows(), true, |_| true);
+        assert!(
+            !window.needs_frame(true, |_| true),
+            "waiting for the answer"
+        );
+        assert!(window.needs_frame(true, |_| false), "answered");
     }
 
     #[test]
@@ -1157,11 +1176,11 @@ mod tests {
             Some(BATCH),
             "opened once"
         );
-        assert_eq!(window.advance(&rows(), |_| false).len(), 1);
-        let _ = window.advance(&rows(), |_| true);
-        let _ = window.advance(&rows(), |_| true);
+        assert_eq!(window.advance(&rows(), true, |_| false).len(), 1);
+        let _ = window.advance(&rows(), true, |_| true);
+        let _ = window.advance(&rows(), true, |_| true);
         assert!(window.take_ended_batches().is_empty(), "still unanswered");
-        let _ = window.advance(&rows(), |_| false);
+        let _ = window.advance(&rows(), true, |_| false);
         assert_eq!(window.take_ended_batches(), vec![BATCH]);
         assert!(window.take_ended_batches().is_empty(), "handed over once");
     }
@@ -1193,8 +1212,8 @@ mod tests {
             draft.set(CD, InputValue::Level(2)).unwrap();
         }
         window.apply(&rows);
-        assert_eq!(window.advance(&rows, |_| false).len(), 1);
-        let _ = window.advance(&rows, |_| false);
+        assert_eq!(window.advance(&rows, true, |_| false).len(), 1);
+        let _ = window.advance(&rows, true, |_| false);
         window
     }
 
@@ -1206,15 +1225,26 @@ mod tests {
         let mut window = applying_two_levels();
         assert!(!window.ask_to_close(), "Stop is asked first");
         assert_eq!(window.question, Some(InputQuestion::Stop));
-        assert!(window.advance(&rows, |_| false).is_empty());
-        assert!(!window.needs_frame(|_| false));
+        assert!(window.advance(&rows, true, |_| false).is_empty());
+        assert!(!window.needs_frame(true, |_| false));
         window.question = None;
-        assert!(window.needs_frame(|_| false));
+        assert!(window.needs_frame(true, |_| false));
         assert_eq!(
-            window.advance(&rows, |_| false).len(),
+            window.advance(&rows, true, |_| false).len(),
             1,
             "the rest goes out"
         );
+    }
+
+    /// Offline, Apply holds the next change and asks for no frames; it goes out once online.
+    #[test]
+    fn apply_holds_the_next_change_while_offline() {
+        let rows = input_rows(&state(), Some(&page()));
+        let mut window = applying_two_levels();
+        assert!(window.advance(&rows, false, |_| false).is_empty());
+        assert!(!window.needs_frame(false, |_| false));
+        assert_eq!(window.advance(&rows, true, |_| false).len(), 1);
+        assert!(window.notes.is_empty(), "{:?}", window.notes);
     }
 
     /// Stop sends nothing more, also once the question is gone.
@@ -1225,7 +1255,7 @@ mod tests {
         assert!(!window.ask_to_close());
         window.stop();
         window.question = None;
-        assert!(window.advance(&rows, |_| false).is_empty());
+        assert!(window.advance(&rows, true, |_| false).is_empty());
     }
 
     #[test]
@@ -1284,8 +1314,8 @@ mod tests {
     /// Hands out Apply's next change against `now`, after the frame its predecessor went out in.
     fn next_change(window: &mut InputWindow, now: &ReceiverState) -> Vec<Action> {
         let rows = input_rows(now, Some(&page()));
-        let _ = window.advance(&rows, |_| false);
-        window.advance(&rows, |_| false)
+        let _ = window.advance(&rows, true, |_| false);
+        window.advance(&rows, true, |_| false)
     }
 
     /// Taking AUX2's HDMI connector away made the receiver move AUX2's input mode by itself;
@@ -1296,7 +1326,7 @@ mod tests {
         let mut window = applying(&[(AUX2, hdmi(Connector::Off)), (AUX2, mode.clone())]);
         let rows = input_rows(&state(), Some(&page()));
         assert_eq!(
-            window.advance(&rows, |_| false),
+            window.advance(&rows, true, |_| false),
             [set_aux2(hdmi(Connector::Off))],
             "the connector first"
         );
@@ -1319,7 +1349,11 @@ mod tests {
         let mode = InputValue::InputMode(SourceInputMode::Hdmi);
         let mut window = applying(&[(AUX2, hdmi(Connector::Off)), (AUX2, mode.clone())]);
         let rows = input_rows(&state(), Some(&page()));
-        assert_eq!(window.advance(&rows, |_| false).len(), 1, "the connector");
+        assert_eq!(
+            window.advance(&rows, true, |_| false).len(),
+            1,
+            "the connector"
+        );
         let mut now = state();
         let aux2 = source_mut(&mut now, AUX2);
         aux2.connectors.insert(ConnectorKind::Hdmi, Connector::Off);
@@ -1341,7 +1375,11 @@ mod tests {
         // No connector of AUX2 in the apply: CD's connector goes first.
         let mut window = applying(&[(CD, hdmi(Connector::Hdmi(1))), (AUX2, mode.clone())]);
         let rows = input_rows(&state(), Some(&page()));
-        assert_eq!(window.advance(&rows, |_| false).len(), 1, "CD's connector");
+        assert_eq!(
+            window.advance(&rows, true, |_| false).len(),
+            1,
+            "CD's connector"
+        );
         let mut now = state();
         source_mut(&mut now, CD)
             .connectors
@@ -1356,7 +1394,7 @@ mod tests {
             (AUX2, hdmi(Connector::Off)),
             (AUX2, mode),
         ]);
-        assert_eq!(window.advance(&rows, |_| false).len(), 1, "CD's name");
+        assert_eq!(window.advance(&rows, true, |_| false).len(), 1, "CD's name");
         let mut now = state();
         source_mut(&mut now, CD).name = Some("Player".to_owned());
         source_mut(&mut now, AUX2).input_mode = Some(SourceInputMode::Earc);
@@ -1433,7 +1471,10 @@ mod tests {
         let current = rows_without(&emptied, &[QueryTarget::SourceLevels]);
         assert_eq!(draft.plan(&current).unchecked, [(AUX2, InputField::Level)]);
         window.apply(&current);
-        assert!(window.advance(&current, |_| false).is_empty(), "not sent");
+        assert!(
+            window.advance(&current, true, |_| false).is_empty(),
+            "not sent"
+        );
         assert!(!window.is_applying());
         assert_eq!(
             window.draft.as_ref().map(InputDraft::changes_count),

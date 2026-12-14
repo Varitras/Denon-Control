@@ -463,8 +463,8 @@ pub fn confirm_system_power_off(ctx: &Context, language: Language) -> Option<Ans
     confirm(ctx, language, &question)
 }
 
-/// The modal asking before a held action (a speaker preset switch, an HDMI setting change) is
-/// sent; `question` was built when it was picked.
+/// The modal asking before a held action (a speaker preset switch, an HDMI setting change, an
+/// undo that switches the receiver to standby) is sent; `question` was built when it was picked.
 pub fn confirm_held_action(
     ctx: &Context,
     language: Language,

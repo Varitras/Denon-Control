@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::{Configuration, Error};
@@ -28,6 +29,23 @@ host = "192.0.2.10"
 name = "Bedroom"
 host = "192.0.2.11"
 "#;
+
+/// A TOML error in `text` as its position and reason. The parsers' own text quotes the line,
+/// which can hold a MAC address or a receiver's address, and these texts end up in logs.
+pub fn toml_problem(text: &str, message: &str, span: Option<Range<usize>>) -> String {
+    let Some(before) = span.and_then(|span| text.get(..span.start)) else {
+        return message.to_owned();
+    };
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .count()
+        + 1;
+    format!("line {line}, column {column}: {message}")
+}
 
 const ROLL_THRESHOLD_BYTES: u64 = 1_048_576;
 const ROLLED_SUFFIX: &str = ".1";
@@ -114,6 +132,17 @@ fn rolled_path(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_toml_problem_names_line_and_column_but_not_the_text() {
+        let text = "a = 1\nmäc = \"secret\"\n";
+        let start = text.find("\"secret").unwrap();
+        assert_eq!(
+            toml_problem(text, "bad value", Some(start..start + 8)),
+            "line 2, column 7: bad value"
+        );
+        assert_eq!(toml_problem(text, "bad value", None), "bad value");
+    }
 
     #[test]
     fn missing_configuration_is_missing() {

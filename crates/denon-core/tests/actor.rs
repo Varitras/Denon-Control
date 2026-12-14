@@ -1153,6 +1153,166 @@ async fn reconnect_without_device_info_refuses_gated_commands() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn reported_volume_limit_applies_without_device_info() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    reconnect(&receiver, &mut events).await;
+    assert!(handle.snapshot().capabilities.is_none());
+    wait_for_snapshot(&handle, |snapshot| snapshot.state.maximum_volume.is_some()).await;
+    let result = handle
+        .send(Command::SetVolume {
+            zone: Zone::Main,
+            volume: volume(ABOVE_DEVICE_MAXIMUM),
+        })
+        .await;
+    assert!(matches!(result, Err(Error::OutOfRange(_))), "{result:?}");
+}
+
+/// A quick select recall moves the source by itself. A source request made while it runs was
+/// taken for "already current" and dropped, and the recall's source line then won.
+const QUICK_SELECT_MAIN_ECHO_WAIT: Duration = Duration::from_millis(2100);
+const QUICK_SELECT_ZONE2_ECHO_WAIT: Duration = Duration::from_millis(2300);
+const SOURCE_ASKED_DURING_RECALL: Duration = Duration::from_millis(500);
+const SOURCE_LINE_BEFORE_ECHO: Duration = Duration::from_millis(1000);
+const SOURCE_SETTLE: Duration = Duration::from_secs(3);
+
+async fn source_requested_during_quick_select(
+    zone: Zone,
+    requested: KnownSource,
+    side_effect_line: Option<&str>,
+    inject_after_echo: bool,
+) -> (SimulatedReceiver, ReceiverHandle) {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    if zone == Zone::Zone2 {
+        let power = Command::ZonePower { zone, on: true };
+        handle.send(power).await.expect("zone 2 on");
+        let source = Command::SelectSource {
+            zone,
+            source: Source::Known(requested),
+        };
+        handle.send(source).await.expect("zone 2 source");
+    }
+    let recall = handle.clone();
+    let recalled = tokio::spawn(async move {
+        recall
+            .send(Command::QuickSelectRecall { zone, slot: 3 })
+            .await
+    });
+    tokio::time::sleep(SOURCE_ASKED_DURING_RECALL).await;
+    let ask = handle.clone();
+    let asked = tokio::spawn(async move {
+        ask.send(Command::SelectSource {
+            zone,
+            source: Source::Known(requested),
+        })
+        .await
+    });
+    if !inject_after_echo && let Some(line) = side_effect_line {
+        tokio::time::sleep(SOURCE_LINE_BEFORE_ECHO).await;
+        receiver.inject_line(line);
+    }
+    let echo_wait = match zone {
+        Zone::Main => QUICK_SELECT_MAIN_ECHO_WAIT,
+        Zone::Zone2 => QUICK_SELECT_ZONE2_ECHO_WAIT,
+    };
+    tokio::time::sleep(echo_wait).await;
+    recalled.await.expect("recall task").expect("recall");
+    if inject_after_echo && let Some(line) = side_effect_line {
+        receiver.inject_line(line);
+    }
+    let result = asked.await.expect("ask task");
+    assert!(result.is_ok(), "{result:?}");
+    tokio::time::sleep(SOURCE_SETTLE).await;
+    (receiver, handle)
+}
+
+#[tokio::test(start_paused = true)]
+async fn source_request_during_quick_select_wins_over_a_source_line_after_the_echo() {
+    let (_receiver, handle) =
+        source_requested_during_quick_select(Zone::Main, KnownSource::Tv, Some("SIMPLAY"), true)
+            .await;
+    assert_eq!(
+        handle.snapshot().state.main.source,
+        Some(Source::Known(KnownSource::Tv))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn source_request_during_quick_select_wins_over_a_source_line_before_the_echo() {
+    let (_receiver, handle) =
+        source_requested_during_quick_select(Zone::Main, KnownSource::Tv, Some("SIMPLAY"), false)
+            .await;
+    assert_eq!(
+        handle.snapshot().state.main.source,
+        Some(Source::Known(KnownSource::Tv))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn source_request_during_quick_select_that_keeps_the_source_still_resolves() {
+    let (_receiver, handle) =
+        source_requested_during_quick_select(Zone::Main, KnownSource::Tv, None, true).await;
+    assert_eq!(
+        handle.snapshot().state.main.source,
+        Some(Source::Known(KnownSource::Tv))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn zone2_source_request_during_quick_select_wins_over_a_source_line_after_the_echo() {
+    let (_receiver, handle) = source_requested_during_quick_select(
+        Zone::Zone2,
+        KnownSource::Tuner,
+        Some("Z2MPLAY"),
+        true,
+    )
+    .await;
+    assert_eq!(
+        handle.snapshot().state.zone2.source,
+        Some(Source::Known(KnownSource::Tuner))
+    );
+}
+
+/// The source request waiting for the recall used to stay first in line, so every later
+/// command and query waited behind it for up to four seconds.
+#[tokio::test(start_paused = true)]
+async fn a_source_request_held_behind_quick_select_lets_a_mute_pass() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let recall = handle.clone();
+    let recalled = tokio::spawn(async move {
+        recall
+            .send(Command::QuickSelectRecall {
+                zone: Zone::Main,
+                slot: 3,
+            })
+            .await
+    });
+    tokio::time::sleep(SOURCE_ASKED_DURING_RECALL).await;
+    let ask = handle.clone();
+    let asked = tokio::spawn(async move {
+        ask.send(Command::SelectSource {
+            zone: Zone::Main,
+            source: Source::Known(KnownSource::Tv),
+        })
+        .await
+    });
+    tokio::time::sleep(SIMULATOR_INTERVAL).await;
+    let mute = Command::Mute {
+        zone: Zone::Main,
+        muted: true,
+    };
+    let muted = tokio::time::timeout(CONFIRM_DEADLINE, handle.send(mute)).await;
+    assert!(
+        matches!(muted, Ok(Ok(_))),
+        "mute waited behind the held source request: {muted:?}"
+    );
+    assert!(!asked.is_finished(), "the source request no longer waited");
+    recalled.await.expect("recall task").expect("recall");
+    let result = asked.await.expect("ask task");
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn quick_select_recall_is_sent_even_when_current() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     receiver.inject_line("MSQUICK1");
@@ -1314,9 +1474,10 @@ async fn quick_start_accepts_dirac_once_capabilities_known() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
     let (handle, mut events) = spawn_quick(&receiver);
     wait_for_connection(&mut events, ConnectionState::Online).await;
-    // Slot 2 is the current one; the capability gate must let slot 1 through to the wire.
+    // Slot 2 is the current one; the capability gate must let slot 1 through to the wire. The
+    // simulated receiver then drops the switch to Off, which is the receiver's answer, not the gate's.
     let result = handle.send(Command::DiracSlot(Some(1))).await;
-    assert!(result.is_ok(), "{result:?}");
+    assert!(!matches!(result, Err(Error::Unsupported(_))), "{result:?}");
     wait_for_sent(&receiver, "PSDIRAC 1").await;
 }
 
@@ -2384,9 +2545,64 @@ async fn direct_dirac_slot_switch_is_sent_as_one_command() {
     );
     let before = receiver.sent_lines().len();
     let result = handle.send(Command::DiracSlot(Some(1))).await;
-    assert!(result.is_ok(), "{result:?}");
+    assert!(
+        matches!(result, Err(Error::Unconfirmed { .. })),
+        "{result:?}"
+    );
     tokio::time::sleep(CONFIRM_DEADLINE).await;
     assert_eq!(dirac_lines_sent(&receiver, before), ["PSDIRAC 1"]);
+}
+
+/// Probe 2026-12-13 on the X3800H: the receiver echoes the requested slot and drops to Off a
+/// moment later. The echo alone is not the receiver taking the slot.
+#[tokio::test(start_paused = true)]
+async fn a_dirac_slot_echoed_and_then_dropped_to_off_is_unconfirmed() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let result = handle.send(Command::DiracSlot(Some(1))).await;
+    assert!(
+        matches!(result, Err(Error::Unconfirmed { .. })),
+        "{result:?}"
+    );
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    assert_eq!(handle.snapshot().state.audio.dirac_active_slot, Some(None));
+}
+
+/// A receiver was once seen sending `PSDIRAC OFF` 650 ms after the echo, later than the
+/// simulator's 225 ms.
+#[tokio::test(start_paused = true)]
+async fn a_dirac_slot_dropped_to_off_650_milliseconds_after_its_echo_is_unconfirmed() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    handle
+        .send(Command::DiracSlot(None))
+        .await
+        .expect("Dirac off");
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    let late_drop = async {
+        tokio::time::sleep(Duration::from_millis(650)).await;
+        receiver.inject_line("PSDIRAC OFF");
+    };
+    let (result, ()) = tokio::join!(handle.send(Command::DiracSlot(Some(1))), late_drop);
+    assert!(
+        matches!(result, Err(Error::Unconfirmed { .. })),
+        "{result:?}"
+    );
+}
+
+/// A later Off is a change of its own, not a refusal of a slot that was taken.
+#[tokio::test(start_paused = true)]
+async fn dirac_off_long_after_a_taken_slot_leaves_that_slot_confirmed() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    handle
+        .send(Command::DiracSlot(None))
+        .await
+        .expect("Dirac off");
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    let result = handle.send(Command::DiracSlot(Some(1))).await;
+    assert!(result.is_ok(), "{result:?}");
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    receiver.inject_line("PSDIRAC OFF");
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    assert_eq!(handle.snapshot().state.audio.dirac_active_slot, Some(None));
 }
 
 #[tokio::test(start_paused = true)]

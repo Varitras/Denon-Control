@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 use denon_core::{
     AutoStandby, CrossoverSetting, DeviceDetail, DimmerLevel, DistanceUnit, InputField,
-    QueryTarget, SpeakerPreset, SpeakerSetupKind, Zone, Zone2Setting, Zone2SettingKind,
+    QueryTarget, Source, SpeakerPreset, SpeakerSetupKind, Zone, Zone2Setting, Zone2SettingKind,
 };
 
 use super::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
@@ -45,6 +45,9 @@ pub struct Change {
     /// The speaker preset active when the change was filed: each preset holds its own speaker
     /// setup, so an undo must not write into another one.
     pub speaker_preset: Option<SpeakerPreset>,
+    /// The main zone's source when a Dirac slot was changed: each input holds its own slot, so an
+    /// undo must not write into another input's.
+    pub dirac_source: Option<Source>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +97,7 @@ pub struct DecidedValues {
     pub values: Vec<(GroupKey, Option<Reported>)>,
     pub speaker_preset: Option<SpeakerPreset>,
     pub distance_unit: Option<DistanceUnit>,
+    pub dirac_source: Option<Source>,
 }
 
 /// The read that brings the receiver's current values of a setup window.
@@ -346,6 +350,12 @@ impl History {
         if on_other_speaker_preset(entry, model) {
             return UndoPlan::Blocked(Text::HistoryReasonOtherSpeakerSetup);
         }
+        if on_other_dirac_source(entry, model) {
+            return UndoPlan::Blocked(Text::HistoryReasonOtherSource);
+        }
+        if restores_source_of_zone2_not_on(entry, model) {
+            return UndoPlan::Blocked(Text::HistoryReasonZone2Off);
+        }
         let words = Words {
             language,
             scale,
@@ -369,7 +379,11 @@ impl History {
             }
             let now = undo_now(model, &change.key);
             // The receiver drops a set of the value it has, so the undo would never go out.
-            let already_back = now.is_some() && now == change.before;
+            // A mode listed after the connector write of its source is set after that write, which
+            // resets it: its value now says nothing.
+            let already_back = now.is_some()
+                && now == change.before
+                && !follows_connector_write(&change.key, &actions);
             if already_back {
                 continue;
             }
@@ -407,6 +421,7 @@ impl History {
             values,
             speaker_preset: model.speaker_preset(),
             distance_unit: model.distance_unit(),
+            dirac_source: model.main_source(),
         }
     }
 
@@ -500,6 +515,54 @@ fn other_distance_unit(
     is_distance && model.distance_unit() != distance_unit
 }
 
+/// Whether the Dirac slot of `key`, chosen while `source` was selected, now belongs to another
+/// input. A source that is not known, then or now, cannot be told from another one.
+pub fn other_dirac_source(model: &DeviceModel, key: &GroupKey, source: Option<&Source>) -> bool {
+    let is_dirac = matches!(key, GroupKey::Control(ControlId::Dirac));
+    let same_known_source =
+        matches!(source, Some(Source::Known(_))) && model.main_source().as_ref() == source;
+    is_dirac && !same_known_source
+}
+
+fn on_other_dirac_source(entry: &Entry, model: &DeviceModel) -> bool {
+    entry
+        .changes
+        .iter()
+        .filter(|change| is_reversible(&change.restore))
+        .any(|change| other_dirac_source(model, &change.key, change.dirac_source.as_ref()))
+}
+
+/// A value listed only so that an undo puts it back after a write that resets it: it did not
+/// move, so a row naming it would read as a change that did nothing.
+fn is_kept_value(change: &Change) -> bool {
+    change.request.is_none() && change.before == change.after
+}
+
+/// Whether `key` is the input mode of a source whose connector `actions` set first: the receiver
+/// resets the mode when a connector is put back (probe 2026-12-13).
+fn follows_connector_write(key: &GroupKey, actions: &[Action]) -> bool {
+    let GroupKey::Control(ControlId::SourceSetup(source, InputField::InputMode)) = key else {
+        return false;
+    };
+    actions.iter().any(|action| {
+        matches!(
+            action,
+            Action::SetSourceValue { source: written, value: InputValue::Connector(..) }
+                if written == source
+        )
+    })
+}
+
+/// Whether the entry would put back the source of zone 2 while zone 2 is off or its power is
+/// not known: the receiver switches zone 2 on for a source command.
+fn restores_source_of_zone2_not_on(entry: &Entry, model: &DeviceModel) -> bool {
+    let zone2_on = model.zone_is_on(Zone::Zone2) == Some(true);
+    let restores_zone2_source = entry.changes.iter().any(|change| {
+        is_reversible(&change.restore) && change.key == GroupKey::Control(ControlId::Zone2Source)
+    });
+    restores_zone2_source && !zone2_on
+}
+
 fn on_other_speaker_preset(entry: &Entry, model: &DeviceModel) -> bool {
     entry
         .changes
@@ -588,6 +651,9 @@ fn same_group(kept: &Change, newer: &Change) -> bool {
     if kept.key != newer.key {
         return false;
     }
+    if kept.key == GroupKey::Control(ControlId::Dirac) {
+        return kept.dirac_source == newer.dirac_source;
+    }
     if !is_speaker_setup(&kept.key) {
         return true;
     }
@@ -625,22 +691,23 @@ struct Words<'a> {
 
 impl Words<'_> {
     fn row(&self, entry: &Entry) -> HistoryRow {
-        let several = entry.changes.len() > 1;
+        let shown: Vec<&Change> = entry
+            .changes
+            .iter()
+            .filter(|change| !is_kept_value(change))
+            .collect();
+        let several = shown.len() > 1;
         let details = if several {
-            entry
-                .changes
-                .iter()
-                .map(|change| self.detail(change))
-                .collect()
+            shown.iter().map(|change| self.detail(change)).collect()
         } else {
             Vec::new()
         };
-        let values = match (entry.kind, entry.changes.as_slice()) {
+        let values = match (entry.kind, shown.as_slice()) {
             (EntryKind::Action, _) | (_, []) => String::new(),
             (_, [change]) => self.values(change),
             _ => String::new(),
         };
-        let label = self.entry_label(entry);
+        let label = self.entry_label(entry, &shown);
         let label = match entry.kind {
             EntryKind::Undo { .. } => format!("{}{label}", self.tr(Text::HistoryUndoPrefix)),
             EntryKind::Change | EntryKind::Action => label,
@@ -659,11 +726,11 @@ impl Words<'_> {
         }
     }
 
-    fn entry_label(&self, entry: &Entry) -> String {
+    fn entry_label(&self, entry: &Entry, shown: &[&Change]) -> String {
         if let Some(label) = entry.label {
             return self.tr(label);
         }
-        match entry.changes.as_slice() {
+        match shown {
             [change] => self.change_label(change),
             changes => {
                 let noun = tr(self.language, Text::InputsChanges);
@@ -698,7 +765,15 @@ impl Words<'_> {
     }
 
     fn undo_availability(&self, entry: &Entry) -> Result<(), String> {
-        let reason = undo_blocker(entry).or_else(|| self.speaker_setup_blocker(entry));
+        let reason = undo_blocker(entry)
+            .or_else(|| self.speaker_setup_blocker(entry))
+            .or_else(|| {
+                on_other_dirac_source(entry, self.model).then_some(Text::HistoryReasonOtherSource)
+            })
+            .or_else(|| {
+                restores_source_of_zone2_not_on(entry, self.model)
+                    .then_some(Text::HistoryReasonZone2Off)
+            });
         match reason {
             Some(reason) => Err(self.tr(reason)),
             None => Ok(()),
@@ -964,6 +1039,7 @@ mod tests {
             after: Some(Reported::Volume(volume(after))),
             distance_unit: None,
             speaker_preset: None,
+            dirac_source: None,
         }
     }
 
@@ -983,6 +1059,7 @@ mod tests {
             after: Some(Reported::Flag(muted)),
             distance_unit: None,
             speaker_preset: None,
+            dirac_source: None,
         }
     }
 
@@ -1003,6 +1080,7 @@ mod tests {
             after: Some(Reported::Level(level(0.5))),
             distance_unit: None,
             speaker_preset: None,
+            dirac_source: None,
         }
     }
 

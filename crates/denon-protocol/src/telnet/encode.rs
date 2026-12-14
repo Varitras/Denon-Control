@@ -50,10 +50,10 @@ pub const BASS_TREBLE_DECIBELS: RangeInclusive<i8> = -6..=6;
 /// Subwoofer and channel levels: `38`-`62`, i.e. -12 to +12 dB; `00` (subwoofer off) is not
 /// offered.
 pub const LEVEL_LIMIT_DECIBELS: f32 = 12.0;
-const SUBWOOFER_INDICES: RangeInclusive<u8> = 1..=4;
-const DIRAC_SLOTS: RangeInclusive<u8> = 1..=3;
+pub const SUBWOOFER_INDICES: RangeInclusive<u8> = 1..=4;
+pub const DIRAC_SLOTS: RangeInclusive<u8> = 1..=3;
 pub const QUICK_SELECT_SLOTS: RangeInclusive<u8> = 1..=5;
-const SLEEP_MINUTES: RangeInclusive<u16> = 1..=120;
+pub const SLEEP_MINUTES: RangeInclusive<u16> = 1..=120;
 /// `PSLFE 00`-`10`: 0 to -10 dB.
 pub const LFE_DECIBELS: RangeInclusive<i8> = -10..=0;
 
@@ -366,7 +366,18 @@ pub fn encode(
     command: &Command,
     capabilities: Option<&Capabilities>,
 ) -> Result<String, ProtocolError> {
-    encode_line(command, capabilities).and_then(refuse_forbidden)
+    let maximum_volume = capabilities.and_then(|capabilities| capabilities.maximum_volume);
+    encode_with_maximum_volume(command, capabilities, maximum_volume)
+}
+
+/// Like `encode`, with the main zone's volume limit given on its own: `MVMAX` arrives over
+/// Telnet and applies even while the capabilities (Web Control device info) are unknown.
+pub fn encode_with_maximum_volume(
+    command: &Command,
+    capabilities: Option<&Capabilities>,
+    maximum_volume: Option<Volume>,
+) -> Result<String, ProtocolError> {
+    encode_line(command, capabilities, maximum_volume).and_then(refuse_forbidden)
 }
 
 /// The receiver ignores a slot it does not have (`MaxQuickSelect`), so the recall would only end
@@ -400,6 +411,7 @@ fn refuse_forbidden(line: String) -> Result<String, ProtocolError> {
 fn encode_line(
     command: &Command,
     capabilities: Option<&Capabilities>,
+    maximum_volume: Option<Volume>,
 ) -> Result<String, ProtocolError> {
     if let Some(requirement) = requirement(command) {
         requirement.check(capabilities)?;
@@ -412,7 +424,7 @@ fn encode_line(
             let state = if *on { ON } else { STANDBY };
             Ok(format!("{SYSTEM_POWER}{state}"))
         }
-        Command::SetVolume { zone, volume } => set_volume(*zone, *volume, capabilities),
+        Command::SetVolume { zone, volume } => set_volume(*zone, *volume, maximum_volume),
         Command::StepVolume { zone, up } => {
             let direction = if *up { STEP_UP } else { STEP_DOWN };
             Ok(format!("{}{direction}", volume_prefix(*zone)))
@@ -600,10 +612,9 @@ fn require_within<T: PartialOrd + Display>(
 fn set_volume(
     zone: Zone,
     volume: Volume,
-    capabilities: Option<&Capabilities>,
+    maximum_volume: Option<Volume>,
 ) -> Result<String, ProtocolError> {
-    let main_zone_maximum = capabilities
-        .and_then(|capabilities| capabilities.maximum_volume)
+    let main_zone_maximum = maximum_volume
         .filter(|_| zone == Zone::Main)
         .map(Volume::absolute);
     let maximum = main_zone_maximum
@@ -746,8 +757,8 @@ mod tests {
             volume: Volume::from_decibels(decibels).unwrap(),
         };
         let maximum = crate::volume::MAXIMUM_SET_DECIBELS;
-        assert!(encode_line(&set(maximum), None).is_ok());
-        assert!(encode_line(&set(maximum + 0.5), None).is_err());
+        assert!(encode_line(&set(maximum), None, None).is_ok());
+        assert!(encode_line(&set(maximum + 0.5), None, None).is_err());
     }
 
     #[test]

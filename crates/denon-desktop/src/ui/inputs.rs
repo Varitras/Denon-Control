@@ -98,8 +98,8 @@ pub fn show(
         return response;
     };
     let is_pending = |control| model.pending().is_pending(control);
-    response.actions = window.advance(&current, is_pending);
-    if window.needs_frame(is_pending) {
+    response.actions = window.advance(&current, model.can_control(), is_pending);
+    if window.needs_frame(model.can_control(), is_pending) {
         ctx.request_repaint();
     }
     response

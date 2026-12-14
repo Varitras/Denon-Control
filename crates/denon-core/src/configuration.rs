@@ -5,6 +5,7 @@ use serde::Deserialize;
 
 use crate::MacAddress;
 use crate::error::Error;
+use crate::files::toml_problem;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,8 +33,9 @@ const IPV6_BRACKETS: [char; 2] = ['[', ']'];
 
 impl Configuration {
     pub fn from_toml(text: &str) -> Result<Self, Error> {
-        let configuration: Self =
-            toml::from_str(text).map_err(|error| Error::Configuration(error.to_string()))?;
+        let configuration: Self = toml::from_str(text).map_err(|error| {
+            Error::Configuration(toml_problem(text, error.message(), error.span()))
+        })?;
         for device in &configuration.devices {
             device.validate()?;
         }
@@ -125,6 +127,18 @@ web_control_url = "http://receiver-b.local:11080"
             configuration.devices[1].web_control_url.as_deref(),
             Some("http://receiver-b.local:11080")
         );
+    }
+
+    /// toml quotes the offending line, so a mistyped MAC address reached the log in full.
+    #[test]
+    fn a_mistyped_mac_stays_out_of_the_error() {
+        let text = "[[devices]]\nname = \"a\"\nhost = \"h\"\nmac = \"00:05:CD:00:00:0\"\n";
+        let Err(error) = Configuration::from_toml(text) else {
+            panic!("a MAC with eleven digits was accepted");
+        };
+        let reason = error.to_string();
+        assert!(!reason.contains("00:05:CD"), "{reason}");
+        assert!(reason.contains("line 4"), "{reason}");
     }
 
     #[test]

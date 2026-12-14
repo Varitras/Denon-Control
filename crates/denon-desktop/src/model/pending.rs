@@ -11,6 +11,10 @@ const QUEUE_MARGIN_SECONDS: f64 = 1.0;
 /// normally the bridge reports the result first.
 pub const PENDING_TIMEOUT_SECONDS: f64 =
     denon_core::LONGEST_CONFIRM_DEADLINE.as_secs_f64() + QUEUE_MARGIN_SECONDS;
+/// For a source request made while a quick select recall of its zone runs: the core holds it
+/// until the recall settled and answers within `HELD_SOURCE_ANSWER_DEADLINE`.
+pub const HELD_SOURCE_PENDING_TIMEOUT_SECONDS: f64 =
+    denon_core::HELD_SOURCE_ANSWER_DEADLINE.as_secs_f64() + QUEUE_MARGIN_SECONDS;
 
 /// Names one sent request; the bridge hands it back with the result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

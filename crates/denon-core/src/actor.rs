@@ -20,8 +20,8 @@ use denon_protocol::{
     LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, PlaybackCommand,
     QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames, ReceiverState,
     SearchCriterion, SoundDetailKind, Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind,
-    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, parse_line,
-    parse_speaker_layout, unread_value_query,
+    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
+    encode_with_maximum_volume, parse_line, parse_speaker_layout, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -29,8 +29,8 @@ use tracing::Instrument;
 
 pub use self::hdmi_round::{HdmiOffered, HdmiRead};
 use self::hdmi_round::{HdmiReads, HdmiRound};
-pub use self::pending::LONGEST_CONFIRM_DEADLINE;
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
+pub use self::pending::{HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE};
 pub use self::sound_mode_selection::selection_deadline;
 use self::sound_mode_selection::{
     Next, Target, needs_web_or_steps, next_command, step_limit, wait_for_active, wait_for_menu,
@@ -1741,13 +1741,14 @@ impl Actor {
     }
 
     /// `MVMAX` follows the input signal, so the volume limit comes from the live state rather
-    /// than from the capabilities read at connect.
-    fn encode_for_device(&mut self, command: &Command) -> Result<String, Error> {
+    /// than from the capabilities read at connect, and applies while those are unknown.
+    fn encode_for_device(&self, command: &Command) -> Result<String, Error> {
         let maximum_volume = self.snapshot.borrow().state.maximum_volume;
-        if let Some(capabilities) = &mut self.capabilities {
-            capabilities.maximum_volume = maximum_volume;
-        }
-        Ok(encode(command, self.capabilities.as_ref())?)
+        Ok(encode_with_maximum_volume(
+            command,
+            self.capabilities.as_ref(),
+            maximum_volume,
+        )?)
     }
 
     async fn on_timer(&mut self) {
@@ -1821,7 +1822,24 @@ impl Actor {
         if self.writer.is_none() {
             return;
         }
-        let Some(item) = self.queue.pop_ready(now) else {
+        let confirmations = &self.confirmations;
+        let mut held_zones = Vec::new();
+        // Sent before the recall's own source line a source request would be overwritten, and
+        // judged against the old source it would be dropped as already set; it waits until the
+        // recall settled. Only it and the later source moves of its zone wait, in their order.
+        let waits_for_recall = |command: &Command| {
+            let Some(zone) = moved_source_zone(command) else {
+                return false;
+            };
+            let is_held_source = matches!(command, Command::SelectSource { .. })
+                && confirmations.source_may_move(zone, now);
+            let waits = is_held_source || held_zones.contains(&zone);
+            if waits {
+                held_zones.push(zone);
+            }
+            waits
+        };
+        let Some(item) = self.queue.pop_ready(now, waits_for_recall) else {
             return;
         };
         self.publish_queue_idle();
@@ -2008,6 +2026,14 @@ fn next_backoff(failures: &mut usize) -> Duration {
 
 fn resolved(ticket: u64, confirmed: bool) -> Resolved {
     Resolved { ticket, confirmed }
+}
+
+/// The zone whose source `command` switches.
+fn moved_source_zone(command: &Command) -> Option<Zone> {
+    match command {
+        Command::SelectSource { zone, .. } | Command::QuickSelectRecall { zone, .. } => Some(*zone),
+        _ => None,
+    }
 }
 
 async fn completion<Output>(

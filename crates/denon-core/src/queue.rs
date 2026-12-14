@@ -79,16 +79,27 @@ impl CommandQueue {
         }
     }
 
-    pub fn pop_ready(&mut self, now: Instant) -> Option<QueuedCommand> {
-        if now < self.ready_at {
+    /// Pops the first application command that `waits` lets go, else the first internal query.
+    /// A waiting command keeps its place without blocking the ones behind it; `waits` sees the
+    /// application lane in order, so it can keep later commands behind a waiting one.
+    /// When nothing may go, the next try is one send interval later, so the actor does not spin.
+    pub fn pop_ready(
+        &mut self,
+        now: Instant,
+        mut waits: impl FnMut(&Command) -> bool,
+    ) -> Option<QueuedCommand> {
+        if now < self.ready_at || self.is_empty() {
             return None;
         }
-        let popped = self
-            .application
-            .pop_front()
-            .or_else(|| self.internal.pop_front())?;
         self.ready_at = now + TELNET_COMMAND_INTERVAL + TELNET_SEND_MARGIN;
-        Some(popped)
+        let passing = self
+            .application
+            .iter()
+            .position(|queued| !waits(&queued.command));
+        match passing {
+            Some(position) => self.application.remove(position),
+            None => self.internal.pop_front(),
+        }
     }
 
     /// Holds the next send until `POWER_ON_SETTLE` after `sent_at`, the moment `PWON` went out.
@@ -136,11 +147,15 @@ mod tests {
 
     const STEP: Duration = Duration::from_millis(10);
 
+    fn never_waits(_: &Command) -> bool {
+        false
+    }
+
     fn drain(queue: &mut CommandQueue, start: Instant) -> Vec<(Duration, QueuedCommand)> {
         let mut popped = Vec::new();
         let mut now = start;
         while !queue.is_empty() {
-            if let Some(entry) = queue.pop_ready(now) {
+            if let Some(entry) = queue.pop_ready(now, never_waits) {
                 popped.push((now - start, entry));
             }
             now += STEP;
@@ -171,11 +186,11 @@ mod tests {
         queue.push(mute(1), Priority::Application);
         queue.push(mute(2), Priority::Application);
         assert_eq!(queue.next_ready_at(), Some(start));
-        queue.pop_ready(start).unwrap();
+        queue.pop_ready(start, never_waits).unwrap();
         let expected = start + TELNET_COMMAND_INTERVAL + TELNET_SEND_MARGIN;
         assert_eq!(queue.next_ready_at(), Some(expected));
-        assert!(queue.pop_ready(expected - STEP).is_none());
-        assert_eq!(queue.pop_ready(expected).unwrap().ticket, 2);
+        assert!(queue.pop_ready(expected - STEP, never_waits).is_none());
+        assert_eq!(queue.pop_ready(expected, never_waits).unwrap().ticket, 2);
     }
 
     #[test]
@@ -184,11 +199,21 @@ mod tests {
         let mut queue = CommandQueue::new(start);
         queue.push(mute(1), Priority::Application);
         queue.push(mute(2), Priority::Application);
-        queue.pop_ready(start).unwrap();
+        queue.pop_ready(start, never_waits).unwrap();
         queue.hold_after_power_on(start);
         assert_eq!(queue.next_ready_at(), Some(start + POWER_ON_SETTLE));
-        assert!(queue.pop_ready(start + POWER_ON_SETTLE - STEP).is_none());
-        assert_eq!(queue.pop_ready(start + POWER_ON_SETTLE).unwrap().ticket, 2);
+        assert!(
+            queue
+                .pop_ready(start + POWER_ON_SETTLE - STEP, never_waits)
+                .is_none()
+        );
+        assert_eq!(
+            queue
+                .pop_ready(start + POWER_ON_SETTLE, never_waits)
+                .unwrap()
+                .ticket,
+            2
+        );
     }
 
     #[test]
@@ -203,6 +228,34 @@ mod tests {
             .map(|(_, popped)| popped.ticket)
             .collect();
         assert_eq!(order, vec![2, 3, 1]);
+    }
+
+    #[test]
+    fn a_waiting_command_lets_later_commands_and_queries_pass() {
+        let start = Instant::now();
+        let mut queue = CommandQueue::new(start);
+        let waiting = Command::SelectSource {
+            zone: Zone::Main,
+            source: denon_protocol::Source::Known(denon_protocol::KnownSource::Tv),
+        };
+        queue.push(item(waiting.clone(), 1), Priority::Application);
+        queue.push(mute(2), Priority::Application);
+        queue.push(mute(3), Priority::Internal);
+        let holds_the_source = |command: &Command| *command == waiting;
+        let pace = TELNET_COMMAND_INTERVAL + TELNET_SEND_MARGIN;
+        let first = queue.pop_ready(start, holds_the_source).unwrap();
+        let second = queue.pop_ready(start + pace, holds_the_source).unwrap();
+        assert_eq!((first.ticket, second.ticket), (2, 3));
+        let only_the_held_left = start + pace * 2;
+        assert!(
+            queue
+                .pop_ready(only_the_held_left, holds_the_source)
+                .is_none()
+        );
+        let retry_at = only_the_held_left + pace;
+        assert_eq!(queue.next_ready_at(), Some(retry_at));
+        let released = queue.pop_ready(retry_at, never_waits);
+        assert_eq!(released.map(|popped| popped.ticket), Some(1));
     }
 
     /// Replacing the first set in place moved the newest set ahead of the

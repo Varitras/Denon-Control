@@ -9933,6 +9933,48 @@ fn history_undo_of_hdcp_asks_the_hdmi_question() {
     );
 }
 
+/// The receiver was in standby and the user switched it on.
+fn with_receiver_switched_on() -> DeviceModel {
+    let mut model = living_room();
+    model.state.system_power = Some(false);
+    confirmed_change(&mut model, &Action::SystemPower { on: true }, 0.0);
+    model.state.system_power = Some(true);
+    model
+}
+
+/// The header button asks before the receiver goes to standby; the history's undo of the
+/// switch-on went to standby without that question.
+#[test]
+fn history_undo_of_a_switch_on_asks_before_standby() {
+    let mut harness = harness(vec![with_receiver_switched_on()], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    let question = english(Text::ConfirmSwitchReceiverOff);
+    assert!(harness.query_by_label(question).is_some());
+    assert!(sent_undos(&harness).is_empty());
+    harness.get_by_label(english(Text::SwitchOff)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(question).is_none());
+    assert_eq!(
+        sent_undos(&harness),
+        vec![(
+            LIVING_ROOM.to_owned(),
+            vec![Action::SystemPower { on: false }]
+        )]
+    );
+}
+
+#[test]
+fn history_cancelling_the_standby_question_keeps_the_entry_open() {
+    let mut harness = harness(vec![with_receiver_switched_on()], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(&harness).is_empty());
+    assert_eq!(undo_buttons(&harness), 1, "it can still be undone");
+}
+
 #[test]
 fn history_cancelling_the_preset_question_keeps_the_entry_open() {
     let (model, entry) = with_preset_switched();
@@ -10610,6 +10652,58 @@ fn no_next_write_in_the_stop_confirmation_frame() {
     let closed = take_input_setup_close(&mut harness);
     assert!(closed.is_some(), "closed");
     assert!(harness.state().actions.is_empty(), "nothing more sent");
+}
+
+/// The connection dropped between two changes of Apply: the next change went to a model that
+/// dropped it, and the name reverted with "Not taken" although it was never sent.
+#[test]
+fn an_unsent_name_is_kept_when_the_connection_drops_during_apply() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    let (action, request) = apply_two_names(&mut harness);
+    confirm_first_name(&mut harness, &action, request);
+    let lost = || -> Snapshot { unreachable!("connection events carry no state") };
+    harness.state_mut().devices[0].apply(&Event::Connection(ConnectionState::Disconnected), lost);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        take_actions(&mut harness).is_empty(),
+        "nothing sent offline"
+    );
+    let name = harness.get_by_label("AUX2 Name").accesskit_node().value();
+    assert_eq!(name.as_deref(), Some("Player"), "the edit stays");
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotTaken))
+            .is_none(),
+        "an unsent change is not reported as refused"
+    );
+}
+
+/// The read after a reconnect had no Web Control page: the connector edit was dropped without a
+/// word, the name edit stayed.
+#[test]
+fn a_connector_edit_is_held_with_a_note_when_a_read_has_no_page() {
+    use denon_desktop::model::inputs::{InputDraft, InputNote, input_rows};
+    let model = with_inputs(true);
+    let Some(InputSetupDetails::Read(read)) = model.input_setup() else {
+        panic!("the inputs are read");
+    };
+    let mut draft = InputDraft::new(input_rows(&model.state, read.page.as_ref()));
+    let connector = InputValue::Connector(ConnectorKind::Hdmi, Connector::Off);
+    draft.set(KnownSource::Aux2, connector).unwrap();
+    draft
+        .set(KnownSource::Aux2, InputValue::Name("Player".into()))
+        .unwrap();
+    let without_page = input_rows(&model.state, None);
+    let (carried, notes) = draft.carried_onto(&without_page);
+    let connector_field = InputField::Connector(ConnectorKind::Hdmi);
+    assert!(carried.is_edited(KnownSource::Aux2, connector_field));
+    assert_eq!(
+        notes.get(&(KnownSource::Aux2, connector_field)),
+        Some(&InputNote::CannotBeChecked)
+    );
+    let plan = carried.plan(&without_page);
+    assert_eq!(plan.actions.len(), 1, "only the name can be sent");
+    assert_eq!(plan.unchecked, vec![(KnownSource::Aux2, connector_field)]);
 }
 
 /// However long the Stop question stays open, nothing new leaves; "Wait" sends the rest.
@@ -12097,4 +12191,80 @@ fn volume_changes_across_a_preset_switch_are_one_entry() {
     report_speaker_preset(&mut model, SpeakerPreset::Two);
     let second = confirmed_change(&mut model, &main_volume(-26.0), 1.0);
     assert_eq!(first, second);
+}
+
+/// The receiver connection dropped while the dialog was open.
+fn lose_connection(harness: &mut Harness<'_, Fixture>) {
+    let lost = || -> Snapshot { unreachable!("connection events carry no state") };
+    harness.state_mut().devices[0].apply(&Event::Connection(ConnectionState::Disconnected), lost);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The dialog showed live controls whose clicks `decide` dropped without a word.
+#[test]
+fn speaker_setup_controls_are_greyed_and_explained_while_unreachable() {
+    let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);
+    open_speaker_setup(&mut harness);
+    let level = row_label(KnownChannel::FrontLeft, Text::SpeakerLevel);
+    assert_eq!(buttons_in_row(&harness, &level), vec![false, false]);
+    lose_connection(&mut harness);
+    assert_eq!(buttons_in_row(&harness, &level), vec![true, true]);
+    let reasons = harness
+        .get_all_by_label(english(Text::Reconnecting))
+        .count();
+    assert_eq!(reasons, 2, "behind the dialog and in it");
+}
+
+/// A speaker setup change during a preset switch was dropped by `decide` without a word.
+#[test]
+fn speaker_setup_controls_are_greyed_and_explained_during_a_preset_switch() {
+    let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);
+    open_speaker_setup(&mut harness);
+    switch_to_preset_two(&mut harness.state_mut().devices[0], 3.0);
+    harness.run_steps(SETTLE_FRAMES);
+    let level = row_label(KnownChannel::FrontLeft, Text::SpeakerLevel);
+    assert_eq!(buttons_in_row(&harness, &level), vec![true, true]);
+    assert!(
+        harness
+            .query_by_label(english(Text::SpeakerSetupSwitching))
+            .is_some()
+    );
+}
+
+#[test]
+fn library_controls_are_greyed_and_explained_while_unreachable() {
+    let mut harness = library_harness(playing_state(), read_favourites(&["Morning"]));
+    let disabled = |harness: &Harness<'_, Fixture>, label: &str| {
+        harness.get_by_label(label).accesskit_node().is_disabled()
+    };
+    assert!(!disabled(&harness, "Morning"));
+    lose_connection(&mut harness);
+    assert!(disabled(&harness, "Morning"), "the favourite");
+    assert!(disabled(&harness, english(Text::LibraryRefresh)), "Refresh");
+    assert!(disabled(&harness, english(Text::LibraryPlaylists)), "a tab");
+    assert!(!disabled(&harness, english(Text::Close)), "Close stays");
+    let reasons = harness
+        .get_all_by_label(english(Text::Reconnecting))
+        .count();
+    assert_eq!(reasons, 2, "behind the dialog and in it");
+}
+
+#[test]
+fn the_sources_tab_is_greyed_while_unreachable() {
+    let view = SourcesView::Sources {
+        sources: vec![music_source(
+            TUNEIN_SOURCE,
+            "TuneIn",
+            MusicSourceKind::Service,
+        )],
+        state: ReadState::Read,
+    };
+    let mut harness = sources_harness(playing_state(), view);
+    lose_connection(&mut harness);
+    assert!(
+        harness
+            .get_by_label("TuneIn")
+            .accesskit_node()
+            .is_disabled()
+    );
 }
