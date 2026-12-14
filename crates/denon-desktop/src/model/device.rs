@@ -5579,6 +5579,19 @@ mod tests {
         assert!(model.history().entry(id).expect("kept").undone);
     }
 
+    /// The mode kept for the undo did not move, yet the row counted it as a second change and
+    /// listed it as "HDMI → HDMI".
+    #[test]
+    fn a_connector_removal_row_does_not_list_the_mode_it_kept() {
+        let mut model = online_model();
+        analog_connector_removal(&mut model, denon_core::SourceInputMode::Hdmi);
+        let row = first_row(&model, Language::English);
+        assert!(row.details.is_empty(), "{:?}", row.details);
+        assert_eq!(row.label, "Analog (AUX2)");
+        assert_eq!(row.values, "Analog 4 → None");
+        assert!(row.undo.is_ok(), "{row:?}");
+    }
+
     /// A removal after which the receiver moved the mode lists that move once, as before.
     #[test]
     fn a_connector_removal_that_moved_the_mode_lists_the_mode_once() {
