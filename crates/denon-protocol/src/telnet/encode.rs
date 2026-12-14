@@ -50,10 +50,10 @@ pub const BASS_TREBLE_DECIBELS: RangeInclusive<i8> = -6..=6;
 /// Subwoofer and channel levels: `38`-`62`, i.e. -12 to +12 dB; `00` (subwoofer off) is not
 /// offered.
 pub const LEVEL_LIMIT_DECIBELS: f32 = 12.0;
-const SUBWOOFER_INDICES: RangeInclusive<u8> = 1..=4;
-const DIRAC_SLOTS: RangeInclusive<u8> = 1..=3;
+pub const SUBWOOFER_INDICES: RangeInclusive<u8> = 1..=4;
+pub const DIRAC_SLOTS: RangeInclusive<u8> = 1..=3;
 pub const QUICK_SELECT_SLOTS: RangeInclusive<u8> = 1..=5;
-const SLEEP_MINUTES: RangeInclusive<u16> = 1..=120;
+pub const SLEEP_MINUTES: RangeInclusive<u16> = 1..=120;
 /// `PSLFE 00`-`10`: 0 to -10 dB.
 pub const LFE_DECIBELS: RangeInclusive<i8> = -10..=0;
 

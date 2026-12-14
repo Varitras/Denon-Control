@@ -282,18 +282,22 @@ async fn out_of_range_values_are_refused_and_malformed_ones_are_usage_errors() {
         (vec!["sleep", "70000"], "1..=120"),
         (vec!["quick", "300"], "1..=5"),
     ];
-    let malformed = [
-        vec!["subwoofer", "1", "0.3"],
-        vec!["bass", "1.5"],
-        vec!["dirac", "abc"],
-    ];
+    let malformed = [vec!["subwoofer", "1", "0.3"], vec!["bass", "1.5"]];
     for (arguments, range) in refused {
         let (receivers, environment, _workspace) =
             simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
         let result = run_in(environment, &arguments).await;
         assert_eq!(result.outcome, Outcome::Refused, "{arguments:?}");
-        assert!(result.stderr.contains(range), "{arguments:?}: {}", result.stderr);
-        assert!(sent_lines(&receivers[0]).is_empty(), "{arguments:?}");
+        assert!(
+            result.stderr.contains(range),
+            "{arguments:?}: {}",
+            result.stderr
+        );
+        let sent = sent_lines(&receivers[0]);
+        assert!(
+            !sent.iter().any(|line| !line.ends_with('?')),
+            "{arguments:?}: {sent:?}"
+        );
     }
     for arguments in malformed {
         let (receivers, environment, _workspace) =

@@ -167,13 +167,13 @@ denon watch
 | `power on\|off [-z 2]` | Switch one zone. |
 | `system-power on\|off` | Switch the whole receiver. |
 | `volume <dB> [-z 2]` | Set the volume in dB on the 0.5 dB grid, for example `volume -30.5`. Above 0 dB needs `--loud`. |
-| `volume up\|down [count] [-z 2]` | Step the volume (main zone 0.5 dB, zone 2 1 dB per step); `count` is at least 1 (default 1). Without `--loud`, stepping up stops before the step that would pass 0 dB (exit code 2), and is refused while the zone's volume is unknown. |
+| `volume up\|down [count] [-z 2]` | Step the volume (main zone 0.5 dB, zone 2 1 dB per step); `count` is 1 to 255 (default 1). Without `--loud`, stepping up stops before the step that would pass 0 dB (exit code 2), and is refused while the zone's volume is unknown. |
 | `mute on\|off [-z 2]` | Mute or unmute a zone. |
 | `source <token>` | Select the input of the main zone, for example `bd`, `tv`, `sat/cbl` (case-insensitive). |
 | `sound-mode <token>` | Select a sound mode the receiver takes as a direct set (case-insensitive): `stereo`, `mch stereo`, `direct`, `pure direct`, `auro2dsurr`, `mono movie`, `rock arena`, `jazz club`, `matrix`, `video game`. The desktop app selects every other mode from the receiver's menu. |
 | `tone on\|off` | Tone control. |
-| `bass <dB>`, `treble <dB>` | Tone levels in whole dB. |
-| `subwoofer <1-4> <dB>` | Level of one subwoofer. |
+| `bass <dB>`, `treble <dB>` | Tone levels in whole dB, -6 to 6. |
+| `subwoofer <1-4> <dB>` | Level of one subwoofer, -12 to 12 dB in 0.5 dB steps. |
 | `subwoofer-mode on\|off` | Subwoofer output in the 2-channel modes. |
 | `dirac <slot>\|off` | Select a Dirac filter slot. |
 | `quick <n>` | Recall a quick select slot of the main zone (the X3800H and X3600H have 4); storing a slot is not possible. |
@@ -214,15 +214,18 @@ Good to know:
 - `--json` uses stable field names in `snake_case` (lower case with underscores). `status`
   always gives an array with one entry per device. `sleep_minutes` and `dirac_slot` are `null`
   when unknown and `0` when off.
-- Slot numbers and indices outside what the receiver supports are refused (exit code 1).
+- A value the receiver does not accept is refused with exit code 1, and the message names the
+  allowed range. This covers volume, bass and treble, subwoofer level, slot numbers, indices and
+  sleep minutes, however large the number. A value that is not a number, is not on the 0.5 dB
+  step (or whole dB for bass and treble), or a step count of 0 is a usage error (exit code 2).
 - Without `config.toml` the tool reports a configuration error that names the expected path; it
   never creates the file.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | The request was refused, by the receiver or before sending, or not confirmed, for example volume while the zone is in standby. |
-| 2 | Usage or configuration error, including a volume above 0 dB without `--loud`. |
+| 1 | The request was refused, by the receiver or before sending, or not confirmed, for example a value out of range or volume while the zone is in standby. |
+| 2 | Usage or configuration error, including a malformed value and a volume above 0 dB without `--loud`. |
 | 3 | The receiver is not reachable within 10 seconds. |
 
 With `-d all` every device is reported (one that cannot be reached as `unreachable`) and the exit

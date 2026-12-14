@@ -6,10 +6,14 @@ use crate::arguments::{
     VolumeSetting, ZoneArgument,
 };
 use denon_core::{
-    ChannelLevel, Command, HistoryKind, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
-    PlaybackCommand, QueueCommand, QueueMode, QuietRefusal, ReceiverState, Repeat, SoundMode,
+    BASS_TREBLE_DECIBELS, ChannelLevel, Command, DIRAC_SLOTS, HistoryKind, KnownSource,
+    LEVEL_LIMIT_DECIBELS, LibrarySection, MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS,
+    MINIMUM_VOLUME_DECIBELS, PlaybackCommand, ProtocolError, QUICK_SELECT_SLOTS, QueueCommand,
+    QueueMode, QuietRefusal, ReceiverState, Repeat, SLEEP_MINUTES, SUBWOOFER_INDICES, SoundMode,
     Source, Volume, Zone, check_step, check_volume, is_directly_settable,
 };
+use std::fmt::Display;
+use std::ops::RangeInclusive;
 
 /// The commands of one action, and whether `--loud` lets them raise a zone above
 /// `denon_core::MAXIMUM_QUIET_DECIBELS`.
@@ -21,6 +25,44 @@ pub struct Request {
 
 fn usage(error: impl ToString) -> CliError {
     CliError::Usage(error.to_string())
+}
+
+/// A value outside a settable range, worded like the encoder's own refusal. Values the wire
+/// types cannot hold never reach the encoder, so they are refused here with the same range.
+fn out_of_range(value: impl Display, minimum: impl Display, maximum: impl Display) -> CliError {
+    let error = ProtocolError::OutOfRange {
+        value: value.to_string(),
+        minimum: minimum.to_string(),
+        maximum: maximum.to_string(),
+    };
+    CliError::Refused(error.to_string())
+}
+
+/// A number typed wider than the receiver's slot type: inside the type the encoder checks the
+/// range, beyond it the range check is made here.
+fn narrowed<T: TryFrom<u32> + Display>(
+    value: u32,
+    settable: RangeInclusive<T>,
+) -> Result<T, CliError> {
+    T::try_from(value).map_err(|_| out_of_range(value, settable.start(), settable.end()))
+}
+
+/// A decibel value that is a number at all; the range is the encoder's.
+fn finite(decibels: f32) -> Result<f32, CliError> {
+    if decibels.is_finite() {
+        return Ok(decibels);
+    }
+    Err(usage(format!("{decibels} is not a number of decibels")))
+}
+
+/// A level the wire type cannot hold is out of range; every other error is about the grid.
+fn level_error(error: ProtocolError, decibels: f32, settable: RangeInclusive<f32>) -> CliError {
+    match error {
+        ProtocolError::OutOfRange { .. } => {
+            out_of_range(decibels, settable.start(), settable.end())
+        }
+        other => usage(other),
+    }
 }
 
 fn zone(argument: ZoneArgument) -> Zone {
@@ -68,17 +110,17 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
         Action::Bass { decibels } => Command::Bass(whole_decibels(*decibels)?),
         Action::Treble { decibels } => Command::Treble(whole_decibels(*decibels)?),
         Action::Subwoofer { index, decibels } => Command::SubwooferLevel {
-            index: *index,
-            level: ChannelLevel::from_decibels(*decibels).map_err(usage)?,
+            index: narrowed(*index, SUBWOOFER_INDICES)?,
+            level: subwoofer_level(*decibels)?,
         },
         Action::SubwooferMode { state } => Command::SubwooferMode(state.is_on()),
         Action::Dirac { slot } => Command::DiracSlot(match slot {
             SlotOrOff::Off => None,
-            SlotOrOff::Slot(number) => Some(*number),
+            SlotOrOff::Slot(number) => Some(narrowed(*number, DIRAC_SLOTS)?),
         }),
         Action::Quick { slot } => Command::QuickSelectRecall {
             zone: Zone::Main,
-            slot: *slot,
+            slot: narrowed(*slot, QUICK_SELECT_SLOTS)?,
         },
         Action::Sleep {
             minutes,
@@ -87,7 +129,7 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
             zone: zone(*selected),
             minutes: match minutes {
                 MinutesOrOff::Off => None,
-                MinutesOrOff::Minutes(count) => Some(*count),
+                MinutesOrOff::Minutes(count) => Some(narrowed(*count, SLEEP_MINUTES)?),
             },
         },
         Action::Status
@@ -253,7 +295,9 @@ fn volume(
         VolumeSetting::Down(steps) => Ok(steps_of(selected, false, steps)),
         VolumeSetting::Decibels(decibels) => {
             check_volume(decibels, loud).map_err(refusal)?;
-            let volume = Volume::from_decibels(decibels).map_err(usage)?;
+            let settable = MINIMUM_VOLUME_DECIBELS..=MAXIMUM_SET_DECIBELS;
+            let volume = Volume::from_decibels(finite(decibels)?)
+                .map_err(|error| level_error(error, decibels, settable))?;
             Ok(vec![Command::SetVolume {
                 zone: selected,
                 volume,
@@ -287,12 +331,27 @@ fn sound_mode(token: &str) -> Result<SoundMode, CliError> {
     }
 }
 
+fn subwoofer_level(decibels: f32) -> Result<ChannelLevel, CliError> {
+    let settable = -LEVEL_LIMIT_DECIBELS..=LEVEL_LIMIT_DECIBELS;
+    ChannelLevel::from_decibels(finite(decibels)?)
+        .map_err(|error| level_error(error, decibels, settable))
+}
+
+/// Whole decibels, as the bass and treble knobs take them; the range is the encoder's, except
+/// for a number an `i8` cannot hold.
 fn whole_decibels(decibels: f32) -> Result<i8, CliError> {
-    let representable = (f32::from(i8::MIN)..=f32::from(i8::MAX)).contains(&decibels);
-    if !representable || decibels.fract() != 0.0 {
+    if finite(decibels)?.fract() != 0.0 {
         return Err(usage(format!(
-            "{decibels} dB is not a whole number of decibels in range"
+            "{decibels} dB is not a whole number of decibels"
         )));
+    }
+    let representable = (f32::from(i8::MIN)..=f32::from(i8::MAX)).contains(&decibels);
+    if !representable {
+        return Err(out_of_range(
+            decibels,
+            BASS_TREBLE_DECIBELS.start(),
+            BASS_TREBLE_DECIBELS.end(),
+        ));
     }
     Ok(decibels as i8)
 }
