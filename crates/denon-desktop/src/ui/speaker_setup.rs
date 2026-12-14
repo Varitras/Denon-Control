@@ -9,8 +9,8 @@ use denon_core::{
 use eframe::egui::{Context, Id, Label, Modal, ScrollArea, Ui};
 
 use super::widgets::{
-    StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice, limited_stepper_row, section_label,
-    value_row,
+    StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice, limited_stepper_row, notice_line,
+    section_label, value_row,
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
@@ -40,6 +40,12 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> SpeakerSe
         ui.set_min_width(MODAL_MINIMUM_WIDTH);
         ui.strong(&model.name);
         ui.add_space(SECTION_GAP);
+        let editable = model.can_control() && !model.speaker_preset_switching();
+        if let Some(reason) = model.unavailable_reason() {
+            notice_line(ui, tr(language, reason));
+        } else if !editable {
+            notice_line(ui, tr(language, Text::SpeakerSetupSwitching));
+        }
         match &model.speaker_setup_details {
             None | Some(SpeakerSetupDetails::Reading) => {
                 ui.label(tr(language, Text::SpeakerSetupReading));
@@ -51,7 +57,9 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> SpeakerSe
                 ScrollArea::vertical()
                     .max_height(LIST_MAXIMUM_HEIGHT)
                     .show(ui, |ui| {
-                        setup_sections(ui, language, model, read, &mut actions);
+                        ui.add_enabled_ui(editable, |ui| {
+                            setup_sections(ui, language, model, read, &mut actions);
+                        });
                     });
             }
         }

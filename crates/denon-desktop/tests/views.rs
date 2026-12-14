@@ -12241,7 +12241,7 @@ fn library_controls_are_greyed_and_explained_while_unreachable() {
     lose_connection(&mut harness);
     assert!(disabled(&harness, "Morning"), "the favourite");
     assert!(disabled(&harness, english(Text::LibraryRefresh)), "Refresh");
-    assert!(disabled(&harness, english(Text::LibraryHistory)), "a tab");
+    assert!(disabled(&harness, english(Text::LibraryPlaylists)), "a tab");
     assert!(!disabled(&harness, english(Text::Close)), "Close stays");
     let reasons = harness
         .get_all_by_label(english(Text::Reconnecting))

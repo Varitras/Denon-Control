@@ -447,8 +447,9 @@ impl DeviceModel {
         }
     }
 
-    /// Whether a speaker preset switch was sent and the receiver has not reported a preset since.
-    fn speaker_preset_switching(&self) -> bool {
+    /// Whether a speaker preset switch was sent and the receiver has not reported a preset since;
+    /// speaker setup changes are held meanwhile.
+    pub fn speaker_preset_switching(&self) -> bool {
         self.preset_switch.is_some()
     }
 
@@ -632,6 +633,18 @@ impl DeviceModel {
 
     pub fn can_control(&self) -> bool {
         self.connection == ConnectionState::Online
+    }
+
+    /// Why the receiver cannot be controlled now; `None` while it can.
+    pub fn unavailable_reason(&self) -> Option<Text> {
+        match self.connection {
+            ConnectionState::Online => None,
+            ConnectionState::Connecting => Some(Text::StatusConnecting),
+            ConnectionState::Synchronising => Some(Text::SynchronisationRunning),
+            ConnectionState::Disconnected | ConnectionState::Waiting { .. } => {
+                Some(Text::Reconnecting)
+            }
+        }
     }
 
     pub fn zone_available(&self, zone: Zone) -> bool {

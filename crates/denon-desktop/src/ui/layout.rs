@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use denon_core::ConnectionState;
 use eframe::egui::{Align, Layout, ScrollArea, Sense, Ui, vec2};
 
 use super::ViewState;
@@ -21,7 +20,7 @@ use crate::model::layout::{
     CustomKey, ItemId, Section, SectionId, TAB_COLUMNS, TabLayout, dashboard_layout,
     layout_with_unavailable, spans_columns,
 };
-use crate::text::{Text, tr};
+use crate::text::tr;
 
 /// Below this width a tab's two columns are stacked.
 pub const STACK_BELOW_WIDTH: f32 = 900.0;
@@ -36,7 +35,7 @@ pub fn show<'a>(
     edit: &mut Edit<'a>,
     actions: &mut Vec<Action>,
 ) -> Option<DashboardTab> {
-    if let Some(reason) = unavailable_reason(model.connection) {
+    if let Some(reason) = model.unavailable_reason() {
         notice_line(ui, tr(view.language, reason));
     }
     if let Some(notice) = model.notice() {
@@ -426,13 +425,4 @@ fn items_of(layout: &[TabLayout]) -> Vec<ItemId> {
         walk(section, &mut items);
     }
     items
-}
-
-fn unavailable_reason(connection: ConnectionState) -> Option<Text> {
-    match connection {
-        ConnectionState::Online => None,
-        ConnectionState::Connecting => Some(Text::StatusConnecting),
-        ConnectionState::Synchronising => Some(Text::SynchronisationRunning),
-        ConnectionState::Disconnected | ConnectionState::Waiting { .. } => Some(Text::Reconnecting),
-    }
 }
