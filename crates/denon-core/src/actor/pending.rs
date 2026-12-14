@@ -31,6 +31,11 @@ pub(crate) const SPEAKER_PRESET_CONFIRM_DEADLINE: Duration = Duration::from_secs
 /// The on-screen menu echoed its set after 0.17-0.21 s, but after 1.68 s during a state burst
 /// (X3800H probes 2026-12-13).
 pub(crate) const ON_SCREEN_MENU_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// How long after its echo a requested Dirac slot is watched for the drop to Off. The receiver
+/// echoes a slot it does not take and then sends `PSDIRAC OFF`: 0.2 s later in the probes of
+/// 2026-12-13, 0.65 s later in a second report, so the window is set well above the slower one.
+/// Echo (within the one-second deadline) plus window stays under the longest deadline.
+pub(crate) const DIRAC_DROP_WINDOW: Duration = Duration::from_secs(1);
 /// No command waits longer; front ends keep their own safety nets above it.
 pub const LONGEST_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 
@@ -113,9 +118,19 @@ struct Awaited {
     replies: Vec<Reply>,
 }
 
+/// A requested Dirac slot that was echoed and is watched for the receiver dropping it to Off.
+struct Settling {
+    ticket: u64,
+    line: String,
+    latency: Duration,
+    settled_at: Instant,
+    replies: Vec<Reply>,
+}
+
 #[derive(Default)]
 pub(super) struct Confirmations {
     awaited: Vec<Awaited>,
+    settling: Vec<Settling>,
 }
 
 impl Confirmations {
@@ -141,22 +156,52 @@ impl Confirmations {
     /// Every command the line confirms is answered: the receiver echoes a value once, even
     /// when two waiting commands asked for it.
     pub fn on_change(&mut self, change: &StateChange, now: Instant) -> Vec<Resolved> {
+        let mut resolved = self.refuse_dropped_slots(change);
         let (confirmed, waiting) = std::mem::take(&mut self.awaited)
             .into_iter()
             .partition(|awaited: &Awaited| awaited.rule.is_confirmed_by(change));
         self.awaited = waiting;
-        confirmed
-            .into_iter()
-            .map(|awaited| {
-                let confirmation = Confirmation {
-                    line: awaited.line.clone(),
-                    latency: now.duration_since(awaited.sent_at),
-                    sent: true,
-                };
-                answer(awaited.replies, &Ok(confirmation));
-                Resolved {
+        for awaited in confirmed {
+            let latency = now.duration_since(awaited.sent_at);
+            if is_dirac_slot_request(&awaited.rule) {
+                self.settling.push(Settling {
                     ticket: awaited.ticket,
-                    confirmed: true,
+                    line: awaited.line,
+                    latency,
+                    settled_at: now + DIRAC_DROP_WINDOW,
+                    replies: awaited.replies,
+                });
+                continue;
+            }
+            let confirmation = Confirmation {
+                line: awaited.line,
+                latency,
+                sent: true,
+            };
+            answer(awaited.replies, &Ok(confirmation));
+            resolved.push(Resolved {
+                ticket: awaited.ticket,
+                confirmed: true,
+            });
+        }
+        resolved
+    }
+
+    /// `PSDIRAC OFF` while a requested slot is still watched: the receiver did not take it.
+    fn refuse_dropped_slots(&mut self, change: &StateChange) -> Vec<Resolved> {
+        if *change != StateChange::DiracActiveSlot(None) {
+            return Vec::new();
+        }
+        std::mem::take(&mut self.settling)
+            .into_iter()
+            .map(|settling| {
+                let error = Error::Unconfirmed {
+                    command: settling.line,
+                };
+                answer(settling.replies, &Err(error));
+                Resolved {
+                    ticket: settling.ticket,
+                    confirmed: false,
                 }
             })
             .collect()
@@ -182,32 +227,59 @@ impl Confirmations {
     }
 
     pub fn expire(&mut self, now: Instant) -> Vec<Resolved> {
+        let mut resolved = self.settle_kept_slots(now);
         let (expired, waiting) = std::mem::take(&mut self.awaited)
             .into_iter()
             .partition(|awaited: &Awaited| now >= awaited.expires_at);
         self.awaited = waiting;
-        expired
+        for awaited in expired {
+            let error = Error::Unconfirmed {
+                command: awaited.line.clone(),
+            };
+            answer(awaited.replies, &Err(error));
+            resolved.push(Resolved {
+                ticket: awaited.ticket,
+                confirmed: false,
+            });
+        }
+        resolved
+    }
+
+    /// A requested slot still active when its window ends was taken.
+    fn settle_kept_slots(&mut self, now: Instant) -> Vec<Resolved> {
+        let (kept, watched) = std::mem::take(&mut self.settling)
             .into_iter()
-            .map(|awaited| {
-                let error = Error::Unconfirmed {
-                    command: awaited.line.clone(),
+            .partition(|settling: &Settling| now >= settling.settled_at);
+        self.settling = watched;
+        kept.into_iter()
+            .map(|settling| {
+                let confirmation = Confirmation {
+                    line: settling.line,
+                    latency: settling.latency,
+                    sent: true,
                 };
-                answer(awaited.replies, &Err(error));
+                answer(settling.replies, &Ok(confirmation));
                 Resolved {
-                    ticket: awaited.ticket,
-                    confirmed: false,
+                    ticket: settling.ticket,
+                    confirmed: true,
                 }
             })
             .collect()
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.awaited.iter().map(|awaited| awaited.expires_at).min()
+        let awaited = self.awaited.iter().map(|awaited| awaited.expires_at);
+        let settling = self.settling.iter().map(|settling| settling.settled_at);
+        awaited.chain(settling).min()
     }
 
     /// True while a sent command could still move the value `change` describes, so the
     /// current state does not yet say where the receiver ends up.
     pub fn may_change(&self, change: &StateChange) -> bool {
+        let slot_is_watched = !self.settling.is_empty();
+        if slot_is_watched && matches!(change, StateChange::DiracActiveSlot(_)) {
+            return true;
+        }
         self.awaited.iter().any(|awaited| match &awaited.rule {
             ConfirmationRule::Exact(expected) => discriminant(expected) == discriminant(change),
             ConfirmationRule::Family(family) => family.contains(change),
@@ -219,7 +291,17 @@ impl Confirmations {
         for awaited in self.awaited.drain(..) {
             answer(awaited.replies, &Err(error.clone()));
         }
+        for settling in self.settling.drain(..) {
+            answer(settling.replies, &Err(error.clone()));
+        }
     }
+}
+
+fn is_dirac_slot_request(rule: &ConfirmationRule) -> bool {
+    matches!(
+        rule,
+        ConfirmationRule::Exact(StateChange::DiracActiveSlot(Some(_)))
+    )
 }
 
 pub(super) fn answer(replies: Vec<Reply>, result: &Result<Confirmation, Error>) {
@@ -362,6 +444,97 @@ mod tests {
                 command: "MV50".to_owned()
             })
         );
+    }
+
+    fn expect_dirac_slot(confirmations: &mut Confirmations, start: Instant) -> DiracAnswer {
+        let (reply, answer) = oneshot::channel();
+        confirmations.expect(
+            1,
+            "PSDIRAC 1".to_owned(),
+            ConfirmationRule::Exact(StateChange::DiracActiveSlot(Some(1))),
+            start,
+            COMMAND_CONFIRM_DEADLINE,
+            vec![reply],
+        );
+        answer
+    }
+
+    type DiracAnswer = oneshot::Receiver<Result<Confirmation, Error>>;
+
+    #[tokio::test]
+    async fn a_dirac_slot_echo_is_confirmed_once_no_off_follows_within_the_window() {
+        let start = Instant::now();
+        let mut confirmations = Confirmations::default();
+        let answer = expect_dirac_slot(&mut confirmations, start);
+        let echoed = start + Duration::from_millis(200);
+        assert!(
+            confirmations
+                .on_change(&StateChange::DiracActiveSlot(Some(1)), echoed)
+                .is_empty()
+        );
+        assert!(confirmations.may_change(&StateChange::DiracActiveSlot(None)));
+        let settled_at = echoed + DIRAC_DROP_WINDOW;
+        assert_eq!(confirmations.next_deadline(), Some(settled_at));
+        assert!(
+            confirmations
+                .expire(settled_at - Duration::from_millis(1))
+                .is_empty()
+        );
+        let resolved = confirmations.expire(settled_at);
+        assert_eq!(
+            resolved,
+            [Resolved {
+                ticket: 1,
+                confirmed: true
+            }]
+        );
+        let confirmation = answer.await.unwrap().unwrap();
+        assert_eq!(confirmation.latency, Duration::from_millis(200));
+        assert!(!confirmations.may_change(&StateChange::DiracActiveSlot(None)));
+    }
+
+    #[tokio::test]
+    async fn off_within_the_window_refuses_the_echoed_dirac_slot() {
+        let start = Instant::now();
+        let mut confirmations = Confirmations::default();
+        let answer = expect_dirac_slot(&mut confirmations, start);
+        let echoed = start + Duration::from_millis(200);
+        confirmations.on_change(&StateChange::DiracActiveSlot(Some(1)), echoed);
+        let slowest_seen = echoed + Duration::from_millis(650);
+        let resolved = confirmations.on_change(&StateChange::DiracActiveSlot(None), slowest_seen);
+        assert_eq!(
+            resolved,
+            [Resolved {
+                ticket: 1,
+                confirmed: false
+            }]
+        );
+        assert_eq!(
+            answer.await.unwrap(),
+            Err(Error::Unconfirmed {
+                command: "PSDIRAC 1".to_owned()
+            })
+        );
+        assert!(DIRAC_DROP_WINDOW > Duration::from_millis(650));
+        assert!(COMMAND_CONFIRM_DEADLINE + DIRAC_DROP_WINDOW <= LONGEST_CONFIRM_DEADLINE);
+    }
+
+    #[tokio::test]
+    async fn dirac_off_itself_is_confirmed_at_once() {
+        let start = Instant::now();
+        let mut confirmations = Confirmations::default();
+        let (reply, answer) = oneshot::channel();
+        confirmations.expect(
+            1,
+            "PSDIRAC OFF".to_owned(),
+            ConfirmationRule::Exact(StateChange::DiracActiveSlot(None)),
+            start,
+            COMMAND_CONFIRM_DEADLINE,
+            vec![reply],
+        );
+        let resolved = confirmations.on_change(&StateChange::DiracActiveSlot(None), start);
+        assert_eq!(resolved.len(), 1);
+        assert!(answer.await.unwrap().is_ok());
     }
 
     #[test]

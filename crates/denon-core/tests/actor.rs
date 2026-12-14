@@ -1314,9 +1314,10 @@ async fn quick_start_accepts_dirac_once_capabilities_known() {
     let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
     let (handle, mut events) = spawn_quick(&receiver);
     wait_for_connection(&mut events, ConnectionState::Online).await;
-    // Slot 2 is the current one; the capability gate must let slot 1 through to the wire.
+    // Slot 2 is the current one; the capability gate must let slot 1 through to the wire. The
+    // simulated receiver then drops the switch to Off, which is the receiver's answer, not the gate's.
     let result = handle.send(Command::DiracSlot(Some(1))).await;
-    assert!(result.is_ok(), "{result:?}");
+    assert!(!matches!(result, Err(Error::Unsupported(_))), "{result:?}");
     wait_for_sent(&receiver, "PSDIRAC 1").await;
 }
 
@@ -2384,7 +2385,10 @@ async fn direct_dirac_slot_switch_is_sent_as_one_command() {
     );
     let before = receiver.sent_lines().len();
     let result = handle.send(Command::DiracSlot(Some(1))).await;
-    assert!(result.is_ok(), "{result:?}");
+    assert!(
+        matches!(result, Err(Error::Unconfirmed { .. })),
+        "{result:?}"
+    );
     tokio::time::sleep(CONFIRM_DEADLINE).await;
     assert_eq!(dirac_lines_sent(&receiver, before), ["PSDIRAC 1"]);
 }
