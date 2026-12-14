@@ -1377,6 +1377,10 @@ async fn a_restart_ends_an_undo_waiting_for_its_read() {
     editing.menu_item(Text::DeviceRename);
     editing.type_name(NEW_NAME);
     editing.click(Text::RenameApply);
+    // Both receivers are online before the restart too; a slow runner went on before it.
+    editing
+        .step_until(|harness| harness.query_by_label(NEW_NAME).is_some())
+        .await;
     editing.receiver(DEVICE).set_unanswered(&[]);
     editing
         .step_until(|harness| online_devices(harness) == devices.len())
