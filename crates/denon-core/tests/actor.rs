@@ -2389,6 +2389,58 @@ async fn direct_dirac_slot_switch_is_sent_as_one_command() {
     assert_eq!(dirac_lines_sent(&receiver, before), ["PSDIRAC 1"]);
 }
 
+/// Probe 2026-12-13 on the X3800H: the receiver echoes the requested slot and drops to Off a
+/// moment later. The echo alone is not the receiver taking the slot.
+#[tokio::test(start_paused = true)]
+async fn a_dirac_slot_echoed_and_then_dropped_to_off_is_unconfirmed() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let result = handle.send(Command::DiracSlot(Some(1))).await;
+    assert!(
+        matches!(result, Err(Error::Unconfirmed { .. })),
+        "{result:?}"
+    );
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    assert_eq!(handle.snapshot().state.audio.dirac_active_slot, Some(None));
+}
+
+/// The report that found the drop saw `PSDIRAC OFF` 650 ms after the echo, later than the
+/// simulator's 225 ms.
+#[tokio::test(start_paused = true)]
+async fn a_dirac_slot_dropped_to_off_650_milliseconds_after_its_echo_is_unconfirmed() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    handle
+        .send(Command::DiracSlot(None))
+        .await
+        .expect("Dirac off");
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    let late_drop = async {
+        tokio::time::sleep(Duration::from_millis(650)).await;
+        receiver.inject_line("PSDIRAC OFF");
+    };
+    let (result, ()) = tokio::join!(handle.send(Command::DiracSlot(Some(1))), late_drop);
+    assert!(
+        matches!(result, Err(Error::Unconfirmed { .. })),
+        "{result:?}"
+    );
+}
+
+/// A later Off is a change of its own, not a refusal of a slot that was taken.
+#[tokio::test(start_paused = true)]
+async fn dirac_off_long_after_a_taken_slot_leaves_that_slot_confirmed() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    handle
+        .send(Command::DiracSlot(None))
+        .await
+        .expect("Dirac off");
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    let result = handle.send(Command::DiracSlot(Some(1))).await;
+    assert!(result.is_ok(), "{result:?}");
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    receiver.inject_line("PSDIRAC OFF");
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    assert_eq!(handle.snapshot().state.audio.dirac_active_slot, Some(None));
+}
+
 #[tokio::test(start_paused = true)]
 async fn dirac_off_and_a_slot_from_off_are_single_commands() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
