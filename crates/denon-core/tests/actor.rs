@@ -1273,6 +1273,45 @@ async fn zone2_source_request_during_quick_select_wins_over_a_source_line_after_
     );
 }
 
+/// The source request waiting for the recall used to stay first in line, so every later
+/// command and query waited behind it for up to four seconds.
+#[tokio::test(start_paused = true)]
+async fn a_source_request_held_behind_quick_select_lets_a_mute_pass() {
+    let (_receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    let recall = handle.clone();
+    let recalled = tokio::spawn(async move {
+        recall
+            .send(Command::QuickSelectRecall {
+                zone: Zone::Main,
+                slot: 3,
+            })
+            .await
+    });
+    tokio::time::sleep(SOURCE_ASKED_DURING_RECALL).await;
+    let ask = handle.clone();
+    let asked = tokio::spawn(async move {
+        ask.send(Command::SelectSource {
+            zone: Zone::Main,
+            source: Source::Known(KnownSource::Tv),
+        })
+        .await
+    });
+    tokio::time::sleep(SIMULATOR_INTERVAL).await;
+    let mute = Command::Mute {
+        zone: Zone::Main,
+        muted: true,
+    };
+    let muted = tokio::time::timeout(CONFIRM_DEADLINE, handle.send(mute)).await;
+    assert!(
+        matches!(muted, Ok(Ok(_))),
+        "mute waited behind the held source request: {muted:?}"
+    );
+    assert!(!asked.is_finished(), "the source request no longer waited");
+    recalled.await.expect("recall task").expect("recall");
+    let result = asked.await.expect("ask task");
+    assert!(result.is_ok(), "{result:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn quick_select_recall_is_sent_even_when_current() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;

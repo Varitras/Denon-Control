@@ -3584,6 +3584,39 @@ mod tests {
         ));
     }
 
+    /// The core holds a source request until the zone's quick select settled: a zone 2 recall
+    /// echoed after 2.1 s, the one-second window and the source's own 2.1 s echo answered it
+    /// after 5.2 s, past the plain timeout, so a carried-out switch read "did not confirm".
+    #[test]
+    fn a_zone2_source_request_held_behind_quick_select_outlasts_the_plain_timeout() {
+        let mut model = online_model();
+        let recall_sent_at = 1.0;
+        let source_asked_at = recall_sent_at + 0.3;
+        let recall = send(&mut model, &Action::Zone2QuickSelect(3), recall_sent_at);
+        let source = send(
+            &mut model,
+            &Action::Zone2Source("TUNER".to_owned()),
+            source_asked_at,
+        );
+        model.on_result(recall, Ok(()));
+        model.tick(source_asked_at + PENDING_TIMEOUT_SECONDS, false);
+        assert!(is_pending(&model, ControlId::Zone2Source));
+        assert_eq!(model.notice(), None);
+        model.on_result(source, Ok(()));
+        assert!(!is_pending(&model, ControlId::Zone2Source));
+        assert_eq!(model.notice(), None);
+    }
+
+    #[test]
+    fn a_main_zone_source_request_without_quick_select_keeps_the_plain_timeout() {
+        let mut model = online_model();
+        let source_asked_at = 1.0;
+        send(&mut model, &Action::Source("TUNER".to_owned()), source_asked_at);
+        model.tick(source_asked_at + PENDING_TIMEOUT_SECONDS, false);
+        assert!(!is_pending(&model, ControlId::Source));
+        assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
+    }
+
     #[test]
     fn late_result_of_expired_request_does_not_release_newer_one() {
         let mut model = online_model();
