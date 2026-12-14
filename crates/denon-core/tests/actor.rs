@@ -2567,7 +2567,7 @@ async fn a_dirac_slot_echoed_and_then_dropped_to_off_is_unconfirmed() {
     assert_eq!(handle.snapshot().state.audio.dirac_active_slot, Some(None));
 }
 
-/// The report that found the drop saw `PSDIRAC OFF` 650 ms after the echo, later than the
+/// A receiver was once seen sending `PSDIRAC OFF` 650 ms after the echo, later than the
 /// simulator's 225 ms.
 #[tokio::test(start_paused = true)]
 async fn a_dirac_slot_dropped_to_off_650_milliseconds_after_its_echo_is_unconfirmed() {
