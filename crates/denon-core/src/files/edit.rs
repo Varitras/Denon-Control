@@ -278,9 +278,9 @@ fn edit_devices(
     edit: impl FnOnce(&mut ArrayOfTables) -> Result<(), ConfigurationEditError>,
 ) -> Result<Configuration, ConfigurationEditError> {
     let text = fs::read_to_string(path).map_err(ConfigurationEditError::Read)?;
-    let mut document: DocumentMut = text
-        .parse()
-        .map_err(|error: toml_edit::TomlError| ConfigurationEditError::Parse(error.to_string()))?;
+    let mut document: DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| {
+        ConfigurationEditError::Parse(super::toml_problem(&text, error.message(), error.span()))
+    })?;
     let devices = document
         .get_mut(DEVICES_KEY)
         .and_then(Item::as_array_of_tables_mut)

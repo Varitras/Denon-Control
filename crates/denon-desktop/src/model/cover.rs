@@ -45,7 +45,8 @@ impl CoverCache {
         let state = match result {
             Ok(image) => CoverState::Ready(Arc::new(image)),
             Err(reason) => {
-                warn!(url, reason, "the cover could not be loaded");
+                // The address can carry a signed query; the log is shared with support material.
+                warn!(reason, "the cover could not be loaded");
                 CoverState::Failed
             }
         };

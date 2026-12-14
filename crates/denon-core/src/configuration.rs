@@ -5,6 +5,7 @@ use serde::Deserialize;
 
 use crate::MacAddress;
 use crate::error::Error;
+use crate::files::toml_problem;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,8 +33,9 @@ const IPV6_BRACKETS: [char; 2] = ['[', ']'];
 
 impl Configuration {
     pub fn from_toml(text: &str) -> Result<Self, Error> {
-        let configuration: Self =
-            toml::from_str(text).map_err(|error| Error::Configuration(error.to_string()))?;
+        let configuration: Self = toml::from_str(text).map_err(|error| {
+            Error::Configuration(toml_problem(text, error.message(), error.span()))
+        })?;
         for device in &configuration.devices {
             device.validate()?;
         }

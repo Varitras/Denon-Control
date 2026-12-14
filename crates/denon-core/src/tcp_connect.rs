@@ -21,7 +21,7 @@ pub(crate) async fn connect_first(host: &str, port: u16) -> io::Result<TcpStream
     loop {
         if attempts.is_empty() {
             let Some(address) = waiting.next() else {
-                return Err(last_error.unwrap_or_else(|| no_address(host)));
+                return Err(last_error.unwrap_or_else(no_address));
             };
             attempts.spawn(TcpStream::connect(address));
         }
@@ -41,10 +41,11 @@ pub(crate) async fn connect_first(host: &str, port: u16) -> io::Result<TcpStream
     }
 }
 
-fn no_address(host: &str) -> io::Error {
+/// The host stays out: error texts end up in logs that users attach to issues.
+fn no_address() -> io::Error {
     io::Error::new(
         io::ErrorKind::NotFound,
-        format!("{host} resolved to no address"),
+        "the host name resolved to no address",
     )
 }
 
@@ -55,7 +56,9 @@ mod tests {
     /// Error texts end up in logs that users attach to issues.
     #[test]
     fn a_host_without_addresses_is_not_named() {
-        let reason = no_address("receiver.example").to_string();
-        assert!(!reason.contains("receiver.example"), "{reason}");
+        assert_eq!(
+            no_address().to_string(),
+            "the host name resolved to no address"
+        );
     }
 }

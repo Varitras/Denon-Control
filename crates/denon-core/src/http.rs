@@ -161,18 +161,23 @@ fn without_host(url: &str) -> String {
     format!("{}{port} {}{query}", parsed.scheme(), parsed.path())
 }
 
-/// reqwest's own message hides the cause ("error sending request"); the TLS or socket error
-/// that tells a refused certificate from a closed port sits in the source chain.
 fn request_failed(url: &str, error: reqwest::Error) -> Error {
+    Error::Connection(format!("{}: {}", without_host(url), with_causes(error)))
+}
+
+/// The error without its URL, with its causes: reqwest's own message hides the cause ("error
+/// sending request"); the TLS or socket error that tells a refused certificate from a closed
+/// port sits in the source chain.
+pub(crate) fn with_causes(error: reqwest::Error) -> String {
     let error = error.without_url();
-    let mut reason = format!("{}: {error}", without_host(url));
+    let mut reason = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {
         reason.push_str(": ");
         reason.push_str(&cause.to_string());
         source = cause.source();
     }
-    Error::Connection(reason)
+    reason
 }
 
 /// An IPv6 literal needs brackets inside a URL.

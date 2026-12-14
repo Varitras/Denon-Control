@@ -8,6 +8,7 @@ use reqwest::redirect::Policy;
 use rustls_platform_verifier::BuilderVerifierExt;
 
 use crate::error::Error;
+use crate::http::with_causes;
 
 const HTTP_SCHEME: &str = "http";
 const HTTPS_SCHEME: &str = "https";
@@ -31,8 +32,8 @@ pub async fn fetch_cover(url: &str) -> Result<Vec<u8>, Error> {
 }
 
 async fn fetch_within(url: &str, limits: CoverLimits) -> Result<Vec<u8>, Error> {
-    let parsed = Url::parse(url)
-        .map_err(|error| Error::Unsupported(format!("cover URL {url:?}: {error}")))?;
+    let parsed =
+        Url::parse(url).map_err(|error| Error::Unsupported(format!("cover URL: {error}")))?;
     if !is_web_scheme(parsed.scheme()) {
         return Err(Error::Unsupported(format!(
             "cover URL scheme {:?}",
@@ -71,8 +72,9 @@ fn too_large(limits: CoverLimits) -> Error {
     Error::Connection(format!("cover larger than {} bytes", limits.max_bytes))
 }
 
+/// The address stays out: it can carry a signed query, and the text is logged.
 fn connection_error(error: reqwest::Error) -> Error {
-    Error::Connection(format!("cover download: {error}"))
+    Error::Connection(format!("cover download: {}", with_causes(error)))
 }
 
 /// Unlike the receiver clients, this one verifies certificates against the system trust store:
