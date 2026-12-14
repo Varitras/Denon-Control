@@ -91,6 +91,11 @@ impl CommandQueue {
         Some(popped)
     }
 
+    /// Puts back an application command that was popped but must wait; it stays first in line.
+    pub fn put_back(&mut self, item: QueuedCommand) {
+        self.application.push_front(item);
+    }
+
     /// Holds the next send until `POWER_ON_SETTLE` after `sent_at`, the moment `PWON` went out.
     pub fn hold_after_power_on(&mut self, sent_at: Instant) {
         self.ready_at = self.ready_at.max(sent_at + POWER_ON_SETTLE);

@@ -36,6 +36,10 @@ pub(crate) const ON_SCREEN_MENU_CONFIRM_DEADLINE: Duration = Duration::from_secs
 /// 2026-12-13, 0.65 s later in a second report, so the window is set well above the slower one.
 /// Echo (within the one-second deadline) plus window stays under the longest deadline.
 pub(crate) const DIRAC_DROP_WINDOW: Duration = Duration::from_secs(1);
+/// How long after the echo of a quick select recall the zone's source may still move. The
+/// measured recall (2026-11-15) sent its source line 0.15 s before the echo; a source line after
+/// the echo has not been measured, so the window is as long as the Dirac one.
+pub(crate) const QUICK_SELECT_SOURCE_WINDOW: Duration = Duration::from_secs(1);
 /// No command waits longer; front ends keep their own safety nets above it.
 pub const LONGEST_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 
@@ -131,6 +135,8 @@ struct Settling {
 pub(super) struct Confirmations {
     awaited: Vec<Awaited>,
     settling: Vec<Settling>,
+    /// Zones whose quick select recall was echoed, with the end of its source window.
+    recalled: Vec<(Zone, Instant)>,
 }
 
 impl Confirmations {
@@ -162,6 +168,12 @@ impl Confirmations {
             .partition(|awaited: &Awaited| awaited.rule.is_confirmed_by(change));
         self.awaited = waiting;
         for awaited in confirmed {
+            if let ConfirmationRule::Exact(StateChange::QuickSelect { zone, .. }) = &awaited.rule {
+                self.recalled
+                    .retain(|(recalled_zone, _)| recalled_zone != zone);
+                self.recalled
+                    .push((*zone, now + QUICK_SELECT_SOURCE_WINDOW));
+            }
             let latency = now.duration_since(awaited.sent_at);
             if is_dirac_slot_request(&awaited.rule) {
                 self.settling.push(Settling {
@@ -227,6 +239,7 @@ impl Confirmations {
     }
 
     pub fn expire(&mut self, now: Instant) -> Vec<Resolved> {
+        self.recalled.retain(|(_, window_ends)| now < *window_ends);
         let mut resolved = self.settle_kept_slots(now);
         let (expired, waiting) = std::mem::take(&mut self.awaited)
             .into_iter()
@@ -287,7 +300,26 @@ impl Confirmations {
         })
     }
 
+    /// True while a quick select recall on `zone` runs or has just been echoed: the recall
+    /// switches the zone's source by itself, so the source held now says nothing about where
+    /// the zone ends up.
+    pub fn source_may_move(&self, zone: Zone, now: Instant) -> bool {
+        let is_recalling = self.awaited.iter().any(|awaited| {
+            matches!(
+                &awaited.rule,
+                ConfirmationRule::Exact(StateChange::QuickSelect { zone: recalling, .. })
+                    if *recalling == zone
+            )
+        });
+        let is_settling = self
+            .recalled
+            .iter()
+            .any(|(recalled_zone, window_ends)| *recalled_zone == zone && now < *window_ends);
+        is_recalling || is_settling
+    }
+
     pub fn fail_all(&mut self, error: &Error) {
+        self.recalled.clear();
         for awaited in self.awaited.drain(..) {
             answer(awaited.replies, &Err(error.clone()));
         }
@@ -491,6 +523,31 @@ mod tests {
         let confirmation = answer.await.unwrap().unwrap();
         assert_eq!(confirmation.latency, Duration::from_millis(200));
         assert!(!confirmations.may_change(&StateChange::DiracActiveSlot(None)));
+    }
+
+    #[tokio::test]
+    async fn a_zones_source_may_move_while_its_quick_select_runs_and_for_a_window_after() {
+        let start = Instant::now();
+        let mut confirmations = Confirmations::default();
+        let recall = StateChange::QuickSelect {
+            zone: Zone::Main,
+            slot: 3,
+        };
+        confirmations.expect(
+            1,
+            "MSQUICK3".to_owned(),
+            ConfirmationRule::Exact(recall.clone()),
+            start,
+            MAIN_ZONE_SLOW_CONFIRM_DEADLINE,
+            Vec::new(),
+        );
+        assert!(confirmations.source_may_move(Zone::Main, start));
+        assert!(!confirmations.source_may_move(Zone::Zone2, start));
+        let echoed = start + Duration::from_millis(1970);
+        confirmations.on_change(&recall, echoed);
+        let window_ends = echoed + QUICK_SELECT_SOURCE_WINDOW;
+        assert!(confirmations.source_may_move(Zone::Main, window_ends - Duration::from_millis(1)));
+        assert!(!confirmations.source_may_move(Zone::Main, window_ends));
     }
 
     #[tokio::test]

@@ -1825,6 +1825,15 @@ impl Actor {
         let Some(item) = self.queue.pop_ready(now) else {
             return;
         };
+        // Sent before the recall's own source line it would be overwritten, and judged against
+        // the old source it would be dropped as already set; it waits until the recall settled.
+        let waits_for_recall = matches!(
+            &item.command,
+            Command::SelectSource { zone, .. } if self.confirmations.source_may_move(*zone, now)
+        );
+        if waits_for_recall {
+            return self.queue.put_back(item);
+        }
         self.publish_queue_idle();
         let replies = self.queued_replies.remove(&item.ticket).unwrap_or_default();
         let line = match self.encode_for_device(&item.command) {
