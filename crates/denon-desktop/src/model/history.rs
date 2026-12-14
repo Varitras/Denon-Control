@@ -379,7 +379,11 @@ impl History {
             }
             let now = undo_now(model, &change.key);
             // The receiver drops a set of the value it has, so the undo would never go out.
-            let already_back = now.is_some() && now == change.before;
+            // A mode listed after the connector write of its source is set after that write, which
+            // resets it: its value now says nothing.
+            let already_back = now.is_some()
+                && now == change.before
+                && !follows_connector_write(&change.key, &actions);
             if already_back {
                 continue;
             }
@@ -526,6 +530,21 @@ fn on_other_dirac_source(entry: &Entry, model: &DeviceModel) -> bool {
         .iter()
         .filter(|change| is_reversible(&change.restore))
         .any(|change| other_dirac_source(model, &change.key, change.dirac_source.as_ref()))
+}
+
+/// Whether `key` is the input mode of a source whose connector `actions` set first: the receiver
+/// resets the mode when a connector is put back (probe 2026-12-13).
+fn follows_connector_write(key: &GroupKey, actions: &[Action]) -> bool {
+    let GroupKey::Control(ControlId::SourceSetup(source, InputField::InputMode)) = key else {
+        return false;
+    };
+    actions.iter().any(|action| {
+        matches!(
+            action,
+            Action::SetSourceValue { source: written, value: InputValue::Connector(..) }
+                if written == source
+        )
+    })
 }
 
 /// Whether the entry would put back the source of zone 2 while zone 2 is off or its power is

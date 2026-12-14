@@ -6,13 +6,13 @@ use std::ops::RangeInclusive;
 use std::time::SystemTime;
 
 use denon_core::{
-    Capabilities, Changed, Command, ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlot,
-    DistanceUnit, Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead, InputSetupRead,
-    KnownSoundMode, KnownSoundModeCategory, KnownSource, LibrarySection, MAXIMUM_QUIET_DECIBELS,
-    MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS, QueryTarget, QuietRefusal,
-    ReceiverState, Snapshot, SoundMode, SoundModeCategory, SoundModeMenu, Source, SpeakerPreset,
-    SpeakerSetupRead, Volume, Zone, Zone2Channel, Zone2Setting, Zone2Settings,
-    is_directly_settable, menu_sound_mode, selection_deadline,
+    Capabilities, Changed, Command, ConnectionState, Connector, DeviceDetail, DeviceDetailKind,
+    DiracSlot, DistanceUnit, Error, Event, HEOS_REPLY_DEADLINE, HdmiOffered, HdmiRead,
+    InputSetupRead, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibrarySection,
+    MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS,
+    QueryTarget, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
+    SoundModeMenu, Source, SpeakerPreset, SpeakerSetupRead, Volume, Zone, Zone2Channel,
+    Zone2Setting, Zone2Settings, is_directly_settable, menu_sound_mode, selection_deadline,
 };
 
 use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
@@ -1609,6 +1609,7 @@ impl DeviceModel {
         };
         let changes = self.history.changes_of(entry);
         let set_by_entry = |key: GroupKey| changes.iter().any(|change| change.key == key);
+        let mut kept_modes = Vec::new();
         for ((source, field), before) in values {
             let key = GroupKey::Control(ControlId::SourceSetup(source, field));
             let written_by_entry = changes.iter().any(|change| {
@@ -1621,12 +1622,43 @@ impl DeviceModel {
             if !written_by_entry || set_by_entry(key) {
                 continue;
             }
+            // A removed connector leaves the mode as it was, but its return resets the mode:
+            // the undo needs the mode listed although nothing moved.
+            let now = source_row(&self.state, source).value(field);
+            if removed_a_connector(changes, source) && before.is_some() && now == before {
+                kept_modes.push((source, before));
+                continue;
+            }
             self.awaited_moves.push(AwaitedMove {
                 entry,
                 key: (source, field),
                 before,
                 until: None,
             });
+        }
+        for (source, before) in kept_modes {
+            let Some(value) = before else {
+                continue;
+            };
+            let action = Action::SetSourceValue {
+                source,
+                value: value.clone(),
+            };
+            let kept = Some(Reported::SourceValue(value.clone()));
+            self.history.add_moved(
+                entry,
+                Change {
+                    key: group_key(&action),
+                    restore: source_restore(source, Some(value)),
+                    action,
+                    request: None,
+                    before: kept.clone(),
+                    after: kept,
+                    distance_unit: None,
+                    speaker_preset: None,
+                    dirac_source: None,
+                },
+            );
         }
         self.file_awaited_moves();
     }
@@ -1829,6 +1861,19 @@ impl DeviceModel {
             }
         };
     }
+}
+
+/// Whether `changes` take a connector of `source` away.
+fn removed_a_connector(changes: &[Change], source: KnownSource) -> bool {
+    changes.iter().any(|change| {
+        matches!(
+            &change.action,
+            Action::SetSourceValue {
+                source: written,
+                value: InputValue::Connector(_, Connector::Off),
+            } if *written == source
+        )
+    })
 }
 
 type SoundModeGroup = (Text, &'static [KnownSoundMode]);
