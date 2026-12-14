@@ -10664,7 +10664,10 @@ fn an_unsent_name_is_kept_when_the_connection_drops_during_apply() {
     let lost = || -> Snapshot { unreachable!("connection events carry no state") };
     harness.state_mut().devices[0].apply(&Event::Connection(ConnectionState::Disconnected), lost);
     harness.run_steps(SETTLE_FRAMES);
-    assert!(take_actions(&mut harness).is_empty(), "nothing sent offline");
+    assert!(
+        take_actions(&mut harness).is_empty(),
+        "nothing sent offline"
+    );
     let name = harness.get_by_label("AUX2 Name").accesskit_node().value();
     assert_eq!(name.as_deref(), Some("Player"), "the edit stays");
     assert!(
