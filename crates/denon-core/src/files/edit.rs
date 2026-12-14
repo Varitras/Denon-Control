@@ -732,6 +732,30 @@ host = \"{NAMED_HOST}\"
         assert_eq!(written.devices.len(), 3);
     }
 
+    /// These errors are logged; the receiver's address stays out of them.
+    #[test]
+    fn a_refused_move_names_no_host() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(
+            &path,
+            "[[devices]]\nname = \"Living room\"\nhost = \"192.0.2.10\"\nweb_control_url = \"https://192.0.2.10:10443\"\n",
+        )
+        .unwrap();
+        for (old_host, new_host) in [("192.0.2.11", "192.0.2.52"), ("192.0.2.10", "bad host")] {
+            let change = DeviceChange::UpdateHost {
+                name: "Living room".to_owned(),
+                old_host: old_host.to_owned(),
+                new_host: new_host.to_owned(),
+                mac: None,
+            };
+            let reason = apply_changes(&path, &[change]).unwrap_err().to_string();
+            for host in ["192.0.2", "bad host"] {
+                assert!(!reason.contains(host), "{reason}");
+            }
+        }
+    }
+
     /// The Web Control override names the same host and moves with it.
     #[test]
     fn moved_receiver_with_web_control_url_is_updated() {

@@ -306,6 +306,20 @@ mod tests {
         );
     }
 
+    /// The causes of a failed download can name the server, a certificate's names for one.
+    #[tokio::test]
+    async fn a_failed_cover_download_names_only_what_failed() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        drop(listener);
+        let url = format!("http://127.0.0.1:{port}/cover.jpg");
+        let reason = fetch_within(&url, LIMITS).await.unwrap_err().to_string();
+        assert!(
+            reason.ends_with("cover download: could not connect"),
+            "{reason}"
+        );
+    }
+
     /// A cover address can carry a signed query or a media server's path; the error text is
     /// logged and must not.
     #[tokio::test]
