@@ -33,7 +33,7 @@ pub(crate) const SPEAKER_PRESET_CONFIRM_DEADLINE: Duration = Duration::from_secs
 pub(crate) const ON_SCREEN_MENU_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
 /// How long after its echo a requested Dirac slot is watched for the drop to Off. The receiver
 /// echoes a slot it does not take and then sends `PSDIRAC OFF`: 0.2 s later in the probes of
-/// 2026-12-13, 0.65 s later in a second report, so the window is set well above the slower one.
+/// 2026-12-13, 0.65 s later on another occasion, so the window is set well above the slower one.
 /// Echo (within the one-second deadline) plus window stays under the longest deadline.
 pub(crate) const DIRAC_DROP_WINDOW: Duration = Duration::from_secs(1);
 /// How long after the echo of a quick select recall the zone's source may still move. The

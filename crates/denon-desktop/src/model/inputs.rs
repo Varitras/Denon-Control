@@ -364,8 +364,7 @@ impl InputDraft {
     /// The edits carried onto a new read `current`: an edit whose field the receiver did not
     /// change stays; one the receiver now holds is done; one whose field the read did not answer
     /// or no longer lets the user change is held, not sent, until a read allows it; any other is
-    /// dropped. Returns the note of each
-    /// held or dropped edit.
+    /// dropped. Returns the note of each held or dropped edit.
     pub fn carried_onto(&self, current: &[InputRow]) -> (Self, BTreeMap<FieldKey, InputNote>) {
         let mut carried = Self::new(current.to_vec());
         let mut notes = BTreeMap::new();

@@ -5042,8 +5042,8 @@ mod tests {
         assert_eq!(rows[0].undo, Err(reason.to_owned()), "{case}");
     }
 
-    /// Report A section 7: an undo recorded on one input and applied while another is
-    /// selected changed the other input's slot.
+    /// An undo recorded on one input and applied while another was selected changed the other
+    /// input's slot.
     #[test]
     fn undo_of_a_dirac_slot_after_the_source_changed_is_blocked() {
         let mut model = online_model();
