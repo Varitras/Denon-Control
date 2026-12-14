@@ -130,6 +130,11 @@ fn guard_detects_identifiers() {
         ("mac 02:00:aa:bb:cc:01", "MAC-like"),
         ("NSET1IPA 192.0.2.10", "IPv4"),
         ("VIALLS/N.ABCD012345678", "serial-like"),
+        (
+            "system/check_account?signed_in&un=listener@example.com",
+            "account-like",
+        ),
+        ("system/sign_in?un=listener&pw=", "account-like"),
     ] {
         assert!(
             privacy_findings(line).contains(&finding),
@@ -149,6 +154,8 @@ fn guard_accepts_sanitised_and_ordinary_lines() {
         "VIALLHEOSVER:3.139.173",
         "SSAEQLRSFRO 500:500:500:500:500:500:500:500:500",
         "MV555",
+        "system/check_account?signed_out",
+        "system/check_account?signed_in&un=ACCOUNT_REDACTED",
     ] {
         assert!(
             privacy_findings(line).is_empty(),

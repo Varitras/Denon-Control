@@ -47,3 +47,15 @@ fn no_address(host: &str) -> io::Error {
         format!("{host} resolved to no address"),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::no_address;
+
+    /// Error texts end up in logs that users attach to issues.
+    #[test]
+    fn a_host_without_addresses_is_not_named() {
+        let reason = no_address("receiver.example").to_string();
+        assert!(!reason.contains("receiver.example"), "{reason}");
+    }
+}

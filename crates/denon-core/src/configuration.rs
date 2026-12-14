@@ -127,6 +127,18 @@ web_control_url = "http://receiver-b.local:11080"
         );
     }
 
+    /// toml quotes the offending line, so a mistyped MAC address reached the log in full.
+    #[test]
+    fn a_mistyped_mac_stays_out_of_the_error() {
+        let text = "[[devices]]\nname = \"a\"\nhost = \"h\"\nmac = \"00:05:CD:00:00:0\"\n";
+        let Err(error) = Configuration::from_toml(text) else {
+            panic!("a MAC with eleven digits was accepted");
+        };
+        let reason = error.to_string();
+        assert!(!reason.contains("00:05:CD"), "{reason}");
+        assert!(reason.contains("line 4"), "{reason}");
+    }
+
     #[test]
     fn rejects_unknown_key() {
         let text = "[[devices]]\nname = \"a\"\nhost = \"h\"\nport = 23\n";

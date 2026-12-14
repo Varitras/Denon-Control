@@ -303,4 +303,22 @@ mod tests {
             "the client finished the handshake"
         );
     }
+
+    /// A cover address can carry a signed query or a media server's path; the error text is
+    /// logged and must not.
+    #[tokio::test]
+    async fn a_failed_cover_names_no_address() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        drop(listener);
+        for url in [
+            format!("http://127.0.0.1:{port}/private-path/cover.jpg?token=private-marker"),
+            "http://exa mple.invalid/private-path/cover.jpg?token=private-marker".to_owned(),
+        ] {
+            let reason = fetch_within(&url, LIMITS).await.unwrap_err().to_string();
+            for part in ["private-marker", "private-path", "127.0.0.1", "exa mple"] {
+                assert!(!reason.contains(part), "{url}: {reason}");
+            }
+        }
+    }
 }

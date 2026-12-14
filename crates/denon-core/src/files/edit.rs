@@ -833,6 +833,22 @@ host = \"{NAMED_HOST}\"
         );
     }
 
+    /// toml_edit quotes the offending line, so a MAC on it reached the log in full.
+    #[test]
+    fn an_unparsable_file_is_reported_without_its_text() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(CONFIGURATION_FILE);
+        fs::write(
+            &path,
+            "[[devices]]\nname = \"a\"\nmac = \"00:05:CD:00:00:01\nhost = \"h\"\n",
+        )
+        .unwrap();
+        let change = DeviceChange::Add(found("Kitchen", "X1800H", "192.0.2.53"));
+        let reason = apply_changes(&path, &[change]).unwrap_err().to_string();
+        assert!(!reason.contains("00:05:CD"), "{reason}");
+        assert!(reason.contains("line 3"), "{reason}");
+    }
+
     #[test]
     fn missing_file_is_a_read_error() {
         let folder = tempfile::tempdir().unwrap();
