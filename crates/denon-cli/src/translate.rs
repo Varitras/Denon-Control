@@ -543,7 +543,48 @@ mod tests {
             vec![Command::Bass(-6)]
         );
         assert_usage(&["bass", "1.5"]);
-        assert_usage(&["treble", "1000"]);
+        assert_usage(&["treble", "1000.5"]);
+        assert_usage(&["bass", "nan"]);
+    }
+
+    fn assert_refused_naming(arguments: &[&str], range: &str) {
+        let result = translated(arguments);
+        let Err(CliError::Refused(message)) = result else {
+            panic!("{arguments:?}: expected a refusal, got {result:?}");
+        };
+        assert!(message.contains(range), "{arguments:?}: {message}");
+    }
+
+    /// `subwoofer 1 60` said the wire range (exit 2) while `subwoofer 1 40` said the settable
+    /// range (exit 1): a number the wire cannot carry is a range error too.
+    #[test]
+    fn a_level_beyond_the_wire_range_is_refused_with_the_settable_range() {
+        assert_refused_naming(&["subwoofer", "1", "60"], "-12..=12");
+        assert_refused_naming(&["subwoofer", "1", "-60"], "-12..=12");
+        assert_refused_naming(&["bass", "200"], "-6..=6");
+        assert_refused_naming(&["treble", "1000"], "-6..=6");
+        assert_refused_naming(&["bass", "-200"], "-6..=6");
+    }
+
+    /// `volume 20 --loud` said 19.5 and `19.5` was then refused at 18.
+    #[test]
+    fn a_volume_beyond_the_wire_range_is_refused_with_the_settable_range() {
+        assert_refused_naming(&["volume", "20", "--loud"], "-80..=18");
+        assert_refused_naming(&["volume", "-100"], "-80..=18");
+    }
+
+    #[test]
+    fn a_number_beyond_the_slot_type_is_refused_with_the_slot_range() {
+        assert_refused_naming(&["dirac", "300"], "1..=3");
+        assert_refused_naming(&["quick", "300"], "1..=5");
+        assert_refused_naming(&["subwoofer", "300", "1"], "1..=4");
+        assert_refused_naming(&["sleep", "70000"], "1..=120");
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_number_stays_a_usage_error() {
+        assert_usage(&["volume", "nan", "--loud"]);
+        assert_usage(&["subwoofer", "1", "inf"]);
     }
 
     #[test]
@@ -563,7 +604,7 @@ mod tests {
                 level: ChannelLevel::from_decibels(-3.5).unwrap()
             }]
         );
-        assert_usage(&["subwoofer", "1", "100"]);
+        assert_usage(&["subwoofer", "1", "0.3"]);
     }
 
     #[test]

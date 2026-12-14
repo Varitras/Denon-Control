@@ -269,6 +269,41 @@ async fn quick_slot_out_of_range_is_refused_by_the_core() {
     );
 }
 
+/// Out-of-range values exit 1 with the settable range, whichever side of the wire range they
+/// fall on; a malformed value exits 2.
+#[tokio::test(start_paused = true)]
+async fn out_of_range_values_are_refused_and_malformed_ones_are_usage_errors() {
+    let refused = [
+        (vec!["subwoofer", "1", "60"], "-12"),
+        (vec!["subwoofer", "1", "40"], "-12"),
+        (vec!["bass", "200"], "-6"),
+        (vec!["volume", "20", "--loud"], "18"),
+        (vec!["dirac", "300"], "1..=3"),
+        (vec!["sleep", "70000"], "1..=120"),
+        (vec!["quick", "300"], "1..=5"),
+    ];
+    let malformed = [
+        vec!["subwoofer", "1", "0.3"],
+        vec!["bass", "1.5"],
+        vec!["dirac", "abc"],
+    ];
+    for (arguments, range) in refused {
+        let (receivers, environment, _workspace) =
+            simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+        let result = run_in(environment, &arguments).await;
+        assert_eq!(result.outcome, Outcome::Refused, "{arguments:?}");
+        assert!(result.stderr.contains(range), "{arguments:?}: {}", result.stderr);
+        assert!(sent_lines(&receivers[0]).is_empty(), "{arguments:?}");
+    }
+    for arguments in malformed {
+        let (receivers, environment, _workspace) =
+            simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+        let result = run_in(environment, &arguments).await;
+        assert_eq!(result.outcome, Outcome::Usage, "{arguments:?}");
+        assert!(sent_lines(&receivers[0]).is_empty(), "{arguments:?}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn volume_step_count_of_zero_is_a_usage_error() {
     let (receivers, environment, _workspace) =
