@@ -4757,6 +4757,110 @@ mod tests {
         assert_eq!(model.take_paused_undos(), vec![entry]);
     }
 
+    /// The Dirac slot belongs to the input it was chosen on: the main zone's source is the
+    /// context of a Dirac change, like the speaker preset for a speaker setup value.
+    fn tv() -> Option<Source> {
+        Some(Source::from_token("TV"))
+    }
+
+    fn blu_ray() -> Option<Source> {
+        Some(Source::from_token("BD"))
+    }
+
+    /// A Dirac slot change from `before` to `after`, confirmed while `source` was selected.
+    fn dirac_change_on(
+        model: &mut DeviceModel,
+        source: Option<Source>,
+        before: Option<u8>,
+        after: Option<u8>,
+        now: f64,
+    ) -> u64 {
+        model.state.main.source = source;
+        model.state.audio.dirac_active_slot = Some(before);
+        let request = send(model, &Action::Dirac(after), now);
+        model.state.audio.dirac_active_slot = Some(after);
+        model.on_result(request, Ok(()));
+        entries(model).last().expect("the change is filed").id
+    }
+
+    fn assert_undo_blocked(model: &DeviceModel, entry: u64, case: &str) {
+        let planned = plan(model, entry, true);
+        assert!(
+            matches!(planned, UndoPlan::Blocked(_)),
+            "{case}: expected a blocked undo, got {planned:?}"
+        );
+        let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+        assert!(rows[0].undo.is_err(), "{case}");
+    }
+
+    /// Report A section 7: an undo recorded on one input and applied while another is
+    /// selected changed the other input's slot.
+    #[test]
+    fn undo_of_a_dirac_slot_after_the_source_changed_is_blocked() {
+        let mut model = online_model();
+        let entry = dirac_change_on(&mut model, tv(), None, Some(1), 1.0);
+        model.state.main.source = blu_ray();
+        assert_undo_blocked(&model, entry, "another source now");
+    }
+
+    /// A source that is not known cannot be told from the one the change was made on.
+    #[test]
+    fn undo_of_a_dirac_slot_with_an_unknown_source_is_blocked() {
+        let mut model = online_model();
+        let entry = dirac_change_on(&mut model, tv(), None, Some(1), 1.0);
+        model.state.main.source = Some(Source::from_token("XYZ"));
+        assert_undo_blocked(&model, entry, "unknown source now");
+        model.state.main.source = None;
+        assert_undo_blocked(&model, entry, "no source now");
+
+        let mut model = online_model();
+        let entry = dirac_change_on(&mut model, None, None, Some(1), 1.0);
+        assert_undo_blocked(&model, entry, "no source when filed");
+        let mut model = online_model();
+        let unknown = Some(Source::from_token("XYZ"));
+        let entry = dirac_change_on(&mut model, unknown, None, Some(1), 1.0);
+        assert_undo_blocked(&model, entry, "unknown source when filed");
+    }
+
+    /// The control: on the source the change was made on, the slot goes back.
+    #[test]
+    fn undo_of_a_dirac_slot_on_the_same_source_sends_the_slot_before() {
+        let mut model = online_model();
+        let entry = dirac_change_on(&mut model, tv(), Some(2), Some(1), 1.0);
+        assert_eq!(
+            plan(&model, entry, true),
+            UndoPlan::Send(vec![Action::Dirac(Some(2))])
+        );
+    }
+
+    /// A source switch after the undo was decided and before it goes out holds it.
+    #[test]
+    fn dirac_undo_held_by_a_source_switch_after_the_decision() {
+        let mut model = online_model();
+        let entry = dirac_change_on(&mut model, tv(), Some(2), Some(1), 1.0);
+        let decided = model.undo_decided(entry);
+        model.state.main.source = blu_ray();
+        let outcome = model.start_undo(
+            entry,
+            vec![Action::Dirac(Some(2))],
+            decided,
+            5.0,
+            CLOCK,
+            false,
+        );
+        assert_eq!(outcome, None, "held, not sent");
+        assert_eq!(model.take_paused_undos(), vec![entry]);
+    }
+
+    /// One entry holds one source's slot: a change on another source starts its own entry.
+    #[test]
+    fn dirac_changes_on_two_sources_stay_two_entries() {
+        let mut model = online_model();
+        dirac_change_on(&mut model, tv(), Some(2), Some(1), 1.0);
+        dirac_change_on(&mut model, blu_ray(), Some(1), Some(2), 1.5);
+        assert_eq!(entries(&model).len(), 2);
+    }
+
     /// An answer of an earlier speaker setup read is no answer to the read started since.
     #[test]
     fn an_older_speaker_setup_answer_is_dropped() {
