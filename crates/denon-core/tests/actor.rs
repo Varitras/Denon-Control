@@ -1168,6 +1168,111 @@ async fn reported_volume_limit_applies_without_device_info() {
     assert!(matches!(result, Err(Error::OutOfRange(_))), "{result:?}");
 }
 
+/// A quick select recall moves the source by itself. A source request made while it runs was
+/// taken for "already current" and dropped, and the recall's source line then won.
+const QUICK_SELECT_MAIN_ECHO_WAIT: Duration = Duration::from_millis(2100);
+const QUICK_SELECT_ZONE2_ECHO_WAIT: Duration = Duration::from_millis(2300);
+const SOURCE_ASKED_DURING_RECALL: Duration = Duration::from_millis(500);
+const SOURCE_LINE_BEFORE_ECHO: Duration = Duration::from_millis(1000);
+const SOURCE_SETTLE: Duration = Duration::from_secs(3);
+
+async fn source_requested_during_quick_select(
+    zone: Zone,
+    requested: KnownSource,
+    side_effect_line: Option<&str>,
+    inject_after_echo: bool,
+) -> (SimulatedReceiver, ReceiverHandle) {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    if zone == Zone::Zone2 {
+        let power = Command::ZonePower { zone, on: true };
+        handle.send(power).await.expect("zone 2 on");
+        let source = Command::SelectSource {
+            zone,
+            source: Source::Known(requested),
+        };
+        handle.send(source).await.expect("zone 2 source");
+    }
+    let recall = handle.clone();
+    let recalled = tokio::spawn(async move {
+        recall
+            .send(Command::QuickSelectRecall { zone, slot: 3 })
+            .await
+    });
+    tokio::time::sleep(SOURCE_ASKED_DURING_RECALL).await;
+    let ask = handle.clone();
+    let asked = tokio::spawn(async move {
+        ask.send(Command::SelectSource {
+            zone,
+            source: Source::Known(requested),
+        })
+        .await
+    });
+    if !inject_after_echo && let Some(line) = side_effect_line {
+        tokio::time::sleep(SOURCE_LINE_BEFORE_ECHO).await;
+        receiver.inject_line(line);
+    }
+    let echo_wait = match zone {
+        Zone::Main => QUICK_SELECT_MAIN_ECHO_WAIT,
+        Zone::Zone2 => QUICK_SELECT_ZONE2_ECHO_WAIT,
+    };
+    tokio::time::sleep(echo_wait).await;
+    recalled.await.expect("recall task").expect("recall");
+    if inject_after_echo && let Some(line) = side_effect_line {
+        receiver.inject_line(line);
+    }
+    let result = asked.await.expect("ask task");
+    assert!(result.is_ok(), "{result:?}");
+    tokio::time::sleep(SOURCE_SETTLE).await;
+    (receiver, handle)
+}
+
+#[tokio::test(start_paused = true)]
+async fn source_request_during_quick_select_wins_over_a_source_line_after_the_echo() {
+    let (_receiver, handle) =
+        source_requested_during_quick_select(Zone::Main, KnownSource::Tv, Some("SIMPLAY"), true)
+            .await;
+    assert_eq!(
+        handle.snapshot().state.main.source,
+        Some(Source::Known(KnownSource::Tv))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn source_request_during_quick_select_wins_over_a_source_line_before_the_echo() {
+    let (_receiver, handle) =
+        source_requested_during_quick_select(Zone::Main, KnownSource::Tv, Some("SIMPLAY"), false)
+            .await;
+    assert_eq!(
+        handle.snapshot().state.main.source,
+        Some(Source::Known(KnownSource::Tv))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn source_request_during_quick_select_that_keeps_the_source_still_resolves() {
+    let (_receiver, handle) =
+        source_requested_during_quick_select(Zone::Main, KnownSource::Tv, None, true).await;
+    assert_eq!(
+        handle.snapshot().state.main.source,
+        Some(Source::Known(KnownSource::Tv))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn zone2_source_request_during_quick_select_wins_over_a_source_line_after_the_echo() {
+    let (_receiver, handle) = source_requested_during_quick_select(
+        Zone::Zone2,
+        KnownSource::Tuner,
+        Some("Z2MPLAY"),
+        true,
+    )
+    .await;
+    assert_eq!(
+        handle.snapshot().state.zone2.source,
+        Some(Source::Known(KnownSource::Tuner))
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn quick_select_recall_is_sent_even_when_current() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
