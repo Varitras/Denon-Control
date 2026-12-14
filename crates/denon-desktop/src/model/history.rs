@@ -532,6 +532,12 @@ fn on_other_dirac_source(entry: &Entry, model: &DeviceModel) -> bool {
         .any(|change| other_dirac_source(model, &change.key, change.dirac_source.as_ref()))
 }
 
+/// A value listed only so that an undo puts it back after a write that resets it: it did not
+/// move, so a row naming it would read as a change that did nothing.
+fn is_kept_value(change: &Change) -> bool {
+    change.request.is_none() && change.before == change.after
+}
+
 /// Whether `key` is the input mode of a source whose connector `actions` set first: the receiver
 /// resets the mode when a connector is put back (probe 2026-12-13).
 fn follows_connector_write(key: &GroupKey, actions: &[Action]) -> bool {
@@ -685,22 +691,23 @@ struct Words<'a> {
 
 impl Words<'_> {
     fn row(&self, entry: &Entry) -> HistoryRow {
-        let several = entry.changes.len() > 1;
+        let shown: Vec<&Change> = entry
+            .changes
+            .iter()
+            .filter(|change| !is_kept_value(change))
+            .collect();
+        let several = shown.len() > 1;
         let details = if several {
-            entry
-                .changes
-                .iter()
-                .map(|change| self.detail(change))
-                .collect()
+            shown.iter().map(|change| self.detail(change)).collect()
         } else {
             Vec::new()
         };
-        let values = match (entry.kind, entry.changes.as_slice()) {
+        let values = match (entry.kind, shown.as_slice()) {
             (EntryKind::Action, _) | (_, []) => String::new(),
             (_, [change]) => self.values(change),
             _ => String::new(),
         };
-        let label = self.entry_label(entry);
+        let label = self.entry_label(entry, &shown);
         let label = match entry.kind {
             EntryKind::Undo { .. } => format!("{}{label}", self.tr(Text::HistoryUndoPrefix)),
             EntryKind::Change | EntryKind::Action => label,
@@ -719,11 +726,11 @@ impl Words<'_> {
         }
     }
 
-    fn entry_label(&self, entry: &Entry) -> String {
+    fn entry_label(&self, entry: &Entry, shown: &[&Change]) -> String {
         if let Some(label) = entry.label {
             return self.tr(label);
         }
-        match entry.changes.as_slice() {
+        match shown {
             [change] => self.change_label(change),
             changes => {
                 let noun = tr(self.language, Text::InputsChanges);
