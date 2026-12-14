@@ -299,6 +299,13 @@ impl Action {
         )
     }
 
+    /// Whether the action puts the whole receiver into standby. The header button asks first
+    /// (not through `needs_confirmation`, which holds clicks of the dashboard); an undo that ends
+    /// in standby asks the same question.
+    pub fn switches_receiver_off(&self) -> bool {
+        matches!(self, Self::SystemPower { on: false })
+    }
+
     /// A slider drag produces many absolute volumes; the sender throttles them and the core
     /// coalesces them, so they must not wait for the previous confirmation as a step does.
     pub fn ignores_pending(&self) -> bool {

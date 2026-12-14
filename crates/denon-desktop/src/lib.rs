@@ -179,6 +179,10 @@ impl HeldAction {
                 change(HdmiSettingKind::SignalFormat, *source, format.token()),
                 Text::ChangeHdmiSetting,
             ),
+            Action::SystemPower { .. } => (
+                tr(language, Text::ConfirmSwitchReceiverOff).to_owned(),
+                Text::SwitchOff,
+            ),
             _ => (
                 tr(language, Text::ConfirmSpeakerPreset).to_owned(),
                 Text::LoadPreset,
@@ -1192,8 +1196,8 @@ impl Dashboard {
         }
     }
 
-    /// An undo goes out unless its action asks first (a speaker preset, an HDMI setting): that
-    /// one is held for the same question as a click. Such an action is always filed as an
+    /// An undo goes out unless its action asks first (a speaker preset, an HDMI setting, standby):
+    /// that one is held for the same question as a click. Such an action is always filed as an
     /// entry's only change, so it is the undo's only action; the model sends the actions after
     /// the first without asking.
     fn hand_undo(
@@ -1204,7 +1208,7 @@ impl Dashboard {
         decided: DecidedValues,
     ) {
         if let [action] = actions.as_slice()
-            && action.needs_confirmation()
+            && (action.needs_confirmation() || action.switches_receiver_off())
         {
             let origin = Origin::Undo(entry);
             let held = HeldAction::new(model, self.view.language, action.clone(), origin);
