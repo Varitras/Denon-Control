@@ -1153,6 +1153,25 @@ async fn reconnect_without_device_info_refuses_gated_commands() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn reported_volume_limit_applies_without_device_info() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    reconnect(&receiver, &mut events).await;
+    assert!(handle.snapshot().capabilities.is_none());
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.maximum_volume.is_some()
+    })
+    .await;
+    let result = handle
+        .send(Command::SetVolume {
+            zone: Zone::Main,
+            volume: volume(ABOVE_DEVICE_MAXIMUM),
+        })
+        .await;
+    assert!(matches!(result, Err(Error::OutOfRange(_))), "{result:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn quick_select_recall_is_sent_even_when_current() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
     receiver.inject_line("MSQUICK1");
