@@ -20,8 +20,8 @@ use denon_protocol::{
     LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, PlaybackCommand,
     QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames, ReceiverState,
     SearchCriterion, SoundDetailKind, Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind,
-    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode, parse_line,
-    parse_speaker_layout, unread_value_query,
+    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
+    encode_with_maximum_volume, parse_line, parse_speaker_layout, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -1741,13 +1741,14 @@ impl Actor {
     }
 
     /// `MVMAX` follows the input signal, so the volume limit comes from the live state rather
-    /// than from the capabilities read at connect.
-    fn encode_for_device(&mut self, command: &Command) -> Result<String, Error> {
+    /// than from the capabilities read at connect, and applies while those are unknown.
+    fn encode_for_device(&self, command: &Command) -> Result<String, Error> {
         let maximum_volume = self.snapshot.borrow().state.maximum_volume;
-        if let Some(capabilities) = &mut self.capabilities {
-            capabilities.maximum_volume = maximum_volume;
-        }
-        Ok(encode(command, self.capabilities.as_ref())?)
+        Ok(encode_with_maximum_volume(
+            command,
+            self.capabilities.as_ref(),
+            maximum_volume,
+        )?)
     }
 
     async fn on_timer(&mut self) {

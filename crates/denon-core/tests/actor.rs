@@ -1158,10 +1158,7 @@ async fn reported_volume_limit_applies_without_device_info() {
     receiver.set_http_available(false);
     reconnect(&receiver, &mut events).await;
     assert!(handle.snapshot().capabilities.is_none());
-    wait_for_snapshot(&handle, |snapshot| {
-        snapshot.state.maximum_volume.is_some()
-    })
-    .await;
+    wait_for_snapshot(&handle, |snapshot| snapshot.state.maximum_volume.is_some()).await;
     let result = handle
         .send(Command::SetVolume {
             zone: Zone::Main,

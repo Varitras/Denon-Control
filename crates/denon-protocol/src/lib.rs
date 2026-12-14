@@ -133,7 +133,7 @@ pub use state::{
 };
 pub use telnet::{
     BASS_TREBLE_DECIBELS, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, NO_RESOLUTION, NO_SAMPLE_RATE,
-    QUICK_SELECT_SLOTS, encode, parse_line,
+    QUICK_SELECT_SLOTS, encode, encode_with_maximum_volume, parse_line,
 };
 pub use unread::unread_value_query;
 pub use volume::{

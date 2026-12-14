@@ -4,6 +4,7 @@ mod parse;
 
 pub use encode::{
     BASS_TREBLE_DECIBELS, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS, QUICK_SELECT_SLOTS, encode,
+    encode_with_maximum_volume,
 };
 pub use parse::{NO_RESOLUTION, NO_SAMPLE_RATE, parse_line};
 pub(crate) use {
