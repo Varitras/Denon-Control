@@ -28,7 +28,9 @@ use super::history_values::{
 };
 use super::inputs::{FieldKey, InputValue, moved_by_write, source_row};
 use super::library::LibraryView;
-use super::pending::{PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId};
+use super::pending::{
+    HELD_SOURCE_PENDING_TIMEOUT_SECONDS, PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId,
+};
 use super::progress::ProgressAnchor;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
 use super::sources::SourcesView;
@@ -1306,9 +1308,24 @@ impl DeviceModel {
         if !is_undo && self.throttle_defers(action, now) {
             return Outcome::Deferred;
         }
-        let request_id = self.pending.register(control, now);
+        let timeout = self.pending_timeout(action);
+        let request_id = self.pending.register_with_timeout(control, now, timeout);
         self.note_sent(action, request_id, now);
         Outcome::Send(command, request_id)
+    }
+
+    /// A source request made while the zone's quick select recall still runs waits in the core
+    /// until the recall settled, so its answer may come later than any other.
+    fn pending_timeout(&self, action: &Action) -> f64 {
+        let recall = match action {
+            Action::Source(_) => ControlId::QuickSelect,
+            Action::Zone2Source(_) => ControlId::Zone2QuickSelect,
+            _ => return PENDING_TIMEOUT_SECONDS,
+        };
+        if self.pending.is_pending(recall) {
+            return HELD_SOURCE_PENDING_TIMEOUT_SECONDS;
+        }
+        PENDING_TIMEOUT_SECONDS
     }
 
     /// `Z2<source>` switches zone 2 on, and the dashboard hides the control while zone 2 is known
@@ -3611,7 +3628,11 @@ mod tests {
     fn a_main_zone_source_request_without_quick_select_keeps_the_plain_timeout() {
         let mut model = online_model();
         let source_asked_at = 1.0;
-        send(&mut model, &Action::Source("TUNER".to_owned()), source_asked_at);
+        send(
+            &mut model,
+            &Action::Source("TUNER".to_owned()),
+            source_asked_at,
+        );
         model.tick(source_asked_at + PENDING_TIMEOUT_SECONDS, false);
         assert!(!is_pending(&model, ControlId::Source));
         assert_eq!(model.notice(), Some(&Notice::Unconfirmed));

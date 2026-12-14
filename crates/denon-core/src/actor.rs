@@ -29,8 +29,8 @@ use tracing::Instrument;
 
 pub use self::hdmi_round::{HdmiOffered, HdmiRead};
 use self::hdmi_round::{HdmiReads, HdmiRound};
-pub use self::pending::LONGEST_CONFIRM_DEADLINE;
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
+pub use self::pending::{HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE};
 pub use self::sound_mode_selection::selection_deadline;
 use self::sound_mode_selection::{
     Next, Target, needs_web_or_steps, next_command, step_limit, wait_for_active, wait_for_menu,
@@ -1822,18 +1822,26 @@ impl Actor {
         if self.writer.is_none() {
             return;
         }
-        let Some(item) = self.queue.pop_ready(now) else {
+        let confirmations = &self.confirmations;
+        let mut held_zones = Vec::new();
+        // Sent before the recall's own source line a source request would be overwritten, and
+        // judged against the old source it would be dropped as already set; it waits until the
+        // recall settled. Only it and the later source moves of its zone wait, in their order.
+        let waits_for_recall = |command: &Command| {
+            let Some(zone) = moved_source_zone(command) else {
+                return false;
+            };
+            let is_held_source = matches!(command, Command::SelectSource { .. })
+                && confirmations.source_may_move(zone, now);
+            let waits = is_held_source || held_zones.contains(&zone);
+            if waits {
+                held_zones.push(zone);
+            }
+            waits
+        };
+        let Some(item) = self.queue.pop_ready(now, waits_for_recall) else {
             return;
         };
-        // Sent before the recall's own source line it would be overwritten, and judged against
-        // the old source it would be dropped as already set; it waits until the recall settled.
-        let waits_for_recall = matches!(
-            &item.command,
-            Command::SelectSource { zone, .. } if self.confirmations.source_may_move(*zone, now)
-        );
-        if waits_for_recall {
-            return self.queue.put_back(item);
-        }
         self.publish_queue_idle();
         let replies = self.queued_replies.remove(&item.ticket).unwrap_or_default();
         let line = match self.encode_for_device(&item.command) {
@@ -2018,6 +2026,14 @@ fn next_backoff(failures: &mut usize) -> Duration {
 
 fn resolved(ticket: u64, confirmed: bool) -> Resolved {
     Resolved { ticket, confirmed }
+}
+
+/// The zone whose source `command` switches.
+fn moved_source_zone(command: &Command) -> Option<Zone> {
+    match command {
+        Command::SelectSource { zone, .. } | Command::QuickSelectRecall { zone, .. } => Some(*zone),
+        _ => None,
+    }
 }
 
 async fn completion<Output>(

@@ -40,8 +40,14 @@ pub(crate) const DIRAC_DROP_WINDOW: Duration = Duration::from_secs(1);
 /// measured recall (2026-11-15) sent its source line 0.15 s before the echo; a source line after
 /// the echo has not been measured, so the window is as long as the Dirac one.
 pub(crate) const QUICK_SELECT_SOURCE_WINDOW: Duration = Duration::from_secs(1);
-/// No command waits longer; front ends keep their own safety nets above it.
+/// No sent command waits longer for its echo; front ends keep their own safety nets above it.
 pub const LONGEST_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// The longest a source request held behind a quick select recall of its zone waits for its
+/// answer: the recall's deadline, the source window after the recall's echo, then the source's
+/// own deadline.
+pub const HELD_SOURCE_ANSWER_DEADLINE: Duration = LONGEST_CONFIRM_DEADLINE
+    .saturating_add(QUICK_SELECT_SOURCE_WINDOW)
+    .saturating_add(LONGEST_CONFIRM_DEADLINE);
 
 /// How long the receiver may take to confirm `command`.
 pub(crate) fn confirm_deadline(command: &Command) -> Duration {
@@ -548,6 +554,20 @@ mod tests {
         let window_ends = echoed + QUICK_SELECT_SOURCE_WINDOW;
         assert!(confirmations.source_may_move(Zone::Main, window_ends - Duration::from_millis(1)));
         assert!(!confirmations.source_may_move(Zone::Main, window_ends));
+    }
+
+    #[test]
+    fn a_held_source_request_is_answered_within_its_deadline_in_both_zones() {
+        for zone in [Zone::Main, Zone::Zone2] {
+            let recall = Command::QuickSelectRecall { zone, slot: 1 };
+            let source = Command::SelectSource {
+                zone,
+                source: denon_protocol::Source::Known(denon_protocol::KnownSource::Tv),
+            };
+            let longest_hold =
+                confirm_deadline(&recall) + QUICK_SELECT_SOURCE_WINDOW + confirm_deadline(&source);
+            assert!(longest_hold <= HELD_SOURCE_ANSWER_DEADLINE, "{zone:?}");
+        }
     }
 
     #[tokio::test]
