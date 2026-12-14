@@ -9933,6 +9933,48 @@ fn history_undo_of_hdcp_asks_the_hdmi_question() {
     );
 }
 
+/// The receiver was in standby and the user switched it on.
+fn with_receiver_switched_on() -> DeviceModel {
+    let mut model = living_room();
+    model.state.system_power = Some(false);
+    confirmed_change(&mut model, &Action::SystemPower { on: true }, 0.0);
+    model.state.system_power = Some(true);
+    model
+}
+
+/// The header button asks before the receiver goes to standby; the history's undo of the
+/// switch-on went to standby without that question.
+#[test]
+fn history_undo_of_a_switch_on_asks_before_standby() {
+    let mut harness = harness(vec![with_receiver_switched_on()], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    let question = english(Text::ConfirmSwitchReceiverOff);
+    assert!(harness.query_by_label(question).is_some());
+    assert!(sent_undos(&harness).is_empty());
+    harness.get_by_label(english(Text::SwitchOff)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label(question).is_none());
+    assert_eq!(
+        sent_undos(&harness),
+        vec![(
+            LIVING_ROOM.to_owned(),
+            vec![Action::SystemPower { on: false }]
+        )]
+    );
+}
+
+#[test]
+fn history_cancelling_the_standby_question_keeps_the_entry_open() {
+    let mut harness = harness(vec![with_receiver_switched_on()], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    harness.get_by_label(english(Text::Cancel)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(sent_undos(&harness).is_empty());
+    assert_eq!(undo_buttons(&harness), 1, "it can still be undone");
+}
+
 #[test]
 fn history_cancelling_the_preset_question_keeps_the_entry_open() {
     let (model, entry) = with_preset_switched();
