@@ -12192,3 +12192,79 @@ fn volume_changes_across_a_preset_switch_are_one_entry() {
     let second = confirmed_change(&mut model, &main_volume(-26.0), 1.0);
     assert_eq!(first, second);
 }
+
+/// The receiver connection dropped while the dialog was open.
+fn lose_connection(harness: &mut Harness<'_, Fixture>) {
+    let lost = || -> Snapshot { unreachable!("connection events carry no state") };
+    harness.state_mut().devices[0].apply(&Event::Connection(ConnectionState::Disconnected), lost);
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The dialog showed live controls whose clicks `decide` dropped without a word.
+#[test]
+fn speaker_setup_controls_are_greyed_and_explained_while_unreachable() {
+    let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);
+    open_speaker_setup(&mut harness);
+    let level = row_label(KnownChannel::FrontLeft, Text::SpeakerLevel);
+    assert_eq!(buttons_in_row(&harness, &level), vec![false, false]);
+    lose_connection(&mut harness);
+    assert_eq!(buttons_in_row(&harness, &level), vec![true, true]);
+    let reasons = harness
+        .get_all_by_label(english(Text::Reconnecting))
+        .count();
+    assert_eq!(reasons, 2, "behind the dialog and in it");
+}
+
+/// A speaker setup change during a preset switch was dropped by `decide` without a word.
+#[test]
+fn speaker_setup_controls_are_greyed_and_explained_during_a_preset_switch() {
+    let mut harness = harness(vec![with_speaker_setup(Some(speaker_layout()))], WIDE);
+    open_speaker_setup(&mut harness);
+    switch_to_preset_two(&mut harness.state_mut().devices[0], 3.0);
+    harness.run_steps(SETTLE_FRAMES);
+    let level = row_label(KnownChannel::FrontLeft, Text::SpeakerLevel);
+    assert_eq!(buttons_in_row(&harness, &level), vec![true, true]);
+    assert!(
+        harness
+            .query_by_label(english(Text::SpeakerSetupSwitching))
+            .is_some()
+    );
+}
+
+#[test]
+fn library_controls_are_greyed_and_explained_while_unreachable() {
+    let mut harness = library_harness(playing_state(), read_favourites(&["Morning"]));
+    let disabled = |harness: &Harness<'_, Fixture>, label: &str| {
+        harness.get_by_label(label).accesskit_node().is_disabled()
+    };
+    assert!(!disabled(&harness, "Morning"));
+    lose_connection(&mut harness);
+    assert!(disabled(&harness, "Morning"), "the favourite");
+    assert!(disabled(&harness, english(Text::LibraryRefresh)), "Refresh");
+    assert!(disabled(&harness, english(Text::LibraryHistory)), "a tab");
+    assert!(!disabled(&harness, english(Text::Close)), "Close stays");
+    let reasons = harness
+        .get_all_by_label(english(Text::Reconnecting))
+        .count();
+    assert_eq!(reasons, 2, "behind the dialog and in it");
+}
+
+#[test]
+fn the_sources_tab_is_greyed_while_unreachable() {
+    let view = SourcesView::Sources {
+        sources: vec![music_source(
+            TUNEIN_SOURCE,
+            "TuneIn",
+            MusicSourceKind::Service,
+        )],
+        state: ReadState::Read,
+    };
+    let mut harness = sources_harness(playing_state(), view);
+    lose_connection(&mut harness);
+    assert!(
+        harness
+            .get_by_label("TuneIn")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
