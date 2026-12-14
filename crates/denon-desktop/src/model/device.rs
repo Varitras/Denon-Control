@@ -5402,6 +5402,106 @@ mod tests {
         assert!(model.history().entry(id).expect("kept").undone);
     }
 
+    /// Applies AUX2's analog connector `Off` alone, from the read connector 4 and input mode
+    /// `mode` that the receiver keeps when a connector goes (probe 2026-12-13); the batch is
+    /// closed once the echo arrived. Returns the entry.
+    fn analog_connector_removal(model: &mut DeviceModel, mode: denon_core::SourceInputMode) -> u64 {
+        use denon_core::Connector;
+        report_aux2_analog(model, Connector::Analog(4), mode.clone());
+        answer_source_setup_read(model);
+        let batch = 44;
+        let request = model
+            .submit(
+                &aux2_analog(Connector::Off),
+                Origin::Batch(batch),
+                0.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the connector goes out");
+        report_aux2_analog(model, Connector::Off, mode);
+        model.on_result(request, Ok(()));
+        model.close_history_batch(batch);
+        let _ = model.tick(0.1, false);
+        let _ = model.tick(5.0, false);
+        entries(model)[0].id
+    }
+
+    /// Removing a connector keeps a mode set by hand, but putting the connector back resets it to
+    /// automatic (probe 2026-12-13). The removal listed no mode, so its undo restored the
+    /// connector and left the source on automatic.
+    #[test]
+    fn undo_of_a_connector_removal_puts_the_mode_set_by_hand_back() {
+        use denon_core::{Connector, SourceInputMode};
+        let mut model = online_model();
+        let id = analog_connector_removal(&mut model, SourceInputMode::Hdmi);
+        answer_source_setup_read(&mut model);
+
+        let UndoPlan::Send(actions) = plan(&model, id, true) else {
+            panic!("nothing changed since the removal");
+        };
+        assert_eq!(
+            actions,
+            [
+                aux2_analog(Connector::Analog(4)),
+                aux2_mode(SourceInputMode::Hdmi)
+            ],
+            "the connector goes back first, then the mode it had before"
+        );
+        let decided = model.undo_decided(id);
+        let request = model
+            .start_undo(id, actions, decided, 6.0, CLOCK, false)
+            .and_then(|outcome| outcome.request())
+            .expect("the connector goes back");
+        report_aux2_analog(&mut model, Connector::Analog(4), SourceInputMode::Auto);
+        model.on_result(request, Ok(()));
+        let (request, command) = model
+            .next_undo(7.0, CLOCK, false)
+            .expect("the mode set by hand goes out");
+        assert!(format!("{command:?}").contains("Hdmi"), "{command:?}");
+        assert_eq!(model.take_paused_undos(), Vec::<u64>::new(), "no question");
+        report_aux2_analog(&mut model, Connector::Analog(4), SourceInputMode::Hdmi);
+        model.on_result(request, Ok(()));
+        assert!(!model.undo_under_way());
+        assert!(model.history().entry(id).expect("kept").undone);
+    }
+
+    /// A removal after which the receiver moved the mode lists that move once, as before.
+    #[test]
+    fn a_connector_removal_that_moved_the_mode_lists_the_mode_once() {
+        use denon_core::{Connector, KnownSource, SourceInputMode};
+        let mut model = online_model();
+        report_aux2_analog(&mut model, Connector::Analog(4), SourceInputMode::Hdmi);
+        answer_source_setup_read(&mut model);
+        let request = model
+            .submit(
+                &aux2_analog(Connector::Off),
+                Origin::Batch(45),
+                0.0,
+                CLOCK,
+                false,
+            )
+            .request()
+            .expect("the connector goes out");
+        model.on_result(request, Ok(()));
+        model.close_history_batch(45);
+        report_aux2_analog(&mut model, Connector::Off, SourceInputMode::Auto);
+        receiver_reports_mode(&mut model, KnownSource::Aux2, SourceInputMode::Auto);
+        let _ = model.tick(0.1, false);
+        let _ = model.tick(5.0, false);
+        let id = entries(&model)[0].id;
+        let modes = model
+            .history()
+            .entry(id)
+            .expect("listed")
+            .changes
+            .iter()
+            .filter(|change| change.key == group_key(&aux2_mode(SourceInputMode::Auto)))
+            .count();
+        assert_eq!(modes, 1);
+    }
+
     /// Only a move that follows the own connector write of the same source is the apply's: a
     /// mode change of another source, and one after the receiver's follow-up, are someone
     /// else's.
