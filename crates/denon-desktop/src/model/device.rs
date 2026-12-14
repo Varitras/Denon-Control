@@ -95,6 +95,7 @@ impl Notice {
             Self::Refused(Refusal::SignedOut) => Text::SignInHeos,
             Self::Refused(Refusal::FavouriteMoved) => Text::NoticeFavouriteMoved,
             Self::Refused(Refusal::QueueChanged) => Text::QueueStale,
+            Self::Refused(Refusal::Zone2Off) => Text::HistoryReasonZone2Off,
             Self::Refused(Refusal::Other) => Text::NoticeFailed,
             Self::Unconfirmed => Text::ReceiverDidNotConfirm,
             Self::DiracNotTaken => Text::ReceiverDidNotTakeDirac,
@@ -1225,6 +1226,10 @@ impl DeviceModel {
         {
             return Outcome::Dropped;
         }
+        if self.would_switch_zone2_on(action, origin) {
+            self.notice = Some(Notice::Refused(Refusal::Zone2Off));
+            return Outcome::Refused;
+        }
         if let Action::SoundModeEntry { category, name } = action {
             return self.submit_menu_entry(*category, name, now);
         }
@@ -1291,6 +1296,15 @@ impl DeviceModel {
         let request_id = self.pending.register(control, now);
         self.note_sent(action, request_id, now);
         Outcome::Send(command, request_id)
+    }
+
+    /// `Z2<source>` switches zone 2 on, and the dashboard hides the control while zone 2 is known
+    /// off. An undo is not shown that control, so it asks here: only a zone 2 known to be on
+    /// takes its source back.
+    fn would_switch_zone2_on(&self, action: &Action, origin: Origin) -> bool {
+        let is_undo = matches!(origin, Origin::Undo(_));
+        let is_source = matches!(action, Action::Zone2Source(_));
+        is_undo && is_source && self.zone_is_on(Zone::Zone2) != Some(true)
     }
 
     /// The receiver answers nothing when asked for the sound mode it already has, so such a

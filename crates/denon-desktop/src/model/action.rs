@@ -419,6 +419,9 @@ pub enum Refusal {
     FavouriteMoved,
     /// The queue changed since the one an edit by position was made on.
     QueueChanged,
+    /// An undo of a zone 2 source change while zone 2 is off or unknown: the receiver would
+    /// switch zone 2 on.
+    Zone2Off,
     Other,
 }
 

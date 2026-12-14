@@ -353,6 +353,9 @@ impl History {
         if on_other_dirac_source(entry, model) {
             return UndoPlan::Blocked(Text::HistoryReasonOtherSource);
         }
+        if restores_source_of_zone2_not_on(entry, model) {
+            return UndoPlan::Blocked(Text::HistoryReasonZone2Off);
+        }
         let words = Words {
             language,
             scale,
@@ -523,6 +526,16 @@ fn on_other_dirac_source(entry: &Entry, model: &DeviceModel) -> bool {
         .iter()
         .filter(|change| is_reversible(&change.restore))
         .any(|change| other_dirac_source(model, &change.key, change.dirac_source.as_ref()))
+}
+
+/// Whether the entry would put back the source of zone 2 while zone 2 is off or its power is
+/// not known: the receiver switches zone 2 on for a source command.
+fn restores_source_of_zone2_not_on(entry: &Entry, model: &DeviceModel) -> bool {
+    let zone2_on = model.zone_is_on(Zone::Zone2) == Some(true);
+    let restores_zone2_source = entry.changes.iter().any(|change| {
+        is_reversible(&change.restore) && change.key == GroupKey::Control(ControlId::Zone2Source)
+    });
+    restores_zone2_source && !zone2_on
 }
 
 fn on_other_speaker_preset(entry: &Entry, model: &DeviceModel) -> bool {
@@ -730,6 +743,10 @@ impl Words<'_> {
             .or_else(|| self.speaker_setup_blocker(entry))
             .or_else(|| {
                 on_other_dirac_source(entry, self.model).then_some(Text::HistoryReasonOtherSource)
+            })
+            .or_else(|| {
+                restores_source_of_zone2_not_on(entry, self.model)
+                    .then_some(Text::HistoryReasonZone2Off)
             });
         match reason {
             Some(reason) => Err(self.tr(reason)),
