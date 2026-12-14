@@ -10654,6 +10654,55 @@ fn no_next_write_in_the_stop_confirmation_frame() {
     assert!(harness.state().actions.is_empty(), "nothing more sent");
 }
 
+/// The connection dropped between two changes of Apply: the next change went to a model that
+/// dropped it, and the name reverted with "Not taken" although it was never sent.
+#[test]
+fn an_unsent_name_is_kept_when_the_connection_drops_during_apply() {
+    let mut harness = harness(vec![with_inputs(true)], WIDE);
+    let (action, request) = apply_two_names(&mut harness);
+    confirm_first_name(&mut harness, &action, request);
+    let lost = || -> Snapshot { unreachable!("connection events carry no state") };
+    harness.state_mut().devices[0].apply(&Event::Connection(ConnectionState::Disconnected), lost);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(take_actions(&mut harness).is_empty(), "nothing sent offline");
+    let name = harness.get_by_label("AUX2 Name").accesskit_node().value();
+    assert_eq!(name.as_deref(), Some("Player"), "the edit stays");
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsNotTaken))
+            .is_none(),
+        "an unsent change is not reported as refused"
+    );
+}
+
+/// The read after a reconnect had no Web Control page: the connector edit was dropped without a
+/// word, the name edit stayed.
+#[test]
+fn a_connector_edit_is_held_with_a_note_when_a_read_has_no_page() {
+    use denon_desktop::model::inputs::{InputDraft, InputNote, input_rows};
+    let model = with_inputs(true);
+    let Some(InputSetupDetails::Read(read)) = model.input_setup() else {
+        panic!("the inputs are read");
+    };
+    let mut draft = InputDraft::new(input_rows(&model.state, read.page.as_ref()));
+    let connector = InputValue::Connector(ConnectorKind::Hdmi, Connector::Off);
+    draft.set(KnownSource::Aux2, connector).unwrap();
+    draft
+        .set(KnownSource::Aux2, InputValue::Name("Player".into()))
+        .unwrap();
+    let without_page = input_rows(&model.state, None);
+    let (carried, notes) = draft.carried_onto(&without_page);
+    let connector_field = InputField::Connector(ConnectorKind::Hdmi);
+    assert!(carried.is_edited(KnownSource::Aux2, connector_field));
+    assert_eq!(
+        notes.get(&(KnownSource::Aux2, connector_field)),
+        Some(&InputNote::CannotBeChecked)
+    );
+    let plan = carried.plan(&without_page);
+    assert_eq!(plan.actions.len(), 1, "only the name can be sent");
+    assert_eq!(plan.unchecked, vec![(KnownSource::Aux2, connector_field)]);
+}
+
 /// However long the Stop question stays open, nothing new leaves; "Wait" sends the rest.
 #[test]
 fn no_change_leaves_while_the_stop_question_is_open() {
