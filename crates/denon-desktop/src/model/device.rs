@@ -20,7 +20,7 @@ use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
 use super::history::{
     Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, is_speaker_setup,
-    other_speaker_setup, undo_now,
+    other_dirac_source, other_speaker_setup, undo_now,
 };
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
@@ -477,6 +477,11 @@ impl DeviceModel {
     /// The unit of the distances, from the last speaker setup read.
     pub fn distance_unit(&self) -> Option<DistanceUnit> {
         self.speaker_layout().map(|layout| layout.unit)
+    }
+
+    /// The source the main zone plays; `None` before it reported.
+    pub fn main_source(&self) -> Option<Source> {
+        self.state.main.source.clone()
     }
 
     /// The active speaker preset; `None` on a receiver without presets or before it reported.
@@ -1083,6 +1088,7 @@ impl DeviceModel {
         };
         undo_now(self, key) != *value
             || other_speaker_setup(self, key, decided.speaker_preset, decided.distance_unit)
+            || other_dirac_source(self, key, decided.dirac_source.as_ref())
     }
 
     /// The next action of an undo whose previous action is confirmed; the caller sends it and
@@ -1445,6 +1451,8 @@ impl DeviceModel {
         let key = group_key(action);
         let is_distance = matches!(action, Action::SpeakerDistance { .. });
         let distance_unit = self.distance_unit().filter(|_| is_distance);
+        let is_dirac = key == GroupKey::Control(ControlId::Dirac);
+        let dirac_source = self.main_source().filter(|_| is_dirac);
         let (before, restore) = match self.value_before_own_write(origin, action) {
             Some((source, value)) => (
                 value.clone().map(Reported::SourceValue),
@@ -1462,6 +1470,7 @@ impl DeviceModel {
             after: None,
             distance_unit,
             speaker_preset: self.speaker_preset(),
+            dirac_source,
         };
         Recording {
             change,
@@ -1629,6 +1638,7 @@ impl DeviceModel {
                 after: Some(Reported::SourceValue(value)),
                 distance_unit: None,
                 speaker_preset: None,
+                dirac_source: None,
             };
             self.history.add_moved(awaited.entry, change);
         }
@@ -4785,12 +4795,14 @@ mod tests {
 
     fn assert_undo_blocked(model: &DeviceModel, entry: u64, case: &str) {
         let planned = plan(model, entry, true);
-        assert!(
-            matches!(planned, UndoPlan::Blocked(_)),
-            "{case}: expected a blocked undo, got {planned:?}"
+        assert_eq!(
+            planned,
+            UndoPlan::Blocked(Text::HistoryReasonOtherSource),
+            "{case}"
         );
         let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
-        assert!(rows[0].undo.is_err(), "{case}");
+        let reason = tr(Language::English, Text::HistoryReasonOtherSource);
+        assert_eq!(rows[0].undo, Err(reason.to_owned()), "{case}");
     }
 
     /// Report A section 7: an undo recorded on one input and applied while another is
@@ -4900,6 +4912,7 @@ mod tests {
             after: sent_value(&level(3)),
             distance_unit: None,
             speaker_preset: None,
+            dirac_source: None,
         };
         assert_eq!(change.restore, Restore::Set(vec![level(0)]));
         let id = model
