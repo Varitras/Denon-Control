@@ -33,7 +33,7 @@ const FOCUS_RING_WIDTH: f32 = 2.0;
 const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
 /// A row symbol is a little larger than the 13 point text: Tabler draws inside padding on a
 /// thin stroke, so at the text's size it looked small beside it.
-const ROW_ICON_SIZE: f32 = 15.0;
+pub(crate) const ROW_ICON_SIZE: f32 = 15.0;
 const ROW_ICON_WIDTH: f32 = 18.0;
 /// The chosen tab's accent line.
 const TAB_UNDERLINE_HEIGHT: f32 = 2.0;
@@ -530,10 +530,17 @@ pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse 
     stepper_within(ui, value, height, both_ways(enabled))
 }
 
-/// [`stepper`] with the value in large type, for the one reading a card is opened for.
-pub fn reading_stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
+/// [`stepper`] with the value in large type and in `colour`, for the one reading a card is opened
+/// for.
+pub fn reading_stepper(
+    ui: &mut Ui,
+    value_text: &str,
+    colour: egui::Color32,
+    enabled: bool,
+) -> StepperResponse {
     let height = reading_row_height(ui);
-    stepper_within(ui, reading_text(value_text), height, both_ways(enabled))
+    let reading = reading_text(value_text).color(colour);
+    stepper_within(ui, reading, height, both_ways(enabled))
 }
 
 /// How tall a row with a [`reading_stepper`] is; the row is allocated at this height so its label

@@ -77,6 +77,7 @@ texts! {
     Power => ("Ein/Aus", "Power"),
     Volume => ("Lautstärke", "Volume"),
     Mute => ("Stumm", "Mute"),
+    Muted => ("stumm geschaltet", "muted"),
     Source => ("Quelle", "Source"),
     SleepTimer => ("Einschlaf-Timer", "Sleep timer"),
     SleepOff => ("Aus", "Off"),

@@ -5,14 +5,15 @@ use denon_core::{
     KnownSource, MINIMUM_VOLUME_DECIBELS, SleepTimer, Source, Volume, Zone, ZoneState,
 };
 use eframe::egui::{
-    Align, Button, Layout, PointerButton, Slider, SliderClamping, Ui, WidgetInfo, vec2,
+    Align, Button, Layout, PointerButton, Response, RichText, Role, Slider, SliderClamping, Ui,
+    Vec2, WidgetInfo, vec2,
 };
 
-use super::theme::{Tokens, labels};
+use super::theme::{RADIUS_SMALL, Tokens, labels};
 use super::widgets::{
-    COMBO_WIDTH, RowLabel, StepperLimits, UNKNOWN_VALUE, combo_row, labelled_row,
-    limited_stepper_row, painted_icon, pending_slot, reading_row_height, reading_stepper,
-    row_label, section_label, slider, status_chips, toggle_row,
+    COMBO_WIDTH, ROW_ICON_SIZE, RowLabel, StepperLimits, UNKNOWN_VALUE, combo_row, focus_ring,
+    labelled_row, limited_stepper_row, painted_icon, pending_slot, reading_row_height,
+    reading_stepper, row_label, section_label, slider, status_chips, toggle_row,
 };
 use super::{ViewState, icons};
 use crate::model::action::{Action, ControlId};
@@ -121,6 +122,62 @@ pub(crate) fn mute_row(
     }
 }
 
+/// Asks [`volume_rows`] for the zone's mute part as a button beside the steppers.
+pub(crate) struct MuteButton {
+    /// The mute part applies now; greyed out otherwise.
+    pub available: bool,
+}
+
+/// Mutes or unmutes `zone`: the speaker symbol, or the word where symbols are off; muted, the
+/// whole button takes the warning colour.
+fn mute_button(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    language: Language,
+    zone: Zone,
+    button: &MuteButton,
+    actions: &mut Vec<Action>,
+) -> Response {
+    let tokens = Tokens::get(ui.ctx());
+    let name = tr(language, Text::Mute);
+    let muted = zone_state(model, zone).muted.unwrap_or(false);
+    let pending = model.pending().is_pending(ControlId::Mute(zone));
+    let enabled = ui.is_enabled() && button.available && !pending;
+    let shows_symbol = labels(ui.ctx()).shows_symbols();
+    let icon = if muted { icons::MUTE } else { icons::VOLUME };
+    let face = if shows_symbol {
+        RichText::new(icon).size(ROW_ICON_SIZE)
+    } else {
+        RichText::new(name)
+    };
+    let side = ui.spacing().interact_size.y;
+    let response = ui
+        .scope(|ui| {
+            if shows_symbol {
+                ui.spacing_mut().button_padding = Vec2::ZERO;
+            }
+            let widget = if muted {
+                Button::new(face.color(tokens.card)).fill(tokens.warning)
+            } else {
+                Button::new(face)
+            };
+            ui.add_enabled(enabled, widget.min_size(Vec2::splat(side)))
+        })
+        .inner;
+    response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, muted, name));
+    // The fill of a muted button covers the theme's own focus look.
+    if response.has_focus() {
+        focus_ring(ui, response.rect, f32::from(RADIUS_SMALL));
+    }
+    if response.clicked() {
+        actions.push(Action::Mute {
+            zone,
+            muted: !muted,
+        });
+    }
+    response.on_hover_text(name)
+}
+
 /// One zone 2 tone or level stepper; outside the zone's enabled block: the receiver sets these
 /// while zone 2 is off (measured on a receiver).
 pub(crate) fn zone2_stepper_row(
@@ -160,15 +217,20 @@ pub(crate) fn zone2_stepper_row(
     }
 }
 
-/// The slider is never disabled while a volume is pending: the model paces a drag itself.
+/// The slider is never disabled while a volume is pending: the model paces a drag itself. While
+/// the zone is muted, number and slider only look quiet: the volume can still be changed.
+/// Returns the mute button, if `mute` asks for one.
 pub(crate) fn volume_rows(
     ui: &mut Ui,
     model: &DeviceModel,
     view: &ViewState,
     zone: Zone,
+    mute: Option<MuteButton>,
     actions: &mut Vec<Action>,
-) {
+) -> Option<Response> {
     let language = view.language;
+    let tokens = Tokens::get(ui.ctx());
+    let muted = zone_state(model, zone).muted == Some(true);
     let reported = zone_state(model, zone).volume;
     let current = reported.map(Volume::decibels);
     let value_text = reported.map_or_else(
@@ -176,24 +238,32 @@ pub(crate) fn volume_rows(
         |level| volume(language, level, view.appearance.volume_scale, zone),
     );
     let step_pending = model.pending().is_pending(ControlId::Volume(zone));
+    let mute_pending = mute.is_some() && model.pending().is_pending(ControlId::Mute(zone));
     let enabled = ui.is_enabled() && !step_pending;
+    let reading_colour = if muted {
+        tokens.text_faint
+    } else {
+        tokens.text
+    };
     // A row starts as tall as a button and centres on that height, so the reading's height is
     // given up front; otherwise label and buttons sit above the reading's middle.
     let row = vec2(ui.available_width(), reading_row_height(ui));
-    let (label, step) = ui
+    let (label, step, mute_response) = ui
         .allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
             let label = row_label(
                 ui,
                 RowLabel::with_icon(icons::VOLUME, tr(language, Text::Volume)),
             );
-            let step = ui
+            let (step, mute_response) = ui
                 .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let step = reading_stepper(ui, &value_text, enabled);
-                    pending_slot(ui, step_pending);
-                    step
+                    let mute_response =
+                        mute.map(|button| mute_button(ui, model, language, zone, &button, actions));
+                    let step = reading_stepper(ui, &value_text, reading_colour, enabled);
+                    pending_slot(ui, step_pending || mute_pending);
+                    (step, mute_response)
                 })
                 .inner;
-            (label, step)
+            (label, step, mute_response)
         })
         .inner;
     if step.down {
@@ -216,6 +286,9 @@ pub(crate) fn volume_rows(
         .show_value(false);
     let response = ui
         .scope(|ui| {
+            if muted {
+                ui.visuals_mut().selection.bg_fill = tokens.field_border;
+            }
             ui.spacing_mut().slider_width = ui.available_width();
             ui.add_enabled_ui(current.is_some(), |ui| slider(ui, volume_slider))
                 .inner
@@ -228,6 +301,11 @@ pub(crate) fn volume_rows(
     let slider_text = match Volume::from_decibels(value) {
         Ok(level) if holds_another => volume(language, level, view.appearance.volume_scale, zone),
         _ => value_text.clone(),
+    };
+    let slider_text = if muted {
+        format!("{slider_text}, {}", tr(language, Text::Muted))
+    } else {
+        slider_text
     };
     response.widget_info(|| {
         let mut info = WidgetInfo::slider(current.is_some(), f64::from(value), "");
@@ -249,6 +327,7 @@ pub(crate) fn volume_rows(
             decibels: value,
         });
     }
+    mute_response
 }
 
 pub(crate) fn source_row(

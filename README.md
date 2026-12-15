@@ -105,6 +105,9 @@ Controls that do not apply right now are left out, for example bass and treble w
 control is off. Values the receiver does not let you change over the network are shown without a
 control.
 
+The speaker button beside the volume mutes the zone. While the zone is muted, the button is filled
+and the volume is grey; you can still change it.
+
 ![The Signal and picture tab with the incoming signal, the active speakers and what the TV accepts](docs/images/signal.png)
 
 *The Signal and picture tab: what comes in, which speakers play and what the TV accepts.*

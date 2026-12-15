@@ -409,6 +409,12 @@ pub fn dashboard_layout_in(model: &DeviceModel, scope: LayoutScope) -> Vec<TabLa
         .collect()
 }
 
+/// Whether `item` is a zone's mute part among `items` that hold the zone's volume too: outside
+/// Customise the volume row then carries it as a button, and it has no row of its own.
+pub fn in_volume_row(item: &ItemId, items: &[ItemId]) -> bool {
+    matches!(item, ItemId::Mute(zone) if items.contains(&ItemId::Volume(*zone)))
+}
+
 impl Section {
     fn new(id: SectionId, items: Vec<ItemId>) -> Self {
         Self {

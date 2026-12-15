@@ -355,9 +355,9 @@ impl<'a> Edit<'a> {
         });
     }
 
-    /// On Home nothing is hidden, so there a menu move passes every neighbour.
+    /// Customise draws every part, so there a menu move counts every neighbour.
     fn skips_hidden(&self) -> bool {
-        !self.editing && !self.on_home
+        !self.editing
     }
 
     fn moves(&self, key: &CustomKey) -> Moves {
@@ -573,6 +573,17 @@ impl<'a> Edit<'a> {
                     self.requests.push(CustomRequest::StartEditing);
                 }
             });
+    }
+
+    /// The context menu of the part `key`, drawn as a button inside the row of the part `row`.
+    pub fn button_menu(&mut self, response: &Response, key: &CustomKey, row: &CustomKey) {
+        let enclosing = self.collected_part.clone();
+        // Collected on its own, the row is not what brought the button's part onto Home.
+        if enclosing.as_ref() == Some(row) {
+            self.collected_part = self.collected_as(key);
+        }
+        self.context_menu(response, key, self.can_hide(key));
+        self.collected_part = enclosing;
     }
 
     /// The edit mode's checkbox for `key`: ticked while the part is shown.
