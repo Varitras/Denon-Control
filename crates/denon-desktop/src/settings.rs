@@ -309,6 +309,7 @@ dashboard_tab = \"sound\"
                 zoom_percent: 130,
                 accent: Some(Rgb([0xff, 0xd4, 0x00])),
                 auto_columns: false,
+                third_column: true,
                 colours: Default::default(),
                 labels: LabelStyle::Text,
                 volume_scale: VolumeScale::Absolute,

@@ -90,10 +90,13 @@ pub struct Appearance {
         skip_serializing_if = "Option::is_none"
     )]
     pub accent: Option<Rgb>,
-    /// A tab with all its cards in the left column spreads them over two when there is room, and
-    /// a wide window shows every tab's cards in three.
+    /// A tab with all its cards in the left column spreads them over two when there is room.
     #[serde(default = "spread_by_default", deserialize_with = "lenient_spread")]
     pub auto_columns: bool,
+    /// A window wide enough shows a tab's cards in three columns; only together with
+    /// `auto_columns`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub third_column: bool,
     /// The theme colours the user changed.
     #[serde(
         default,
@@ -287,6 +290,7 @@ impl Default for Appearance {
             zoom_percent: ZOOM_DEFAULT_PERCENT,
             accent: None,
             auto_columns: spread_by_default(),
+            third_column: false,
             colours: ColourChoices::default(),
             labels: LabelStyle::default(),
             volume_scale: VolumeScale::default(),
@@ -301,6 +305,10 @@ pub fn percent_of(factor: f32) -> f32 {
 }
 
 impl Appearance {
+    pub fn allows_third_column(&self) -> bool {
+        self.auto_columns && self.third_column
+    }
+
     /// The zoom as a factor (1.0 = 100 %).
     pub fn zoom_factor(&self) -> f32 {
         f32::from(self.zoom_percent) / PERCENT

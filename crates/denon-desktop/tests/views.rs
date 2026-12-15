@@ -6471,7 +6471,7 @@ fn dragging_straight_down_the_handles_reorders_a_row() {
     assert!(top_of(&harness, english(Text::SubwooferMode)) > top_of(&harness, english(Text::Lfe)));
 }
 
-/// Column moves by hand, as with "More columns when there is room" switched off; with it on, a
+/// Column moves by hand, as with "Two columns when there is room" switched off; with it on, a
 /// tab whose right column is empty is spread anyway.
 fn without_spread(harness: &mut Harness<'_, Fixture>) {
     harness.state_mut().dashboard.view.appearance.auto_columns = false;
@@ -6503,7 +6503,7 @@ fn home_cards_stand_side_by_side_when_there_is_room() {
 }
 
 #[test]
-fn home_cards_stay_in_one_column_with_more_columns_switched_off() {
+fn home_cards_stay_in_one_column_with_two_columns_switched_off() {
     let mut harness = home_with_two_cards();
     harness.state_mut().dashboard.view.appearance.auto_columns = false;
     harness.run_steps(SETTLE_FRAMES);
@@ -6547,6 +6547,11 @@ fn sound_in_three_parts() -> DeviceModel {
     device(LIVING_ROOM, 2, true, state)
 }
 
+fn with_third_column(harness: &mut Harness<'_, Fixture>) {
+    harness.state_mut().dashboard.view.appearance.third_column = true;
+    harness.run_steps(SETTLE_FRAMES);
+}
+
 fn sound_stands_in_three_columns(harness: &Harness<'_, Fixture>) -> bool {
     titles_side_by_side(harness, Text::Sound, Text::SoundDetails)
         && titles_side_by_side(harness, Text::SoundDetails, Text::ChannelLevels)
@@ -6559,6 +6564,7 @@ fn a_wide_window_shows_a_tab_in_three_columns() {
         vec![sound_in_three_parts()],
         THREE_CARDS_WIDE,
     );
+    with_third_column(&mut harness);
     assert!(sound_stands_in_three_columns(&harness));
     // A card's title stands at most this far inside its edge.
     const CARD_PADDING: f32 = 12.0;
@@ -6581,17 +6587,19 @@ fn a_wide_window_shows_a_tab_in_three_columns() {
 
 #[test]
 fn a_window_for_two_cards_keeps_two_columns() {
-    let harness = harness_on(Text::TabSound, vec![sound_in_three_parts()], WIDE);
+    let mut harness = harness_on(Text::TabSound, vec![sound_in_three_parts()], WIDE);
+    with_third_column(&mut harness);
     assert!(!sound_stands_in_three_columns(&harness));
 }
 
 #[test]
-fn with_more_columns_switched_off_a_wide_window_adds_none() {
+fn with_two_columns_switched_off_a_wide_window_adds_none() {
     let mut harness = harness_on(
         Text::TabSound,
         vec![sound_in_three_parts()],
         THREE_CARDS_WIDE,
     );
+    with_third_column(&mut harness);
     without_spread(&mut harness);
     assert!(!sound_stands_in_three_columns(&harness));
 }
@@ -6604,6 +6612,7 @@ fn a_move_in_three_columns_is_stored_in_two() {
         vec![sound_in_three_parts()],
         THREE_CARDS_WIDE,
     );
+    with_third_column(&mut harness);
     assert!(sound_stands_in_three_columns(&harness));
     pick_from_context_menu(
         &mut harness,
@@ -6649,6 +6658,7 @@ fn menu_offers(harness: &Harness<'_, Fixture>, entry: Text) -> bool {
 fn three_columns_offer_no_column_change_that_shows_nothing() {
     for (size, offered) in [(THREE_CARDS_WIDE, false), (WIDE, true)] {
         let mut harness = harness_on(Text::TabSound, vec![sound_in_three_parts()], size);
+        with_third_column(&mut harness);
         open_card_menu(&mut harness, Text::SoundDetails);
         assert!(menu_offers(&harness, Text::CustomiseMenu));
         assert_eq!(
@@ -6664,6 +6674,7 @@ fn three_columns_offer_no_column_change_that_shows_nothing() {
 fn three_columns_offer_no_way_back_that_shows_nothing() {
     for (size, offered) in [(THREE_CARDS_WIDE, false), (WIDE, true)] {
         let mut harness = harness_on(Text::TabSound, vec![sound_in_three_parts()], size);
+        with_third_column(&mut harness);
         channel_levels_on_the_right(&mut harness);
         open_card_menu(&mut harness, Text::ChannelLevels);
         assert!(menu_offers(&harness, Text::CustomiseMenu));
@@ -6676,7 +6687,9 @@ fn three_columns_offer_no_way_back_that_shows_nothing() {
 }
 
 fn listen_while(state: ReceiverState, size: Vec2) -> Harness<'static, Fixture> {
-    harness(vec![device(LIVING_ROOM, 2, true, state)], size)
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], size);
+    with_third_column(&mut harness);
+    harness
 }
 
 fn playing_song() -> ReceiverState {
@@ -6772,6 +6785,7 @@ fn a_part_split_off_a_copied_card_is_removed_with_the_copy() {
     model.state.signal.channel_layout = Some("2/0/.0".to_owned());
     model.state.signal.output_resolution = Some("1080p50".to_owned());
     let mut harness = harness_on(Text::TabZone2, vec![model], THREE_CARDS_WIDE);
+    with_third_column(&mut harness);
     add_to_tab(
         &mut harness,
         DashboardTab::Zone2,
@@ -6811,8 +6825,22 @@ fn to_the_other_column_moves_a_spread_card_left() {
     );
 }
 
+/// The third column needs the spreading over two; without it the choice is greyed.
 #[test]
-fn more_columns_can_be_switched_off_in_settings() {
+fn the_third_column_is_chosen_in_settings() {
+    let mut harness = harness_for(playing_state());
+    open_appearance_menu(&mut harness);
+    harness.get_by_label(english(Text::ThirdColumn)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(stored_appearance(&harness).third_column);
+    harness.get_by_label(english(Text::AutoColumns)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let choice = harness.get_by_label(english(Text::ThirdColumn));
+    assert!(choice.accesskit_node().is_disabled());
+}
+
+#[test]
+fn two_columns_can_be_switched_off_in_settings() {
     let mut harness = harness_for(playing_state());
     open_appearance_menu(&mut harness);
     harness.get_by_label(english(Text::AutoColumns)).click();

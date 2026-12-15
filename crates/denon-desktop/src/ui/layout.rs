@@ -80,7 +80,7 @@ pub fn show<'a>(
     // arrangement on entering Customise would change what the user is arranging.
     let room_beside = STACK_BELOW_WIDTH + PANEL_WIDTH + ui.spacing().item_spacing.x;
     let beside = edit.editing && ui.available_width() >= room_beside;
-    let wide = view.appearance.auto_columns && !edit.editing && has_room_for_wide(ui);
+    let wide = view.appearance.allows_third_column() && !edit.editing && has_room_for_wide(ui);
     // Decided by the window alone: a tab with too little for three columns keeps its place, or
     // the tab row would jump when the user switches tabs.
     let centred_columns = if wide { WIDE_COLUMNS } else { TAB_COLUMNS };
