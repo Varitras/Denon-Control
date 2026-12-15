@@ -6615,6 +6615,168 @@ fn a_move_in_three_columns_is_stored_in_two() {
     ));
 }
 
+/// Right-clicks the card titled `title`, not the tab of the same name.
+fn open_card_menu(harness: &mut Harness<'_, Fixture>, title: Text) {
+    harness
+        .get_all_by_label(english(title))
+        .find(|node| node.accesskit_node().role() != Role::Tab)
+        .expect("card title")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn menu_offers(harness: &Harness<'_, Fixture>, entry: Text) -> bool {
+    harness
+        .query_by_label(english(entry))
+        .is_some_and(|entry| !entry.accesskit_node().is_disabled())
+}
+
+/// The first card of the right stored column would go to the end of the left one, which reads
+/// the same over three columns.
+#[test]
+fn three_columns_offer_no_column_change_that_shows_nothing() {
+    for (size, offered) in [(THREE_CARDS_WIDE, false), (WIDE, true)] {
+        let mut harness = harness_on(Text::TabSound, vec![sound_in_three_parts()], size);
+        open_card_menu(&mut harness, Text::SoundDetails);
+        assert!(menu_offers(&harness, Text::CustomiseMenu));
+        assert_eq!(
+            menu_offers(&harness, Text::ToOtherColumn),
+            offered,
+            "{size:?}"
+        );
+    }
+}
+
+/// Channel levels taken out of the card by hand stand where three columns put them anyway.
+#[test]
+fn three_columns_offer_no_way_back_that_shows_nothing() {
+    for (size, offered) in [(THREE_CARDS_WIDE, false), (WIDE, true)] {
+        let mut harness = harness_on(Text::TabSound, vec![sound_in_three_parts()], size);
+        channel_levels_on_the_right(&mut harness);
+        open_card_menu(&mut harness, Text::ChannelLevels);
+        assert!(menu_offers(&harness, Text::CustomiseMenu));
+        assert_eq!(
+            menu_offers(&harness, Text::BackIntoCard),
+            offered,
+            "{size:?}"
+        );
+    }
+}
+
+fn listen_while(state: ReceiverState, size: Vec2) -> Harness<'static, Fixture> {
+    harness(vec![device(LIVING_ROOM, 2, true, state)], size)
+}
+
+fn playing_song() -> ReceiverState {
+    let mut state = playback_state(PlayState::Play, MediaKind::Track);
+    if let Some(media) = &mut state.media {
+        media.artist = Some("ARTIST_NAME".to_owned());
+        media.album = Some("ALBUM_TITLE".to_owned());
+        media.source_id = Some(1024);
+    }
+    state
+}
+
+/// The last card of the left stored column would become the first of the right one, which reads
+/// the same over three columns; it goes past the card that stands there.
+#[test]
+fn a_move_down_at_a_column_edge_shows_in_three_columns() {
+    let after_move = |size: Vec2| {
+        let mut harness = listen_while(playing_song(), size);
+        open_card_menu(&mut harness, Text::Sound);
+        harness.get_by_label(english(Text::MoveDown)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        stored_columns(&harness, "tab.listen")
+    };
+    let [main, sound, playing, queue] = [
+        "section.main_zone",
+        "section.listen_sound",
+        "section.now_playing",
+        "section.queue",
+    ]
+    .map(str::to_owned);
+    assert_eq!(
+        after_move(THREE_CARDS_WIDE),
+        [
+            vec![main.clone()],
+            vec![playing.clone(), sound.clone(), queue.clone()]
+        ]
+    );
+    assert_eq!(after_move(WIDE), [vec![main], vec![sound, playing, queue]]);
+}
+
+#[test]
+fn a_move_up_at_a_column_edge_shows_in_three_columns() {
+    let mut harness = listen_while(playing_song(), THREE_CARDS_WIDE);
+    open_card_menu(&mut harness, Text::NowPlaying);
+    harness.get_by_label(english(Text::MoveUp)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        stored_columns(&harness, "tab.listen"),
+        [
+            vec![
+                "section.main_zone".to_owned(),
+                "section.now_playing".to_owned(),
+                "section.listen_sound".to_owned()
+            ],
+            vec!["section.queue".to_owned()]
+        ]
+    );
+}
+
+/// A control must not change its column because the next title is a station.
+#[test]
+fn the_columns_do_not_follow_what_is_playing() {
+    let mut station = playback_state(PlayState::Play, MediaKind::Station);
+    if let Some(media) = &mut station.media {
+        media.station = Some("STATION_NAME".to_owned());
+    }
+    let mut nothing = playback_state(PlayState::Stop, MediaKind::Track);
+    nothing.media = None;
+    if let Some(playback) = &mut nothing.playback {
+        playback.progress = None;
+    }
+    let columns = |state: ReceiverState| {
+        let harness = listen_while(state, THREE_CARDS_WIDE);
+        [Text::Sound, Text::NowPlaying, Text::Queue].map(|title| card_title(&harness, title).left())
+    };
+    let song = columns(playing_song());
+    assert_eq!(columns(station), song, "a station");
+    assert_eq!(columns(nothing), song, "nothing playing");
+    // Without a HEOS player there is no queue card; the controls stay where they are.
+    let harness = listen_while(playing_state(), THREE_CARDS_WIDE);
+    assert_eq!(
+        card_title(&harness, Text::Sound).left(),
+        song[0],
+        "no player"
+    );
+}
+
+/// The third column takes the speaker grids out of the copied Signal card.
+#[test]
+fn a_part_split_off_a_copied_card_is_removed_with_the_copy() {
+    let mut model = with_speaker_map(0);
+    model.state.signal.sample_rate = Some("48 kHz".to_owned());
+    model.state.signal.channel_layout = Some("2/0/.0".to_owned());
+    model.state.signal.output_resolution = Some("1080p50".to_owned());
+    let mut harness = harness_on(Text::TabZone2, vec![model], THREE_CARDS_WIDE);
+    add_to_tab(
+        &mut harness,
+        DashboardTab::Zone2,
+        &CustomKey::Section(SectionId::Signal),
+    );
+    let speakers = card_title(&harness, Text::ActiveSpeakers);
+    let signal = card_title(&harness, Text::Signal);
+    assert!(speakers.left() > signal.left(), "{speakers:?} {signal:?}");
+    open_card_menu(&mut harness, Text::ActiveSpeakers);
+    assert!(!menu_offers(&harness, Text::Hide));
+    harness.get_by_label(english(Text::RemoveFromTab)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(stored_added(&harness, "tab.zone2").is_empty());
+    open_tab(&mut harness, Text::TabSignal);
+    assert!(card_title(&harness, Text::ActiveSpeakers).is_positive());
+}
+
 /// Moves work on the columns the user sees: the spread right card goes back to the left.
 #[test]
 fn to_the_other_column_moves_a_spread_card_left() {
