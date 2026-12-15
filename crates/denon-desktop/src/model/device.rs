@@ -771,15 +771,22 @@ impl DeviceModel {
         self.state
             .audio
             .dirac_slots
-            .iter()
-            .map(|(index, slot)| {
-                let name = slot.name.as_deref().filter(|name| !name.is_empty());
-                (
-                    *index,
-                    name.map_or_else(|| index.to_string(), str::to_owned),
-                )
-            })
+            .keys()
+            .map(|index| (*index, self.dirac_slot_name(*index)))
             .collect()
+    }
+
+    /// The name the receiver reports for a Dirac slot, its number when it has none. The history
+    /// words a slot the same way.
+    pub fn dirac_slot_name(&self, slot: u8) -> String {
+        let name = self
+            .state
+            .audio
+            .dirac_slots
+            .get(&slot)
+            .and_then(|state| state.name.as_deref())
+            .filter(|name| !name.is_empty());
+        name.map_or_else(|| slot.to_string(), str::to_owned)
     }
 
     /// Call whenever time has passed. Marks requests nobody answered as unconfirmed and returns
@@ -5083,10 +5090,13 @@ mod tests {
             "{lines:?}"
         );
 
-        let entry = dirac_change_on(&mut model, tv(), Some(1), Some(3), 2.0);
+        dirac_change_on(&mut model, blu_ray(), Some(1), Some(3), 2.0);
         let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
-        let row = rows.iter().find(|row| row.id == entry).unwrap();
-        assert_eq!(row.values, "Movie \u{2192} 3", "an unnamed slot keeps its number");
+        let row = &rows[0];
+        assert_eq!(
+            row.values, "Movie \u{2192} 3",
+            "an unnamed slot keeps its number"
+        );
     }
 
     /// A source that is not known cannot be told from the one the change was made on.

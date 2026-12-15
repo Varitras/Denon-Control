@@ -917,7 +917,7 @@ impl Words<'_> {
             Reported::Crossover(CrossoverSetting::Hertz(hertz)) => hertz_text(language, *hertz),
             Reported::Crossover(CrossoverSetting::FullBand) => self.tr(Text::FullBand),
             Reported::Dirac(None) => self.tr(Text::DiracOff),
-            Reported::Dirac(Some(slot)) => slot.to_string(),
+            Reported::Dirac(Some(slot)) => self.model.dirac_slot_name(*slot),
             Reported::Source(source) => self.model.source_name(&source.to_string()),
             Reported::SoundMode(mode) => mode.to_string(),
             Reported::Dimmer(DimmerLevel::Known(level)) => dimmer_text(language, *level),
