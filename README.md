@@ -10,6 +10,10 @@ remote control or the receiver's on-screen menu.
 > This is an independent project. It is not affiliated with or endorsed by Denon. Denon and other
 > product names are trademarks of their respective owners.
 
+![The Listen tab with volume, source, what is playing and the queue](docs/images/listen.png)
+
+*The Listen tab. All pictures show example data.*
+
 Tested on an **AVC-X3800H** (reading and changing settings) and an **AVR-X3600H** (reading only).
 Other Denon receivers of the HEOS generation may work but are not tested.
 
@@ -101,6 +105,10 @@ Controls that do not apply right now are left out, for example bass and treble w
 control is off. Values the receiver does not let you change over the network are shown without a
 control.
 
+![The Signal and picture tab with the incoming signal, the active speakers and what the TV accepts](docs/images/signal.png)
+
+*The Signal and picture tab: what comes in, which speakers play and what the TV accepts.*
+
 - **Customise** (in the header): hide rows, sections or whole tabs, drag them into another order,
   use two columns, and add copies of parts to any tab with the **Add parts** panel. Right-click a
   part to hide it, move it, put it on Home or in the other column.
@@ -122,6 +130,9 @@ control.
   uses, the input mode, whether it is shown in the source list, and its level. Changes are
   collected and sent with **Apply**; the receiver's factory names or connectors can be restored.
   After a name reset the window marks any name that stayed; a connector reset cannot be checked.
+
+  ![The Inputs window with the name, connectors, input mode and level of each source](docs/images/inputs.png)
+
 - **TV and HDMI** (Signal and picture tab): what the TV on each HDMI output accepts (HDR formats,
   features, resolutions with their frame rates), the HDMI signal in and out, and two settings of
   the playing source: the HDCP version (the copy protection the player uses) and the 4K/8K
