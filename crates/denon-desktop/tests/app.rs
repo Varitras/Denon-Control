@@ -14,8 +14,8 @@ use denon_core::files::{
     CONFIGURATION_EXAMPLE, CONFIGURATION_FILE, HostAddresses, load_configuration,
 };
 use denon_core::{
-    Configuration, DeviceConfiguration, DevicePorts, FoundReceiver, SimulatedReceiver,
-    SimulatorProfile, confirm_receiver_with, discover_receivers_with,
+    Configuration, DeviceConfiguration, DevicePorts, FoundReceiver, OverviewArea,
+    SimulatedReceiver, SimulatorProfile, confirm_receiver_with, discover_receivers_with,
 };
 use denon_desktop::DenonApp;
 use denon_desktop::app::search::{BoxFuture, Discoverer, Services};
@@ -1948,5 +1948,47 @@ async fn a_remote_key_reaches_the_receiver() {
         );
         tokio::time::sleep(WAIT_SLICE).await;
     }
+    running.harness.state_mut().close();
+}
+
+fn overview_reads(simulator: &SimulatedReceiver) -> usize {
+    OverviewArea::ALL
+        .map(|area| {
+            let (name, kind) = area.page();
+            simulator.ajax_reads(name, &kind.to_string())
+        })
+        .iter()
+        .sum()
+}
+
+/// From the header button through the bridge to the receiver's pages; closed with Escape.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_overview_shows_every_setup_value_of_the_receiver() {
+    let mut running = Running::online().await;
+    running.step_until_quiet().await;
+    assert_eq!(overview_reads(&running.simulator), 0, "read only when open");
+    running
+        .harness
+        .get_by_role_and_label(Role::Button, english(Text::OverviewOpen))
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running
+        .step_until(|harness| {
+            let last = harness.query_by_role_and_label(Role::Tab, "CI menu");
+            last.is_some() && harness.query_by_label("Anzeige").is_some()
+        })
+        .await;
+    assert_eq!(overview_reads(&running.simulator), OverviewArea::ALL.len());
+    running
+        .harness
+        .get_by_role_and_label(Role::Tab, "Speakers")
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    assert!(running.harness.query_by_label("Vollbereich").is_some());
+
+    running.harness.key_press(Key::Escape);
+    running.harness.run_steps(SETTLE_FRAMES);
+    let title = english(Text::OverviewTitle);
+    assert!(running.harness.query_by_label(title).is_none());
     running.harness.state_mut().close();
 }

@@ -34,6 +34,7 @@ use denon_core::{
     InputSetupRead, QueryTarget, SOURCE_SETUP_LISTS, SourceInputMode, SpeakerSetupKind,
     SpeakerSetupRead,
 };
+use denon_core::{Error, OverviewArea, OverviewEntry, OverviewGroup, OverviewPage};
 use denon_desktop::Dashboard;
 use denon_desktop::appearance::{Appearance, BaseColour, Rgb, StatusColour, ThemeChoice};
 use denon_desktop::cover_image::CoverImage;
@@ -49,6 +50,7 @@ use denon_desktop::model::inputs::InputValue;
 use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
+use denon_desktop::model::setup_overview::OverviewRead;
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::{StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
@@ -1793,12 +1795,13 @@ fn hidden_sources_can_be_chosen_too() {
 }
 
 /// The windows that set up or describe the receiver.
-const SETUP_WINDOWS: [Text; 5] = [
+const SETUP_WINDOWS: [Text; 6] = [
     Text::Inputs,
     Text::SpeakerSetup,
     Text::DiracDetails,
     Text::DeviceInfo,
     Text::History,
+    Text::OverviewOpen,
 ];
 
 /// The setup windows sat in the device menu among the receiver chores and were hard to find:
@@ -1850,22 +1853,33 @@ fn smallest_header(language: Language, labels: &str) -> Harness<'static, Fixture
     harness
 }
 
-/// Spelled out, the four buttons did not fit beside the receiver tab and were drawn past the
-/// window's left edge: they go back into the device menu instead.
+/// Spelled out, the buttons did not fit beside the receiver tab and were drawn past the window's
+/// left edge: the ones without room go into the device menu instead, the last first.
 #[test]
 fn setup_windows_that_do_not_fit_move_into_the_menu() {
     for language in [Language::English, Language::German] {
         let mut harness = smallest_header(language, "text");
-        let in_header = SETUP_WINDOWS
-            .iter()
-            .filter(|text| harness.query_by_label(tr(language, **text)).is_some())
-            .count();
-        assert_eq!(in_header, 0, "{language:?}: none in the header");
+        let tab = harness.get_by_label(LIVING_ROOM).rect();
+        let mut in_header = 0;
+        for text in SETUP_WINDOWS {
+            let Some(button) = harness.query_by_label(tr(language, text)) else {
+                break;
+            };
+            let left = button.rect().left();
+            assert!(left >= tab.right(), "{language:?} {text:?} at {left}");
+            in_header += 1;
+        }
+        let in_menu = &SETUP_WINDOWS[in_header..];
+        assert!(!in_menu.is_empty(), "{language:?}");
+        for text in in_menu {
+            let button = harness.query_by_label(tr(language, *text));
+            assert!(button.is_none(), "{language:?} {text:?} in the header");
+        }
         harness.get_by_label(tr(language, Text::DeviceMenu)).click();
         harness.run_steps(SETTLE_FRAMES);
         for text in SETUP_WINDOWS {
             let listed = harness.query_by_label(tr(language, text));
-            assert!(listed.is_some(), "{language:?} {text:?} in the menu");
+            assert!(listed.is_some(), "{language:?} {text:?} once");
         }
     }
 }
@@ -11932,7 +11946,7 @@ fn remote_keyboard_works_only_after_a_click_in_the_window() {
 #[test]
 fn remote_keyboard_is_ignored_while_typing_or_asking() {
     type Setup = fn(&mut Harness<'_, Fixture>);
-    let cases: [(&str, Setup); 4] = [
+    let cases: [(&str, Setup); 6] = [
         ("typing", |harness| {
             harness.get_by_label(english(Text::Search)).focus();
             harness.run_steps(SETTLE_FRAMES);
@@ -11962,6 +11976,22 @@ fn remote_keyboard_is_ignored_while_typing_or_asking() {
             harness
                 .get_by_role_and_label(Role::Button, english(Text::History))
                 .click_accesskit();
+            harness.run_steps(SETTLE_FRAMES);
+        }),
+        ("overview, typing", |harness| {
+            harness
+                .get_by_role_and_label(Role::Button, english(Text::OverviewOpen))
+                .click_accesskit();
+            harness.run_steps(SETTLE_FRAMES);
+        }),
+        ("overview, an area chosen", |harness| {
+            harness
+                .get_by_role_and_label(Role::Button, english(Text::OverviewOpen))
+                .click_accesskit();
+            harness.run_steps(SETTLE_FRAMES);
+            harness
+                .get_by_role_and_label(Role::Tab, "Audio, reading")
+                .focus();
             harness.run_steps(SETTLE_FRAMES);
         }),
     ];
@@ -12892,4 +12922,403 @@ fn a_library_page_without_usable_entries_counts_those_left() {
     );
     let left = format!("+ 20 {}", english(Text::QueueMore));
     assert!(harness.query_by_label(&left).is_some());
+}
+
+fn overview_group(title: &str, entries: &[(&str, &str)]) -> OverviewGroup {
+    OverviewGroup {
+        title: title.to_owned(),
+        value_headings: Vec::new(),
+        entries: entries
+            .iter()
+            .map(|(label, value)| OverviewEntry {
+                label: (*label).to_owned(),
+                indentation: 0,
+                values: vec![(*value).to_owned()],
+            })
+            .collect(),
+        groups: Vec::new(),
+    }
+}
+
+/// A page like the receiver's: the speakers with a table per preset, wider than a small
+/// window; every other area with one card.
+fn overview_page(area: OverviewArea) -> OverviewPage {
+    let groups = match area {
+        OverviewArea::Speakers => (1..=4)
+            .map(|preset| {
+                let levels = [("Front left speaker", "0.0 dB"), ("Subwoofer", "+3.0 dB")];
+                overview_group(&format!("Speaker preset {preset}"), &levels)
+            })
+            .collect(),
+        OverviewArea::Audio => vec![overview_group(
+            "Volume",
+            &[("Limit", "Off"), ("Power On Level", "Last")],
+        )],
+        _ => vec![overview_group("Values", &[("First", "1"), ("Second", "2")])],
+    };
+    let area = OverviewGroup {
+        groups: vec![
+            OverviewGroup {
+                groups,
+                ..overview_group("Levels", &[])
+            },
+            overview_group("Other", &[("Third", "3"), ("Fourth", "4")]),
+        ],
+        ..overview_group("Area", &[])
+    };
+    OverviewPage { groups: vec![area] }
+}
+
+/// `living_room` with the overview's pages answered up to and without `until`, which is read;
+/// all of them with `None`.
+fn with_overview(until: Option<OverviewArea>) -> DeviceModel {
+    let mut model = living_room();
+    read_overview(&mut model, until);
+    model
+}
+
+fn read_overview(model: &mut DeviceModel, until: Option<OverviewArea>) {
+    let mut next = model.setup_overview.start(true);
+    while let Some(read) = next.filter(|read| Some(read.area) != until) {
+        let page = overview_page(read.area);
+        next = model.setup_overview.answer(read, Ok(page), true);
+    }
+}
+
+fn offline_overview(until: OverviewArea) -> DeviceModel {
+    let mut model = with_overview(Some(until));
+    let read = OverviewRead {
+        round: 1,
+        area: until,
+    };
+    let lost = Err(Error::Connection("lost".to_owned()));
+    model.setup_overview.answer(read, lost, false);
+    model.connection = ConnectionState::Disconnected;
+    model
+}
+
+/// Opens the overview; its read is the app's to start, the model was read before.
+fn open_overview(harness: &mut Harness<'_, Fixture>) {
+    harness
+        .get_by_role_and_label(Role::Button, english(Text::OverviewOpen))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.state_mut().dashboard.take_overview_read_request();
+}
+
+fn overview_harness(model: DeviceModel) -> Harness<'static, Fixture> {
+    let mut harness = harness(vec![model], WIDE);
+    open_overview(&mut harness);
+    harness
+}
+
+fn overview_shown(harness: &Harness<'_, Fixture>) -> bool {
+    harness
+        .query_by_label(english(Text::OverviewTitle))
+        .is_some()
+}
+
+fn choose_section(harness: &mut Harness<'_, Fixture>, name: &str) {
+    harness.get_by_role_and_label(Role::Tab, name).click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn type_into_search(harness: &mut Harness<'_, Fixture>, text: &str) {
+    harness.event(eframe::egui::Event::Text(text.to_owned()));
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+#[test]
+fn overview_opens_from_the_header_and_asks_for_a_read() {
+    let mut harness = harness(vec![living_room()], WIDE);
+    harness
+        .get_by_role_and_label(Role::Button, english(Text::OverviewOpen))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(overview_shown(&harness));
+    let dashboard = &mut harness.state_mut().dashboard;
+    assert_eq!(
+        dashboard.take_overview_read_request(),
+        Some(LIVING_ROOM.to_owned())
+    );
+    assert_eq!(dashboard.take_overview_close(), None);
+}
+
+#[test]
+fn overview_shows_the_read_areas_while_the_others_are_read() {
+    let mut harness = overview_harness(with_overview(Some(OverviewArea::Speakers)));
+    let progress = format!("{} 3/7", english(Text::OverviewReading));
+    assert!(harness.query_by_label(&progress).is_some());
+    for shown in [
+        "Levels",
+        "Limit",
+        "Off",
+        "Audio",
+        "Inputs",
+        "Speakers, reading",
+    ] {
+        let found = harness.query_all_by_label(shown).next();
+        assert!(found.is_some(), "{shown}");
+    }
+    choose_section(&mut harness, "Speakers, reading");
+    assert!(
+        harness
+            .query_by_label(english(Text::OverviewReading))
+            .is_some()
+    );
+    assert!(harness.query_by_label("Limit").is_none());
+}
+
+#[test]
+fn overview_areas_are_chosen_with_the_keyboard() {
+    let mut harness = overview_harness(with_overview(None));
+    let entry = harness.get_by_role_and_label(Role::Tab, "Speakers");
+    assert_eq!(entry.accesskit_node().is_selected(), Some(false));
+    entry.focus();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press(Key::Enter);
+    harness.run_steps(SETTLE_FRAMES);
+    let entry = harness.get_by_role_and_label(Role::Tab, "Speakers");
+    assert_eq!(entry.accesskit_node().is_selected(), Some(true));
+    assert!(harness.query_by_label("Speaker preset 4").is_some());
+}
+
+#[test]
+fn overview_names_what_could_not_be_read() {
+    let mut model = with_overview(Some(OverviewArea::Account));
+    let mut answer = |area, error| {
+        let read = OverviewRead { round: 1, area };
+        model.setup_overview.answer(read, Err(error), true)
+    };
+    answer(OverviewArea::Account, Error::Unsupported("gone".to_owned()));
+    answer(OverviewArea::General, Error::Malformed("odd".to_owned()));
+    let mut harness = overview_harness(model);
+    choose_section(&mut harness, "General, not read");
+    let failed = english(Text::OverviewFailed);
+    assert!(harness.query_by_label_contains(failed).is_some());
+    // The network itself was read; only the account is missing.
+    choose_section(&mut harness, "Network, not read");
+    let partly = english(Text::OverviewPartlyFailed);
+    assert!(harness.query_by_label_contains(partly).is_some());
+    assert!(harness.query_by_label("First").is_some());
+}
+
+/// The field has the keyboard at once; the list counts the hits of every area read.
+#[test]
+fn overview_search_shows_the_hits_and_marks_the_areas() {
+    let mut harness = overview_harness(with_overview(None));
+    let field = harness.get_by_role_and_label(Role::TextInput, english(Text::OverviewSearch));
+    assert!(field.is_focused());
+    type_into_search(&mut harness, "LIMIT");
+    assert!(harness.query_by_label("Limit").is_some());
+    assert!(harness.query_by_label("Power On Level").is_none());
+    for entry in ["Audio, 1 matches", "Video, 0 matches"] {
+        let found = harness.query_by_role_and_label(Role::Tab, entry);
+        assert!(found.is_some(), "{entry}");
+    }
+    choose_section(&mut harness, "Video, 0 matches");
+    assert!(
+        harness
+            .query_by_label(english(Text::OverviewNothingFound))
+            .is_some()
+    );
+}
+
+#[test]
+fn overview_closes_with_escape_and_with_its_button() {
+    let close: [fn(&mut Harness<'_, Fixture>); 2] = [
+        |harness| harness.key_press(Key::Escape),
+        |harness| harness.get_by_label(english(Text::Close)).click(),
+    ];
+    for close in close {
+        let mut harness = overview_harness(with_overview(None));
+        type_into_search(&mut harness, "limit");
+        close(&mut harness);
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(!overview_shown(&harness));
+        assert_eq!(
+            harness.state_mut().dashboard.take_overview_close(),
+            Some(LIVING_ROOM.to_owned())
+        );
+        open_overview(&mut harness);
+        assert!(
+            harness.query_by_label("Power On Level").is_some(),
+            "opened again without the old search"
+        );
+    }
+}
+
+#[test]
+fn overview_reads_again_only_when_it_can() {
+    let again = |harness: &Harness<'_, Fixture>| {
+        let button = harness.get_by_role_and_label(Role::Button, english(Text::InputsReadAgain));
+        !button.accesskit_node().is_disabled()
+    };
+    let reading = overview_harness(with_overview(Some(OverviewArea::Speakers)));
+    assert!(!again(&reading), "while reading");
+    let offline = overview_harness(offline_overview(OverviewArea::Speakers));
+    assert!(!again(&offline), "while not connected");
+    let mut harness = overview_harness(with_overview(None));
+    assert!(again(&harness));
+    harness.get_by_label(english(Text::InputsReadAgain)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        harness.state_mut().dashboard.take_overview_read_request(),
+        Some(LIVING_ROOM.to_owned())
+    );
+}
+
+#[test]
+fn overview_keeps_what_was_read_when_the_connection_is_lost() {
+    let mut harness = overview_harness(offline_overview(OverviewArea::Speakers));
+    let lost = english(Text::OverviewDisconnected);
+    assert!(harness.query_by_label_contains(lost).is_some());
+    assert!(harness.query_by_label("Limit").is_some());
+    choose_section(&mut harness, "Speakers");
+    assert!(
+        harness
+            .query_by_label(english(Text::OverviewNotRead))
+            .is_some()
+    );
+}
+
+#[test]
+fn overview_says_when_web_control_cannot_be_reached() {
+    let mut model = living_room();
+    let first = model.setup_overview.start(true).expect("the first page");
+    let refused = Err(Error::Connection("refused".to_owned()));
+    model.setup_overview.answer(first, refused, true);
+    let harness = overview_harness(model);
+    let unreachable = english(Text::OverviewUnreachable);
+    assert!(harness.query_by_label_contains(unreachable).is_some());
+    let again = harness.get_by_role_and_label(Role::Button, english(Text::InputsReadAgain));
+    assert!(!again.accesskit_node().is_disabled());
+}
+
+#[test]
+fn overview_closes_when_its_receiver_is_gone() {
+    let mut harness = overview_harness(with_overview(None));
+    harness.state_mut().devices = vec![device(STUDIO, 1, false, playing_state())];
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!overview_shown(&harness));
+}
+
+/// As with the other windows that hold no draft (device info, history): only the search field
+/// keeps Ctrl+Z for itself.
+#[test]
+fn overview_keeps_ctrl_z_only_while_typing() {
+    let mut model = with_two_changes();
+    read_overview(&mut model, None);
+    let mut harness = overview_harness(model);
+    press_ctrl_z(&mut harness);
+    assert!(sent_undos(&harness).is_empty(), "in the search field");
+    harness.get_by_role_and_label(Role::Tab, "Audio").focus();
+    harness.run_steps(SETTLE_FRAMES);
+    press_ctrl_z(&mut harness);
+    assert_eq!(sent_undos(&harness).len(), 1);
+}
+
+/// The question of an undo asked for while the overview is open lies over it.
+#[test]
+fn overview_lets_the_undo_question_open_over_it() {
+    let mut model = living_room();
+    confirmed_change(&mut model, &main_volume(-20.0), 0.0);
+    model.state.main.volume = Some(volume(-25.0));
+    read_overview(&mut model, None);
+    let mut harness = overview_harness(model);
+    harness.get_by_role_and_label(Role::Tab, "Audio").focus();
+    harness.run_steps(SETTLE_FRAMES);
+    press_ctrl_z(&mut harness);
+    assert!(sent_undos(&harness).is_empty(), "asked first");
+    harness
+        .get_by_label(english(Text::HistoryUndoAnyway))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(sent_undos(&harness).len(), 1);
+    assert!(overview_shown(&harness));
+}
+
+/// Nothing of the window lies outside the smallest app window, also while it reads and with a
+/// long receiver name; the wide table scrolls in its card.
+#[test]
+fn overview_fits_the_smallest_window() {
+    const LONG_NAME: &str = "Living room on the first floor beside the kitchen";
+    let content = Rect::from_min_size(Pos2::ZERO, SMALLEST_WINDOW);
+    for language in [Language::English, Language::German] {
+        for until in [None, Some(OverviewArea::General)] {
+            let mut model = device(LONG_NAME, 2, true, playing_state());
+            read_overview(&mut model, until);
+            let folder = tempfile::tempdir().expect("temporary folder");
+            let mut harness = harness_in(vec![model], language, SMALLEST_WINDOW, folder.path());
+            let open = tr(language, Text::OverviewOpen);
+            if harness.query_by_label(open).is_none() {
+                harness.get_by_label(tr(language, Text::DeviceMenu)).click();
+                harness.run_steps(SETTLE_FRAMES);
+            }
+            harness.get_by_label(open).click();
+            harness.run_steps(SETTLE_FRAMES);
+            let speakers = tr(language, Text::OverviewSpeakers);
+            choose_section(&mut harness, speakers);
+            let case = format!("{language:?} {until:?}");
+            let controls = [
+                (Role::Button, tr(language, Text::Close)),
+                (Role::Button, tr(language, Text::InputsReadAgain)),
+                (Role::TextInput, tr(language, Text::OverviewSearch)),
+                (Role::Tab, speakers),
+            ];
+            let mut seen: Vec<Rect> = Vec::new();
+            for (role, name) in controls {
+                let rect = harness.get_by_role_and_label(role, name).rect();
+                assert!(content.contains_rect(rect), "{case} {name}: {rect:?}");
+                assert!(
+                    seen.iter()
+                        .all(|other| !other.shrink(SAME_LINE).intersects(rect)),
+                    "{case} {name} overlaps: {rect:?}"
+                );
+                seen.push(rect);
+            }
+            let title = harness
+                .get_by_label(tr(language, Text::OverviewTitle))
+                .rect();
+            assert!(title.right() <= seen[2].left(), "{case}: {title:?}");
+            let heading = harness.get_by_label("Speaker preset 1").rect();
+            let cards = seen[3].right();
+            assert!(heading.left() >= cards, "{case}: {heading:?}");
+            assert!(content.contains_rect(heading), "{case}: {heading:?}");
+            let last = harness.get_by_label("Speaker preset 4").rect();
+            assert!(last.left() > SMALLEST_WINDOW.x / 2.0, "{case}: {last:?}");
+        }
+    }
+}
+
+/// Names of growing length beside the header's buttons: the one that does not fit moves into
+/// the device menu, and the overview goes first.
+#[test]
+fn only_the_overview_moves_into_the_menu_when_one_button_does_not_fit() {
+    const LONGEST_NAME: usize = 80;
+    const NAME_STEP: usize = 2;
+    let mut counts = BTreeSet::new();
+    for length in (1..LONGEST_NAME).step_by(NAME_STEP) {
+        let name = "i".repeat(length);
+        let mut harness = harness(
+            vec![device(&name, 2, true, playing_state())],
+            SMALLEST_WINDOW,
+        );
+        let shown = |harness: &Harness<'_, Fixture>| -> Vec<bool> {
+            let shows = |text: &Text| harness.query_by_label(english(*text)).is_some();
+            SETUP_WINDOWS.iter().map(shows).collect()
+        };
+        let in_header = shown(&harness);
+        let count = in_header.iter().filter(|shown| **shown).count();
+        assert!(
+            in_header[..count].iter().all(|shown| *shown),
+            "{in_header:?}"
+        );
+        counts.insert(count);
+        harness.get_by_label(english(Text::DeviceMenu)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(shown(&harness), [true; SETUP_WINDOWS.len()], "{length}");
+    }
+    assert!(counts.contains(&SETUP_WINDOWS.len()), "{counts:?}");
+    assert!(counts.contains(&(SETUP_WINDOWS.len() - 1)), "{counts:?}");
 }
