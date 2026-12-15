@@ -201,6 +201,9 @@ struct UndoRun {
     decided: DecidedValues,
     /// The changes whose first action went out: their later steps follow the undo's own value.
     started: Vec<GroupKey>,
+    /// Until when the next action waits for the receiver to move its field after an earlier
+    /// write of this undo; see `waits_for_own_move`.
+    move_awaited_until: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -827,6 +830,11 @@ impl DeviceModel {
                     .until
                     .unwrap_or_else(|| self.last_tick.unwrap_or_default())
             }))
+            .chain(
+                self.undo_runs
+                    .iter()
+                    .filter_map(|run| run.move_awaited_until),
+            )
             .reduce(f64::min)
     }
 
@@ -1060,6 +1068,7 @@ impl DeviceModel {
                 left,
                 decided,
                 started: vec![key],
+                move_awaited_until: None,
             });
         }
         Some(outcome)
@@ -1116,11 +1125,20 @@ impl DeviceModel {
     /// reports its result under the returned id. An action that cannot go out ends its undo.
     pub fn next_undo(&mut self, now: f64, clock: &str, loud: bool) -> Option<(RequestId, Command)> {
         loop {
-            let index = self
-                .undo_runs
-                .iter()
-                .position(|run| run.in_flight.is_none())?;
+            let index = self.undo_runs.iter().position(|run| {
+                run.in_flight.is_none()
+                    && !self.waits_for_own_move(run, run.move_awaited_until, now)
+            })?;
+            let first_wait = Some(now + OWN_WRITE_FOLLOW_UP_SECONDS);
+            let run = &self.undo_runs[index];
+            let starts_waiting =
+                run.move_awaited_until.is_none() && self.waits_for_own_move(run, first_wait, now);
             let run = &mut self.undo_runs[index];
+            if starts_waiting {
+                run.move_awaited_until = first_wait;
+                continue;
+            }
+            run.move_awaited_until = None;
             let entry = run.entry;
             let Some(action) = run.left.pop_front() else {
                 let run = self.undo_runs.remove(index);
@@ -1537,6 +1555,24 @@ impl DeviceModel {
             return false;
         }
         sent_value(action) == undo_now(self, &group_key(action))
+    }
+
+    /// Whether the next action of `run` has to wait, at most until `until`, for the receiver to
+    /// move its field: after a connector's echo the mode still reads as before and looks held,
+    /// while the receiver is about to reset it.
+    fn waits_for_own_move(&self, run: &UndoRun, until: Option<f64>, now: f64) -> bool {
+        let Some(action) = run.left.front() else {
+            return false;
+        };
+        let origin = Origin::Undo(run.entry);
+        let not_moved_yet =
+            self.value_before_own_write(origin, action)
+                .is_some_and(|(_, before)| {
+                    before.map(Reported::SourceValue) == undo_now(self, &group_key(action))
+                });
+        until.is_some_and(|until| now < until)
+            && not_moved_yet
+            && self.held_after_own_write(origin, action)
     }
 
     /// The value the source field `action` sets had before an earlier write of the same apply or
