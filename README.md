@@ -6,6 +6,9 @@ remote control or the receiver's on-screen menu.
 
 > **Alpha:** Denon Control is early software. Expect rough edges and changes between versions,
 > and keep the remote control at hand.
+>
+> This is an independent project. It is not affiliated with or endorsed by Denon. Denon and other
+> product names are trademarks of their respective owners.
 
 Tested on an **AVC-X3800H** (reading and changing settings) and an **AVR-X3600H** (reading only).
 Other Denon receivers of the HEOS generation may work but are not tested.
