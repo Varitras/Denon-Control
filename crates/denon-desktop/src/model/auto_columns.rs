@@ -1,9 +1,15 @@
-//! Two columns when the window has room: a tab whose cards all stand in the
+//! More columns when the window has room: a tab whose cards all stand in the
 //! left column is shown with its cards spread over both, in their order; a single large card
-//! gives its later sub-sections to the right column.
+//! gives its later sub-sections to the right column. A wide window shows the tab in three
+//! columns, for the eye only: the arrangement and Customise know two.
 
 use crate::model::customisation::parts_inside;
-use crate::model::layout::{LEFT_COLUMN, Section, TabLayout, spans_columns};
+use crate::model::layout::{ItemId, LEFT_COLUMN, Section, TabLayout, spans_columns};
+
+/// A wide window shows a tab in this many columns.
+pub const WIDE_COLUMNS: usize = 3;
+/// With a column shorter than this part of the tallest, three columns look emptier than two.
+const SHORTEST_COLUMN_DIVISOR: usize = 3;
 
 /// Every tab of `layout` spread over two columns where `spread_tab` does, if `spread`.
 pub fn spread_if(layout: Vec<TabLayout>, spread: bool) -> Vec<TabLayout> {
@@ -41,6 +47,88 @@ pub fn spread_tab(mut tab: TabLayout) -> TabLayout {
     tab
 }
 
+/// The tab with the cards of its columns over [`WIDE_COLUMNS`], in reading order: the left column
+/// first, then the right one. Unchanged where that leaves a column empty or much shorter than
+/// the others. Cards spanning the columns (the signal line) go to the left column and do not
+/// count.
+pub fn widen_tab(tab: TabLayout) -> TabLayout {
+    let (mut spanning, cards): (Vec<Section>, Vec<Section>) = tab
+        .columns
+        .iter()
+        .flatten()
+        .cloned()
+        .partition(|section| spans_columns(section.id));
+    let Some(mut columns) = three_columns(cards) else {
+        return tab;
+    };
+    spanning.append(&mut columns[LEFT_COLUMN]);
+    columns[LEFT_COLUMN] = spanning;
+    TabLayout {
+        tab: tab.tab,
+        columns: columns.into(),
+    }
+}
+
+fn three_columns(cards: Vec<Section>) -> Option<[Vec<Section>; WIDE_COLUMNS]> {
+    let mut left = in_pieces(cards);
+    let heights: Vec<usize> = left.iter().map(drawn_height).collect();
+    let (first, second) = two_cuts(&heights)?;
+    let column_heights = thirds(&heights, first, second);
+    let tallest = column_heights.into_iter().max()?;
+    let shortest = column_heights.into_iter().min()?;
+    if shortest * SHORTEST_COLUMN_DIVISOR < tallest {
+        return None;
+    }
+    let right = left.split_off(second);
+    let middle = left.split_off(first);
+    Some([left, middle, right])
+}
+
+/// The cards, the tallest of them split while there are too few for the columns.
+fn in_pieces(mut cards: Vec<Section>) -> Vec<Section> {
+    while cards.len() < WIDE_COLUMNS {
+        let tallest = (0..cards.len())
+            .filter(|&index| can_split(&cards[index]))
+            .max_by_key(|&index| drawn_height(&cards[index]));
+        let Some(index) = tallest else {
+            break;
+        };
+        let (kept, moved) = split_card(cards.remove(index));
+        cards.splice(index..index, kept.into_iter().chain(moved));
+    }
+    cards
+}
+
+/// Whether [`split_card`] leaves something in the card and takes something out.
+fn can_split(card: &Section) -> bool {
+    let own_rows = usize::from(!card.items.is_empty());
+    !card.subsections.is_empty() && own_rows + card.subsections.len() > 1
+}
+
+/// Where to cut parts of these `heights` so the three columns are about as tall, as
+/// [`cut_index`] does for two; `None` when there are fewer than three parts.
+fn two_cuts(heights: &[usize]) -> Option<(usize, usize)> {
+    let count = heights.len();
+    (1..count)
+        .flat_map(|first| (first + 1..count).map(move |second| (first, second)))
+        // The sum is the same for every cut, so the smallest sum of squares is the most even.
+        .min_by_key(|&(first, second)| {
+            thirds(heights, first, second)
+                .iter()
+                .map(|height| height * height)
+                .sum::<usize>()
+        })
+}
+
+fn thirds(heights: &[usize], first: usize, second: usize) -> [usize; WIDE_COLUMNS] {
+    [
+        &heights[..first],
+        &heights[first..second],
+        &heights[second..],
+    ]
+    .map(|column| column.iter().sum())
+}
+
 /// The card with its first sub-sections, and the later ones as cards of their own; the card's
 /// own rows always stay with it.
 fn split_card(mut card: Section) -> (Vec<Section>, Vec<Section>) {
@@ -75,11 +163,32 @@ fn height(card: &Section) -> usize {
     parts_inside(card).len() + 1
 }
 
+/// [`height`] with the parts that are much taller than a row: three columns side by side show a
+/// wrong guess more than two.
+fn drawn_height(card: &Section) -> usize {
+    fn extra(section: &Section) -> usize {
+        let own: usize = section.items.iter().map(extra_rows).sum();
+        own + section.subsections.iter().map(extra).sum::<usize>()
+    }
+    height(card) + extra(card)
+}
+
+/// How many rows more than one a part takes, measured on the drawn cards.
+fn extra_rows(item: &ItemId) -> usize {
+    match item {
+        ItemId::Queue => 8,
+        ItemId::HdmiTelevision => 9,
+        ItemId::InputSignalGrid | ItemId::ActiveSpeakersGrid => 4,
+        ItemId::Volume(_) => 1,
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::dashboard::DashboardTab;
-    use crate::model::layout::{ItemId, SectionId};
+    use crate::model::layout::SectionId;
 
     fn card(id: SectionId, rows: usize) -> Section {
         Section {
@@ -181,6 +290,86 @@ mod tests {
             Vec::new(),
         ]));
         assert_eq!(ids(&spread.columns[0]), [SectionId::Sound]);
+    }
+
+    #[test]
+    fn three_columns_take_the_cards_in_reading_order() {
+        let wide = widen_tab(tab(vec![
+            vec![
+                card(SectionId::SignalLine, 1),
+                card(SectionId::MainZone, 8),
+                card(SectionId::ListenSound, 2),
+            ],
+            vec![
+                card(SectionId::NowPlaying, 9),
+                with_queue(card(SectionId::Queue, 0)),
+            ],
+        ]));
+        assert_eq!(
+            ids(&wide.columns[0]),
+            [
+                SectionId::SignalLine,
+                SectionId::MainZone,
+                SectionId::ListenSound
+            ]
+        );
+        assert_eq!(ids(&wide.columns[1]), [SectionId::NowPlaying]);
+        assert_eq!(ids(&wide.columns[2]), [SectionId::Queue]);
+    }
+
+    fn with_queue(mut card: Section) -> Section {
+        card.items.push(ItemId::Queue);
+        card
+    }
+
+    #[test]
+    fn a_tall_card_gives_sub_sections_to_a_third_column() {
+        let signal = with_subsections(
+            SectionId::Signal,
+            9,
+            vec![
+                card(SectionId::InputSignal, 4),
+                card(SectionId::ActiveSpeakers, 4),
+            ],
+        );
+        let wide = widen_tab(tab(vec![vec![signal], vec![card(SectionId::Hdmi, 12)]]));
+        assert_eq!(ids(&wide.columns[0]), [SectionId::Signal]);
+        assert_eq!(
+            ids(&wide.columns[1]),
+            [SectionId::InputSignal, SectionId::ActiveSpeakers]
+        );
+        assert_eq!(ids(&wide.columns[2]), [SectionId::Hdmi]);
+    }
+
+    #[test]
+    fn two_cards_without_sub_sections_keep_two_columns() {
+        let two = tab(vec![
+            vec![card(SectionId::MainZone, 6)],
+            vec![card(SectionId::Sound, 6)],
+        ]);
+        assert_eq!(widen_tab(two.clone()), two);
+    }
+
+    /// Three columns need the shortest to be at least a third as tall as the tallest.
+    #[test]
+    fn a_short_third_column_is_not_opened() {
+        let with_last = |rows: usize| {
+            tab(vec![
+                vec![card(SectionId::MainZone, 11), card(SectionId::Sound, 11)],
+                vec![card(SectionId::Signal, rows)],
+            ])
+        };
+        assert_eq!(widen_tab(with_last(2)), with_last(2));
+        assert_eq!(widen_tab(with_last(3)).columns.len(), WIDE_COLUMNS);
+    }
+
+    /// A card that is only its sub-sections is not left behind empty.
+    #[test]
+    fn a_card_of_one_sub_section_is_not_split() {
+        let playing =
+            with_subsections(SectionId::NowPlaying, 0, vec![card(SectionId::Playback, 4)]);
+        let two = tab(vec![vec![playing], vec![card(SectionId::MainZone, 4)]]);
+        assert_eq!(widen_tab(two.clone()), two);
     }
 
     fn with_subsections(id: SectionId, rows: usize, subsections: Vec<Section>) -> Section {

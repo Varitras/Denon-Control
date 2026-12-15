@@ -6459,7 +6459,7 @@ fn dragging_straight_down_the_handles_reorders_a_row() {
     assert!(top_of(&harness, english(Text::SubwooferMode)) > top_of(&harness, english(Text::Lfe)));
 }
 
-/// Column moves by hand, as with "Two columns when there is room" switched off; with it on, a
+/// Column moves by hand, as with "More columns when there is room" switched off; with it on, a
 /// tab whose right column is empty is spread anyway.
 fn without_spread(harness: &mut Harness<'_, Fixture>) {
     harness.state_mut().dashboard.view.appearance.auto_columns = false;
@@ -6491,7 +6491,7 @@ fn home_cards_stand_side_by_side_when_there_is_room() {
 }
 
 #[test]
-fn home_cards_stay_in_one_column_with_two_columns_switched_off() {
+fn home_cards_stay_in_one_column_with_more_columns_switched_off() {
     let mut harness = home_with_two_cards();
     harness.state_mut().dashboard.view.appearance.auto_columns = false;
     harness.run_steps(SETTLE_FRAMES);
@@ -6638,7 +6638,7 @@ fn to_the_other_column_moves_a_spread_card_left() {
 }
 
 #[test]
-fn two_columns_can_be_switched_off_in_settings() {
+fn more_columns_can_be_switched_off_in_settings() {
     let mut harness = harness_for(playing_state());
     open_appearance_menu(&mut harness);
     harness.get_by_label(english(Text::AutoColumns)).click();

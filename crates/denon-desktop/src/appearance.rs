@@ -90,7 +90,8 @@ pub struct Appearance {
         skip_serializing_if = "Option::is_none"
     )]
     pub accent: Option<Rgb>,
-    /// A tab with all its cards in the left column spreads them over two when there is room.
+    /// A tab with all its cards in the left column spreads them over two when there is room, and
+    /// a wide window shows every tab's cards in three.
     #[serde(default = "spread_by_default", deserialize_with = "lenient_spread")]
     pub auto_columns: bool,
     /// The theme colours the user changed.

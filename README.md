@@ -116,7 +116,8 @@ and the volume is grey; you can still change it.
   use two columns, and add copies of parts to any tab with the **Add parts** panel. Right-click a
   part to hide it, move it, put it on Home or in the other column.
 - **Settings:** language, the tab to open at start, light or dark theme, zoom and all colours;
-  symbols with words, or words only, on buttons, tabs and rows; the volume in dB or on the
+  symbols with words, or words only, on buttons, tabs and rows; more columns when there is room
+  (two or three side by side, by the window's width); the volume in dB or on the
   receiver's 0–98 scale; settings that do not apply right now shown greyed out instead of left out.
 - **Header buttons** beside the device menu: the remote, the inputs, the speaker setup, Dirac
   details (on a receiver with Dirac), device info and the history. When they do not fit, the
