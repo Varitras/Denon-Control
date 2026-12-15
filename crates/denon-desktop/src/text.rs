@@ -773,6 +773,27 @@ mod tests {
         assert!(english.ends_with("taken back"), "{english:?}");
     }
 
+    /// "Speichern …" was the one text of 25 with a space before its ellipsis.
+    #[test]
+    fn no_text_has_a_space_before_its_ellipsis() {
+        for language in Language::ALL {
+            for text in Text::ALL {
+                let words = tr(language, text);
+                assert!(!words.contains(" \u{2026}"), "{text:?} in {language:?}");
+            }
+        }
+    }
+
+    /// The Inputs window said "Analog" where the input mode of the same connector says
+    /// "Analogue"; English spells British throughout.
+    #[test]
+    fn the_analog_connector_is_spelled_like_the_analog_input_mode() {
+        assert_eq!(
+            tr(Language::English, Text::InputsAnalog),
+            tr(Language::English, Text::Analog)
+        );
+    }
+
     #[test]
     fn languages_differ_for_translated_texts() {
         let translated = Text::ALL
