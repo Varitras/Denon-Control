@@ -5,6 +5,17 @@
 use std::fmt;
 
 use crate::ProtocolError;
+use crate::heos::malformed;
+use crate::xml_tree::{XmlElement, parse_xml_tree};
+
+const ROOT: &str = "Print";
+const ENTRY: &str = "Param";
+const HEADINGS: &str = "Label";
+const NAME: &str = "name";
+/// The attributes of the two values of an entry, and of their headings.
+const SIDES: [&str; 2] = ["left", "right"];
+/// A group's title is in `layer1`, `layer2` … by its depth.
+const TITLE_PREFIX: &str = "layer";
 
 /// One of the pages the overview is made of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -99,6 +110,86 @@ impl fmt::Debug for OverviewEntry {
 }
 
 /// A page that is no overview is `Malformed`; unknown elements and attributes are passed over.
-pub fn parse_overview_page(_xml: &str) -> Result<OverviewPage, ProtocolError> {
-    Ok(OverviewPage { groups: Vec::new() })
+pub fn parse_overview_page(xml: &str) -> Result<OverviewPage, ProtocolError> {
+    // The reader's own message can quote the page (an unknown entity), so it is left out.
+    let root = parse_xml_tree(xml).map_err(|_| malformed("overview page is no readable XML"))?;
+    if root.name != ROOT {
+        return Err(malformed("not an overview page"));
+    }
+    Ok(OverviewPage {
+        groups: subgroups(&root),
+    })
+}
+
+fn subgroups(element: &XmlElement) -> Vec<OverviewGroup> {
+    element
+        .children
+        .iter()
+        .filter(|child| child.name != ENTRY && child.name != HEADINGS)
+        .map(group)
+        .filter(|group| !group.entries.is_empty() || !group.groups.is_empty())
+        .collect()
+}
+
+fn group(element: &XmlElement) -> OverviewGroup {
+    let title = element
+        .attributes
+        .iter()
+        .find(|(name, _)| name.starts_with(TITLE_PREFIX))
+        .map_or_else(String::new, |(_, title)| unbracketed(title));
+    let value_headings = element
+        .child(HEADINGS)
+        .map(|headings| {
+            let texts = SIDES
+                .iter()
+                .filter_map(|side| headings.attributes.get(*side));
+            texts.map(|text| unbracketed(text)).collect()
+        })
+        .unwrap_or_default();
+    let entries = element.children.iter().filter(|child| child.name == ENTRY);
+    OverviewGroup {
+        title,
+        value_headings,
+        entries: entries.map(entry).collect(),
+        groups: subgroups(element),
+    }
+}
+
+/// `<Param name="label">value</Param>`, or `<Param left="value" right="value">label</Param>`.
+fn entry(element: &XmlElement) -> OverviewEntry {
+    let text = element.text.clone().unwrap_or_default();
+    if let Some(name) = element.attributes.get(NAME) {
+        let label = name.trim_start_matches(' ');
+        return OverviewEntry {
+            label: label.trim().to_owned(),
+            indentation: name.len() - label.len(),
+            values: vec![text],
+        };
+    }
+    let side = |name: &str| {
+        element
+            .attributes
+            .get(name)
+            .map(|value| value.trim().to_owned())
+    };
+    let values = SIDES.map(side);
+    let has_values = values.iter().any(Option::is_some);
+    OverviewEntry {
+        label: text,
+        indentation: 0,
+        values: if has_values {
+            values.map(Option::unwrap_or_default).to_vec()
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+/// The receiver puts some headings in square brackets (`[ECO-Modus]`, `[ Verbindung ]`).
+fn unbracketed(title: &str) -> String {
+    let title = title.trim();
+    let inner = title
+        .strip_prefix('[')
+        .and_then(|title| title.strip_suffix(']'));
+    inner.unwrap_or(title).trim().to_owned()
 }
