@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 
 use super::theme::{Tokens, labels};
-use super::widgets::{painted_icon, status_dot, tab, toggle};
+use super::widgets::{DIALOG_SCREEN_GAP, painted_icon, status_dot, tab, toggle};
 use super::{ViewState, icons};
 use crate::appearance::Appearance;
 use crate::model::action::ControlId;
@@ -24,8 +24,6 @@ const CUSTOMISE_DEFAULT_CONFIRMATION_ID: &str = "customise-default-confirmation"
 /// A label-only modal is as wide as its text; this keeps the question readable.
 const CONFIRMATION_MINIMUM_WIDTH: f32 = 320.0;
 const CONFIRMATION_BUTTON_GAP: f32 = 12.0;
-/// Room kept between the question's frame and the edge of the app window.
-const CONFIRMATION_SCREEN_GAP: f32 = 8.0;
 /// The header's symbols, larger than the 13 point text: thin outlines read small at text size.
 const HEADER_ICON_SIZE: f32 = 16.0;
 
@@ -488,8 +486,7 @@ pub(crate) struct Question {
 /// A yes/cancel modal; closing it counts as cancelled, `None` while it stays open.
 pub(crate) fn confirm(ctx: &Context, language: Language, question: &Question) -> Option<Answer> {
     let frame = Frame::popup(&ctx.global_style());
-    let room =
-        ctx.content_rect().height() - frame.total_margin().sum().y - 2.0 * CONFIRMATION_SCREEN_GAP;
+    let room = ctx.content_rect().height() - frame.total_margin().sum().y - 2.0 * DIALOG_SCREEN_GAP;
     let modal = Modal::new(Id::unique(question.id))
         .frame(frame)
         .show(ctx, |ui| {

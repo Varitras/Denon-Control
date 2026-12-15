@@ -4,14 +4,13 @@
 use eframe::egui::{Button, Id, Key, Modal, TextEdit, Ui};
 
 use super::discovery::{self, NoticeView};
-use super::widgets::text_field;
+use super::widgets::{SECTION_GAP, text_field};
 use crate::text::{Language, Text, tr};
 
 const MODAL_ID: &str = "device-dialog";
 const FIELD_SCOPE: &str = "device-dialog-name";
 /// A modal is as wide as its content; this keeps it steady while notices come and go.
 const MODAL_MINIMUM_WIDTH: f32 = 360.0;
-const SECTION_GAP: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DialogKind {

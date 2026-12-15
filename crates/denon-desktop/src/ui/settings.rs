@@ -10,7 +10,7 @@ use eframe::egui::{
 use super::ViewState;
 use super::header::HeaderRequest;
 use super::theme::{Tokens, colour_of};
-use super::widgets::{check_box, slider};
+use super::widgets::{SECTION_GAP, STANDARD_MODAL_MINIMUM_WIDTH, check_box, slider};
 use crate::appearance::{
     Appearance, BaseColour, ColourChoices, LabelStyle, Rgb, StatusColour, ThemeChoice, VolumeScale,
     ZOOM_MAX_PERCENT, ZOOM_MIN_PERCENT, ZOOM_STEP_PERCENT,
@@ -21,9 +21,6 @@ use crate::settings::StartTab;
 use crate::text::{Language, Text, tr};
 
 const MODAL_ID: &str = "settings";
-/// A modal is as wide as its content; this keeps the sections from changing width.
-const MODAL_MINIMUM_WIDTH: f32 = 420.0;
-const SECTION_GAP: f32 = 12.0;
 /// The dialog's frame, tab bar and Close button around its scrolling part.
 const DIALOG_CHROME_HEIGHT: f32 = 160.0;
 const SCROLL_ID: &str = "settings-scroll";
@@ -69,7 +66,7 @@ const TAB_ID: &str = "settings-tab";
 pub fn show(ctx: &Context, view: &ViewState) -> SettingsOutcome {
     let language = view.language;
     let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
-        ui.set_min_width(MODAL_MINIMUM_WIDTH);
+        ui.set_min_width(STANDARD_MODAL_MINIMUM_WIDTH);
         let tab = tab_bar(ui, language);
         ui.separator();
         // One height for every tab: a height that follows the content

@@ -40,7 +40,7 @@ const DOT_GAP: f32 = 6.0;
 /// The window's frame while it holds the keyboard.
 const FOCUS_STROKE: f32 = 1.5;
 /// Room between the window and the right edge of the app window.
-const SCREEN_GAP: f32 = 12.0;
+const REMOTE_EDGE_GAP: f32 = 12.0;
 const CLOSE_SIZE: f32 = 20.0;
 const CLOSE_ARM: f32 = 4.5;
 const CLOSE_STROKE: f32 = 1.5;
@@ -176,7 +176,7 @@ pub fn show(ctx: &Context, language: Language, view: RemoteView) -> RemoteRespon
     if view.keyboard {
         frame = frame.stroke(Stroke::new(FOCUS_STROKE, tokens.accent_foreground()));
     }
-    let right = ctx.content_rect().right() - SCREEN_GAP;
+    let right = ctx.content_rect().right() - REMOTE_EDGE_GAP;
     let mut response = RemoteResponse::default();
     let shown = Window::new(tr(language, Text::RemoteTitle))
         .id(Id::unique(REMOTE_WINDOW_ID))

@@ -12,7 +12,7 @@ use eframe::egui::{
 };
 
 use super::theme::Tokens;
-use super::widgets::{UNKNOWN_VALUE, notice_line};
+use super::widgets::{DIALOG_SCREEN_GAP, SECTION_GAP, UNKNOWN_VALUE, notice_line};
 use crate::model::action::Action;
 use crate::model::device::{DeviceModel, InputSetupDetails};
 use crate::model::inputs::{
@@ -28,9 +28,6 @@ const TABLE_WIDTH_ID: &str = "inputs-table-width";
 const MODAL_MINIMUM_WIDTH: f32 = 720.0;
 const LIST_MAXIMUM_HEIGHT: f32 = 480.0;
 const LIST_MINIMUM_HEIGHT: f32 = 96.0;
-/// Room kept between the window and the edges of the app.
-const SCREEN_GAP: f32 = 8.0;
-const SECTION_GAP: f32 = 12.0;
 const NAME_FIELD_WIDTH: f32 = 140.0;
 const CHOICE_WIDTH: f32 = 80.0;
 const EDITED_STROKE_WIDTH: f32 = 1.5;
@@ -61,7 +58,7 @@ pub fn show(
     let frame = Frame::popup(&ctx.global_style());
     let room = ctx.content_rect().size()
         - frame.total_margin().sum()
-        - egui::Vec2::splat(2.0 * SCREEN_GAP);
+        - egui::Vec2::splat(2.0 * DIALOG_SCREEN_GAP);
     // The table's width depends on the language, the zoom and the longest choice: the window takes
     // the width it had in the last frame, as far as the screen allows.
     let table_width = ctx

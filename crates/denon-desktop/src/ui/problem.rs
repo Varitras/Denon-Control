@@ -3,9 +3,8 @@
 
 use eframe::egui::Ui;
 
+use super::widgets::SECTION_GAP;
 use crate::text::{Language, Text, tr};
-
-const SECTION_GAP: f32 = 12.0;
 
 /// What the message window says; the app decides, this module only draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
