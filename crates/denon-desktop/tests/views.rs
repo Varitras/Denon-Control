@@ -69,6 +69,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 const LIVING_ROOM: &str = "Living room";
 const STUDIO: &str = "Studio";
 const WIDE: Vec2 = Vec2::new(1400.0, 900.0);
+/// Room for three cards side by side.
+const THREE_CARDS_WIDE: Vec2 = Vec2::new(1600.0, 900.0);
 const NARROW: Vec2 = Vec2::new(700.0, 900.0);
 /// Enough for fonts, theme, the first sizing passes and one reaction to a click.
 const SETTLE_FRAMES: usize = 6;
@@ -6503,6 +6505,114 @@ fn customise_shows_the_cards_spread_as_outside_it() {
     let mut harness = home_with_two_cards();
     start_customising(&mut harness);
     assert!(titles_side_by_side(&harness, Text::MainZone, Text::Sound));
+}
+
+/// The Sound tab with its own rows, sound details and channel levels of about the same height.
+fn sound_in_three_parts() -> DeviceModel {
+    let mut state = playing_state();
+    state.audio.sound_details = [
+        SoundDetail::DialogueEnhancer(Intensity::Off),
+        SoundDetail::AudioDelay(40),
+        SoundDetail::BassSync(0),
+        SoundDetail::GraphicEq(false),
+    ]
+    .into_iter()
+    .map(|detail| (detail.kind(), detail))
+    .collect();
+    for channel in [
+        KnownChannel::FrontLeft,
+        KnownChannel::FrontRight,
+        KnownChannel::Center,
+        KnownChannel::SurroundLeft,
+        KnownChannel::SurroundRight,
+    ] {
+        let level = ChannelLevel::from_decibels(0.0).expect("valid level");
+        state
+            .audio
+            .channel_volumes
+            .insert(Channel::Known(channel), level);
+    }
+    device(LIVING_ROOM, 2, true, state)
+}
+
+fn sound_stands_in_three_columns(harness: &Harness<'_, Fixture>) -> bool {
+    titles_side_by_side(harness, Text::Sound, Text::SoundDetails)
+        && titles_side_by_side(harness, Text::SoundDetails, Text::ChannelLevels)
+}
+
+#[test]
+fn a_wide_window_shows_a_tab_in_three_columns() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![sound_in_three_parts()],
+        THREE_CARDS_WIDE,
+    );
+    assert!(sound_stands_in_three_columns(&harness));
+    // A card's title stands at most this far inside its edge.
+    const CARD_PADDING: f32 = 12.0;
+    let first_tab = harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabListen))
+        .rect();
+    let inset = card_title(&harness, Text::Sound).left() - first_tab.left();
+    assert!(
+        (0.0..CARD_PADDING).contains(&inset),
+        "the tab row starts with the cards: {inset}"
+    );
+    assert!(stored_columns(&harness, "tab.sound").is_empty());
+
+    start_customising(&mut harness);
+    assert!(
+        !sound_stands_in_three_columns(&harness),
+        "customising arranges two columns"
+    );
+}
+
+#[test]
+fn a_window_for_two_cards_keeps_two_columns() {
+    let harness = harness_on(Text::TabSound, vec![sound_in_three_parts()], WIDE);
+    assert!(!sound_stands_in_three_columns(&harness));
+}
+
+#[test]
+fn with_more_columns_switched_off_a_wide_window_adds_none() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![sound_in_three_parts()],
+        THREE_CARDS_WIDE,
+    );
+    without_spread(&mut harness);
+    assert!(!sound_stands_in_three_columns(&harness));
+}
+
+/// A part moved by its menu goes to the other one of the two stored columns.
+#[test]
+fn a_move_in_three_columns_is_stored_in_two() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![sound_in_three_parts()],
+        THREE_CARDS_WIDE,
+    );
+    assert!(sound_stands_in_three_columns(&harness));
+    pick_from_context_menu(
+        &mut harness,
+        english(Text::ChannelLevels),
+        Text::ToOtherColumn,
+    );
+    assert_eq!(
+        stored_columns(&harness, "tab.sound"),
+        [
+            vec![
+                "section.sound".to_owned(),
+                "section.channel_levels".to_owned()
+            ],
+            vec!["section.sound_details".to_owned()]
+        ]
+    );
+    assert!(titles_side_by_side(
+        &harness,
+        Text::ChannelLevels,
+        Text::SoundDetails
+    ));
 }
 
 /// Moves work on the columns the user sees: the spread right card goes back to the left.
