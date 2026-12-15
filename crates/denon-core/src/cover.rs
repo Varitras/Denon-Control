@@ -11,17 +11,17 @@ use crate::error::Error;
 
 const HTTP_SCHEME: &str = "http";
 const HTTPS_SCHEME: &str = "https";
-const MAX_COVER_REDIRECTS: usize = 5;
+const MAXIMUM_COVER_REDIRECTS: usize = 5;
 
 #[derive(Clone, Copy)]
 struct CoverLimits {
     deadline: Duration,
-    max_bytes: usize,
+    maximum_bytes: usize,
 }
 
 const COVER_LIMITS: CoverLimits = CoverLimits {
     deadline: Duration::from_secs(5),
-    max_bytes: 2 * 1024 * 1024,
+    maximum_bytes: 2 * 1024 * 1024,
 };
 
 /// Downloads the cover at `url` (http or https, any host) within 5 seconds and 2 MB.
@@ -49,13 +49,13 @@ async fn fetch_within(url: &str, limits: CoverLimits) -> Result<Vec<u8>, Error> 
     }
     if response
         .content_length()
-        .is_some_and(|length| length > limits.max_bytes as u64)
+        .is_some_and(|length| length > limits.maximum_bytes as u64)
     {
         return Err(too_large(limits));
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(connection_error)? {
-        if body.len() + chunk.len() > limits.max_bytes {
+        if body.len() + chunk.len() > limits.maximum_bytes {
             return Err(too_large(limits));
         }
         body.extend_from_slice(&chunk);
@@ -68,7 +68,7 @@ fn is_web_scheme(scheme: &str) -> bool {
 }
 
 fn too_large(limits: CoverLimits) -> Error {
-    Error::Connection(format!("cover larger than {} bytes", limits.max_bytes))
+    Error::Connection(format!("cover larger than {} bytes", limits.maximum_bytes))
 }
 
 /// Only what failed: the text is logged, and the error's URL and causes can name the server or
@@ -100,7 +100,7 @@ fn cover_client(deadline: Duration) -> Result<reqwest::Client, Error> {
     let redirects = Policy::custom(|attempt| {
         if
         // previous() includes the start URL, so it is one longer than the redirects followed.
-        attempt.previous().len() > MAX_COVER_REDIRECTS {
+        attempt.previous().len() > MAXIMUM_COVER_REDIRECTS {
             return attempt.error("too many redirects");
         }
         if is_web_scheme(attempt.url().scheme()) {
@@ -129,12 +129,12 @@ mod tests {
     use tokio_rustls::rustls::ServerConfig;
     use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
-    use super::{CoverLimits, MAX_COVER_REDIRECTS, fetch_cover, fetch_within};
+    use super::{CoverLimits, MAXIMUM_COVER_REDIRECTS, fetch_cover, fetch_within};
     use crate::error::Error;
 
     const LIMITS: CoverLimits = CoverLimits {
         deadline: Duration::from_secs(5),
-        max_bytes: 10,
+        maximum_bytes: 10,
     };
 
     /// Answers one request with the raw bytes `response`, then optionally waits before closing.
@@ -199,7 +199,7 @@ mod tests {
         let url = serve_once(response, Duration::from_secs(2)).await;
         let limits = CoverLimits {
             deadline: Duration::from_millis(200),
-            max_bytes: 10,
+            maximum_bytes: 10,
         };
         let started = Instant::now();
         let result = fetch_within(&url, limits).await;
@@ -272,14 +272,14 @@ mod tests {
 
     #[tokio::test]
     async fn five_redirects_are_followed() {
-        let url = serve_redirect_chain(MAX_COVER_REDIRECTS).await;
+        let url = serve_redirect_chain(MAXIMUM_COVER_REDIRECTS).await;
         let bytes = fetch_within(&url, LIMITS).await.expect("fetch");
         assert_eq!(bytes, b"cover-data");
     }
 
     #[tokio::test]
     async fn six_redirects_are_refused() {
-        let url = serve_redirect_chain(MAX_COVER_REDIRECTS + 1).await;
+        let url = serve_redirect_chain(MAXIMUM_COVER_REDIRECTS + 1).await;
         let result = fetch_within(&url, LIMITS).await;
         assert!(matches!(result, Err(Error::Connection(_))), "{result:?}");
     }

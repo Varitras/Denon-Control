@@ -1,4 +1,5 @@
-//! The device menu's "Dirac details": every Dirac slot with its filter type and the gain and
+//! The Dirac details window (a header button, or the device menu when the header has no room):
+//! every Dirac slot with its filter type and the gain and
 //! delay per channel, as the receiver's Dirac service reports them. Shows the model only.
 
 use eframe::egui::{Context, Id, Modal, ScrollArea};

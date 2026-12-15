@@ -341,10 +341,6 @@ impl InputDraft {
             .collect()
     }
 
-    pub fn discard(&mut self) {
-        self.edits.clear();
-    }
-
     /// Whether the receiver changed the field since the read the edit was made against: its
     /// value in `current` is not the value read. Unknown while `current` has no answer for it.
     pub fn since_read(&self, (source, field): FieldKey, current: &[InputRow]) -> SinceRead {

@@ -104,7 +104,7 @@ impl Notice {
     }
 }
 
-/// The speaker setup read the device menu asked for; the values arrive in the receiver state,
+/// The speaker setup read that was asked for; the values arrive in the receiver state,
 /// this holds what only the Web Control distances page tells.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpeakerSetupDetails {
@@ -121,7 +121,7 @@ pub enum InputSetupDetails {
     Failed,
 }
 
-/// The Dirac slot read the device menu asked for.
+/// The Dirac slot read that was asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiracDetails {
     Reading,
@@ -1977,6 +1977,8 @@ const OTHER_MODES: &[KnownSoundMode] = &[
     KnownSoundMode::MpegH,
 ];
 
+/// Every known sound mode in its picker group, exactly once; the menu view sorts the receiver's
+/// entries by it.
 const SOUND_MODE_GROUPS: &[SoundModeGroup] = &[
     (Text::SoundGroupStereo, STEREO_MODES),
     (Text::SoundGroupDolby, DOLBY_MODES),
@@ -2021,12 +2023,6 @@ pub fn sound_mode_menu_view(
     }
     groups.retain(|(_, choices)| !choices.is_empty());
     groups
-}
-
-/// Every known sound mode in its picker group, exactly once; the menu view sorts the receiver's
-/// entries by it.
-pub fn sound_mode_groups() -> &'static [(Text, &'static [KnownSoundMode])] {
-    SOUND_MODE_GROUPS
 }
 
 /// The picker's list without the receiver's menu: only the modes it takes as a direct set, since
@@ -3034,7 +3030,7 @@ mod tests {
     #[test]
     fn upmixers_and_multi_channel_stereo_sit_with_their_family() {
         let group_of = |mode: KnownSoundMode| {
-            sound_mode_groups()
+            SOUND_MODE_GROUPS
                 .iter()
                 .find(|(_, modes)| modes.contains(&mode))
                 .map(|(group, _)| *group)
@@ -3315,7 +3311,7 @@ mod tests {
 
     #[test]
     fn every_sound_mode_is_in_exactly_one_group() {
-        let grouped: Vec<KnownSoundMode> = sound_mode_groups()
+        let grouped: Vec<KnownSoundMode> = SOUND_MODE_GROUPS
             .iter()
             .flat_map(|(_, modes)| modes.iter().copied())
             .collect();

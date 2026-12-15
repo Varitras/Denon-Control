@@ -236,7 +236,7 @@ pub fn confirm_customise_default(ctx: &Context, language: Language) -> Option<An
     confirm(ctx, language, &question)
 }
 
-/// Opens the settings dialog: window settings stored between runs, apart from the language.
+/// Opens the settings dialog: window settings stored between runs, the language among them.
 fn settings_button(ui: &mut Ui, language: Language) -> Option<HeaderRequest> {
     let open = header_button(ui, true, icons::SETTINGS, tr(language, Text::Settings)).clicked();
     open.then_some(HeaderRequest::OpenSettings)

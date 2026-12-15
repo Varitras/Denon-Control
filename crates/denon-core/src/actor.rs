@@ -805,7 +805,8 @@ impl ReceiverHandle {
 
     /// Reads the TVs on the HDMI outputs and the HDMI signal again. Ignored unless online, in
     /// `Startup::Commands` and when the model left the first read of this connection
-    /// unanswered; a request while a read runs adds one more read after it.
+    /// unanswered. Nothing is queued while the main zone is off; the round runs when it
+    /// switches on. A request while a read runs adds one more read after it.
     pub async fn refresh_hdmi_information(&self) -> Result<(), Error> {
         self.requests
             .send(Request::RefreshHdmi)
@@ -1327,10 +1328,7 @@ impl Actor {
         }
     }
 
-    /// For values the receiver reports only when asked (measured 2026-11-14): the channel layout
-    /// (practically never sent unsolicited) and the resolution (no line within 10 s of a source
-    /// switch). It sends `OPINFINS` on every audio change; asked after that line it answers
-    /// the new layout, asked before it the old one.
+    /// `RESOLUTION_POLL` explains the delay.
     fn schedule_resolution_poll(&mut self, now: Instant) {
         if self.startup == Startup::Commands {
             return;
@@ -1338,6 +1336,10 @@ impl Actor {
         self.resolution_read_at = Some(now + RESOLUTION_POLL);
     }
 
+    /// For values the receiver reports only when asked (measured 2026-11-14): the channel layout
+    /// (practically never sent unsolicited) and the resolution (no line within 10 s of a source
+    /// switch). It sends `OPINFINS` on every audio change; asked after that line it answers
+    /// the new layout, asked before it the old one.
     fn read_unpushed(&mut self, target: QueryTarget) {
         if self.startup == Startup::Commands {
             return;

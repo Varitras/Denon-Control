@@ -1,4 +1,4 @@
-//! The settings dialog: window settings that are stored between runs, apart from the language.
+//! The settings dialog: window settings that are stored between runs, the language among them.
 //! A dialog of its own, so a choice does not close it.
 
 use eframe::egui::containers::scroll_area;

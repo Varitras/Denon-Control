@@ -91,11 +91,12 @@ pub struct Dashboard {
     showing_settings: bool,
     /// The device whose Dirac details are open.
     showing_dirac: Option<String>,
-    /// The device menu asked for a Dirac read; the app answers it.
+    /// The Dirac details window was opened and asks for a read; the app answers it.
     dirac_read_requested: Option<String>,
     /// The device whose speaker setup is open.
     showing_speaker_setup: Option<String>,
-    /// The device menu asked for a speaker setup read; the app answers it.
+    /// A speaker setup read was asked for, by opening the window or by an undo that needs the
+    /// values; the app answers it.
     speaker_setup_read_requested: Option<String>,
     /// The device whose Inputs window is open, and the window's draft.
     showing_inputs: Option<String>,
@@ -809,12 +810,12 @@ impl Dashboard {
         self.hdmi_card_drawn.take()
     }
 
-    /// The device whose Dirac slots the device menu asked to read since the last call.
+    /// The device whose Dirac slots were asked to be read since the last call.
     pub fn take_dirac_read_request(&mut self) -> Option<String> {
         self.dirac_read_requested.take()
     }
 
-    /// The device whose speaker setup the device menu asked to read since the last call.
+    /// The device whose speaker setup was asked to be read since the last call.
     pub fn take_speaker_setup_read_request(&mut self) -> Option<String> {
         self.speaker_setup_read_requested.take()
     }
@@ -1046,29 +1047,33 @@ impl Dashboard {
             && !self.remote_keyboard_blocked(ctx)
     }
 
-    /// The menu keys pressed on the keyboard while the remote holds it, one action per press:
-    /// a key held down repeats as the system repeats it.
+    /// The menu keys pressed on the keyboard while the remote holds it, one action per key and
+    /// frame. A press while the same key's previous press is still on its way is dropped by the
+    /// model, so a key held down goes out again only after the last press was sent.
     fn remote_keys(&self, ctx: &Context, model: &DeviceModel) -> Vec<Action> {
         if !self.remote_listening(ctx, model) {
             return Vec::new();
         }
         let mut actions = Vec::new();
         for key in remote::KEYBOARD_KEYS {
-            // `consume_key` would fold two presses of one frame into one; a key pressed with
-            // Shift, Alt or Ctrl is another shortcut, which the logical match would also take.
-            let presses = ctx.input_mut(|input| {
+            // Counting takes every press of the frame out of the input, so none is left for a
+            // widget; a key pressed with Shift, Alt or Ctrl is another shortcut, which the
+            // logical match would also take.
+            let pressed = ctx.input_mut(|input| {
                 let plain = input.modifiers.matches_exact(Modifiers::NONE);
                 if plain {
-                    input.count_and_consume_key(Modifiers::NONE, key)
+                    input.count_and_consume_key(Modifiers::NONE, key) > 0
                 } else {
-                    0
+                    false
                 }
             });
+            if !pressed {
+                continue;
+            }
             let Some(remote_key) = remote::keyboard_key(key) else {
                 continue;
             };
-            let action = remote_model::action(remote_key, model);
-            actions.extend(std::iter::repeat_n(action, presses));
+            actions.push(remote_model::action(remote_key, model));
         }
         actions
     }

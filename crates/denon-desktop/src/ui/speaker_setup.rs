@@ -1,4 +1,5 @@
-//! The device menu's "Speaker setup": configuration, level and distance per present speaker,
+//! The speaker setup window (a header button, or the device menu when the header has no room):
+//! configuration, level and distance per present speaker,
 //! crossovers and the tactile transducer, read on demand and set over Telnet. Shows the model
 //! and reports actions; the rows come from `model::speaker_setup`.
 
