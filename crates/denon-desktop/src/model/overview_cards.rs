@@ -2,9 +2,18 @@
 //! pages alone: no setting is known by name, so another model or menu language is shown the
 //! same way. The values can identify the receiver and its owner, so nothing here has `Debug`.
 
-use denon_core::OverviewPage;
+use std::collections::BTreeSet;
+
+use denon_core::{OverviewEntry, OverviewGroup, OverviewPage};
 
 use crate::text::Text;
+
+/// The spaces the receiver indents a label with per step.
+const INDENTATION_STEP: usize = 4;
+/// What the receiver prints for "none".
+const NONE_MARKERS: [&str; 3] = ["", "-", "---"];
+/// Groups with fewer names than this share them by chance (two zones, two presets).
+const SHARED_NAMES_MINIMUM: usize = 3;
 
 /// A card's title: the receiver's own, or one the app gives a card it put together.
 #[derive(Clone, PartialEq, Eq)]
@@ -45,8 +54,451 @@ pub struct Table {
     pub rows: Vec<Row>,
 }
 
-pub fn cards<'page>(_pages: impl Iterator<Item = &'page OverviewPage>) -> Vec<Card> {
-    Vec::new()
+/// A name and how often it came before in the same list: two sources may share a name, and a
+/// quick select prints one label twice.
+type Key = (String, usize);
+
+pub fn cards<'page>(pages: impl Iterator<Item = &'page OverviewPage>) -> Vec<Card> {
+    let mut groups: Vec<OverviewGroup> = pages
+        .flat_map(|page| &page.groups)
+        .flat_map(|area| top_groups(merged(area.clone())))
+        .collect();
+    let mut cards: Vec<Card> = per_source(&mut groups).into_iter().collect();
+    let is_single = |group: &OverviewGroup| is_leaf(group) && group.entries.len() == 1;
+    let gathers = groups.iter().filter(|group| is_single(group)).count() > 1;
+    let mut singles = Vec::new();
+    for group in groups {
+        if gathers && is_single(&group) {
+            let entries = group.entries.into_iter();
+            singles.extend(entries.map(|entry| Block::Row(titled(row(entry), &group.title))));
+            continue;
+        }
+        cards.push(Card {
+            title: Title::Receiver(group.title.clone()),
+            blocks: blocks(group),
+        });
+    }
+    if !singles.is_empty() {
+        cards.push(Card {
+            title: Title::App(Text::OverviewOther),
+            blocks: singles,
+        });
+    }
+    cards
+}
+
+fn is_leaf(group: &OverviewGroup) -> bool {
+    group.groups.is_empty()
+}
+
+/// The group with the groups that have no title, or only repeat its own, merged into it.
+fn merged(group: OverviewGroup) -> OverviewGroup {
+    let only_child = group.groups.len() == 1 && group.entries.is_empty();
+    let mut whole = OverviewGroup {
+        groups: Vec::new(),
+        ..group
+    };
+    for child in group.groups {
+        let child = merged(child);
+        let repeats = only_child && child.title == whole.title;
+        if !child.title.is_empty() && !repeats {
+            whole.groups.push(child);
+            continue;
+        }
+        whole.entries.extend(child.entries);
+        whole.groups.extend(child.groups);
+        if whole.value_headings.is_empty() {
+            whole.value_headings = child.value_headings;
+        }
+    }
+    whole
+}
+
+/// The groups of an area that become cards; one group around all others would be one endless
+/// card.
+fn top_groups(mut area: OverviewGroup) -> Vec<OverviewGroup> {
+    let wraps_groups = |area: &OverviewGroup| match area.groups.as_slice() {
+        [only] => area.entries.is_empty() && !is_leaf(only) && !are_alike(&only.groups),
+        _ => false,
+    };
+    while wraps_groups(&area) {
+        area = area.groups.remove(0);
+    }
+    let mut groups = std::mem::take(&mut area.groups);
+    if !area.entries.is_empty() {
+        groups.insert(0, area);
+    }
+    groups
+}
+
+fn row(entry: OverviewEntry) -> Row {
+    Row {
+        label: entry.label,
+        indentation: entry.indentation / INDENTATION_STEP,
+        values: entry.values.into_iter().map(value).collect(),
+    }
+}
+
+fn value(text: String) -> Option<String> {
+    (!NONE_MARKERS.contains(&text.as_str())).then_some(text)
+}
+
+/// The only setting of a group, told apart by the group's title.
+fn titled(row: Row, title: &str) -> Row {
+    if row.label == title || title.is_empty() {
+        return row;
+    }
+    Row {
+        label: format!("{title}: {}", row.label),
+        ..row
+    }
+}
+
+fn keys<'name>(names: impl Iterator<Item = &'name String>) -> Vec<Key> {
+    let mut keys: Vec<Key> = Vec::new();
+    for name in names {
+        let before = keys.iter().filter(|(known, _)| known == name).count();
+        keys.push((name.clone(), before));
+    }
+    keys
+}
+
+fn entry_keys(group: &OverviewGroup) -> Vec<Key> {
+    keys(group.entries.iter().map(|entry| &entry.label))
+}
+
+/// The table's row names; its order is kept.
+fn row_keys(table: &Table) -> Vec<Key> {
+    keys(table.rows.iter().map(|row| &row.label))
+}
+
+/// A list with a row per name, and the title of the group it was found in; `None` for a list
+/// that would be a card of its own.
+struct NameList {
+    parent: Option<String>,
+    table: Table,
+}
+
+/// Takes the lists that name the same things (each a value per source) out of `groups` into one
+/// table with a row per name.
+fn per_source(groups: &mut Vec<OverviewGroup>) -> Option<Card> {
+    let lists: Vec<NameList> = groups
+        .iter()
+        .flat_map(|group| name_lists(group, None))
+        .collect();
+    let mut candidates: Vec<Vec<Key>> = lists.iter().map(|list| row_keys(&list.table)).collect();
+    candidates.sort_by_key(|names| std::cmp::Reverse(names.len()));
+    let (names, table) = candidates
+        .into_iter()
+        .find_map(|names| table_of_names(&lists, &names).map(|table| (names, table)))?;
+    for group in groups.iter_mut() {
+        remove_name_lists(group, &names);
+    }
+    groups.retain(|group| !is_empty(group));
+    Some(Card {
+        title: Title::App(Text::OverviewPerSource),
+        blocks: vec![Block::Table(table)],
+    })
+}
+
+/// The table of every list whose rows are among `names`. `None` for a single list, for the
+/// lists of one group only (they are compared there), and when two columns would have the same
+/// heading.
+fn table_of_names(lists: &[NameList], names: &[Key]) -> Option<Table> {
+    let shared: Vec<&NameList> = lists
+        .iter()
+        .filter(|list| names_rows_of(names, &list.table))
+        .collect();
+    let [first, rest @ ..] = shared.as_slice() else {
+        return None;
+    };
+    let is_one_group =
+        first.parent.is_some() && rest.iter().all(|list| list.parent == first.parent);
+    if rest.is_empty() || is_one_group {
+        return None;
+    }
+    let tables = || shared.iter().map(|list| &list.table);
+    let columns: Vec<String> = tables().flat_map(|table| table.columns.clone()).collect();
+    if columns.iter().collect::<BTreeSet<_>>().len() < columns.len() {
+        return None;
+    }
+    let rows = names
+        .iter()
+        .map(|key| Row {
+            label: key.0.clone(),
+            indentation: 0,
+            values: tables().flat_map(|table| values_at(table, key)).collect(),
+        })
+        .collect();
+    Some(Table {
+        per_source: true,
+        groups: Vec::new(),
+        columns,
+        rows,
+    })
+}
+
+fn is_empty(group: &OverviewGroup) -> bool {
+    group.entries.is_empty() && group.groups.is_empty()
+}
+
+fn names_rows_of(names: &[Key], list: &Table) -> bool {
+    row_keys(list).iter().all(|key| names.contains(key))
+}
+
+fn values_at(list: &Table, key: &Key) -> Vec<Option<String>> {
+    let position = row_keys(list).iter().position(|known| known == key);
+    position.map_or_else(
+        || vec![None; list.columns.len()],
+        |position| list.rows[position].values.clone(),
+    )
+}
+
+/// The group itself as a list with a row per name, when it is one.
+fn name_list(group: &OverviewGroup) -> Option<Table> {
+    if has_row_per_group(&group.groups) {
+        return Some(row_per_group(&group.groups));
+    }
+    let has_one_value_each = group.entries.iter().all(|entry| entry.values.len() == 1);
+    let is_list =
+        is_leaf(group) && has_one_value_each && group.entries.len() >= SHARED_NAMES_MINIMUM;
+    is_list.then(|| Table {
+        per_source: false,
+        groups: Vec::new(),
+        columns: vec![group.title.clone()],
+        rows: group.entries.iter().cloned().map(row).collect(),
+    })
+}
+
+fn name_lists(group: &OverviewGroup, parent: Option<&str>) -> Vec<NameList> {
+    if let Some(table) = name_list(group) {
+        let parent = parent.map(str::to_owned);
+        return vec![NameList { parent, table }];
+    }
+    let children = group.groups.iter();
+    children
+        .flat_map(|child| name_lists(child, Some(&group.title)))
+        .collect()
+}
+
+/// Empties the lists `per_source` took: the ones whose rows are among `names`.
+fn remove_name_lists(group: &mut OverviewGroup, names: &[Key]) {
+    if let Some(list) = name_list(group) {
+        if !names_rows_of(names, &list) {
+            return;
+        }
+        if is_leaf(group) {
+            group.entries.clear();
+        } else {
+            group.groups.clear();
+        }
+        return;
+    }
+    for child in &mut group.groups {
+        remove_name_lists(child, names);
+    }
+    group.groups.retain(|child| !is_empty(child));
+}
+
+fn blocks(group: OverviewGroup) -> Vec<Block> {
+    if is_leaf(&group) && !group.value_headings.is_empty() {
+        return vec![Block::Table(Table {
+            per_source: false,
+            groups: Vec::new(),
+            columns: group.value_headings,
+            rows: group.entries.into_iter().map(row).collect(),
+        })];
+    }
+    let repeats_title = |child: &OverviewGroup| has_only_entry(child, &group.title);
+    let only_names_groups =
+        !is_leaf(&group) && group.entries.is_empty() && group.groups.iter().all(repeats_title);
+    if only_names_groups {
+        let rows = group.groups.into_iter().flat_map(|child| {
+            let title = child.title;
+            child.entries.into_iter().map(move |entry| Row {
+                label: title.clone(),
+                ..row(entry)
+            })
+        });
+        return rows.map(Block::Row).collect();
+    }
+    let mut blocks: Vec<Block> = group
+        .entries
+        .into_iter()
+        .map(|entry| Block::Row(row(entry)))
+        .collect();
+    if has_row_per_group(&group.groups) {
+        blocks.push(Block::Table(row_per_group(&group.groups)));
+        return blocks;
+    }
+    if are_alike(&group.groups) {
+        blocks.push(Block::Table(column_per_group(&group.groups)));
+        return blocks;
+    }
+    for child in group.groups {
+        if has_only_entry(&child, &child.title) {
+            blocks.extend(
+                child
+                    .entries
+                    .into_iter()
+                    .map(|entry| Block::Row(row(entry))),
+            );
+            continue;
+        }
+        blocks.push(Block::Group(child.title.clone(), self::blocks(child)));
+    }
+    blocks
+}
+
+/// Whether the group holds a single setting called `label`.
+fn has_only_entry(group: &OverviewGroup, label: &str) -> bool {
+    is_leaf(group) && matches!(group.entries.as_slice(), [only] if only.label == label)
+}
+
+/// Groups side by side that hold mostly the same settings: presets, quick selects, sources.
+fn are_alike(groups: &[OverviewGroup]) -> bool {
+    let [first, rest @ ..] = groups else {
+        return false;
+    };
+    let labels = entry_keys(first);
+    let mostly_shared = |group: &OverviewGroup| {
+        let own = entry_keys(group);
+        let shared = own.iter().filter(|key| labels.contains(key)).count();
+        shared > 0 && 2 * shared >= own.len().min(labels.len())
+    };
+    !rest.is_empty() && groups.iter().all(is_leaf) && rest.iter().all(mostly_shared)
+}
+
+/// The settings more than one group has, in the order they first come.
+fn shared_settings(groups: &[OverviewGroup]) -> Vec<Key> {
+    let has = |group: &OverviewGroup, key: &Key| entry_keys(group).contains(key);
+    let mut shared: Vec<Key> = Vec::new();
+    for key in groups.iter().flat_map(entry_keys) {
+        let groups_with_it = groups.iter().filter(|group| has(group, &key)).count();
+        if groups_with_it > 1 && !shared.contains(&key) {
+            shared.push(key);
+        }
+    }
+    shared
+}
+
+/// Many groups with few settings each (a group per source) read better with a row per group.
+fn has_row_per_group(groups: &[OverviewGroup]) -> bool {
+    let has_one_value_each = |group: &OverviewGroup| {
+        group.value_headings.is_empty() && group.entries.iter().all(|entry| entry.values.len() == 1)
+    };
+    groups.len() >= SHARED_NAMES_MINIMUM
+        && are_alike(groups)
+        && groups.iter().all(has_one_value_each)
+        && groups.len() > shared_settings(groups).len()
+}
+
+fn value_of(group: &OverviewGroup, key: &Key) -> Option<String> {
+    let position = entry_keys(group).iter().position(|known| known == key)?;
+    value(group.entries[position].values.first()?.clone())
+}
+
+/// A row per group and a column per setting. The one setting only a single group has (the
+/// television's own connector) goes with its name into that group's free cell instead of a
+/// column that is empty for every other group.
+fn row_per_group(groups: &[OverviewGroup]) -> Table {
+    let shared = shared_settings(groups);
+    let own_settings = |group: &OverviewGroup| -> Vec<Key> {
+        let keys = entry_keys(group).into_iter();
+        keys.filter(|key| !shared.contains(key)).collect()
+    };
+    let fits_free_cell = |group: &OverviewGroup| {
+        let keys = entry_keys(group);
+        own_settings(group).len() == 1 && shared.iter().any(|key| !keys.contains(key))
+    };
+    let mut columns = shared.clone();
+    for group in groups.iter().filter(|group| !fits_free_cell(group)) {
+        columns.extend(own_settings(group));
+    }
+    let rows = groups
+        .iter()
+        .map(|group| {
+            let keys = entry_keys(group);
+            let mut own = own_settings(group)
+                .first()
+                .filter(|_| fits_free_cell(group))
+                .map(|key| match value_of(group, key) {
+                    Some(value) => format!("{}: {value}", key.0),
+                    None => key.0.clone(),
+                });
+            let cell = |key: &Key| {
+                if keys.contains(key) {
+                    return value_of(group, key);
+                }
+                own.take()
+            };
+            Row {
+                label: group.title.clone(),
+                indentation: 0,
+                values: columns.iter().map(cell).collect(),
+            }
+        })
+        .collect();
+    Table {
+        per_source: true,
+        groups: Vec::new(),
+        columns: columns.into_iter().map(|(name, _)| name).collect(),
+        rows,
+    }
+}
+
+/// The number of values the entries of `group` have at most.
+fn width(group: &OverviewGroup) -> usize {
+    let values = group.entries.iter().map(|entry| entry.values.len());
+    values.fold(group.value_headings.len().max(1), usize::max)
+}
+
+/// A column per group, or several with headings of their own, and a row per setting.
+fn column_per_group(groups: &[OverviewGroup]) -> Table {
+    let mut settings: Vec<(Key, usize)> = Vec::new();
+    for group in groups {
+        for (key, entry) in entry_keys(group).into_iter().zip(&group.entries) {
+            if !settings.iter().any(|(known, _)| *known == key) {
+                settings.push((key, entry.indentation / INDENTATION_STEP));
+            }
+        }
+    }
+    let cells = |group: &OverviewGroup, key: &Key| {
+        let position = entry_keys(group).iter().position(|known| known == key);
+        let mut values: Vec<Option<String>> = position
+            .map(|position| row(group.entries[position].clone()).values)
+            .unwrap_or_default();
+        values.resize(width(group), None);
+        values
+    };
+    let rows = settings
+        .into_iter()
+        .map(|(key, indentation)| Row {
+            values: groups.iter().flat_map(|group| cells(group, &key)).collect(),
+            label: key.0,
+            indentation,
+        })
+        .collect();
+    let titles = groups.iter().map(|group| group.title.clone());
+    if groups.iter().all(|group| width(group) == 1) {
+        return Table {
+            per_source: false,
+            groups: Vec::new(),
+            columns: titles.collect(),
+            rows,
+        };
+    }
+    let headings = |group: &OverviewGroup| {
+        let mut headings = group.value_headings.clone();
+        headings.resize(width(group), String::new());
+        headings
+    };
+    Table {
+        per_source: false,
+        groups: titles.zip(groups.iter().map(width)).collect(),
+        columns: groups.iter().flat_map(headings).collect(),
+        rows,
+    }
 }
 
 impl Card {
@@ -180,8 +632,6 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use denon_core::{OverviewEntry, OverviewGroup};
-
     use super::testing::lines;
     use super::*;
 

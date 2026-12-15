@@ -50,6 +50,8 @@ pub enum HeaderRequest {
     ShowInputs,
     /// Show the changes of this session on the selected device.
     ShowHistory,
+    /// Read and show every setup value of the selected device.
+    ShowOverview,
     /// Ask for a new name for the selected device.
     RenameDevice,
     /// Ask before removing the selected device from the configuration.

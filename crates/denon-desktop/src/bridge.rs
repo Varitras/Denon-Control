@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use denon_core::{
     Command, Configuration, Devices, DiracSlot, Error, Event, InputDefaults, InputSetupRead,
-    KnownSoundModeCategory, LibraryPage, LibrarySection, PlaybackCommand, QueueCommand,
-    ReceiverHandle, Snapshot, SpeakerSetupRead,
+    KnownSoundModeCategory, LibraryPage, LibrarySection, OverviewPage, PlaybackCommand,
+    QueueCommand, ReceiverHandle, Snapshot, SpeakerSetupRead,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -23,6 +23,7 @@ use tokio::sync::mpsc as tokio_mpsc;
 use crate::cover_image::{CoverImage, decode_cover};
 use crate::model::library::LibraryChange;
 use crate::model::pending::RequestId;
+use crate::model::setup_overview::OverviewRead;
 use crate::model::sources::{SourcesAnswer, SourcesRead};
 
 /// How long closing the window waits for the receivers' connections to wind down.
@@ -74,6 +75,12 @@ pub enum BridgeMessage {
         device: String,
         read: u64,
         result: Result<InputSetupRead, Error>,
+    },
+    /// The answer to `read_overview` for `read`.
+    Overview {
+        device: String,
+        read: OverviewRead,
+        result: Result<OverviewPage, Error>,
     },
     /// The answer to `read_library` for `section`.
     Library {
@@ -139,6 +146,7 @@ enum Work {
         request: RequestId,
         command: PlaybackCommand,
     },
+    ReadOverview(OverviewRead),
     ReadLibrary(LibrarySection),
     ReadSources(SourcesRead),
     Library {
@@ -341,6 +349,12 @@ impl Bridge {
         read: u64,
     ) -> Result<(), SubmitError> {
         self.queue(device, Work::SetInputDefaults(defaults, read))
+    }
+
+    /// Reads one page of the receiver's overview; the answer arrives as
+    /// `BridgeMessage::Overview`.
+    pub fn read_overview(&self, device: &str, read: OverviewRead) -> Result<(), SubmitError> {
+        self.queue(device, Work::ReadOverview(read))
     }
 
     /// Reads one library section; the page arrives as `BridgeMessage::Library`.
@@ -547,6 +561,11 @@ async fn run_job(job: Job, outbox: Outbox) {
                 result,
             }
         }
+        Work::ReadOverview(read) => BridgeMessage::Overview {
+            device: job.device,
+            read,
+            result: job.handle.read_overview(read.area).await,
+        },
         Work::ReadLibrary(section) => BridgeMessage::Library {
             device: job.device,
             section,

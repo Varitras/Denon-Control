@@ -143,8 +143,19 @@ impl SetupOverview {
         self.web_control_unreachable = false;
     }
 
-    fn next(&mut self, _can_read: bool) -> Option<OverviewRead> {
-        None
+    fn next(&mut self, can_read: bool) -> Option<OverviewRead> {
+        if !can_read {
+            return None;
+        }
+        let (area, state) = self
+            .pages
+            .iter_mut()
+            .find(|(_, state)| matches!(state, PageState::NotRead))?;
+        *state = PageState::Reading;
+        Some(OverviewRead {
+            round: self.round,
+            area: *area,
+        })
     }
 
     pub fn is_reading(&self) -> bool {

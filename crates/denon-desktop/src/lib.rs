@@ -118,6 +118,12 @@ pub struct Dashboard {
     /// History batch tokens of Inputs applies that ended, with their device; the app closes
     /// them after sending this frame's changes, which may still belong to them.
     ended_history_batches: Vec<(String, u64)>,
+    /// The device whose overview of every setup value is open.
+    showing_overview: Option<String>,
+    /// The overview asked for a read of every page; the app answers it.
+    overview_read_requested: Option<String>,
+    /// The device whose overview closed this frame; the app ends its reads.
+    overview_closed: Option<String>,
     /// The device whose history window is open.
     showing_history: Option<String>,
     /// An undo whose values changed on the receiver since, held back until the user answers.
@@ -300,6 +306,9 @@ impl Dashboard {
             speaker_setup_closed: Vec::new(),
             last_history_batch: 0,
             ended_history_batches: Vec::new(),
+            showing_overview: None,
+            overview_read_requested: None,
+            overview_closed: None,
             showing_history: None,
             confirming_undo: None,
             pending_undo: None,
@@ -538,6 +547,11 @@ impl Dashboard {
             }
             HeaderRequest::ShowHistory => {
                 self.showing_history = devices.get(self.selected).map(|model| model.name.clone());
+            }
+            HeaderRequest::ShowOverview => {
+                let device = devices.get(self.selected).map(|model| model.name.clone());
+                self.showing_overview.clone_from(&device);
+                self.overview_read_requested = device;
             }
             HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
             HeaderRequest::RemoveDevice => self.dialog_requested = Some(DialogKind::Remove),
@@ -883,6 +897,16 @@ impl Dashboard {
         std::mem::take(&mut self.speaker_setup_closed)
     }
 
+    /// The device whose overview was asked to be read since the last call.
+    pub fn take_overview_read_request(&mut self) -> Option<String> {
+        self.overview_read_requested.take()
+    }
+
+    /// The device whose overview closed since the last call.
+    pub fn take_overview_close(&mut self) -> Option<String> {
+        self.overview_closed.take()
+    }
+
     /// A factory reset the Inputs window confirmed since the last call, with its device.
     pub fn take_input_defaults_request(&mut self) -> Option<(String, InputDefaults)> {
         self.input_defaults_requested.take()
@@ -1089,6 +1113,7 @@ impl Dashboard {
             || self.setup_window_open()
             || self.showing_history.is_some()
             || self.showing_info.is_some()
+            || self.showing_overview.is_some()
             || self.showing_dirac.is_some()
     }
 

@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use denon_core::{
-    Command, Configuration, InputDefaults, KnownSoundModeCategory, LibrarySection, PlaybackCommand,
+    Command, Configuration, Error, InputDefaults, KnownSoundModeCategory, LibrarySection,
+    PlaybackCommand,
 };
 
 use crate::bridge::{Bridge, BridgeMessage, Delivery, SubmitError};
@@ -14,6 +15,7 @@ use crate::model::history::History;
 use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
+use crate::model::setup_overview::OverviewRead;
 use crate::model::sources::{self, SourcesFailure, SourcesRead};
 
 pub struct Session {
@@ -248,6 +250,22 @@ impl Session {
                 };
                 model.answer_input_setup_read(read, details);
             }
+            BridgeMessage::Overview {
+                device,
+                read,
+                result,
+            } => {
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                if let Err(error) = &result {
+                    tracing::warn!(%device, area = ?read.area, %error, "overview page unavailable");
+                }
+                let can_read = model.can_control();
+                if let Some(next) = model.setup_overview.answer(read, result, can_read) {
+                    self.ask_for_overview_page(&device, next);
+                }
+            }
             BridgeMessage::SpeakerSetup {
                 device,
                 read,
@@ -342,11 +360,37 @@ impl Session {
     }
 
     /// Starts reading the receiver's overview of every setup value, page after page.
-    pub fn read_overview(&mut self, _device: &str) {}
+    pub fn read_overview(&mut self, device: &str) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        let can_read = model.can_control();
+        if let Some(first) = model.setup_overview.start(can_read) {
+            self.ask_for_overview_page(device, first);
+        }
+    }
+
+    fn ask_for_overview_page(&mut self, device: &str, read: OverviewRead) {
+        let Err(error) = self.bridge.read_overview(device, read) else {
+            return;
+        };
+        tracing::warn!(%device, ?error, "overview read not handed to the bridge");
+        // The bridge takes no further page either.
+        if let Some(model) = model_named(&mut self.models, device) {
+            let can_read = false;
+            model
+                .setup_overview
+                .answer(read, Err(Error::Shutdown), can_read);
+        }
+    }
 
     /// The overview window closed: the remaining pages are not read, and a late answer is
     /// dropped.
-    pub fn close_overview(&mut self, _device: &str) {}
+    pub fn close_overview(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.setup_overview.close();
+        }
+    }
 
     /// Some part of the device's TV and HDMI card was drawn: a due read goes to the core.
     pub fn hdmi_card_drawn(&mut self, device: &str, now: f64) {
