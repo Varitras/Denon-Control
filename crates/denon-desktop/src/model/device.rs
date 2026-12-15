@@ -35,6 +35,7 @@ use super::pending::{
 };
 use super::progress::ProgressAnchor;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
+use super::setup_overview::SetupOverview;
 use super::sources::SourcesView;
 use super::throttle::VolumeThrottle;
 use crate::appearance::VolumeScale;
@@ -250,6 +251,8 @@ pub struct DeviceModel {
     /// was on its way then; see `setup_read_current`.
     speaker_read_switches: u64,
     speaker_read_during_switch: bool,
+    /// The overview window's reads; nothing is read while it is closed.
+    pub setup_overview: SetupOverview,
     /// Read on demand only; `None` while the library dialog is closed.
     pub library: Option<LibraryView>,
     /// The library dialog's Sources tab; `None` while it is not shown.
@@ -329,6 +332,7 @@ impl DeviceModel {
             preset_switches: 0,
             speaker_read_switches: 0,
             speaker_read_during_switch: false,
+            setup_overview: SetupOverview::default(),
             library: None,
             sources: None,
             favourites_change: None,

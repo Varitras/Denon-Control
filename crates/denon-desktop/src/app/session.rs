@@ -341,6 +341,13 @@ impl Session {
         }
     }
 
+    /// Starts reading the receiver's overview of every setup value, page after page.
+    pub fn read_overview(&mut self, _device: &str) {}
+
+    /// The overview window closed: the remaining pages are not read, and a late answer is
+    /// dropped.
+    pub fn close_overview(&mut self, _device: &str) {}
+
     /// Some part of the device's TV and HDMI card was drawn: a due read goes to the core.
     pub fn hdmi_card_drawn(&mut self, device: &str, now: f64) {
         let Some(model) = model_named(&mut self.models, device) else {
@@ -599,8 +606,8 @@ mod tests {
 
     use denon_core::{
         Capabilities, Configuration, ConnectionState, DeviceConfiguration, KnownSource,
-        LibraryPage, LibrarySection, MacAddress, QuietRefusal, ReceiverState, SimulatedReceiver,
-        SimulatorProfile, Snapshot, Source, Volume, Zone,
+        LibraryPage, LibrarySection, MacAddress, OverviewArea, QuietRefusal, ReceiverState,
+        SimulatedReceiver, SimulatorProfile, Snapshot, Source, Volume, Zone,
     };
     use tokio::sync::mpsc;
 
@@ -611,7 +618,9 @@ mod tests {
     use crate::model::device::Notice;
     use crate::model::history::{EntryKind, UndoPlan};
     use crate::model::library::{LibraryFailure, LibraryView};
+    use crate::model::overview_cards::testing::lines;
     use crate::model::pending::PENDING_TIMEOUT_SECONDS;
+    use crate::model::setup_overview::{OverviewSection, SectionState, SetupOverview};
     use crate::model::sources::{ReadState, SourcesRead, SourcesView};
     use crate::text::Language;
 
@@ -690,6 +699,108 @@ mod tests {
 
     fn above_quiet() -> Notice {
         Notice::Refused(Refusal::Quiet(QuietRefusal::AboveQuiet))
+    }
+
+    fn overview_reads(simulator: &SimulatedReceiver) -> Vec<usize> {
+        OverviewArea::ALL
+            .map(|area| {
+                let (name, kind) = area.page();
+                simulator.ajax_reads(name, &kind.to_string())
+            })
+            .to_vec()
+    }
+
+    fn overview(session: &Session) -> &SetupOverview {
+        &session.models()[0].setup_overview
+    }
+
+    /// From the recorded pages to the cards: the tables of sources and of presets.
+    #[tokio::test]
+    async fn the_overview_is_read_page_after_page() {
+        let mut fixture = Fixture::online().await;
+        fixture.session.read_overview(DEVICE);
+        assert!(overview(&fixture.session).is_reading());
+        fixture
+            .receive_until(|session| !overview(session).is_reading())
+            .await;
+        assert_eq!(overview_reads(&fixture.simulator), [1; 8]);
+        let overview = overview(&fixture.session);
+        for section in OverviewSection::ALL {
+            assert_eq!(overview.section_state(section), SectionState::Read);
+        }
+        let inputs = lines(&overview.cards(OverviewSection::Inputs));
+        assert_eq!(
+            inputs[..4],
+            [
+                "# OverviewPerSource",
+                "[HDMI | DIGITAL | ANALOG | INPUT MODE | Quellen ausblenden | Eingangspegel]",
+                "CBL/SAT = 1 | COAX1 | 1 | AUTO | ZONE2 | 0 dB",
+                "Streamer = 2 | COAX2 | 2 | AUTO | Anzeigen | 0 dB",
+            ]
+        );
+        assert!(
+            inputs.contains(&"TV Audio = TV Audio: x | · | · | · | MAIN ZONE | 0 dB".to_owned()),
+            "{inputs:?}"
+        );
+        let video = lines(&overview.cards(OverviewSection::Video));
+        assert_eq!(
+            video[1],
+            "[Video-Modus | HDMI-Upscaler | 4K/8K Signal Format | HDCP Kompatibilität]"
+        );
+        let speakers = lines(&overview.cards(OverviewSection::Speakers));
+        assert_eq!(
+            speakers[1],
+            "[LS-Konfig.-Preset 1 x2 | LS-Konfig.-Preset 2 x2]"
+        );
+        assert!(
+            speakers.contains(&"Surround L = 0.0 dB | +3.0 dB".to_owned()),
+            "{speakers:?}"
+        );
+        let network = lines(&overview.cards(OverviewSection::Network));
+        assert!(
+            network.contains(&"HEOS: Eingeloggt als = ACCOUNT_REDACTED".to_owned()),
+            "{network:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn closing_the_overview_leaves_the_remaining_pages_unread() {
+        const LONGER_THAN_A_PAGE: Duration = Duration::from_secs(1);
+        let mut fixture = Fixture::online().await;
+        fixture.session.read_overview(DEVICE);
+        assert!(overview(&fixture.session).is_reading());
+        fixture.session.close_overview(DEVICE);
+        let until = Instant::now() + LONGER_THAN_A_PAGE;
+        fixture.receive_until(|_| Instant::now() >= until).await;
+        assert_eq!(overview_reads(&fixture.simulator)[1..], [0; 7]);
+        assert!(
+            overview(&fixture.session)
+                .cards(OverviewSection::Audio)
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_overview_page_leaves_the_others() {
+        let mut fixture = Fixture::online().await;
+        let (name, kind) = OverviewArea::Video.page();
+        fixture
+            .simulator
+            .replace_ajax_page(name, &kind.to_string(), "<listGlobals/>".to_owned());
+        fixture.session.read_overview(DEVICE);
+        assert!(overview(&fixture.session).is_reading());
+        fixture
+            .receive_until(|session| !overview(session).is_reading())
+            .await;
+        let overview = overview(&fixture.session);
+        for section in OverviewSection::ALL {
+            let expected = if section == OverviewSection::Video {
+                SectionState::Failed
+            } else {
+                SectionState::Read
+            };
+            assert_eq!(overview.section_state(section), expected, "{section:?}");
+        }
     }
 
     #[tokio::test]

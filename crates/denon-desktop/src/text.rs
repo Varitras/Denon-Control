@@ -590,6 +590,16 @@ texts! {
     HistoryUndoAnyway => ("Trotzdem rückgängig machen", "Undo anyway"),
     HistoryUndoReading => ("Liest…", "Reading…"),
     HistoryUndoWaiting => ("Wartet auf den Receiver…", "Waiting for the receiver…"),
+    OverviewTitle => ("Alle Einstellungen", "All settings"),
+    OverviewPerSource => ("Je Quelle", "Per source"),
+    OverviewOther => ("Weitere Einstellungen", "Other settings"),
+    OverviewAudio => ("Audio", "Audio"),
+    OverviewVideo => ("Video", "Video"),
+    OverviewInputs => ("Eingänge", "Inputs"),
+    OverviewSpeakers => ("Lautsprecher", "Speakers"),
+    OverviewNetwork => ("Netzwerk", "Network"),
+    OverviewGeneral => ("Allgemein", "General"),
+    OverviewControlInterface => ("CI-Menü", "CI menu"),
     HistorySetupWindowOpen => ("Erst das Fenster Eingänge oder Lautsprecher-Setup schließen", "Close the Inputs or speaker setup window first"),
 }
 
