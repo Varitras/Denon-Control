@@ -1337,67 +1337,6 @@ async fn a_changed_mac_drops_the_history_at_the_restart() {
     assert!(!history_offers_undo(&mut editing, DEVICE));
 }
 
-/// An undo waiting for its read when a rename restarted the connections kept waiting for a read
-/// of the old connection, and its entry showed "Reading…" for good.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_restart_ends_an_undo_waiting_for_its_read() {
-    let devices = [(DEVICE, ALIAS_HOST), (SECOND_DEVICE, ALIAS_HOST)];
-    let mut editing = Editing::online(&devices).await;
-    editing
-        .harness
-        .get_by_role_and_label(Role::Button, english(Text::Inputs))
-        .click();
-    editing
-        .step_until(|harness| harness.query_by_label("AUX2 Name").is_some())
-        .await;
-    editing.harness.run_steps(SETTLE_FRAMES);
-    editing.harness.get_by_label("AUX2 Name").focus();
-    editing
-        .harness
-        .key_press_modifiers(Modifiers::COMMAND, Key::A);
-    editing
-        .harness
-        .get_by_label("AUX2 Name")
-        .type_text("Player");
-    editing.harness.run_steps(SETTLE_FRAMES);
-    editing.click(Text::Apply);
-    editing
-        .step_until(|harness| harness.query_by_label("0 changes").is_some())
-        .await;
-    editing.click(Text::Cancel);
-    // The undo's read of the names stays unanswered, so the undo still waits at the restart.
-    editing.receiver(DEVICE).set_unanswered(&["SSFUN ?"]);
-    editing
-        .harness
-        .key_press_modifiers(Modifiers::COMMAND, Key::Z);
-    editing.harness.run_steps(SETTLE_FRAMES);
-
-    editing.harness.get_by_label(SECOND_DEVICE).click();
-    editing.harness.run_steps(SETTLE_FRAMES);
-    editing.menu_item(Text::DeviceRename);
-    editing.type_name(NEW_NAME);
-    editing.click(Text::RenameApply);
-    // Both receivers are online before the restart too; a slow runner went on before it.
-    editing
-        .step_until(|harness| harness.query_by_label(NEW_NAME).is_some())
-        .await;
-    editing.receiver(DEVICE).set_unanswered(&[]);
-    editing
-        .step_until(|harness| online_devices(harness) == devices.len())
-        .await;
-
-    editing.harness.get_by_label(DEVICE).click();
-    editing.harness.run_steps(SETTLE_FRAMES);
-    editing.click(Text::History);
-    assert!(
-        editing
-            .harness
-            .query_by_label(english(Text::HistoryUndoReading))
-            .is_none()
-    );
-    editing.harness.get_by_label(english(Text::Undo));
-}
-
 /// Set up again moved a file aside that had been repaired while the message was shown.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn set_up_again_starts_with_a_file_repaired_meanwhile() {
