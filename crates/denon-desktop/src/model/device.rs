@@ -5634,8 +5634,8 @@ mod tests {
         analog_connector_removal(&mut model, denon_core::SourceInputMode::Hdmi);
         let row = first_row(&model, Language::English);
         assert!(row.details.is_empty(), "{:?}", row.details);
-        assert_eq!(row.label, "Analog (AUX2)");
-        assert_eq!(row.values, "Analog 4 → None");
+        assert_eq!(row.label, "Analogue (AUX2)");
+        assert_eq!(row.values, "Analogue 4 → None");
         assert!(row.undo.is_ok(), "{row:?}");
     }
 

@@ -113,7 +113,7 @@ control.
   history, volume and mute are. The window is closed again when you restart the app.
 - **Device menu:** searching for more receivers, renaming or removing a receiver, and switching
   the whole receiver off.
-- **Inputs…**: per source the name, which HDMI, digital and analog connector it
+- **Inputs…**: per source the name, which HDMI, digital and analogue connector it
   uses, the input mode, whether it is shown in the source list, and its level. Changes are
   collected and sent with **Apply**; the receiver's factory names or connectors can be restored.
   After a name reset the window marks any name that stayed; a connector reset cannot be checked.
