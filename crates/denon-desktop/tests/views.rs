@@ -10266,6 +10266,31 @@ fn history_an_undo_waiting_for_its_read_has_no_button() {
     );
 }
 
+/// A restart of the connections replaces the models: an undo that waited for a read of the old
+/// connection kept waiting, and its entry showed "Reading…" for good. Tested without the app,
+/// where the unanswered read ends after real seconds and its question takes the next click.
+#[test]
+fn history_an_undo_waiting_for_its_read_ends_when_the_models_are_replaced() {
+    let mut harness = harness(vec![with_unread_source_change()], WIDE);
+    press_ctrl_z(&mut harness);
+    start_source_read(&mut harness);
+
+    let fixture = harness.state_mut();
+    let history = fixture.devices[0].take_history();
+    let mut replacement = with_inputs(true);
+    replacement.continue_history(history);
+    fixture.devices[0] = replacement;
+    fixture.dashboard.forget_undos();
+
+    open_history(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::HistoryUndoReading))
+            .is_none()
+    );
+    assert_eq!(undo_buttons(&harness), 1);
+}
+
 /// The Inputs window opened while the undo's read was under way: the undo is dropped, also
 /// once the window closed and a later read answered.
 #[test]
