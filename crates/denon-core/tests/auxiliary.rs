@@ -10,7 +10,7 @@ use denon_core::{
     SimulatedReceiver, SimulatorProfile,
 };
 use denon_protocol::{
-    Changed, ChannelCell, ChannelPresence, Command, NowPlaying, SpeakerMap, Zone,
+    Changed, ChannelCell, ChannelPresence, Command, NowPlaying, OverviewArea, SpeakerMap, Zone,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -55,6 +55,10 @@ const SIGNAL_CHANGES: [&str; 3] = [
 ];
 const MALFORMED_INFO_PAGE: &str = "<Audio><Volume>550</Volume></Audio>";
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Over the time limit of an ordinary Web Control read, and what the speaker overview took on
+/// the X3800H (4.8 s, 2026-12-15).
+const SLOW_PAGE: Duration = Duration::from_millis(4800);
 
 fn device(receiver: &SimulatedReceiver, web_control_url: Option<String>) -> DeviceConfiguration {
     DeviceConfiguration {
@@ -590,4 +594,64 @@ async fn the_speaker_map_is_expected_again_after_a_reconnect() {
         *event == Event::SpeakerMapExpected(false)
     })
     .await;
+}
+
+fn overview_reads(receiver: &SimulatedReceiver, area: OverviewArea) -> usize {
+    let (name, kind) = area.page();
+    receiver.ajax_reads(name, &kind.to_string())
+}
+
+#[tokio::test]
+async fn every_overview_page_is_read_once_and_only_when_asked() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;
+    tokio::time::sleep(SETTLE).await;
+    for area in OverviewArea::ALL {
+        assert_eq!(overview_reads(&receiver, area), 0, "{area:?} at connect");
+    }
+    for area in OverviewArea::ALL {
+        let page = handle.read_overview(area).await.expect("overview page");
+        assert!(!page.groups.is_empty(), "{area:?}");
+        assert_eq!(overview_reads(&receiver, area), 1, "{area:?}");
+    }
+}
+
+/// The receiver takes about five seconds for its speaker overview, longer than any other page.
+#[tokio::test]
+async fn the_slow_speaker_overview_is_waited_for() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;
+    let (name, kind) = OverviewArea::Speakers.page();
+    receiver.delay_ajax_page(name, &kind.to_string(), SLOW_PAGE);
+    let page = handle.read_overview(OverviewArea::Speakers).await;
+    assert!(page.is_ok(), "{page:?}");
+}
+
+#[tokio::test]
+async fn other_overview_pages_keep_the_ordinary_time_limit() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;
+    let (name, kind) = OverviewArea::Audio.page();
+    receiver.delay_ajax_page(name, &kind.to_string(), SLOW_PAGE);
+    let page = handle.read_overview(OverviewArea::Audio).await;
+    assert!(matches!(page, Err(Error::Connection(_))), "{page:?}");
+}
+
+#[tokio::test]
+async fn a_model_without_the_overview_is_unsupported() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3600h, None).await;
+    let page = handle.read_overview(OverviewArea::Audio).await;
+    assert!(matches!(page, Err(Error::Unsupported(_))), "{page:?}");
+    assert_eq!(overview_reads(&receiver, OverviewArea::Audio), 1);
+}
+
+#[tokio::test]
+async fn a_damaged_overview_page_fails_without_its_content() {
+    const VALUE: &str = "ACCOUNT_REDACTED";
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;
+    let (name, kind) = OverviewArea::Account.page();
+    let damaged = format!("<Print><HEOS layer1=\"HEOS\"><Param name=\"&{VALUE};\">{VALUE}</Param>");
+    receiver.replace_ajax_page(name, &kind.to_string(), damaged);
+    let page = handle.read_overview(OverviewArea::Account).await;
+    let Err(error @ Error::Malformed(_)) = page else {
+        panic!("expected a malformed page, got {page:?}");
+    };
+    assert!(!format!("{error} {error:?}").contains(VALUE), "{error}");
 }

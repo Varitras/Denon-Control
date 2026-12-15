@@ -18,10 +18,10 @@ use denon_protocol::{
     Command, ConfirmationRule, ConnectorKind, DeviceDetail, DeviceDetailKind, DeviceServices,
     DiracSlot, HdmiOutput, HdmiSignalField, HdmiTelevisionField, HeosPlayback, Identity,
     InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
-    LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, PlaybackCommand,
-    QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames, ReceiverState,
-    SearchCriterion, SoundDetailKind, Source, SpeakerLayout, SpeakerMap, SpeakerSetupKind,
-    StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
+    LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, OverviewArea,
+    OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames,
+    ReceiverState, SearchCriterion, SoundDetailKind, Source, SpeakerLayout, SpeakerMap,
+    SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
     encode_with_maximum_volume, parse_line, parse_speaker_layout, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -502,6 +502,13 @@ impl ReceiverHandle {
     /// offer is `Error::Unsupported`.
     pub async fn read_setup(&self, area: &str, kind: u16) -> Result<XmlElement, Error> {
         self.auxiliary.read_setup(area, kind).await
+    }
+
+    /// What the receiver prints about one area on its own overview of every setup value, in its
+    /// menu language. Read like `read_setup`; a page the model does not offer is
+    /// `Error::Unsupported`. The page can hold network addresses and the HEOS account.
+    pub async fn read_overview(&self, area: OverviewArea) -> Result<OverviewPage, Error> {
+        self.auxiliary.read_overview(area).await
     }
 
     /// Queries every device detail; a detail the model does not answer is no error. The

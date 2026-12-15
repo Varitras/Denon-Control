@@ -13,13 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use denon_protocol::{
     Availability, Capabilities, DeviceServices, DiracSlot, HIDE_SOURCES_TYPE, INPUT_ASSIGN_TYPE,
     INPUTS_AREA, InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource,
-    MAXIMUM_APP_COMMANDS_PER_REQUEST, NowPlaying, ReceiverNames, SOUND_DETAIL_AVAILABILITY,
-    SOURCE_RENAME_TYPE, SoundDetailKind, Source, SpeakerMap, VolumeDisplay, WEB_SOUND_MODE_AREA,
-    WEB_SOUND_MODE_LIST_TYPE, XmlElement, app_command_request, device_services_request,
-    input_defaults_request, parse_app_command_response, parse_audyssey_setup, parse_device_info,
-    parse_device_services, parse_dirac_slots, parse_input_setup, parse_receiver_names,
-    parse_sound_detail_availability, parse_speaker_map, parse_status_lite,
-    parse_web_sound_mode_list, parse_xml_tree, receiver_names_request,
+    MAXIMUM_APP_COMMANDS_PER_REQUEST, NowPlaying, OverviewArea, OverviewPage, ReceiverNames,
+    SOUND_DETAIL_AVAILABILITY, SOURCE_RENAME_TYPE, SoundDetailKind, Source, SpeakerMap,
+    VolumeDisplay, WEB_SOUND_MODE_AREA, WEB_SOUND_MODE_LIST_TYPE, XmlElement, app_command_request,
+    device_services_request, input_defaults_request, parse_app_command_response,
+    parse_audyssey_setup, parse_device_info, parse_device_services, parse_dirac_slots,
+    parse_input_setup, parse_receiver_names, parse_sound_detail_availability, parse_speaker_map,
+    parse_status_lite, parse_web_sound_mode_list, parse_xml_tree, receiver_names_request,
     sound_detail_availability_requests, web_sound_mode_category_query, web_sound_mode_entry_query,
 };
 use tokio::sync::{Mutex, MutexGuard, OnceCell, mpsc, watch};
@@ -168,6 +168,11 @@ impl Auxiliary {
     pub(crate) async fn read_audyssey_calibrated(&self) -> Result<bool, Error> {
         let body = self.read_setup_page(AUDYSSEY_AREA, AUDYSSEY_KIND).await?;
         Ok(parse_audyssey_setup(&body)?)
+    }
+
+    /// One page of the receiver's overview.
+    pub(crate) async fn read_overview(&self, _area: OverviewArea) -> Result<OverviewPage, Error> {
+        Err(Error::Unsupported("the overview is not read".to_owned()))
     }
 
     async fn read_setup_page(&self, area: &str, kind: u16) -> Result<String, Error> {
@@ -634,6 +639,23 @@ mod tests {
             .expect("task")
             .expect("read after the queue emptied");
         assert_eq!(elements.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_overview_read_waits_for_an_empty_telnet_queue() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let harness = harness(&receiver);
+        harness.queue_load.send_replace(QueueLoad::Sending);
+        let auxiliary = Arc::clone(&harness.auxiliary);
+        let read = tokio::spawn(async move { auxiliary.read_overview(OverviewArea::Audio).await });
+        tokio::time::sleep(SETTLE).await;
+        assert!(
+            !read.is_finished(),
+            "read started while commands were queued"
+        );
+        harness.queue_load.send_replace(QueueLoad::Empty);
+        let page = read.await.expect("task");
+        assert!(page.is_ok(), "{page:?}");
     }
 
     #[tokio::test]
