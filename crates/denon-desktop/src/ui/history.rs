@@ -6,15 +6,13 @@ use eframe::egui::{
 };
 
 use super::header::{Answer, Question, confirm};
+use super::widgets::{DIALOG_SCREEN_GAP, SECTION_GAP};
 use crate::model::history::HistoryRow;
 use crate::text::{Language, Text, tr};
 
 const MODAL_ID: &str = "history";
 const UNDO_CONFIRMATION_ID: &str = "history-undo-confirmation";
 const MODAL_WIDTH: f32 = 560.0;
-/// Room kept between the window's frame and the edge of the app window.
-const SCREEN_GAP: f32 = 8.0;
-const SECTION_GAP: f32 = 12.0;
 /// The list never shrinks below a few rows, also in the smallest window.
 const LIST_MINIMUM_HEIGHT: f32 = 120.0;
 
@@ -38,7 +36,7 @@ pub fn show(
     let frame = Frame::popup(&ctx.global_style());
     let room = ctx.content_rect().size()
         - frame.total_margin().sum()
-        - egui::Vec2::splat(2.0 * SCREEN_GAP);
+        - egui::Vec2::splat(2.0 * DIALOG_SCREEN_GAP);
     let modal = Modal::new(Id::unique(MODAL_ID))
         .frame(frame)
         .show(ctx, |ui| {

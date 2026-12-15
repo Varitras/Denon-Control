@@ -303,7 +303,7 @@ texts! {
     InputsName => ("Name", "Name"),
     InputsHdmi => ("HDMI", "HDMI"),
     InputsDigital => ("Digital", "Digital"),
-    InputsAnalog => ("Analog", "Analog"),
+    InputsAnalog => ("Analog", "Analogue"),
     InputsMode => ("Eingangsmodus", "Input mode"),
     InputsShow => ("Anzeigen", "Show"),
     InputsLevel => ("Pegel", "Level"),
@@ -512,7 +512,7 @@ texts! {
     QueueUnread => ("Die Warteschlange konnte nicht gelesen werden.", "The queue could not be read."),
     QueueStale => ("Die Warteschlange ist eventuell veraltet – erst neu lesen.", "The queue may be out of date – read it again first."),
     QueueReadAgain => ("Neu lesen", "Read again"),
-    QueueSave => ("Speichern …", "Save…"),
+    QueueSave => ("Speichern…", "Save…"),
     QueueSaveName => ("Name der Playlist", "Playlist name"),
     QueueSaveConfirm => ("Speichern", "Save"),
     QueueClear => ("Leeren", "Clear"),
@@ -771,6 +771,27 @@ mod tests {
         assert!(german.ends_with("zurücknehmen"), "{german:?}");
         let english = tr(Language::English, Text::HistoryReasonSleepRunning);
         assert!(english.ends_with("taken back"), "{english:?}");
+    }
+
+    /// "Speichern…" was the one text of 25 with a space before its ellipsis.
+    #[test]
+    fn no_text_has_a_space_before_its_ellipsis() {
+        for language in Language::ALL {
+            for text in Text::ALL {
+                let words = tr(language, text);
+                assert!(!words.contains(" \u{2026}"), "{text:?} in {language:?}");
+            }
+        }
+    }
+
+    /// The Inputs window said "Analog" where the input mode of the same connector says
+    /// "Analogue"; English spells British throughout.
+    #[test]
+    fn the_analog_connector_is_spelled_like_the_analog_input_mode() {
+        assert_eq!(
+            tr(Language::English, Text::InputsAnalog),
+            tr(Language::English, Text::Analog)
+        );
     }
 
     #[test]

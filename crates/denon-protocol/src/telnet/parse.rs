@@ -834,3 +834,56 @@ fn device_info(value: &str) -> Option<StateChange> {
         version: entry.to_owned(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::ReceiverState;
+
+    /// Every family the parser knows, so a new rule is fuzzed without being listed here.
+    fn known_prefixes() -> Vec<&'static str> {
+        rule_prefixes()
+            .chain(IGNORED_FAMILIES.iter().map(|(family, _)| *family))
+            .collect()
+    }
+
+    /// Numbers at the edges of the integer widths: a sign-carrying number reached a plain
+    /// subtraction that overflowed at the bottom of its range, which random text almost never
+    /// produces.
+    fn number() -> impl Strategy<Value = String> {
+        prop_oneof![
+            any::<i16>().prop_map(|number| number.to_string()),
+            any::<i32>().prop_map(|number| format!("{number:+}")),
+            prop_oneof![
+                Just(i16::from(i8::MIN)),
+                Just(i16::from(i8::MAX)),
+                Just(i16::MIN)
+            ]
+            .prop_map(|number| format!("{number:03}")),
+        ]
+    }
+
+    /// What follows a prefix: text, a bare number, or a source key and a number as the per-source
+    /// lines carry them (`SSSLVCD 50`).
+    fn value() -> impl Strategy<Value = String> {
+        prop_oneof![
+            r"\PC{0,20}",
+            number(),
+            (r"[A-Z0-9/]{1,6}", number()).prop_map(|(key, number)| format!("{key} {number}")),
+        ]
+    }
+
+    proptest! {
+        /// Every case tries its value behind every prefix, so each rule sees all of them rather
+        /// than the few a random pick of one prefix per case would give it.
+        #[test]
+        fn known_prefixes_with_arbitrary_values_never_panic(value in value()) {
+            for prefix in known_prefixes() {
+                let mut state = ReceiverState::default();
+                state.apply(parse_line(format!("{prefix}{value}").as_bytes()));
+            }
+        }
+    }
+}

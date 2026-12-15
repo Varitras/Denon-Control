@@ -5,7 +5,7 @@ use denon_core::{HistoryKind, LibraryPage, LibrarySection, is_heos_source};
 use eframe::egui::{Button, Context, Id, Modal, ScrollArea, Ui};
 
 use super::header::{Answer, Question, confirm as ask};
-use super::widgets::{dialog_notice, notice_line};
+use super::widgets::{SECTION_GAP, STANDARD_MODAL_MINIMUM_WIDTH, dialog_notice, notice_line};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::library::{LibraryClick, LibraryFailure, LibraryQuestion, LibraryView};
@@ -15,10 +15,8 @@ use crate::text::{Language, Text, tr};
 const MODAL_ID: &str = "heos-library";
 const SWITCH_CONFIRMATION_ID: &str = "heos-library-switch";
 const REMOVE_CONFIRMATION_ID: &str = "heos-library-remove";
-const MODAL_MINIMUM_WIDTH: f32 = 420.0;
 /// Up to 100 entries do not fit the window; the list scrolls.
 pub(super) const LIST_MAXIMUM_HEIGHT: f32 = 420.0;
-const SECTION_GAP: f32 = 12.0;
 
 const MAIN_TABS: [(Text, LibrarySection); 3] = [
     (Text::LibraryFavourites, LibrarySection::Favourites),
@@ -54,7 +52,7 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> LibraryRe
     // The session keeps only the tab last asked for, so the other one is `None`.
     let sources_shown = model.library.is_none() && model.sources.is_some();
     let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
-        ui.set_min_width(MODAL_MINIMUM_WIDTH);
+        ui.set_min_width(STANDARD_MODAL_MINIMUM_WIDTH);
         ui.strong(&model.name);
         if let Some(reason) = model.unavailable_reason() {
             notice_line(ui, tr(language, reason));

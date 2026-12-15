@@ -8365,7 +8365,7 @@ fn without_the_pages_the_reported_connectors_are_shown() {
 #[test]
 fn connectors_are_written_out() {
     for (language, hdmi, digital, analog) in [
-        (Language::English, "HDMI 6", "Optical 1", "Analog 1"),
+        (Language::English, "HDMI 6", "Optical 1", "Analogue 1"),
         (Language::German, "HDMI 6", "Optisch 1", "Analog 1"),
     ] {
         let folder = tempfile::tempdir().expect("temporary folder");

@@ -8,6 +8,7 @@ use crate::xml_tree::{XmlElement, parse_xml_tree};
 const DIRAC_FUNCTION: &str = "DiracLive";
 const AUDYSSEY_FUNCTION: &str = "Audyssey";
 const COMMAND_PREFIXES: [&str; 2] = ["Get", "Set"];
+const ZONES_WITH_ZONE2: u8 = 2;
 
 /// What a receiver reports about itself in `Deviceinfo.xml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +25,13 @@ pub struct Capabilities {
     pub sources: Vec<String>,
     /// From `MaxQuickSelect`; `None` when the device info names none.
     pub quick_select_slots: Option<u8>,
+}
+
+impl Capabilities {
+    /// Whether the receiver has a second zone, by the zone count its device info reports.
+    pub fn has_zone2(&self) -> bool {
+        self.zones >= ZONES_WITH_ZONE2
+    }
 }
 
 fn required_text<'tree>(root: &'tree XmlElement, name: &str) -> Result<&'tree str, ProtocolError> {
@@ -94,4 +102,29 @@ pub fn parse_device_info(xml: &str) -> Result<Capabilities, ProtocolError> {
             .and_then(|element| element.text.as_deref())
             .and_then(|text| text.trim().parse().ok()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_zones(zones: u8) -> Capabilities {
+        Capabilities {
+            model: "Test".to_owned(),
+            mac: None,
+            zones,
+            has_dirac: false,
+            has_audyssey: false,
+            maximum_volume: None,
+            supported_commands: BTreeSet::new(),
+            sources: Vec::new(),
+            quick_select_slots: None,
+        }
+    }
+
+    #[test]
+    fn only_a_receiver_with_two_zones_has_zone2() {
+        assert!(!with_zones(1).has_zone2());
+        assert!(with_zones(2).has_zone2());
+    }
 }

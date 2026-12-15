@@ -7,9 +7,9 @@ use std::io::{self, Write};
 const REPLACEMENT: char = '?';
 
 /// Writes through to `W` with every control character (C0, DEL and the 8-bit C1 set) except
-/// line feed and tab replaced. JSON output is unchanged: serialisation escapes control
-/// characters already. Formatting hands over whole strings, so no character is split across
-/// two writes.
+/// line feed and tab replaced. JSON output goes through here too: serialisation escapes C0
+/// control characters itself, but DEL and the C1 set reach this writer raw and become `?`.
+/// Formatting hands over whole strings, so no character is split across two writes.
 pub struct Printable<W>(pub W);
 
 impl<W: Write> Write for Printable<W> {
@@ -49,5 +49,12 @@ mod tests {
             .write_all("Ä\tb\n\u{1b}[2J\r\u{7f}\u{9b}".as_bytes())
             .unwrap();
         assert_eq!(String::from_utf8(written).unwrap(), "Ä\tb\n?[2J???");
+    }
+
+    #[test]
+    fn json_keeps_its_escapes_and_loses_del_and_c1() {
+        let mut written = Vec::new();
+        serde_json::to_writer(Printable(&mut written), &"a\u{1b}b\u{7f}c\u{9b}d").unwrap();
+        assert_eq!(String::from_utf8(written).unwrap(), "\"a\\u001bb?c?d\"");
     }
 }

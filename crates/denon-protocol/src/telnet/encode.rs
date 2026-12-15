@@ -43,7 +43,6 @@ const HDMI_VALUE_NOT_MEASURED: &str = "the receiver's set for this HDMI value wa
 const HDMI_SOURCE_READ_ONLY: &str = "this source's HDMI settings are only read";
 
 const FORBIDDEN_FRAGMENTS: &[&str] = &["CVZRL", "MEMORY", "formiPhoneApp", "\r", "\n"];
-const ZONES_WITH_ZONE2: u8 = 2;
 
 /// The receiver operates bass and treble only within -6..+6 dB (`44`-`56`).
 pub const BASS_TREBLE_DECIBELS: RangeInclusive<i8> = -6..=6;
@@ -91,7 +90,7 @@ impl Requirement {
         let capabilities = capabilities.ok_or_else(|| unsupported(CAPABILITIES_UNKNOWN))?;
         let (available, reason) = match self {
             Self::Dirac => (capabilities.has_dirac, NO_DIRAC),
-            Self::Zone2 => (capabilities.zones >= ZONES_WITH_ZONE2, NO_ZONE2),
+            Self::Zone2 => (capabilities.has_zone2(), NO_ZONE2),
         };
         if !available {
             return Err(unsupported(reason));

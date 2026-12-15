@@ -4,16 +4,13 @@
 
 use eframe::egui::{Button, Checkbox, Context, Id, Modal, Spinner, TextEdit, Ui};
 
-use super::widgets::{check_box, text_field};
+use super::widgets::{SECTION_GAP, STANDARD_MODAL_MINIMUM_WIDTH, check_box, text_field};
 use crate::text::{Language, Text, tr};
 
-const SECTION_GAP: f32 = 12.0;
 const ADDRESS_FIELD_WIDTH: f32 = 220.0;
 const LIST_SCOPE: &str = "discovery-list";
 const ADDRESS_SCOPE: &str = "discovery-address";
 const MODAL_ID: &str = "receiver-search";
-/// The modal is as wide as its content, which changes with the stage; this keeps it steady.
-const MODAL_MINIMUM_WIDTH: f32 = 420.0;
 
 /// What the section shows; the app decides, this module only draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,7 +106,7 @@ pub fn modal(
     address: &mut String,
 ) -> Vec<DiscoveryAction> {
     let modal = Modal::new(Id::unique(MODAL_ID)).show(ctx, |ui| {
-        ui.set_min_width(MODAL_MINIMUM_WIDTH);
+        ui.set_min_width(STANDARD_MODAL_MINIMUM_WIDTH);
         let mut actions = show(ui, language, view, address);
         if ui.button(tr(language, Text::Close)).clicked() {
             actions.push(DiscoveryAction::Close);

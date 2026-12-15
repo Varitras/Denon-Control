@@ -1,4 +1,6 @@
 use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
 
 use cargo_metadata::{DependencyKind, MetadataCommand, Package, PackageId};
 
@@ -197,5 +199,50 @@ fn no_crate_takes_its_version_from_cargo() {
     assert!(
         offenders.is_empty(),
         "use env!(\"APP_VERSION\") from build.rs instead of {PACKAGE_VERSION_VARIABLE}: {offenders:?}"
+    );
+}
+
+const ZONE_COUNT_COMPARISON: &str = "zones >=";
+const ZONE_RULE_OWNER: &str = "capabilities.rs";
+
+/// The rule "the receiver has a zone 2" lives in `Capabilities::has_zone2`; a copy of its
+/// comparison in another crate would drift from it.
+#[test]
+fn only_capabilities_compares_the_zone_count() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates directory");
+    let mut offenders = Vec::new();
+    let mut pending = vec![crates.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory)
+            .expect("readable directory")
+            .flatten()
+        {
+            let path = entry.path();
+            let name = entry.file_name();
+            if path.is_dir() && name != "target" {
+                pending.push(path);
+                continue;
+            }
+            let is_source = path.extension().is_some_and(|extension| extension == "rs")
+                // Below `crates` only: the checkout itself may lie in a folder named `src`.
+                && path
+                    .strip_prefix(crates)
+                    .expect("below the crates directory")
+                    .components()
+                    .any(|component| component.as_os_str() == "src");
+            if !is_source || name == ZONE_RULE_OWNER {
+                continue;
+            }
+            let text = fs::read_to_string(&path).expect("readable source");
+            if text.contains(ZONE_COUNT_COMPARISON) {
+                offenders.push(path.display().to_string());
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "use Capabilities::has_zone2 instead: {offenders:?}"
     );
 }

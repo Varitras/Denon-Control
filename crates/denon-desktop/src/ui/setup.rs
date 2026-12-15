@@ -4,9 +4,9 @@
 use eframe::egui::{Button, CollapsingHeader, Spinner, Ui};
 
 use super::discovery::{self, DiscoveryAction, DiscoveryView, Stage};
+use super::widgets::SECTION_GAP;
 use crate::text::{Language, Text, tr};
 
-const SECTION_GAP: f32 = 12.0;
 const ADDRESS_SECTION: &str = "setup-address";
 
 /// Draws the screen. `address` is the text of the address field, kept by the caller.

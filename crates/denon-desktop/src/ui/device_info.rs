@@ -1,10 +1,11 @@
-//! The device menu's "Device info": what identifies the receiver and how its volume is limited
+//! The device info window (a header button, or the device menu when the header has no room): what
+//! identifies the receiver and how its volume is limited
 //! and displayed. Shows the model only; nothing here sends.
 
 use denon_core::{VolumeDisplay, Zone};
 use eframe::egui::{Context, Id, Modal};
 
-use super::widgets::{UNKNOWN_VALUE, value_row};
+use super::widgets::{SECTION_GAP, UNKNOWN_VALUE, value_row};
 use crate::appearance::VolumeScale;
 use crate::model::device::DeviceModel;
 use crate::text::{Language, Text, tr, volume};
@@ -12,7 +13,6 @@ use crate::text::{Language, Text, tr, volume};
 const MODAL_ID: &str = "device-info";
 /// A modal is as wide as its content; this keeps label and value apart.
 const MODAL_MINIMUM_WIDTH: f32 = 380.0;
-const SECTION_GAP: f32 = 12.0;
 
 fn volume_display_text(language: Language, display: Option<VolumeDisplay>) -> &'static str {
     match display {

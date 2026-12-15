@@ -49,6 +49,13 @@ pub const COMBO_WIDTH: f32 = 170.0;
 pub const UNKNOWN_VALUE: &str = "–";
 /// Space between cards in a column.
 pub const CARD_GAP: f32 = 9.0;
+/// Space between the sections of a dialog.
+pub const SECTION_GAP: f32 = 12.0;
+/// Room a dialog keeps between its frame and the edge of the app window.
+pub const DIALOG_SCREEN_GAP: f32 = 8.0;
+/// Narrowest the dialogs without a width of their own are; it keeps them steady while their
+/// content changes.
+pub const STANDARD_MODAL_MINIMUM_WIDTH: f32 = 420.0;
 
 /// A single-line text field whose focus outline stays visible whatever the accent.
 pub fn text_field(ui: &mut Ui, field: TextEdit<'_>) -> Response {

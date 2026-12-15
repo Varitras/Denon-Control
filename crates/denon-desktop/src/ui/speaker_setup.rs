@@ -1,4 +1,5 @@
-//! The device menu's "Speaker setup": configuration, level and distance per present speaker,
+//! The speaker setup window (a header button, or the device menu when the header has no room):
+//! configuration, level and distance per present speaker,
 //! crossovers and the tactile transducer, read on demand and set over Telnet. Shows the model
 //! and reports actions; the rows come from `model::speaker_setup`.
 
@@ -9,8 +10,8 @@ use denon_core::{
 use eframe::egui::{Context, Id, Label, Modal, ScrollArea, Ui};
 
 use super::widgets::{
-    StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice, limited_stepper_row, notice_line,
-    section_label, value_row,
+    SECTION_GAP, StepperLimits, UNKNOWN_VALUE, combo_row, dialog_notice, limited_stepper_row,
+    notice_line, section_label, value_row,
 };
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
@@ -25,7 +26,6 @@ const MODAL_ID: &str = "speaker-setup";
 const MODAL_MINIMUM_WIDTH: f32 = 460.0;
 /// Up to 34 speakers with two rows each do not fit the window; the list scrolls.
 const LIST_MAXIMUM_HEIGHT: f32 = 520.0;
-const SECTION_GAP: f32 = 12.0;
 
 /// What the dialog reports for one frame.
 pub struct SpeakerSetupResponse {

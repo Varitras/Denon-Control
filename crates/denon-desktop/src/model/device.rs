@@ -38,8 +38,6 @@ use super::throttle::VolumeThrottle;
 use crate::appearance::VolumeScale;
 use crate::text::{Language, Text, tr};
 
-/// Zone 2 exists on receivers that report at least this many zones.
-const ZONES_WITH_ZONE2: u8 = 2;
 /// A HEOS request on a one-shot link waits for up to three HEOS replies (the player list, now
 /// playing before a skip, the command), each bounded by the core's reply deadline. A library
 /// request may first wait for the source switch's confirmation, which `PENDING_TIMEOUT_SECONDS`
@@ -106,7 +104,7 @@ impl Notice {
     }
 }
 
-/// The speaker setup read the device menu asked for; the values arrive in the receiver state,
+/// The speaker setup read that was asked for; the values arrive in the receiver state,
 /// this holds what only the Web Control distances page tells.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpeakerSetupDetails {
@@ -123,7 +121,7 @@ pub enum InputSetupDetails {
     Failed,
 }
 
-/// The Dirac slot read the device menu asked for.
+/// The Dirac slot read that was asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiracDetails {
     Reading,
@@ -655,7 +653,7 @@ impl DeviceModel {
             Zone::Zone2 => self
                 .capabilities
                 .as_ref()
-                .is_some_and(|capabilities| capabilities.zones >= ZONES_WITH_ZONE2),
+                .is_some_and(|capabilities| capabilities.has_zone2()),
         }
     }
 
@@ -771,15 +769,22 @@ impl DeviceModel {
         self.state
             .audio
             .dirac_slots
-            .iter()
-            .map(|(index, slot)| {
-                let name = slot.name.as_deref().filter(|name| !name.is_empty());
-                (
-                    *index,
-                    name.map_or_else(|| index.to_string(), str::to_owned),
-                )
-            })
+            .keys()
+            .map(|index| (*index, self.dirac_slot_name(*index)))
             .collect()
+    }
+
+    /// The name the receiver reports for a Dirac slot, its number when it has none. The history
+    /// words a slot the same way.
+    pub fn dirac_slot_name(&self, slot: u8) -> String {
+        let name = self
+            .state
+            .audio
+            .dirac_slots
+            .get(&slot)
+            .and_then(|state| state.name.as_deref())
+            .filter(|name| !name.is_empty());
+        name.map_or_else(|| slot.to_string(), str::to_owned)
     }
 
     /// Call whenever time has passed. Marks requests nobody answered as unconfirmed and returns
@@ -1972,6 +1977,8 @@ const OTHER_MODES: &[KnownSoundMode] = &[
     KnownSoundMode::MpegH,
 ];
 
+/// Every known sound mode in its picker group, exactly once; the menu view sorts the receiver's
+/// entries by it.
 const SOUND_MODE_GROUPS: &[SoundModeGroup] = &[
     (Text::SoundGroupStereo, STEREO_MODES),
     (Text::SoundGroupDolby, DOLBY_MODES),
@@ -2016,12 +2023,6 @@ pub fn sound_mode_menu_view(
     }
     groups.retain(|(_, choices)| !choices.is_empty());
     groups
-}
-
-/// Every known sound mode in its picker group, exactly once; the menu view sorts the receiver's
-/// entries by it.
-pub fn sound_mode_groups() -> &'static [(Text, &'static [KnownSoundMode])] {
-    SOUND_MODE_GROUPS
 }
 
 /// The picker's list without the receiver's menu: only the modes it takes as a direct set, since
@@ -3029,7 +3030,7 @@ mod tests {
     #[test]
     fn upmixers_and_multi_channel_stereo_sit_with_their_family() {
         let group_of = |mode: KnownSoundMode| {
-            sound_mode_groups()
+            SOUND_MODE_GROUPS
                 .iter()
                 .find(|(_, modes)| modes.contains(&mode))
                 .map(|(group, _)| *group)
@@ -3310,7 +3311,7 @@ mod tests {
 
     #[test]
     fn every_sound_mode_is_in_exactly_one_group() {
-        let grouped: Vec<KnownSoundMode> = sound_mode_groups()
+        let grouped: Vec<KnownSoundMode> = SOUND_MODE_GROUPS
             .iter()
             .flat_map(|(_, modes)| modes.iter().copied())
             .collect();
@@ -5052,6 +5053,46 @@ mod tests {
         assert_undo_blocked(&model, entry, "another source now");
     }
 
+    fn name_dirac_slot(model: &mut DeviceModel, slot: u8, name: &str) {
+        model.state.audio.dirac_slots.insert(
+            slot,
+            denon_core::DiracSlotState {
+                name: Some(name.to_owned()),
+                ..Default::default()
+            },
+        );
+    }
+
+    /// The dashboard lists a Dirac slot by the name the receiver reports, so the history says
+    /// the same words for it, in the row and in the undo question.
+    #[test]
+    fn history_names_a_dirac_slot_like_the_dashboard() {
+        let mut model = online_model();
+        name_dirac_slot(&mut model, 1, "Movie");
+        name_dirac_slot(&mut model, 2, "Music");
+        model.state.audio.dirac_slots.insert(3, Default::default());
+        let entry = dirac_change_on(&mut model, tv(), None, Some(1), 1.0);
+        let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+        assert_eq!(rows[0].values, "Dirac off \u{2192} Movie");
+
+        model.state.audio.dirac_active_slot = Some(Some(2));
+        let UndoPlan::Ask { lines, .. } = plan(&model, entry, true) else {
+            panic!("a slot changed since is asked about");
+        };
+        assert!(
+            lines[0].contains("Music") && lines[0].contains("Movie"),
+            "{lines:?}"
+        );
+
+        dirac_change_on(&mut model, blu_ray(), Some(1), Some(3), 2.0);
+        let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+        let row = &rows[0];
+        assert_eq!(
+            row.values, "Movie \u{2192} 3",
+            "an unnamed slot keeps its number"
+        );
+    }
+
     /// A source that is not known cannot be told from the one the change was made on.
     #[test]
     fn undo_of_a_dirac_slot_with_an_unknown_source_is_blocked() {
@@ -5587,8 +5628,8 @@ mod tests {
         analog_connector_removal(&mut model, denon_core::SourceInputMode::Hdmi);
         let row = first_row(&model, Language::English);
         assert!(row.details.is_empty(), "{:?}", row.details);
-        assert_eq!(row.label, "Analog (AUX2)");
-        assert_eq!(row.values, "Analog 4 → None");
+        assert_eq!(row.label, "Analogue (AUX2)");
+        assert_eq!(row.values, "Analogue 4 → None");
         assert!(row.undo.is_ok(), "{row:?}");
     }
 

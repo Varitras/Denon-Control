@@ -9,7 +9,6 @@ use super::layout::{
 };
 
 const UNREACHABLE: &str = "unreachable";
-const TWO_ZONES: u8 = 2;
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ZoneReport {
@@ -64,7 +63,7 @@ impl StatusReport {
         let has_zone2 = snapshot
             .capabilities
             .as_ref()
-            .is_some_and(|capabilities| capabilities.zones >= TWO_ZONES);
+            .is_some_and(|capabilities| capabilities.has_zone2());
         Self {
             device: device.to_owned(),
             connection: connection_name(snapshot.connection).to_owned(),
