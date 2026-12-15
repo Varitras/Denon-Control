@@ -5620,6 +5620,63 @@ mod tests {
         assert!(model.history().entry(id).expect("kept").undone);
     }
 
+    /// The undo of an analog connector's removal, with the connector just confirmed and the mode
+    /// set by hand still reported.
+    fn undo_with_the_connector_confirmed() -> (DeviceModel, u64) {
+        use denon_core::{Connector, SourceInputMode};
+        let mut model = online_model();
+        let id = analog_connector_removal(&mut model, SourceInputMode::Hdmi);
+        answer_source_setup_read(&mut model);
+        let UndoPlan::Send(actions) = plan(&model, id, true) else {
+            panic!("nothing changed since the removal");
+        };
+        let decided = model.undo_decided(id);
+        let request = model
+            .start_undo(id, actions, decided, 6.0, CLOCK, false)
+            .and_then(|outcome| outcome.request())
+            .expect("the connector goes back");
+        report_aux2_analog(&mut model, Connector::Analog(4), SourceInputMode::Hdmi);
+        model.on_result(request, Ok(()));
+        (model, id)
+    }
+
+    /// The receiver resets the mode to automatic only after the connector's echo (17-147 ms,
+    /// probes 2026-12-13 and 2026-12-15). Until then the old mode looked as if it still held, the
+    /// undo skipped it and the source stayed on automatic.
+    #[test]
+    fn undo_of_a_connector_removal_waits_for_the_late_mode_reset() {
+        use denon_core::{KnownSource, SourceInputMode};
+        let (mut model, id) = undo_with_the_connector_confirmed();
+
+        assert!(model.next_undo(6.1, CLOCK, false).is_none());
+        assert!(model.undo_under_way(), "the mode is still to come");
+        assert!(
+            model.next_deadline().is_some_and(|due| due <= 7.2),
+            "a frame comes even when the receiver reports nothing"
+        );
+        receiver_reports_mode(&mut model, KnownSource::Aux2, SourceInputMode::Auto);
+
+        let (request, command) = model
+            .next_undo(6.2, CLOCK, false)
+            .expect("the mode set by hand goes out");
+        assert!(format!("{command:?}").contains("Hdmi"), "{command:?}");
+        receiver_reports_mode(&mut model, KnownSource::Aux2, SourceInputMode::Hdmi);
+        model.on_result(request, Ok(()));
+        assert!(model.next_undo(6.3, CLOCK, false).is_none());
+        assert!(!model.undo_under_way());
+        assert!(model.history().entry(id).expect("kept").undone);
+    }
+
+    /// A receiver that leaves the mode alone does not hold the undo up for good.
+    #[test]
+    fn undo_of_a_connector_removal_ends_without_a_mode_reset() {
+        let (mut model, id) = undo_with_the_connector_confirmed();
+        assert!(model.next_undo(6.1, CLOCK, false).is_none());
+        assert!(model.next_undo(7.2, CLOCK, false).is_none(), "already held");
+        assert!(!model.undo_under_way());
+        assert!(model.history().entry(id).expect("kept").undone);
+    }
+
     /// The mode kept for the undo did not move, yet the row counted it as a second change and
     /// listed it as "HDMI → HDMI".
     #[test]
