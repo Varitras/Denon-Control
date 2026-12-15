@@ -5052,6 +5052,43 @@ mod tests {
         assert_undo_blocked(&model, entry, "another source now");
     }
 
+    fn name_dirac_slot(model: &mut DeviceModel, slot: u8, name: &str) {
+        model.state.audio.dirac_slots.insert(
+            slot,
+            denon_core::DiracSlotState {
+                name: Some(name.to_owned()),
+                ..Default::default()
+            },
+        );
+    }
+
+    /// The dashboard lists a Dirac slot by the name the receiver reports, so the history says
+    /// the same words for it, in the row and in the undo question.
+    #[test]
+    fn history_names_a_dirac_slot_like_the_dashboard() {
+        let mut model = online_model();
+        name_dirac_slot(&mut model, 1, "Movie");
+        name_dirac_slot(&mut model, 2, "Music");
+        model.state.audio.dirac_slots.insert(3, Default::default());
+        let entry = dirac_change_on(&mut model, tv(), None, Some(1), 1.0);
+        let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+        assert_eq!(rows[0].values, "Dirac off \u{2192} Movie");
+
+        model.state.audio.dirac_active_slot = Some(Some(2));
+        let UndoPlan::Ask { lines, .. } = plan(&model, entry, true) else {
+            panic!("a slot changed since is asked about");
+        };
+        assert!(
+            lines[0].contains("Music") && lines[0].contains("Movie"),
+            "{lines:?}"
+        );
+
+        let entry = dirac_change_on(&mut model, tv(), Some(1), Some(3), 2.0);
+        let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+        let row = rows.iter().find(|row| row.id == entry).unwrap();
+        assert_eq!(row.values, "Movie \u{2192} 3", "an unnamed slot keeps its number");
+    }
+
     /// A source that is not known cannot be told from the one the change was made on.
     #[test]
     fn undo_of_a_dirac_slot_with_an_unknown_source_is_blocked() {
