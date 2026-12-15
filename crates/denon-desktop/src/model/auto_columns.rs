@@ -4,7 +4,7 @@
 //! columns, for the eye only: the arrangement and Customise know two.
 
 use crate::model::customisation::parts_inside;
-use crate::model::layout::{ItemId, LEFT_COLUMN, Section, TabLayout, spans_columns};
+use crate::model::layout::{ItemId, LEFT_COLUMN, Section, SectionId, TabLayout, spans_columns};
 
 /// A wide window shows a tab in this many columns.
 pub const WIDE_COLUMNS: usize = 3;
@@ -99,8 +99,12 @@ fn in_pieces(mut cards: Vec<Section>) -> Vec<Section> {
     cards
 }
 
-/// Whether [`split_card`] leaves something in the card and takes something out.
+/// Whether [`split_card`] leaves something in the card and takes something out. The player stays
+/// whole: it has a second part only while something plays.
 fn can_split(card: &Section) -> bool {
+    if card.id == SectionId::NowPlaying {
+        return false;
+    }
     let own_rows = usize::from(!card.items.is_empty());
     !card.subsections.is_empty() && own_rows + card.subsections.len() > 1
 }
@@ -166,11 +170,25 @@ fn height(card: &Section) -> usize {
 /// [`height`] with the parts that are much taller than a row: three columns side by side show a
 /// wrong guess more than two.
 fn drawn_height(card: &Section) -> usize {
+    if let Some(height) = player_height(card.id) {
+        return height;
+    }
     fn extra(section: &Section) -> usize {
         let own: usize = section.items.iter().map(extra_rows).sum();
         own + section.subsections.iter().map(extra).sum::<usize>()
     }
     height(card) + extra(card)
+}
+
+/// The player's cards count as with a song on, whatever they show now: a control must not change
+/// its column because the next title is a station.
+fn player_height(id: SectionId) -> Option<usize> {
+    match id {
+        SectionId::NowPlaying => Some(10),
+        SectionId::TrackDetails => Some(6),
+        SectionId::Playback => Some(5),
+        _ => None,
+    }
 }
 
 /// How many rows more than one a part takes, measured on the drawn cards.
@@ -188,7 +206,6 @@ fn extra_rows(item: &ItemId) -> usize {
 mod tests {
     use super::*;
     use crate::model::dashboard::DashboardTab;
-    use crate::model::layout::SectionId;
 
     fn card(id: SectionId, rows: usize) -> Section {
         Section {
@@ -366,9 +383,12 @@ mod tests {
     /// A card that is only its sub-sections is not left behind empty.
     #[test]
     fn a_card_of_one_sub_section_is_not_split() {
-        let playing =
-            with_subsections(SectionId::NowPlaying, 0, vec![card(SectionId::Playback, 4)]);
-        let two = tab(vec![vec![playing], vec![card(SectionId::MainZone, 4)]]);
+        let signal = with_subsections(
+            SectionId::Signal,
+            0,
+            vec![card(SectionId::ActiveSpeakers, 4)],
+        );
+        let two = tab(vec![vec![signal], vec![card(SectionId::MainZone, 4)]]);
         assert_eq!(widen_tab(two.clone()), two);
     }
 

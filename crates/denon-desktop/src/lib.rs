@@ -37,6 +37,7 @@ use crate::model::library::LibraryQuestion;
 use crate::model::order::{back_into_card, move_part, place_part, to_other_column};
 use crate::model::remote::{self as remote_model, RemoteAvailability};
 use crate::model::sources::SourcesRead;
+use crate::model::wide_moves::WideTab;
 use crate::settings::{
     DesktopState, RECEIVER_NAMES_BY_DEFAULT, SavedWindow, StartTab, load_state, store_changes,
 };
@@ -221,6 +222,27 @@ struct PendingUndo {
 /// Ctrl+Z takes back the newest change.
 const UNDO_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 
+fn wide_tab<'a>(
+    layout: &'a [TabLayout],
+    customisation: &'a Customisation,
+    shown: DashboardTab,
+) -> WideTab<'a> {
+    WideTab {
+        layout,
+        customisation: Some(customisation),
+        shown,
+    }
+}
+
+/// Takes over a changed customisation; whether there is one.
+fn adopt(customisation: &mut Customisation, changed: Option<Customisation>) -> bool {
+    let Some(changed) = changed else {
+        return false;
+    };
+    *customisation = changed;
+    true
+}
+
 /// The "Open at start" choice, else the tab shown last.
 fn opening_tab(stored: &DesktopState) -> DashboardTab {
     match stored.start_tab {
@@ -332,11 +354,12 @@ impl Dashboard {
         let picked = layout::show(ui, model, &self.view, &mut edit, &mut actions);
         let requests = edit.requests;
         let spread = edit.spread;
+        let three_columns = edit.three_columns;
         if let Some(tab) = picked {
             self.pick_tab(tab);
         }
         if let Some(key) = &model_key {
-            let changed = self.apply_customisation(model, key, requests, spread);
+            let changed = self.apply_customisation(model, key, requests, spread, three_columns);
             // While customising, the tab being edited stays on screen.
             let settles = (changed && !self.customising) || self.settle_pending;
             if settles {
@@ -568,13 +591,15 @@ impl Dashboard {
     /// Hides, shows or collects parts for the receiver model `key`, or enters the edit mode;
     /// returns whether a part changed (then the state file is written). A hide that would leave
     /// nothing to show is refused here, where every way of hiding meets. Moves work on the
-    /// columns drawn this frame, spread over two if `spread`.
+    /// columns drawn this frame, spread over two if `spread`; with `three_columns` drawn, only moves
+    /// that show there are made.
     fn apply_customisation(
         &mut self,
         model: &DeviceModel,
         key: &str,
         requests: Vec<CustomRequest>,
         spread: bool,
+        three_columns: bool,
     ) -> bool {
         let layout = dashboard_layout(model);
         let mut changed = false;
@@ -591,6 +616,20 @@ impl Dashboard {
                     let removed = customisation.remove_from_home(&catalogue(model), &part);
                     uncollected |= removed;
                     removed
+                }
+                CustomRequest::Move {
+                    key, step, shown, ..
+                } if three_columns => {
+                    let moved = wide_tab(&layout, customisation, shown).moved(model, &key, step);
+                    adopt(customisation, moved)
+                }
+                CustomRequest::ToOtherColumn { key, shown, .. } if three_columns => {
+                    let moved = wide_tab(&layout, customisation, shown).in_other_column(&key);
+                    adopt(customisation, moved)
+                }
+                CustomRequest::BackIntoCard { key, shown } if three_columns => {
+                    let moved = wide_tab(&layout, customisation, shown).back_in_card(&key);
+                    adopt(customisation, moved)
                 }
                 CustomRequest::Move {
                     key,

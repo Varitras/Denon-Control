@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, LEFT_COLUMN, Section, SectionId, TAB_COLUMNS, TabLayout};
+use super::layout::{
+    CustomKey, LEFT_COLUMN, Section, SectionId, TAB_COLUMNS, TabLayout, parent_card,
+};
 use super::order::{detached_tab, ordered_columns, ordered_layout, section_within};
 
 /// What Home holds until the user changes it: the main zone and the speaker view.
@@ -293,6 +295,23 @@ pub fn copies_on(customisation: Option<&Customisation>, tab: DashboardTab) -> BT
         .and_then(|customisation| customisation.added.get(&CustomKey::Tab(tab).key()))
         .cloned()
         .unwrap_or_default()
+}
+
+/// The copied part that brings `key` onto `tab`: its card where that is copied whole and only the
+/// columns or the user took the sub-section out, else `key` itself.
+pub fn copied_as(
+    customisation: Option<&Customisation>,
+    tab: DashboardTab,
+    key: &CustomKey,
+) -> CustomKey {
+    let CustomKey::Section(id) = key else {
+        return key.clone();
+    };
+    let copies = copies_on(customisation, tab);
+    parent_card(*id)
+        .map(CustomKey::Section)
+        .filter(|card| copies.contains(&card.key()))
+        .unwrap_or_else(|| key.clone())
 }
 
 /// The picked parts of `section` under its title: the whole section when it is picked itself,

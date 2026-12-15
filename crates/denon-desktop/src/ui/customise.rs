@@ -11,7 +11,9 @@ use eframe::egui::{
 
 use super::theme::Tokens;
 use super::widgets::check_box;
-use crate::model::customisation::{Customisation, can_collect, can_hide, can_remove_copy};
+use crate::model::customisation::{
+    Customisation, can_collect, can_hide, can_remove_copy, copied_as,
+};
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::DeviceModel;
 use crate::model::layout::{
@@ -21,6 +23,7 @@ use crate::model::order::{
     Container, Placement, Step, accepts, accepts_column, can_change_column, can_move, container_of,
     is_detached, slot_of, spans_on,
 };
+use crate::model::wide_moves::WideTab;
 use crate::text::{Language, Text, tr};
 
 /// Hidden parts in edit mode are drawn this faint.
@@ -101,6 +104,8 @@ pub struct Edit<'a> {
     /// Whether one-column tabs are spread over two this frame (the setting and room for it), so
     /// moves work on the columns the user sees.
     pub spread: bool,
+    /// The shown tab is drawn in three columns: only moves that show there are offered.
+    pub three_columns: bool,
     /// Parts drawn although they do not apply right now (the setting to show them greyed out).
     pub unavailable: Vec<ItemId>,
     /// The slot a dragged part hovers in this frame.
@@ -172,6 +177,7 @@ impl<'a> Edit<'a> {
             move_layout: Vec::new(),
             unavailable: Vec::new(),
             spread: false,
+            three_columns: false,
             drop_target: None,
             copy_cards: BTreeSet::new(),
             copy_part: None,
@@ -360,12 +366,23 @@ impl<'a> Edit<'a> {
         !self.editing
     }
 
+    fn wide_tab(&self) -> Option<WideTab<'_>> {
+        self.three_columns.then_some(WideTab {
+            layout: &self.layout,
+            customisation: self.customisation,
+            shown: self.shown,
+        })
+    }
+
     fn moves(&self, key: &CustomKey) -> Moves {
         let Some(model) = self.model else {
             return Moves::NONE;
         };
         let skip_hidden = self.skips_hidden();
         let can = |step| {
+            if let Some(wide) = self.wide_tab() {
+                return wide.moved(model, key, step).is_some();
+            }
             can_move(
                 self.customisation,
                 model,
@@ -407,18 +424,33 @@ impl<'a> Edit<'a> {
         self.on_home || self.shown != DashboardTab::Listen || sound_copied
     }
 
+    fn offers_other_column(&self, key: &CustomKey) -> bool {
+        if let Some(wide) = self.wide_tab() {
+            return wide.in_other_column(key).is_some();
+        }
+        can_change_column(
+            self.customisation,
+            &self.move_layout,
+            self.shown,
+            key,
+            self.skips_hidden(),
+        )
+    }
+
+    fn offers_back_into_card(&self, key: &CustomKey) -> bool {
+        let shows = self
+            .wide_tab()
+            .is_none_or(|wide| wide.back_in_card(key).is_some());
+        shows && is_detached(self.customisation, &self.move_layout, self.shown, key)
+    }
+
     /// "To the other column" for cards and sub-sections, "Back into the card" for a detached one.
     fn column_entries(&mut self, ui: &mut Ui, key: &CustomKey) {
         let shown = self.shown;
         let skip_hidden = self.skips_hidden();
-        let offered = can_change_column(
-            self.customisation,
-            &self.move_layout,
-            shown,
-            key,
-            skip_hidden,
-        );
-        if offered && ui.button(tr(self.language, Text::ToOtherColumn)).clicked() {
+        if self.offers_other_column(key)
+            && ui.button(tr(self.language, Text::ToOtherColumn)).clicked()
+        {
             let key = key.clone();
             self.requests.push(CustomRequest::ToOtherColumn {
                 key,
@@ -426,7 +458,7 @@ impl<'a> Edit<'a> {
                 skip_hidden,
             });
         }
-        if is_detached(self.customisation, &self.move_layout, shown, key)
+        if self.offers_back_into_card(key)
             && ui.button(tr(self.language, Text::BackIntoCard)).clicked()
         {
             let key = key.clone();
@@ -619,7 +651,7 @@ impl<'a> Edit<'a> {
         }
         let enclosing_copy = self.copy_part.clone();
         if enclosing_copy.is_none() && self.copy_cards.contains(&key.key()) {
-            self.copy_part = Some(key.clone());
+            self.copy_part = Some(copied_as(self.customisation, self.shown, key));
         }
         self.draw_part(ui, key, checkbox, can_hide, add_contents);
         self.collected_part = enclosing;

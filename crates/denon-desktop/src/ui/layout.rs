@@ -76,8 +76,6 @@ pub fn show<'a>(
     );
     let shown = shown_tab(view.tab, &layout);
     edit.shown = shown;
-    let copies = copy_cards(&full, &layout, shown);
-    edit.copy_cards = copies;
     // Beside the tab only where the tab keeps its two columns next to the panel; changing the
     // arrangement on entering Customise would change what the user is arranging.
     let room_beside = STACK_BELOW_WIDTH + PANEL_WIDTH + ui.spacing().item_spacing.x;
@@ -104,6 +102,8 @@ pub fn show<'a>(
     } else {
         tab_layout
     };
+    edit.three_columns = tab_layout.columns.len() == WIDE_COLUMNS;
+    edit.copy_cards = copy_cards(&full, &tab_layout);
     let frame = TabFrame {
         columns: centred_columns,
         panel_below: edit.editing && !beside,
@@ -283,19 +283,22 @@ fn readable_column(
     );
 }
 
-/// The cards drawn on `shown` that do not come from that tab of the receiver's own layout:
+/// The cards drawn on the `drawn` tab that do not come from that tab of the receiver's own layout:
 /// copies added from other tabs. Home's parts are copies anyway and handled as Home's.
-fn copy_cards(full: &[TabLayout], layout: &[TabLayout], shown: DashboardTab) -> BTreeSet<String> {
+fn copy_cards(full: &[TabLayout], drawn: &TabLayout) -> BTreeSet<String> {
+    if drawn.tab == DashboardTab::Home {
+        return BTreeSet::new();
+    }
     let native: Vec<SectionId> = full
         .iter()
-        .filter(|tab| tab.tab == shown)
+        .filter(|tab| tab.tab == drawn.tab)
         .flat_map(|tab| tab.columns.iter().flatten())
         .flat_map(section_ids)
         .collect();
-    layout
+    drawn
+        .columns
         .iter()
-        .filter(|tab| tab.tab == shown && shown != DashboardTab::Home)
-        .flat_map(|tab| tab.columns.iter().flatten())
+        .flatten()
         .filter(|card| !native.contains(&card.id))
         .map(|card| CustomKey::Section(card.id).key())
         .collect()
