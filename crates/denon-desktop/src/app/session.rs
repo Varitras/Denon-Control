@@ -222,7 +222,7 @@ impl Session {
                     Ok(slots) => DiracDetails::Read(slots),
                     Err(error) => {
                         tracing::warn!(%device, %error, "Dirac slots unavailable");
-                        DiracDetails::Failed
+                        DiracDetails::from_error(&error)
                     }
                 };
                 model.dirac_details = Some(details);

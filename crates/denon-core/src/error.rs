@@ -28,6 +28,9 @@ pub enum Error {
     /// again before choosing.
     #[error("favourite moved: {0}")]
     FavouriteMoved(String),
+    /// The Dirac service answered, but without its slot list.
+    #[error("the receiver currently provides no Dirac slot details")]
+    DiracSlotsMissing,
     #[error("unreadable value: {raw:?}")]
     Unreadable { raw: String },
     #[error("malformed payload: {0}")]

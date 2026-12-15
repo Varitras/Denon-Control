@@ -260,10 +260,7 @@ async fn a_null_dirac_slot_list_is_not_a_damaged_answer() {
     let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;
     receiver.replace_dirac_slots("null".to_owned());
     let result = handle.read_dirac_slots().await;
-    assert!(
-        matches!(&result, Err(error) if !matches!(error, Error::Malformed(_))),
-        "{result:?}"
-    );
+    assert_eq!(result, Err(Error::DiracSlotsMissing));
 }
 
 #[tokio::test]

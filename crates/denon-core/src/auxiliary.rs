@@ -293,7 +293,7 @@ impl Auxiliary {
         }
         let _turn = self.take_turn().await?;
         let body = self.get_plain(self.ports.dirac, DIRAC_SLOTS_PATH).await?;
-        Ok(parse_dirac_slots(&body)?)
+        parse_dirac_slots(&body)?.ok_or(Error::DiracSlotsMissing)
     }
 
     pub(crate) async fn read_app_command(

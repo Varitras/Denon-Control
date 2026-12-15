@@ -394,6 +394,7 @@ texts! {
     HiddenSources => ("Ausgeblendet", "Hidden"),
     DiracDetails => ("Dirac-Details…", "Dirac details…"),
     DiracDetailsReading => ("Die Dirac-Daten werden gelesen…", "Reading the Dirac data…"),
+    DiracDetailsMissing => ("Der Receiver liefert Pegel und Verzögerungen gerade nicht. Versuche es später noch einmal.", "The receiver does not provide levels and delays right now. Try again later."),
     DiracDetailsUnavailable => ("Die Dirac-Daten konnten nicht gelesen werden.", "The Dirac data could not be read."),
     DiracChannel => ("Kanal", "Channel"),
     AudysseyNotCalibrated => ("Audyssey ist nicht eingemessen.", "Audyssey is not calibrated."),

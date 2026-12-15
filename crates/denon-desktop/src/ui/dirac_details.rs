@@ -2,7 +2,7 @@
 //! every Dirac slot with its filter type and the gain and
 //! delay per channel, as the receiver's Dirac service reports them. Shows the model only.
 
-use eframe::egui::{Context, Id, Modal, ScrollArea};
+use eframe::egui::{Context, Id, Modal, ScrollArea, Ui};
 
 use super::widgets::{SECTION_GAP, STANDARD_MODAL_MINIMUM_WIDTH, labelled_row, section_label};
 use crate::model::device::{DeviceModel, DiracDetails};
@@ -24,6 +24,10 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> bool {
             }
             Some(DiracDetails::Failed) => {
                 ui.label(tr(language, Text::DiracDetailsUnavailable));
+            }
+            Some(DiracDetails::Missing) => {
+                ui.label(tr(language, Text::DiracDetailsMissing));
+                known_slots(ui, model);
             }
             Some(DiracDetails::Read(slots)) => {
                 ScrollArea::vertical()
@@ -54,4 +58,16 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> bool {
         ui.button(tr(language, Text::Close)).clicked()
     });
     modal.inner || modal.should_close()
+}
+
+/// Name and filter type also arrive over Telnet, so they can be shown without the Dirac service.
+fn known_slots(ui: &mut Ui, model: &DeviceModel) {
+    for (index, name) in model.dirac_slots() {
+        ui.add_space(SECTION_GAP);
+        section_label(ui, &name);
+        let slot = model.state.audio.dirac_slots.get(&index);
+        if let Some(filter_type) = slot.and_then(|slot| slot.filter_type.as_deref()) {
+            ui.label(filter_type);
+        }
+    }
 }

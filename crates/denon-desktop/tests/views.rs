@@ -1925,6 +1925,32 @@ fn dirac_details_are_requested_and_shown() {
 }
 
 #[test]
+fn missing_dirac_details_still_show_the_known_slots() {
+    let mut living_room = living_room();
+    living_room.state.audio.dirac_slots = BTreeMap::from([(
+        1,
+        DiracSlotState {
+            name: Some("Evening".to_owned()),
+            filter_loaded: Some(true),
+            filter_type: Some("Example Filter".to_owned()),
+        },
+    )]);
+    let mut harness = harness(vec![living_room], WIDE);
+    harness.get_by_label(english(Text::DiracDetails)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("Example Filter").is_none());
+    harness.state_mut().devices[0].dirac_details = Some(DiracDetails::Missing);
+    harness.run_steps(SETTLE_FRAMES);
+    for label in [
+        english(Text::DiracDetailsMissing),
+        "Evening",
+        "Example Filter",
+    ] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+}
+
+#[test]
 fn audyssey_values_say_when_audyssey_is_not_calibrated() {
     let mut state = playing_state();
     state.audio.audyssey_calibrated = Some(false);

@@ -231,12 +231,24 @@ fn heos_garbage_is_rejected_without_panic() {
 
 #[test]
 fn dirac_slots_parsed() {
-    let slots = parse_dirac_slots(&fixture("dirac_slots.json")).expect("slots");
+    let slots = parse_dirac_slots(&fixture("dirac_slots.json"))
+        .expect("readable")
+        .expect("slots");
     assert_eq!(slots[0].name, "SLOT_A");
     assert_eq!(slots[0].index, 0);
     assert_eq!(slots[0].gains_delays.len(), 6);
     assert_eq!(slots[0].gains_delays[2].index, 2);
     assert!(slots[0].filter_type.contains("Dirac"));
+}
+
+#[test]
+fn a_missing_dirac_slot_list_differs_from_an_empty_and_a_damaged_one() {
+    assert_eq!(parse_dirac_slots("null"), Ok(None));
+    assert_eq!(parse_dirac_slots("[]"), Ok(Some(Vec::new())));
+    assert!(matches!(
+        parse_dirac_slots("<html>"),
+        Err(ProtocolError::Malformed { .. })
+    ));
 }
 
 #[test]

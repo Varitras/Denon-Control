@@ -126,7 +126,18 @@ pub enum InputSetupDetails {
 pub enum DiracDetails {
     Reading,
     Read(Vec<DiracSlot>),
+    /// The receiver's Dirac service answered without its slot list.
+    Missing,
     Failed,
+}
+
+impl DiracDetails {
+    pub fn from_error(error: &Error) -> Self {
+        match error {
+            Error::DiracSlotsMissing => Self::Missing,
+            _ => Self::Failed,
+        }
+    }
 }
 
 /// A sent change, kept until its answer files it in the history.
@@ -3397,6 +3408,18 @@ mod tests {
             Some(&Notice::Refused(Refusal::DeviceReported))
         );
         assert_eq!(model.state.main.volume, Some(volume(-30.0)));
+    }
+
+    #[test]
+    fn a_missing_dirac_slot_list_is_told_apart_from_a_failed_read() {
+        assert_eq!(
+            DiracDetails::from_error(&Error::DiracSlotsMissing),
+            DiracDetails::Missing
+        );
+        assert_eq!(
+            DiracDetails::from_error(&Error::Malformed("x".to_owned())),
+            DiracDetails::Failed
+        );
     }
 
     #[test]

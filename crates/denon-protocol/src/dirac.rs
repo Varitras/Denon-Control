@@ -17,7 +17,9 @@ pub struct DiracSlot {
     pub gains_delays: Vec<DiracChannel>,
 }
 
-pub fn parse_dirac_slots(json: &str) -> Result<Vec<DiracSlot>, ProtocolError> {
+/// `None` for the body `null`: the Dirac service answered without a slot list, although the
+/// receiver had calibrated slots (AVC-X3800H, 2026-12-15).
+pub fn parse_dirac_slots(json: &str) -> Result<Option<Vec<DiracSlot>>, ProtocolError> {
     serde_json::from_str(json).map_err(|error| ProtocolError::Malformed {
         reason: format!("unreadable Dirac slot list (line {})", error.line()),
     })
