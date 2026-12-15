@@ -226,7 +226,10 @@ fn only_capabilities_compares_the_zone_count() {
                 continue;
             }
             let is_source = path.extension().is_some_and(|extension| extension == "rs")
+                // Below `crates` only: the checkout itself may lie in a folder named `src`.
                 && path
+                    .strip_prefix(crates)
+                    .expect("below the crates directory")
                     .components()
                     .any(|component| component.as_os_str() == "src");
             if !is_source || name == ZONE_RULE_OWNER {

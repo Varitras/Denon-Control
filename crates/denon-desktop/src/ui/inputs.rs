@@ -1,5 +1,6 @@
-//! The Inputs window (a header button, or the device menu when the header has no room): per source the name, the connectors, the input mode, whether it
-//! is shown and its level, as a table. Edits are collected and sent with Apply. Draws the model
+//! The Inputs window (a header button, or the device menu when the header has no room): per
+//! source the name, the connectors, the input mode, whether it is shown and its level, as a
+//! table. Edits are collected and sent with Apply. Draws the model
 //! (`model::inputs`) and reports what the user asked for.
 
 use denon_core::{

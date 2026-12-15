@@ -399,8 +399,8 @@ pub enum FavouriteAction {
 
 impl ReadAction {
     /// Whether the read needs the full synchronisation instead of the quick start: the
-    /// snapshot reports the whole synchronised state, and now playing follows HEOS only once the main zone's
-    /// source is known.
+    /// snapshot reports values from the whole synchronised state, and now playing follows HEOS
+    /// only once the main zone's source is known.
     pub fn needs_full_state(&self) -> bool {
         match self {
             Self::Snapshot | Self::NowPlaying => true,

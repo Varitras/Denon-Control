@@ -303,10 +303,9 @@ pwsh ./check.ps1
 Tests against a real receiver are ignored by default and skip themselves while
 `DENON_TEST_HOST` is unset. Most only read. The ones that change a setting also need
 `DENON_TEST_ALLOW_WRITES=1` and run only against an AVC-X3800H. They put back the settings and the
-source they change, also after a failed step, and report a step they could not put back. If a test
-stops midway, for example because the connection drops, a value can stay changed, so check the
-receiver afterwards. What was playing is not put back. They share one receiver, so run them one at
-a time:
+source they change and report what they could not put back. A test that stops midway, for example
+because a read fails or the connection drops, leaves its changes in place, so check the receiver
+afterwards. What was playing is not put back. They share one receiver, so run them one at a time:
 
 ```powershell
 $env:DENON_TEST_HOST = "<receiver address>"
