@@ -38,8 +38,6 @@ use super::throttle::VolumeThrottle;
 use crate::appearance::VolumeScale;
 use crate::text::{Language, Text, tr};
 
-/// Zone 2 exists on receivers that report at least this many zones.
-const ZONES_WITH_ZONE2: u8 = 2;
 /// A HEOS request on a one-shot link waits for up to three HEOS replies (the player list, now
 /// playing before a skip, the command), each bounded by the core's reply deadline. A library
 /// request may first wait for the source switch's confirmation, which `PENDING_TIMEOUT_SECONDS`
@@ -655,7 +653,7 @@ impl DeviceModel {
             Zone::Zone2 => self
                 .capabilities
                 .as_ref()
-                .is_some_and(|capabilities| capabilities.zones >= ZONES_WITH_ZONE2),
+                .is_some_and(|capabilities| capabilities.has_zone2()),
         }
     }
 
