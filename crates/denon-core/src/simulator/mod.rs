@@ -326,6 +326,11 @@ impl SimulatedReceiver {
         self.http.replace_device_info(body);
     }
 
+    /// Serves `body` as the Dirac slot list from now on.
+    pub fn replace_dirac_slots(&self, body: String) {
+        self.http.replace_dirac_slots(body);
+    }
+
     /// The profile's `Deviceinfo.xml`.
     pub fn device_info(&self) -> &'static str {
         self.profile.fixtures().device_info
