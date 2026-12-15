@@ -331,6 +331,45 @@ fn rect_of(harness: &Harness<'_, Fixture>, label: &str) -> Rect {
     harness.get_by_label(label).rect()
 }
 
+fn volume_slider<'a>(harness: &'a Harness<'_, Fixture>) -> egui_kittest::Node<'a> {
+    harness
+        .get_all_by_role_and_label(Role::Slider, english(Text::Volume))
+        .next()
+        .expect("volume slider")
+}
+
+/// The "+" of the volume row, which stands right above the slider.
+fn louder_button(harness: &Harness<'_, Fixture>) -> Rect {
+    let slider = volume_slider(harness).rect();
+    harness
+        .get_all_by_role_and_label(Role::Button, "+")
+        .map(|button| button.rect())
+        .filter(|button| button.bottom() <= slider.top())
+        .max_by(|first, second| first.top().total_cmp(&second.top()))
+        .expect("volume row")
+}
+
+fn in_volume_row(harness: &Harness<'_, Fixture>, rect: Rect) -> bool {
+    (rect.center().y - louder_button(harness).center().y).abs() < SAME_LINE
+}
+
+/// The mute button beside the volume; the remote window has a key of the same name.
+fn mute_button<'a>(harness: &'a Harness<'_, Fixture>) -> egui_kittest::Node<'a> {
+    harness
+        .get_all_by_role_and_label(Role::Button, english(Text::Mute))
+        .find(|button| in_volume_row(harness, button.rect()))
+        .expect("mute button")
+}
+
+/// How many of the volume row's buttons can be clicked, and how many cannot.
+fn volume_buttons(harness: &Harness<'_, Fixture>) -> (usize, usize) {
+    let (disabled, enabled): (Vec<_>, Vec<_>) = harness
+        .get_all_by_role(Role::Button)
+        .filter(|button| in_volume_row(harness, button.rect()))
+        .partition(|button| button.accesskit_node().is_disabled());
+    (enabled.len(), disabled.len())
+}
+
 fn first_switch_disabled(harness: &Harness<'_, Fixture>, label: &str) -> bool {
     harness
         .get_all_by_role_and_label(Role::Switch, label)
@@ -384,7 +423,7 @@ fn standby_zone_dims_controls_but_keeps_power() {
 
     assert!(harness.query_by_label(english(Text::ZoneIsOff)).is_some());
     assert!(!first_switch_disabled(&harness, english(Text::Power)));
-    assert!(first_switch_disabled(&harness, english(Text::Mute)));
+    assert!(mute_button(&harness).accesskit_node().is_disabled());
     let slider = harness.get_by_role(Role::Slider);
     assert!(slider.accesskit_node().is_disabled());
 
@@ -758,6 +797,174 @@ fn dirac_hidden_on_model_without_dirac() {
     assert!(with.query_by_label(english(Text::DiracSlot)).is_some());
 }
 
+fn mute_switches(harness: &Harness<'_, Fixture>) -> usize {
+    harness
+        .query_all_by_role_and_label(Role::Switch, english(Text::Mute))
+        .count()
+}
+
+fn muted_state() -> ReceiverState {
+    let mut state = playing_state();
+    state.main.muted = Some(true);
+    state
+}
+
+#[test]
+fn the_volume_row_carries_mute_as_a_button() {
+    let mut harness = harness_for(playing_state());
+    let button = mute_button(&harness);
+    let rect = button.rect();
+    assert!((rect.width() - rect.height()).abs() < SAME_LINE, "{rect:?}");
+    let plus = louder_button(&harness);
+    assert!(rect.left() > plus.right(), "{rect:?} {plus:?}");
+    assert!((rect.height() - plus.height()).abs() < SAME_LINE);
+    assert_eq!(button.accesskit_node().toggled(), Some(Toggled::False));
+    assert_eq!(mute_switches(&harness), 0);
+    button.click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        take_actions(&mut harness),
+        vec![(LIVING_ROOM.to_owned(), main_mute(true))]
+    );
+}
+
+/// Muted, the volume looks quiet but still works, and a screen reader hears both.
+#[test]
+fn a_muted_zone_keeps_its_volume_usable() {
+    let mut harness = harness_for(muted_state());
+    let toggled = mute_button(&harness).accesskit_node().toggled();
+    assert_eq!(toggled, Some(Toggled::True));
+    assert_eq!(volume_buttons(&harness), (3, 0));
+    let slider = volume_slider(&harness);
+    assert!(!slider.accesskit_node().is_disabled());
+    let spoken = slider.accesskit_node().value().unwrap_or_default();
+    assert!(
+        spoken.contains("dB") && spoken.contains("muted"),
+        "{spoken}"
+    );
+    mute_button(&harness).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        take_actions(&mut harness),
+        vec![(LIVING_ROOM.to_owned(), main_mute(false))]
+    );
+}
+
+#[test]
+fn the_mute_button_works_by_keyboard() {
+    let mut harness = harness_for(playing_state());
+    mute_button(&harness).focus();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press(Key::Space);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        take_actions(&mut harness),
+        vec![(LIVING_ROOM.to_owned(), main_mute(true))]
+    );
+}
+
+#[test]
+fn zone_2_has_its_mute_button_beside_its_volume() {
+    let mut harness = harness_for_on(Text::TabZone2, playing_state());
+    assert_eq!(mute_switches(&harness), 0);
+    mute_button(&harness).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let muted = Action::Mute {
+        zone: Zone::Zone2,
+        muted: true,
+    };
+    assert_eq!(
+        take_actions(&mut harness),
+        vec![(LIVING_ROOM.to_owned(), muted)]
+    );
+}
+
+#[test]
+fn mute_without_its_volume_keeps_its_switch() {
+    let mut harness = harness_for(playing_state());
+    hide(&mut harness, &CustomKey::Item(ItemId::Volume(Zone::Main)));
+    assert_eq!(mute_switches(&harness), 1);
+}
+
+#[test]
+fn customising_shows_volume_and_mute_as_rows_of_their_own() {
+    let mut harness = harness_for(playing_state());
+    start_customising(&mut harness);
+    assert_eq!(mute_switches(&harness), 1);
+    let mute = harness
+        .get_by_role_and_label(Role::Switch, english(Text::Mute))
+        .rect();
+    assert!(!in_volume_row(&harness, mute));
+    for part in [Text::Volume, Text::Mute] {
+        let handle = handle_label(english(part));
+        assert!(harness.query_by_label(&handle).is_some(), "{part:?}");
+    }
+}
+
+/// The button keeps the menu of the part it stands for.
+#[test]
+fn the_mute_button_is_hidden_by_its_own_menu() {
+    let mut harness = harness_for(playing_state());
+    pick_from_context_menu(&mut harness, english(Text::Mute), Text::Hide);
+    assert!(harness.query_by_label(english(Text::Mute)).is_none());
+    assert!(volume_slider(&harness).rect().is_positive());
+}
+
+/// Mute and volume each added to Home on their own share a row there; the button's menu takes
+/// off mute only.
+#[test]
+fn removing_the_mute_button_from_home_keeps_the_volume() {
+    let mut harness = harness_for(playing_state());
+    collect(&mut harness, &CustomKey::Item(ItemId::Volume(Zone::Main)));
+    collect(&mut harness, &CustomKey::Item(ItemId::Mute(Zone::Main)));
+    open_tab(&mut harness, Text::TabHome);
+    pick_from_context_menu(&mut harness, english(Text::Mute), Text::RemoveFromHome);
+    assert!(harness.query_by_label(english(Text::Mute)).is_none());
+    assert!(volume_slider(&harness).rect().is_positive());
+}
+
+fn volume_stands_below_the_source(harness: &Harness<'_, Fixture>) -> bool {
+    let source = harness
+        .get_all_by_role_and_label(Role::ComboBox, english(Text::Source))
+        .next()
+        .expect("source row")
+        .rect();
+    volume_slider(harness).rect().top() > source.bottom()
+}
+
+/// A row moves past the mute part that has no row of its own: swapping with it changed nothing
+/// on screen.
+#[test]
+fn a_row_moves_past_the_mute_part_in_the_volume_row() {
+    let mut harness = harness_for(playing_state());
+    pick_from_context_menu(&mut harness, english(Text::Volume), Text::MoveDown);
+    assert!(volume_stands_below_the_source(&harness));
+
+    let mut harness = harness_for(playing_state());
+    collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
+    open_tab(&mut harness, Text::TabHome);
+    pick_from_context_menu(&mut harness, english(Text::Volume), Text::MoveDown);
+    assert!(volume_stands_below_the_source(&harness));
+}
+
+#[test]
+fn with_words_only_the_mute_button_shows_its_word() {
+    let harness = harness_with_appearance(living_room(), "labels = \"text\"");
+    let rect = mute_button(&harness).rect();
+    assert!(rect.width() > rect.height() + SAME_LINE, "{rect:?}");
+    assert!(harness.query_all_by_label(english(Text::Mute)).count() == 1);
+}
+
+#[test]
+fn a_greyed_out_mute_button_is_disabled() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    let device = device(LIVING_ROOM, 2, true, state);
+    let mut harness = harness_with_appearance(device, "show_unavailable = true");
+    open_tab(&mut harness, Text::TabZone2);
+    assert!(mute_button(&harness).accesskit_node().is_disabled());
+}
+
 #[test]
 fn pending_control_is_disabled_with_marker() {
     let mut model = living_room();
@@ -767,7 +974,12 @@ fn pending_control_is_disabled_with_marker() {
     };
     model.submit(&mute, Origin::Click, 0.0, CLOCK, false);
     let harness = harness(vec![model], WIDE);
-    assert!(first_switch_disabled(&harness, english(Text::Mute)));
+    assert!(mute_button(&harness).accesskit_node().is_disabled());
+    assert_eq!(
+        volume_buttons(&harness),
+        (2, 1),
+        "the volume can be changed meanwhile"
+    );
     assert!(!first_switch_disabled(&harness, english(Text::Power)));
     assert!(harness.query_by_label("…").is_some());
 }
@@ -3940,11 +4152,7 @@ fn the_signal_line_moves_below_the_cards() {
     let line_label = "Dolby Atmos";
     pick_from_context_menu(&mut harness, line_label, Text::MoveDown);
     let line = rect_of(&harness, line_label);
-    let mute = harness
-        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
-        .next()
-        .expect("mute switch")
-        .rect();
+    let mute = mute_button(&harness).rect();
     assert!(line.top() > mute.bottom(), "{line:?} {mute:?}");
 }
 
@@ -4483,15 +4691,10 @@ fn the_stacked_listen_tab_keeps_its_gap_when_a_card_is_hidden() {
     assert_eq!(gap_above_now_playing(&harness), before);
 }
 
-/// The right edge of the main zone card, taken from its mute switch, measured from its title.
+/// The right edge of the main zone card, taken from its mute button, measured from its title.
 fn main_zone_card_width(harness: &Harness<'_, Fixture>) -> f32 {
     let title = rect_of(harness, english(Text::MainZone));
-    let mute = harness
-        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
-        .next()
-        .expect("mute switch")
-        .rect();
-    mute.right() - title.left()
+    mute_button(harness).rect().right() - title.left()
 }
 
 #[test]
@@ -4668,11 +4871,7 @@ fn a_right_click_on_a_control_sends_nothing_to_the_receiver() {
     );
     harness.key_press(Key::Escape);
     harness.run_steps(SETTLE_FRAMES);
-    harness
-        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
-        .next()
-        .expect("mute switch")
-        .click_secondary();
+    mute_button(&harness).click_secondary();
     harness.run_steps(SETTLE_FRAMES);
     harness.key_press(Key::Escape);
     harness.run_steps(SETTLE_FRAMES);
@@ -11487,11 +11686,7 @@ fn remote_does_not_block_the_dashboard() {
     let mut harness = harness(vec![living_room()], WIDE);
     open_remote(&mut harness);
     take_actions(&mut harness);
-    harness
-        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
-        .next()
-        .expect("the main zone's mute switch")
-        .click();
+    mute_button(&harness).click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(
         take_actions(&mut harness),
