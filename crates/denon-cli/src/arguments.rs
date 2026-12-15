@@ -148,9 +148,10 @@ pub enum Action {
         #[arg(value_enum)]
         state: OnOff,
     },
-    /// Set the volume in dB, or step it with `up` / `down` and an optional count
+    /// Set the volume in dB (main zone in 0.5 dB steps, zone 2 in whole dB), or step it with
+    /// `up` / `down` and an optional count
     Volume {
-        /// Decibels (for example -30 or -30.5), `up` or `down`
+        /// Decibels (for example -30, or -30.5 in the main zone), `up` or `down`
         #[arg(allow_negative_numbers = true)]
         target: String,
         /// Number of steps after `up` / `down`, 1 to 255; defaults to 1
@@ -231,7 +232,7 @@ pub enum Action {
         #[arg(value_enum)]
         state: OnOff,
     },
-    /// Show an overview of power, volume, source and signal; `read snapshot` has everything
+    /// Show an overview of power, volume, source and signal; `read snapshot` has more
     Status,
     /// Print state changes as they happen
     Watch {
@@ -281,7 +282,7 @@ pub enum ReadAction {
     SpeakerMap,
     /// Speaker setup: level, distance and crossover per speaker, tactile transducer
     SpeakerSetup,
-    /// Complete state and capabilities
+    /// A selection of the state and the capabilities; the speaker setup is in `read speaker-setup`
     Snapshot,
     /// The HEOS favourites, numbered for `play favourite`
     Favourites,
@@ -398,7 +399,7 @@ pub enum FavouriteAction {
 
 impl ReadAction {
     /// Whether the read needs the full synchronisation instead of the quick start: the
-    /// snapshot reports everything, and now playing follows HEOS only once the main zone's
+    /// snapshot reports the whole synchronised state, and now playing follows HEOS only once the main zone's
     /// source is known.
     pub fn needs_full_state(&self) -> bool {
         match self {

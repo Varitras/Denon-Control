@@ -75,8 +75,10 @@ The command-line tool reads the same `config.toml` (see [Configuration](#configu
   window), `--loud` on the command line.
 - The receiver search only reads; it never changes anything on a receiver.
 - While a receiver cannot be reached, the app shows its last values dimmed and sends nothing.
-- Every change waits for the receiver's confirmation; a change the receiver ignores is reported
-  as not confirmed.
+- A change waits for the receiver's confirmation, and one the receiver ignores is reported as not
+  confirmed. Two things are not checked this way: the keys of the receiver's on-screen menu, which
+  the receiver does not answer (they count as done once sent), and the receiver's reset of the
+  inputs, which the app lists as requested.
 
 ## Desktop app
 
@@ -166,7 +168,7 @@ denon watch
 | --- | --- |
 | `power on\|off [-z 2]` | Switch one zone. |
 | `system-power on\|off` | Switch the whole receiver. |
-| `volume <dB> [-z 2]` | Set the volume in dB on the 0.5 dB grid, for example `volume -30.5`. Above 0 dB needs `--loud`. |
+| `volume <dB> [-z 2]` | Set the volume in dB. The main zone takes steps of 0.5 dB, for example `volume -30.5`; zone 2 takes whole dB only and refuses a half step. Above 0 dB needs `--loud`. |
 | `volume up\|down [count] [-z 2]` | Step the volume (main zone 0.5 dB, zone 2 1 dB per step); `count` is 1 to 255 (default 1). Without `--loud`, stepping up stops before the step that would pass 0 dB (exit code 2), and is refused while the zone's volume is unknown. |
 | `mute on\|off [-z 2]` | Mute or unmute a zone. |
 | `source <token>` | Select the input of the main zone, for example `bd`, `tv`, `sat/cbl` (case-insensitive). |
@@ -196,7 +198,7 @@ denon watch
 | `read dirac-slots` | Names and filter details of all Dirac slots. |
 | `read setup <area> <type>` | Read a Web Control setup page. |
 | `read app-command <command>...` | Read-only AppCommand queries; only `Get…` names are accepted. |
-| `read snapshot` | The complete state, including MAC address, firmware versions, sound details, zone and quick select names and the zone 2 settings. It does not wait for HEOS or the speaker map: until they are read, the text leaves them out and JSON shows `null`. |
+| `read snapshot` | A selection of the state, not all of it: it includes MAC address, firmware versions, sound details, zone and quick select names, the zone 2 settings, now playing and the speaker map, but not the speaker setup (use `read speaker-setup`). It does not wait for HEOS or the speaker map: until they are read, the text leaves them out and JSON shows `null`. |
 | `devices` | List the configured devices and the file they came from. |
 | `discover [host]` | Without a host, search the local network for receivers and print a `config.toml` snippet (with the MAC address when the receiver reports one). With a host, find further receivers through HEOS, starting from that receiver. |
 
@@ -251,7 +253,8 @@ name = "Bedroom"
 host = "192.0.2.11"
 ```
 
-- Names are matched without regard to case, must be unique and may not be `all`.
+- Names must be unique and may not be `all`. They are matched without regard to case for the
+  letters A to Z only: `Küche` and `KÜCHE` are two different names.
 - `mac = "AA:BB:CC:DD:EE:FF"` (optional) lets the app recognise a receiver that got a new
   address. The receiver search writes it.
 - `web_control_url` (optional), for example `"https://192.0.2.10:10443"`: the address of the
@@ -282,7 +285,8 @@ The workspace has four crates:
 
 The core keeps one Telnet connection per receiver, paces commands, reconnects with backoff and
 synchronises the receiver state on every connect. `snapshot()` returns the state at any time;
-`subscribe()` streams changes. Commands wait for the receiver's confirming line. Further data
+`subscribe()` streams changes. Commands wait for the receiver's confirming line, except the
+on-screen menu keys, which the receiver does not answer. Further data
 comes from HTTP (device information, Web Control, Dirac Live) and the HEOS control interface on
 port 1255.
 The [wiki](https://github.com/Varitras/Denon-Control/wiki) documents the receivers' network
@@ -298,8 +302,11 @@ pwsh ./check.ps1
 
 Tests against a real receiver are ignored by default and skip themselves while
 `DENON_TEST_HOST` is unset. Most only read. The ones that change a setting also need
-`DENON_TEST_ALLOW_WRITES=1`, run only against an AVC-X3800H and restore every value they change.
-They share one receiver, so run them one at a time:
+`DENON_TEST_ALLOW_WRITES=1` and run only against an AVC-X3800H. They put back the settings and the
+source they change, also after a failed step, and report a step they could not put back. If a test
+stops midway, for example because the connection drops, a value can stay changed, so check the
+receiver afterwards. What was playing is not put back. They share one receiver, so run them one at
+a time:
 
 ```powershell
 $env:DENON_TEST_HOST = "<receiver address>"
