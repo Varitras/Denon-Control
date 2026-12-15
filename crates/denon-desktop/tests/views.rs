@@ -7594,17 +7594,39 @@ fn volume_label_and_buttons_are_centred_on_the_reading() {
 /// On a wide window the cards stood at the left edge with the rest of the window empty.
 #[test]
 fn a_wide_window_centres_the_cards() {
+    for size in [WIDE, THREE_CARDS_WIDE] {
+        assert_cards_centred(&harness(vec![living_room()], size), size);
+    }
+}
+
+/// The main zone and now playing stand side by side in the middle of the window.
+fn assert_cards_centred(harness: &Harness<'_, Fixture>, size: Vec2) {
     const BALANCED: f32 = 24.0;
-    let harness = harness(vec![living_room()], WIDE);
-    let left_card = rect_of(&harness, english(Text::MainZone));
-    let right_card = rect_of(&harness, english(Text::NowPlaying));
+    let left_card = rect_of(harness, english(Text::MainZone));
+    let right_card = rect_of(harness, english(Text::NowPlaying));
     let left_margin = left_card.left();
     let right_card_right = right_card.left() + (right_card.left() - left_card.left());
-    let right_margin = WIDE.x - right_card_right;
+    let right_margin = size.x - right_card_right;
     assert!(
         (left_margin - right_margin).abs() < BALANCED,
         "left {left_margin}, right {right_margin}"
     );
+}
+
+/// Three columns are the user's choice; without it a wide window looks as it always did.
+#[test]
+fn a_wide_window_keeps_two_columns_until_the_third_is_chosen() {
+    let harness = harness_on(
+        Text::TabSound,
+        vec![sound_in_three_parts()],
+        THREE_CARDS_WIDE,
+    );
+    assert!(titles_side_by_side(
+        &harness,
+        Text::Sound,
+        Text::SoundDetails
+    ));
+    assert!(!sound_stands_in_three_columns(&harness));
 }
 
 /// The signal values ran together as one loose line of text.
