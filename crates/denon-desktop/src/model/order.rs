@@ -8,7 +8,7 @@ use super::customisation::{Customisation, visible_layout};
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
 use super::layout::{
-    CustomKey, LEFT_COLUMN, Section, SectionId, TabLayout, in_volume_row, is_chip, parent_card,
+    CustomKey, LEFT_COLUMN, Section, SectionId, TabLayout, is_chip, own_rows, parent_card,
     spans_columns,
 };
 
@@ -610,11 +610,7 @@ fn visible_keys(
 
 fn insert_drawn(section: &Section, keys: &mut HashSet<String>) {
     keys.insert(section_key(section));
-    let rows = section
-        .items
-        .iter()
-        .filter(|item| !in_volume_row(item, &section.items));
-    keys.extend(rows.map(|item| CustomKey::Item(item.clone()).key()));
+    keys.extend(own_rows(&section.items).map(|item| CustomKey::Item(item.clone()).key()));
     for subsection in &section.subsections {
         insert_drawn(subsection, keys);
     }

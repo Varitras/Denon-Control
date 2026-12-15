@@ -957,14 +957,26 @@ fn with_words_only_the_mute_button_shows_its_word() {
     assert!(harness.query_all_by_label(english(Text::Mute)).count() == 1);
 }
 
+/// Zone 2 off: its mute part is left out, or on request stands greyed out and does nothing.
 #[test]
-fn a_greyed_out_mute_button_is_disabled() {
+fn the_mute_button_of_a_zone_that_is_off_is_greyed_out_on_request() {
     let mut state = playing_state();
     state.zone2.power = Some(false);
-    let device = device(LIVING_ROOM, 2, true, state);
-    let mut harness = harness_with_appearance(device, "show_unavailable = true");
-    open_tab(&mut harness, Text::TabZone2);
-    assert!(mute_button(&harness).accesskit_node().is_disabled());
+    let zone2_tab = |appearance: &str| {
+        let device = device(LIVING_ROOM, 2, true, state.clone());
+        let mut harness = harness_with_appearance(device, appearance);
+        open_tab(&mut harness, Text::TabZone2);
+        harness
+    };
+    let left_out = zone2_tab("show_unavailable = false");
+    assert!(left_out.query_by_label(english(Text::Mute)).is_none());
+
+    let mut greyed = zone2_tab("show_unavailable = true");
+    assert!(mute_button(&greyed).accesskit_node().is_disabled());
+    take_actions(&mut greyed);
+    mute_button(&greyed).click();
+    greyed.run_steps(SETTLE_FRAMES);
+    assert!(take_actions(&mut greyed).is_empty());
 }
 
 #[test]

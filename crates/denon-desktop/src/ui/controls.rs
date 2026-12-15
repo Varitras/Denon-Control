@@ -122,12 +122,6 @@ pub(crate) fn mute_row(
     }
 }
 
-/// Asks [`volume_rows`] for the zone's mute part as a button beside the steppers.
-pub(crate) struct MuteButton {
-    /// The mute part applies now; greyed out otherwise.
-    pub available: bool,
-}
-
 /// Mutes or unmutes `zone`: the speaker symbol, or the word where symbols are off; muted, the
 /// whole button takes the warning colour.
 fn mute_button(
@@ -135,14 +129,13 @@ fn mute_button(
     model: &DeviceModel,
     language: Language,
     zone: Zone,
-    button: &MuteButton,
     actions: &mut Vec<Action>,
 ) -> Response {
     let tokens = Tokens::get(ui.ctx());
     let name = tr(language, Text::Mute);
     let muted = zone_state(model, zone).muted.unwrap_or(false);
     let pending = model.pending().is_pending(ControlId::Mute(zone));
-    let enabled = ui.is_enabled() && button.available && !pending;
+    let enabled = ui.is_enabled() && !pending;
     let shows_symbol = labels(ui.ctx()).shows_symbols();
     let icon = if muted { icons::MUTE } else { icons::VOLUME };
     let face = if shows_symbol {
@@ -219,13 +212,13 @@ pub(crate) fn zone2_stepper_row(
 
 /// The slider is never disabled while a volume is pending: the model paces a drag itself. While
 /// the zone is muted, number and slider only look quiet: the volume can still be changed.
-/// Returns the mute button, if `mute` asks for one.
+/// Returns the mute button, drawn if `with_mute`.
 pub(crate) fn volume_rows(
     ui: &mut Ui,
     model: &DeviceModel,
     view: &ViewState,
     zone: Zone,
-    mute: Option<MuteButton>,
+    with_mute: bool,
     actions: &mut Vec<Action>,
 ) -> Option<Response> {
     let language = view.language;
@@ -238,7 +231,7 @@ pub(crate) fn volume_rows(
         |level| volume(language, level, view.appearance.volume_scale, zone),
     );
     let step_pending = model.pending().is_pending(ControlId::Volume(zone));
-    let mute_pending = mute.is_some() && model.pending().is_pending(ControlId::Mute(zone));
+    let mute_pending = with_mute && model.pending().is_pending(ControlId::Mute(zone));
     let enabled = ui.is_enabled() && !step_pending;
     let reading_colour = if muted {
         tokens.text_faint
@@ -257,7 +250,7 @@ pub(crate) fn volume_rows(
             let (step, mute_response) = ui
                 .with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let mute_response =
-                        mute.map(|button| mute_button(ui, model, language, zone, &button, actions));
+                        with_mute.then(|| mute_button(ui, model, language, zone, actions));
                     let step = reading_stepper(ui, &value_text, reading_colour, enabled);
                     pending_slot(ui, step_pending || mute_pending);
                     (step, mute_response)

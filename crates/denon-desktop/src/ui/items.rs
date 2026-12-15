@@ -4,7 +4,6 @@
 use denon_core::{ConnectionState, Zone};
 use eframe::egui::{Response, RichText, Role, Sense, Ui, WidgetInfo};
 
-use super::controls::MuteButton;
 use super::cover::cover;
 use super::customise::Edit;
 use super::hdmi;
@@ -20,8 +19,8 @@ use crate::model::dashboard::{signal_chips, signal_line};
 use crate::model::device::DeviceModel;
 use crate::model::device_details::DetailRow;
 use crate::model::layout::{
-    CustomKey, ItemId, Section, SectionId, Zone2Row, detail_row, in_volume_row, is_chip,
-    parent_card,
+    CustomKey, ItemId, Section, SectionId, Zone2Row, detail_row, is_chip, mute_in_volume_row,
+    own_rows, parent_card,
 };
 use crate::text::{Language, Text, tr};
 
@@ -218,11 +217,13 @@ fn draw_items(
 ) {
     let controllable = model.can_control();
     let mut chips: Vec<(CustomKey, RowLabel<'static>, String)> = Vec::new();
-    for item in items {
-        // Customise shows every part in a row of its own, to hide and drag it.
-        if !edit.editing && in_volume_row(item, items) {
-            continue;
-        }
+    // Customise shows every part in a row of its own, to hide and drag it.
+    let rows: Vec<&ItemId> = if edit.editing {
+        items.iter().collect()
+    } else {
+        own_rows(items).collect()
+    };
+    for item in rows {
         let key = CustomKey::Item(item.clone());
         if let Some((label, value)) = chip(model, view.language, item) {
             chips.push((key, label, value));
@@ -233,9 +234,13 @@ fn draw_items(
         let checkbox = checkboxes || edit.is_hidden(&key);
         // Only the receiver's controls follow its connection; hiding stays possible meanwhile.
         let available = controllable && !edit.unavailable.contains(item);
-        let mute = mute_beside(item, items).filter(|_| !edit.editing);
+        let carries_mute = |zone: &Zone| !edit.editing && mute_in_volume_row(items, *zone);
+        let with_mute = match item {
+            ItemId::Volume(zone) => Some(*zone).filter(carries_mute),
+            _ => None,
+        };
         edit.part(ui, &key, checkbox, |ui, edit| {
-            ui.add_enabled_ui(available, |ui| match mute {
+            ui.add_enabled_ui(available, |ui| match with_mute {
                 Some(zone) => volume_with_mute(ui, model, view, edit, zone, actions),
                 None => draw_item(ui, model, view, item, actions),
             });
@@ -244,15 +249,7 @@ fn draw_items(
     flush_chips(ui, edit, controllable, &mut chips);
 }
 
-/// The zone of a volume part whose row carries the zone's mute part, which is among `items` too.
-fn mute_beside(item: &ItemId, items: &[ItemId]) -> Option<Zone> {
-    let ItemId::Volume(zone) = item else {
-        return None;
-    };
-    items.contains(&ItemId::Mute(*zone)).then_some(*zone)
-}
-
-/// The volume row with the mute part as a button, which keeps its own availability and menu.
+/// The volume row with the mute part as a button, which keeps its own menu.
 fn volume_with_mute(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -261,19 +258,15 @@ fn volume_with_mute(
     zone: Zone,
     actions: &mut Vec<Action>,
 ) {
-    let mute = ItemId::Mute(zone);
-    let button = MuteButton {
-        available: !edit.unavailable.contains(&mute),
-    };
     let zone_on = model.zone_is_on(zone) != Some(false);
     let response = ui
         .add_enabled_ui(zone_on, |ui| {
-            controls::volume_rows(ui, model, view, zone, Some(button), actions)
+            controls::volume_rows(ui, model, view, zone, true, actions)
         })
         .inner;
     if let Some(response) = response {
         let row = CustomKey::Item(ItemId::Volume(zone));
-        edit.button_menu(&response, &CustomKey::Item(mute), &row);
+        edit.button_menu(&response, &CustomKey::Item(ItemId::Mute(zone)), &row);
     }
 }
 
@@ -475,7 +468,7 @@ fn zone_control(
     let language = view.language;
     match *item {
         ItemId::Volume(zone) => {
-            controls::volume_rows(ui, model, view, zone, None, actions);
+            controls::volume_rows(ui, model, view, zone, false, actions);
         }
         ItemId::Mute(zone) => controls::mute_row(ui, model, language, zone, actions),
         ItemId::Source(Zone::Main) => controls::source_row(ui, model, language, actions),

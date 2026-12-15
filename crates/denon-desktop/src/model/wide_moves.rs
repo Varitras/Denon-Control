@@ -6,7 +6,7 @@ use super::auto_columns::{spread_if, spread_tab, widen_tab};
 use super::customisation::{Customisation, shown_layout};
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
-use super::layout::{CustomKey, Section, TabLayout, in_volume_row, spans_columns};
+use super::layout::{CustomKey, Section, TabLayout, own_rows, spans_columns};
 use super::order::{Step, back_into_card, move_part, to_other_column};
 
 /// What the moves work on: the receiver's own layout, the user's changes to it, and the tab on
@@ -91,11 +91,7 @@ impl WideTab<'_> {
 
 fn read_parts(section: &Section, order: &mut Vec<CustomKey>) {
     order.push(CustomKey::Section(section.id));
-    let rows = section
-        .items
-        .iter()
-        .filter(|item| !in_volume_row(item, &section.items));
-    order.extend(rows.cloned().map(CustomKey::Item));
+    order.extend(own_rows(&section.items).cloned().map(CustomKey::Item));
     for subsection in &section.subsections {
         read_parts(subsection, order);
     }

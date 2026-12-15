@@ -4,7 +4,9 @@
 //! columns, for the eye only: the arrangement and Customise know two.
 
 use crate::model::customisation::parts_inside;
-use crate::model::layout::{ItemId, LEFT_COLUMN, Section, SectionId, TabLayout, spans_columns};
+use crate::model::layout::{
+    ItemId, LEFT_COLUMN, Section, SectionId, TabLayout, own_rows, spans_columns,
+};
 
 /// A wide window shows a tab in this many columns.
 pub const WIDE_COLUMNS: usize = 3;
@@ -167,17 +169,15 @@ fn height(card: &Section) -> usize {
     parts_inside(card).len() + 1
 }
 
-/// [`height`] with the parts that are much taller than a row: three columns side by side show a
-/// wrong guess more than two.
+/// A card's height as drawn outside Customise, in rows, its title included. Closer than
+/// [`height`]: three columns side by side show a wrong guess more than two.
 fn drawn_height(card: &Section) -> usize {
     if let Some(height) = player_height(card.id) {
         return height;
     }
-    fn extra(section: &Section) -> usize {
-        let own: usize = section.items.iter().map(extra_rows).sum();
-        own + section.subsections.iter().map(extra).sum::<usize>()
-    }
-    height(card) + extra(card)
+    let rows: usize = own_rows(&card.items).map(drawn_rows).sum();
+    let subsections: usize = card.subsections.iter().map(drawn_height).sum();
+    1 + rows + subsections
 }
 
 /// The player's cards count as with a song on, whatever they show now: a control must not change
@@ -191,14 +191,14 @@ fn player_height(id: SectionId) -> Option<usize> {
     }
 }
 
-/// How many rows more than one a part takes, measured on the drawn cards.
-fn extra_rows(item: &ItemId) -> usize {
+/// How many rows a part takes, measured on the drawn cards.
+fn drawn_rows(item: &ItemId) -> usize {
     match item {
-        ItemId::Queue => 8,
-        ItemId::HdmiTelevision => 9,
-        ItemId::InputSignalGrid | ItemId::ActiveSpeakersGrid => 4,
-        ItemId::Volume(_) => 1,
-        _ => 0,
+        ItemId::Queue => 9,
+        ItemId::HdmiTelevision => 10,
+        ItemId::InputSignalGrid | ItemId::ActiveSpeakersGrid => 5,
+        ItemId::Volume(_) => 2,
+        _ => 1,
     }
 }
 
@@ -356,6 +356,18 @@ mod tests {
             [SectionId::InputSignal, SectionId::ActiveSpeakers]
         );
         assert_eq!(ids(&wide.columns[2]), [SectionId::Hdmi]);
+    }
+
+    #[test]
+    fn mute_in_the_volume_row_adds_no_height() {
+        let zone = denon_core::Zone::Main;
+        let mut card = card(SectionId::MainZone, 0);
+        card.items = vec![ItemId::Volume(zone)];
+        let volume_alone = drawn_height(&card);
+        card.items.push(ItemId::Mute(zone));
+        assert_eq!(drawn_height(&card), volume_alone);
+        card.items = vec![ItemId::Power(zone), ItemId::Mute(zone)];
+        assert_eq!(drawn_height(&card), volume_alone, "two rows");
     }
 
     #[test]
