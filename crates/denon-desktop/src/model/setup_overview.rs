@@ -7,7 +7,7 @@ use crate::model::overview_cards::{Card, cards};
 use crate::text::Text;
 
 /// One entry of the window's area list.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum OverviewSection {
     #[default]
     Audio,
@@ -164,12 +164,30 @@ impl SetupOverview {
             .any(|(_, state)| matches!(state, PageState::Reading))
     }
 
+    /// How many sections are no longer read or waited for.
+    pub fn finished_sections(&self) -> usize {
+        let finished = |section: &OverviewSection| {
+            matches!(
+                self.section_state(*section),
+                SectionState::Read | SectionState::Failed
+            )
+        };
+        OverviewSection::ALL
+            .iter()
+            .filter(|section| finished(section))
+            .count()
+    }
+
     /// The reads ended because Web Control did not answer.
     pub fn web_control_unreachable(&self) -> bool {
         self.web_control_unreachable
     }
 
     pub fn section_state(&self, section: OverviewSection) -> SectionState {
+        // The window is drawn once before the app starts its reads.
+        if self.pages.is_empty() {
+            return SectionState::Reading;
+        }
         let holds = |wanted: fn(&PageState) -> bool| self.states(section).any(wanted);
         let waits = holds(|state| matches!(state, PageState::NotRead));
         if holds(|state| matches!(state, PageState::Reading)) || (waits && self.is_reading()) {
@@ -178,7 +196,7 @@ impl SetupOverview {
         if holds(|state| matches!(state, PageState::Failed)) {
             return SectionState::Failed;
         }
-        if waits || self.pages.is_empty() {
+        if waits {
             return SectionState::NotRead;
         }
         SectionState::Read

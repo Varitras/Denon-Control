@@ -72,9 +72,10 @@ pub const CHEVRON_DOWN: char = '\u{EA5F}';
 pub const CHEVRON_LEFT: char = '\u{EA60}';
 pub const CHEVRON_RIGHT: char = '\u{EA61}';
 pub const REMOTE: char = '\u{F792}';
+pub const OVERVIEW: char = '\u{EF40}';
 
 /// Every symbol above, for the subset font and its test.
-pub const ALL: [char; 59] = [
+pub const ALL: [char; 60] = [
     DEVICE_MENU,
     CUSTOMISE,
     SETTINGS,
@@ -134,6 +135,7 @@ pub const ALL: [char; 59] = [
     CHEVRON_LEFT,
     CHEVRON_RIGHT,
     REMOTE,
+    OVERVIEW,
 ];
 
 /// `text` without the symbols in it, for what a screen reader reads: the symbols are

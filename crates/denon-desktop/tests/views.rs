@@ -1886,10 +1886,13 @@ fn setup_windows_that_do_not_fit_move_into_the_menu() {
 
 #[test]
 fn setup_symbols_fit_the_smallest_window() {
+    let always = SETUP_WINDOWS
+        .into_iter()
+        .filter(|text| *text != Text::OverviewOpen);
     for language in [Language::English, Language::German] {
         let harness = smallest_header(language, "symbols_and_text");
         let tab = harness.get_by_label(LIVING_ROOM).rect();
-        for text in SETUP_WINDOWS {
+        for text in always.clone() {
             let rect = harness
                 .get_by_role_and_label(Role::Button, tr(language, text))
                 .rect();
@@ -12946,7 +12949,12 @@ fn overview_page(area: OverviewArea) -> OverviewPage {
     let groups = match area {
         OverviewArea::Speakers => (1..=4)
             .map(|preset| {
-                let levels = [("Front left speaker", "0.0 dB"), ("Subwoofer", "+3.0 dB")];
+                let levels = [
+                    ("Front left speaker", "0.0 dB"),
+                    ("Front right speaker", "0.0 dB"),
+                    ("Centre", "0.0 dB"),
+                    ("Subwoofer", "+3.0 dB"),
+                ];
                 overview_group(&format!("Speaker preset {preset}"), &levels)
             })
             .collect(),
@@ -13073,13 +13081,13 @@ fn overview_shows_the_read_areas_while_the_others_are_read() {
 fn overview_areas_are_chosen_with_the_keyboard() {
     let mut harness = overview_harness(with_overview(None));
     let entry = harness.get_by_role_and_label(Role::Tab, "Speakers");
-    assert_eq!(entry.accesskit_node().is_selected(), Some(false));
+    assert_eq!(entry.accesskit_node().toggled(), Some(Toggled::False));
     entry.focus();
     harness.run_steps(SETTLE_FRAMES);
     harness.key_press(Key::Enter);
     harness.run_steps(SETTLE_FRAMES);
     let entry = harness.get_by_role_and_label(Role::Tab, "Speakers");
-    assert_eq!(entry.accesskit_node().is_selected(), Some(true));
+    assert_eq!(entry.accesskit_node().toggled(), Some(Toggled::True));
     assert!(harness.query_by_label("Speaker preset 4").is_some());
 }
 

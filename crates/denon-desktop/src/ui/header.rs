@@ -112,13 +112,9 @@ pub fn show(
                 let model = devices.get(selected);
                 let windows = setup_windows(model);
                 let fit = header_fit(ui, &windows, view.language);
-                let in_menu: &[SetupWindow] = if fit.setup_in_header { &[] } else { &windows };
+                let (in_header, in_menu) = windows.split_at(fit.setup_in_header);
                 let menu = device_menu(ui, model, view.language, in_menu);
-                let setup = if fit.setup_in_header {
-                    setup_buttons(ui, &windows, view.language)
-                } else {
-                    None
-                };
+                let setup = setup_buttons(ui, in_header, view.language);
                 let can_control = model.is_some_and(DeviceModel::can_control);
                 let remote = remote_button(ui, view.language, can_control, fit.remote_as_symbol);
                 loud.or(settings)
@@ -307,8 +303,9 @@ struct SetupWindow {
     request: HeaderRequest,
 }
 
-/// Inputs, speakers, Dirac (on a receiver that has it), the device info and the history, left
-/// to right.
+/// Inputs, speakers, Dirac (on a receiver that has it), the device info, the history and the
+/// overview, left to right. Where the header has no room for all, the last move into the menu
+/// first.
 fn setup_windows(model: Option<&DeviceModel>) -> Vec<SetupWindow> {
     let Some(model) = model else {
         return Vec::new();
@@ -347,6 +344,11 @@ fn setup_windows(model: Option<&DeviceModel>) -> Vec<SetupWindow> {
         Text::History,
         HeaderRequest::ShowHistory,
     ));
+    windows.push(window(
+        icons::OVERVIEW,
+        Text::OverviewOpen,
+        HeaderRequest::ShowOverview,
+    ));
     windows
 }
 
@@ -368,14 +370,15 @@ fn header_button_width(ui: &Ui, icon: char, name: &str) -> f32 {
 
 /// How the buttons beside the receiver tabs are drawn so they fit.
 struct HeaderFit {
-    /// The setup windows are header buttons; otherwise the device menu lists them.
-    setup_in_header: bool,
+    /// How many of the setup windows, from the first on, are header buttons; the device menu
+    /// lists the others.
+    setup_in_header: usize,
     /// The remote button shows its symbol even when the style is text only.
     remote_as_symbol: bool,
 }
 
-/// Spelled out in a small window the setup windows do not fit; then the menu lists them, as a
-/// toolbar's overflow does. The remote button stays in the header, which it would be hard to
+/// Spelled out in a small window the setup windows do not all fit; the menu lists the ones
+/// without room, as a toolbar's overflow does. The remote button stays in the header, which it would be hard to
 /// find without: when even its word does not fit, it shows its symbol, as the remote's arrow
 /// keys do.
 fn header_fit(ui: &Ui, windows: &[SetupWindow], language: Language) -> HeaderFit {
@@ -383,12 +386,13 @@ fn header_fit(ui: &Ui, windows: &[SetupWindow], language: Language) -> HeaderFit
     let available = ui.available_width();
     let menu = header_button_width(ui, icons::DEVICE_MENU, tr(language, Text::DeviceMenu));
     let remote = header_button_width(ui, icons::REMOTE, tr(language, Text::RemoteTitle)) + gap;
-    let buttons: f32 = windows
-        .iter()
-        .map(|window| header_button_width(ui, window.icon, tr(language, window.text)) + gap)
-        .sum();
-    let setup_in_header = menu + gap + buttons + remote <= available;
-    let remote_word_fits = menu + gap + remote <= available;
+    let mut used = menu + gap + remote;
+    let remote_word_fits = used <= available;
+    let fits = |window: &&SetupWindow| {
+        used += header_button_width(ui, window.icon, tr(language, window.text)) + gap;
+        used <= available
+    };
+    let setup_in_header = windows.iter().take_while(fits).count();
     HeaderFit {
         setup_in_header,
         remote_as_symbol: !remote_word_fits,

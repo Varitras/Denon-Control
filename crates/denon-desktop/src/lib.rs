@@ -49,6 +49,7 @@ use crate::ui::device_dialog::DialogKind;
 use crate::ui::header::{self, Answer, CustomiseButtons, HeaderRequest};
 use crate::ui::history::HistoryAnswer;
 use crate::ui::remote::{self, RemoteView};
+use crate::ui::setup_overview::OverviewWindow;
 use crate::ui::{ViewState, layout, theme};
 use crate::window::remembered_window;
 
@@ -120,6 +121,7 @@ pub struct Dashboard {
     ended_history_batches: Vec<(String, u64)>,
     /// The device whose overview of every setup value is open.
     showing_overview: Option<String>,
+    overview_window: OverviewWindow,
     /// The overview asked for a read of every page; the app answers it.
     overview_read_requested: Option<String>,
     /// The device whose overview closed this frame; the app ends its reads.
@@ -307,6 +309,7 @@ impl Dashboard {
             last_history_batch: 0,
             ended_history_batches: Vec::new(),
             showing_overview: None,
+            overview_window: OverviewWindow::default(),
             overview_read_requested: None,
             overview_closed: None,
             showing_history: None,
@@ -406,6 +409,7 @@ impl Dashboard {
             .collect();
         // Before the questions: one an undo raises opens over the window.
         self.history(ui.ctx(), devices);
+        self.setup_overview(ui.ctx(), devices);
         requests.extend(self.confirmation(ui.ctx()));
         requests.extend(self.held_confirmation(ui.ctx()));
         self.undo_confirmation(ui.ctx(), devices);
@@ -551,6 +555,7 @@ impl Dashboard {
             HeaderRequest::ShowOverview => {
                 let device = devices.get(self.selected).map(|model| model.name.clone());
                 self.showing_overview.clone_from(&device);
+                self.overview_window = OverviewWindow::default();
                 self.overview_read_requested = device;
             }
             HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
@@ -1006,6 +1011,25 @@ impl Dashboard {
         };
         if ui::dirac_details::show(ctx, self.view.language, model) {
             self.showing_dirac = None;
+        }
+    }
+
+    fn setup_overview(&mut self, ctx: &Context, devices: &[DeviceModel]) {
+        let Some(name) = &self.showing_overview else {
+            return;
+        };
+        let Some(model) = devices.iter().find(|model| &model.name == name) else {
+            self.showing_overview = None;
+            return;
+        };
+        let window = &mut self.overview_window;
+        let response = ui::setup_overview::show(ctx, self.view.language, model, window);
+        if response.closed {
+            self.overview_closed = self.showing_overview.take();
+            return;
+        }
+        if response.read_again {
+            self.overview_read_requested = Some(model.name.clone());
         }
     }
 
