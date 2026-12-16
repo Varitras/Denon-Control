@@ -106,6 +106,23 @@ fn an_entry_with_two_values_keeps_both_under_their_headings() {
     );
 }
 
+/// The first value would stand under the heading of the second otherwise, or the second under
+/// none.
+#[test]
+fn a_heading_of_one_side_stays_on_its_side() {
+    for (label, headings) in [
+        ("right=\"[ Connection ]\"", ["", "Connection"]),
+        ("left=\"[ Setup ]\"", ["Setup", ""]),
+    ] {
+        let page = parse_overview_page(&format!(
+            "<Print><Area layer1=\"Area\"><Label {label}/>\
+             <Param left=\"Yes\" right=\"Pre-out\">Front</Param></Area></Print>"
+        ))
+        .expect("overview page");
+        assert_eq!(group(&page, &["Area"]).value_headings, headings);
+    }
+}
+
 #[test]
 fn leading_spaces_of_a_label_are_its_indentation() {
     let page = recorded(OverviewArea::General);

@@ -1190,6 +1190,186 @@ mod tests {
         lines(&found)
     }
 
+    /// `leaf` with the settings whose label starts with spaces under the one before.
+    fn indented(title: &str, entries: &[(&str, &str)]) -> OverviewGroup {
+        let mut group = leaf(title, entries);
+        for entry in &mut group.entries {
+            let label = entry.label.trim_start().to_owned();
+            entry.indentation = entry.label.len() - label.len();
+            entry.label = label;
+        }
+        group
+    }
+
+    fn other() -> OverviewGroup {
+        leaf("Other", &[("A", "1"), ("B", "2")])
+    }
+
+    #[test]
+    fn a_setting_only_one_preset_has_stays_under_its_parent() {
+        let presets = parent(
+            "HDMI",
+            vec![
+                indented(
+                    "Preset 1",
+                    &[("Control", "On"), ("    Standby", "Off"), ("Scaler", "On")],
+                ),
+                indented(
+                    "Preset 2",
+                    &[("Control", "On"), ("    ARC", "On"), ("Scaler", "Off")],
+                ),
+            ],
+        );
+        assert_eq!(
+            shown(vec![presets, other()])[..6],
+            [
+                "# HDMI",
+                "[Preset 1 | Preset 2]",
+                "Control = On | On",
+                "  ARC = · | On",
+                "  Standby = Off | ·",
+                "Scaler = On | Off",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_setting_under_another_parent_is_another_setting() {
+        let presets = parent(
+            "HDMI",
+            vec![
+                indented(
+                    "Preset 1",
+                    &[("Audio", "On"), ("    Mode", "1"), ("Video", "On")],
+                ),
+                indented(
+                    "Preset 2",
+                    &[("Audio", "On"), ("Video", "On"), ("    Mode", "2")],
+                ),
+            ],
+        );
+        assert_eq!(
+            shown(vec![presets, other()])[1..6],
+            [
+                "[Preset 1 | Preset 2]",
+                "Audio = On | On",
+                "  Mode = 1 | ·",
+                "Video = On | On",
+                "  Mode = · | 2",
+            ]
+        );
+    }
+
+    /// A column heading has no place for the setting it belongs to.
+    #[test]
+    fn groups_with_indented_settings_get_no_row_each() {
+        let zone = |title| indented(title, &[("Standby", "On"), ("    Time", "2 h")]);
+        let zones = parent("Zones", vec![zone("Main"), zone("Zone 2"), zone("Zone 3")]);
+        assert_eq!(
+            shown(vec![zones, other()])[1..4],
+            [
+                "[Main | Zone 2 | Zone 3]",
+                "Standby = On | On | On",
+                "  Time = 2 h | 2 h | 2 h",
+            ]
+        );
+    }
+
+    #[test]
+    fn lists_side_by_side_keep_the_indentation() {
+        let list = |title| {
+            indented(
+                title,
+                &[("Front", "1"), ("    Left", "2"), ("    Right", "3")],
+            )
+        };
+        assert_eq!(
+            shown(vec![list("Level"), list("Distance")])[1..],
+            [
+                "[Level | Distance]",
+                "Front = 1 | 1",
+                "  Left = 2 | 2",
+                "  Right = 3 | 3",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_setting_shown_without_its_parent_is_not_indented() {
+        assert_eq!(
+            shown(vec![
+                leaf("Language", &[("Language", "English")]),
+                indented("Display", &[("    Brightness", "Dark")]),
+            ]),
+            [
+                "# OverviewOther",
+                "Language = English",
+                "Display: Brightness = Dark",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_found_setting_is_shown_with_the_ones_it_belongs_to() {
+        let cards = cards_of(vec![indented(
+            "HDMI",
+            &[
+                ("Scaler", "On"),
+                ("Control", "Off"),
+                ("    ARC", "On"),
+                ("    Standby", "On"),
+                ("        Delay", "5 s"),
+            ],
+        )]);
+        let standby = [
+            "# HDMI",
+            "Control = Off",
+            "  Standby = On",
+            "    Delay = 5 s",
+        ];
+        assert_eq!(filtered(&cards, "5 s"), standby);
+        assert_eq!(filtered(&cards, "scaler"), ["# HDMI", "Scaler = On"]);
+    }
+
+    #[test]
+    fn untitled_groups_with_headings_of_their_own_keep_them() {
+        let untitled = |headings: [&str; 2], label: &str| OverviewGroup {
+            value_headings: headings.map(str::to_owned).to_vec(),
+            entries: vec![entry(label, &["1", "2"])],
+            ..leaf("", &[])
+        };
+        let layout = parent(
+            "Layout",
+            vec![
+                leaf("", &[("Amplifier", "Off")]),
+                untitled(["Size", "Connection"], "Front"),
+                untitled(["Level", "Distance"], "Centre"),
+            ],
+        );
+        assert_eq!(
+            shown(vec![layout, other()])[..8],
+            [
+                "# Layout",
+                "Amplifier = Off",
+                "## ",
+                "[Size | Connection]",
+                "Front = 1 | 2",
+                "## ",
+                "[Level | Distance]",
+                "Centre = 1 | 2",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_card_without_a_title_from_the_receiver_gets_one() {
+        let page = OverviewPage {
+            groups: vec![leaf("", &[("A", "1"), ("B", "2")])],
+        };
+        let cards = cards(std::iter::once(&page), &sources());
+        assert_eq!(lines(&cards), ["# OverviewOther", "A = 1", "B = 2"]);
+    }
+
     #[test]
     fn a_search_keeps_the_rows_whose_label_or_value_matches() {
         let cards = cards_of(vec![
