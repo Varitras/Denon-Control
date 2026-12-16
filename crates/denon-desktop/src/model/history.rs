@@ -559,11 +559,10 @@ fn follows_connector_write(key: &GroupKey, actions: &[Action]) -> bool {
 /// Whether the entry would put back the source of zone 2 while zone 2 is off or its power is
 /// not known: the receiver switches zone 2 on for a source command.
 fn restores_source_of_zone2_not_on(entry: &Entry, model: &DeviceModel) -> bool {
-    let zone2_on = model.zone_is_on(Zone::Zone2) == Some(true);
     let restores_zone2_source = entry.changes.iter().any(|change| {
         is_reversible(&change.restore) && change.key == GroupKey::Control(ControlId::Zone2Source)
     });
-    restores_zone2_source && !zone2_on
+    restores_zone2_source && !model.takes_zone2_source()
 }
 
 fn on_other_speaker_preset(entry: &Entry, model: &DeviceModel) -> bool {

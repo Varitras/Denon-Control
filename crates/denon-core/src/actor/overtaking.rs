@@ -1,6 +1,8 @@
 //! What may overtake what: the one place that says which commands wait while a source request is
 //! held back, and which values a command still on its way may move besides its own.
 
+use std::collections::BTreeMap;
+
 use denon_protocol::{Command, DeviceDetail, DeviceDetailKind, SoundDetailKind, StateChange, Zone};
 use tokio::time::Instant;
 
@@ -148,6 +150,34 @@ impl Dropping {
                 order == Order::PerSource && source_dropped
             }
         }
+    }
+}
+
+/// When each zone was last switched off, as the place of that command in the order the callers
+/// asked in. A source still reading its value then reaches the actor only after the power-off.
+#[derive(Debug, Default)]
+pub(super) struct SwitchedOff {
+    asked_at: BTreeMap<Zone, u64>,
+}
+
+impl SwitchedOff {
+    pub fn note(&mut self, command: &Command, asked_at: u64) {
+        let (zones, order) = place(command);
+        if order != Order::PowerOff {
+            return;
+        }
+        for zone in zones {
+            let latest = self.asked_at.entry(*zone).or_default();
+            *latest = asked_at.max(*latest);
+        }
+    }
+
+    /// Whether `command` is a source request asked for before its zone was switched off.
+    pub fn supersedes(&self, command: &Command, asked_at: u64) -> bool {
+        let Command::SelectSource { zone, .. } = command else {
+            return false;
+        };
+        self.asked_at.get(zone).is_some_and(|off| asked_at < *off)
     }
 }
 

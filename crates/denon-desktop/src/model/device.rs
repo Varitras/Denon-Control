@@ -1457,7 +1457,7 @@ impl DeviceModel {
         {
             return Outcome::Dropped;
         }
-        if self.would_switch_zone2_on(action, origin) {
+        if matches!(action, Action::Zone2Source(_)) && !self.takes_zone2_source() {
             self.notice = Some(Notice::Refused(Refusal::Zone2Off));
             return Outcome::Refused;
         }
@@ -1551,13 +1551,10 @@ impl DeviceModel {
         PENDING_TIMEOUT_SECONDS
     }
 
-    /// `Z2<source>` switches zone 2 on, and the dashboard hides the control while zone 2 is known
-    /// off. An undo is not shown that control, so it asks here: only a zone 2 known to be on
-    /// takes its source back.
-    fn would_switch_zone2_on(&self, action: &Action, origin: Origin) -> bool {
-        let is_undo = matches!(origin, Origin::Undo(_));
-        let is_source = matches!(action, Action::Zone2Source(_));
-        is_undo && is_source && self.zone_is_on(Zone::Zone2) != Some(true)
+    /// Whether a source may be sent to zone 2, chosen or put back by an undo: `Z2<source>`
+    /// switches zone 2 on, so only one known to be on takes it.
+    pub fn takes_zone2_source(&self) -> bool {
+        self.zone_is_on(Zone::Zone2) == Some(true)
     }
 
     /// The receiver answers nothing when asked for the sound mode it already has, so such a
@@ -3915,6 +3912,7 @@ mod tests {
     #[test]
     fn a_zone2_source_request_held_behind_quick_select_outlasts_the_plain_timeout() {
         let mut model = online_model();
+        model.state.zone2.power = Some(true);
         let recall_sent_at = 1.0;
         let source_asked_at = recall_sent_at + 0.3;
         let recall = send(&mut model, &Action::Zone2QuickSelect(3), recall_sent_at);
@@ -5270,7 +5268,7 @@ mod tests {
             model.state.zone2.power = power;
             let outcome = model.submit(&choice, Origin::Click, 1.0, CLOCK, false);
             assert_eq!(outcome.request().is_some(), is_sent, "{power:?}");
-            let refused = Some(Text::HistoryReasonZone2Off).filter(|_| !is_sent);
+            let refused = (!is_sent).then_some(Text::HistoryReasonZone2Off);
             assert_eq!(model.notice().map(Notice::text), refused, "{power:?}");
         }
     }
@@ -7336,6 +7334,7 @@ mod tests {
     #[test]
     fn a_source_request_dropped_by_switching_off_shows_no_notice() {
         let mut model = online_model();
+        model.state.zone2.power = Some(true);
         let request = send(&mut model, &Action::Zone2Source("BD".to_owned()), 1.0);
         model.on_result(request, Err(Error::Superseded));
         assert_eq!(model.notice(), None);
@@ -7390,12 +7389,10 @@ mod tests {
         ] {
             for (on, names_standby) in [(true, false), (false, true)] {
                 let mut model = online_model();
-                let state = match zone {
-                    Zone::Main => &mut model.state.main,
-                    Zone::Zone2 => &mut model.state.zone2,
-                };
-                state.power = Some(on);
+                // Zone 2 takes a source only while it is on; it goes off before the answer.
+                model.state.zone2.power = Some(true);
                 let request = send(&mut model, &action, 1.0);
+                zone_mut(&mut model.state, zone).power = Some(on);
                 let unconfirmed = Error::Unconfirmed {
                     command: String::new(),
                 };

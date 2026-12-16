@@ -582,7 +582,7 @@ texts! {
     HistoryReasonSleepRunning => ("Ein laufender Einschlaf-Timer lässt sich nicht zurücknehmen", "A running sleep timer cannot be taken back"),
     HistoryReasonUndone => ("Rückgängig gemacht", "Undone"),
     HistoryReasonOtherSource => ("Inzwischen ist eine andere Quelle gewählt; der Receiver merkt sich diesen Wert je Quelle", "Another source is selected now; the receiver keeps this value per source"),
-    HistoryReasonZone2Off => ("Zone 2 ist aus; die Quelle zurückzustellen würde sie einschalten", "Zone 2 is off; restoring its source would switch it on"),
+    HistoryReasonZone2Off => ("Zone 2 ist nicht an; eine Quelle würde sie einschalten", "Zone 2 is not on; a source would switch it on"),
     HistoryReasonOtherSpeakerSetup => ("Inzwischen ist ein anderes Lautsprecher-Preset oder eine andere Abstandseinheit aktiv", "Another speaker preset or distance unit is active now"),
     HistoryUndoPrefix => ("Rückgängig: ", "Undo: "),
     HistorySystemPower => ("Receiver Ein/Aus", "Receiver power"),
