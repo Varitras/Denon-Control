@@ -8,7 +8,7 @@ use eframe::egui::{
 };
 
 use super::theme::{Tokens, colour_of};
-use super::widgets::{SECTION_GAP, section_label, slider, text_field};
+use super::widgets::{SECTION_GAP, focus_ring, section_label, slider, text_field};
 use crate::appearance::{Appearance, BaseColour, Rgb, StatusColour};
 use crate::colour::{Hsv, hex_of, hsv_of, parse_hex, rgb_of, wheel_pick, wheel_point};
 use crate::text::{Language, Text, tr};
@@ -283,6 +283,9 @@ fn swatch(
         border,
         StrokeKind::Inside,
     );
+    if response.has_focus() {
+        focus_ring(ui, rect, f32::from(SWATCH_RADIUS));
+    }
     if response.clicked() {
         let id = Id::unique(SELECTED_COLOUR_ID);
         ui.data_mut(|data| data.insert_temp(id, slot.key()));

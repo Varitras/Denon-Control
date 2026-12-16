@@ -25,7 +25,7 @@ const CHIP_OUTLINE_WIDTH: f32 = 2.0 * (CHIP_MARGIN_X as f32 + CHIP_STROKE);
 const CARD_TITLE_GAP: f32 = 4.5;
 const SECTION_LABEL_SIZE: f32 = 11.5;
 const STATUS_DOT_DIAMETER: f32 = 9.0;
-const TOGGLE_SIZE: Vec2 = Vec2::new(34.0, 18.0);
+pub const TOGGLE_SIZE: Vec2 = Vec2::new(34.0, 18.0);
 const TOGGLE_KNOB_INSET: f32 = 2.0;
 const DISABLED_OVERLAY: f32 = 0.5;
 const FOCUS_RING_GAP: f32 = 1.0;
@@ -39,7 +39,7 @@ const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
 /// A row symbol is a little larger than the 13 point text: Tabler draws inside padding on a
 /// thin stroke, so at the text's size it looked small beside it.
 pub(crate) const ROW_ICON_SIZE: f32 = 15.0;
-const ROW_ICON_WIDTH: f32 = 18.0;
+pub const ROW_ICON_WIDTH: f32 = 18.0;
 /// The chosen tab's accent line.
 const TAB_UNDERLINE_HEIGHT: f32 = 2.0;
 /// Type size of a card's main reading; at twice the body text it looked too big beside the rows.

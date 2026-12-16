@@ -301,7 +301,7 @@ fn drop_slot(ui: &Ui, row: &QueueRow, rect: eframe::egui::Rect) -> Option<i64> {
     let pointer = ui
         .ctx()
         .pointer_latest_pos()
-        .filter(|pointer| rect.contains(*pointer))?;
+        .filter(|_| ui.rect_contains_pointer(rect))?;
     let after = pointer.y > rect.center().y;
     let stroke = Stroke::new(DROP_LINE_WIDTH, Tokens::get(ui.ctx()).accent_foreground());
     let painter = ui

@@ -10,7 +10,10 @@ use eframe::egui::{
 };
 
 use super::theme::{RADIUS_SMALL, Tokens, labels};
-use super::widgets::{DIALOG_SCREEN_GAP, PLUS, focus_ring, painted_icon, status_dot, tab, toggle};
+use super::widgets::{
+    DIALOG_SCREEN_GAP, PLUS, ROW_ICON_WIDTH, TOGGLE_SIZE, focus_ring, painted_icon, status_dot,
+    tab, toggle,
+};
 use super::{ViewState, icons};
 use crate::appearance::Appearance;
 use crate::model::action::ControlId;
@@ -112,14 +115,18 @@ pub fn show(
         let tab = tabs(ui, devices, selected, view.language);
         let settings = ui
             .with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let loud = loud_switch(ui, view);
+                let tight = customise.editing && !customise_words_fit(ui, view.language);
+                let loud = loud_switch(ui, view, !tight);
                 let settings = settings_button(ui, view.language);
-                let customising = customise_buttons(ui, view.language, customise);
+                let customising = customise_buttons(ui, view.language, customise, !tight);
                 let model = devices.get(selected);
                 let windows = setup_windows(model);
                 let fit = header_fit(ui, &windows, view.language);
                 let (in_header, in_menu) = windows.split_at(fit.setup_in_header);
-                let menu = device_menu(ui, model, view.language, in_menu, fit.menu_as_symbol);
+                let reset = tight.then_some(RESET_CUSTOMISATION);
+                let in_menu: Vec<SetupWindow> =
+                    reset.into_iter().chain(in_menu.iter().copied()).collect();
+                let menu = device_menu(ui, model, view.language, &in_menu, fit.menu_as_symbol);
                 let setup = setup_buttons(ui, in_header, view.language);
                 let can_control = model.is_some_and(DeviceModel::can_control);
                 let remote = remote_button(ui, view.language, can_control, fit.remote_as_symbol);
@@ -186,15 +193,18 @@ fn language_switch(ui: &mut Ui, current: Language) -> Option<Language> {
     request
 }
 
-/// The switch with a loudspeaker symbol and its word; the switch carries the name.
-fn loud_switch(ui: &mut Ui, view: &ViewState) -> Option<HeaderRequest> {
+/// The switch with a loudspeaker symbol and, with `word`, its name; the switch carries the name
+/// either way.
+fn loud_switch(ui: &mut Ui, view: &ViewState, word: bool) -> Option<HeaderRequest> {
     let label = tr(view.language, Text::AllowLoud);
     let requested = toggle(ui, label, view.loud, true);
     let colour = loud_colour(&Tokens::get(ui.ctx()), view.loud);
-    if labels(ui.ctx()).shows_symbols() {
+    if !word || labels(ui.ctx()).shows_symbols() {
         painted_icon(ui, icons::VOLUME, colour);
     }
-    ui.label(RichText::new(label).color(colour));
+    if word {
+        ui.label(RichText::new(label).color(colour));
+    }
     requested.map(HeaderRequest::Loud)
 }
 
@@ -203,20 +213,49 @@ fn loud_colour(tokens: &Tokens, on: bool) -> Color32 {
     if on { tokens.warning } else { tokens.text_dim }
 }
 
-/// "Customise", or in edit mode "Done" and "Default"; disabled until the receiver reported its
-/// model, because the customisation belongs to the model.
+/// "Default" in the device menu, where the header has no room for it.
+const RESET_CUSTOMISATION: SetupWindow = SetupWindow {
+    icon: icons::CUSTOMISE,
+    text: Text::CustomiseDefault,
+    request: HeaderRequest::AskCustomiseDefault,
+};
+
+/// Whether the edit mode's header has room for all its words beside the receiver tabs, with only
+/// the plus of the add button and the symbols of the device menu and the remote.
+fn customise_words_fit(ui: &Ui, language: Language) -> bool {
+    let word = |text: Text| button_width(ui, RichText::new(tr(language, text)));
+    let symbol = |icon: char| button_width(ui, symbol_text(icon));
+    let parts = [
+        TOGGLE_SIZE.x,
+        ROW_ICON_WIDTH,
+        word(Text::AllowLoud),
+        header_button_width(ui, icons::SETTINGS, tr(language, Text::Settings)),
+        word(Text::CustomiseDone),
+        word(Text::CustomiseDefault),
+        button_width(ui, RichText::new(PLUS)),
+        symbol(icons::DEVICE_MENU),
+        symbol(icons::REMOTE),
+    ];
+    let gaps = (parts.len() - 1) as f32 * ui.spacing().item_spacing.x;
+    parts.iter().sum::<f32>() + gaps <= ui.available_width()
+}
+
+/// "Customise", or in edit mode "Done" and, with `show_default`, "Default"; disabled until the
+/// receiver reported its model, because the customisation belongs to the model.
 fn customise_buttons(
     ui: &mut Ui,
     language: Language,
     customise: CustomiseButtons,
+    show_default: bool,
 ) -> Option<HeaderRequest> {
     if customise.editing {
         let done = ui
             .add(quiet_button(tr(language, Text::CustomiseDone)))
             .clicked();
-        let default = ui
-            .add(quiet_button(tr(language, Text::CustomiseDefault)))
-            .clicked();
+        let default = show_default
+            && ui
+                .add(quiet_button(tr(language, Text::CustomiseDefault)))
+                .clicked();
         let add = customise
             .adding
             .and_then(|open| add_button(ui, language, open));
@@ -374,7 +413,8 @@ fn device_menu(
     opened.and_then(|inner| inner.inner)
 }
 
-/// A window that sets up or describes the selected receiver.
+/// A window that sets up or describes the selected receiver, as a header button or an entry of
+/// the device menu.
 #[derive(Clone, Copy)]
 struct SetupWindow {
     icon: char,

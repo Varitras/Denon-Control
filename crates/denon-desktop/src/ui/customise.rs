@@ -255,7 +255,8 @@ impl<'a> Edit<'a> {
     }
 
     /// While a part of the same container is dragged over `rect` (the part `key`), marks where
-    /// it would land: before or after `key`, left or right when `sideways`.
+    /// it would land: before or after `key`, left or right when `sideways`. Not where a window
+    /// covers the part or it is scrolled out of sight.
     pub fn drop_slot(&mut self, ui: &Ui, key: &CustomKey, rect: Rect, sideways: bool) {
         let Some(dragged) = DragAndDrop::payload::<DragPart>(ui.ctx()) else {
             return;
@@ -268,7 +269,7 @@ impl<'a> Edit<'a> {
         let Some(pointer) = ui
             .ctx()
             .pointer_latest_pos()
-            .filter(|pointer| rect.contains(*pointer))
+            .filter(|_| ui.rect_contains_pointer(rect))
         else {
             return;
         };
@@ -344,10 +345,7 @@ impl<'a> Edit<'a> {
         let Some(dragged) = DragAndDrop::payload::<DragPart>(ui.ctx()) else {
             return;
         };
-        let hovered = ui
-            .ctx()
-            .pointer_latest_pos()
-            .is_some_and(|pointer| response.rect.contains(pointer));
+        let hovered = ui.rect_contains_pointer(response.rect);
         let takes = accepts_column(&self.move_layout, self.shown, &dragged.key);
         if !hovered || !takes || self.drop_target.is_some() {
             return;

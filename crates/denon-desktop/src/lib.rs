@@ -44,7 +44,7 @@ use crate::settings::{
     DesktopState, RECEIVER_NAMES_BY_DEFAULT, SavedWindow, StartTab, load_state, store_changes,
 };
 use crate::text::{Language, Text, hdmi_change_question, tr};
-use crate::ui::add_parts::{AddPlace, ChooserPlace};
+use crate::ui::add_parts::{self, AddPlace, ChooserPlace};
 use crate::ui::customise::{CustomRequest, Edit};
 use crate::ui::device_dialog::DialogKind;
 use crate::ui::header::{self, AddButton, Answer, CustomiseButtons, HeaderRequest};
@@ -625,6 +625,7 @@ impl Dashboard {
         self.adding &= editing && panel_width.is_none();
         let opened = std::mem::take(&mut self.adding_opened);
         if !editing {
+            add_parts::forget_search(ctx);
             return AddPlace::Nowhere;
         }
         if let Some(width) = panel_width {

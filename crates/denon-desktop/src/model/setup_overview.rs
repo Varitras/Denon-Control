@@ -131,7 +131,9 @@ impl SetupOverview {
         if read.round != self.round {
             return None;
         }
-        let nothing_read = !self.pages.iter().any(|page| page.state == PageState::Read);
+        let is_answered =
+            |page: &AreaPage| matches!(page.state, PageState::Read | PageState::Failed);
+        let nothing_answered = !self.pages.iter().any(is_answered);
         let page = self.pages.iter_mut().find(|page| page.area == read.area)?;
         match result {
             Ok(content) => {
@@ -142,7 +144,7 @@ impl SetupOverview {
             Err(_) if !can_read => page.state = PageState::NotRead,
             // Without one answer so far, Web Control was not found or does not answer: each
             // further page would wait for its time limit for nothing.
-            Err(Error::Connection(_)) if nothing_read => {
+            Err(Error::Connection(_)) if nothing_answered => {
                 page.state = PageState::NotRead;
                 self.web_control_unreachable = true;
                 return None;

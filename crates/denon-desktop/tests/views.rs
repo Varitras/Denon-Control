@@ -7836,7 +7836,9 @@ fn narrow_chooser() -> Harness<'static, Fixture> {
 #[test]
 fn a_part_not_offered_now_gets_its_tick_when_added() {
     for tab in [Text::TabListen, Text::TabHome] {
-        let mut harness = harness_on(tab, vec![living_room()], SMALLEST_WINDOW);
+        let mut harness = harness_on(Text::TabListen, vec![living_room()], SMALLEST_WINDOW);
+        collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
+        open_tab(&mut harness, tab);
         start_customising(&mut harness);
         open_chooser(&mut harness);
         search_parts(&mut harness, &english(Text::BassSync).to_lowercase());

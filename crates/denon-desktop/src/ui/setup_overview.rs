@@ -21,7 +21,8 @@ const WINDOW_MAXIMUM_WIDTH: f32 = 1240.0;
 const SECTION_LIST_WIDTH: f32 = 168.0;
 const SECTION_ENTRY_HEIGHT: f32 = 28.0;
 const SEARCH_WIDTH: f32 = 240.0;
-const SEARCH_MINIMUM_WIDTH: f32 = 110.0;
+/// Leaves the German title its room in the smallest window at the largest zoom.
+const SEARCH_MINIMUM_WIDTH: f32 = 95.0;
 /// A longer receiver name is cut instead of pushing the search field out.
 const DEVICE_NAME_WIDTH: f32 = 160.0;
 const SPINNER_SIZE: f32 = 12.0;

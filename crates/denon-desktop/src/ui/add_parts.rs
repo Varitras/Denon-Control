@@ -14,7 +14,7 @@ use super::customise::{CustomRequest, Edit};
 use super::icons;
 use super::theme::{FAMILY_MEDIUM, RADIUS_SMALL, RADIUS_WINDOW, Tokens, labels};
 use super::widgets::{CARD_GAP, DIALOG_SCREEN_GAP, ROW_ICON_SIZE, focus_ring, text_field};
-use crate::model::customisation::parts_inside;
+use crate::model::customisation::{copies_on, parts_inside};
 use crate::model::dashboard::DashboardTab;
 use crate::model::device::DeviceModel;
 use crate::model::layout::{
@@ -90,7 +90,7 @@ struct Part {
     spoken: String,
     icon: char,
     whole_card: bool,
-    /// Its copy is on the shown tab already.
+    /// Its copy is on the shown tab already, or will be once the receiver offers it.
     present: bool,
     /// The receiver offers it now.
     available: bool,
@@ -190,6 +190,9 @@ pub fn chooser(
                 ui.set_width(width - edges.x);
                 chooser_head(ui, edit, shown.tab);
                 ui.add_space(GROUP_GAP);
+                if place.opened {
+                    forget_search(ctx);
+                }
                 let (field, search) = search_field(ui, language);
                 if place.opened {
                     field.request_focus();
@@ -330,6 +333,11 @@ fn search_field(ui: &mut Ui, language: Language) -> (Response, String) {
     (response, text)
 }
 
+/// The list starts with every part each time it is opened.
+pub fn forget_search(ctx: &Context) {
+    ctx.data_mut(|data| data.remove_temp::<String>(Id::unique(SEARCH_ID)));
+}
+
 /// The tabs `cards` belong to, in their order.
 fn areas_of(cards: &[CardParts]) -> Vec<DashboardTab> {
     let mut areas: Vec<DashboardTab> = cards.iter().map(|card| card.tab).collect();
@@ -345,8 +353,11 @@ fn cards_of_other_tabs(
     shown: &TabLayout,
     search: &str,
 ) -> Vec<CardParts> {
-    let on_tab = keys_of(std::slice::from_ref(shown));
-    let offered = keys_of(&edit.layout);
+    let keys = KeysNow {
+        on_tab: keys_of(std::slice::from_ref(shown)),
+        stored: stored_for(edit, shown.tab),
+        offered: keys_of(&edit.layout),
+    };
     let mut cards = Vec::new();
     for tab in catalogue(model) {
         if tab.tab == shown.tab {
@@ -354,7 +365,7 @@ fn cards_of_other_tabs(
         }
         let listed = tab.columns.iter().flatten();
         for card in listed.filter(|card| !spans_columns(card.id)) {
-            let parts = parts_of(edit, tab.tab, card, search, &on_tab, &offered);
+            let parts = parts_of(edit, tab.tab, card, search, &keys);
             if !parts.is_empty() {
                 cards.push(CardParts {
                     tab: tab.tab,
@@ -366,13 +377,29 @@ fn cards_of_other_tabs(
     cards
 }
 
+/// The keys an entry's state is read from.
+struct KeysNow {
+    /// Drawn on the shown tab.
+    on_tab: BTreeSet<String>,
+    /// Copied onto the shown tab, whether the receiver offers them now or not.
+    stored: BTreeSet<String>,
+    /// Offered by the receiver on any tab.
+    offered: BTreeSet<String>,
+}
+
+fn stored_for(edit: &Edit, shown: DashboardTab) -> BTreeSet<String> {
+    match shown {
+        DashboardTab::Home => edit.customisation.cloned().unwrap_or_default().home_keys(),
+        tab => copies_on(edit.customisation, tab),
+    }
+}
+
 fn parts_of(
     edit: &Edit,
     tab: DashboardTab,
     card: &Section,
     search: &str,
-    on_tab: &BTreeSet<String>,
-    offered: &BTreeSet<String>,
+    keys: &KeysNow,
 ) -> Vec<Part> {
     let language = edit.language;
     let tab_title = tr(language, tab.title());
@@ -391,11 +418,14 @@ fn parts_of(
         } else {
             plain
         };
+        let available = keys.offered.contains(&key.key());
+        let present = is_present(&key, offered_card, &keys.on_tab)
+            || (!available && is_stored(&key, card, &keys.stored));
         parts.push(Part {
             spoken: format!("{}: {group} › {name}", tr(language, Text::AddParts)),
             icon: symbol_of(&key),
-            present: is_present(&key, offered_card, on_tab),
-            available: offered.contains(&key.key()),
+            present,
+            available,
             whole_card,
             name,
             key,
@@ -447,6 +477,24 @@ fn is_present(key: &CustomKey, card: Option<&Section>, on_tab: &BTreeSet<String>
         .all(|inner| on_tab.contains(&inner.key()))
 }
 
+/// A part that cannot be drawn now is told from what was stored: its own copy, or one of a card
+/// or sub-section it belongs to.
+fn is_stored(key: &CustomKey, card: &Section, stored: &BTreeSet<String>) -> bool {
+    let copied_around = || {
+        sections_in(card)
+            .filter(|section| stored.contains(&CustomKey::Section(section.id).key()))
+            .any(|section| parts_inside(section).contains(key))
+    };
+    stored.contains(&key.key()) || copied_around()
+}
+
+fn sections_in(card: &Section) -> impl Iterator<Item = &Section> {
+    keys_in(card).into_iter().filter_map(move |key| match key {
+        CustomKey::Section(id) => section_within(card, id),
+        _ => None,
+    })
+}
+
 /// The rows of `area`; a click asks for the part on the `shown` tab.
 fn area_parts(
     ui: &mut Ui,
@@ -482,14 +530,12 @@ fn part_row(ui: &mut Ui, language: Language, part: &Part) -> bool {
     let size = vec2(ui.available_width(), PART_ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, sense);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, can_add, &part.spoken));
-    let state = match (part.present, part.available) {
-        (true, _) => Some(Text::Present),
-        (false, false) => Some(Text::NotAvailableNow),
-        (false, true) => None,
-    };
-    if let Some(state) = state {
+    let present = part.present.then(|| tr(language, Text::Present));
+    let not_offered = (!part.available).then(|| tr(language, Text::NotAvailableNow));
+    let state: Vec<&str> = present.into_iter().chain(not_offered).collect();
+    if !state.is_empty() {
         ui.ctx().accesskit_node_builder(response.id, |node| {
-            node.set_description(tr(language, state));
+            node.set_description(state.join(". "));
         });
     }
     let cut = paint_part(ui, part, rect, can_add && response.hovered());
@@ -498,10 +544,7 @@ fn part_row(ui: &mut Ui, language: Language, part: &Part) -> bool {
     }
     let clicked = response.clicked();
     let whole_name = cut.then_some(part.name.as_str());
-    let hint = state
-        .filter(|state| *state == Text::NotAvailableNow)
-        .map(|state| tr(language, state));
-    let hints: Vec<&str> = whole_name.into_iter().chain(hint).collect();
+    let hints: Vec<&str> = whole_name.into_iter().chain(not_offered).collect();
     if !hints.is_empty() {
         response.on_hover_text(hints.join("\n"));
     }
