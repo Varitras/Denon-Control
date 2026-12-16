@@ -2915,6 +2915,81 @@ fn a_drop_after_the_queue_changed_moves_nothing() {
     assert_eq!(queue_command(&harness), None);
 }
 
+/// Another controller replaces the queue by as many other titles.
+fn replace_queue(harness: &mut Harness<'_, Fixture>) {
+    let playback = harness.state_mut().devices[0]
+        .state
+        .playback
+        .as_mut()
+        .expect("playback");
+    for entry in &mut playback.queue {
+        entry.song = Some(format!("OTHER_{}", entry.queue_id));
+    }
+    playback.queue_revision += 1;
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The menu was opened on a title that is no longer at that place; its choice would hit the
+/// title there now.
+#[test]
+fn an_open_entry_menu_closes_when_the_queue_is_replaced() {
+    for choice in [
+        Text::QueuePlay,
+        Text::PlayNext,
+        Text::QueueMoveToEnd,
+        Text::QueueRemove,
+    ] {
+        let mut harness = queue_harness(5, 5);
+        open_entry_menu(&mut harness, "SONG_4");
+        let offered = harness.get_all_by_role_and_label(Role::Button, english(choice));
+        assert!(offered.count() > 0, "{choice:?}");
+        replace_queue(&mut harness);
+        assert!(harness.query_by_label("OTHER_4").is_some());
+        let stays_open = harness.query_by_label(english(Text::QueueRemove)).is_some();
+        if stays_open {
+            click_label(&mut harness, english(choice));
+        }
+        assert_eq!(queue_command(&harness), None, "{choice:?}");
+        assert!(!stays_open, "{choice:?}");
+    }
+}
+
+/// Clearing cannot be undone, so the question answers for the queue it was asked about only;
+/// saving likewise keeps the queue the user looked at.
+#[test]
+fn the_clear_and_save_menus_close_when_the_queue_is_replaced() {
+    for (button, content) in [
+        (Text::QueueClear, Text::QueueClearConfirm),
+        (Text::QueueSave, Text::QueueSaveConfirm),
+    ] {
+        let mut harness = queue_harness(3, 3);
+        click_label(&mut harness, english(button));
+        assert!(harness.query_by_label(english(content)).is_some());
+        replace_queue(&mut harness);
+        assert!(
+            harness.query_by_label(english(content)).is_none(),
+            "{button:?}"
+        );
+        click_label(&mut harness, english(button));
+        assert!(harness.query_by_label(english(content)).is_some());
+    }
+}
+
+/// A next page appended meanwhile moves no title.
+#[test]
+fn an_open_entry_menu_stays_when_more_titles_are_loaded() {
+    let mut harness = queue_harness(5, 7);
+    open_entry_menu(&mut harness, "SONG_4");
+    let more = queue_state(7, 7).playback;
+    harness.state_mut().devices[0].state.playback = more;
+    harness.run_steps(SETTLE_FRAMES);
+    click_label(&mut harness, english(Text::QueueRemove));
+    assert_eq!(
+        queue_command(&harness),
+        Some(QueueCommand::Remove { queue_id: 4 })
+    );
+}
+
 #[test]
 fn scrolling_to_the_end_asks_for_more() {
     let mut harness = queue_harness(50, 120);
