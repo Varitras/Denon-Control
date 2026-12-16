@@ -6710,6 +6710,156 @@ mod tests {
         assert_eq!(entries(&model)[0].changes[0].dirac_source, blu_ray());
     }
 
+    /// A receiver online on TV with slot 2, whose source then changes to Blu-ray: by this app's
+    /// own command or by the remote control.
+    fn source_changed(own_command: bool) -> DeviceModel {
+        let mut model = online_model();
+        model.state.main.source = tv();
+        model.state.audio.dirac_active_slot = Some(Some(2));
+        model.tick(1.0, false);
+        if own_command {
+            let request = send(&mut model, &Action::Source("BD".to_owned()), 1.0);
+            model.on_result(request, Ok(()));
+        }
+        report_source(&mut model, blu_ray());
+        model.tick(2.0, false);
+        model
+    }
+
+    fn report_dirac_slot(model: &mut DeviceModel, slot: Option<u8>) {
+        let mut now = snapshot(ConnectionState::Online, 2);
+        now.state = model.state.clone();
+        now.state.audio.dirac_active_slot = Some(slot);
+        model.apply(&Event::Changed(Changed::DiracActiveSlot(slot)), || now);
+    }
+
+    /// The receiver told the new source's slot up to 1.6 s after the source itself; a choice made
+    /// in between was listed with the old source's slot as the value before.
+    #[test]
+    fn the_old_dirac_slot_does_not_count_for_the_new_source() {
+        let choice = Action::Dirac(Some(3));
+        for own_command in [true, false] {
+            let mut model = source_changed(own_command);
+            assert!(model.dirac_waits(), "own command: {own_command}");
+            let early = model.submit(&choice, Origin::Click, 3.55, CLOCK, false);
+            assert_eq!(early, Outcome::Dropped, "own command: {own_command}");
+            report_dirac_slot(&mut model, Some(1));
+            assert!(!model.dirac_waits(), "own command: {own_command}");
+            let request = send(&mut model, &choice, 3.6);
+            model.on_result(request, Ok(()));
+            assert_eq!(
+                entries(&model)[0].changes[0].before,
+                Some(Reported::Dirac(Some(1)))
+            );
+        }
+    }
+
+    /// Both sources may hold the same slot, which the receiver then does not report as a change.
+    #[test]
+    fn the_wait_for_the_new_sources_dirac_slot_ends_by_itself() {
+        let mut model = source_changed(false);
+        let deadline = model.next_deadline().expect("a tick is due");
+        model.tick(deadline - 0.1, false);
+        assert!(model.dirac_waits());
+        model.tick(deadline, false);
+        assert!(!model.dirac_waits());
+        assert_eq!(model.next_deadline(), None);
+    }
+
+    /// The source report reaches the model between two ticks; the window may have been idle for
+    /// long, so the wait starts with the next tick and that tick has to come.
+    #[test]
+    fn a_source_report_after_a_long_idle_time_still_starts_the_whole_wait() {
+        let mut model = online_model();
+        model.state.main.source = tv();
+        model.tick(1.0, false);
+        report_source(&mut model, blu_ray());
+        assert!(model.next_deadline().is_some_and(|due| due <= 100.0));
+        model.tick(100.0, false);
+        assert!(model.dirac_waits());
+    }
+
+    #[test]
+    fn a_lost_connection_ends_the_wait_for_the_new_sources_values() {
+        let mut model = source_changed(false);
+        assert!(model.dirac_waits());
+        for connection in [ConnectionState::Disconnected, ConnectionState::Online] {
+            model.apply(&Event::Connection(connection), || unreachable!());
+        }
+        assert!(!model.dirac_waits());
+    }
+
+    /// The first source told after connecting is no change of it, and zone 2 keeps no slot.
+    #[test]
+    fn only_a_changed_main_source_starts_the_wait() {
+        let mut model = online_model();
+        report_source(&mut model, tv());
+        assert!(!model.dirac_waits(), "first report");
+        report_source(&mut model, tv());
+        assert!(!model.dirac_waits(), "same source");
+        let mut zone2 = snapshot(ConnectionState::Online, 2);
+        zone2.state = model.state.clone();
+        zone2.state.zone2.source = blu_ray();
+        model.resync(zone2);
+        assert!(!model.dirac_waits(), "zone 2");
+    }
+
+    /// The receiver keeps the sound mode, Bass Sync and the upscaler per source as well. The new
+    /// Dirac slot says nothing about them.
+    #[test]
+    fn a_value_kept_per_source_is_unknown_right_after_a_source_change() {
+        let mut model = source_changed(false);
+        let stereo = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        model.state.audio.sound_mode = stereo.clone();
+        report_dirac_slot(&mut model, Some(1));
+        let mode = Action::SoundMode(KnownSoundMode::Direct);
+        confirm(&mut model, &mode, 2.1);
+        assert_eq!(entries(&model)[0].changes[0].before, None);
+        let bass_sync = Action::SetSoundDetail(denon_core::SoundDetail::BassSync(3));
+        let before = denon_core::SoundDetail::BassSync(0);
+        model
+            .state
+            .audio
+            .sound_details
+            .insert(before.kind(), before);
+        confirm(&mut model, &bass_sync, 2.2);
+        assert_eq!(entries(&model)[0].changes[0].before, None);
+        model.tick(5.0, false);
+        model.state.audio.sound_mode = stereo.clone();
+        confirm(&mut model, &mode, 5.1);
+        assert_eq!(
+            entries(&model)[0].changes[0].before,
+            stereo.map(Reported::SoundMode)
+        );
+    }
+
+    /// Switched on once more right after a change: the source itself is the reported one.
+    #[test]
+    fn the_source_itself_is_known_once_it_is_reported() {
+        let mut model = source_changed(false);
+        confirm(&mut model, &Action::Source("TV".to_owned()), 2.1);
+        assert_eq!(
+            entries(&model)[0].changes[0].before,
+            blu_ray().map(Reported::Source)
+        );
+    }
+
+    /// Ctrl+Z during the wait says so instead of setting a slot compared with the old one.
+    #[test]
+    fn a_dirac_undo_waits_for_the_new_sources_slot() {
+        let mut model = online_model();
+        let entry = dirac_change_on(&mut model, tv(), Some(2), Some(1), 1.0);
+        report_source(&mut model, blu_ray());
+        report_source(&mut model, tv());
+        model.tick(2.0, false);
+        assert_waits(&model, entry, "back on the source a moment ago");
+        assert!(model.newest_undo_waits());
+        let deadline = model.next_deadline().expect("a tick is due");
+        model.tick(deadline, false);
+        let planned = plan(&model, entry, true);
+        assert!(matches!(planned, UndoPlan::Send(_)), "{planned:?}");
+    }
+
     /// Pressed right after a click, Ctrl+Z took back an older, unrelated change.
     #[test]
     fn ctrl_z_waits_while_a_change_is_unanswered() {
