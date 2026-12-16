@@ -494,8 +494,8 @@ impl ReceiverHandle {
 
     /// One Web Control `/ajax` setup page (`area`, `type=kind`) with its raw codes. The Web
     /// Control address is detected on the first read. Auxiliary reads of one receiver run one
-    /// at a time and only while no Telnet command is queued. A page the model does not offer
-    /// is `Error::Unsupported`.
+    /// at a time and only while no Telnet command is ready to be sent. A page the model does not
+    /// offer is `Error::Unsupported`.
     pub async fn read_setup(&self, area: &str, kind: u16) -> Result<XmlElement, Error> {
         self.auxiliary.read_setup(area, kind).await
     }

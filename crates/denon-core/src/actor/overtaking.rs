@@ -456,6 +456,11 @@ mod tests {
             moved.push(set_volume(zone));
             moved
         };
+        let mut preset_values: Vec<Command> = of_the_receiver()
+            .into_iter()
+            .filter(|command| matches!(expected(command), Some(StateChange::SpeakerSetup(_))))
+            .collect();
+        preset_values.push(Command::DiracSlot(Some(1)));
         let cases = [
             (select(Zone::Main), per_source_sets()),
             (select(Zone::Zone2), vec![zone_power(Zone::Zone2)]),
@@ -471,6 +476,10 @@ mod tests {
             (
                 zone_power(Zone::Zone2),
                 vec![Command::SystemPower { on: false }],
+            ),
+            (
+                Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two)),
+                preset_values,
             ),
             (Command::Lfe(-1), Vec::new()),
         ];

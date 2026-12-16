@@ -571,7 +571,8 @@ fn on_other_speaker_preset(entry: &Entry, model: &DeviceModel) -> bool {
         .any(|change| other_speaker_preset(model, &change.key, change.speaker_preset))
 }
 
-fn is_reversible(restore: &Restore) -> bool {
+/// Whether an undo has something to set.
+pub fn is_reversible(restore: &Restore) -> bool {
     matches!(restore, Restore::Set(_) | Restore::Steps(_))
 }
 

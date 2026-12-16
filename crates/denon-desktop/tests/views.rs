@@ -11364,6 +11364,8 @@ fn undos_after_leaving_inputs(left: InputsLeft) -> usize {
         .query_by_label(&field("CD", Text::InputsName))
         .is_some();
     assert_eq!(shown, matches!(left, InputsLeft::Asking), "{left:?}");
+    // The change a stopped apply left on its way ends first: Ctrl+Z waits for it.
+    harness.state_mut().devices[0].tick(PENDING_TIMEOUT_SECONDS, false);
     press_ctrl_z(&mut harness);
     sent_undos(&harness).len()
 }
