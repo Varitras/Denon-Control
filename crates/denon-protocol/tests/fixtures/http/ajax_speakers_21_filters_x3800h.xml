@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Print>
+<Speakers layer1="Lautsprecher">
+<ManualSetup layer2="Manuelle Konfiguration">
+<Distances layer3="Abstände">
+<Preset1 layer4="LS-Konfig.-Preset 1">
+<SlotOFF layer5="Dirac Live : Aus">
+<DistancesData layer6="">
+<Param name="Einheit">Meter</Param>
+<Param name="Schrittweite">0.1 m</Param>
+<Param name="Front L">0.00 m</Param>
+<Param name="Front R">0.00 m</Param>
+<Param name="Subwoofer 1">0.03 m</Param>
+<Param name="Subwoofer 2">0.03 m</Param>
+<Param name="Surround L">0.40 m</Param>
+<Param name="Surround R">0.28 m</Param>
+</DistancesData>
+</SlotOFF>
+<Slot1 layer5="Dirac Live : Filter_Main                                                 (Slot1) - Active Room Treatment">
+<DistancesData layer6="">
+<Param name="Einheit">ms</Param>
+<Param name="Schrittweite">1 ms</Param>
+<Param name="Front L">0.0 ms</Param>
+<Param name="Front R">0.0 ms</Param>
+<Param name="Subwoofer 1">0.3 ms</Param>
+<Param name="Subwoofer 2">0.3 ms</Param>
+<Param name="Surround L">4.0 ms</Param>
+<Param name="Surround R">2.8 ms</Param>
+</DistancesData>
+</Slot1>
+<Slot2 layer5="Dirac Live : Filter_Main                                                 (Slot2) - Active Room Treatment">
+<DistancesData layer6="">
+<Param name="Einheit">ms</Param>
+<Param name="Schrittweite">1 ms</Param>
+<Param name="Front L">0.0 ms</Param>
+<Param name="Front R">0.0 ms</Param>
+<Param name="Subwoofer 1">0.3 ms</Param>
+<Param name="Subwoofer 2">0.3 ms</Param>
+<Param name="Surround L">4.0 ms</Param>
+<Param name="Surround R">2.8 ms</Param>
+</DistancesData>
+</Slot2>
+</Preset1>
+<Preset2 layer4="LS-Konfig.-Preset 2">
+<SlotOFF layer5="Dirac Live : Aus">
+<DistancesData layer6="">
+<Param name="Einheit">Meter</Param>
+<Param name="Schrittweite">0.1 m</Param>
+<Param name="Front L">3.60 m</Param>
+<Param name="Front R">3.60 m</Param>
+<Param name="Surround L">3.00 m</Param>
+<Param name="Surround R">3.00 m</Param>
+</DistancesData>
+</SlotOFF>
+<Slot1 layer5="Dirac Live : Filter_B                                                    (Slot1) - Active Room Treatment">
+<DistancesData layer6="">
+<Param name="Einheit">ms</Param>
+<Param name="Schrittweite">1 ms</Param>
+<Param name="Front L">0.1 ms</Param>
+<Param name="Front R">0.0 ms</Param>
+<Param name="Surround L">4.5 ms</Param>
+<Param name="Surround R">3.1 ms</Param>
+</DistancesData>
+</Slot1>
+</Preset2>
+</Distances>
+<Levels layer3="Pegel">
+<Preset1 layer4="LS-Konfig.-Preset 1">
+<SlotOFF layer5="Dirac Live : Aus">
+<LevelsData layer6="">
+<Param name="Front L">-0.5 dB</Param>
+<Param name="Front R">-1.0 dB</Param>
+<Param name="Surround R">+0.5 dB</Param>
+<Param name="Surround L">-0.5 dB</Param>
+<Param name="Subwoofer 1">0.0 dB</Param>
+<Param name="Subwoofer 2">+1.0 dB</Param>
+</LevelsData>
+</SlotOFF>
+<Slot1 layer5="Dirac Live : Filter_Main                                                 (Slot1) - Active Room Treatment">
+<LevelsData layer6="">
+<Param name="Front L">-0.5 dB</Param>
+<Param name="Front R">-1.0 dB</Param>
+<Param name="Surround R">+0.5 dB</Param>
+<Param name="Surround L">-0.5 dB</Param>
+<Param name="Subwoofer 1">0.0 dB</Param>
+<Param name="Subwoofer 2">+1.0 dB</Param>
+</LevelsData>
+</Slot1>
+<Slot2 layer5="Dirac Live : Filter_Main                                                 (Slot2) - Active Room Treatment">
+<LevelsData layer6="">
+<Param name="Front L">-0.5 dB</Param>
+<Param name="Front R">-1.0 dB</Param>
+<Param name="Surround R">+0.5 dB</Param>
+<Param name="Surround L">-0.5 dB</Param>
+<Param name="Subwoofer 1">0.0 dB</Param>
+<Param name="Subwoofer 2">+1.0 dB</Param>
+</LevelsData>
+</Slot2>
+</Preset1>
+<Preset2 layer4="LS-Konfig.-Preset 2">
+<SlotOFF layer5="Dirac Live : Aus">
+<LevelsData layer6="">
+<Param name="Front L">0.0 dB</Param>
+<Param name="Front R">0.0 dB</Param>
+<Param name="Surround R">+3.0 dB</Param>
+<Param name="Surround L">+3.0 dB</Param>
+</LevelsData>
+</SlotOFF>
+<Slot1 layer5="Dirac Live : Filter_B                                                    (Slot1) - Active Room Treatment">
+<LevelsData layer6="">
+<Param name="Front L">-0.5 dB</Param>
+<Param name="Front R">-1.0 dB</Param>
+<Param name="Surround R">+1.0 dB</Param>
+<Param name="Surround L">0.0 dB</Param>
+</LevelsData>
+</Slot1>
+</Preset2>
+</Levels>
+<Crossovers layer3="Übernahmefrequenz">
+<Preset1 layer4="LS-Konfig.-Preset 1">
+<SlotOFF layer5="Dirac Live : Aus">
+<CrossoversData layer6="">
+<Param name="Front">80 Hz</Param>
+<Param name="Surround">80 Hz</Param>
+</CrossoversData>
+</SlotOFF>
+<Slot1 layer5="Dirac Live : Filter_Main                                                 (Slot1) - Active Room Treatment">
+<CrossoversData layer6="">
+<Param name="Front">80 Hz</Param>
+<Param name="Surround">80 Hz</Param>
+</CrossoversData>
+</Slot1>
+<Slot2 layer5="Dirac Live : Filter_Main                                                 (Slot2) - Active Room Treatment">
+<CrossoversData layer6="">
+<Param name="Front">80 Hz</Param>
+<Param name="Surround">80 Hz</Param>
+</CrossoversData>
+</Slot2>
+</Preset1>
+<Preset2 layer4="LS-Konfig.-Preset 2">
+<SlotOFF layer5="Dirac Live : Aus">
+<CrossoversData layer6="">
+<Param name="Front">Vollbereich</Param>
+<Param name="Surround">40 Hz</Param>
+</CrossoversData>
+</SlotOFF>
+<Slot1 layer5="Dirac Live : Filter_B                                                    (Slot1) - Active Room Treatment">
+<CrossoversData layer6="">
+<Param name="Front">Vollbereich</Param>
+<Param name="Surround">40 Hz</Param>
+</CrossoversData>
+</Slot1>
+</Preset2>
+</Crossovers>
+</ManualSetup>
+</Speakers>
+</Print>

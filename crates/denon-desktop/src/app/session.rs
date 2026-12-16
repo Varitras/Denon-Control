@@ -817,6 +817,78 @@ mod tests {
         );
     }
 
+    /// Distances, levels and crossovers per Dirac filter: with few speakers a preset has more
+    /// filters than settings, which put a filter in each row of one table and a column in the
+    /// next.
+    #[tokio::test]
+    async fn every_dirac_filter_has_its_column_in_every_table() {
+        const PAGE: &str = include_str!(
+            "../../../denon-protocol/tests/fixtures/http/ajax_speakers_21_filters_x3800h.xml"
+        );
+        const FIRST_PRESET: &str = "[Dirac Live : Aus \
+            | Dirac Live : Filter_Main (Slot1) - Active Room Treatment \
+            | Dirac Live : Filter_Main (Slot2) - Active Room Treatment]";
+        const SECOND_PRESET: &str = "[Dirac Live : Aus \
+            | Dirac Live : Filter_B (Slot1) - Active Room Treatment]";
+        let mut fixture = Fixture::online().await;
+        let (name, kind) = OverviewArea::Speakers.page();
+        fixture
+            .simulator
+            .replace_ajax_page(name, &kind.to_string(), PAGE.to_owned());
+        fixture.session.read_overview(DEVICE);
+        fixture
+            .receive_until(|session| !overview(session).is_reading())
+            .await;
+        let model = &fixture.session.models()[0];
+        let shown = lines(&model.overview_cards(OverviewSection::Speakers));
+        let expected = [
+            "# Abstände",
+            "## LS-Konfig.-Preset 1",
+            FIRST_PRESET,
+            "Einheit = Meter | ms | ms",
+            "Schrittweite = 0.1 m | 1 ms | 1 ms",
+            "Front L = 0.00 m | 0.0 ms | 0.0 ms",
+            "Front R = 0.00 m | 0.0 ms | 0.0 ms",
+            "Subwoofer 1 = 0.03 m | 0.3 ms | 0.3 ms",
+            "Subwoofer 2 = 0.03 m | 0.3 ms | 0.3 ms",
+            "Surround L = 0.40 m | 4.0 ms | 4.0 ms",
+            "Surround R = 0.28 m | 2.8 ms | 2.8 ms",
+            "## LS-Konfig.-Preset 2",
+            SECOND_PRESET,
+            "Einheit = Meter | ms",
+            "Schrittweite = 0.1 m | 1 ms",
+            "Front L = 3.60 m | 0.1 ms",
+            "Front R = 3.60 m | 0.0 ms",
+            "Surround L = 3.00 m | 4.5 ms",
+            "Surround R = 3.00 m | 3.1 ms",
+            "# Pegel",
+            "## LS-Konfig.-Preset 1",
+            FIRST_PRESET,
+            "Front L = -0.5 dB | -0.5 dB | -0.5 dB",
+            "Front R = -1.0 dB | -1.0 dB | -1.0 dB",
+            "Surround R = +0.5 dB | +0.5 dB | +0.5 dB",
+            "Surround L = -0.5 dB | -0.5 dB | -0.5 dB",
+            "Subwoofer 1 = 0.0 dB | 0.0 dB | 0.0 dB",
+            "Subwoofer 2 = +1.0 dB | +1.0 dB | +1.0 dB",
+            "## LS-Konfig.-Preset 2",
+            SECOND_PRESET,
+            "Front L = 0.0 dB | -0.5 dB",
+            "Front R = 0.0 dB | -1.0 dB",
+            "Surround R = +3.0 dB | +1.0 dB",
+            "Surround L = +3.0 dB | 0.0 dB",
+            "# Übernahmefrequenz",
+            "## LS-Konfig.-Preset 1",
+            FIRST_PRESET,
+            "Front = 80 Hz | 80 Hz | 80 Hz",
+            "Surround = 80 Hz | 80 Hz | 80 Hz",
+            "## LS-Konfig.-Preset 2",
+            SECOND_PRESET,
+            "Front = Vollbereich | Vollbereich",
+            "Surround = 40 Hz | 40 Hz",
+        ];
+        assert_eq!(shown, expected, "{shown:#?}");
+    }
+
     #[tokio::test]
     async fn closing_the_overview_leaves_the_remaining_pages_unread() {
         const LONGER_THAN_A_PAGE: Duration = Duration::from_secs(1);

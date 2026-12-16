@@ -154,6 +154,28 @@ fn titles_lose_their_trailing_space_and_may_be_empty() {
     );
 }
 
+/// The receiver pads the name of a Dirac filter to a fixed width.
+#[test]
+fn runs_of_spaces_in_a_title_become_one() {
+    let xml = include_str!("fixtures/http/ajax_speakers_21_filters_x3800h.xml");
+    let page = parse_overview_page(xml).expect("overview page");
+    let parents = ["Lautsprecher", "Manuelle Konfiguration", "Abstände"];
+    let preset = named(&group(&page, &parents).groups, "LS-Konfig.-Preset 1");
+    let titles: Vec<&str> = preset
+        .groups
+        .iter()
+        .map(|slot| slot.title.as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Dirac Live : Aus",
+            "Dirac Live : Filter_Main (Slot1) - Active Room Treatment",
+            "Dirac Live : Filter_Main (Slot2) - Active Room Treatment",
+        ]
+    );
+}
+
 #[test]
 fn unknown_elements_and_attributes_do_not_stop_the_page() {
     let page = parse_overview_page(
