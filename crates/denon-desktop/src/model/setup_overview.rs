@@ -44,6 +44,14 @@ impl OverviewSection {
         }
     }
 
+    /// What to say while it is read.
+    pub fn reading_text(self) -> Text {
+        match self {
+            Self::Speakers => Text::OverviewReadingSpeakers,
+            _ => Text::OverviewReading,
+        }
+    }
+
     /// The HEOS account is one line; it belongs to the network.
     fn areas(self) -> &'static [OverviewArea] {
         match self {

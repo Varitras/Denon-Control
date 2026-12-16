@@ -308,7 +308,7 @@ fn section_content(
     let cards = model.overview_cards(section);
     let state = overview.section_state(section);
     match state {
-        SectionState::Reading => reading(ui, language),
+        SectionState::Reading => reading(ui, tr(language, section.reading_text())),
         SectionState::NotRead | SectionState::Failed if overview.shows_earlier_values(section) => {
             notice_line(ui, tr(language, Text::OverviewEarlierValues));
         }
@@ -338,10 +338,10 @@ fn section_content(
     area_cards(ui, language, &found);
 }
 
-fn reading(ui: &mut Ui, language: Language) {
+fn reading(ui: &mut Ui, text: &str) {
     let tokens = Tokens::get(ui.ctx());
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add(Spinner::new().size(SPINNER_SIZE).color(tokens.text_dim));
-        ui.label(tr(language, Text::OverviewReading));
+        ui.label(text);
     });
 }

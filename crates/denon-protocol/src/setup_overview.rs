@@ -33,16 +33,17 @@ pub enum OverviewArea {
 }
 
 impl OverviewArea {
-    /// In the order Web Control prints them.
+    /// In the order to read them: as Web Control prints them, but the speakers last, because
+    /// the receiver takes longer for them than for all others together.
     pub const ALL: [Self; 8] = [
         Self::Audio,
         Self::Video,
         Self::Inputs,
-        Self::Speakers,
         Self::Network,
         Self::Account,
         Self::General,
         Self::Advanced,
+        Self::Speakers,
     ];
 
     /// The Web Control area and page type, X3800H (read 2026-12-15).

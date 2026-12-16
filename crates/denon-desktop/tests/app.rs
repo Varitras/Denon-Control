@@ -1974,7 +1974,7 @@ async fn the_overview_shows_every_setup_value_of_the_receiver() {
     running.harness.run_steps(SETTLE_FRAMES);
     running
         .step_until(|harness| {
-            let last = harness.query_by_role_and_label(Role::Tab, "CI menu");
+            let last = harness.query_by_role_and_label(Role::Tab, "Speakers");
             last.is_some() && harness.query_by_label("Anzeige").is_some()
         })
         .await;

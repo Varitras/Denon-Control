@@ -14263,9 +14263,12 @@ fn overview_fits_the_smallest_window() {
     const LONG_NAME: &str = "Living room on the first floor beside the kitchen";
     let content = Rect::from_min_size(Pos2::ZERO, SMALLEST_WINDOW);
     for language in [Language::English, Language::German] {
-        for until in [None, Some(OverviewArea::General)] {
+        for reads_again in [false, true] {
             let mut model = device(LONG_NAME, 2, true, playing_state());
-            read_overview(&mut model, until);
+            read_overview(&mut model, None);
+            if reads_again {
+                model.setup_overview.start(true);
+            }
             let folder = tempfile::tempdir().expect("temporary folder");
             let mut harness = harness_in(vec![model], language, SMALLEST_WINDOW, folder.path());
             let open = tr(language, Text::OverviewOpen);
@@ -14275,9 +14278,13 @@ fn overview_fits_the_smallest_window() {
             }
             harness.get_by_label(open).click();
             harness.run_steps(SETTLE_FRAMES);
-            let speakers = tr(language, Text::OverviewSpeakers);
+            let mut speakers = tr(language, Text::OverviewSpeakers).to_owned();
+            if reads_again {
+                speakers = format!("{speakers}, {}", tr(language, Text::OverviewMarkReading));
+            }
+            let speakers = speakers.as_str();
             choose_section(&mut harness, speakers);
-            let case = format!("{language:?} {until:?}");
+            let case = format!("{language:?} {reads_again}");
             let controls = [
                 (Role::Button, tr(language, Text::Close)),
                 (Role::Button, tr(language, Text::InputsReadAgain)),
