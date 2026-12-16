@@ -488,9 +488,15 @@ texts! {
     DropHere => ("Hierher ziehen", "Drag here"),
     RemoveFromTab => ("Vom Tab entfernen", "Remove from tab"),
     AddParts => ("Teile hinzufügen", "Add parts"),
+    Add => ("Hinzufügen", "Add"),
+    AddPartsHint => ("Suchen, z. B. Bass", "Search, e.g. Bass"),
+    AddPartsNoMatch => ("Kein Teil passt zur Suche.", "No part matches the search."),
+    WholeCard => ("ganze Karte", "whole card"),
+    AddablePart => ("Teil", "part"),
+    AddableParts => ("Teile", "parts"),
     Search => ("Suchen", "Search"),
     Present => ("vorhanden", "present"),
-    NotAvailableNow => ("(gerade nicht verfügbar)", "(not available right now)"),
+    NotAvailableNow => ("Erscheint, sobald der Receiver es anbietet.", "Appears once the receiver offers it."),
     AutoColumns => ("Zwei Spalten, wenn Platz ist", "Two columns when there is room"),
     ThirdColumn => ("Dritte Spalte in breiten Fenstern", "Third column in wide windows"),
     Labels => ("Beschriftung", "Labels"),
@@ -627,6 +633,14 @@ pub fn tr(language: Language, text: Text) -> &'static str {
     match language {
         Language::German => german(text),
         Language::English => english(text),
+    }
+}
+
+/// The title of the list of parts that can be added to the tab named `tab`.
+pub fn add_to_title(language: Language, tab: &str) -> String {
+    match language {
+        Language::German => format!("Zu „{tab}“ hinzufügen"),
+        Language::English => format!("Add to “{tab}”"),
     }
 }
 

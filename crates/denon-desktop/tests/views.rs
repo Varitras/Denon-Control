@@ -7368,7 +7368,22 @@ fn click_entry(harness: &mut Harness<'_, Fixture>, group: &str, name: &str) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
-/// In Customise mode a side panel lists every part; a click adds a copy.
+/// The name of a card or sub-section in the list.
+fn whole(card: Text) -> String {
+    format!("{} ({})", english(card), english(Text::WholeCard))
+}
+
+/// The state a list entry tells a screen reader besides its name.
+fn entry_state(harness: &Harness<'_, Fixture>, label: &str) -> Option<String> {
+    harness
+        .get_by_role_and_label(Role::Button, label)
+        .accesskit_node()
+        .data()
+        .description()
+        .map(str::to_owned)
+}
+
+/// In Customise mode a side panel lists the parts of the other tabs; a click adds a copy.
 #[test]
 fn customise_shows_the_add_parts_panel() {
     let mut harness = harness_for_on(Text::TabListen, playing_state());
@@ -7388,17 +7403,42 @@ fn clicking_an_entry_adds_it_to_the_shown_tab() {
     );
 }
 
+/// A part added already stays in the list with a tick and cannot be added again.
 #[test]
-fn a_present_entry_is_greyed() {
-    let mut harness = harness_for_on(Text::TabSound, playing_state());
+fn an_added_entry_is_ticked_and_not_clickable() {
+    let mut harness = harness_for_on(Text::TabListen, playing_state());
     start_customising(&mut harness);
-    search_parts(&mut harness, "lfe");
     let label = entry_label(&sound_group(), english(Text::Lfe));
+    search_parts(&mut harness, "lfe");
+    assert_eq!(entry_state(&harness, &label), None);
+    click_entry(&mut harness, &sound_group(), english(Text::Lfe));
+    let added = stored_added(&harness, "tab.listen");
+    assert_eq!(added, ["item.lfe".to_owned()]);
+    assert_eq!(
+        entry_state(&harness, &label).as_deref(),
+        Some(english(Text::Present))
+    );
     let entry = harness.get_by_role_and_label(Role::Button, &label);
     assert!(entry.accesskit_node().is_disabled());
     entry.click();
     harness.run_steps(SETTLE_FRAMES);
-    assert!(stored_added(&harness, "tab.sound").is_empty());
+    assert_eq!(stored_added(&harness, "tab.listen"), added);
+}
+
+/// What the shown tab has by itself was listed as "present" and only made the list longer.
+#[test]
+fn own_parts_of_the_shown_tab_are_not_listed() {
+    let mut harness = harness_for_on(Text::TabSound, playing_state());
+    start_customising(&mut harness);
+    // Bass Sync does not apply right now; it is the tab's own all the same.
+    for name in [Text::Lfe, Text::BassSync] {
+        search_parts(&mut harness, english(name));
+        let label = entry_label(&sound_group(), english(name));
+        assert!(harness.query_by_label(&label).is_none(), "{label}");
+    }
+    open_tab(&mut harness, Text::TabListen);
+    let label = entry_label(&sound_group(), english(Text::BassSync));
+    assert!(harness.query_by_label(&label).is_some());
 }
 
 #[test]
@@ -7407,10 +7447,10 @@ fn an_unavailable_entry_is_marked() {
     let mut harness = harness_for_on(Text::TabListen, playing_state());
     start_customising(&mut harness);
     search_parts(&mut harness, "bass sync");
-    assert!(
-        harness
-            .query_by_label(english(Text::NotAvailableNow))
-            .is_some()
+    let label = entry_label(&sound_group(), english(Text::BassSync));
+    assert_eq!(
+        entry_state(&harness, &label).as_deref(),
+        Some(english(Text::NotAvailableNow))
     );
     click_entry(&mut harness, &sound_group(), english(Text::BassSync));
     assert_eq!(
@@ -7442,6 +7482,11 @@ fn search_filters_the_list() {
             .query_by_role_and_label(Role::Button, &lfe)
             .is_none()
     );
+    assert!(
+        harness
+            .query_by_label(english(Text::AddPartsNoMatch))
+            .is_some()
+    );
 }
 
 #[test]
@@ -7461,11 +7506,511 @@ fn on_home_a_click_collects() {
     assert!(collected.contains("item.dimmer"));
 }
 
+/// The heading of an area in the panel.
+fn area_heading(tab: Text) -> String {
+    format!("{}: {}", english(Text::AddParts), english(tab))
+}
+
+fn is_listed(harness: &Harness<'_, Fixture>, label: &str) -> bool {
+    harness
+        .query_by_role_and_label(Role::Button, label)
+        .is_some()
+}
+
+/// The first area of the panel is open, the others are folded; a search shows what matches in
+/// all of them and leaves the folding as it was.
 #[test]
-fn narrow_puts_the_panel_below() {
-    let mut harness = harness_on(Text::TabListen, vec![living_room()], NARROW);
+fn the_panel_folds_its_areas_and_a_search_opens_them() {
+    let mut harness = harness_for_on(Text::TabListen, playing_state());
     start_customising(&mut harness);
-    assert!(top_of(&harness, english(Text::AddParts)) > top_of(&harness, english(Text::MainZone)));
+    let sound = entry_label(&sound_group(), english(Text::Bass));
+    let zone2 = entry_label(&group(Text::TabZone2, Text::Zone2), english(Text::Bass));
+    assert!(is_listed(&harness, &sound));
+    assert!(!is_listed(&harness, &zone2));
+    search_parts(&mut harness, "bass");
+    assert!(is_listed(&harness, &sound) && is_listed(&harness, &zone2));
+    let device = area_heading(Text::TabDevice);
+    assert!(harness.query_by_label(&device).is_none());
+    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
+    harness.key_press(Key::Backspace);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(is_listed(&harness, &sound) && !is_listed(&harness, &zone2));
+    harness.get_by_label(&area_heading(Text::TabSound)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(!is_listed(&harness, &sound));
+}
+
+/// Where the list stands beside the cards: the window the app opens with, and the smaller one of
+/// the pictures in the README.
+const PANEL_WINDOWS: [Vec2; 2] = [Vec2::new(1116.0, 706.0), Vec2::new(1200.0, 780.0)];
+
+/// A receiver with a value for nearly every row, for checks over all of them.
+fn with_every_row(has_dirac: bool) -> DeviceModel {
+    let mut state = levels_state();
+    let audio = &mut state.audio;
+    audio.audyssey_calibrated = Some(true);
+    audio.dynamic_eq = Some(true);
+    audio.dynamic_volume = Some(DynamicVolumeLevel::Known(KnownDynamicVolumeLevel::Medium));
+    audio.mult_eq = Some(MultEqMode::Known(KnownMultEqMode::Audyssey));
+    audio.reference_level = Some(10);
+    audio.tone_control = Some(true);
+    audio.subwoofer_mode = Some(true);
+    audio.lfe = Some(-10);
+    audio.cinema_eq = Some(true);
+    audio.loudness_management = Some(true);
+    audio.subwoofer_levels = BTreeMap::from([
+        (1, ChannelLevel::from_decibels(-10.5).expect("valid level")),
+        (2, ChannelLevel::from_decibels(0.0).expect("valid level")),
+    ]);
+    audio.sound_details = [
+        SoundDetail::DialogueEnhancer(Intensity::Medium),
+        SoundDetail::AudioDelay(200),
+        SoundDetail::BassSync(16),
+        SoundDetail::GraphicEq(true),
+        SoundDetail::HeadphoneEq(true),
+        SoundDetail::Restorer(Intensity::Medium),
+        SoundDetail::AudysseyLfc(true),
+        SoundDetail::ContainmentAmount(7),
+        SoundDetail::CenterSpread(true),
+        SoundDetail::SpeakerVirtualizer(true),
+        SoundDetail::NeuralX(true),
+        SoundDetail::DialogControl(6),
+        SoundDetail::ImaxHighPass(250),
+        SoundDetail::ImaxLowPass(250),
+        SoundDetail::EffectLevel(15),
+        SoundDetail::DelayTime(300),
+        SoundDetail::AuroMaticStrength(16),
+    ]
+    .into_iter()
+    .map(|detail| (detail.kind(), detail))
+    .collect();
+    let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::One);
+    state.device.details.insert(preset.kind(), preset);
+    state.device.details.insert(
+        DeviceDetailKind::HdmiAudioOutput,
+        DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier),
+    );
+    device(LIVING_ROOM, 2, has_dirac, state)
+}
+
+/// What touches: a label with a control or with another label.
+fn touching_labels(harness: &Harness<'_, Fixture>) -> Vec<String> {
+    const CONTROLS: [Role; 6] = [
+        Role::Button,
+        Role::Switch,
+        Role::ComboBox,
+        Role::CheckBox,
+        Role::Slider,
+        Role::TextInput,
+    ];
+    struct Widget {
+        place: Rect,
+        name: String,
+        role: Role,
+    }
+    let widgets = |role: Role| {
+        harness.query_all_by_role(role).map(move |node| {
+            let data = node.accesskit_node();
+            Widget {
+                place: node.rect(),
+                name: data.label().or(data.value()).unwrap_or_default(),
+                role,
+            }
+        })
+    };
+    let mut others: Vec<Widget> = CONTROLS.into_iter().flat_map(widgets).collect();
+    let mut found = Vec::new();
+    for label in widgets(Role::Label).filter(|label| label.place.is_positive()) {
+        let near = label
+            .place
+            .shrink2(Vec2::new(0.0, 1.0))
+            .expand2(Vec2::new(1.0, 0.0));
+        for other in others.iter().filter(|other| other.place.intersects(near)) {
+            // A read-only value is a checkbox as a whole: its name and value stand inside it.
+            let inside = other.role == Role::CheckBox && other.place.contains_rect(label.place);
+            if !inside {
+                found.push(format!("{:?} and {:?}", label.name, other.name));
+            }
+        }
+        others.push(label);
+    }
+    found
+}
+
+/// Beside the panel the cards are narrower: German names ran into their drop-downs.
+#[test]
+fn customising_keeps_every_name_clear_of_its_control() {
+    let tabs = [
+        Text::TabListen,
+        Text::TabSound,
+        Text::TabSignal,
+        Text::TabZone2,
+        Text::TabDevice,
+    ];
+    for language in Language::ALL {
+        for has_dirac in [true, false] {
+            for size in PANEL_WINDOWS.into_iter().chain([SMALLEST_WINDOW]) {
+                let mut harness = customising_in(with_every_row(has_dirac), language, size);
+                // In one column the sub-sections stay in their card, which leaves them less room.
+                let appearance = &mut harness.state_mut().dashboard.view.appearance;
+                appearance.auto_columns = has_dirac;
+                for tab in tabs {
+                    harness
+                        .get_by_role_and_label(Role::Tab, tr(language, tab))
+                        .click();
+                    harness.run_steps(SETTLE_FRAMES);
+                    let touching = touching_labels(&harness);
+                    assert!(
+                        touching.is_empty(),
+                        "{language:?} {size} {tab:?}: {touching:#?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn customising_in(
+    device: DeviceModel,
+    language: Language,
+    size: Vec2,
+) -> Harness<'static, Fixture> {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    std::fs::write(
+        folder.path().join("denon-desktop.state.toml"),
+        RECEIVER_TABS_STATE,
+    )
+    .expect("write");
+    let mut harness = harness_in(vec![device], language, size, folder.path());
+    harness.state_mut()._state_folder = Some(folder);
+    harness.get_by_label(tr(language, Text::Customise)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    harness
+}
+
+/// Each drop-down took the room its own label left, so their left edges stood ragged.
+#[test]
+fn drop_downs_in_narrow_cards_line_up() {
+    for size in PANEL_WINDOWS {
+        let harness = customising_in(living_room(), Language::German, size);
+        let lefts: Vec<f32> = harness
+            .query_all_by_role(Role::ComboBox)
+            .map(|node| node.rect().left())
+            .collect();
+        assert!(lefts.len() > 2, "{lefts:?}");
+        assert!(
+            lefts.iter().all(|left| (left - lefts[0]).abs() < SAME_LINE),
+            "{size} {lefts:?}"
+        );
+    }
+}
+
+/// Names given to the quick select slots shrink with the card instead of covering their label.
+#[test]
+fn long_quick_select_names_stay_right_of_their_label() {
+    for size in PANEL_WINDOWS {
+        let mut device = living_room();
+        for slot in 1..=4 {
+            let name = QuickSelectName {
+                name: "Living room films".to_owned(),
+                source: None,
+            };
+            device.state.device.names.quick_selects.insert(slot, name);
+        }
+        let harness = customising_in(device, Language::German, size);
+        assert!(touching_labels(&harness).is_empty(), "{size}");
+    }
+}
+
+/// Entering Customise must not change the arrangement being customised.
+#[test]
+fn the_panel_stands_beside_the_same_two_columns() {
+    for size in PANEL_WINDOWS {
+        let mut harness = harness_on(Text::TabListen, vec![living_room()], size);
+        assert!(titles_side_by_side(
+            &harness,
+            Text::MainZone,
+            Text::NowPlaying
+        ));
+        start_customising(&mut harness);
+        assert!(titles_side_by_side(
+            &harness,
+            Text::MainZone,
+            Text::NowPlaying
+        ));
+        let panel = rect_of(&harness, english(Text::AddParts));
+        assert!(panel.left() > rect_of(&harness, english(Text::NowPlaying)).right());
+        assert!(add_button(&harness).is_none(), "{size}");
+    }
+}
+
+/// Between the width for two columns and the width for the panel beside them.
+#[test]
+fn without_room_for_the_panel_the_columns_keep_the_whole_width() {
+    let mut harness = harness_on(
+        Text::TabListen,
+        vec![living_room()],
+        Vec2::new(1000.0, 700.0),
+    );
+    start_customising(&mut harness);
+    assert!(titles_side_by_side(
+        &harness,
+        Text::MainZone,
+        Text::NowPlaying
+    ));
+    assert!(add_button(&harness).is_some());
+}
+
+/// The header's button for adding parts.
+fn add_button<'a>(harness: &'a Harness<'_, Fixture>) -> Option<egui_kittest::Node<'a>> {
+    harness.query_by_role_and_label(Role::Button, english(Text::AddParts))
+}
+
+fn open_chooser(harness: &mut Harness<'_, Fixture>) {
+    add_button(harness).expect("the add button").click();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn chooser_title(harness: &Harness<'_, Fixture>, tab: Text) -> Option<Rect> {
+    let title = denon_desktop::text::add_to_title(Language::English, english(tab));
+    harness.query_by_label(&title).map(|node| node.rect())
+}
+
+fn narrow_chooser() -> Harness<'static, Fixture> {
+    let mut harness = harness_on(Text::TabListen, vec![living_room()], SMALLEST_WINDOW);
+    start_customising(&mut harness);
+    open_chooser(&mut harness);
+    harness
+}
+
+/// In a narrow window the list stood below the tab, out of sight.
+#[test]
+fn a_narrow_window_adds_parts_from_a_chooser_that_stays_open() {
+    let mut harness = harness_on(Text::TabListen, vec![living_room()], SMALLEST_WINDOW);
+    start_customising(&mut harness);
+    assert!(harness.query_by_label(english(Text::Search)).is_none());
+    open_chooser(&mut harness);
+    assert!(chooser_title(&harness, Text::TabListen).is_some());
+    for (name, key) in [
+        (Text::Lfe, "item.lfe"),
+        (Text::SubwooferMode, "item.subwoofer_mode"),
+    ] {
+        click_entry(&mut harness, &sound_group(), english(name));
+        let added = stored_added(&harness, "tab.listen");
+        assert!(added.contains(&key.to_owned()), "{added:?}");
+        assert!(chooser_title(&harness, Text::TabListen).is_some());
+    }
+}
+
+#[test]
+fn the_chooser_fits_the_smallest_window_and_lists_its_areas() {
+    let mut harness = narrow_chooser();
+    let window = Rect::from_min_size(Pos2::ZERO, SMALLEST_WINDOW);
+    let title = chooser_title(&harness, Text::TabListen).expect("title");
+    let close = rect_of(&harness, english(Text::Close));
+    assert!(window.contains_rect(title) && window.contains_rect(close));
+    let count_of = |harness: &Harness<'_, Fixture>, tab: Text| -> usize {
+        let start = format!("{}, ", english(tab));
+        harness
+            .query_all_by_role(Role::Tab)
+            .filter_map(|node| node.accesskit_node().label())
+            .find_map(|label| label.strip_prefix(&start).map(str::to_owned))
+            .and_then(|rest| rest.split(' ').next().and_then(|count| count.parse().ok()))
+            .expect("an area")
+    };
+    let before = count_of(&harness, Text::TabSound);
+    click_entry(&mut harness, &sound_group(), english(Text::Lfe));
+    let found = count_of(&harness, Text::TabSound);
+    assert_eq!(found, 0, "the only match is added");
+    harness.get_by_label(english(Text::Search)).click();
+    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
+    harness.key_press(Key::Backspace);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(count_of(&harness, Text::TabSound), before - 1);
+    let zone2 = format!(
+        "{}, {} ",
+        english(Text::TabZone2),
+        count_of(&harness, Text::TabZone2)
+    );
+    harness
+        .get_all_by_role(Role::Tab)
+        .find(|node| {
+            let label = node.accesskit_node().label();
+            label.is_some_and(|label| label.starts_with(&zone2))
+        })
+        .expect("the zone 2 area")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    let bass = entry_label(&group(Text::TabZone2, Text::Zone2), english(Text::Bass));
+    assert!(is_listed(&harness, &bass));
+}
+
+#[test]
+fn the_chooser_takes_and_gives_back_the_keyboard() {
+    let mut harness = narrow_chooser();
+    assert!(harness.get_by_label(english(Text::Search)).is_focused());
+    harness.key_press(Key::Escape);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(chooser_title(&harness, Text::TabListen).is_none());
+    assert!(add_button(&harness).expect("the add button").is_focused());
+    assert!(
+        harness
+            .query_by_label(english(Text::CustomiseDone))
+            .is_some()
+    );
+    open_chooser(&mut harness);
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(chooser_title(&harness, Text::TabListen).is_none());
+    assert!(add_button(&harness).expect("the add button").is_focused());
+}
+
+/// The chooser is no dialog: receiver changes can still be taken back beside it.
+#[test]
+fn ctrl_z_still_takes_back_a_change_beside_the_chooser() {
+    let mut harness = harness_on(Text::TabListen, vec![with_two_changes()], SMALLEST_WINDOW);
+    start_customising(&mut harness);
+    open_chooser(&mut harness);
+    press_ctrl_z(&mut harness);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.state().undos.is_empty(), "the search has the keys");
+    click_entry(&mut harness, &sound_group(), english(Text::Lfe));
+    press_ctrl_z(&mut harness);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(harness.state().undos.len(), 1);
+}
+
+/// A menu or a question over the chooser closes on Escape first.
+#[test]
+fn escape_closes_what_is_over_the_chooser_first() {
+    let cases = [
+        (Text::DeviceMenu, Text::SearchFromMenu),
+        (Text::CustomiseDefault, Text::CustomiseDefaultQuestion),
+    ];
+    for (opener, over) in cases {
+        let mut harness = narrow_chooser();
+        harness.get_by_label(english(opener)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_label(english(over)).is_some(), "{over:?}");
+        harness.key_press(Key::Escape);
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_label(english(over)).is_none(), "{over:?}");
+        assert!(
+            chooser_title(&harness, Text::TabListen).is_some(),
+            "{over:?}"
+        );
+        harness.key_press(Key::Escape);
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(
+            chooser_title(&harness, Text::TabListen).is_none(),
+            "{over:?}"
+        );
+    }
+}
+
+#[test]
+fn the_chooser_follows_the_tab_and_stays_on_clicks_outside() {
+    let mut harness = harness_on(Text::TabListen, vec![living_room()], SMALLEST_WINDOW);
+    collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
+    start_customising(&mut harness);
+    open_chooser(&mut harness);
+    harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabHome))
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(chooser_title(&harness, Text::TabHome).is_some());
+    click_entry(&mut harness, &sound_group(), english(Text::Lfe));
+    assert!(collected_keys(&harness).contains(&"item.lfe".to_owned()));
+}
+
+#[test]
+fn done_another_receiver_and_a_lost_model_close_the_chooser() {
+    let done: fn(&mut Harness<'_, Fixture>) = |harness| {
+        harness.get_by_label(english(Text::CustomiseDone)).click();
+    };
+    let lost_model: fn(&mut Harness<'_, Fixture>) = |harness| {
+        let model = harness.state_mut().devices[0].capabilities.take();
+        harness.run_steps(SETTLE_FRAMES);
+        harness.state_mut().devices[0].capabilities = model;
+    };
+    let other_receiver: fn(&mut Harness<'_, Fixture>) = |harness| {
+        harness.state_mut().dashboard.select(1);
+    };
+    for (what, act) in [
+        ("done", done),
+        ("lost model", lost_model),
+        ("other receiver", other_receiver),
+    ] {
+        let devices = vec![living_room(), device("B", 2, true, playing_state())];
+        let mut harness = harness_on(Text::TabListen, devices, NARROW);
+        start_customising(&mut harness);
+        open_chooser(&mut harness);
+        act(&mut harness);
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(chooser_title(&harness, Text::TabListen).is_none(), "{what}");
+    }
+}
+
+/// The word gives way to the plus alone before the buttons run into the receiver's name.
+#[test]
+fn the_add_button_fits_the_smallest_window() {
+    for language in Language::ALL {
+        for labels in ["text", "symbols_and_text"] {
+            let mut harness = smallest_header(language, labels);
+            harness.get_by_label(tr(language, Text::Customise)).click();
+            harness.run_steps(SETTLE_FRAMES);
+            let tab = harness.get_by_label(LIVING_ROOM).rect();
+            for text in [
+                Text::AddParts,
+                Text::RemoteTitle,
+                Text::DeviceMenu,
+                Text::CustomiseDone,
+            ] {
+                let button = harness
+                    .get_by_role_and_label(Role::Button, tr(language, text))
+                    .rect();
+                assert!(
+                    button.left() >= tab.right(),
+                    "{language:?} {labels} {text:?} {button} {tab}"
+                );
+            }
+        }
+    }
+}
+
+/// The plus of the add button and the chosen one of joined choices carry the accent: their text
+/// follows it, or a light accent would make it unreadable.
+#[test]
+fn the_add_button_follows_the_accent() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let state = format!("{RECEIVER_TABS_STATE}\n[appearance]\naccent = \"#ffd400\"\n");
+    std::fs::write(folder.path().join("denon-desktop.state.toml"), state).expect("write");
+    let mut harness = harness_in(
+        vec![living_room()],
+        Language::English,
+        SMALLEST_WINDOW,
+        folder.path(),
+    );
+    start_customising(&mut harness);
+    let text = harness.output().shapes.iter().find_map(|clipped| {
+        let eframe::egui::Shape::Text(text) = &clipped.shape else {
+            return None;
+        };
+        let shows_add = text.galley.text().starts_with('+') && text.galley.text().len() > 1;
+        shows_add.then_some(text.fallback_color)
+    });
+    assert_eq!(text, Some(Color32::BLACK));
+}
+
+/// Words only: the list draws no symbol either.
+#[test]
+fn the_list_draws_no_symbols_with_words_only() {
+    for (labels, drawn) in [("text", false), ("symbols_and_text", true)] {
+        let mut harness = harness_with_labels(labels);
+        start_customising(&mut harness);
+        let filter = icons::for_text(Text::DiracFilter).expect("a symbol");
+        assert_eq!(painted_texts(&harness).contains(filter), drawn, "{labels}");
+    }
 }
 
 /// The window opens 1200 points wide: Customise must not stack the two columns there.
@@ -7480,17 +8025,6 @@ fn customise_keeps_two_columns_at_the_default_size() {
         playing.left() > controls.right(),
         "{controls:?} {playing:?}"
     );
-}
-
-/// A part of the shown tab is there already, also while it does not apply right now.
-#[test]
-fn an_own_part_that_does_not_apply_is_present() {
-    let mut harness = harness_for_on(Text::TabSound, playing_state());
-    start_customising(&mut harness);
-    search_parts(&mut harness, "bass sync");
-    let label = entry_label(&sound_group(), english(Text::BassSync));
-    let entry = harness.get_by_role_and_label(Role::Button, &label);
-    assert!(entry.accesskit_node().is_disabled());
 }
 
 /// Two cards named "Sound" on Listen (its own and a copy of the Sound card) are told apart as on
@@ -7543,7 +8077,7 @@ fn searching_a_card_lists_its_rows() {
     search_parts(&mut harness, "now playing");
     let label = entry_label(
         &group(Text::TabListen, Text::NowPlaying),
-        english(Text::TrackDetails),
+        &whole(Text::TrackDetails),
     );
     assert!(
         harness
