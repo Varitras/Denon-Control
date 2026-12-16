@@ -559,6 +559,21 @@ impl DeviceModel {
         self.may_still_move(&GroupKey::Control(ControlId::SoundMode))
     }
 
+    /// Whether the receiver can lose its Dirac filters with the next power cut: the layout of the
+    /// active speaker preset changed since they were exported. Only with a filter reported as
+    /// loaded; otherwise there is nothing to lose.
+    pub fn dirac_filters_at_risk(&self) -> bool {
+        let audio = &self.state.audio;
+        let layout_changed = self
+            .speaker_preset()
+            .is_some_and(|preset| audio.dirac_layout_changed.get(&preset) == Some(&true));
+        let holds_filter = audio
+            .dirac_slots
+            .values()
+            .any(|slot| slot.filter_loaded == Some(true));
+        layout_changed && holds_filter
+    }
+
     /// Starts a speaker setup read; returns its number. Its answer replaces the details.
     pub fn start_speaker_setup_read(&mut self) -> u64 {
         self.speaker_read_switches = self.preset_switches;
@@ -7007,6 +7022,40 @@ mod tests {
             matches!(sent, Some(Outcome::SelectSoundModeEntry { .. })),
             "{sent:?}"
         );
+    }
+
+    #[test]
+    fn dirac_filters_are_at_risk_after_a_layout_change_of_the_active_preset() {
+        use SpeakerPreset::{One, Two};
+        let cases = [
+            (Some(One), Some(One), Some(true), true),
+            (Some(One), Some(Two), Some(true), false),
+            (Some(One), None, Some(true), false),
+            (Some(One), Some(One), Some(false), false),
+            (Some(One), Some(One), None, false),
+            (None, Some(One), Some(true), false),
+        ];
+        for (changed, active, loaded, at_risk) in cases {
+            let case = format!("changed {changed:?}, active {active:?}, loaded {loaded:?}");
+            let mut model = online_model();
+            set_speaker_preset(&mut model, active);
+            let audio = &mut model.state.audio;
+            for preset in SpeakerPreset::ALL {
+                let is_changed = changed == Some(preset);
+                audio.dirac_layout_changed.insert(preset, is_changed);
+            }
+            let slots = [(1, Some(false)), (2, loaded)];
+            audio.dirac_slots = slots
+                .map(|(index, filter_loaded)| {
+                    let slot = denon_core::DiracSlotState {
+                        filter_loaded,
+                        ..Default::default()
+                    };
+                    (index, slot)
+                })
+                .into();
+            assert_eq!(model.dirac_filters_at_risk(), at_risk, "{case}");
+        }
     }
 
     /// Pressed right after a click, Ctrl+Z took back an older, unrelated change.

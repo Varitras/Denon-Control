@@ -144,9 +144,9 @@ fn requirement(command: &Command) -> Option<Requirement> {
             QueryTarget::Zone2 | QueryTarget::Zone2QuickSelect | QueryTarget::Zone2Setting(_),
         ) => Some(Requirement::Zone2),
         Command::DiracSlot(_)
-        | Command::Query(QueryTarget::DiracSlot | QueryTarget::DiracSlots) => {
-            Some(Requirement::Dirac)
-        }
+        | Command::Query(
+            QueryTarget::DiracSlot | QueryTarget::DiracSlots | QueryTarget::DiracLayoutChanges,
+        ) => Some(Requirement::Dirac),
         Command::SystemPower { .. }
         | Command::SelectSoundMode(_)
         | Command::ToneControl(_)
@@ -301,6 +301,7 @@ impl QueryTarget {
             Self::SubwooferMode => "PSSWR ?",
             Self::DiracSlot => "PSDIRAC ?",
             Self::DiracSlots => "OPDLS ?",
+            Self::DiracLayoutChanges => "SSPRS ?",
             Self::SampleRate => "SSINFAISFSV ?",
             Self::ChannelLayout => "SSINFAISFOR ?",
             Self::Resolution => "SSINFSIGRES ?",

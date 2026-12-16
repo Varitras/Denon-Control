@@ -221,6 +221,8 @@ pub enum QueryTarget {
     DiracSlot,
     /// Names and filter details of all Dirac slots.
     DiracSlots,
+    /// Per speaker preset, whether the layout changed since the Dirac filters were exported.
+    DiracLayoutChanges,
     SampleRate,
     ChannelLayout,
     /// Input and output video resolution.
@@ -281,6 +283,7 @@ pub enum ChangeFamily {
     SubwooferMode,
     DiracActiveSlot,
     DiracSlots,
+    DiracLayoutChanges,
     SampleRate,
     ChannelLayout,
     Resolution,
@@ -354,6 +357,7 @@ impl ChangeFamily {
                 | StateChange::DiracSlotFilterLoaded { .. }
                 | StateChange::DiracSlotFilterType { .. },
             )
+            | (Self::DiracLayoutChanges, StateChange::DiracLayoutChanged { .. })
             | (Self::SampleRate, StateChange::SampleRate(_))
             | (Self::ChannelLayout, StateChange::ChannelLayout(_))
             | (
@@ -471,6 +475,7 @@ impl QueryTarget {
             Self::SubwooferMode => ChangeFamily::SubwooferMode,
             Self::DiracSlot => ChangeFamily::DiracActiveSlot,
             Self::DiracSlots => ChangeFamily::DiracSlots,
+            Self::DiracLayoutChanges => ChangeFamily::DiracLayoutChanges,
             Self::SampleRate => ChangeFamily::SampleRate,
             Self::ChannelLayout => ChangeFamily::ChannelLayout,
             Self::Resolution => ChangeFamily::Resolution,

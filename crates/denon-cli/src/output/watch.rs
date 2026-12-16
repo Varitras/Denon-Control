@@ -12,7 +12,7 @@ use serde::Serialize;
 use super::device_detail::{device_detail_text, device_services_list};
 use super::layout::{
     UNKNOWN, decibels, dirac_slot, joined, on_off, on_standby, one_line, or_unknown, sleep_minutes,
-    write_json,
+    write_json, yes_no,
 };
 use super::receiver_names::receiver_names_text;
 use super::sound_detail::{availability_name, sound_detail_text};
@@ -353,11 +353,9 @@ pub fn describe_change(change: &Changed) -> WatchLine {
                 .collect();
             WatchLine::new("sound_detail_availability", None, listed.join(", "))
         }
-        Changed::AudysseyCalibrated(calibrated) => WatchLine::new(
-            "audyssey_calibrated",
-            None,
-            if *calibrated { "yes" } else { "no" }.to_owned(),
-        ),
+        Changed::AudysseyCalibrated(calibrated) => {
+            WatchLine::new("audyssey_calibrated", None, yes_no(*calibrated))
+        }
         Changed::DiracActiveSlot(slot) => WatchLine::new(
             "dirac_active_slot",
             None,
@@ -375,6 +373,11 @@ pub fn describe_change(change: &Changed) -> WatchLine {
             "dirac_slot_filter_type",
             None,
             format!("{index}: {filter_type}"),
+        ),
+        Changed::DiracLayoutChanged { preset, changed } => WatchLine::new(
+            "dirac_layout_changed",
+            None,
+            format!("{}: {}", preset.token(), yes_no(*changed)),
         ),
         Changed::InputFormat(text) => WatchLine::new("input_format", None, text.as_str()),
         Changed::SampleRate(text) => WatchLine::new("sample_rate", None, text.as_str()),

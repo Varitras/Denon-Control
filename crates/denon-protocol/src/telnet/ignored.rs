@@ -84,6 +84,10 @@ pub(super) const IGNORED_FAMILIES: &[(&str, &str)] = &[
     ("SSPAAMOD ", "undocumented value"),
     ("SSPAATER", PRESET_SWITCH_SETUP),
     (
+        "SSPRS END",
+        "end marker of the list that tells per speaker preset whether the layout changed",
+    ),
+    (
         "SSQS",
         "quick select memory setup with user-given slot names; never stored",
     ),

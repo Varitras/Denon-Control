@@ -397,6 +397,7 @@ texts! {
     DiracDetailsReading => ("Die Dirac-Daten werden gelesen…", "Reading the Dirac data…"),
     DiracDetailsMissing => ("Der Receiver hat keine Filterdaten für Dirac. Übertrage die Filter aus Dirac Live neu.", "The receiver holds no Dirac filter data. Export the filters from Dirac Live again."),
     DiracDetailsUnavailable => ("Die Dirac-Daten konnten nicht gelesen werden.", "The Dirac data could not be read."),
+    DiracFiltersAtRisk => ("Das Lautsprecher-Layout wurde geändert. Wird der Receiver jetzt stromlos, können die Dirac-Filter verloren gehen. Übertrage sie aus Dirac Live neu.", "The speaker layout was changed. If the receiver loses power now, the Dirac filters can be lost. Export them from Dirac Live again."),
     DiracChannel => ("Kanal", "Channel"),
     AudysseyNotCalibrated => ("Audyssey ist nicht eingemessen.", "Audyssey is not calibrated."),
     Customise => ("Anpassen", "Customise"),

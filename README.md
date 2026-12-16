@@ -26,7 +26,8 @@ Other Denon receivers of the HEOS generation may work but are not tested.
   source, quick select (setups stored on the receiver) and sleep timer.
 - **Adjust the sound:** sound mode from the receiver's own menu, room correction (Dirac Live
   filter slot; Audyssey values are shown), bass and treble, subwoofer levels and many sound
-  details such as Dialogue Enhancer or Audio Delay.
+  details such as Dialogue Enhancer or Audio Delay. The app warns when the speaker layout
+  was changed and the receiver could lose its Dirac filters at the next power cut.
 - **Change speaker and receiver settings:** speaker levels, distances and crossovers, speaker
   preset, HDMI output, display brightness, auto standby and the zone 2 settings.
 - **Play music through HEOS** (the receiver's built-in streaming): now playing with cover,

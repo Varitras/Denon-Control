@@ -163,7 +163,7 @@ impl DeviceDetail {
     }
 
     pub(crate) fn speaker_preset(value: &str) -> Option<Self> {
-        find_token(&SpeakerPreset::ALL, SpeakerPreset::token, value).map(Self::SpeakerPreset)
+        SpeakerPreset::from_token(value).map(Self::SpeakerPreset)
     }
 
     pub(crate) fn speaker_selection(value: &str) -> Option<Self> {
@@ -308,7 +308,7 @@ impl BluetoothOutput {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SpeakerPreset {
     One,
     Two,
@@ -317,11 +317,16 @@ pub enum SpeakerPreset {
 impl SpeakerPreset {
     pub const ALL: [Self; 2] = [Self::One, Self::Two];
 
-    fn token(self) -> &'static str {
+    /// The preset's number.
+    pub fn token(self) -> &'static str {
         match self {
             Self::One => "1",
             Self::Two => "2",
         }
+    }
+
+    pub(crate) fn from_token(value: &str) -> Option<Self> {
+        find_token(&Self::ALL, Self::token, value)
     }
 }
 

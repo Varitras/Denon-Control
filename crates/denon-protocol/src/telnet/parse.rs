@@ -6,7 +6,7 @@ use crate::change::{
     EcoMode, MultEqMode, SleepTimer, SoundMode, SoundModeCategory, SoundModeMenuEntry, Source,
     StateChange, Zone,
 };
-use crate::device_detail::DeviceDetail;
+use crate::device_detail::{DeviceDetail, SpeakerPreset};
 use crate::hdmi_info::{
     Colorimetry, ColourSpace, HdmiOutput, HdmiTelevisionField, InOut, PixelDepth, SignalSide,
     split_resolution,
@@ -28,6 +28,8 @@ pub(super) const SOURCE_DELETED: &str = "DEL";
 const DIRAC_FILTER_LOADED: &str = "IMP ";
 const DIRAC_FILTER_TYPE: &str = "TYP ";
 const DIRAC_SLOT_NAME: &str = "NAME";
+const DIRAC_LAYOUT_AS_EXPORTED: &str = "USE";
+const DIRAC_LAYOUT_CHANGED: &str = "NON";
 const LIST_END: &str = "END";
 /// `OPSMLALL MUS091Stereo`: category, two-digit number, active flag, display name.
 const MENU_CATEGORY_LENGTH: usize = 3;
@@ -158,6 +160,7 @@ const RULES: &[(&str, Rule)] = &[
     }),
     ("CV", channel_volume),
     ("OPDLSSL", dirac_slot),
+    ("SSPRSPR", dirac_layout_changed),
     ("OPINFASP ", |value| {
         non_empty(value).map(|map| StateChange::ActiveSpeakers(map.to_owned()))
     }),
@@ -606,6 +609,20 @@ fn dirac_slot(value: &str) -> Option<StateChange> {
         index,
         filter_type: filter_type.to_owned(),
     })
+}
+
+/// `SSPRSPR<preset> USE|NON`. The receiver sends `NON` by itself after a change of the speaker
+/// layout, also when the old layout was set again, and answers `USE` once the filters were
+/// exported again. `USE` does not tell that there are filters (X3800H, 2026-12-16).
+fn dirac_layout_changed(value: &str) -> Option<StateChange> {
+    let (preset, state) = value.split_once(' ')?;
+    let changed = match state {
+        DIRAC_LAYOUT_AS_EXPORTED => false,
+        DIRAC_LAYOUT_CHANGED => true,
+        _ => return None,
+    };
+    let preset = SpeakerPreset::from_token(preset)?;
+    Some(StateChange::DiracLayoutChanged { preset, changed })
 }
 
 /// `SSINFSIGRES I<input>` and `SSINFSIGRES O<output>` arrive as separate lines.

@@ -1941,6 +1941,27 @@ fn dirac_details_are_requested_and_shown() {
     );
 }
 
+/// The same sentence above the tabs and in the Dirac details.
+#[test]
+fn filters_at_risk_are_named_on_the_dashboard_and_in_the_dirac_details() {
+    let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::Two);
+    let mut model = living_room();
+    model.state.device.details.insert(preset.kind(), preset);
+    let warning = english(Text::DiracFiltersAtRisk);
+    let shown = |harness: &Harness<'_, Fixture>| harness.query_all_by_label(warning).count();
+    assert_eq!(shown(&harness(vec![model.clone()], WIDE)), 0);
+
+    model.state.audio.dirac_layout_changed = BTreeMap::from([(SpeakerPreset::Two, true)]);
+    let narrow = harness(vec![model.clone()], SMALLEST_WINDOW);
+    let line = narrow.get_by_label(warning).rect();
+    assert!(line.right() <= SMALLEST_WINDOW.x, "{line:?}");
+    let mut harness = harness(vec![model], WIDE);
+    assert_eq!(shown(&harness), 1);
+    harness.get_by_label(english(Text::DiracDetails)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(shown(&harness), 2);
+}
+
 #[test]
 fn missing_dirac_details_still_show_the_known_slots() {
     let mut living_room = living_room();
