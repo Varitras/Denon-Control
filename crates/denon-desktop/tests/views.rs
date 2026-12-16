@@ -50,7 +50,7 @@ use denon_desktop::model::inputs::InputValue;
 use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
-use denon_desktop::model::setup_overview::OverviewRead;
+use denon_desktop::model::setup_overview::{OverviewRead, OverviewScope, OverviewSection};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::{StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
@@ -13944,7 +13944,7 @@ fn overview_opens_from_the_header_and_asks_for_a_read() {
     let dashboard = &mut harness.state_mut().dashboard;
     assert_eq!(
         dashboard.take_overview_read_request(),
-        Some(LIVING_ROOM.to_owned())
+        Some((LIVING_ROOM.to_owned(), OverviewScope::All))
     );
     assert_eq!(dashboard.take_overview_close(), None);
 }
@@ -14166,24 +14166,61 @@ fn overview_closes_with_escape_and_with_its_button() {
     }
 }
 
+fn can_click(harness: &Harness<'_, Fixture>, button: Text) -> bool {
+    let button = harness.get_by_role_and_label(Role::Button, english(button));
+    !button.accesskit_node().is_disabled()
+}
+
 #[test]
 fn overview_reads_again_only_when_it_can() {
-    let again = |harness: &Harness<'_, Fixture>| {
-        let button = harness.get_by_role_and_label(Role::Button, english(Text::InputsReadAgain));
-        !button.accesskit_node().is_disabled()
-    };
-    let reading = overview_harness(with_overview(Some(OverviewArea::Speakers)));
-    assert!(!again(&reading), "while reading");
-    let offline = overview_harness(offline_overview(OverviewArea::Speakers));
-    assert!(!again(&offline), "while not connected");
+    for button in [Text::OverviewReadAll, Text::OverviewReadSection] {
+        let reading = overview_harness(with_overview(Some(OverviewArea::Speakers)));
+        assert!(!can_click(&reading, button), "{button:?} while reading");
+        let offline = overview_harness(offline_overview(OverviewArea::Speakers));
+        assert!(
+            !can_click(&offline, button),
+            "{button:?} while not connected"
+        );
+        let idle = overview_harness(with_overview(None));
+        assert!(can_click(&idle, button), "{button:?}");
+    }
+}
+
+#[test]
+fn overview_reads_everything_or_the_chosen_area_again() {
     let mut harness = overview_harness(with_overview(None));
-    assert!(again(&harness));
-    harness.get_by_label(english(Text::InputsReadAgain)).click();
-    harness.run_steps(SETTLE_FRAMES);
-    assert_eq!(
-        harness.state_mut().dashboard.take_overview_read_request(),
-        Some(LIVING_ROOM.to_owned())
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsReadAgain))
+            .is_none()
     );
+    choose_section(&mut harness, "Network");
+    let network = OverviewScope::Section(OverviewSection::Network);
+    for (button, scope) in [
+        (Text::OverviewReadSection, network),
+        (Text::OverviewReadAll, OverviewScope::All),
+    ] {
+        harness.get_by_label(english(button)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(
+            harness.state_mut().dashboard.take_overview_read_request(),
+            Some((LIVING_ROOM.to_owned(), scope))
+        );
+    }
+}
+
+/// "0/7" would say that everything is read.
+#[test]
+fn overview_counts_no_areas_while_one_is_read_again() {
+    let mut model = with_overview(None);
+    model
+        .setup_overview
+        .start_section(OverviewSection::Audio, true);
+    let harness = overview_harness(model);
+    let reading = harness.query_by_role_and_label(Role::Tab, "Audio, reading");
+    assert!(reading.is_some());
+    assert!(harness.query_by_label_contains("/7").is_none());
+    assert!(harness.query_by_label("Limit").is_some(), "old values stay");
 }
 
 #[test]
@@ -14209,8 +14246,8 @@ fn overview_says_when_web_control_cannot_be_reached() {
     let harness = overview_harness(model);
     let unreachable = english(Text::OverviewUnreachable);
     assert!(harness.query_by_label_contains(unreachable).is_some());
-    let again = harness.get_by_role_and_label(Role::Button, english(Text::InputsReadAgain));
-    assert!(!again.accesskit_node().is_disabled());
+    assert!(can_click(&harness, Text::OverviewReadAll));
+    assert!(can_click(&harness, Text::OverviewReadSection));
 }
 
 #[test]
@@ -14287,9 +14324,10 @@ fn overview_fits_the_smallest_window() {
             let case = format!("{language:?} {reads_again}");
             let controls = [
                 (Role::Button, tr(language, Text::Close)),
-                (Role::Button, tr(language, Text::InputsReadAgain)),
                 (Role::TextInput, tr(language, Text::OverviewSearch)),
                 (Role::Tab, speakers),
+                (Role::Button, tr(language, Text::OverviewReadAll)),
+                (Role::Button, tr(language, Text::OverviewReadSection)),
             ];
             let mut seen: Vec<Rect> = Vec::new();
             for (role, name) in controls {
@@ -14305,9 +14343,9 @@ fn overview_fits_the_smallest_window() {
             let title = harness
                 .get_by_label(tr(language, Text::OverviewTitle))
                 .rect();
-            assert!(title.right() <= seen[2].left(), "{case}: {title:?}");
+            assert!(title.right() <= seen[1].left(), "{case}: {title:?}");
             let heading = harness.get_by_label("Speaker preset 1").rect();
-            let cards = seen[3].right();
+            let cards = seen[2].right();
             assert!(heading.left() >= cards, "{case}: {heading:?}");
             assert!(content.contains_rect(heading), "{case}: {heading:?}");
             let last = harness.get_by_label("Speaker preset 4").rect();
@@ -14316,9 +14354,10 @@ fn overview_fits_the_smallest_window() {
     }
 }
 
-/// Zoomed in, the German title ran under the search field.
+/// Zoomed in, the German title ran under the search field; the buttons have to fit too, and the
+/// name of the area beside its button.
 #[test]
-fn overview_title_ends_before_the_search_zoomed_in() {
+fn overview_fits_the_smallest_window_zoomed_in() {
     for language in Language::ALL {
         let mut model = living_room();
         read_overview(&mut model, None);
@@ -14339,6 +14378,21 @@ fn overview_title_ends_before_the_search_zoomed_in() {
             title.right() <= search.left(),
             "{language:?} {title} {search}"
         );
+        for section in OverviewSection::ALL {
+            let name = tr(language, section.title());
+            choose_section(&mut harness, name);
+            let content = Rect::from_min_size(Pos2::ZERO, SMALLEST_WINDOW_ZOOMED);
+            let button = |text: Text| {
+                let name = tr(language, text);
+                harness.get_by_role_and_label(Role::Button, name).rect()
+            };
+            let section_button = button(Text::OverviewReadSection);
+            let heading = harness.get_by_role_and_label(Role::Label, name).rect();
+            for rect in [button(Text::OverviewReadAll), section_button, heading] {
+                assert!(content.contains_rect(rect), "{language:?} {name}: {rect:?}");
+            }
+            assert!(heading.right() <= section_button.left(), "{name}");
+        }
     }
 }
 

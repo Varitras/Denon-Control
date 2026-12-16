@@ -12,7 +12,7 @@ use super::theme::{RADIUS_SMALL, Tokens};
 use super::widgets::{CARD_GAP, DIALOG_SCREEN_GAP, focus_ring, notice_line, text_field};
 use crate::model::device::DeviceModel;
 use crate::model::overview_cards::{Card, Title};
-use crate::model::setup_overview::{OverviewSection, SectionState};
+use crate::model::setup_overview::{OverviewScope, OverviewSection, SectionState};
 use crate::text::{Language, Text, tr};
 
 const MODAL_ID: &str = "setup-overview";
@@ -40,7 +40,7 @@ pub struct OverviewWindow {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OverviewResponse {
     pub closed: bool,
-    pub read_again: bool,
+    pub read: Option<OverviewScope>,
 }
 
 /// Draws the window over the dashboard.
@@ -124,7 +124,10 @@ fn head(
             ui.label(title);
             ui.add(Label::new(device).truncate());
         });
-        OverviewResponse { closed, read_again }
+        OverviewResponse {
+            closed,
+            read: read_again.then_some(OverviewScope::All),
+        }
     })
     .inner
 }

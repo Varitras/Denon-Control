@@ -16,7 +16,7 @@ use crate::model::history::History;
 use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
-use crate::model::setup_overview::OverviewRead;
+use crate::model::setup_overview::{OverviewRead, OverviewScope};
 use crate::model::sources::{self, SourcesFailure, SourcesRead};
 
 pub struct Session {
@@ -363,13 +363,18 @@ impl Session {
         }
     }
 
-    /// Starts reading the receiver's overview of every setup value, page after page.
-    pub fn read_overview(&mut self, device: &str) {
+    /// Starts reading `scope` of the receiver's overview of every setup value, page after page.
+    pub fn read_overview(&mut self, device: &str, scope: OverviewScope) {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
         let can_read = model.can_control();
-        if let Some(first) = model.setup_overview.start(can_read) {
+        let overview = &mut model.setup_overview;
+        let first = match scope {
+            OverviewScope::All => overview.start(can_read),
+            OverviewScope::Section(section) => overview.start_section(section, can_read),
+        };
+        if let Some(first) = first {
             self.ask_for_overview_page(device, first);
         }
     }
@@ -771,7 +776,7 @@ mod tests {
     #[tokio::test]
     async fn the_overview_is_read_page_after_page() {
         let mut fixture = Fixture::online().await;
-        fixture.session.read_overview(DEVICE);
+        fixture.session.read_overview(DEVICE, OverviewScope::All);
         assert!(overview(&fixture.session).is_reading());
         fixture
             .receive_until(|session| !overview(session).is_reading())
@@ -835,7 +840,7 @@ mod tests {
         fixture
             .simulator
             .replace_ajax_page(name, &kind.to_string(), PAGE.to_owned());
-        fixture.session.read_overview(DEVICE);
+        fixture.session.read_overview(DEVICE, OverviewScope::All);
         fixture
             .receive_until(|session| !overview(session).is_reading())
             .await;
@@ -890,10 +895,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_area_of_the_overview_is_read_again_alone() {
+        let mut fixture = Fixture::online().await;
+        let network = OverviewScope::Section(OverviewSection::Network);
+        for scope in [OverviewScope::All, network] {
+            fixture.session.read_overview(DEVICE, scope);
+            fixture
+                .receive_until(|session| !overview(session).is_reading())
+                .await;
+        }
+        let reads = OverviewArea::ALL.map(|area| match area {
+            OverviewArea::Network | OverviewArea::Account => 2,
+            _ => 1,
+        });
+        assert_eq!(overview_reads(&fixture.simulator), reads);
+    }
+
+    #[tokio::test]
     async fn closing_the_overview_leaves_the_remaining_pages_unread() {
         const LONGER_THAN_A_PAGE: Duration = Duration::from_secs(1);
         let mut fixture = Fixture::online().await;
-        fixture.session.read_overview(DEVICE);
+        fixture.session.read_overview(DEVICE, OverviewScope::All);
         assert!(overview(&fixture.session).is_reading());
         fixture.session.close_overview(DEVICE);
         let until = Instant::now() + LONGER_THAN_A_PAGE;
@@ -918,7 +940,7 @@ mod tests {
         fixture
             .simulator
             .delay_ajax_page(name, &kind.to_string(), SLOW_PAGE);
-        fixture.session.read_overview(DEVICE);
+        fixture.session.read_overview(DEVICE, OverviewScope::All);
         fixture
             .receive_until(|session| overview(session).finished_sections() == SECTIONS_BEFORE)
             .await;
@@ -944,7 +966,7 @@ mod tests {
         fixture
             .simulator
             .replace_ajax_page(name, &kind.to_string(), "<listGlobals/>".to_owned());
-        fixture.session.read_overview(DEVICE);
+        fixture.session.read_overview(DEVICE, OverviewScope::All);
         assert!(overview(&fixture.session).is_reading());
         fixture
             .receive_until(|session| !overview(session).is_reading())

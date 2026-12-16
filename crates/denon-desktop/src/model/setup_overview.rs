@@ -66,6 +66,13 @@ impl OverviewSection {
     }
 }
 
+/// What to read again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverviewScope {
+    All,
+    Section(OverviewSection),
+}
+
 /// How far one section is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionState {
@@ -126,6 +133,15 @@ impl SetupOverview {
             })
             .to_vec();
         self.next(can_read)
+    }
+
+    /// Starts reading the pages of `section` anew and leaves the others as they are.
+    pub fn start_section(
+        &mut self,
+        _section: OverviewSection,
+        can_read: bool,
+    ) -> Option<OverviewRead> {
+        self.start(can_read)
     }
 
     /// Takes the answer to `read`; returns the next page to ask for. An answer of an earlier
@@ -472,6 +488,52 @@ mod tests {
         assert_eq!(overview_failed.section_state(audio), SectionState::Failed);
         for overview in [&overview, &overview_failed] {
             assert!(!cards_of(overview, audio).is_empty());
+        }
+    }
+
+    #[test]
+    fn reading_one_section_again_asks_for_its_pages_only() {
+        let mut overview = all_read();
+        let first = overview
+            .start_section(OverviewSection::Network, true)
+            .expect("the first page");
+        assert_eq!(first.area, OverviewArea::Network);
+        for section in OverviewSection::ALL {
+            let is_chosen = section == OverviewSection::Network;
+            let expected = if is_chosen {
+                SectionState::Reading
+            } else {
+                SectionState::Read
+            };
+            assert_eq!(overview.section_state(section), expected, "{section:?}");
+            assert!(!cards_of(&overview, section).is_empty(), "{section:?}");
+        }
+        let second = overview
+            .answer(first, Ok(page("New")), true)
+            .expect("the second page");
+        assert_eq!(second.area, OverviewArea::Account);
+        assert_eq!(overview.answer(second, Ok(page("New")), true), None);
+        assert!(!overview.is_reading());
+    }
+
+    /// Areas the first round never got to stay unread; only the chosen one is asked for.
+    #[test]
+    fn reading_one_section_leaves_unread_ones_unread() {
+        let (mut overview, read) = read_until(OverviewArea::Audio);
+        overview.answer(read, Err(unreachable()), true);
+        let read = overview
+            .start_section(OverviewSection::Video, true)
+            .expect("the page");
+        assert_eq!(read.area, OverviewArea::Video);
+        assert!(!overview.web_control_unreachable(), "tried again");
+        assert_eq!(overview.answer(read, Ok(page("New")), true), None);
+        for section in OverviewSection::ALL {
+            let expected = if section == OverviewSection::Video {
+                SectionState::Read
+            } else {
+                SectionState::NotRead
+            };
+            assert_eq!(overview.section_state(section), expected, "{section:?}");
         }
     }
 

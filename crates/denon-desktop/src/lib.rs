@@ -38,6 +38,7 @@ use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
 use crate::model::library::LibraryQuestion;
 use crate::model::order::{back_into_card, move_part, place_part, to_other_column};
 use crate::model::remote::{self as remote_model, RemoteAvailability};
+use crate::model::setup_overview::OverviewScope;
 use crate::model::sources::SourcesRead;
 use crate::model::wide_moves::WideTab;
 use crate::settings::{
@@ -127,8 +128,8 @@ pub struct Dashboard {
     /// The device whose overview of every setup value is open.
     showing_overview: Option<String>,
     overview_window: OverviewWindow,
-    /// The overview asked for a read of every page; the app answers it.
-    overview_read_requested: Option<String>,
+    /// The overview asked for a read; the app answers it.
+    overview_read_requested: Option<(String, OverviewScope)>,
     /// The device whose overview closed this frame; the app ends its reads.
     overview_closed: Option<String>,
     /// The device whose history window is open.
@@ -570,7 +571,7 @@ impl Dashboard {
                 let device = devices.get(self.selected).map(|model| model.name.clone());
                 self.showing_overview.clone_from(&device);
                 self.overview_window = OverviewWindow::default();
-                self.overview_read_requested = device;
+                self.overview_read_requested = device.map(|device| (device, OverviewScope::All));
             }
             HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
             HeaderRequest::RemoveDevice => self.dialog_requested = Some(DialogKind::Remove),
@@ -968,8 +969,8 @@ impl Dashboard {
         std::mem::take(&mut self.speaker_setup_closed)
     }
 
-    /// The device whose overview was asked to be read since the last call.
-    pub fn take_overview_read_request(&mut self) -> Option<String> {
+    /// The device whose overview was asked to be read since the last call, and how much of it.
+    pub fn take_overview_read_request(&mut self) -> Option<(String, OverviewScope)> {
         self.overview_read_requested.take()
     }
 
@@ -1094,8 +1095,8 @@ impl Dashboard {
             self.overview_closed = self.showing_overview.take();
             return;
         }
-        if response.read_again {
-            self.overview_read_requested = Some(model.name.clone());
+        if let Some(scope) = response.read {
+            self.overview_read_requested = Some((model.name.clone(), scope));
         }
     }
 

@@ -339,8 +339,8 @@ impl DenonApp {
                 if let Some(device) = dashboard.take_overview_close() {
                     session.close_overview(&device);
                 }
-                if let Some(device) = dashboard.take_overview_read_request() {
-                    session.read_overview(&device);
+                if let Some((device, scope)) = dashboard.take_overview_read_request() {
+                    session.read_overview(&device, scope);
                 }
                 if let Some((device, defaults)) = dashboard.take_input_defaults_request() {
                     session.set_input_defaults(&device, defaults, now, &clock);

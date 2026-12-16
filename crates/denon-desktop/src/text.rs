@@ -611,6 +611,8 @@ texts! {
     OverviewNothingFound => ("Kein Treffer in diesem Bereich.", "No match in this area."),
     OverviewReading => ("Liest vom Receiver…", "Reading from the receiver…"),
     OverviewReadingSpeakers => ("Liest vom Receiver… Das kann bis zu 20 Sekunden dauern.", "Reading from the receiver… This can take up to 20 seconds."),
+    OverviewReadAll => ("Alles neu lesen", "Read all again"),
+    OverviewReadSection => ("Bereich neu lesen", "Read this area again"),
     OverviewMarkReading => ("wird gelesen", "reading"),
     OverviewMarkFailed => ("nicht gelesen", "not read"),
     OverviewFailed => ("Dieser Bereich konnte nicht gelesen werden.", "This area could not be read."),
