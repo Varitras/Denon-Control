@@ -22,7 +22,7 @@ const SECTION_LIST_WIDTH: f32 = 168.0;
 const SECTION_ENTRY_HEIGHT: f32 = 28.0;
 const SEARCH_WIDTH: f32 = 240.0;
 /// Leaves the German title its room in the smallest window at the largest zoom.
-const SEARCH_MINIMUM_WIDTH: f32 = 95.0;
+const SEARCH_MINIMUM_WIDTH: f32 = 140.0;
 /// A longer receiver name is cut instead of pushing the search field out.
 const DEVICE_NAME_WIDTH: f32 = 160.0;
 const SPINNER_SIZE: f32 = 12.0;
@@ -63,7 +63,7 @@ pub fn show(
         .show(ctx, |ui| {
             ui.set_width(room.x.min(WINDOW_MAXIMUM_WIDTH));
             ui.set_height(room.y);
-            let response = head(ui, language, model, window);
+            let closed = head(ui, language, model, window);
             ui.add_space(CARD_GAP);
             if !model.can_control() {
                 notice_line(ui, tr(language, Text::OverviewDisconnected));
@@ -72,8 +72,8 @@ pub fn show(
                 notice_line(ui, tr(language, Text::OverviewUnreachable));
                 ui.add_space(CARD_GAP);
             }
-            sections(ui, language, model, window);
-            response
+            let read = sections(ui, language, model, window);
+            OverviewResponse { closed, read }
         });
     OverviewResponse {
         closed: modal.inner.closed || modal.should_close(),
@@ -81,14 +81,9 @@ pub fn show(
     }
 }
 
-/// Title, receiver and how far the reads are at the left; search, Read again and Close at the
-/// right.
-fn head(
-    ui: &mut Ui,
-    language: Language,
-    model: &DeviceModel,
-    window: &mut OverviewWindow,
-) -> OverviewResponse {
+/// Title, receiver and how far the reads are at the left; search and Close at the right. Returns
+/// whether to close.
+fn head(ui: &mut Ui, language: Language, model: &DeviceModel, window: &mut OverviewWindow) -> bool {
     let tokens = Tokens::get(ui.ctx());
     let title = RichText::new(tr(language, Text::OverviewTitle)).heading();
     let device = RichText::new(&model.name).color(tokens.text_dim);
@@ -108,26 +103,20 @@ fn head(
     let layout = Layout::right_to_left(Align::Center);
     ui.allocate_ui_with_layout(row, layout, |ui| {
         let closed = ui.button(tr(language, Text::Close)).clicked();
-        let can_read = model.can_control() && !overview.is_reading();
-        let again = Button::new(tr(language, Text::InputsReadAgain));
-        let read_again = ui.add_enabled(can_read, again).clicked();
         let room = ui.available_width() - titles_width;
         let search_width = room.clamp(SEARCH_MINIMUM_WIDTH, SEARCH_WIDTH);
         search(ui, language, window, search_width);
         // The area list tells the same; without room for the words they are left out.
         let progress_fits =
             ui.available_width() - titles_width >= width_of(ui, progress.clone()) + gap;
-        if overview.is_reading() && progress_fits {
+        if overview.is_reading_all() && progress_fits {
             ui.label(progress);
         }
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.label(title);
             ui.add(Label::new(device).truncate());
         });
-        OverviewResponse {
-            closed,
-            read: read_again.then_some(OverviewScope::All),
-        }
+        closed
     })
     .inner
 }
@@ -147,14 +136,25 @@ fn search(ui: &mut Ui, language: Language, window: &mut OverviewWindow, width: f
     response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, hint));
 }
 
-fn sections(ui: &mut Ui, language: Language, model: &DeviceModel, window: &mut OverviewWindow) {
+/// The list of areas and the cards of the chosen one, each with its button to read it again.
+fn sections(
+    ui: &mut Ui,
+    language: Language,
+    model: &DeviceModel,
+    window: &mut OverviewWindow,
+) -> Option<OverviewScope> {
     let query = window.query.trim().to_lowercase();
+    let can_read = model.can_control() && !model.setup_overview.is_reading();
+    let mut read = None;
     ui.horizontal_top(|ui| {
         let list = vec2(SECTION_LIST_WIDTH, ui.available_height());
         ui.allocate_ui_with_layout(list, Layout::top_down(Align::Min), |ui| {
+            let button_height = ui.spacing().interact_size.y;
+            let list_height = ui.available_height() - button_height - CARD_GAP;
             ScrollArea::vertical()
                 .id_salt("overview-sections")
-                .auto_shrink([false, false])
+                .auto_shrink([false, true])
+                .max_height(list_height)
                 .show(ui, |ui| {
                     for section in OverviewSection::ALL {
                         let mark = mark(model, section, &query, language);
@@ -164,17 +164,48 @@ fn sections(ui: &mut Ui, language: Language, model: &DeviceModel, window: &mut O
                         }
                     }
                 });
+            ui.add_space(CARD_GAP);
+            let size = vec2(ui.available_width(), button_height);
+            let button = Button::new(tr(language, Text::OverviewReadAll));
+            let clicked = ui
+                .add_enabled_ui(can_read, |ui| ui.add_sized(size, button).clicked())
+                .inner;
+            if clicked {
+                read = Some(OverviewScope::All);
+            }
         });
         ui.add_space(CARD_GAP);
         let section = window.section;
-        ScrollArea::vertical()
-            .id_salt(("overview-cards", section))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                // The row around it would go on in here and put the cards side by side.
-                ui.vertical(|ui| section_content(ui, language, model, section, &query));
-            });
+        // The row around it would go on in here and put the cards side by side.
+        ui.vertical(|ui| {
+            if section_head(ui, language, section, can_read) {
+                read = Some(OverviewScope::Section(section));
+            }
+            ScrollArea::vertical()
+                .id_salt(("overview-cards", section))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    section_content(ui, language, model, section, &query)
+                });
+        });
     });
+    read
+}
+
+/// The area's name and, at the right, the button to read it again; whether that was clicked.
+fn section_head(ui: &mut Ui, language: Language, section: OverviewSection, can_read: bool) -> bool {
+    let row = vec2(ui.available_width(), ui.spacing().interact_size.y);
+    let layout = Layout::right_to_left(Align::Center);
+    ui.allocate_ui_with_layout(row, layout, |ui| {
+        let button = Button::new(tr(language, Text::OverviewReadSection));
+        let clicked = ui.add_enabled(can_read, button).clicked();
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            let name = RichText::new(tr(language, section.title())).strong();
+            ui.add(Label::new(name).truncate());
+        });
+        clicked
+    })
+    .inner
 }
 
 /// What the list shows behind an area's name: how its read went, and during a search how many

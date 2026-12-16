@@ -151,11 +151,11 @@ and the volume is grey; you can still change it.
   always check the result. The list starts empty and is not kept when you close the app.
 - **All settings…** (in the header): every setup value the receiver lists, area by area, with a
   search over names and values. The window only shows; it changes nothing. The values are read
-  when you open it, which takes a few seconds, and again with **Read again**. The speakers come
-  last and can take up to 20 seconds, because the receiver lists them once per speaker preset and
-  Dirac filter. Names and values
-  come in the language of the receiver's own menu. The window can show network addresses, the
-  serial number and the name of your HEOS account, so look before you share a screenshot. It
+  when you open it, which takes a few seconds, and again with **Read all again** or, for the
+  shown area only, **Read this area again**. The speakers come last and can take up to 20
+  seconds, because the receiver lists them once per speaker preset and Dirac filter. Names and
+  values come in the language of the receiver's own menu. The window can show network addresses,
+  the serial number and the name of your HEOS account, so look before you share a screenshot. It
   needs the receiver's built-in web pages (*Web Control*). Some models do not offer these pages;
   the window then says that an area could not be read.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations

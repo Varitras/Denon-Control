@@ -87,7 +87,10 @@ pub enum SectionState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PageState {
+    /// Nothing asks for it in this round.
     NotRead,
+    /// Its turn is still to come.
+    Waiting,
     Reading,
     Read,
     Failed,
@@ -113,6 +116,8 @@ pub struct OverviewRead {
 pub struct SetupOverview {
     /// Counts on when the window closes and opens, so a late answer fits no later round.
     round: u64,
+    /// Whether the round reads every section, not a single one.
+    reads_all: bool,
     /// Empty while the window is closed.
     pages: Vec<AreaPage>,
     web_control_unreachable: bool,
@@ -123,12 +128,13 @@ impl SetupOverview {
     /// Returns the first one to ask for, or `None` while the receiver cannot be read.
     pub fn start(&mut self, can_read: bool) -> Option<OverviewRead> {
         self.round += 1;
+        self.reads_all = true;
         self.web_control_unreachable = false;
         let mut earlier = std::mem::take(&mut self.pages).into_iter();
         self.pages = OverviewArea::ALL
             .map(|area| AreaPage {
                 area,
-                state: PageState::NotRead,
+                state: PageState::Waiting,
                 content: earlier.next().and_then(|page| page.content),
             })
             .to_vec();
@@ -138,10 +144,19 @@ impl SetupOverview {
     /// Starts reading the pages of `section` anew and leaves the others as they are.
     pub fn start_section(
         &mut self,
-        _section: OverviewSection,
+        section: OverviewSection,
         can_read: bool,
     ) -> Option<OverviewRead> {
-        self.start(can_read)
+        self.round += 1;
+        self.reads_all = false;
+        self.web_control_unreachable = false;
+        let areas = section.areas();
+        for page in &mut self.pages {
+            if areas.contains(&page.area) {
+                page.state = PageState::Waiting;
+            }
+        }
+        self.next(can_read)
     }
 
     /// Takes the answer to `read`; returns the next page to ask for. An answer of an earlier
@@ -171,6 +186,7 @@ impl SetupOverview {
             Err(Error::Connection(_)) if nothing_answered => {
                 page.state = PageState::NotRead;
                 self.web_control_unreachable = true;
+                self.end_round();
                 return None;
             }
             Err(_) => page.state = PageState::Failed,
@@ -187,17 +203,32 @@ impl SetupOverview {
 
     fn next(&mut self, can_read: bool) -> Option<OverviewRead> {
         if !can_read {
+            self.end_round();
             return None;
         }
         let page = self
             .pages
             .iter_mut()
-            .find(|page| page.state == PageState::NotRead)?;
+            .find(|page| page.state == PageState::Waiting)?;
         page.state = PageState::Reading;
         Some(OverviewRead {
             round: self.round,
             area: page.area,
         })
+    }
+
+    /// The pages that still wait are not asked for.
+    fn end_round(&mut self) {
+        for page in &mut self.pages {
+            if page.state == PageState::Waiting {
+                page.state = PageState::NotRead;
+            }
+        }
+    }
+
+    /// Whether every section is being read, not a single one.
+    pub fn is_reading_all(&self) -> bool {
+        self.reads_all && self.is_reading()
     }
 
     pub fn is_reading(&self) -> bool {
@@ -231,14 +262,13 @@ impl SetupOverview {
             return SectionState::Reading;
         }
         let holds = |wanted: PageState| self.pages_of(section).any(|page| page.state == wanted);
-        let waits = holds(PageState::NotRead);
-        if holds(PageState::Reading) || (waits && self.is_reading()) {
+        if holds(PageState::Reading) || holds(PageState::Waiting) {
             return SectionState::Reading;
         }
         if holds(PageState::Failed) {
             return SectionState::Failed;
         }
-        if waits {
+        if holds(PageState::NotRead) {
             return SectionState::NotRead;
         }
         SectionState::Read

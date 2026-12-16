@@ -14380,6 +14380,10 @@ fn overview_fits_the_smallest_window_zoomed_in() {
         );
         for section in OverviewSection::ALL {
             let name = tr(language, section.title());
+            harness
+                .get_by_role_and_label(Role::Tab, name)
+                .scroll_to_me();
+            harness.run_steps(SETTLE_FRAMES);
             choose_section(&mut harness, name);
             let content = Rect::from_min_size(Pos2::ZERO, SMALLEST_WINDOW_ZOOMED);
             let button = |text: Text| {
