@@ -3593,7 +3593,7 @@ fn receiver_names_can_be_switched_off_in_the_settings() {
     harness.get_by_label(english(Text::Settings)).click();
     harness.run_steps(SETTLE_FRAMES);
     harness
-        .get_by_label(english(Text::ShowReceiverNames))
+        .get_by_role_and_label(Role::Switch, english(Text::ShowReceiverNames))
         .click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.query_by_label(&custom_title()).is_none());
@@ -5640,7 +5640,9 @@ fn the_settings_menu_sets_open_at_start() {
     let before: Vec<usize> = entries.iter().map(|text| count(&harness, *text)).collect();
     harness.get_by_label(english(Text::Settings)).click();
     harness.run_steps(SETTLE_FRAMES);
-    harness.get_by_label(english(Text::OpenAtStart)).click();
+    harness
+        .get_by_role_and_label(Role::ComboBox, english(Text::OpenAtStart))
+        .click();
     harness.run_steps(SETTLE_FRAMES);
     // Each choice adds one node; the receiver tabs carry the same names.
     for (text, before) in entries.iter().zip(before) {
@@ -5807,7 +5809,9 @@ fn the_settings_menu_marks_the_open_at_start_choice() {
     let mut harness = harness_with_state("start_tab = \"device\"\n");
     harness.get_by_label(english(Text::Settings)).click();
     harness.run_steps(SETTLE_FRAMES);
-    harness.get_by_label(english(Text::OpenAtStart)).click();
+    harness
+        .get_by_role_and_label(Role::ComboBox, english(Text::OpenAtStart))
+        .click();
     harness.run_steps(SETTLE_FRAMES);
     let selected = |text: Text| {
         harness
@@ -6094,7 +6098,7 @@ fn the_language_is_chosen_in_the_settings() {
     harness.run_steps(SETTLE_FRAMES);
     assert!(
         harness
-            .query_by_label(english(Text::LanguageSetting))
+            .query_by_role_and_label(Role::RadioGroup, english(Text::LanguageSetting))
             .is_some()
     );
     harness
@@ -6115,7 +6119,9 @@ fn settings_are_split_into_tabs() {
     harness.get_by_label(english(Text::Settings)).click();
     harness.run_steps(SETTLE_FRAMES);
     let shows = |harness: &Harness<'_, Fixture>, text: Text| {
-        harness.query_by_label(english(text)).is_some()
+        harness
+            .query_by_role_and_label(Role::Label, english(text))
+            .is_some()
     };
     assert!(shows(&harness, Text::ShowReceiverNames));
     assert!(!shows(&harness, Text::Zoom));
@@ -6123,10 +6129,10 @@ fn settings_are_split_into_tabs() {
     harness.run_steps(SETTLE_FRAMES);
     assert!(shows(&harness, Text::Zoom));
     assert!(!shows(&harness, Text::ShowReceiverNames));
-    assert!(!shows(&harness, Text::StatusColours));
+    assert!(!shows(&harness, Text::AccentAndStatus));
     harness.get_by_label(english(Text::Colours)).click();
     harness.run_steps(SETTLE_FRAMES);
-    assert!(shows(&harness, Text::StatusColours));
+    assert!(shows(&harness, Text::AccentAndStatus));
     assert!(!shows(&harness, Text::Zoom));
 }
 
@@ -6205,15 +6211,13 @@ fn appearance_default_restores() {
         "[appearance]\ntheme = \"dark\"\ndensity = \"spacious\"\naccent = \"#ffd400\"\n",
     );
     open_appearance_menu(&mut harness);
-    harness
-        .get_by_label(english(Text::AppearanceDefault))
-        .click();
+    harness.get_by_label(english(Text::ResetAppearance)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(stored_appearance(&harness), Appearance::default());
 }
 
-/// The volume scale and the greyed-out settings are chosen on General, so the Appearance tab's
-/// Default leaves them.
+/// The volume scale and the greyed-out settings are chosen on General, so the reset of the looks
+/// leaves them.
 #[test]
 fn appearance_default_keeps_the_general_settings() {
     use denon_desktop::appearance::VolumeScale;
@@ -6221,9 +6225,7 @@ fn appearance_default_keeps_the_general_settings() {
         "[appearance]\nvolume_scale = \"absolute\"\nshow_unavailable = true\nzoom_percent = 120\n",
     );
     open_appearance_menu(&mut harness);
-    harness
-        .get_by_label(english(Text::AppearanceDefault))
-        .click();
+    harness.get_by_label(english(Text::ResetAppearance)).click();
     harness.run_steps(SETTLE_FRAMES);
     let stored = stored_appearance(&harness);
     assert_eq!(stored.zoom_percent, Appearance::default().zoom_percent);
@@ -6354,7 +6356,7 @@ fn a_status_colour_is_chosen_from_its_swatch() {
 }
 
 #[test]
-fn default_colours_brings_the_built_in_colours_back() {
+fn the_reset_brings_the_built_in_colours_back() {
     let mut harness = harness_with_state(
         "[appearance.colours.status]
 danger = \"#090807\"
@@ -6363,11 +6365,7 @@ card = \"#010203\"
 ",
     );
     open_colours_menu(&mut harness);
-    harness
-        .get_by_label(english(Text::DefaultColours))
-        .scroll_to_me();
-    harness.run_steps(SETTLE_FRAMES);
-    harness.get_by_label(english(Text::DefaultColours)).click();
+    harness.get_by_label(english(Text::ResetAppearance)).click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(stored_appearance(&harness).colours.is_empty());
 }
@@ -6415,7 +6413,7 @@ fn a_partial_hex_code_stores_nothing_and_stays() {
     );
     assert_eq!(hex_field_text(&harness), "#a3a");
     let elsewhere = harness
-        .get_by_label(english(Text::StatusColours))
+        .get_by_label(english(Text::AccentAndStatus))
         .rect()
         .center();
     click_at(&mut harness, elsewhere);
@@ -6873,12 +6871,16 @@ fn to_the_other_column_moves_a_spread_card_left() {
 fn the_third_column_is_chosen_in_settings() {
     let mut harness = harness_for(playing_state());
     open_appearance_menu(&mut harness);
-    harness.get_by_label(english(Text::ThirdColumn)).click();
+    harness
+        .get_by_role_and_label(Role::Switch, english(Text::ThirdColumn))
+        .click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(stored_appearance(&harness).third_column);
-    harness.get_by_label(english(Text::AutoColumns)).click();
+    harness
+        .get_by_role_and_label(Role::Switch, english(Text::AutoColumns))
+        .click();
     harness.run_steps(SETTLE_FRAMES);
-    let choice = harness.get_by_label(english(Text::ThirdColumn));
+    let choice = harness.get_by_role_and_label(Role::Switch, english(Text::ThirdColumn));
     assert!(choice.accesskit_node().is_disabled());
 }
 
@@ -6886,7 +6888,9 @@ fn the_third_column_is_chosen_in_settings() {
 fn two_columns_can_be_switched_off_in_settings() {
     let mut harness = harness_for(playing_state());
     open_appearance_menu(&mut harness);
-    harness.get_by_label(english(Text::AutoColumns)).click();
+    harness
+        .get_by_role_and_label(Role::Switch, english(Text::AutoColumns))
+        .click();
     harness.run_steps(SETTLE_FRAMES);
     assert!(!stored_appearance(&harness).auto_columns);
 }
@@ -8106,7 +8110,7 @@ fn showing_unavailable_settings_is_chosen_in_the_settings() {
         .click();
     harness.run_steps(SETTLE_FRAMES);
     harness
-        .get_by_role_and_label(Role::CheckBox, english(Text::ShowUnavailable))
+        .get_by_role_and_label(Role::Switch, english(Text::ShowUnavailable))
         .click();
     harness.run_steps(SETTLE_FRAMES);
     harness.get_by_label(english(Text::Close)).click();
