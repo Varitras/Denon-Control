@@ -236,12 +236,12 @@ Good to know:
   when unknown and `0` when off.
 - A value the receiver does not accept is refused with exit code 1, and the message names the
   allowed range. This covers volume, bass and treble, subwoofer level, slot numbers, the
-  subwoofer number and sleep minutes, however large the number. For the main zone's volume the
-  receiver can report a limit below 18 dB; a value above that limit, up to 19.5 dB, is refused
-  with the lower limit, a higher value with 18 dB.
+  subwoofer number and sleep minutes. For the main zone's volume the receiver can report a limit
+  below 18 dB; a value above that limit, up to 19.5 dB, is refused with the lower limit, a higher
+  value with 18 dB.
 - A malformed value is a usage error (exit code 2): one that is not a number, is not on the
-  0.5 dB step (or whole dB for bass and treble), is negative where a slot, subwoofer number or
-  minutes are expected, or a step count of 0 or above 255.
+  0.5 dB step (or whole dB for bass and treble), is negative or above 4294967295 where a slot,
+  subwoofer number or minutes are expected, or a step count of 0 or above 255.
 - Without `config.toml` the tool reports a configuration error that names the expected path; it
   never creates the file.
 
