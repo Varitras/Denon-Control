@@ -151,7 +151,7 @@ fn mute_button(
                 ui.spacing_mut().button_padding = Vec2::ZERO;
             }
             let widget = if muted {
-                Button::new(face.color(tokens.card)).fill(tokens.warning)
+                Button::new(face.color(tokens.warning_text())).fill(tokens.warning)
             } else {
                 Button::new(face)
             };
