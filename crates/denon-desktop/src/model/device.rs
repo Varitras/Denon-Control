@@ -267,9 +267,9 @@ pub struct DeviceModel {
     /// The queue revision a page load was refused at; loading is offered again once the queue
     /// changes, so a page HEOS keeps refusing is not asked for every frame.
     queue_load_refused_at: Option<u64>,
-    /// Changes whenever a HEOS playback session may have ended: each session numbers its queue
-    /// revisions from the start again, so a revision only means something together with its
-    /// session.
+    /// Changes whenever a HEOS playback session may have ended. Revisions are unique across
+    /// sessions, but the one an ended session answered with may never be shown: until the next
+    /// session starts, no queue is.
     queue_session: u64,
     /// The session each queue request was made in, until its answer arrives.
     queue_request_sessions: BTreeMap<RequestId, u64>,
@@ -2029,11 +2029,10 @@ impl DeviceModel {
             .is_some_and(|playback| playback.queue_stale)
     }
 
-    /// The revisions waited for belong to the ended session; a request still waiting is
-    /// answered, since its edit was made.
+    /// The revisions waited for may never be shown now; a request still waiting is answered,
+    /// since its edit was made.
     fn end_queue_session(&mut self) {
         self.queue_session += 1;
-        self.queue_load_refused_at = None;
         if let Some(request_id) = self.queue_load.take() {
             self.pending.answer(request_id);
         }
@@ -2976,8 +2975,8 @@ mod tests {
         model.apply(&Event::Changed(Changed::Playback(None)), || snapshot);
     }
 
-    /// A new session numbers its queue from the start again, so a refusal of the old one
-    /// must not block its pages.
+    /// A refusal belongs to the queue it was answered for; the next session's has a later
+    /// revision.
     #[test]
     fn a_page_refused_in_an_ended_session_does_not_block_the_next_session() {
         let mut model = online_model();
@@ -2986,12 +2985,11 @@ mod tests {
         model.on_queue_result(request, Err(Error::DeviceReported("Busy".to_owned())));
         assert!(model.queue_load_refused());
         end_playback_session(&mut model);
-        show_queue_revision(&mut model, 1);
+        show_queue_revision(&mut model, 2);
         assert!(!model.queue_load_refused());
     }
 
-    /// The revision an edit was answered with belongs to its session; a new one reaching that
-    /// number shows another queue.
+    /// The revision an edit was answered with may never be shown once its session has ended.
     #[test]
     fn a_queue_wait_ends_with_its_playback_session() {
         let mut model = online_model();
@@ -3002,15 +3000,14 @@ mod tests {
         assert!(!model.pending().is_pending(ControlId::Queue));
     }
 
-    /// An answer from a session that has ended names a revision of that session; the new one
-    /// may never reach it.
+    /// The same for an answer that arrives only after the end, before the next session shows a
+    /// queue.
     #[test]
     fn a_queue_answer_after_its_session_ended_ends_the_wait_at_once() {
         let mut model = online_model();
         show_queue_revision(&mut model, 4);
         let request = remove_first(&mut model);
         end_playback_session(&mut model);
-        show_queue_revision(&mut model, 1);
         model.on_queue_result(request, Ok(5));
         assert!(!model.pending().is_pending(ControlId::Queue));
     }
