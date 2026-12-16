@@ -153,7 +153,8 @@ and the volume is grey; you can still change it.
   when you open it, which takes a few seconds, and again with **Read again**. Names and values
   come in the language of the receiver's own menu. The window can show network addresses, the
   serial number and the name of your HEOS account, so look before you share a screenshot. It
-  needs the receiver's built-in web pages (*Web Control*).
+  needs the receiver's built-in web pages (*Web Control*). Some models do not offer these pages;
+  the window then says that an area could not be read.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations
   and tracks, playlists, and the music sources, with a search where the source offers one. The
   receiver must be signed in to a HEOS account (in the HEOS app).

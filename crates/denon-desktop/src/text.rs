@@ -593,6 +593,7 @@ texts! {
     OverviewTitle => ("Alle Einstellungen", "All settings"),
     OverviewOpen => ("Alle Einstellungen…", "All settings…"),
     OverviewSearch => ("Name oder Wert suchen", "Search name or value"),
+    OverviewMatch => ("Treffer", "match"),
     OverviewMatches => ("Treffer", "matches"),
     OverviewNothingFound => ("Kein Treffer in diesem Bereich.", "No match in this area."),
     OverviewReading => ("Liest vom Receiver…", "Reading from the receiver…"),

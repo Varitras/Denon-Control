@@ -659,6 +659,23 @@ fn column_per_group(groups: &[OverviewGroup]) -> Table {
     }
 }
 
+impl Table {
+    /// What stands over the values of the column at `index`, the outer heading first.
+    pub fn headings_over(&self, index: usize) -> Vec<&str> {
+        let mut end = 0;
+        let group = self.groups.iter().find(|(_, width)| {
+            end += width;
+            index < end
+        });
+        let group = group.map(|(heading, _)| heading);
+        let headings = group.into_iter().chain(self.columns.get(index));
+        headings
+            .map(String::as_str)
+            .filter(|heading| !heading.is_empty())
+            .collect()
+    }
+}
+
 impl Card {
     /// The card with only what matches `query` (lower case); all of it when its `title` does.
     pub fn filtered(&self, query: &str, title: &str) -> Option<Card> {

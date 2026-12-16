@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use eframe::egui::{
-    self, Align, Label, Layout, RichText, ScrollArea, Sense, TextStyle, TextWrapMode, Ui,
-    WidgetText, vec2,
+    self, Align, Label, Layout, Response, RichText, Role, ScrollArea, Sense, TextStyle,
+    TextWrapMode, Ui, WidgetInfo, WidgetText, vec2,
 };
 
 use super::setup_overview::title_text;
@@ -223,12 +223,20 @@ fn column_widths(ui: &Ui, language: Language, table: &Table) -> Vec<f32> {
     widths
 }
 
-fn cell(ui: &mut Ui, width: f32, height: f32, text: RichText) {
+fn cell(ui: &mut Ui, width: f32, height: f32, text: RichText) -> Response {
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let inner = rect.with_max_x(rect.right() - CELL_GAP);
     let layout = Layout::left_to_right(Align::Center);
     let builder = egui::UiBuilder::new().max_rect(inner).layout(layout);
-    ui.new_child(builder).add(Label::new(text).wrap());
+    ui.new_child(builder).add(Label::new(text).wrap())
+}
+
+/// A value with its row and column for a screen reader, which reads one cell at a time.
+fn spoken_cell(table: &Table, row: &Row, index: usize) -> String {
+    let value = row.values.get(index).and_then(Option::as_deref);
+    let names = std::iter::once(row.label.as_str()).chain(table.headings_over(index));
+    let names: Vec<&str> = names.collect();
+    format!("{}: {}", names.join(", "), value.unwrap_or(UNKNOWN_VALUE))
 }
 
 /// The height the longest heading takes once broken into lines.
@@ -289,8 +297,11 @@ fn table_rows(ui: &mut Ui, language: Language, table: &Table, widths: &[f32]) {
             ui.add_space(indentation);
             let label = RichText::new(&row.label).color(tokens.text_dim);
             cell(ui, widths[0] - indentation, ROW_HEIGHT, label);
-            for (value, width) in row.values.iter().zip(&widths[1..]) {
-                cell(ui, *width, ROW_HEIGHT, value_text(&tokens, value.as_ref()));
+            for (index, (value, width)) in row.values.iter().zip(&widths[1..]).enumerate() {
+                let text = value_text(&tokens, value.as_ref());
+                cell(ui, *width, ROW_HEIGHT, text).widget_info(|| {
+                    WidgetInfo::labeled(Role::Label, true, spoken_cell(table, row, index))
+                });
             }
         });
     }

@@ -219,6 +219,7 @@ fn spoken(language: Language, name: &str, mark: Mark) -> String {
         Mark::None => name.to_owned(),
         Mark::Reading => format!("{name}, {}", tr(language, Text::OverviewMarkReading)),
         Mark::Failed => format!("{name}, {}", tr(language, Text::OverviewMarkFailed)),
+        Mark::Found(1) => format!("{name}, 1 {}", tr(language, Text::OverviewMatch)),
         Mark::Found(count) => format!("{name}, {count} {}", tr(language, Text::OverviewMatches)),
     }
 }
