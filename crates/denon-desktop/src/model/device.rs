@@ -4100,6 +4100,39 @@ mod tests {
         assert!(model.tick(1.2, false).is_empty());
     }
 
+    /// Sent after the recall, the end of a drag replaced the volume the quick select brought.
+    #[test]
+    fn a_quick_select_drops_a_waiting_volume_of_its_zone() {
+        for (zone, recall, drops) in [
+            (Zone::Main, Action::QuickSelect(1), true),
+            (Zone::Zone2, Action::Zone2QuickSelect(1), true),
+            (Zone::Main, Action::Zone2QuickSelect(1), false),
+            (Zone::Zone2, Action::QuickSelect(1), false),
+        ] {
+            let case = format!("{zone:?}, {recall:?}");
+            let set = |decibels| Action::SetVolume { zone, decibels };
+            let mut model = online_model();
+            zone_mut(&mut model.state, zone).volume = Some(volume(-30.0));
+            let first = send(&mut model, &set(-40.0), 1.0);
+            let held = model.submit(&set(-39.0), Origin::Click, 1.01, CLOCK, false);
+            assert_eq!(held, Outcome::Deferred, "{case}");
+            let recalled = send(&mut model, &recall, 1.02);
+            let due = model.tick(1.2, false);
+            assert_eq!(due.is_empty(), drops, "{case}");
+            for request in [first, recalled]
+                .into_iter()
+                .chain(due.iter().map(|due| due.0))
+            {
+                model.on_result(request, Ok(()));
+            }
+            let listed = entries(&model).iter().any(|entry| {
+                let mut changes = entry.changes.iter();
+                changes.any(|change| change.after == Some(Reported::Volume(volume(-39.0))))
+            });
+            assert_eq!(listed, !drops, "{case}");
+        }
+    }
+
     #[test]
     fn controls_do_not_block_each_other() {
         let mut model = online_model();
