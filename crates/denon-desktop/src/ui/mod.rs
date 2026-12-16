@@ -26,6 +26,7 @@ pub mod problem;
 pub mod queue;
 pub mod remote;
 pub mod settings;
+mod settings_colours;
 pub mod setup;
 pub mod setup_overview;
 pub mod signal;

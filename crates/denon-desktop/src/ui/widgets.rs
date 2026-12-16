@@ -3,7 +3,7 @@
 
 use eframe::egui::{
     self, Align, Button, ComboBox, Frame, InnerResponse, Layout, Margin, PopupCloseBehavior, Rect,
-    Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo,
+    Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo,
 };
 
 use super::customise::HIDDEN_OPACITY;
@@ -30,6 +30,11 @@ const TOGGLE_KNOB_INSET: f32 = 2.0;
 const DISABLED_OVERLAY: f32 = 0.5;
 const FOCUS_RING_GAP: f32 = 1.0;
 const FOCUS_RING_WIDTH: f32 = 2.0;
+const JOINED_CHOICE_PADDING: Vec2 = Vec2::new(9.0, 1.0);
+const JOINED_CHOICE_GAP: f32 = 2.0;
+const JOINED_CHOICE_INSET: f32 = 2.0;
+const JOINED_CHOICE_STROKE: f32 = 1.0;
+const JOINED_CHOICE_RADIUS: f32 = 4.0;
 const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
 /// A row symbol is a little larger than the 13 point text: Tabler draws inside padding on a
 /// thin stroke, so at the text's size it looked small beside it.
@@ -495,12 +500,7 @@ pub fn limited_stepper_row<'a>(
             down: enabled && can_step.down,
             up: enabled && can_step.up,
         };
-        let response = stepper_within(
-            ui,
-            RichText::new(value_text).monospace(),
-            ui.spacing().interact_size.y,
-            limits,
-        );
+        let response = limited_stepper(ui, value_text, limits);
         pending_slot(ui, pending);
         response
     })
@@ -525,9 +525,14 @@ impl<T> From<&Neighbours<T>> for StepperLimits {
 /// Minus, value and plus. It only reports clicks; the caller sends and the value shown stays
 /// whatever the receiver last reported.
 pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
+    limited_stepper(ui, value_text, both_ways(enabled))
+}
+
+/// [`stepper`] with each end enabled on its own.
+pub fn limited_stepper(ui: &mut Ui, value_text: &str, limits: StepperLimits) -> StepperResponse {
     let value = RichText::new(value_text).monospace();
     let height = ui.spacing().interact_size.y;
-    stepper_within(ui, value, height, both_ways(enabled))
+    stepper_within(ui, value, height, limits)
 }
 
 /// [`stepper`] with the value in large type and in `colour`, for the one reading a card is opened
@@ -604,6 +609,65 @@ fn stepper_within(
             }
         }
         response
+    })
+    .inner
+}
+
+/// Choices joined in one frame, so the ones not chosen read as choices before they are hovered;
+/// the chosen one is filled with the accent. `name` names the group for a screen reader. Returns
+/// the choice clicked.
+pub fn joined_choice<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    name: &str,
+    current: T,
+    choices: &[(T, &str)],
+) -> Option<T> {
+    let tokens = Tokens::get(ui.ctx());
+    let inset = JOINED_CHOICE_INSET + JOINED_CHOICE_STROKE;
+    let words: f32 = choices
+        .iter()
+        .map(|(_, text)| text_width(ui, RichText::new(*text)) + 2.0 * JOINED_CHOICE_PADDING.x)
+        .sum();
+    let gaps = (choices.len().max(1) - 1) as f32 * JOINED_CHOICE_GAP;
+    let height = ui.text_style_height(&egui::TextStyle::Button) + 2.0 * JOINED_CHOICE_PADDING.y;
+    let size = Vec2::new(words + gaps, height) + Vec2::splat(2.0 * inset);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect(
+        rect,
+        JOINED_CHOICE_RADIUS,
+        tokens.field,
+        Stroke::new(JOINED_CHOICE_STROKE, tokens.field_border),
+        StrokeKind::Inside,
+    );
+    // Laid out left to right whatever the row's layout, so Tab walks the choices as they read.
+    let group = UiBuilder::new()
+        .max_rect(rect.shrink(inset))
+        .layout(Layout::left_to_right(Align::Center))
+        .accessibility_role(Role::RadioGroup)
+        .accessibility_label(name);
+    ui.scope_builder(group, |ui| {
+        ui.spacing_mut().item_spacing.x = JOINED_CHOICE_GAP;
+        ui.spacing_mut().button_padding = JOINED_CHOICE_PADDING;
+        ui.spacing_mut().interact_size.y = height;
+        let mut picked = None;
+        for (choice, text) in choices {
+            let chosen = *choice == current;
+            let colour = if chosen {
+                tokens.accent_text
+            } else {
+                tokens.text_dim
+            };
+            let button = Button::selectable(chosen, RichText::new(*text).color(colour))
+                .wrap_mode(egui::TextWrapMode::Extend);
+            let response = ui.add(button);
+            if response.has_focus() {
+                focus_ring(ui, response.rect, f32::from(RADIUS_SMALL));
+            }
+            if response.clicked() {
+                picked = Some(*choice);
+            }
+        }
+        picked
     })
     .inner
 }
