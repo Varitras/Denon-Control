@@ -1596,6 +1596,32 @@ async fn rename_aux2(running: &mut Running) {
     running.step_until_quiet().await;
 }
 
+/// Pressed while a change is unanswered, Ctrl+Z did nothing and said nothing; the note goes once
+/// the wait ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_z_during_an_unanswered_change_says_that_it_waits() {
+    let mut running = Running::online().await;
+    running.step_until_quiet().await;
+    running.simulator.set_answering(false);
+    running
+        .harness
+        .get_all_by_label(english(Text::Mute))
+        .next()
+        .expect("the mute button")
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running
+        .harness
+        .key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    running.harness.run_steps(SETTLE_FRAMES);
+    let waiting = english(Text::HistoryUndoWaiting);
+    assert!(running.harness.query_by_label(waiting).is_some());
+    running
+        .step_until(|harness| harness.query_by_label(waiting).is_none())
+        .await;
+    running.harness.state_mut().close();
+}
+
 /// What an undo did: whether it asked first, and the lines the receiver got after Ctrl+Z.
 struct UndoSeen {
     asked: bool,

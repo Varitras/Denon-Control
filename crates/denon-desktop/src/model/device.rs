@@ -6661,6 +6661,115 @@ mod tests {
         assert_eq!(model.newest_to_undo(), None);
     }
 
+    /// The value held back was dropped with the connection; Ctrl+Z did nothing from then on.
+    #[test]
+    fn ctrl_z_works_again_after_a_held_volume_was_dropped() {
+        type Drop = (&'static str, fn(&mut DeviceModel));
+        let drops: [Drop; 2] = [
+            ("connection lost", |model| {
+                for connection in [ConnectionState::Disconnected, ConnectionState::Online] {
+                    model.apply(&Event::Connection(connection), || unreachable!());
+                }
+            }),
+            ("undo of the volume", |model| {
+                let entry = entries(model)[0].id;
+                let undo = vec![set_main_volume(-20.0)];
+                let decided = DecidedValues::default();
+                let outcome = model.start_undo(entry, undo, decided, 1.02, CLOCK, true);
+                let request = outcome.and_then(|outcome| outcome.request()).unwrap();
+                model.on_result(request, Err(Error::DeviceReported("4".to_owned())));
+            }),
+        ];
+        for (case, drop_held) in drops {
+            let mut model = online_model();
+            model.state.main.volume = Some(volume(-20.0));
+            let first = send(&mut model, &set_main_volume(-45.0), 1.0);
+            let held = model.submit(&set_main_volume(-44.0), Origin::Click, 1.01, CLOCK, false);
+            assert_eq!(held, Outcome::Deferred);
+            model.on_result(first, Ok(()));
+            drop_held(&mut model);
+            model.tick(20.0, false);
+            let newest = entries(&model)[0].id;
+            assert_eq!(model.newest_to_undo(), Some(newest), "{case}");
+        }
+    }
+
+    /// The volume shown when the change was sent was the one before the recall; its undo set
+    /// that much louder value although the recall had brought a quieter one.
+    #[test]
+    fn a_change_during_an_own_recall_does_not_go_back_to_the_value_before_it() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-20.0));
+        let recall = send(&mut model, &Action::QuickSelect(1), 1.0);
+        let request = send(&mut model, &set_main_volume(-45.0), 1.5);
+        model.state.main.volume = Some(volume(-50.0));
+        model.on_result(recall, Ok(()));
+        model.state.main.volume = Some(volume(-45.0));
+        model.on_result(request, Ok(()));
+        let entry = entries(&model)[0];
+        assert_eq!(entry.changes[0].before, None);
+        assert_eq!(
+            plan(&model, entry.id, true),
+            UndoPlan::Blocked(Text::HistoryReasonUnknown)
+        );
+    }
+
+    #[test]
+    fn a_mode_chosen_during_an_own_source_switch_has_no_known_mode_before() {
+        let mut model = online_model();
+        model.state.main.source = tv();
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        let source = send(&mut model, &Action::Source("BD".to_owned()), 1.0);
+        let mode = send(&mut model, &Action::SoundMode(KnownSoundMode::Direct), 1.5);
+        model.state.main.source = blu_ray();
+        model.on_result(source, Ok(()));
+        let source_change = &entries(&model)[0].changes[0];
+        assert!(source_change.before.is_some(), "the switch knows its own");
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Direct));
+        model.on_result(mode, Ok(()));
+        assert_eq!(entries(&model)[0].changes[0].before, None);
+    }
+
+    /// Grouped with the change just before the recall, the undo went back to the value from
+    /// before both.
+    #[test]
+    fn a_change_during_an_own_recall_does_not_join_the_one_before_it() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-20.0));
+        let earlier = confirm(&mut model, &set_main_volume(-30.0), 1.0);
+        model.state.main.volume = Some(volume(-30.0));
+        send(&mut model, &Action::QuickSelect(1), 1.2);
+        let during = confirm(&mut model, &set_main_volume(-45.0), 1.5);
+        assert_ne!(during, earlier);
+    }
+
+    /// The source changed again at the receiver shortly after the app's own switch was done;
+    /// the old switch then counted as on its way once more.
+    #[test]
+    fn a_reported_switch_stays_done_when_the_source_changes_again() {
+        let report = |model: &mut DeviceModel, source: Option<Source>| {
+            let mut now = snapshot(ConnectionState::Online, 2);
+            now.state = model.state.clone();
+            now.state.main.source = source;
+            model.resync(now);
+        };
+        for report_first in [true, false] {
+            let mut model = online_model();
+            model.state.main.source = tv();
+            let request = send(&mut model, &Action::Source("BD".to_owned()), 1.0);
+            if report_first {
+                report(&mut model, blu_ray());
+            }
+            model.on_result(request, Ok(()));
+            if !report_first {
+                report(&mut model, blu_ray());
+            }
+            assert!(!model.dirac_waits());
+            report(&mut model, tv());
+            assert!(!model.dirac_waits(), "report first: {report_first}");
+        }
+    }
+
     /// The mode the old source plays in says nothing about the one after the switch.
     #[test]
     fn the_current_sound_mode_is_sent_again_during_an_own_source_switch() {

@@ -77,7 +77,6 @@ pub struct Dashboard {
     picked_while_customising: bool,
     /// The receiver model whose customisation the "Default" confirmation was opened for.
     confirming_default: Option<String>,
-    /// Where the remembered choices (`denon-desktop.state.toml`) are stored.
     /// Where the choices are kept between runs; `None` keeps them for this run only.
     state_folder: Option<PathBuf>,
     /// The choices as this window loaded or last stored them; a save writes only what changed
