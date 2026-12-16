@@ -84,6 +84,8 @@ pub enum Notice {
     DiracNotTaken,
     /// The connection was down or shut down.
     Unreachable,
+    /// Ctrl+Z was pressed while the receiver still had to answer; ends with that wait.
+    UndoWaiting,
 }
 
 impl Notice {
@@ -106,6 +108,7 @@ impl Notice {
             Self::SwitchNotTaken => Text::ReceiverDidNotSwitch,
             Self::DiracNotTaken => Text::ReceiverDidNotTakeDirac,
             Self::Unreachable => Text::NoticeUnreachable,
+            Self::UndoWaiting => Text::HistoryUndoWaiting,
         }
     }
 }
@@ -292,7 +295,8 @@ pub struct DeviceModel {
     last_tick: Option<f64>,
     history: History,
     recordings: BTreeMap<RequestId, Recording>,
-    /// Who asked for the volume a zone's throttle holds back, and when.
+    /// Who asked for the volume a zone's throttle holds back, and when. Says nothing about
+    /// whether it still holds one: a dropped value leaves its line here.
     deferred_volumes: BTreeMap<Zone, (Origin, String)>,
     /// The history entry of each batch token (`Origin::Batch`), opened with its first change.
     history_batches: BTreeMap<u64, u64>,
@@ -383,6 +387,7 @@ impl DeviceModel {
         self.fill_awaited_afters();
         self.file_awaited_moves();
         self.end_reported_volumes();
+        self.end_reported_switches();
     }
 
     /// `snapshot` is only called for events that change the state: the core has already applied
@@ -471,7 +476,7 @@ impl DeviceModel {
     /// Whether a speaker preset switch was sent and the receiver has not reported a preset since;
     /// speaker setup changes are held meanwhile.
     pub fn speaker_preset_switching(&self) -> bool {
-        self.switch_under_way(SPEAKER_PRESET).is_some()
+        self.own_switches.contains_key(&SPEAKER_PRESET)
     }
 
     /// Whether speaker setup value `key` waits for a preset switch: until the receiver reports
@@ -487,16 +492,7 @@ impl DeviceModel {
         self.waits_for_preset_switch(key)
             || moved_by(key)
                 .iter()
-                .any(|control| self.switch_under_way(*control).is_some())
-    }
-
-    /// The newest request of `control` while its report is still to come.
-    fn switch_under_way(&self, control: ControlId) -> Option<&AwaitedReport<Option<Reported>>> {
-        self.own_switches.get(&control).filter(|switch| {
-            let is_reported = switch.value.is_none()
-                || reported(self, &GroupKey::Control(control)) == switch.value;
-            !(switch.confirmed && is_reported)
-        })
+                .any(|control| self.own_switches.contains_key(control))
     }
 
     /// Whether a Dirac choice has to wait: each source keeps its own slot, and the app's own
@@ -751,6 +747,23 @@ impl DeviceModel {
         });
     }
 
+    /// Ends each confirmed switch whose value the receiver now reports, for good: a later
+    /// change at the receiver does not put it back on its way.
+    fn end_reported_switches(&mut self) {
+        let done: Vec<ControlId> = self
+            .own_switches
+            .iter()
+            .filter(|(control, switch)| {
+                let is_reported = switch.value.is_none()
+                    || reported(self, &GroupKey::Control(**control)) == switch.value;
+                switch.confirmed && is_reported
+            })
+            .map(|(control, _)| *control)
+            .collect();
+        self.own_switches
+            .retain(|control, _| !done.contains(control));
+    }
+
     /// Ends what was sent for request `request_id` once its result arrived: a failure ends it,
     /// a confirmation waits for the report.
     fn answer_awaited_reports(&mut self, request_id: RequestId, confirmed: bool) {
@@ -768,6 +781,7 @@ impl DeviceModel {
             sent.confirmed |= sent.request == request_id;
         }
         self.end_reported_volumes();
+        self.end_reported_switches();
     }
 
     /// Sources the receiver marks as used, as (token, display name); the name is the user's
@@ -845,6 +859,9 @@ impl DeviceModel {
         self.own_switches.retain(|_, switch| !switch.given_up(now));
         self.expire_awaited_moves(now);
         self.anchor_progress(now);
+        if self.notice == Some(Notice::UndoWaiting) && !self.newest_undo_waits() {
+            self.notice = None;
+        }
         let zones: Vec<Zone> = self.throttles.keys().copied().collect();
         zones
             .into_iter()
@@ -876,10 +893,7 @@ impl DeviceModel {
                     .unwrap_or_else(|| self.last_tick.unwrap_or_default())
             }))
             .chain(self.sent_volumes.values().map(|sent| sent.ends_at))
-            .chain(self.own_switches.keys().filter_map(|control| {
-                let switch = self.switch_under_way(*control)?;
-                Some(switch.ends_at)
-            }))
+            .chain(self.own_switches.values().map(|switch| switch.ends_at))
             .chain(
                 self.undo_runs
                     .iter()
@@ -976,14 +990,37 @@ impl DeviceModel {
     /// What Ctrl+Z takes back now; nothing while a change that can be taken back is still
     /// unanswered, as the newest listed one is then an older one.
     pub fn newest_to_undo(&self) -> Option<u64> {
+        if self.newest_change_unanswered() {
+            return None;
+        }
+        self.history.newest_to_undo()
+    }
+
+    fn newest_change_unanswered(&self) -> bool {
         let is_unanswered = self.recordings.values().any(|recording| {
             let is_undo = matches!(recording.origin, Origin::Undo(_));
             !is_undo && is_reversible(&recording.change.restore)
         });
-        if is_unanswered || !self.deferred_volumes.is_empty() {
-            return None;
-        }
-        self.history.newest_to_undo()
+        let holds_volume = self
+            .throttles
+            .values()
+            .any(|throttle| throttle.waiting().is_some());
+        is_unanswered || holds_volume
+    }
+
+    /// Whether Ctrl+Z can do nothing yet because the receiver still has to answer.
+    pub fn newest_undo_waits(&self) -> bool {
+        let newest_waits = || {
+            self.history
+                .newest_to_undo()
+                .is_some_and(|entry| self.undo_waits_for_receiver(entry))
+        };
+        self.can_control() && (self.newest_change_unanswered() || newest_waits())
+    }
+
+    /// Says that Ctrl+Z waits, until the wait ends (`tick`).
+    pub fn note_undo_waiting(&mut self) {
+        self.notice = Some(Notice::UndoWaiting);
     }
 
     /// Continues the history of the model this one replaces for the same receiver.
@@ -1296,16 +1333,18 @@ impl DeviceModel {
         loud: bool,
     ) -> Outcome {
         if self.held_after_own_write(origin, action) {
-            let recording = self.recording(None, action, origin, clock);
+            let recording = self.recording(None, action, origin, clock, false);
             self.file(recording);
             return Outcome::AlreadyHeld;
         }
+        // Asked before the action itself counts as a command on its way.
+        let value_moves = self.moved_by_own_command(&group_key(action));
         let outcome = self.decide(action, origin, now, loud);
         if !records(action) {
             return outcome;
         }
         if let Some(request) = outcome.request() {
-            self.keep(request, action, origin, clock);
+            self.keep(request, action, origin, clock, value_moves);
         }
         if let (Outcome::Deferred, Action::SetVolume { zone, .. }) = (&outcome, action) {
             self.deferred_volumes
@@ -1543,7 +1582,8 @@ impl DeviceModel {
                 self.note_sent(&action, request_id, now + PENDING_TIMEOUT_SECONDS);
                 // The before is read now; the history keeps the first of a drag.
                 if let Some((origin, clock)) = deferred {
-                    self.keep(request_id, &action, origin, &clock);
+                    let value_moves = self.moved_by_own_command(&group_key(&action));
+                    self.keep(request_id, &action, origin, &clock, value_moves);
                 }
                 Some((request_id, command))
             }
@@ -1557,7 +1597,12 @@ impl DeviceModel {
     fn expire_stale(&mut self, now: f64) {
         let replaceable = matches!(
             self.notice,
-            None | Some(Notice::Unconfirmed | Notice::SwitchNotTaken | Notice::DiracNotTaken)
+            None | Some(
+                Notice::Unconfirmed
+                    | Notice::SwitchNotTaken
+                    | Notice::DiracNotTaken
+                    | Notice::UndoWaiting
+            )
         );
         let given_up = self.pending.expire(now);
         if let Some(newest) = given_up.last()
@@ -1580,18 +1625,29 @@ impl DeviceModel {
         self.close_answered_batches();
     }
 
-    fn keep(&mut self, request_id: RequestId, action: &Action, origin: Origin, clock: &str) {
-        let recording = self.recording(Some(request_id.number()), action, origin, clock);
+    fn keep(
+        &mut self,
+        request_id: RequestId,
+        action: &Action,
+        origin: Origin,
+        clock: &str,
+        value_moves: bool,
+    ) {
+        let request = Some(request_id.number());
+        let recording = self.recording(request, action, origin, clock, value_moves);
         self.recordings.insert(request_id, recording);
     }
 
     /// The change `action` makes, with the value before it and the way back, for the history.
+    /// With `value_moves` a command sent before it may still move the value: what the receiver
+    /// reports now is then not what the change replaces, and going back to it could be a jump.
     fn recording(
         &mut self,
         request: Option<u64>,
         action: &Action,
         origin: Origin,
         clock: &str,
+        value_moves: bool,
     ) -> Recording {
         if let Origin::Batch(token) = origin {
             let history = &mut self.history;
@@ -1609,7 +1665,10 @@ impl DeviceModel {
                 value.clone().map(Reported::SourceValue),
                 source_restore(source, value),
             ),
-            None => (reported(self, &key), restore_for(self, action)),
+            None => match restore_for(self, action) {
+                restore if value_moves && is_reversible(&restore) => (None, Restore::Unknown),
+                restore => (reported(self, &key), restore),
+            },
         };
         self.remember_before_own_write(origin, action);
         let change = Change {
@@ -4014,6 +4073,7 @@ mod tests {
             (Notice::Unconfirmed, Text::ReceiverDidNotConfirm),
             (Notice::DiracNotTaken, Text::ReceiverDidNotTakeDirac),
             (Notice::Unreachable, Text::NoticeUnreachable),
+            (Notice::UndoWaiting, Text::HistoryUndoWaiting),
         ];
         for (notice, text) in expected {
             assert_eq!(notice.text(), text, "{notice:?}");
@@ -6519,6 +6579,13 @@ mod tests {
             .unwrap_or_else(|| panic!("{action:?} was not sent"))
     }
 
+    fn report_source(model: &mut DeviceModel, source: Option<Source>) {
+        let mut now = snapshot(ConnectionState::Online, 2);
+        now.state = model.state.clone();
+        now.state.main.source = source;
+        model.resync(now);
+    }
+
     fn assert_waits(model: &DeviceModel, entry: u64, case: &str) {
         assert_eq!(
             plan(model, entry, true),
@@ -6579,7 +6646,7 @@ mod tests {
         let request = send(&mut model, &Action::Source("BD".to_owned()), 3.0);
         model.on_result(request, Ok(()));
         assert_waits(&model, entry, "not reported yet");
-        model.state.main.source = blu_ray();
+        report_source(&mut model, blu_ray());
         assert_eq!(
             plan(&model, entry, true),
             UndoPlan::Blocked(Text::HistoryReasonOtherSource)
@@ -6747,25 +6814,19 @@ mod tests {
     /// the old switch then counted as on its way once more.
     #[test]
     fn a_reported_switch_stays_done_when_the_source_changes_again() {
-        let report = |model: &mut DeviceModel, source: Option<Source>| {
-            let mut now = snapshot(ConnectionState::Online, 2);
-            now.state = model.state.clone();
-            now.state.main.source = source;
-            model.resync(now);
-        };
         for report_first in [true, false] {
             let mut model = online_model();
             model.state.main.source = tv();
             let request = send(&mut model, &Action::Source("BD".to_owned()), 1.0);
             if report_first {
-                report(&mut model, blu_ray());
+                report_source(&mut model, blu_ray());
             }
             model.on_result(request, Ok(()));
             if !report_first {
-                report(&mut model, blu_ray());
+                report_source(&mut model, blu_ray());
             }
             assert!(!model.dirac_waits());
-            report(&mut model, tv());
+            report_source(&mut model, tv());
             assert!(!model.dirac_waits(), "report first: {report_first}");
         }
     }

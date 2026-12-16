@@ -440,6 +440,8 @@ impl History {
         self.entries().map(|entry| words.row(entry)).collect()
     }
 
+    /// A change without a known value before it does not join one that has a way back: another
+    /// command moved the value since, so that way back no longer fits.
     fn mergeable(&mut self, kind: EntryKind, change: &Change, at: f64) -> Option<&mut Entry> {
         if kind != EntryKind::Change {
             return None;
@@ -449,6 +451,8 @@ impl History {
                 && !entry.undone
                 && entry.changes.len() == 1
                 && same_group(&entry.changes[0], change)
+                && (change.restore != Restore::Unknown
+                    || entry.changes[0].restore == Restore::Unknown)
                 && at - entry.at <= HISTORY_GROUP_SECONDS
         })
     }

@@ -441,6 +441,12 @@ impl Session {
         }
     }
 
+    pub fn note_undo_waiting(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.note_undo_waiting();
+        }
+    }
+
     /// The undos the models held because a value changed since they were decided, by device
     /// name; each is to be planned again.
     pub fn take_paused_undos(&mut self) -> Vec<(String, u64)> {

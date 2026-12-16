@@ -126,6 +126,8 @@ pub struct Dashboard {
     pending_undo: Option<PendingUndo>,
     /// The device and entry whose undo its read refused, with the reason; see `undo`.
     refused_undo: Option<(String, u64, Text)>,
+    /// The device Ctrl+Z was pressed for while its newest change still waited for an answer.
+    undo_waiting: Option<String>,
     /// The setup reads undos were planned on, by device; see `end_undo_reads`.
     undo_reads: Vec<(String, UndoRead)>,
     /// Undos the app starts after this frame.
@@ -302,6 +304,7 @@ impl Dashboard {
             confirming_undo: None,
             pending_undo: None,
             refused_undo: None,
+            undo_waiting: None,
             undo_requests: Vec::new(),
             undos_to_plan_again: Vec::new(),
             undo_reads: Vec::new(),
@@ -1066,9 +1069,16 @@ impl Dashboard {
         if !pressed {
             return;
         }
-        if let Some(entry) = model.newest_to_undo() {
+        if model.newest_undo_waits() {
+            self.undo_waiting = Some(model.name.clone());
+        } else if let Some(entry) = model.newest_to_undo() {
             self.undo(model, entry, false);
         }
+    }
+
+    /// The device whose newest change Ctrl+Z could not take back yet since the last call.
+    pub fn take_undo_waiting(&mut self) -> Option<String> {
+        self.undo_waiting.take()
     }
 
     /// The keyboard belongs to whatever the user types into or answers, which every window
