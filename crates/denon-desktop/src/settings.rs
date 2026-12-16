@@ -633,6 +633,17 @@ start_tab = \"future\"
         assert_eq!(colours.status.warning, None);
     }
 
+    /// The first window took the last colour back, so its table left the file; the second window
+    /// then wrote all the colours it had opened with.
+    #[test]
+    fn a_colour_taken_back_in_one_window_does_not_return_from_another() {
+        let colours = saved_by_two_windows(ONLY_WARNING, clear_warning, choose_canvas)
+            .appearance
+            .colours;
+        assert_eq!(colours.dark.canvas, CHOSEN);
+        assert_eq!(colours.status.warning, None);
+    }
+
     /// One mistyped colour took every other chosen colour with it.
     #[test]
     fn a_bad_colour_keeps_the_others() {
@@ -775,6 +786,21 @@ lines_below = [\"tab.sound\"]
                 assert_eq!(customisation.collected.is_some(), written == STORED);
             }
         }
+    }
+
+    #[test]
+    fn a_model_reset_in_one_window_does_not_return_from_another() {
+        const STORED: &str = "[customisations.Test]
+hidden = [\"item.lfe\"]
+collected = [\"item.bass\"]
+";
+        let reset = |state: &mut DesktopState| {
+            state.customisations.remove("Test");
+        };
+        let state = saved_by_two_windows(STORED, reset, put_line_below);
+        let mut expected = Customisation::default();
+        expected.set_line_below(DashboardTab::Sound, true);
+        assert_eq!(state.customisations["Test"], expected);
     }
 
     /// Keys stored under an old name are renamed when they load. A part the user does not change
