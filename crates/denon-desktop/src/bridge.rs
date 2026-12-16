@@ -33,6 +33,14 @@ const RUNTIME_SHUTDOWN_BUDGET: Duration = Duration::from_secs(2);
 
 const THREAD_NAME: &str = "denon-bridge";
 
+/// How a request was carried out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    Sent,
+    /// The receiver had the value already, so nothing went out.
+    AlreadySet,
+}
+
 /// What the background thread reports to the UI thread.
 #[derive(Debug, Clone)]
 pub enum BridgeMessage {
@@ -48,7 +56,7 @@ pub enum BridgeMessage {
     Result {
         device: String,
         request: RequestId,
-        result: Result<(), Error>,
+        result: Result<Delivery, Error>,
     },
     /// The answer to `read_dirac_slots`.
     DiracSlots {
@@ -466,7 +474,13 @@ async fn run_job(job: Job, outbox: Outbox) {
         Work::Send { request, command } => BridgeMessage::Result {
             device: job.device,
             request,
-            result: job.handle.send(command).await.map(|_| ()),
+            result: job.handle.send(command).await.map(|confirmation| {
+                if confirmation.sent {
+                    Delivery::Sent
+                } else {
+                    Delivery::AlreadySet
+                }
+            }),
         },
         Work::SelectSoundModeEntry {
             request,
@@ -475,12 +489,12 @@ async fn run_job(job: Job, outbox: Outbox) {
         } => BridgeMessage::Result {
             device: job.device,
             request,
-            result: job.handle.select_sound_mode_entry(category, &name).await,
+            result: sent(job.handle.select_sound_mode_entry(category, &name).await),
         },
         Work::Playback { request, command } => BridgeMessage::Result {
             device: job.device,
             request,
-            result: job.handle.control_playback(command).await,
+            result: sent(job.handle.control_playback(command).await),
         },
         Work::Queue {
             request,
@@ -546,10 +560,14 @@ async fn run_job(job: Job, outbox: Outbox) {
         Work::Library { request, change } => BridgeMessage::Result {
             device: job.device,
             request,
-            result: change_library(&job.handle, change).await,
+            result: sent(change_library(&job.handle, change).await),
         },
     };
     outbox.post(message);
+}
+
+fn sent(result: Result<(), Error>) -> Result<Delivery, Error> {
+    result.map(|()| Delivery::Sent)
 }
 
 async fn load_cover(url: &str) -> Result<CoverImage, String> {

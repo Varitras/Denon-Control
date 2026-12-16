@@ -88,7 +88,8 @@ texts! {
     ZoneIsOff => ("Zone ist aus", "Zone is off"),
     Reconnecting => ("Verbindung wird wiederhergestellt…", "Reconnecting…"),
     ReceiverDidNotConfirm => ("Receiver hat nicht bestätigt – Zone im Standby?", "Receiver did not confirm – zone in standby?"),
-    ReceiverDidNotTakeDirac => ("Receiver hat Dirac nicht übernommen – in ein paar Sekunden erneut versuchen; klappt es nie, Lautsprecher-Konfiguration prüfen", "The receiver did not take Dirac – try again in a few seconds; if it never works, check the speaker configuration"),
+    ReceiverDidNotSwitch => ("Receiver hat die Umschaltung nicht bestätigt – angezeigten Wert prüfen und bei Bedarf erneut wählen", "The receiver did not confirm the switch – check the value shown and choose again if needed"),
+    ReceiverDidNotTakeDirac => ("Receiver hat Dirac nicht übernommen – in ein paar Sekunden erneut versuchen; klappt es nie, Filter aus Dirac Live neu übertragen", "The receiver did not take Dirac – try again in a few seconds; if it never works, export the filters from Dirac Live again"),
     SynchronisationRunning => ("Synchronisierung läuft", "Synchronisation running"),
     DeviceMenu => ("Gerätemenü", "Device menu"),
     SwitchReceiverOff => ("Ganzen Receiver ausschalten", "Switch whole receiver off"),
@@ -193,7 +194,7 @@ texts! {
     NoticeEditFailed => ("Die Konfiguration konnte nicht geändert werden.", "The configuration could not be changed."),
     NoticeConfigurationUnreadable => ("Die Konfiguration konnte nicht gelesen werden.", "The configuration could not be read."),
     NoticeConfigurationChanged => ("Die Konfiguration hat sich seit der Suche geändert – bitte erneut suchen.", "The configuration changed since the search – search again."),
-    NoticeDialogConfigurationChanged => ("Die Konfiguration hat sich geändert, seit der Dialog offen ist – bitte schließen und neu öffnen.", "The configuration changed while this dialog was open – close it and open it again."),
+    NoticeDialogConfigurationChanged => ("Die Konfiguration hat sich geändert, seit die App gestartet wurde – bitte die App neu starten.", "The configuration changed since the app was started – restart the app."),
     DiscoverySearching => ("Suche läuft…", "Searching…"),
     DiscoveryFound => ("Gefundene Receiver", "Found receivers"),
     DiscoveryNothingFound => ("Es wurde kein Receiver gefunden. Du kannst die Adresse selbst eingeben.", "No receiver was found. You can enter its address yourself."),
@@ -394,6 +395,7 @@ texts! {
     HiddenSources => ("Ausgeblendet", "Hidden"),
     DiracDetails => ("Dirac-Details…", "Dirac details…"),
     DiracDetailsReading => ("Die Dirac-Daten werden gelesen…", "Reading the Dirac data…"),
+    DiracDetailsMissing => ("Der Receiver hat keine Filterdaten für Dirac. Übertrage die Filter aus Dirac Live neu.", "The receiver holds no Dirac filter data. Export the filters from Dirac Live again."),
     DiracDetailsUnavailable => ("Die Dirac-Daten konnten nicht gelesen werden.", "The Dirac data could not be read."),
     DiracChannel => ("Kanal", "Channel"),
     AudysseyNotCalibrated => ("Audyssey ist nicht eingemessen.", "Audyssey is not calibrated."),
@@ -685,11 +687,11 @@ pub fn hdmi_last_read(language: Language, time: &str) -> String {
     }
 }
 
-/// The heading of one TV's block.
+/// The heading of one TV's block: what the TV can take, not what is playing.
 pub fn television_on_output(language: Language, output: u8) -> String {
     match language {
-        Language::German => format!("Fernseher an HDMI {output}"),
-        Language::English => format!("TV on HDMI {output}"),
+        Language::German => format!("Fernseher an HDMI {output} unterstützt"),
+        Language::English => format!("TV on HDMI {output} supports"),
     }
 }
 

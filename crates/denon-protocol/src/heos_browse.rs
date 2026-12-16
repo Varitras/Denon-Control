@@ -364,7 +364,7 @@ fn page(
 }
 
 /// `range=10,19` names the first entry's place; a reply without it starts at 0.
-fn range_start(fields: &BTreeMap<String, String>) -> usize {
+pub(crate) fn range_start(fields: &BTreeMap<String, String>) -> usize {
     fields
         .get(RANGE_KEY)
         .and_then(|range| range.split(',').next())

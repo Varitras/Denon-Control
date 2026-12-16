@@ -326,6 +326,11 @@ impl SimulatedReceiver {
         self.http.replace_device_info(body);
     }
 
+    /// Serves `body` as the Dirac slot list from now on.
+    pub fn replace_dirac_slots(&self, body: String) {
+        self.http.replace_dirac_slots(body);
+    }
+
     /// The profile's `Deviceinfo.xml`.
     pub fn device_info(&self) -> &'static str {
         self.profile.fixtures().device_info
@@ -396,6 +401,11 @@ impl SimulatedReceiver {
     /// is answered: a receiver that skips one list of a read. An empty list answers all again.
     pub fn set_unanswered(&self, lines: &[&str]) {
         self.telnet.set_unanswered(lines);
+    }
+
+    /// These exact command lines are carried out from now on without any echo.
+    pub fn set_silently_taken(&self, lines: &[&str]) {
+        self.telnet.set_silently_taken(lines);
     }
 
     /// While `false`, the HDMI field queries go unanswered and everything else is answered, like

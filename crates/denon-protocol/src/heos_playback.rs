@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::error::ProtocolError;
 use crate::heos::{HeosMessage, PLAYER_ID_KEY, field, malformed, reply_fields};
+use crate::heos_browse::range_start;
 
 pub const GET_PLAY_STATE_COMMAND: &str = "player/get_play_state";
 pub const GET_PLAY_MODE_COMMAND: &str = "player/get_play_mode";
@@ -154,8 +155,9 @@ pub struct HeosPlayback {
     /// The entries read so far, page by page from the start.
     pub queue: Vec<QueueEntry>,
     pub queue_count: usize,
-    /// Every newly read queue, and every refused read, gets the next number, so a client can
-    /// wait for the queue its own edit produced.
+    /// Every newly read queue, and every refused read, gets a higher number, across HEOS
+    /// connections too, so a client can wait for the queue its own edit produced and no two
+    /// queues share a number.
     pub queue_revision: u64,
     /// Whether `queue` holds everything HEOS lists: it reached `queue_count`, or a page listed
     /// nothing more.
@@ -262,6 +264,8 @@ pub fn heos_play_mode(message: &HeosMessage) -> Result<PlayMode, ProtocolError> 
 /// One page of the queue as HEOS sent it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QueuePage {
+    /// The place of the first listed entry in the whole queue.
+    pub start: usize,
     /// Entries without `qid` are left out.
     pub entries: Vec<QueueEntry>,
     /// Places the reply listed, left-out entries included: the next page starts after them.
@@ -297,6 +301,7 @@ pub fn heos_queue(message: &HeosMessage) -> Result<QueuePage, ProtocolError> {
         })
         .collect();
     Ok(QueuePage {
+        start: range_start(fields),
         entries: queue,
         listed: entries.len(),
         count,

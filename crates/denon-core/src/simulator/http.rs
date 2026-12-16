@@ -137,6 +137,7 @@ pub(super) struct HttpSide {
     app_command_reads: Mutex<HashMap<String, usize>>,
     /// `Deviceinfo.xml` a test replaced, served instead of the fixture.
     replaced_device_info: Mutex<Option<String>>,
+    replaced_dirac_slots: Mutex<Option<String>>,
     /// Targets answered 503 while HTTP was unavailable, in order.
     refused_targets: Mutex<Vec<String>>,
     /// Queries of `/ajax/inputs/set_config` requests, in order; answered without acting, as
@@ -157,6 +158,7 @@ impl HttpSide {
             replaced_app_commands: Mutex::new(HashMap::new()),
             app_command_reads: Mutex::new(HashMap::new()),
             replaced_device_info: Mutex::new(None),
+            replaced_dirac_slots: Mutex::new(None),
             refused_targets: Mutex::new(Vec::new()),
             input_set_requests: Mutex::new(Vec::new()),
         }
@@ -176,6 +178,10 @@ impl HttpSide {
 
     pub(super) fn replace_device_info(&self, body: String) {
         *lock(&self.replaced_device_info) = Some(body);
+    }
+
+    pub(super) fn replace_dirac_slots(&self, body: String) {
+        *lock(&self.replaced_dirac_slots) = Some(body);
     }
 
     pub(super) fn replace_ajax_page(&self, area: &str, config_type: &str, body: String) {
@@ -424,9 +430,13 @@ fn route(side: &HttpSide, request: &Request) -> Response {
         (POST, APP_COMMAND_PATH | APP_COMMAND_0300_PATH) => {
             Response::ok(XML_CONTENT_TYPE, &app_command_response(side, &request.body))
         }
-        (GET, DIRAC_SLOTS_PATH) => fixtures
-            .dirac_slots
-            .map_or_else(not_found, |slots| Response::ok(JSON_CONTENT_TYPE, slots)),
+        (GET, DIRAC_SLOTS_PATH) => {
+            let replaced = lock(&side.replaced_dirac_slots).clone();
+            replaced
+                .as_deref()
+                .or(fixtures.dirac_slots)
+                .map_or_else(not_found, |slots| Response::ok(JSON_CONTENT_TYPE, slots))
+        }
         (GET, path) if is_web_sound_mode_set(path) => web_sound_mode_set(side, query),
         (GET, path) if is_input_set(path) => {
             lock(&side.input_set_requests).push(query.to_owned());

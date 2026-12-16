@@ -440,6 +440,8 @@ impl History {
         self.entries().map(|entry| words.row(entry)).collect()
     }
 
+    /// A change without a known value before it does not join one that has a way back: another
+    /// command moved the value since, so that way back no longer fits.
     fn mergeable(&mut self, kind: EntryKind, change: &Change, at: f64) -> Option<&mut Entry> {
         if kind != EntryKind::Change {
             return None;
@@ -449,6 +451,8 @@ impl History {
                 && !entry.undone
                 && entry.changes.len() == 1
                 && same_group(&entry.changes[0], change)
+                && (change.restore != Restore::Unknown
+                    || entry.changes[0].restore == Restore::Unknown)
                 && at - entry.at <= HISTORY_GROUP_SECONDS
         })
     }
@@ -571,7 +575,8 @@ fn on_other_speaker_preset(entry: &Entry, model: &DeviceModel) -> bool {
         .any(|change| other_speaker_preset(model, &change.key, change.speaker_preset))
 }
 
-fn is_reversible(restore: &Restore) -> bool {
+/// Whether an undo has something to set.
+pub fn is_reversible(restore: &Restore) -> bool {
     matches!(restore, Restore::Set(_) | Restore::Steps(_))
 }
 
@@ -691,11 +696,15 @@ struct Words<'a> {
 
 impl Words<'_> {
     fn row(&self, entry: &Entry) -> HistoryRow {
-        let shown: Vec<&Change> = entry
+        let mut shown: Vec<&Change> = entry
             .changes
             .iter()
             .filter(|change| !is_kept_value(change))
             .collect();
+        // What an undo cut short left to set back is all the entry is about now.
+        if shown.is_empty() {
+            shown = entry.changes.iter().collect();
+        }
         let several = shown.len() > 1;
         let details = if several {
             shown.iter().map(|change| self.detail(change)).collect()
@@ -761,6 +770,9 @@ impl Words<'_> {
             Some(value) => self.value(change, value),
             None => self.tr(Text::HistoryValueUnknown),
         };
+        if is_kept_value(change) {
+            return word(&change.before);
+        }
         format!("{}{ARROW}{}", word(&change.before), word(&change.after))
     }
 

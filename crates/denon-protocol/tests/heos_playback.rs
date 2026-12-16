@@ -71,6 +71,7 @@ fn empty_queue_reply_is_parsed() {
     assert_eq!(
         heos_queue(&fixture("heos_queue_empty.json")),
         Ok(QueuePage {
+            start: 0,
             entries: Vec::new(),
             listed: 0,
             count: 0
@@ -240,6 +241,7 @@ fn a_reply_past_the_end_is_an_empty_page() {
     assert_eq!(
         page,
         QueuePage {
+            start: 14,
             entries: Vec::new(),
             listed: 0,
             count: 4

@@ -3,11 +3,11 @@
 //! decided here only; the history and its window ask.
 
 use denon_core::{
-    AutoStandby, Channel, ChannelLevel, CrossoverSetting, DeviceDetail, DimmerLevel, HdcpSetting,
-    InputField, KnownAutoStandby, KnownDimmerLevel, KnownSource, ReceiverState, SignalFormat,
-    SleepTimer, SoundDetail, SoundMode, SoundModeCategory, Source, Volume, Zone, Zone2Channel,
-    Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState, is_directly_settable,
-    menu_sound_mode,
+    AutoStandby, Channel, ChannelLevel, CrossoverSetting, DeviceDetail, DeviceDetailKind,
+    DimmerLevel, HdcpSetting, InputField, KnownAutoStandby, KnownDimmerLevel, KnownSource,
+    ReceiverState, SignalFormat, SleepTimer, SoundDetail, SoundDetailKind, SoundMode,
+    SoundModeCategory, Source, Volume, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind,
+    Zone2Settings, ZoneState, is_directly_settable, menu_sound_mode,
 };
 
 use super::action::{Action, ControlId};
@@ -271,6 +271,65 @@ pub fn restore_for(model: &DeviceModel, action: &Action) -> Restore {
         | Action::RefreshHdmi
         | Action::OnScreenMenu { .. }
         | Action::MenuKey(_) => Restore::NotReversible(Text::HistoryReasonNothingChanged),
+    }
+}
+
+/// The controls whose commands move the value of `key` besides their own: by switching the
+/// source it belongs to, or the power or volume it describes. While such a command is on its
+/// way, the reported value says nothing about where the receiver ends up.
+pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
+    let GroupKey::Control(control) = key else {
+        return &[];
+    };
+    match control {
+        ControlId::Dirac => &[
+            ControlId::Source,
+            ControlId::QuickSelect,
+            ControlId::Library,
+            ControlId::ZonePower(Zone::Main),
+            ControlId::SystemPower,
+            ControlId::DeviceDetail(DeviceDetailKind::SpeakerPreset),
+        ],
+        ControlId::Source
+        | ControlId::SoundMode
+        | ControlId::SoundDetail(SoundDetailKind::BassSync)
+        | ControlId::DeviceDetail(DeviceDetailKind::Upscaler) => &[
+            ControlId::Source,
+            ControlId::QuickSelect,
+            ControlId::Library,
+            ControlId::ZonePower(Zone::Main),
+            ControlId::SystemPower,
+        ],
+        ControlId::Zone2Source => &[
+            ControlId::Zone2QuickSelect,
+            ControlId::ZonePower(Zone::Zone2),
+            ControlId::SystemPower,
+        ],
+        ControlId::Volume(Zone::Main) => &[ControlId::QuickSelect],
+        ControlId::Volume(Zone::Zone2) => &[ControlId::Zone2QuickSelect],
+        ControlId::ZonePower(Zone::Main) => &[ControlId::SystemPower],
+        ControlId::ZonePower(Zone::Zone2) => &[ControlId::SystemPower, ControlId::Zone2Source],
+        ControlId::SystemPower => &[
+            ControlId::ZonePower(Zone::Main),
+            ControlId::ZonePower(Zone::Zone2),
+        ],
+        _ => &[],
+    }
+}
+
+/// Whether `action` moves other values besides its own control's; see `moved_by`.
+pub fn moves_others(action: &Action) -> bool {
+    match action {
+        Action::PlayLibraryItem { switch_to_net, .. }
+        | Action::PlayBrowseEntry { switch_to_net, .. } => *switch_to_net,
+        Action::Source(_)
+        | Action::QuickSelect(_)
+        | Action::Zone2Source(_)
+        | Action::Zone2QuickSelect(_)
+        | Action::ZonePower { .. }
+        | Action::SystemPower { .. } => true,
+        Action::SetDeviceDetail(detail) => detail.kind() == DeviceDetailKind::SpeakerPreset,
+        _ => false,
     }
 }
 

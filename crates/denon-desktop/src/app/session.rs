@@ -7,7 +7,7 @@ use denon_core::{
     Command, Configuration, InputDefaults, KnownSoundModeCategory, LibrarySection, PlaybackCommand,
 };
 
-use crate::bridge::{Bridge, BridgeMessage, SubmitError};
+use crate::bridge::{Bridge, BridgeMessage, Delivery, SubmitError};
 use crate::model::action::{Outcome, Request, UndoRequest};
 use crate::model::device::{DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails};
 use crate::model::history::History;
@@ -165,7 +165,11 @@ impl Session {
                 let Some(model) = model_named(&mut self.models, &device) else {
                     return;
                 };
-                model.on_result(request, result);
+                match result {
+                    Ok(Delivery::AlreadySet) => model.on_already_set(request),
+                    Ok(Delivery::Sent) => model.on_result(request, Ok(())),
+                    Err(error) => model.on_result(request, Err(error)),
+                }
                 if let Some(section) = model.take_library_reread() {
                     self.read_library(&device, section);
                 }
@@ -222,7 +226,7 @@ impl Session {
                     Ok(slots) => DiracDetails::Read(slots),
                     Err(error) => {
                         tracing::warn!(%device, %error, "Dirac slots unavailable");
-                        DiracDetails::Failed
+                        DiracDetails::from_error(&error)
                     }
                 };
                 model.dirac_details = Some(details);
@@ -434,6 +438,12 @@ impl Session {
         let outcome = model.start_undo(undo.entry, undo.actions, undo.decided, now, clock, loud);
         if let Some(outcome) = outcome {
             hand_outcome(&self.bridge, model, outcome);
+        }
+    }
+
+    pub fn note_undo_waiting(&mut self, device: &str) {
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.note_undo_waiting();
         }
     }
 
@@ -1298,5 +1308,31 @@ Connection: close
             same_receivers(&before, &written, None),
             [pair(LIVING_ROOM, LIVING_ROOM)]
         );
+    }
+
+    /// The core sends nothing for the value the receiver already has. Listed as a change, it hid
+    /// the last real one from Ctrl+Z.
+    #[tokio::test]
+    async fn choosing_the_current_source_or_dirac_slot_is_no_change() {
+        let mut fixture = Fixture::online().await;
+        fixture
+            .receive_until(|session| {
+                let state = &session.models()[0].state;
+                state.main.source.is_some() && state.audio.dirac_active_slot.is_some()
+            })
+            .await;
+        let state = &fixture.session.models()[0].state;
+        let source = state.main.source.as_ref().expect("reported").to_string();
+        let slot = state.audio.dirac_active_slot.expect("reported");
+        for action in [Action::Source(source), Action::Dirac(slot)] {
+            let request = vec![Request::click(DEVICE, action)];
+            fixture.session.dispatch(request, FIRST_SEND, CLOCK, false);
+            fixture
+                .receive_until(|session| session.models()[0].pending().next_deadline().is_none())
+                .await;
+        }
+        let model = &fixture.session.models()[0];
+        assert_eq!(model.history().entries().count(), 0);
+        assert_eq!(model.notice(), None);
     }
 }

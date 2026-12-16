@@ -12,6 +12,7 @@ use super::layout::{
     CustomKey, LEFT_COLUMN, Section, SectionId, TAB_COLUMNS, TabLayout, parent_card,
 };
 use super::order::{detached_tab, ordered_columns, ordered_layout, section_within};
+use crate::appearance::lenient;
 
 /// What Home holds until the user changes it: the main zone and the speaker view.
 pub const DEFAULT_HOME: [CustomKey; 2] = [
@@ -19,27 +20,49 @@ pub const DEFAULT_HOME: [CustomKey; 2] = [
     CustomKey::Section(SectionId::ActiveSpeakers),
 ];
 
+/// What the user changed for one receiver model. Each part loads on its own, like the other
+/// settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Customisation {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient")]
     pub hidden: BTreeSet<String>,
     /// The parts shown on the Home tab as well (a copy, like favourites);
     /// `None` until the user changes Home, which then holds `DEFAULT_HOME`.
     /// An emptied Home is stored as an empty list, so it stays empty.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub collected: Option<BTreeSet<String>>,
     /// Container key (a section, or the tab bar) → its parts in the user's order.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub order: BTreeMap<String, Vec<String>>,
     /// Tab key → its columns of cards in the user's order.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub columns: BTreeMap<String, Vec<Vec<String>>>,
     /// Tab key → parts shown on that tab as well, copies of their origin, added in
     /// the add parts panel. Home keeps `collected`.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub added: BTreeMap<String, BTreeSet<String>>,
     /// Tab keys whose signal line stands below the cards instead of above.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
     pub lines_below: BTreeSet<String>,
 }
 

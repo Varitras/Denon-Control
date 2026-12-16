@@ -3,11 +3,15 @@
 use std::mem::discriminant;
 use std::time::Duration;
 
-use denon_protocol::{Command, ConfirmationRule, DeviceDetail, QueryTarget, StateChange, Zone};
+use denon_protocol::{
+    ChangeFamily, Command, ConfirmationRule, DeviceDetail, DeviceDetailKind, QueryTarget,
+    StateChange, Zone,
+};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use super::Confirmation;
+use super::overtaking::moves_besides;
 use crate::error::Error;
 
 pub(crate) const COMMAND_CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
@@ -36,18 +40,57 @@ pub(crate) const ON_SCREEN_MENU_CONFIRM_DEADLINE: Duration = Duration::from_secs
 /// 2026-12-13, 0.65 s later on another occasion, so the window is set well above the slower one.
 /// Echo (within the one-second deadline) plus window stays under the longest deadline.
 pub(crate) const DIRAC_DROP_WINDOW: Duration = Duration::from_secs(1);
-/// How long after the echo of a quick select recall the zone's source may still move. The
-/// measured recall (2026-11-15) sent its source line 0.15 s before the echo; a source line after
-/// the echo has not been measured, so the window is as long as the Dirac one.
-pub(crate) const QUICK_SELECT_SOURCE_WINDOW: Duration = Duration::from_secs(1);
+/// How long after the echo of a command the other values it moves (`moves_besides`) may still
+/// follow. A source switch was followed by the new source's Dirac slot 0.28-0.32 s later
+/// (X3800H, 2026-12-15); a quick select recall sent its source line before the echo in every
+/// measurement. The window is set well above both.
+pub(crate) const SIDE_EFFECT_WINDOW: Duration = Duration::from_secs(1);
 /// No sent command waits longer for its echo; front ends keep their own safety nets above it.
+/// A switch is asked about after that, see `SWITCH_ANSWER_DEADLINE`.
 pub const LONGEST_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
+/// How often a switch left without its echo is asked about. Each answers at once on a working
+/// link, so one lost line is bridged and a receiver that answers none does not keep the caller.
+const QUESTIONS: u32 = 3;
+/// The longest a switch that is asked about (`is_asked_about`) waits for its answer.
+pub const SWITCH_ANSWER_DEADLINE: Duration =
+    LONGEST_CONFIRM_DEADLINE.saturating_add(COMMAND_CONFIRM_DEADLINE.saturating_mul(QUESTIONS));
 /// The longest a source request held behind a quick select recall of its zone waits for its
 /// answer: the recall's deadline, the source window after the recall's echo, then the source's
 /// own deadline.
 pub const HELD_SOURCE_ANSWER_DEADLINE: Duration = LONGEST_CONFIRM_DEADLINE
-    .saturating_add(QUICK_SELECT_SOURCE_WINDOW)
-    .saturating_add(LONGEST_CONFIRM_DEADLINE);
+    .saturating_add(SIDE_EFFECT_WINDOW)
+    .saturating_add(SWITCH_ANSWER_DEADLINE);
+
+/// Whether the receiver is asked where it ended up when the echo of `command` does not come: a
+/// speaker preset and a source decide what later values belong to, so not knowing them would
+/// send those to the wrong place.
+pub fn is_asked_about(command: &Command) -> bool {
+    question(&command.confirmation()).is_some()
+}
+
+/// The query about a switch that waits for `rule`, and the lines that answer it.
+fn question(rule: &ConfirmationRule) -> Option<(QueryTarget, ChangeFamily)> {
+    let ConfirmationRule::Exact(expected) = rule else {
+        return None;
+    };
+    match expected {
+        StateChange::ZoneSource { zone, .. } => {
+            let query = match zone {
+                Zone::Main => QueryTarget::MainSource,
+                Zone::Zone2 => QueryTarget::Zone2,
+            };
+            Some((query, ChangeFamily::ZoneSource(*zone)))
+        }
+        StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) => {
+            let preset = DeviceDetailKind::SpeakerPreset;
+            Some((
+                QueryTarget::DeviceDetail(preset),
+                ChangeFamily::DeviceDetail(preset),
+            ))
+        }
+        _ => None,
+    }
+}
 
 /// How long the receiver may take to confirm `command`.
 pub(crate) fn confirm_deadline(command: &Command) -> Duration {
@@ -125,7 +168,18 @@ struct Awaited {
     rule: ConfirmationRule,
     sent_at: Instant,
     expires_at: Instant,
+    /// How often the receiver was asked about the switch; see `ask_again`.
+    questions: u32,
     replies: Vec<Reply>,
+}
+
+impl Awaited {
+    /// The receiver was asked and names another value: it did not take the switch. The line may
+    /// repeat the value already known.
+    fn is_denied_by(&self, change: &StateChange) -> bool {
+        let was_asked = self.questions > 0;
+        was_asked && question(&self.rule).is_some_and(|(_, answers)| answers.contains(change))
+    }
 }
 
 /// A requested Dirac slot that was echoed and is watched for the receiver dropping it to Off.
@@ -141,8 +195,8 @@ struct Settling {
 pub(super) struct Confirmations {
     awaited: Vec<Awaited>,
     settling: Vec<Settling>,
-    /// Zones whose quick select recall was echoed, with the end of its source window.
-    recalled: Vec<(Zone, Instant)>,
+    /// The echoes whose command may still move other values, each with the end of its window.
+    side_effects: Vec<(StateChange, Instant)>,
 }
 
 impl Confirmations {
@@ -161,6 +215,7 @@ impl Confirmations {
             rule,
             sent_at,
             expires_at: sent_at + deadline,
+            questions: 0,
             replies,
         });
     }
@@ -169,16 +224,18 @@ impl Confirmations {
     /// when two waiting commands asked for it.
     pub fn on_change(&mut self, change: &StateChange, now: Instant) -> Vec<Resolved> {
         let mut resolved = self.refuse_dropped_slots(change);
-        let (confirmed, waiting) = std::mem::take(&mut self.awaited)
+        let (confirmed, waiting): (Vec<Awaited>, Vec<Awaited>) = std::mem::take(&mut self.awaited)
             .into_iter()
             .partition(|awaited: &Awaited| awaited.rule.is_confirmed_by(change));
+        let (denied, waiting) = waiting
+            .into_iter()
+            .partition(|awaited: &Awaited| awaited.is_denied_by(change));
         self.awaited = waiting;
+        resolved.extend(unconfirmed(denied));
         for awaited in confirmed {
-            if let ConfirmationRule::Exact(StateChange::QuickSelect { zone, .. }) = &awaited.rule {
-                self.recalled
-                    .retain(|(recalled_zone, _)| recalled_zone != zone);
-                self.recalled
-                    .push((*zone, now + QUICK_SELECT_SOURCE_WINDOW));
+            if let ConfirmationRule::Exact(echo) = &awaited.rule {
+                self.side_effects
+                    .push((echo.clone(), now + SIDE_EFFECT_WINDOW));
             }
             let latency = now.duration_since(awaited.sent_at);
             if is_dirac_slot_request(&awaited.rule) {
@@ -245,23 +302,32 @@ impl Confirmations {
     }
 
     pub fn expire(&mut self, now: Instant) -> Vec<Resolved> {
-        self.recalled.retain(|(_, window_ends)| now < *window_ends);
+        self.side_effects
+            .retain(|(_, window_ends)| now < *window_ends);
         let mut resolved = self.settle_kept_slots(now);
         let (expired, waiting) = std::mem::take(&mut self.awaited)
             .into_iter()
             .partition(|awaited: &Awaited| now >= awaited.expires_at);
         self.awaited = waiting;
-        for awaited in expired {
-            let error = Error::Unconfirmed {
-                command: awaited.line.clone(),
-            };
-            answer(awaited.replies, &Err(error));
-            resolved.push(Resolved {
-                ticket: awaited.ticket,
-                confirmed: false,
-            });
-        }
+        resolved.extend(unconfirmed(expired));
         resolved
+    }
+
+    /// The queries about the switches whose echo is overdue; each then waits for its answer.
+    /// Call before `expire`, which gives up on those asked about often enough.
+    pub fn ask_again(&mut self, now: Instant) -> Vec<QueryTarget> {
+        let overdue = self
+            .awaited
+            .iter_mut()
+            .filter(|awaited| now >= awaited.expires_at && awaited.questions < QUESTIONS);
+        overdue
+            .filter_map(|awaited| {
+                let (query, _) = question(&awaited.rule)?;
+                awaited.questions += 1;
+                awaited.expires_at = now + COMMAND_CONFIRM_DEADLINE;
+                Some(query)
+            })
+            .collect()
     }
 
     /// A requested slot still active when its window ends was taken.
@@ -310,22 +376,37 @@ impl Confirmations {
     /// switches the zone's source by itself, so the source held now says nothing about where
     /// the zone ends up.
     pub fn source_may_move(&self, zone: Zone, now: Instant) -> bool {
-        let is_recalling = self.awaited.iter().any(|awaited| {
-            matches!(
-                &awaited.rule,
-                ConfirmationRule::Exact(StateChange::QuickSelect { zone: recalling, .. })
-                    if *recalling == zone
-            )
-        });
-        let is_settling = self
-            .recalled
+        self.under_way(now).any(|expected| {
+            matches!(expected, StateChange::QuickSelect { zone: recalled, .. } if *recalled == zone)
+        })
+    }
+
+    /// True while a sent command for another value could move the one `change` describes, or
+    /// has just been echoed and could still do so.
+    pub fn may_move_besides(&self, change: &StateChange, now: Instant) -> bool {
+        self.under_way(now)
+            .any(|expected| moves_besides(expected, change))
+    }
+
+    /// What the sent commands wait for, and the echoes whose side effects may still follow.
+    fn under_way(&self, now: Instant) -> impl Iterator<Item = &StateChange> {
+        let awaited = self
+            .awaited
             .iter()
-            .any(|(recalled_zone, window_ends)| *recalled_zone == zone && now < *window_ends);
-        is_recalling || is_settling
+            .filter_map(|awaited| match &awaited.rule {
+                ConfirmationRule::Exact(expected) => Some(expected),
+                ConfirmationRule::Family(_) | ConfirmationRule::Unanswered => None,
+            });
+        let echoed = self
+            .side_effects
+            .iter()
+            .filter(move |(_, window_ends)| now < *window_ends)
+            .map(|(echo, _)| echo);
+        awaited.chain(echoed)
     }
 
     pub fn fail_all(&mut self, error: &Error) {
-        self.recalled.clear();
+        self.side_effects.clear();
         for awaited in self.awaited.drain(..) {
             answer(awaited.replies, &Err(error.clone()));
         }
@@ -333,6 +414,23 @@ impl Confirmations {
             answer(settling.replies, &Err(error.clone()));
         }
     }
+}
+
+/// Answers commands the receiver did not carry out or never confirmed.
+fn unconfirmed(failed: Vec<Awaited>) -> Vec<Resolved> {
+    failed
+        .into_iter()
+        .map(|awaited| {
+            let error = Error::Unconfirmed {
+                command: awaited.line,
+            };
+            answer(awaited.replies, &Err(error));
+            Resolved {
+                ticket: awaited.ticket,
+                confirmed: false,
+            }
+        })
+        .collect()
 }
 
 fn is_dirac_slot_request(rule: &ConfirmationRule) -> bool {
@@ -551,7 +649,7 @@ mod tests {
         assert!(!confirmations.source_may_move(Zone::Zone2, start));
         let echoed = start + Duration::from_millis(1970);
         confirmations.on_change(&recall, echoed);
-        let window_ends = echoed + QUICK_SELECT_SOURCE_WINDOW;
+        let window_ends = echoed + SIDE_EFFECT_WINDOW;
         assert!(confirmations.source_may_move(Zone::Main, window_ends - Duration::from_millis(1)));
         assert!(!confirmations.source_may_move(Zone::Main, window_ends));
     }
@@ -565,7 +663,7 @@ mod tests {
                 source: denon_protocol::Source::Known(denon_protocol::KnownSource::Tv),
             };
             let longest_hold =
-                confirm_deadline(&recall) + QUICK_SELECT_SOURCE_WINDOW + confirm_deadline(&source);
+                confirm_deadline(&recall) + SIDE_EFFECT_WINDOW + confirm_deadline(&source);
             assert!(longest_hold <= HELD_SOURCE_ANSWER_DEADLINE, "{zone:?}");
         }
     }

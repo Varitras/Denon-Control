@@ -1925,6 +1925,32 @@ fn dirac_details_are_requested_and_shown() {
 }
 
 #[test]
+fn missing_dirac_details_still_show_the_known_slots() {
+    let mut living_room = living_room();
+    living_room.state.audio.dirac_slots = BTreeMap::from([(
+        1,
+        DiracSlotState {
+            name: Some("Evening".to_owned()),
+            filter_loaded: Some(true),
+            filter_type: Some("Example Filter".to_owned()),
+        },
+    )]);
+    let mut harness = harness(vec![living_room], WIDE);
+    harness.get_by_label(english(Text::DiracDetails)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("Example Filter").is_none());
+    harness.state_mut().devices[0].dirac_details = Some(DiracDetails::Missing);
+    harness.run_steps(SETTLE_FRAMES);
+    for label in [
+        english(Text::DiracDetailsMissing),
+        "Evening",
+        "Example Filter",
+    ] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+}
+
+#[test]
 fn audyssey_values_say_when_audyssey_is_not_calibrated() {
     let mut state = playing_state();
     state.audio.audyssey_calibrated = Some(false);
@@ -9656,8 +9682,8 @@ const HDCP_OF_BLU_RAY: &str = "HDCP (Blu-ray)";
 fn hdmi_the_card_shows_the_tv_raster() {
     let harness = hdmi_harness(hdmi_state(), hdmi_read_offered());
     assert!(harness.query_by_label(english(Text::HdmiCard)).is_some());
-    assert!(harness.query_by_label("TV on HDMI 1").is_some());
-    assert!(harness.query_by_label("TV on HDMI 2").is_none());
+    assert!(harness.query_by_label("TV on HDMI 1 supports").is_some());
+    assert!(harness.query_by_label("TV on HDMI 2 supports").is_none());
     for chip in [
         "HDR10",
         "Dolby Vision",
@@ -9691,7 +9717,11 @@ fn hdmi_the_card_shows_the_tv_raster() {
         .get_by_role_and_label(Role::Tab, tr(Language::German, Text::TabSignal))
         .click();
     german.run_steps(SETTLE_FRAMES);
-    assert!(german.query_by_label("Fernseher an HDMI 1").is_some());
+    assert!(
+        german
+            .query_by_label("Fernseher an HDMI 1 unterstützt")
+            .is_some()
+    );
 }
 
 #[test]
@@ -9702,8 +9732,8 @@ fn hdmi_two_tvs_show_two_blocks() {
         .televisions
         .insert(HdmiOutput::Two, hdmi_television());
     let harness = hdmi_harness(state, hdmi_read_offered());
-    assert!(harness.query_by_label("TV on HDMI 1").is_some());
-    assert!(harness.query_by_label("TV on HDMI 2").is_some());
+    assert!(harness.query_by_label("TV on HDMI 1 supports").is_some());
+    assert!(harness.query_by_label("TV on HDMI 2 supports").is_some());
 }
 
 #[test]
@@ -9722,7 +9752,7 @@ fn hdmi_no_tv_says_so() {
             .query_by_label(english(Text::NoTelevision))
             .is_some()
     );
-    assert!(harness.query_by_label("TV on HDMI 1").is_none());
+    assert!(harness.query_by_label("TV on HDMI 1 supports").is_none());
 }
 
 #[test]
@@ -9820,7 +9850,7 @@ fn hdmi_tuner_has_no_hdmi_rows() {
     state.main.source = Some(Source::from_token("TUNER"));
     let harness = hdmi_harness(state, hdmi_read_offered());
     assert!(harness.query_by_label_contains("HDCP").is_none());
-    assert!(harness.query_by_label("TV on HDMI 1").is_some());
+    assert!(harness.query_by_label("TV on HDMI 1 supports").is_some());
 }
 
 #[test]
@@ -9970,7 +10000,7 @@ fn hdmi_the_card_reports_being_drawn() {
     let home = "start_tab = \"home\"\n\n[customisations.Test]\ncollected = [\"section.hdmi\"]\n";
     let devices = vec![hdmi_device(hdmi_state(), hdmi_read_offered())];
     let mut on_home = harness_with_state_for(devices, home);
-    assert!(on_home.query_by_label("TV on HDMI 1").is_some());
+    assert!(on_home.query_by_label("TV on HDMI 1 supports").is_some());
     assert_eq!(
         on_home.state_mut().dashboard.take_hdmi_card_drawn(),
         Some(LIVING_ROOM.to_owned())
@@ -9993,7 +10023,7 @@ fn hdmi_hiding_the_card_and_its_items() {
     assert!(harness.query_by_label(HDCP_OF_BLU_RAY).is_none());
     assert!(harness.query_by_label("4K/8K format (Blu-ray)").is_some());
     hide(&mut harness, &CustomKey::Section(SectionId::Hdmi));
-    assert!(harness.query_by_label("TV on HDMI 1").is_none());
+    assert!(harness.query_by_label("TV on HDMI 1 supports").is_none());
     assert!(harness.query_by_label("4K/8K format (Blu-ray)").is_none());
 }
 
@@ -11338,6 +11368,8 @@ fn undos_after_leaving_inputs(left: InputsLeft) -> usize {
         .query_by_label(&field("CD", Text::InputsName))
         .is_some();
     assert_eq!(shown, matches!(left, InputsLeft::Asking), "{left:?}");
+    // The change a stopped apply left on its way ends first: Ctrl+Z waits for it.
+    harness.state_mut().devices[0].tick(PENDING_TIMEOUT_SECONDS, false);
     press_ctrl_z(&mut harness);
     sent_undos(&harness).len()
 }
@@ -12821,4 +12853,43 @@ fn the_sources_tab_is_greyed_while_unreachable() {
             .accesskit_node()
             .is_disabled()
     );
+}
+
+/// HEOS has more after a first page whose entries could not be used; "no entries" hid them.
+#[test]
+fn a_level_whose_first_page_had_no_usable_entry_offers_the_next_page() {
+    let mut view = read_level(trending(), Vec::new(), 1);
+    if let SourcesView::Level { next, .. } = &mut view {
+        *next = 2;
+    }
+    let mut harness = sources_harness(playing_state(), view);
+    let empty = harness.query_by_label(english(Text::SourcesNoEntries));
+    assert!(empty.is_none());
+    harness.get_by_label(english(Text::SourcesLoadMore)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let next_page = SourcesRead::Level {
+        location: trending(),
+        start: 2,
+    };
+    assert_eq!(take_sources_read(&mut harness), Some(next_page));
+}
+
+#[test]
+fn a_queue_whose_first_page_had_no_usable_row_is_read_on() {
+    let harness = queue_harness(0, 60);
+    assert!(harness.query_by_label(english(Text::QueueEmpty)).is_none());
+    assert!(asked_to_read_the_queue(&harness));
+}
+
+#[test]
+fn a_library_page_without_usable_entries_counts_those_left() {
+    let view = LibraryView::Read(LibrarySection::Favourites, favourites_page(&[], 20));
+    let harness = library_harness(playing_state(), view);
+    assert!(
+        harness
+            .query_by_label(english(Text::LibraryEmpty))
+            .is_none()
+    );
+    let left = format!("+ 20 {}", english(Text::QueueMore));
+    assert!(harness.query_by_label(&left).is_some());
 }

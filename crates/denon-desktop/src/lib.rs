@@ -3,6 +3,8 @@
 pub mod app;
 pub mod appearance;
 pub mod bridge;
+#[cfg(test)]
+mod captured_log;
 pub mod colour;
 pub mod cover_image;
 pub mod icon;
@@ -75,8 +77,8 @@ pub struct Dashboard {
     picked_while_customising: bool,
     /// The receiver model whose customisation the "Default" confirmation was opened for.
     confirming_default: Option<String>,
-    /// Where the remembered choices (`denon-desktop.state.toml`) are stored.
-    state_folder: PathBuf,
+    /// Where the choices are kept between runs; `None` keeps them for this run only.
+    state_folder: Option<PathBuf>,
     /// The choices as this window loaded or last stored them; a save writes only what changed
     /// since, so another open window's choices stay.
     stored: DesktopState,
@@ -124,6 +126,8 @@ pub struct Dashboard {
     pending_undo: Option<PendingUndo>,
     /// The device and entry whose undo its read refused, with the reason; see `undo`.
     refused_undo: Option<(String, u64, Text)>,
+    /// The device Ctrl+Z was pressed for while its newest change still waited for an answer.
+    undo_waiting: Option<String>,
     /// The setup reads undos were planned on, by device; see `end_undo_reads`.
     undo_reads: Vec<(String, UndoRead)>,
     /// Undos the app starts after this frame.
@@ -255,8 +259,9 @@ fn opening_tab(stored: &DesktopState) -> DashboardTab {
 const DEFAULT_ZOOM_FACTOR: f32 = 1.0;
 
 impl Dashboard {
-    pub fn new(language: Language, state_folder: PathBuf) -> Self {
-        let stored = load_state(&state_folder);
+    pub fn new(language: Language, state_folder: impl Into<Option<PathBuf>>) -> Self {
+        let state_folder = state_folder.into();
+        let stored = state_folder.as_deref().map(load_state).unwrap_or_default();
         let receiver_names = stored.receiver_names.unwrap_or(RECEIVER_NAMES_BY_DEFAULT);
         let mut dashboard = Self {
             selected: 0,
@@ -299,6 +304,7 @@ impl Dashboard {
             confirming_undo: None,
             pending_undo: None,
             refused_undo: None,
+            undo_waiting: None,
             undo_requests: Vec::new(),
             undos_to_plan_again: Vec::new(),
             undo_reads: Vec::new(),
@@ -836,8 +842,11 @@ impl Dashboard {
     /// Stores the choices changed since the last store. One that could not be stored stays a
     /// change, so the next store tries it again.
     fn store_state(&mut self) {
+        let Some(folder) = &self.state_folder else {
+            return;
+        };
         let now = self.remembered();
-        if let Err(error) = store_changes(&self.state_folder, &self.stored, &now) {
+        if let Err(error) = store_changes(folder, &self.stored, &now) {
             tracing::warn!(%error, "cannot store the window settings");
             return;
         }
@@ -1060,9 +1069,16 @@ impl Dashboard {
         if !pressed {
             return;
         }
-        if let Some(entry) = model.history().newest_to_undo() {
+        if model.newest_undo_waits() {
+            self.undo_waiting = Some(model.name.clone());
+        } else if let Some(entry) = model.newest_to_undo() {
             self.undo(model, entry, false);
         }
+    }
+
+    /// The device whose newest change Ctrl+Z could not take back yet since the last call.
+    pub fn take_undo_waiting(&mut self) -> Option<String> {
+        self.undo_waiting.take()
     }
 
     /// The keyboard belongs to whatever the user types into or answers, which every window

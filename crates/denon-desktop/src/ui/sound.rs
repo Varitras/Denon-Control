@@ -252,12 +252,13 @@ pub(crate) fn dirac_row(
         Some(None) => tr(language, Text::DiracOff).to_owned(),
         Some(Some(index)) => slot_name(index),
     };
+    let waits = pending(model, ControlId::Dirac) || model.dirac_waits();
     let chosen = combo_row(
         ui,
         RowLabel::of(language, Text::DiracSlot),
         "dirac",
         &current_text,
-        pending(model, ControlId::Dirac),
+        waits,
         |ui| {
             let off = ui.selectable_label(current == Some(None), tr(language, Text::DiracOff));
             let mut chosen = off.clicked().then_some(None);

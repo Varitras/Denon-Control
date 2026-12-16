@@ -20,7 +20,7 @@ use denon_core::{
 use denon_desktop::DenonApp;
 use denon_desktop::app::search::{BoxFuture, Discoverer, Services};
 use denon_desktop::bridge::{Bridge, SHUTDOWN_DEADLINE};
-use denon_desktop::settings::{DesktopState, load_state, store_changes};
+use denon_desktop::settings::{DesktopState, STATE_FILE, load_state, store_changes};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
 use eframe::egui::accesskit::Toggled;
@@ -156,6 +156,22 @@ fn unknown_program_folder_shows_message_window() {
     assert!(message.is_some());
     assert!(harness.query_by_label(english(Text::SetUpAgain)).is_none());
     assert!(harness.query_by_label(german(Text::SetUpAgain)).is_none());
+}
+
+/// An empty folder path names the folder the app was started in, where a settings file of
+/// anyone's could lie.
+#[test]
+fn without_a_program_folder_no_settings_are_stored_where_the_app_was_started() {
+    let stray = Path::new(STATE_FILE);
+    assert!(!stray.exists());
+    let error = std::io::Error::other("no folder");
+    let mut harness = harness(DenonApp::start(Err(error), || {}));
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::Plus);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.ctx.zoom_factor() > 1.0, "the zoom did not change");
+    let stored = std::fs::remove_file(stray).is_ok();
+    assert!(!stored);
 }
 
 struct Running {
@@ -1074,6 +1090,15 @@ async fn removing_the_last_device_opens_the_setup() {
     );
 }
 
+/// The dialog compares the file with what the app started with, so opening it again, as the
+/// notice said, was refused again.
+#[test]
+fn the_notice_of_a_changed_configuration_asks_for_a_restart_of_the_app() {
+    let notice = Text::NoticeDialogConfigurationChanged;
+    assert!(english(notice).contains("restart the app"));
+    assert!(german(notice).contains("App neu starten"));
+}
+
 /// The dialog said "search again", though no search had run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_file_changed_meanwhile_refuses_rename_and_remove() {
@@ -1569,6 +1594,32 @@ async fn rename_aux2(running: &mut Running) {
     harness.run_steps(SETTLE_FRAMES);
     assert!(harness.query_by_label("AUX2 Name").is_none(), "closed");
     running.step_until_quiet().await;
+}
+
+/// Pressed while a change is unanswered, Ctrl+Z did nothing and said nothing; the note goes once
+/// the wait ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_z_during_an_unanswered_change_says_that_it_waits() {
+    let mut running = Running::online().await;
+    running.step_until_quiet().await;
+    running.simulator.set_answering(false);
+    running
+        .harness
+        .get_all_by_label(english(Text::Mute))
+        .next()
+        .expect("the mute button")
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    running
+        .harness
+        .key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    running.harness.run_steps(SETTLE_FRAMES);
+    let waiting = english(Text::HistoryUndoWaiting);
+    assert!(running.harness.query_by_label(waiting).is_some());
+    running
+        .step_until(|harness| harness.query_by_label(waiting).is_none())
+        .await;
+    running.harness.state_mut().close();
 }
 
 /// What an undo did: whether it asked first, and the lines the receiver got after Ctrl+Z.

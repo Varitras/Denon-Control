@@ -7,7 +7,7 @@ use denon_core::{
     ConnectionState, DeviceConfiguration, Error, Event, HistoryKind, KnownSource, LibraryItem,
     LibrarySection, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile, Source, Startup,
 };
-use denon_protocol::{Changed, HeosPlayback, PlaybackCommand};
+use denon_protocol::{Changed, HeosPlayback, PlaybackCommand, QueueCommand};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -403,4 +403,25 @@ async fn an_unchanged_favourite_still_plays_after_the_check() {
     let item = favourite(&handle, 2).await;
     assert_eq!(handle.play_library_item(&item).await, Ok(()));
     assert!(played_a_favourite(&receiver));
+}
+
+/// HEOS announces a changed queue after a favourite too (measured 2026-12-15).
+#[tokio::test]
+async fn a_queue_edit_right_after_a_favourite_started_is_refused() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_heos_queue(&["A", "B"]);
+    let handle = playing(&receiver).await;
+    let seen = handle
+        .snapshot()
+        .state
+        .playback
+        .expect("playback")
+        .queue_revision;
+    let item = favourite(&handle, 1).await;
+    assert_eq!(handle.play_library_item(&item).await, Ok(()));
+    let edit = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, Some(seen))
+        .await;
+    assert!(matches!(edit, Err(Error::QueueChanged(_))), "{edit:?}");
+    assert_eq!(receiver.heos_queue(), ["A", "B"]);
 }

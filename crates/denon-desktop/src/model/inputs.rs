@@ -392,11 +392,12 @@ impl InputDraft {
         (carried, notes)
     }
 
-    /// A draft on `current` with only the edits whose field `current` has no answer for.
-    pub fn held_onto(&self, current: &[InputRow]) -> Self {
+    /// A draft on `current` with only the edits of `unchecked`, each against the value it was
+    /// made against.
+    fn held_onto(&self, current: &[InputRow], unchecked: &BTreeSet<FieldKey>) -> Self {
         let mut held = Self::new(current.to_vec());
         for (key, value) in &self.edits {
-            if self.since_read(*key, current) == SinceRead::Unknown {
+            if unchecked.contains(key) {
                 held.hold(self, *key, value.clone());
             }
         }
@@ -644,9 +645,15 @@ impl InputWindow {
             self.notes.insert(key, InputNote::NotTaken);
         }
         self.end_apply();
+        let unchecked: BTreeSet<FieldKey> = self
+            .notes
+            .iter()
+            .filter(|(_, note)| **note == InputNote::CannotBeChecked)
+            .map(|(key, _)| *key)
+            .collect();
         let held = self.draft.as_ref().map_or_else(
             || InputDraft::new(current.to_vec()),
-            |draft| draft.held_onto(current),
+            |draft| draft.held_onto(current, &unchecked),
         );
         self.draft = Some(held);
         Vec::new()
@@ -1705,5 +1712,45 @@ mod tests {
         assert!(window.notes.is_empty());
         window.follow(3, &input_rows(&renamed(), Some(&page())));
         assert_eq!(window.unverified_reset, None, "until the next read");
+    }
+
+    /// After a reconnect the Web Control page can be missing: the connector and the mode are held,
+    /// the name goes out. Once it was applied the held edits were gone without a word.
+    #[test]
+    fn applying_a_name_keeps_the_held_connector_and_mode() {
+        let mut state = state();
+        let mut window = InputWindow::default();
+        window.follow(1, &input_rows(&state, Some(&page())));
+        let connector = InputValue::Connector(ConnectorKind::Hdmi, Connector::Off);
+        let mode = InputValue::InputMode(SourceInputMode::Hdmi);
+        let name = InputValue::Name("Radio".to_owned());
+        let edits = [connector.clone(), mode.clone(), name];
+        let draft = window.draft.as_mut().unwrap();
+        for value in edits {
+            draft.set(AUX2, value).unwrap();
+        }
+        window.follow(2, &input_rows(&state, None));
+
+        window.apply(&input_rows(&state, None));
+        let sent = window.advance(&input_rows(&state, None), true, |_| false);
+        assert_eq!(sent.len(), 1, "only the name: {sent:?}");
+        source_mut(&mut state, AUX2).name = Some("Radio".to_owned());
+        let current = input_rows(&state, None);
+        while window.is_applying() {
+            assert!(window.advance(&current, true, |_| false).is_empty());
+        }
+
+        let kept = [connector, mode];
+        let draft = window.draft.as_ref().unwrap();
+        assert_eq!(draft.changes_count(), kept.len());
+        window.follow(3, &input_rows(&state, Some(&page())));
+        let current = input_rows(&state, Some(&page()));
+        let plan = window.draft.as_ref().unwrap().plan(&current);
+        let ready: Vec<Action> = plan.actions.into_iter().map(|(_, action)| action).collect();
+        let expected = kept.map(|value| Action::SetSourceValue {
+            source: AUX2,
+            value,
+        });
+        assert_eq!(ready, expected);
     }
 }

@@ -253,6 +253,16 @@ async fn dirac_read_refused_without_dirac() {
     assert!(!slots.is_empty());
 }
 
+/// An AVC-X3800H answered HTTP 200 with the body `null` while its other Dirac answers were
+/// normal (2026-12-15).
+#[tokio::test]
+async fn a_null_dirac_slot_list_is_not_a_damaged_answer() {
+    let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;
+    receiver.replace_dirac_slots("null".to_owned());
+    let result = handle.read_dirac_slots().await;
+    assert_eq!(result, Err(Error::DiracSlotsMissing));
+}
+
 #[tokio::test]
 async fn app_command_uses_multiline_body() {
     let (_receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;

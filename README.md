@@ -195,7 +195,7 @@ denon watch
 | `bass <dB>`, `treble <dB>` | Tone levels in whole dB, -6 to 6. |
 | `subwoofer <1-4> <dB>` | Level of one subwoofer, -12 to 12 dB in 0.5 dB steps. |
 | `subwoofer-mode on\|off` | Subwoofer output in the 2-channel modes. |
-| `dirac <slot>\|off` | Select a Dirac filter slot. The receiver often refuses a switch straight from one slot to another, and sometimes one from off; the command then ends with exit code 1. Try again, or switch Dirac off first and then select the slot. |
+| `dirac <slot>\|off` | Select a Dirac filter slot. When the receiver refuses the slot, the command ends with exit code 1. On an AVC-X3800H that happened after a change of the speaker layout, even one that was undone: export the filters from Dirac Live again. |
 | `quick <n>` | Recall a quick select slot of the main zone (the X3800H and X3600H have 4); storing a slot is not possible. |
 | `sleep <minutes>\|off [-z 2]` | Sleep timer. |
 | `play`, `pause`, `stop` | Control what HEOS plays (the receiver's network input `NET`, such as a streaming service or a station). Refused while the main zone plays another source. HEOS stops a station when asked to pause. |
@@ -236,12 +236,12 @@ Good to know:
   when unknown and `0` when off.
 - A value the receiver does not accept is refused with exit code 1, and the message names the
   allowed range. This covers volume, bass and treble, subwoofer level, slot numbers, the
-  subwoofer number and sleep minutes, however large the number. For the main zone's volume the
-  receiver can report a limit below 18 dB; a value above that limit, up to 19.5 dB, is refused
-  with the lower limit, a higher value with 18 dB.
+  subwoofer number and sleep minutes. For the main zone's volume the receiver can report a limit
+  below 18 dB; a value above that limit, up to 19.5 dB, is refused with the lower limit, a higher
+  value with 18 dB.
 - A malformed value is a usage error (exit code 2): one that is not a number, is not on the
-  0.5 dB step (or whole dB for bass and treble), is negative where a slot, subwoofer number or
-  minutes are expected, or a step count of 0 or above 255.
+  0.5 dB step (or whole dB for bass and treble), is negative or above 4294967295 where a slot,
+  subwoofer number or minutes are expected, or a step count of 0 or above 255.
 - Without `config.toml` the tool reports a configuration error that names the expected path; it
   never creates the file.
 

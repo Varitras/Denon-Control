@@ -34,7 +34,7 @@ const DATAGRAM_CAPACITY: usize = 1500;
 /// A confirmed Denon AV receiver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundReceiver {
-    /// The HEOS player name when known, else the model.
+    /// The HEOS player name when known and not blank, else the model.
     pub name: String,
     pub model: String,
     pub host: String,
@@ -131,7 +131,9 @@ fn receiver_named_by(players: &[HeosPlayer], host: String, confirmed: Confirmed)
     let name = players
         .iter()
         .find(|player| same_host(&player.ip, &host))
-        .map_or_else(|| model.clone(), |player| flattened(&player.name));
+        .map(|player| flattened(&player.name))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| model.clone());
     FoundReceiver {
         name,
         model,
@@ -141,13 +143,13 @@ fn receiver_named_by(players: &[HeosPlayer], host: String, confirmed: Confirmed)
 }
 
 /// The player name becomes the name of a config entry: control characters from the receiver
-/// (a line break, an escape) are turned into single spaces.
+/// (a line break, an escape) are turned into single spaces, and spaces around it go.
 fn flattened(name: &str) -> String {
     let words: Vec<&str> = name
         .split(char::is_control)
         .filter(|word| !word.is_empty())
         .collect();
-    words.join(" ")
+    words.join(" ").trim().to_owned()
 }
 
 /// HEOS reports IP addresses; a player whose `ip` is anything else is not looked up, so no
@@ -237,12 +239,12 @@ async fn search_from(
     let socket = match UdpSocket::bind((source, 0)).await {
         Ok(socket) => socket,
         Err(error) => {
-            tracing::warn!(%source, %error, "SSDP socket unavailable");
+            tracing::warn!(%error, "SSDP socket unavailable");
             return None;
         }
     };
     if let Err(error) = socket.send_to(SEARCH_REQUEST.as_bytes(), target).await {
-        tracing::warn!(%source, %error, "SSDP search not sent");
+        tracing::warn!(%error, "SSDP search not sent");
         return None;
     }
     let deadline = Instant::now() + wait;
@@ -362,13 +364,10 @@ mod tests {
         }
     }
 
-    /// The HEOS player name becomes the name of a config entry, so a
-    /// control character from the receiver must not reach it.
-    #[test]
-    fn a_player_name_with_control_characters_is_flattened() {
+    fn named_after_player(player_name: &str) -> String {
         let player = HeosPlayer {
             pid: 1,
-            name: "Living\nroom\u{1b}".to_owned(),
+            name: player_name.to_owned(),
             model: "Model".to_owned(),
             ip: "192.0.2.10".to_owned(),
             version: "1".to_owned(),
@@ -377,8 +376,22 @@ mod tests {
             model: "Model".to_owned(),
             mac: None,
         };
-        let found = receiver_named_by(&[player], "192.0.2.10".to_owned(), confirmed);
-        assert_eq!(found.name, "Living room");
+        receiver_named_by(&[player], "192.0.2.10".to_owned(), confirmed).name
+    }
+
+    /// Saved as it was, an empty name left a receiver without a label.
+    #[test]
+    fn a_receiver_with_a_blank_player_name_is_called_by_its_model() {
+        for blank in ["", "  ", "\n\u{1b}", "\n \t"] {
+            assert_eq!(named_after_player(blank), "Model", "{blank:?}");
+        }
+    }
+
+    /// The HEOS player name becomes the name of a config entry, so a
+    /// control character from the receiver must not reach it.
+    #[test]
+    fn a_player_name_with_control_characters_is_flattened() {
+        assert_eq!(named_after_player("Living\nroom\u{1b}"), "Living room");
     }
 
     #[test]
@@ -478,5 +491,31 @@ mod tests {
     fn search_request_names_the_multicast_group() {
         let host = format!("HOST: {SSDP_MULTICAST_ADDRESS}:{SSDP_PORT}\r\n");
         assert!(SEARCH_REQUEST.contains(&host));
+    }
+
+    /// What a search from `source` logs at the level the applications keep.
+    fn search_log(source: Ipv4Addr, target: SocketAddr) -> String {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        crate::captured_log::logged(|| {
+            let sent = runtime.block_on(search_from(source, target, Duration::from_millis(10)));
+            assert_eq!(sent, None);
+        })
+    }
+
+    /// The log is shared with support material; this computer's addresses are nobody's business.
+    #[test]
+    fn a_search_that_cannot_start_logs_no_own_address() {
+        // No interface of this host has a documentation address: binding it fails.
+        let foreign = Ipv4Addr::new(192, 0, 2, 1);
+        let log = search_log(foreign, SocketAddr::from((Ipv4Addr::LOCALHOST, 1)));
+        assert!(log.contains("SSDP socket unavailable"), "{log}");
+        assert!(!log.contains(&foreign.to_string()), "{log}");
+        // Nothing leaves the loopback interface for an address beyond this host.
+        let log = search_log(Ipv4Addr::LOCALHOST, SocketAddr::from((foreign, 1)));
+        assert!(log.contains("SSDP search not sent"), "{log}");
+        assert!(!log.contains(&Ipv4Addr::LOCALHOST.to_string()), "{log}");
     }
 }

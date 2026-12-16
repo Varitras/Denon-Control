@@ -189,7 +189,8 @@ fn changed_keys<'a>(before: &'a Table, now: &'a Table) -> BTreeSet<&'a String> {
 }
 
 /// Puts the change of entry `key` from `was` to `is` into `stored`: into the single values of a
-/// table all three hold, `levels` tables deep, otherwise as a whole value or a removal.
+/// stored table, `levels` tables deep, otherwise as a whole value or a removal. Empty tables are
+/// not written, so one that is missing before or after the change counts as empty.
 fn merge_entry(
     stored: &mut Table,
     key: &str,
@@ -197,16 +198,27 @@ fn merge_entry(
     is: Option<&Value>,
     levels: usize,
 ) {
+    let empty = Table::new();
     let tables = (
-        was.and_then(Value::as_table),
-        is.and_then(Value::as_table),
+        was.map_or(Some(&empty), Value::as_table),
+        is.map_or(Some(&empty), Value::as_table),
         stored.get_mut(key).and_then(Value::as_table_mut),
     );
     if levels > 0
-        && let (Some(was), Some(is), Some(stored)) = tables
+        && let (Some(was), Some(now), Some(inner_stored)) = tables
     {
-        for inner in changed_keys(was, is) {
-            merge_entry(stored, inner, was.get(inner), is.get(inner), levels - 1);
+        for inner in changed_keys(was, now) {
+            merge_entry(
+                inner_stored,
+                inner,
+                was.get(inner),
+                now.get(inner),
+                levels - 1,
+            );
+        }
+        let emptied = is.is_none() && inner_stored.is_empty();
+        if emptied {
+            stored.remove(key);
         }
         return;
     }
@@ -433,7 +445,8 @@ hidden = [\"item.lfe\"]
         assert!(state.customisations["Test"].hidden.contains("item.lfe"));
     }
 
-    /// One receiver model's broken entry must not cost the others.
+    /// One receiver model's broken entry must not cost the others; nothing of it is readable, so
+    /// it loads as if nothing had been changed for that model.
     #[test]
     fn a_bad_customisation_keeps_the_others() {
         let folder = tempfile::tempdir().expect("temporary folder");
@@ -451,7 +464,7 @@ hidden = [\"item.lfe\"]
         .expect("write");
         let state = load_state(folder.path());
         assert_eq!(state.language, Some(Language::German));
-        assert!(!state.customisations.contains_key("Broken"));
+        assert_eq!(state.customisations["Broken"], Customisation::default());
         assert!(state.customisations["Test"].hidden.contains("item.lfe"));
     }
 
@@ -546,5 +559,127 @@ start_tab = \"future\"
         let folder = tempfile::tempdir().expect("temporary folder");
         fs::write(folder.path().join(STATE_FILE), "language = [").expect("write");
         assert_eq!(load_state(folder.path()), DesktopState::default());
+    }
+
+    const CHOSEN: Option<crate::appearance::Rgb> = Some(crate::appearance::Rgb([7, 8, 9]));
+
+    /// What is stored after two windows, both opened on `stored`, saved one change each.
+    fn saved_by_two_windows(
+        stored: &str,
+        first: fn(&mut DesktopState),
+        second: fn(&mut DesktopState),
+    ) -> DesktopState {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        fs::write(folder.path().join(STATE_FILE), stored).expect("write");
+        let opened = load_state(folder.path());
+        for change in [first, second] {
+            let mut now = opened.clone();
+            change(&mut now);
+            store_changes(folder.path(), &opened, &now).expect("store");
+        }
+        load_state(folder.path())
+    }
+
+    fn choose_warning(state: &mut DesktopState) {
+        state.appearance.colours.status.warning = CHOSEN;
+    }
+
+    fn choose_canvas(state: &mut DesktopState) {
+        state.appearance.colours.dark.canvas = CHOSEN;
+    }
+
+    fn choose_text(state: &mut DesktopState) {
+        state.appearance.colours.dark.text = CHOSEN;
+    }
+
+    fn clear_warning(state: &mut DesktopState) {
+        state.appearance.colours.status.warning = None;
+    }
+
+    const NO_COLOURS: &str = "[appearance]\nzoom_percent = 100\n";
+    const ONLY_WARNING: &str = "[appearance.colours.status]\nwarning = \"#010203\"\n";
+
+    /// A window that opened without any colour replaced the whole table another one had stored.
+    #[test]
+    fn the_first_colours_of_two_windows_are_both_kept() {
+        let orders: [[fn(&mut DesktopState); 2]; 2] = [
+            [choose_warning, choose_canvas],
+            [choose_canvas, choose_warning],
+        ];
+        for [first, second] in orders {
+            let colours = saved_by_two_windows(NO_COLOURS, first, second)
+                .appearance
+                .colours;
+            assert_eq!(colours.status.warning, CHOSEN);
+            assert_eq!(colours.dark.canvas, CHOSEN);
+        }
+        let colours = saved_by_two_windows(ONLY_WARNING, choose_text, choose_canvas)
+            .appearance
+            .colours;
+        assert_eq!((colours.dark.text, colours.dark.canvas), (CHOSEN, CHOSEN));
+    }
+
+    #[test]
+    fn taking_the_last_colour_back_keeps_the_other_windows_colour() {
+        let colours = saved_by_two_windows(ONLY_WARNING, choose_canvas, clear_warning)
+            .appearance
+            .colours;
+        assert_eq!(colours.dark.canvas, CHOSEN);
+        assert_eq!(colours.status.warning, None);
+    }
+
+    /// One mistyped colour took every other chosen colour with it.
+    #[test]
+    fn a_bad_colour_keeps_the_others() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let written = "[appearance.colours]
+light = 5
+
+[appearance.colours.dark]
+canvas = \"#070809\"
+text = \"black\"
+
+[appearance.colours.status]
+warning = \"yellow\"
+danger = \"#070809\"
+";
+        fs::write(folder.path().join(STATE_FILE), written).expect("write");
+        let opened = load_state(folder.path());
+        let colours = opened.appearance.colours;
+        assert_eq!((colours.dark.canvas, colours.dark.text), (CHOSEN, None));
+        assert_eq!(
+            (colours.status.danger, colours.status.warning),
+            (CHOSEN, None)
+        );
+        let mut now = opened.clone();
+        now.appearance.colours.status.success = CHOSEN;
+        store_changes(folder.path(), &opened, &now).expect("store");
+        assert_eq!(load_state(folder.path()), now);
+    }
+
+    #[test]
+    fn a_bad_part_of_a_customisation_keeps_its_other_parts() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let written = "[customisations.Test]
+hidden = [\"item.lfe\"]
+collected = 5
+order = 5
+columns = 5
+added = 5
+lines_below = \"sound\"
+";
+        fs::write(folder.path().join(STATE_FILE), written).expect("write");
+        let expected = Customisation {
+            hidden: BTreeSet::from(["item.lfe".to_owned()]),
+            ..Customisation::default()
+        };
+        assert_eq!(
+            load_state(folder.path()).customisations.get("Test"),
+            Some(&expected)
+        );
+        let written = "[customisations.Test]\nhidden = 5\nlines_below = [\"sound\"]\n";
+        fs::write(folder.path().join(STATE_FILE), written).expect("write");
+        let customisation = &load_state(folder.path()).customisations["Test"];
+        assert!(customisation.lines_below.contains("sound"));
     }
 }

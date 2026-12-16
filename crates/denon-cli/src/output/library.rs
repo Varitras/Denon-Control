@@ -63,7 +63,7 @@ pub(super) fn write_numbered(
             .collect();
         return write_json(stdout, &LibraryPageJson { items, total });
     }
-    if entries.is_empty() {
+    if entries.is_empty() && total == 0 {
         return writeln!(stdout, "{empty}");
     }
     let width = entries.len().to_string().len();
@@ -95,4 +95,21 @@ pub fn write_library_result(
         return write_json(stdout, &entry);
     }
     writeln!(stdout, "HEOS library: {done} ({CONFIRMED})")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The first page held only entries that cannot be played, with more behind it.
+    #[test]
+    fn a_page_without_usable_entries_counts_those_left_instead_of_saying_empty() {
+        let mut written = Vec::new();
+        let page = LibraryPage {
+            items: Vec::new(),
+            total: 20,
+        };
+        write_library_page(&mut written, &page, false).unwrap();
+        assert_eq!(String::from_utf8(written).unwrap(), "+ 20 more\n");
+    }
 }

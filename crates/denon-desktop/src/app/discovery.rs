@@ -44,7 +44,8 @@ pub enum Notice {
     ConfigurationUnreadable,
     /// `config.toml` differs from what the found receivers were compared with.
     ConfigurationChanged,
-    /// `config.toml` differs from what the rename or remove dialog was opened against.
+    /// `config.toml` differs from what the running app was started with, which is what the
+    /// rename and remove dialogs compare it with: only a restart takes it over.
     DialogConfigurationChanged,
 }
 

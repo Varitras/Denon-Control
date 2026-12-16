@@ -12,24 +12,26 @@ use denon_core::{
     MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS,
     QueryTarget, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
     SoundModeMenu, Source, SpeakerPreset, SpeakerSetupRead, Volume, Zone, Zone2Channel,
-    Zone2Setting, Zone2Settings, is_directly_settable, menu_sound_mode, selection_deadline,
+    Zone2Setting, Zone2Settings, is_asked_about, is_directly_settable, menu_sound_mode,
+    selection_deadline, waits_behind_source,
 };
 
 use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
 use super::history::{
-    Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, is_speaker_setup,
-    other_dirac_source, other_speaker_setup, undo_now,
+    Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, is_reversible,
+    is_speaker_setup, other_dirac_source, other_speaker_setup, undo_now,
 };
 use super::history_values::{
-    GroupKey, Reported, Restore, group_key, records, reported, restore_for, sent_value,
-    source_restore,
+    GroupKey, Reported, Restore, group_key, moved_by, moves_others, records, reported, restore_for,
+    sent_value, source_restore,
 };
-use super::inputs::{FieldKey, InputValue, moved_by_write, source_row};
+use super::inputs::{FieldKey, InputValue, field_list, moved_by_write, source_row};
 use super::library::LibraryView;
 use super::pending::{
     HELD_SOURCE_PENDING_TIMEOUT_SECONDS, PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId,
+    SWITCH_PENDING_TIMEOUT_SECONDS,
 };
 use super::progress::ProgressAnchor;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
@@ -40,13 +42,14 @@ use crate::text::{Language, Text, tr};
 
 /// A HEOS request on a one-shot link waits for up to three HEOS replies (the player list, now
 /// playing before a skip, the command), each bounded by the core's reply deadline. A library
-/// request may first wait for the source switch's confirmation, which `PENDING_TIMEOUT_SECONDS`
+/// request may first wait for the source switch's answer, which `SWITCH_PENDING_TIMEOUT_SECONDS`
 /// covers.
 const HEOS_REPLIES_PER_REQUEST: f64 = 3.0;
 const HEOS_TIMEOUT_SECONDS: f64 =
-    PENDING_TIMEOUT_SECONDS + HEOS_REPLIES_PER_REQUEST * HEOS_REPLY_DEADLINE.as_secs_f64();
+    SWITCH_PENDING_TIMEOUT_SECONDS + HEOS_REPLIES_PER_REQUEST * HEOS_REPLY_DEADLINE.as_secs_f64();
 /// How often the shown HEOS position moves on while playing.
 const PROGRESS_STEP_SECONDS: f64 = 1.0;
+const SPEAKER_PRESET: ControlId = ControlId::DeviceDetail(DeviceDetailKind::SpeakerPreset);
 /// How long after an apply or undo ended a source's input mode its own connector write moved
 /// may still arrive: the receiver reports it after the connector's echo (about 0.1 s later,
 /// probe 2026-12-13). A later change of that mode is someone else's.
@@ -75,10 +78,14 @@ pub enum Notice {
     Refused(Refusal),
     /// The receiver did not echo the request in time.
     Unconfirmed,
+    /// The receiver did not take a source or speaker preset switch although the zone is on.
+    SwitchNotTaken,
     /// The receiver did not echo a Dirac slot set although the main zone is on.
     DiracNotTaken,
     /// The connection was down or shut down.
     Unreachable,
+    /// Ctrl+Z was pressed while the receiver still had to answer; ends with that wait.
+    UndoWaiting,
 }
 
 impl Notice {
@@ -98,8 +105,10 @@ impl Notice {
             Self::Refused(Refusal::Zone2Off) => Text::HistoryReasonZone2Off,
             Self::Refused(Refusal::Other) => Text::NoticeFailed,
             Self::Unconfirmed => Text::ReceiverDidNotConfirm,
+            Self::SwitchNotTaken => Text::ReceiverDidNotSwitch,
             Self::DiracNotTaken => Text::ReceiverDidNotTakeDirac,
             Self::Unreachable => Text::NoticeUnreachable,
+            Self::UndoWaiting => Text::HistoryUndoWaiting,
         }
     }
 }
@@ -126,7 +135,18 @@ pub enum InputSetupDetails {
 pub enum DiracDetails {
     Reading,
     Read(Vec<DiracSlot>),
+    /// The receiver's Dirac service answered without its slot list.
+    Missing,
     Failed,
+}
+
+impl DiracDetails {
+    pub fn from_error(error: &Error) -> Self {
+        match error {
+            Error::DiracSlotsMissing => Self::Missing,
+            _ => Self::Failed,
+        }
+    }
 }
 
 /// A sent change, kept until its answer files it in the history.
@@ -168,23 +188,23 @@ struct AwaitedMove {
 struct AwaitedReport<T> {
     request: RequestId,
     value: T,
-    sent_at: f64,
+    /// When the report would have come by; also the request's own timeout.
+    ends_at: f64,
     confirmed: bool,
 }
 
 impl<T> AwaitedReport<T> {
-    fn new(request: RequestId, value: T, sent_at: f64) -> Self {
+    fn new(request: RequestId, value: T, ends_at: f64) -> Self {
         Self {
             request,
             value,
-            sent_at,
+            ends_at,
             confirmed: false,
         }
     }
 
-    /// The report would have come by now; also the request's own timeout.
     fn given_up(&self, now: f64) -> bool {
-        now >= self.sent_at + PENDING_TIMEOUT_SECONDS
+        now >= self.ends_at
     }
 }
 
@@ -267,14 +287,16 @@ pub struct DeviceModel {
     /// The newest absolute volume sent per zone until the receiver reports it; see
     /// `volume_intent`.
     sent_volumes: BTreeMap<Zone, AwaitedReport<f32>>,
-    /// The speaker preset switch sent last, until the receiver reports a preset.
-    preset_switch: Option<AwaitedReport<SpeakerPreset>>,
+    /// The newest request of each control that moves other values too (`moves_others`), with
+    /// the value its report will show when the action tells it; see `moved_by_own_command`.
+    own_switches: BTreeMap<ControlId, AwaitedReport<Option<Reported>>>,
     notice: Option<Notice>,
     progress_anchor: Option<ProgressAnchor>,
     last_tick: Option<f64>,
     history: History,
     recordings: BTreeMap<RequestId, Recording>,
-    /// Who asked for the volume a zone's throttle holds back, and when.
+    /// Who asked for the volume a zone's throttle holds back, and when. Says nothing about
+    /// whether it still holds one: a dropped value leaves its line here.
     deferred_volumes: BTreeMap<Zone, (Origin, String)>,
     /// The history entry of each batch token (`Origin::Batch`), opened with its first change.
     history_batches: BTreeMap<u64, u64>,
@@ -326,7 +348,7 @@ impl DeviceModel {
             pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
             sent_volumes: BTreeMap::new(),
-            preset_switch: None,
+            own_switches: BTreeMap::new(),
             notice: None,
             progress_anchor: None,
             last_tick: None,
@@ -365,6 +387,7 @@ impl DeviceModel {
         self.fill_awaited_afters();
         self.file_awaited_moves();
         self.end_reported_volumes();
+        self.end_reported_switches();
     }
 
     /// `snapshot` is only called for events that change the state: the core has already applied
@@ -372,7 +395,7 @@ impl DeviceModel {
     pub fn apply(&mut self, event: &Event, snapshot: impl FnOnce() -> Snapshot) {
         if let Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(_))) = event {
             self.note_preset_switch();
-            self.preset_switch = None;
+            self.own_switches.remove(&SPEAKER_PRESET);
         }
         if ends_connection(event) {
             self.forget_unsent();
@@ -407,7 +430,7 @@ impl DeviceModel {
         }
         // The requests of a lost connection get no report on the new one.
         self.sent_volumes.clear();
-        self.preset_switch = None;
+        self.own_switches.clear();
         self.progress_anchor = None;
     }
 
@@ -453,13 +476,29 @@ impl DeviceModel {
     /// Whether a speaker preset switch was sent and the receiver has not reported a preset since;
     /// speaker setup changes are held meanwhile.
     pub fn speaker_preset_switching(&self) -> bool {
-        self.preset_switch.is_some()
+        self.own_switches.contains_key(&SPEAKER_PRESET)
     }
 
     /// Whether speaker setup value `key` waits for a preset switch: until the receiver reports
     /// the preset, nothing tells which preset a read value came from or a write lands in.
     fn waits_for_preset_switch(&self, key: &GroupKey) -> bool {
         self.speaker_preset_switching() && is_speaker_setup(key)
+    }
+
+    /// Whether a command of this app that is still on its way may move the value of `key`: the
+    /// one question every check of a reported value against the receiver's next one asks. Ends
+    /// with the report, a failure, the wait for it (`tick`) or the connection.
+    fn moved_by_own_command(&self, key: &GroupKey) -> bool {
+        self.waits_for_preset_switch(key)
+            || moved_by(key)
+                .iter()
+                .any(|control| self.own_switches.contains_key(control))
+    }
+
+    /// Whether a Dirac choice has to wait: each source keeps its own slot, and the app's own
+    /// command may be switching the source.
+    pub fn dirac_waits(&self) -> bool {
+        self.moved_by_own_command(&GroupKey::Control(ControlId::Dirac))
     }
 
     /// Starts a speaker setup read; returns its number. Its answer replaces the details.
@@ -708,21 +747,41 @@ impl DeviceModel {
         });
     }
 
+    /// Ends each confirmed switch whose value the receiver now reports, for good: a later
+    /// change at the receiver does not put it back on its way.
+    fn end_reported_switches(&mut self) {
+        let done: Vec<ControlId> = self
+            .own_switches
+            .iter()
+            .filter(|(control, switch)| {
+                let is_reported = switch.value.is_none()
+                    || reported(self, &GroupKey::Control(**control)) == switch.value;
+                switch.confirmed && is_reported
+            })
+            .map(|(control, _)| *control)
+            .collect();
+        self.own_switches
+            .retain(|control, _| !done.contains(control));
+    }
+
     /// Ends what was sent for request `request_id` once its result arrived: a failure ends it,
     /// a confirmation waits for the report.
     fn answer_awaited_reports(&mut self, request_id: RequestId, confirmed: bool) {
         if !confirmed {
             self.sent_volumes
                 .retain(|_, sent| sent.request != request_id);
-            self.preset_switch = self
-                .preset_switch
-                .filter(|switch| switch.request != request_id);
+            self.own_switches
+                .retain(|_, switch| switch.request != request_id);
             return;
+        }
+        for switch in self.own_switches.values_mut() {
+            switch.confirmed |= switch.request == request_id;
         }
         for sent in self.sent_volumes.values_mut() {
             sent.confirmed |= sent.request == request_id;
         }
         self.end_reported_volumes();
+        self.end_reported_switches();
     }
 
     /// Sources the receiver marks as used, as (token, display name); the name is the user's
@@ -797,9 +856,12 @@ impl DeviceModel {
         self.hdmi_periodic.tick();
         self.expire_stale(now);
         self.sent_volumes.retain(|_, sent| !sent.given_up(now));
-        self.preset_switch = self.preset_switch.filter(|switch| !switch.given_up(now));
+        self.own_switches.retain(|_, switch| !switch.given_up(now));
         self.expire_awaited_moves(now);
         self.anchor_progress(now);
+        if self.notice == Some(Notice::UndoWaiting) && !self.newest_undo_waits() {
+            self.notice = None;
+        }
         let zones: Vec<Zone> = self.throttles.keys().copied().collect();
         zones
             .into_iter()
@@ -830,6 +892,8 @@ impl DeviceModel {
                     .until
                     .unwrap_or_else(|| self.last_tick.unwrap_or_default())
             }))
+            .chain(self.sent_volumes.values().map(|sent| sent.ends_at))
+            .chain(self.own_switches.values().map(|switch| switch.ends_at))
             .chain(
                 self.undo_runs
                     .iter()
@@ -912,12 +976,51 @@ impl DeviceModel {
     }
 
     /// The history, for the model that replaces this one for the same receiver after a restart.
-    /// Batches still collecting are listed as they are: the rest of their changes leaves with
-    /// this model's pending requests.
+    /// Batches still collecting are listed as they are, and what an undo under way has not set
+    /// back opens its entry again: the rest leaves with this model's pending requests.
     pub fn take_history(&mut self) -> History {
+        for run in std::mem::take(&mut self.undo_runs) {
+            self.end_undo(run, false);
+        }
         let mut history = std::mem::take(&mut self.history);
         history.close_all_batches();
         history
+    }
+
+    /// What Ctrl+Z takes back now; nothing while a change that can be taken back is still
+    /// unanswered, as the newest listed one is then an older one.
+    pub fn newest_to_undo(&self) -> Option<u64> {
+        if self.newest_change_unanswered() {
+            return None;
+        }
+        self.history.newest_to_undo()
+    }
+
+    fn newest_change_unanswered(&self) -> bool {
+        let is_unanswered = self.recordings.values().any(|recording| {
+            let is_undo = matches!(recording.origin, Origin::Undo(_));
+            !is_undo && is_reversible(&recording.change.restore)
+        });
+        let holds_volume = self
+            .throttles
+            .values()
+            .any(|throttle| throttle.waiting().is_some());
+        is_unanswered || holds_volume
+    }
+
+    /// Whether Ctrl+Z can do nothing yet because the receiver still has to answer.
+    pub fn newest_undo_waits(&self) -> bool {
+        let newest_waits = || {
+            self.history
+                .newest_to_undo()
+                .is_some_and(|entry| self.undo_waits_for_receiver(entry))
+        };
+        self.can_control() && (self.newest_change_unanswered() || newest_waits())
+    }
+
+    /// Says that Ctrl+Z waits, until the wait ends (`tick`).
+    pub fn note_undo_waiting(&mut self) {
+        self.notice = Some(Notice::UndoWaiting);
     }
 
     /// Continues the history of the model this one replaces for the same receiver.
@@ -993,9 +1096,9 @@ impl DeviceModel {
     }
 
     /// Whether a control of entry `entry` still waits for the receiver: a value of its own on the
-    /// way (a dragged volume), an undo of the same control under way, or for a speaker setup
-    /// value a speaker preset switch on its way. Compared now, the value would look changed
-    /// since, or already back, while the answer is still to come.
+    /// way (a dragged volume), an undo of the same control under way, or another command of this
+    /// app that may move its value. Compared now, the value would look changed since, or already
+    /// back, while the answer is still to come.
     fn undo_waits_for_receiver(&self, entry: u64) -> bool {
         self.history
             .reversible_changes(entry)
@@ -1021,7 +1124,7 @@ impl DeviceModel {
         self.pending.is_pending(control)
             || volume_waiting
             || undo_under_way
-            || self.waits_for_preset_switch(&change.key)
+            || self.moved_by_own_command(&change.key)
     }
 
     /// The values the undo of entry `entry` is decided on; see `History::undo_decided`.
@@ -1032,12 +1135,11 @@ impl DeviceModel {
     /// Takes back the entry `entry` with the actions of its plan, through the same checks as a
     /// click. `decided` holds the values the plan compared; each change is compared again right
     /// before its first action goes out, and one that changed since holds the undo for a new
-    /// decision (`take_paused_undos`), as does a speaker preset switch on its way before any
-    /// speaker setup action. Submits the first action and returns its outcome;
+    /// decision (`take_paused_undos`), as does a command on its way that may move the value. Submits the first action and returns its outcome;
     /// `next_undo` sends the others. The entry counts as undone once the first action is sent,
     /// and opens again for whatever a refusal, a lost answer or a hold leaves. `None` when
     /// nothing went out: without actions (every value is back already) the entry is only
-    /// marked undone; a first value changed since, or a preset switch on its way, holds the undo.
+    /// marked undone; a first value changed since, or about to change, holds the undo.
     pub fn start_undo(
         &mut self,
         entry: u64,
@@ -1053,7 +1155,7 @@ impl DeviceModel {
             return None;
         };
         let key = group_key(&first);
-        if self.changed_since_decided(&decided, &key) || self.waits_for_preset_switch(&key) {
+        if self.changed_since_decided(&decided, &key) || self.moved_by_own_command(&key) {
             self.paused_undos.push(entry);
             return None;
         }
@@ -1079,9 +1181,9 @@ impl DeviceModel {
         !self.undo_runs.is_empty()
     }
 
-    /// The entries whose undo held because a value changed since it was decided or a speaker
-    /// preset switch is on its way; each is to be planned again, which asks about that value or
-    /// waits for the switch.
+    /// The entries whose undo held because a value changed since it was decided or a command on
+    /// its way may move it; each is to be planned again, which asks about that value or waits for
+    /// the command.
     pub fn take_paused_undos(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.paused_undos)
     }
@@ -1153,7 +1255,7 @@ impl DeviceModel {
             let changed = starts
                 && !moved
                 && self.changed_since_decided(&self.undo_runs[index].decided, &key);
-            if changed || self.waits_for_preset_switch(&key) {
+            if changed || self.moved_by_own_command(&key) {
                 let mut run = self.undo_runs.remove(index);
                 run.left.push_front(action);
                 self.end_undo(run, false);
@@ -1231,16 +1333,18 @@ impl DeviceModel {
         loud: bool,
     ) -> Outcome {
         if self.held_after_own_write(origin, action) {
-            let recording = self.recording(None, action, origin, clock);
+            let recording = self.recording(None, action, origin, clock, false);
             self.file(recording);
             return Outcome::AlreadyHeld;
         }
+        // Asked before the action itself counts as a command on its way.
+        let value_moves = self.moved_by_own_command(&group_key(action));
         let outcome = self.decide(action, origin, now, loud);
         if !records(action) {
             return outcome;
         }
         if let Some(request) = outcome.request() {
-            self.keep(request, action, origin, clock);
+            self.keep(request, action, origin, clock, value_moves);
         }
         if let (Outcome::Deferred, Action::SetVolume { zone, .. }) = (&outcome, action) {
             self.deferred_volumes
@@ -1254,12 +1358,13 @@ impl DeviceModel {
         let waiting = self.pending.is_pending(control) && !action.ignores_pending();
         let menu_unavailable =
             sends_to_the_menu(action) && availability(self) != RemoteAvailability::Available;
-        // Into an unknown preset: the switch's report tells which preset a write would land in.
-        let preset_unknown = self.waits_for_preset_switch(&group_key(action));
+        // Into an unknown preset or source: the switch's report tells where a write would land.
+        let place_unknown = self.waits_for_preset_switch(&group_key(action))
+            || (matches!(action, Action::Dirac(_)) && self.dirac_waits());
         if !self.can_control()
             || waiting
             || menu_unavailable
-            || preset_unknown
+            || place_unknown
             || self.is_already_set(action)
         {
             return Outcome::Dropped;
@@ -1275,6 +1380,7 @@ impl DeviceModel {
             let request =
                 self.pending
                     .register_with_timeout(ControlId::Library, now, HEOS_TIMEOUT_SECONDS);
+            self.note_sent(action, request, now + HEOS_TIMEOUT_SECONDS);
             if change.changes_favourites() {
                 self.favourites_change = Some(request);
             }
@@ -1331,22 +1437,28 @@ impl DeviceModel {
         if !is_undo && self.throttle_defers(action, now) {
             return Outcome::Deferred;
         }
-        let timeout = self.pending_timeout(action);
+        let timeout = self.pending_timeout(&command);
         let request_id = self.pending.register_with_timeout(control, now, timeout);
-        self.note_sent(action, request_id, now);
+        self.note_sent(action, request_id, now + timeout);
         Outcome::Send(command, request_id)
     }
 
     /// A source request made while the zone's quick select recall still runs waits in the core
-    /// until the recall settled, so its answer may come later than any other.
-    fn pending_timeout(&self, action: &Action) -> f64 {
-        let recall = match action {
-            Action::Source(_) => ControlId::QuickSelect,
-            Action::Zone2Source(_) => ControlId::Zone2QuickSelect,
-            _ => return PENDING_TIMEOUT_SECONDS,
-        };
-        if self.pending.is_pending(recall) {
+    /// until the recall settled, and what belongs to that source waits behind it, so the answer
+    /// may come later than any other.
+    fn pending_timeout(&self, command: &Command) -> f64 {
+        let recalls = [
+            (Zone::Main, ControlId::QuickSelect),
+            (Zone::Zone2, ControlId::Zone2QuickSelect),
+        ];
+        let is_held = recalls.into_iter().any(|(zone, recall)| {
+            self.pending.is_pending(recall) && waits_behind_source(command, zone)
+        });
+        if is_held {
             return HELD_SOURCE_PENDING_TIMEOUT_SECONDS;
+        }
+        if is_asked_about(command) {
+            return SWITCH_PENDING_TIMEOUT_SECONDS;
         }
         PENDING_TIMEOUT_SECONDS
     }
@@ -1362,8 +1474,12 @@ impl DeviceModel {
 
     /// The receiver answers nothing when asked for the sound mode it already has, so such a
     /// request would only end as "not confirmed". A read value equal to the reported one is
-    /// dropped too: the speaker preset dialog holds its action while the preset may change.
+    /// dropped too: the speaker preset dialog holds its action while the preset may change. Not
+    /// while another command on its way may move the value; then the core decides.
     fn is_already_set(&self, action: &Action) -> bool {
+        if self.moved_by_own_command(&group_key(action)) {
+            return false;
+        }
         let audio = &self.state.audio;
         match action {
             Action::SoundMode(mode) => audio.sound_mode == Some(SoundMode::Known(*mode)),
@@ -1395,7 +1511,13 @@ impl DeviceModel {
         now: f64,
     ) -> Outcome {
         let menu = self.state.audio.sound_mode_menu.clone().unwrap_or_default();
-        let timeout = selection_deadline(&menu).as_secs_f64() + PENDING_TIMEOUT_SECONDS;
+        // The core sends nothing for it before a held source request went out.
+        let wait_for_turn = if self.pending.is_pending(ControlId::QuickSelect) {
+            HELD_SOURCE_PENDING_TIMEOUT_SECONDS
+        } else {
+            PENDING_TIMEOUT_SECONDS
+        };
+        let timeout = selection_deadline(&menu).as_secs_f64() + wait_for_turn;
         let request = self
             .pending
             .register_with_timeout(ControlId::SoundMode, now, timeout);
@@ -1406,20 +1528,21 @@ impl DeviceModel {
         }
     }
 
-    /// Keeps the newest absolute volume sent for `volume_intent`, and a speaker preset switch
-    /// until its report; a step moves from whatever the receiver has, so after it no absolute
-    /// value is the one asked for.
-    fn note_sent(&mut self, action: &Action, request_id: RequestId, now: f64) {
+    /// Keeps the newest absolute volume sent for `volume_intent`, and a command that moves other
+    /// values until its report; a step moves from whatever the receiver has, so after it no absolute
+    /// value is the one asked for. `ends_at` is when the request is given up on.
+    fn note_sent(&mut self, action: &Action, request_id: RequestId, ends_at: f64) {
+        if moves_others(action) {
+            let switch = AwaitedReport::new(request_id, sent_value(action), ends_at);
+            self.own_switches.insert(action.control(), switch);
+        }
         match action {
             Action::SetVolume { zone, decibels } => {
-                let sent = AwaitedReport::new(request_id, *decibels, now);
+                let sent = AwaitedReport::new(request_id, *decibels, ends_at);
                 self.sent_volumes.insert(*zone, sent);
             }
             Action::StepVolume { zone, .. } => {
                 self.sent_volumes.remove(zone);
-            }
-            Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(preset)) => {
-                self.preset_switch = Some(AwaitedReport::new(request_id, *preset, now));
             }
             _ => {}
         }
@@ -1456,10 +1579,11 @@ impl DeviceModel {
         match to_command(&action, self, loud) {
             Ok(command) => {
                 let request_id = self.pending.register(action.control(), now);
-                self.note_sent(&action, request_id, now);
+                self.note_sent(&action, request_id, now + PENDING_TIMEOUT_SECONDS);
                 // The before is read now; the history keeps the first of a drag.
                 if let Some((origin, clock)) = deferred {
-                    self.keep(request_id, &action, origin, &clock);
+                    let value_moves = self.moved_by_own_command(&group_key(&action));
+                    self.keep(request_id, &action, origin, &clock, value_moves);
                 }
                 Some((request_id, command))
             }
@@ -1473,7 +1597,12 @@ impl DeviceModel {
     fn expire_stale(&mut self, now: f64) {
         let replaceable = matches!(
             self.notice,
-            None | Some(Notice::Unconfirmed | Notice::DiracNotTaken)
+            None | Some(
+                Notice::Unconfirmed
+                    | Notice::SwitchNotTaken
+                    | Notice::DiracNotTaken
+                    | Notice::UndoWaiting
+            )
         );
         let given_up = self.pending.expire(now);
         if let Some(newest) = given_up.last()
@@ -1496,18 +1625,29 @@ impl DeviceModel {
         self.close_answered_batches();
     }
 
-    fn keep(&mut self, request_id: RequestId, action: &Action, origin: Origin, clock: &str) {
-        let recording = self.recording(Some(request_id.number()), action, origin, clock);
+    fn keep(
+        &mut self,
+        request_id: RequestId,
+        action: &Action,
+        origin: Origin,
+        clock: &str,
+        value_moves: bool,
+    ) {
+        let request = Some(request_id.number());
+        let recording = self.recording(request, action, origin, clock, value_moves);
         self.recordings.insert(request_id, recording);
     }
 
     /// The change `action` makes, with the value before it and the way back, for the history.
+    /// With `value_moves` a command sent before it may still move the value: what the receiver
+    /// reports now is then not what the change replaces, and going back to it could be a jump.
     fn recording(
         &mut self,
         request: Option<u64>,
         action: &Action,
         origin: Origin,
         clock: &str,
+        value_moves: bool,
     ) -> Recording {
         if let Origin::Batch(token) = origin {
             let history = &mut self.history;
@@ -1525,7 +1665,10 @@ impl DeviceModel {
                 value.clone().map(Reported::SourceValue),
                 source_restore(source, value),
             ),
-            None => (reported(self, &key), restore_for(self, action)),
+            None => match restore_for(self, action) {
+                restore if value_moves && is_reversible(&restore) => (None, Restore::Unknown),
+                restore => (reported(self, &key), restore),
+            },
         };
         self.remember_before_own_write(origin, action);
         let change = Change {
@@ -1609,6 +1752,11 @@ impl DeviceModel {
         let Some(moved) = moved_by_write(value.field()) else {
             return;
         };
+        // Unanswered by the last read, the value known may be out of date, and an undo would set
+        // it although the receiver held another one before this write.
+        if !self.setup_list_answered(field_list(moved)) {
+            return;
+        }
         // From this write on, a move of the field is this apply's or undo's.
         self.awaited_moves
             .retain(|awaited| awaited.key != (*source, moved));
@@ -1810,6 +1958,7 @@ impl DeviceModel {
     pub fn cancel_pending(&mut self, request_id: RequestId) {
         self.pending.cancel(request_id);
         self.recordings.remove(&request_id);
+        self.answer_awaited_reports(request_id, false);
         self.answer_undo(request_id, false);
         self.close_answered_batches();
     }
@@ -1872,11 +2021,17 @@ impl DeviceModel {
 
     /// The standby hint misleads for a Dirac slot the receiver refuses with the zone on: a
     /// subwoofer mode other than the calibrated one blocked every slot (seen 2026-12-13), and
-    /// with the right one the receiver still dropped a slot to Off in six of nine tries.
+    /// with the right one the receiver still dropped a slot to Off in six of nine tries. A switch
+    /// with its zone on was asked about, so its value shown is the receiver's.
     fn unconfirmed_notice(&self, control: ControlId) -> Notice {
-        let zone_is_on = self.state.main.power == Some(true);
-        if control == ControlId::Dirac && zone_is_on {
-            return Notice::DiracNotTaken;
+        let (zone, not_taken) = match control {
+            ControlId::Dirac => (Zone::Main, Notice::DiracNotTaken),
+            ControlId::Source | SPEAKER_PRESET => (Zone::Main, Notice::SwitchNotTaken),
+            ControlId::Zone2Source => (Zone::Zone2, Notice::SwitchNotTaken),
+            _ => return Notice::Unconfirmed,
+        };
+        if self.zone_is_on(zone) == Some(true) {
+            return not_taken;
         }
         Notice::Unconfirmed
     }
@@ -1897,6 +2052,16 @@ impl DeviceModel {
         for (request_id, _) in done {
             self.on_result(request_id, Ok(()));
         }
+    }
+
+    /// The core sent nothing for request `request_id`: the receiver had the value already. That is
+    /// no change to list, except in an apply, where the receiver may have taken the value on after
+    /// an earlier write of the same apply, and its undo has to set it back.
+    pub fn on_already_set(&mut self, request_id: RequestId) {
+        self.recordings.retain(|recorded, recording| {
+            *recorded != request_id || matches!(recording.origin, Origin::Batch(_))
+        });
+        self.on_result(request_id, Ok(()));
     }
 
     /// Answers one request. The control shows `state` again either way: the receiver's value is
@@ -1923,7 +2088,8 @@ impl DeviceModel {
         self.answer_undo(request_id, result.is_ok());
         self.close_answered_batches();
         self.notice = match result {
-            Ok(_) => None,
+            // Dropped because the user switched the zone off: nothing went wrong.
+            Ok(_) | Err(Error::Superseded) => None,
             Err(Error::Unconfirmed { .. }) => Some(self.unconfirmed_notice(control)),
             Err(Error::Connection(_) | Error::Shutdown) => Some(Notice::Unreachable),
             Err(other) => {
@@ -3400,6 +3566,18 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_dirac_slot_list_is_told_apart_from_a_failed_read() {
+        assert_eq!(
+            DiracDetails::from_error(&Error::DiracSlotsMissing),
+            DiracDetails::Missing
+        );
+        assert_eq!(
+            DiracDetails::from_error(&Error::Malformed("x".to_owned())),
+            DiracDetails::Failed
+        );
+    }
+
+    #[test]
     fn errors_map_to_typed_reasons() {
         let cases = [
             (Error::OutOfRange("x".to_owned()), Refusal::OutOfRange),
@@ -3661,8 +3839,9 @@ mod tests {
         assert_eq!(model.notice(), None);
     }
 
+    /// The core asks about a source without an echo, so it may take longer than the plain timeout.
     #[test]
-    fn a_main_zone_source_request_without_quick_select_keeps_the_plain_timeout() {
+    fn a_main_zone_source_request_without_quick_select_ends_after_the_questions_about_it() {
         let mut model = online_model();
         let source_asked_at = 1.0;
         send(
@@ -3671,6 +3850,8 @@ mod tests {
             source_asked_at,
         );
         model.tick(source_asked_at + PENDING_TIMEOUT_SECONDS, false);
+        assert!(is_pending(&model, ControlId::Source), "the core still asks");
+        model.tick(source_asked_at + SWITCH_PENDING_TIMEOUT_SECONDS, false);
         assert!(!is_pending(&model, ControlId::Source));
         assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
     }
@@ -3892,6 +4073,7 @@ mod tests {
             (Notice::Unconfirmed, Text::ReceiverDidNotConfirm),
             (Notice::DiracNotTaken, Text::ReceiverDidNotTakeDirac),
             (Notice::Unreachable, Text::NoticeUnreachable),
+            (Notice::UndoWaiting, Text::HistoryUndoWaiting),
         ];
         for (notice, text) in expected {
             assert_eq!(notice.text(), text, "{notice:?}");
@@ -5299,6 +5481,7 @@ mod tests {
     fn connector_and_mode_apply(model: &mut DeviceModel) -> u64 {
         use denon_core::{Connector, SourceInputMode};
         report_aux2(model, Connector::Hdmi(6), SourceInputMode::Auto);
+        answer_source_setup_read(model);
         let batch = 41;
         let request = model
             .submit(
@@ -6375,6 +6558,472 @@ mod tests {
                 "{action:?}"
             );
             assert!(!is_pending(&model, action.control()), "{action:?}");
+        }
+    }
+
+    fn zone_off(zone: Zone) -> Action {
+        Action::ZonePower { zone, on: false }
+    }
+
+    fn switch_to_net() -> Action {
+        Action::PlayLibraryItem {
+            item: favourite(),
+            switch_to_net: true,
+        }
+    }
+
+    fn request_of(model: &mut DeviceModel, action: &Action, now: f64) -> RequestId {
+        model
+            .submit(action, Origin::Click, now, CLOCK, false)
+            .request()
+            .unwrap_or_else(|| panic!("{action:?} was not sent"))
+    }
+
+    fn report_source(model: &mut DeviceModel, source: Option<Source>) {
+        let mut now = snapshot(ConnectionState::Online, 2);
+        now.state = model.state.clone();
+        now.state.main.source = source;
+        model.resync(now);
+    }
+
+    fn assert_waits(model: &DeviceModel, entry: u64, case: &str) {
+        assert_eq!(
+            plan(model, entry, true),
+            UndoPlan::Blocked(Text::HistoryUndoWaiting),
+            "{case}"
+        );
+    }
+
+    /// The source reported now is not the one the undo would reach once the app's own command
+    /// arrived: the slot before went to the other source.
+    #[test]
+    fn dirac_undo_waits_for_an_own_command_that_may_switch_the_source() {
+        for action in [
+            Action::Source("BD".to_owned()),
+            Action::QuickSelect(1),
+            zone_off(Zone::Main),
+            Action::SystemPower { on: false },
+            switch_to_net(),
+        ] {
+            let mut model = online_model();
+            let entry = dirac_change_on(&mut model, tv(), Some(2), Some(1), 1.0);
+            let decided = model.undo_decided(entry);
+            let request = request_of(&mut model, &action, 3.0);
+            assert_waits(&model, entry, &format!("{action:?}"));
+            let undo = vec![Action::Dirac(Some(2))];
+            let outcome = model.start_undo(entry, undo, decided, 3.1, CLOCK, false);
+            assert_eq!(outcome, None, "held, not sent, during {action:?}");
+            model.on_result(request, Err(Error::Shutdown));
+            assert_eq!(
+                plan(&model, entry, true),
+                UndoPlan::Send(vec![Action::Dirac(Some(2))]),
+                "{action:?} ended without a switch"
+            );
+        }
+    }
+
+    /// Zone 2 was still reported on while the app switched it off; its old source then switched
+    /// it on again.
+    #[test]
+    fn zone2_source_undo_waits_for_an_own_command_for_zone2() {
+        for action in [
+            zone_off(Zone::Zone2),
+            Action::Zone2QuickSelect(1),
+            Action::SystemPower { on: false },
+        ] {
+            let mut model = online_model();
+            let entry = zone2_source_change(&mut model);
+            request_of(&mut model, &action, 3.0);
+            assert_waits(&model, entry, &format!("{action:?}"));
+        }
+    }
+
+    /// A result can arrive a frame before the report of the value it confirms.
+    #[test]
+    fn a_confirmed_source_switch_counts_as_under_way_until_it_is_reported() {
+        let mut model = online_model();
+        let entry = dirac_change_on(&mut model, tv(), Some(2), Some(1), 1.0);
+        let request = send(&mut model, &Action::Source("BD".to_owned()), 3.0);
+        model.on_result(request, Ok(()));
+        assert_waits(&model, entry, "not reported yet");
+        report_source(&mut model, blu_ray());
+        assert_eq!(
+            plan(&model, entry, true),
+            UndoPlan::Blocked(Text::HistoryReasonOtherSource)
+        );
+    }
+
+    /// Nothing waits for ever: a lost answer and a lost connection both end the wait.
+    #[test]
+    fn the_wait_for_an_own_source_switch_ends() {
+        type End = (&'static str, fn(&mut DeviceModel));
+        let ends: [End; 2] = [
+            ("no answer", |model| {
+                let deadline = model.next_deadline().expect("a tick is due");
+                model.tick(deadline, false);
+            }),
+            ("disconnected", |model| {
+                for connection in [ConnectionState::Disconnected, ConnectionState::Online] {
+                    model.apply(&Event::Connection(connection), || unreachable!());
+                }
+            }),
+        ];
+        for (case, end) in ends {
+            let mut model = online_model();
+            let entry = dirac_change_on(&mut model, tv(), Some(2), Some(1), 1.0);
+            let request = send(&mut model, &Action::Source("BD".to_owned()), 3.0);
+            model.on_result(request, Ok(()));
+            assert_waits(&model, entry, case);
+            end(&mut model);
+            let planned = plan(&model, entry, true);
+            assert!(matches!(planned, UndoPlan::Send(_)), "{case}: {planned:?}");
+        }
+    }
+
+    /// Each source keeps its own slot: chosen during the switch, the slot was filed under the
+    /// source before it, and an undo there would have set the wrong one.
+    #[test]
+    fn a_dirac_choice_waits_for_an_own_source_switch() {
+        let mut model = online_model();
+        model.state.main.source = tv();
+        model.state.audio.dirac_active_slot = Some(Some(1));
+        let source = send(&mut model, &Action::Source("BD".to_owned()), 3.0);
+        let choice = Action::Dirac(Some(2));
+        let early = model.submit(&choice, Origin::Click, 3.5, CLOCK, false);
+        assert_eq!(early, Outcome::Dropped);
+        model.state.main.source = blu_ray();
+        model.on_result(source, Ok(()));
+        let dirac = send(&mut model, &choice, 4.0);
+        model.on_result(dirac, Ok(()));
+        assert_eq!(entries(&model)[0].changes[0].dirac_source, blu_ray());
+    }
+
+    /// Pressed right after a click, Ctrl+Z took back an older, unrelated change.
+    #[test]
+    fn ctrl_z_waits_while_a_change_is_unanswered() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-20.0));
+        let older = confirm(&mut model, &set_main_volume(-45.0), 1.0);
+        model.state.main.volume = Some(volume(-45.0));
+        model.state.main.source = tv();
+        let recall = send(&mut model, &Action::QuickSelect(1), 5.0);
+        assert_eq!(model.newest_to_undo(), Some(older), "a recall has no undo");
+        model.on_result(recall, Ok(()));
+        let request = send(&mut model, &Action::Source("BD".to_owned()), 10.0);
+        assert_eq!(model.newest_to_undo(), None);
+        model.on_result(request, Ok(()));
+        let newest = entries(&model)[0].id;
+        assert_ne!(newest, older);
+        assert_eq!(model.newest_to_undo(), Some(newest));
+    }
+
+    #[test]
+    fn ctrl_z_waits_for_a_volume_held_back_by_the_throttle() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-20.0));
+        let first = send(&mut model, &set_main_volume(-45.0), 1.0);
+        let held = model.submit(&set_main_volume(-44.0), Origin::Click, 1.01, CLOCK, false);
+        assert_eq!(held, Outcome::Deferred);
+        model.on_result(first, Ok(()));
+        assert_eq!(model.newest_to_undo(), None);
+    }
+
+    /// The value held back was dropped with the connection; Ctrl+Z did nothing from then on.
+    #[test]
+    fn ctrl_z_works_again_after_a_held_volume_was_dropped() {
+        type Drop = (&'static str, fn(&mut DeviceModel));
+        let drops: [Drop; 2] = [
+            ("connection lost", |model| {
+                for connection in [ConnectionState::Disconnected, ConnectionState::Online] {
+                    model.apply(&Event::Connection(connection), || unreachable!());
+                }
+            }),
+            ("undo of the volume", |model| {
+                let entry = entries(model)[0].id;
+                let undo = vec![set_main_volume(-20.0)];
+                let decided = DecidedValues::default();
+                let outcome = model.start_undo(entry, undo, decided, 1.02, CLOCK, true);
+                let request = outcome.and_then(|outcome| outcome.request()).unwrap();
+                model.on_result(request, Err(Error::DeviceReported("4".to_owned())));
+            }),
+        ];
+        for (case, drop_held) in drops {
+            let mut model = online_model();
+            model.state.main.volume = Some(volume(-20.0));
+            let first = send(&mut model, &set_main_volume(-45.0), 1.0);
+            let held = model.submit(&set_main_volume(-44.0), Origin::Click, 1.01, CLOCK, false);
+            assert_eq!(held, Outcome::Deferred);
+            model.on_result(first, Ok(()));
+            drop_held(&mut model);
+            model.tick(20.0, false);
+            let newest = entries(&model)[0].id;
+            assert_eq!(model.newest_to_undo(), Some(newest), "{case}");
+        }
+    }
+
+    /// The volume shown when the change was sent was the one before the recall; its undo set
+    /// that much louder value although the recall had brought a quieter one.
+    #[test]
+    fn a_change_during_an_own_recall_does_not_go_back_to_the_value_before_it() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-20.0));
+        let recall = send(&mut model, &Action::QuickSelect(1), 1.0);
+        let request = send(&mut model, &set_main_volume(-45.0), 1.5);
+        model.state.main.volume = Some(volume(-50.0));
+        model.on_result(recall, Ok(()));
+        model.state.main.volume = Some(volume(-45.0));
+        model.on_result(request, Ok(()));
+        let entry = entries(&model)[0];
+        assert_eq!(entry.changes[0].before, None);
+        assert_eq!(
+            plan(&model, entry.id, true),
+            UndoPlan::Blocked(Text::HistoryReasonUnknown)
+        );
+    }
+
+    #[test]
+    fn a_mode_chosen_during_an_own_source_switch_has_no_known_mode_before() {
+        let mut model = online_model();
+        model.state.main.source = tv();
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        let source = send(&mut model, &Action::Source("BD".to_owned()), 1.0);
+        let mode = send(&mut model, &Action::SoundMode(KnownSoundMode::Direct), 1.5);
+        model.state.main.source = blu_ray();
+        model.on_result(source, Ok(()));
+        let source_change = &entries(&model)[0].changes[0];
+        assert!(source_change.before.is_some(), "the switch knows its own");
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Direct));
+        model.on_result(mode, Ok(()));
+        assert_eq!(entries(&model)[0].changes[0].before, None);
+    }
+
+    /// Grouped with the change just before the recall, the undo went back to the value from
+    /// before both.
+    #[test]
+    fn a_change_during_an_own_recall_does_not_join_the_one_before_it() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-20.0));
+        let earlier = confirm(&mut model, &set_main_volume(-30.0), 1.0);
+        model.state.main.volume = Some(volume(-30.0));
+        send(&mut model, &Action::QuickSelect(1), 1.2);
+        let during = confirm(&mut model, &set_main_volume(-45.0), 1.5);
+        assert_ne!(during, earlier);
+    }
+
+    /// The source changed again at the receiver shortly after the app's own switch was done;
+    /// the old switch then counted as on its way once more.
+    #[test]
+    fn a_reported_switch_stays_done_when_the_source_changes_again() {
+        for report_first in [true, false] {
+            let mut model = online_model();
+            model.state.main.source = tv();
+            let request = send(&mut model, &Action::Source("BD".to_owned()), 1.0);
+            if report_first {
+                report_source(&mut model, blu_ray());
+            }
+            model.on_result(request, Ok(()));
+            if !report_first {
+                report_source(&mut model, blu_ray());
+            }
+            assert!(!model.dirac_waits());
+            report_source(&mut model, tv());
+            assert!(!model.dirac_waits(), "report first: {report_first}");
+        }
+    }
+
+    /// The mode the old source plays in says nothing about the one after the switch.
+    #[test]
+    fn the_current_sound_mode_is_sent_again_during_an_own_source_switch() {
+        let mut model = online_model();
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        let stereo = Action::SoundMode(KnownSoundMode::Stereo);
+        let before = model.submit(&stereo, Origin::Click, 1.0, CLOCK, false);
+        assert_eq!(before, Outcome::Dropped);
+        send(&mut model, &Action::Source("BD".to_owned()), 2.0);
+        send(&mut model, &stereo, 2.1);
+    }
+
+    /// The core holds these behind the source request; given up on too early they read as not
+    /// confirmed.
+    #[test]
+    fn commands_held_behind_a_source_request_keep_their_longer_wait() {
+        for action in [
+            Action::Source("BD".to_owned()),
+            Action::SoundMode(KnownSoundMode::Stereo),
+            Action::ZonePower {
+                zone: Zone::Main,
+                on: true,
+            },
+        ] {
+            let mut model = online_model();
+            send(&mut model, &Action::QuickSelect(1), 1.0);
+            send(&mut model, &action, 1.1);
+            model.tick(1.1 + PENDING_TIMEOUT_SECONDS, false);
+            assert!(is_pending(&model, action.control()), "{action:?}");
+        }
+    }
+
+    /// Switched off while it still waited, the source request needs no complaint.
+    #[test]
+    fn a_source_request_dropped_by_switching_off_shows_no_notice() {
+        let mut model = online_model();
+        let request = send(&mut model, &Action::Zone2Source("BD".to_owned()), 1.0);
+        model.on_result(request, Err(Error::Superseded));
+        assert_eq!(model.notice(), None);
+        assert!(entries(&model).is_empty());
+    }
+
+    fn preset_switch() -> Action {
+        Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two))
+    }
+
+    /// The core asks again after an unconfirmed switch; given up on before its answer, a speaker
+    /// value could go into the other preset.
+    #[test]
+    fn speaker_setup_stays_held_while_the_core_asks_which_preset_is_active() {
+        let mut model = online_model();
+        model.state.main.power = Some(true);
+        set_speaker_preset(&mut model, Some(SpeakerPreset::One));
+        let request = send(&mut model, &preset_switch(), 1.0);
+        model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
+        assert!(model.speaker_preset_switching(), "the core still asks");
+        let unconfirmed = Error::Unconfirmed {
+            command: "SPPR 2".to_owned(),
+        };
+        model.on_result(request, Err(unconfirmed));
+        assert!(!model.speaker_preset_switching(), "the preset is known");
+    }
+
+    #[test]
+    fn a_preset_switch_never_answered_ends_by_itself() {
+        let mut model = online_model();
+        set_speaker_preset(&mut model, Some(SpeakerPreset::One));
+        let request = send(&mut model, &preset_switch(), 1.0);
+        let deadline = model.next_deadline().expect("a tick is due");
+        model.tick(deadline, false);
+        assert!(!model.speaker_preset_switching(), "no result");
+
+        let request_again = send(&mut model, &preset_switch(), 20.0);
+        assert_ne!(request, request_again);
+        let lost = Event::Connection(ConnectionState::Disconnected);
+        model.apply(&lost, || unreachable!("connection events carry no state"));
+        assert!(!model.speaker_preset_switching(), "connection lost");
+    }
+
+    /// With the zone on, a switch not confirmed has nothing to do with standby.
+    #[test]
+    fn an_unconfirmed_switch_with_the_zone_on_does_not_name_standby() {
+        let standby = Text::ReceiverDidNotConfirm;
+        for (action, zone) in [
+            (preset_switch(), Zone::Main),
+            (Action::Source("BD".to_owned()), Zone::Main),
+            (Action::Zone2Source("BD".to_owned()), Zone::Zone2),
+        ] {
+            for (on, names_standby) in [(true, false), (false, true)] {
+                let mut model = online_model();
+                let state = match zone {
+                    Zone::Main => &mut model.state.main,
+                    Zone::Zone2 => &mut model.state.zone2,
+                };
+                state.power = Some(on);
+                let request = send(&mut model, &action, 1.0);
+                let unconfirmed = Error::Unconfirmed {
+                    command: String::new(),
+                };
+                model.on_result(request, Err(unconfirmed));
+                let text = model.notice().map(Notice::text);
+                assert!(text.is_some());
+                assert_eq!(text == Some(standby), names_standby, "{action:?}, on: {on}");
+            }
+        }
+    }
+
+    /// The old model's pending requests end with it, so the rest of its undo never goes out.
+    #[test]
+    fn a_restart_during_an_undo_opens_the_rest_again() {
+        let mut model = online_model();
+        apply_inputs(&mut model, [false; 3]);
+        let entry = entries(&model)[0].id;
+        answer_source_setup_read(&mut model);
+        let request = start(&mut model, entry, inputs_set_to(0, &INPUTS_APPLIED));
+        set_level(&mut model, INPUTS_APPLIED[0], 0);
+        model.on_result(request, Ok(()));
+        let history = model.take_history();
+        let entry = history.entry(entry).expect("the apply");
+        assert!(!entry.undone, "two of three values never went back");
+        assert_eq!(entry.changes.len(), 2);
+    }
+
+    /// The connector went back, the mode it resets did not: the row read "0 changes" and still
+    /// offered an undo.
+    #[test]
+    fn a_row_with_only_the_kept_mode_left_names_it() {
+        let (mut model, entry) = undo_with_the_connector_confirmed();
+        let automatic = denon_core::SourceInputMode::Auto;
+        receiver_reports_mode(&mut model, KnownSource::Aux2, automatic);
+        let (request, _) = model.next_undo(6.0, CLOCK, false).expect("the mode");
+        model.on_result(request, Err(Error::Shutdown));
+        let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+        let row = rows.iter().find(|row| row.id == entry).expect("the row");
+        let mode = tr(Language::English, Text::InputMode);
+        assert!(row.label.starts_with(mode), "{row:?}");
+        assert_eq!(row.undo, Ok(()));
+    }
+
+    /// The slider kept a value the receiver had long replaced until something else drew a frame.
+    #[test]
+    fn a_confirmed_volume_without_its_report_schedules_its_end() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-40.0));
+        let request = send(&mut model, &set_main_volume(-30.0), 1.0);
+        model.on_result(request, Ok(()));
+        assert_eq!(model.volume_intent(Zone::Main), Some(-30.0));
+        let deadline = model.next_deadline().expect("a tick is due");
+        model.tick(deadline, false);
+        assert_eq!(model.volume_intent(Zone::Main), None);
+        assert_eq!(model.next_deadline(), None);
+    }
+
+    /// The last read left the modes unanswered, so the mode known may be out of date: taken for
+    /// the one before the connector write, the undo would set a mode nobody chose.
+    #[test]
+    fn a_mode_the_last_read_did_not_answer_is_no_value_to_go_back_to() {
+        use denon_core::{Connector, SourceInputMode};
+        for (before, after) in [
+            (Connector::Off, Connector::Analog(4)),
+            (Connector::Analog(4), Connector::Off),
+        ] {
+            for reported in [None, Some(SourceInputMode::Auto)] {
+                let mut model = online_model();
+                report_aux2_analog(&mut model, before, SourceInputMode::Hdmi);
+                let read = model.start_input_setup_read();
+                let mut answered = denon_core::SOURCE_SETUP_LISTS.to_vec();
+                answered.retain(|list| *list != QueryTarget::SourceInputModes);
+                let without_modes = InputSetupRead {
+                    page: None,
+                    answered,
+                };
+                model.answer_input_setup_read(read, InputSetupDetails::Read(without_modes));
+                let batch = 47;
+                let request = model
+                    .submit(&aux2_analog(after), Origin::Batch(batch), 0.0, CLOCK, false)
+                    .request()
+                    .expect("the connector goes out");
+                report_aux2_analog(&mut model, after, SourceInputMode::Hdmi);
+                model.on_result(request, Ok(()));
+                model.close_history_batch(batch);
+                model.tick(0.1, false);
+                if let Some(mode) = reported.clone() {
+                    receiver_reports_mode(&mut model, KnownSource::Aux2, mode);
+                }
+                let entry = entries(&model)[0].id;
+                let connector = group_key(&aux2_analog(after));
+                assert_eq!(
+                    change_keys(&model, entry),
+                    [connector],
+                    "{after:?}, {reported:?}"
+                );
+            }
         }
     }
 }

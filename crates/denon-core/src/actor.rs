@@ -2,6 +2,7 @@
 //! state machine and the state model; consumers talk to it through a `ReceiverHandle`.
 
 mod hdmi_round;
+mod overtaking;
 mod pending;
 mod sound_mode_selection;
 mod sync;
@@ -29,8 +30,12 @@ use tracing::Instrument;
 
 pub use self::hdmi_round::{HdmiOffered, HdmiRead};
 use self::hdmi_round::{HdmiReads, HdmiRound};
+pub use self::overtaking::waits_behind_source;
+use self::overtaking::{Waiting, is_dropped_by};
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
-pub use self::pending::{HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE};
+pub use self::pending::{
+    HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE, SWITCH_ANSWER_DEADLINE, is_asked_about,
+};
 pub use self::sound_mode_selection::selection_deadline;
 use self::sound_mode_selection::{
     Next, Target, needs_web_or_steps, next_command, step_limit, wait_for_active, wait_for_menu,
@@ -44,7 +49,7 @@ use crate::connection::{
 use crate::error::Error;
 use crate::heos_link::{BrowseAnswer, HEOS_PORT, require_favourite_in_place};
 use crate::http::{DEVICE_INFO_PORT, DIRAC_PORT, WEB_CONTROL_HTTP_PORT, WEB_CONTROL_HTTPS_PORT};
-use crate::queue::{CommandQueue, Priority, QueuedCommand};
+use crate::queue::{CommandQueue, Priority, QueueLoad, QueuedCommand};
 use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
 
 /// A subscriber that falls further behind gets `Lagged` and resynchronises from `snapshot()`.
@@ -246,12 +251,12 @@ impl Receiver {
             speaker_map_expected: startup != Startup::Commands,
             hdmi_read: HdmiRead::default(),
         });
-        let (queue_idle, queue_idle_receiver) = watch::channel(true);
+        let (queue_load, queue_load_receiver) = watch::channel(QueueLoad::Empty);
         let (published_capabilities, capabilities_receiver) = watch::channel(None);
         let auxiliary = Arc::new(Auxiliary::new(
             &device,
             ports,
-            queue_idle_receiver,
+            queue_load_receiver,
             capabilities_receiver,
         ));
         let span = tracing::info_span!("receiver", name = %device.name);
@@ -260,7 +265,7 @@ impl Receiver {
             host: device.host,
             ports,
             auxiliary: Arc::clone(&auxiliary),
-            queue_idle,
+            queue_load,
             published_capabilities,
             heos_session: None,
             heos_retry_at: None,
@@ -315,7 +320,9 @@ impl ReceiverHandle {
     /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
     /// passed (1 s; 3 s for source and quick select in either zone, zone 2 power-on, sound mode
     /// commands, speaker setup lists, the speaker preset and the on-screen menu set). A menu key,
-    /// which the receiver never answers, resolves once written. Fails at once while the receiver
+    /// which the receiver never answers, resolves once written. A source or speaker preset
+    /// without an echo is asked about, and the receiver's answer decides
+    /// (`SWITCH_ANSWER_DEADLINE`). Fails at once while the receiver
     /// is not online. A set whose value the receiver has not reported yet (the command startup
     /// reads only power and volume) reads that value first: the receiver sends no echo for a value
     /// it already has, so the set could only end unconfirmed. A set the receiver does not echo
@@ -491,8 +498,8 @@ impl ReceiverHandle {
 
     /// One Web Control `/ajax` setup page (`area`, `type=kind`) with its raw codes. The Web
     /// Control address is detected on the first read. Auxiliary reads of one receiver run one
-    /// at a time and only while no Telnet command is queued. A page the model does not offer
-    /// is `Error::Unsupported`.
+    /// at a time and only while no Telnet command is ready to be sent. A page the model does not
+    /// offer is `Error::Unsupported`.
     pub async fn read_setup(&self, area: &str, kind: u16) -> Result<XmlElement, Error> {
         self.auxiliary.read_setup(area, kind).await
     }
@@ -635,7 +642,7 @@ impl ReceiverHandle {
     /// the snapshot reaches once it shows the edit, or shows the queue stale when HEOS refused
     /// the read after it (0 when no session follows the queue). With `seen_revision`, an edit
     /// by position is refused with `Error::QueueChanged` unless the followed queue is still
-    /// that revision and not stale; `None` checks nothing.
+    /// that revision and not stale, or no session follows it; `None` checks nothing.
     pub async fn control_queue(
         &self,
         command: QueueCommand,
@@ -855,8 +862,8 @@ struct Actor {
     host: String,
     ports: DevicePorts,
     auxiliary: Arc<Auxiliary>,
-    /// Auxiliary reads wait for `true`.
-    queue_idle: watch::Sender<bool>,
+    /// What auxiliary reads and HEOS requests wait for, see `Auxiliary::take_turn`.
+    queue_load: watch::Sender<QueueLoad>,
     /// The copy of `capabilities` that auxiliary reads check.
     published_capabilities: watch::Sender<Option<Capabilities>>,
     heos_session: Option<HeosSession>,
@@ -1716,7 +1723,19 @@ impl Actor {
         if let Err(error) = self.encode_for_device(&command) {
             return answer(vec![reply], &Err(error));
         }
+        self.drop_pointless(&command);
         self.enqueue(command, Priority::Application, vec![reply]);
+    }
+
+    /// The source requests of a zone about to be switched off; their callers are answered.
+    fn drop_pointless(&mut self, later: &Command) {
+        let dropped = self
+            .queue
+            .drop_commands(|earlier| is_dropped_by(earlier, later));
+        for item in dropped {
+            let replies = self.queued_replies.remove(&item.ticket).unwrap_or_default();
+            answer(replies, &Err(Error::Superseded));
+        }
     }
 
     fn enqueue(&mut self, command: Command, priority: Priority, mut replies: Vec<Reply>) -> u64 {
@@ -1729,15 +1748,16 @@ impl Actor {
             replies.extend(earlier.into_iter().flatten());
         }
         self.queued_replies.insert(ticket, replies);
-        self.publish_queue_idle();
+        self.publish_queue_load(Instant::now());
         ticket
     }
 
-    fn publish_queue_idle(&self) {
-        let idle = self.queue.is_empty();
-        self.queue_idle.send_if_modified(|published| {
-            let changed = *published != idle;
-            *published = idle;
+    fn publish_queue_load(&self, now: Instant) {
+        let mut waiting = Waiting::new(&self.confirmations, now);
+        let load = self.queue.load(|command| waiting.waits(command));
+        self.queue_load.send_if_modified(|published| {
+            let changed = *published != load;
+            *published = load;
             changed
         });
     }
@@ -1774,6 +1794,10 @@ impl Actor {
             let probe = Command::Query(QueryTarget::SystemPower);
             self.enqueue(probe, Priority::Internal, Vec::new());
             self.machine.on_liveness_probe_sent(now);
+        }
+        // Ahead of the background reads: a caller waits for the answer.
+        for query in self.confirmations.ask_again(now) {
+            self.enqueue(Command::Query(query), Priority::Application, Vec::new());
         }
         for resolved in self.confirmations.expire(now) {
             self.on_resolved(resolved, now);
@@ -1818,33 +1842,19 @@ impl Actor {
             self.schedule_resolution_poll(now);
         }
         self.send_ready(now).await;
+        // After the send: a recall on its way is what holds a source request back.
+        self.publish_queue_load(now);
     }
 
     async fn send_ready(&mut self, now: Instant) {
         if self.writer.is_none() {
             return;
         }
-        let confirmations = &self.confirmations;
-        let mut held_zones = Vec::new();
-        // Sent before the recall's own source line a source request would be overwritten, and
-        // judged against the old source it would be dropped as already set; it waits until the
-        // recall settled. Only it and the later source moves of its zone wait, in their order.
-        let waits_for_recall = |command: &Command| {
-            let Some(zone) = moved_source_zone(command) else {
-                return false;
-            };
-            let is_held_source = matches!(command, Command::SelectSource { .. })
-                && confirmations.source_may_move(zone, now);
-            let waits = is_held_source || held_zones.contains(&zone);
-            if waits {
-                held_zones.push(zone);
-            }
-            waits
-        };
-        let Some(item) = self.queue.pop_ready(now, waits_for_recall) else {
+        let mut waiting = Waiting::new(&self.confirmations, now);
+        let popped = self.queue.pop_ready(now, |command| waiting.waits(command));
+        let Some(item) = popped else {
             return;
         };
-        self.publish_queue_idle();
         let replies = self.queued_replies.remove(&item.ticket).unwrap_or_default();
         let line = match self.encode_for_device(&item.command) {
             Ok(line) => line,
@@ -1854,7 +1864,10 @@ impl Actor {
             }
         };
         let rule = item.command.confirmation();
-        if self.is_already_current(&item.command, &rule) {
+        let is_reported = self.is_reported(&item.command, &rule);
+        let may_still_move = matches!(&rule, ConfirmationRule::Exact(expected)
+            if self.confirmations.may_move_besides(expected, now));
+        if is_reported && !may_still_move {
             let confirmation = Confirmation {
                 line,
                 latency: Duration::ZERO,
@@ -1885,6 +1898,19 @@ impl Actor {
         if item.command == (Command::SystemPower { on: true }) {
             self.queue.hold_after_power_on(now);
         }
+        if is_reported {
+            self.ask_after_set(&item.command);
+        }
+    }
+
+    /// Follows a set of the value already reported, sent because another command on its way may
+    /// move that value, with the value's query: when it did not move, the receiver sends no echo
+    /// and only the query's answer confirms the set.
+    fn ask_after_set(&mut self, command: &Command) {
+        let nothing_known = ReceiverState::default();
+        if let Some(query) = unread_value_query(&nothing_known, command) {
+            self.enqueue(Command::Query(query), Priority::Internal, Vec::new());
+        }
     }
 
     /// The receiver sends no echo for a value it already has, so sending would only end in
@@ -1896,7 +1922,7 @@ impl Actor {
     /// settings and setting the timer restarts it, so they are always sent. The on-screen menu
     /// also changes by timeout and from the physical remote without a line, so the state held
     /// for it may be stale; its set is always sent and followed by its query.
-    fn is_already_current(&self, command: &Command, rule: &ConfirmationRule) -> bool {
+    fn is_reported(&self, command: &Command, rule: &ConfirmationRule) -> bool {
         if matches!(
             command,
             Command::QuickSelectRecall { .. }
@@ -2003,7 +2029,7 @@ impl Actor {
             answer(replies, &Err(error.clone()));
         }
         self.queue = CommandQueue::new(now);
-        self.publish_queue_idle();
+        self.publish_queue_load(now);
     }
 
     fn publish_connection(&mut self) {
@@ -2028,14 +2054,6 @@ fn next_backoff(failures: &mut usize) -> Duration {
 
 fn resolved(ticket: u64, confirmed: bool) -> Resolved {
     Resolved { ticket, confirmed }
-}
-
-/// The zone whose source `command` switches.
-fn moved_source_zone(command: &Command) -> Option<Zone> {
-    match command {
-        Command::SelectSource { zone, .. } | Command::QuickSelectRecall { zone, .. } => Some(*zone),
-        _ => None,
-    }
 }
 
 async fn completion<Output>(

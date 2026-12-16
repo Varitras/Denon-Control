@@ -28,6 +28,12 @@ pub enum Error {
     /// again before choosing.
     #[error("favourite moved: {0}")]
     FavouriteMoved(String),
+    /// The Dirac service answered, but without its slot list.
+    #[error("the receiver holds no Dirac filter data; export the filters from Dirac Live again")]
+    DiracSlotsMissing,
+    /// A later command made this one pointless while it still waited; nothing was sent.
+    #[error("not sent: switched off before its turn came")]
+    Superseded,
     #[error("unreadable value: {raw:?}")]
     Unreadable { raw: String },
     #[error("malformed payload: {0}")]
