@@ -1654,6 +1654,47 @@ async fn ctrl_z_during_an_unanswered_change_says_that_it_waits() {
     running.harness.state_mut().close();
 }
 
+/// The newest change belongs to another source: Ctrl+Z did nothing and said nothing. The note is
+/// the reason in the history's row and goes once the change can be taken back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_z_says_why_the_newest_change_cannot_be_taken_back() {
+    let mut running = Running::online().await;
+    running.step_until_quiet().await;
+    let click = |running: &mut Running, label: Text| {
+        running.harness.get_by_label(english(label)).click();
+        running.harness.run_steps(SETTLE_FRAMES);
+    };
+    click(&mut running, Text::TabSound);
+    running
+        .harness
+        .get_by_role_and_label(Role::ComboBox, english(Text::DiracSlot))
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    click(&mut running, Text::DiracOff);
+    running.step_until_quiet().await;
+    running.simulator.inject_line("SICD");
+    running.step_until_quiet().await;
+
+    let press = |running: &mut Running| {
+        let harness = &mut running.harness;
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        harness.run_steps(SETTLE_FRAMES);
+    };
+    let waiting = english(Text::HistoryUndoWaiting);
+    press(&mut running);
+    running
+        .step_until(|harness| harness.query_by_label(waiting).is_none())
+        .await;
+    press(&mut running);
+    let reason = english(Text::HistoryReasonOtherSource);
+    assert!(running.harness.query_by_label(reason).is_some());
+    running.simulator.inject_line("SITV");
+    running
+        .step_until(|harness| harness.query_by_label(reason).is_none())
+        .await;
+    running.harness.state_mut().close();
+}
+
 /// What an undo did: whether it asked first, and the lines the receiver got after Ctrl+Z.
 struct UndoSeen {
     asked: bool,
