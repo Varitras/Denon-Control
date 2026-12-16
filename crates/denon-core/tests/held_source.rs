@@ -1,0 +1,164 @@
+//! What other commands may do while a source request waits for a quick select recall, against
+//! the simulator on tokio's paused clock.
+
+use std::time::Duration;
+
+use denon_core::{
+    Command, Confirmation, ConnectionState, DeviceConfiguration, Error, Event, KnownSoundMode,
+    KnownSource, PlaybackCommand, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile,
+    SoundMode, Source, Zone,
+};
+use tokio::task::JoinHandle;
+
+/// Past the reads that follow going online.
+const ONLINE_READS: Duration = Duration::from_secs(40);
+/// Long enough for a command to be on its way before the test acts.
+const IN_FLIGHT: Duration = Duration::from_millis(300);
+/// Well below the two seconds a recall takes, so nothing waited for it.
+const AT_ONCE: Duration = Duration::from_millis(800);
+const SOURCE_SETTLE: Duration = Duration::from_secs(8);
+const SLOT: u8 = 3;
+
+type Sent = JoinHandle<Result<Confirmation, Error>>;
+
+async fn start() -> (SimulatedReceiver, ReceiverHandle) {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let device = DeviceConfiguration {
+        name: "Simulated".to_owned(),
+        host: receiver.telnet_address().ip().to_string(),
+        mac: None,
+        web_control_url: None,
+    };
+    let handle = Receiver::spawn_with_ports(device, receiver.device_ports());
+    let mut events = handle.subscribe();
+    while events.recv().await != Ok(Event::Connection(ConnectionState::Online)) {}
+    tokio::time::sleep(ONLINE_READS).await;
+    (receiver, handle)
+}
+
+async fn send_in_background(handle: &ReceiverHandle, command: Command) -> Sent {
+    let handle = handle.clone();
+    let sent = tokio::spawn(async move { handle.send(command).await });
+    tokio::time::sleep(IN_FLIGHT).await;
+    sent
+}
+
+fn power(zone: Zone, on: bool) -> Command {
+    Command::ZonePower { zone, on }
+}
+
+fn source(zone: Zone, source: KnownSource) -> Command {
+    Command::SelectSource {
+        zone,
+        source: Source::Known(source),
+    }
+}
+
+/// A recall runs on `zone` and a source request waits behind it.
+async fn hold_source(handle: &ReceiverHandle, zone: Zone) -> Sent {
+    send_in_background(handle, Command::QuickSelectRecall { zone, slot: SLOT }).await;
+    send_in_background(handle, source(zone, KnownSource::Tuner)).await
+}
+
+fn position(receiver: &SimulatedReceiver, wanted: &str) -> Option<usize> {
+    receiver
+        .sent_lines()
+        .iter()
+        .position(|(_, line)| line == wanted)
+}
+
+/// The held source went out after the zone was switched off and switched zone 2 on again.
+#[tokio::test(start_paused = true)]
+async fn switching_a_zone_off_drops_its_held_source() {
+    for (zone, off, source_line) in [
+        (Zone::Main, power(Zone::Main, false), "SITUNER"),
+        (Zone::Zone2, power(Zone::Zone2, false), "Z2TUNER"),
+        (Zone::Zone2, Command::SystemPower { on: false }, "Z2TUNER"),
+    ] {
+        let (receiver, handle) = start().await;
+        handle.send(power(Zone::Zone2, true)).await.expect("on");
+        let held = hold_source(&handle, zone).await;
+        handle.send(off.clone()).await.expect("off");
+        let dropped = tokio::time::timeout(AT_ONCE, held).await;
+        tokio::time::sleep(SOURCE_SETTLE).await;
+        assert_eq!(position(&receiver, source_line), None, "{off:?}");
+        let state = handle.snapshot().state;
+        let is_on = match zone {
+            Zone::Main => state.main.power,
+            Zone::Zone2 => state.zone2.power,
+        };
+        assert_eq!(is_on, Some(false), "{off:?}");
+        let answer = dropped.expect("answered when dropped").expect("task");
+        assert!(answer.is_err(), "{answer:?}");
+    }
+}
+
+/// Switching one zone off leaves the source the other zone waits for.
+#[tokio::test(start_paused = true)]
+async fn switching_a_zone_off_keeps_the_other_zones_held_source() {
+    let (receiver, handle) = start().await;
+    handle.send(power(Zone::Zone2, true)).await.expect("on");
+    let held = hold_source(&handle, Zone::Main).await;
+    handle.send(power(Zone::Zone2, false)).await.expect("off");
+    held.await.expect("task").expect("source");
+    assert!(position(&receiver, "SITUNER").is_some());
+}
+
+/// Each source keeps its own sound mode and Dirac slot, so sent before the held source they
+/// landed on the source the recall chose.
+#[tokio::test(start_paused = true)]
+async fn sound_mode_and_dirac_wait_behind_a_held_source() {
+    let (receiver, handle) = start().await;
+    let held = hold_source(&handle, Zone::Main).await;
+    let mode = Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct));
+    let mode = send_in_background(&handle, mode).await;
+    let dirac = send_in_background(&handle, Command::DiracSlot(None)).await;
+    for sent in [held, mode, dirac] {
+        sent.await.expect("task").expect("confirmed");
+    }
+    let source_at = position(&receiver, "SITUNER").expect("source sent");
+    for line in ["MSDIRECT", "PSDIRAC OFF"] {
+        let at = position(&receiver, line);
+        assert!(at.is_some_and(|at| at > source_at), "{line}: {at:?}");
+    }
+}
+
+/// Zone 2 was reported off while its source, which switches it on, was on its way: switching
+/// it off was taken for done already.
+#[tokio::test(start_paused = true)]
+async fn switching_zone2_off_is_sent_while_its_source_switches_it_on() {
+    let (receiver, handle) = start().await;
+    let switch = send_in_background(&handle, source(Zone::Zone2, KnownSource::Tuner)).await;
+    handle.send(power(Zone::Zone2, false)).await.expect("off");
+    assert!(position(&receiver, "Z2OFF").is_some());
+    switch.await.expect("task").expect("source");
+}
+
+/// The mode the old source plays in says nothing about the one after the switch.
+#[tokio::test(start_paused = true)]
+async fn the_current_sound_mode_is_sent_again_during_a_source_switch() {
+    let (receiver, handle) = start().await;
+    let direct = Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct));
+    handle.send(direct.clone()).await.expect("direct");
+    let switch = send_in_background(&handle, source(Zone::Main, KnownSource::Tuner)).await;
+    let mode = handle.send(direct).await;
+    assert!(mode.is_ok(), "{mode:?}");
+    let lines = receiver.sent_lines();
+    let sets = lines.iter().filter(|(_, line)| line == "MSDIRECT");
+    assert_eq!(sets.count(), 2);
+    switch.await.expect("task").expect("source");
+}
+
+#[tokio::test(start_paused = true)]
+async fn heos_does_not_wait_for_a_held_source() {
+    let (_receiver, handle) = start().await;
+    handle.send(power(Zone::Zone2, true)).await.expect("on");
+    let network = source(Zone::Main, KnownSource::Network);
+    handle.send(network).await.expect("network");
+    tokio::time::sleep(SOURCE_SETTLE).await;
+    let held = hold_source(&handle, Zone::Zone2).await;
+    let pause = handle.control_playback(PlaybackCommand::Pause);
+    let paused = tokio::time::timeout(AT_ONCE, pause).await;
+    assert_eq!(paused, Ok(Ok(())), "waited for the held source");
+    held.await.expect("task").expect("source");
+}

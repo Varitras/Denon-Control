@@ -1219,6 +1219,14 @@ mod tests {
         state.handle_command(line)
     }
 
+    /// Probe 2026-10-23.
+    #[test]
+    fn a_zone2_source_switches_zone2_on() {
+        let mut state = state(SimulatorProfile::X3800h);
+        assert_eq!(answer(&mut state, "Z2TUNER"), ["Z2ON", "Z2TUNER"]);
+        assert_eq!(answer(&mut state, "Z2?"), ["Z2ON", "Z2TUNER", "Z240"]);
+    }
+
     #[test]
     fn fixture_snapshot_is_the_first_value_of_each_family() {
         let mut state = state(SimulatorProfile::X3800h);
