@@ -17,8 +17,8 @@ pub struct DiracSlot {
     pub gains_delays: Vec<DiracChannel>,
 }
 
-/// `None` for the body `null`: the Dirac service answered without a slot list, although the
-/// receiver had calibrated slots (AVC-X3800H, 2026-12-15).
+/// `None` for the body `null`: the receiver has lost the filter data, although Telnet still lists
+/// the slots as loaded (AVC-X3800H, after a speaker layout change and a power cut, 2026-12-16).
 pub fn parse_dirac_slots(json: &str) -> Result<Option<Vec<DiracSlot>>, ProtocolError> {
     serde_json::from_str(json).map_err(|error| ProtocolError::Malformed {
         reason: format!("unreadable Dirac slot list (line {})", error.line()),

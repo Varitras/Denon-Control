@@ -29,7 +29,7 @@ pub enum Error {
     #[error("favourite moved: {0}")]
     FavouriteMoved(String),
     /// The Dirac service answered, but without its slot list.
-    #[error("the receiver currently provides no Dirac slot details")]
+    #[error("the receiver holds no Dirac filter data; export the filters from Dirac Live again")]
     DiracSlotsMissing,
     #[error("unreadable value: {raw:?}")]
     Unreadable { raw: String },
