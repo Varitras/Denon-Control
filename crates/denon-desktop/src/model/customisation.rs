@@ -24,7 +24,13 @@ pub const DEFAULT_HOME: [CustomKey; 2] = [
 /// settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Customisation {
-    #[serde(default, deserialize_with = "lenient")]
+    // Left out when empty, like the other parts: written, an empty list replaces one this
+    // version could not read.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
     pub hidden: BTreeSet<String>,
     /// The parts shown on the Home tab as well (a copy, like favourites);
     /// `None` until the user changes Home, which then holds `DEFAULT_HOME`.

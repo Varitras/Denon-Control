@@ -19,6 +19,9 @@ pub const RECEIVER_NAMES_BY_DEFAULT: bool = true;
 const TEMPORARY_SUFFIX: &str = ".tmp";
 /// The field holding the customisations; see `merge_levels`.
 const CUSTOMISATIONS_KEY: &str = "customisations";
+/// The levels of `CUSTOMISATIONS_KEY` merged: the receiver model and the part of its
+/// customisation.
+const MODEL_AND_PART: usize = 2;
 /// How `StartTab::LastUsed` is stored; a tab is stored by its own name.
 const LAST_USED: &str = "last_used";
 
@@ -170,12 +173,14 @@ pub fn store_changes(folder: &Path, before: &DesktopState, now: &DesktopState) -
 }
 
 /// How many tables deep below the top-level entry `key` single values are merged; a table
-/// deeper down is written whole. Each receiver model's customisation is written whole: its keys
-/// are renamed when it loads (`with_current_keys`), and a merge of single values would leave the
-/// old names in the file, to come back at the next start.
+/// deeper down is written whole. A receiver model's customisation is merged part by part
+/// (hidden, order and so on), so a part this version cannot read stays in the file until the
+/// user changes that part. Below a part everything is written whole: its keys are renamed when
+/// it loads (`with_current_keys`, within the same part), and a merge of single values would
+/// leave the old names in the file, to come back at the next start.
 fn merge_levels(key: &str) -> usize {
     if key == CUSTOMISATIONS_KEY {
-        return 1;
+        return MODEL_AND_PART;
     }
     usize::MAX
 }
