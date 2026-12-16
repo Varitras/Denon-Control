@@ -19,6 +19,7 @@ use denon_core::{
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc as tokio_mpsc;
+use tokio::sync::oneshot;
 
 use crate::cover_image::{CoverImage, decode_cover};
 use crate::model::library::LibraryChange;
@@ -117,6 +118,13 @@ pub enum SubmitError {
     Stopped,
 }
 
+/// A read that is only worth its time while somebody waits for it: dropping this ends the read
+/// where it is, and no answer arrives.
+#[derive(Debug)]
+pub struct RunningRead {
+    _wanted: oneshot::Sender<()>,
+}
+
 type Waker = Arc<dyn Fn() + Send + Sync>;
 type Handles = BTreeMap<String, ReceiverHandle>;
 
@@ -146,7 +154,8 @@ enum Work {
         request: RequestId,
         command: PlaybackCommand,
     },
-    ReadOverview(OverviewRead),
+    /// Ends early when the sender of the receiver beside it is dropped.
+    ReadOverview(OverviewRead, oneshot::Receiver<()>),
     ReadLibrary(LibrarySection),
     ReadSources(SourcesRead),
     Library {
@@ -352,9 +361,16 @@ impl Bridge {
     }
 
     /// Reads one page of the receiver's overview; the answer arrives as
-    /// `BridgeMessage::Overview`.
-    pub fn read_overview(&self, device: &str, read: OverviewRead) -> Result<(), SubmitError> {
-        self.queue(device, Work::ReadOverview(read))
+    /// `BridgeMessage::Overview` unless the returned `RunningRead` is dropped before. The
+    /// receiver's other reads wait for this one, and one page takes it seconds.
+    pub fn read_overview(
+        &self,
+        device: &str,
+        read: OverviewRead,
+    ) -> Result<RunningRead, SubmitError> {
+        let (wanted, unwanted) = oneshot::channel();
+        self.queue(device, Work::ReadOverview(read, unwanted))?;
+        Ok(RunningRead { _wanted: wanted })
     }
 
     /// Reads one library section; the page arrives as `BridgeMessage::Library`.
@@ -561,11 +577,17 @@ async fn run_job(job: Job, outbox: Outbox) {
                 result,
             }
         }
-        Work::ReadOverview(read) => BridgeMessage::Overview {
-            device: job.device,
-            read,
-            result: job.handle.read_overview(read.area).await,
-        },
+        Work::ReadOverview(read, unwanted) => {
+            let result = tokio::select! {
+                result = job.handle.read_overview(read.area) => result,
+                _ = unwanted => return,
+            };
+            BridgeMessage::Overview {
+                device: job.device,
+                read,
+                result,
+            }
+        }
         Work::ReadLibrary(section) => BridgeMessage::Library {
             device: job.device,
             section,

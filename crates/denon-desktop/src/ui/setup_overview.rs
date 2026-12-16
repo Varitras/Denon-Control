@@ -184,14 +184,17 @@ enum Mark {
 }
 
 fn mark(model: &DeviceModel, section: OverviewSection, query: &str, language: Language) -> Mark {
-    match model.setup_overview.section_state(section) {
+    let overview = &model.setup_overview;
+    let state = overview.section_state(section);
+    let was_read = state != SectionState::NotRead || overview.shows_earlier_values(section);
+    match state {
         SectionState::Reading => Mark::Reading,
-        SectionState::Failed if query.is_empty() => Mark::Failed,
-        SectionState::Read | SectionState::Failed if !query.is_empty() => {
+        _ if was_read && !query.is_empty() => {
             let found = found(&model.overview_cards(section), query, language);
             Mark::Found(found.iter().map(Card::found).sum())
         }
-        SectionState::Read | SectionState::Failed | SectionState::NotRead => Mark::None,
+        SectionState::Failed => Mark::Failed,
+        SectionState::Read | SectionState::NotRead => Mark::None,
     }
 }
 
@@ -288,6 +291,9 @@ fn section_content(
     let state = overview.section_state(section);
     match state {
         SectionState::Reading => reading(ui, language),
+        SectionState::NotRead | SectionState::Failed if overview.shows_earlier_values(section) => {
+            notice_line(ui, tr(language, Text::OverviewEarlierValues));
+        }
         SectionState::Failed if cards.is_empty() => {
             notice_line(ui, tr(language, Text::OverviewFailed));
         }

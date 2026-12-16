@@ -23,8 +23,9 @@ pub(crate) const DIRAC_PORT: u16 = 8090;
 /// room for the Telnet queries of synchronisation inside `CONNECT_DEADLINE`.
 pub(crate) const HTTP_DEADLINE: Duration = Duration::from_secs(3);
 /// The overview of the speakers takes the X3800H 4.8 s (measured 2026-12-15; the other overview
-/// pages 0.3 to 0.7 s), longer than the deadline above.
-pub(crate) const SPEAKER_OVERVIEW_DEADLINE: Duration = Duration::from_secs(15);
+/// pages 0.3 to 0.7 s; about 5 s on 2026-12-16), longer than the deadline above. No longer than
+/// twice that: every other read of the receiver waits behind it.
+pub(crate) const SPEAKER_OVERVIEW_DEADLINE: Duration = Duration::from_secs(10);
 const HTTP_SCHEME: &str = "http";
 const HTTPS_SCHEME: &str = "https";
 /// Answers on both generations and is cheap: the zone power flags.

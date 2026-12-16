@@ -600,6 +600,7 @@ texts! {
     OverviewMarkFailed => ("nicht gelesen", "not read"),
     OverviewFailed => ("Dieser Bereich konnte nicht gelesen werden.", "This area could not be read."),
     OverviewPartlyFailed => ("Ein Teil dieses Bereichs konnte nicht gelesen werden.", "Part of this area could not be read."),
+    OverviewEarlierValues => ("Dieser Bereich konnte nicht ganz neu gelesen werden. Einige Werte können von vorher sein.", "This area could not be fully read again. Some values may be from before."),
     OverviewNotRead => ("Noch nicht gelesen.", "Not read yet."),
     OverviewEmpty => ("Der Receiver nennt hier keine Einstellungen.", "The receiver lists no settings here."),
     OverviewUnreachable => ("Web Control, die Weboberfläche des Receivers, ist nicht erreichbar.", "Web Control, the receiver's web page, cannot be reached."),

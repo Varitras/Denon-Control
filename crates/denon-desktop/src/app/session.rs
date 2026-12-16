@@ -1,6 +1,7 @@
 //! The running window's link to the receivers: applies what the bridge reports to the device
 //! models and turns the user's actions into commands. It knows nothing about egui.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use denon_core::{
@@ -8,7 +9,7 @@ use denon_core::{
     PlaybackCommand,
 };
 
-use crate::bridge::{Bridge, BridgeMessage, Delivery, SubmitError};
+use crate::bridge::{Bridge, BridgeMessage, Delivery, RunningRead, SubmitError};
 use crate::model::action::{Outcome, Request, UndoRequest};
 use crate::model::device::{DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails};
 use crate::model::history::History;
@@ -24,6 +25,8 @@ pub struct Session {
     /// differs from it.
     configuration: Configuration,
     models: Vec<DeviceModel>,
+    /// The overview page on its way, by device name.
+    overview_reads: BTreeMap<String, RunningRead>,
 }
 
 /// A device's name before and after a rename.
@@ -47,6 +50,7 @@ impl Session {
             bridge,
             configuration,
             models,
+            overview_reads: BTreeMap::new(),
         }
     }
 
@@ -371,8 +375,12 @@ impl Session {
     }
 
     fn ask_for_overview_page(&mut self, device: &str, read: OverviewRead) {
-        let Err(error) = self.bridge.read_overview(device, read) else {
-            return;
+        let error = match self.bridge.read_overview(device, read) {
+            Ok(running) => {
+                self.overview_reads.insert(device.to_owned(), running);
+                return;
+            }
+            Err(error) => error,
         };
         tracing::warn!(%device, ?error, "overview read not handed to the bridge");
         // The bridge takes no further page either.
@@ -384,9 +392,10 @@ impl Session {
         }
     }
 
-    /// The overview window closed: the remaining pages are not read, and a late answer is
-    /// dropped.
+    /// The overview window closed: the page on its way and the remaining ones are not read, and
+    /// a late answer is dropped.
     pub fn close_overview(&mut self, device: &str) {
+        self.overview_reads.remove(device);
         if let Some(model) = model_named(&mut self.models, device) {
             model.setup_overview.close();
         }
@@ -643,7 +652,7 @@ fn change_library(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
@@ -1414,6 +1423,7 @@ Connection: close
             bridge,
             configuration: Configuration { devices: vec![] },
             models: vec![DeviceModel::from_snapshot("Ghost", snapshot)],
+            overview_reads: BTreeMap::new(),
         };
         let action = Action::ZonePower {
             zone: Zone::Main,

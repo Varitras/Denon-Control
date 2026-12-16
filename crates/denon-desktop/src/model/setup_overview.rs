@@ -70,12 +70,21 @@ pub enum SectionState {
     Failed,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PageState {
     NotRead,
     Reading,
-    Read(OverviewPage),
+    Read,
     Failed,
+}
+
+#[derive(Clone, Debug)]
+struct AreaPage {
+    area: OverviewArea,
+    /// How far the current round is with it.
+    state: PageState,
+    /// What was last read of it, also in an earlier round.
+    content: Option<OverviewPage>,
 }
 
 /// A page to ask the receiver for, and the round of reads it belongs to.
@@ -90,18 +99,23 @@ pub struct SetupOverview {
     /// Counts on when the window closes and opens, so a late answer fits no later round.
     round: u64,
     /// Empty while the window is closed.
-    pages: Vec<(OverviewArea, PageState)>,
+    pages: Vec<AreaPage>,
     web_control_unreachable: bool,
 }
 
 impl SetupOverview {
-    /// Starts reading every page anew; returns the first one to ask for, or `None` while the
-    /// receiver cannot be read.
+    /// Starts reading every page anew; what was read before stays until its new page arrives.
+    /// Returns the first one to ask for, or `None` while the receiver cannot be read.
     pub fn start(&mut self, can_read: bool) -> Option<OverviewRead> {
         self.round += 1;
         self.web_control_unreachable = false;
+        let mut earlier = std::mem::take(&mut self.pages).into_iter();
         self.pages = OverviewArea::ALL
-            .map(|area| (area, PageState::NotRead))
+            .map(|area| AreaPage {
+                area,
+                state: PageState::NotRead,
+                content: earlier.next().and_then(|page| page.content),
+            })
             .to_vec();
         self.next(can_read)
     }
@@ -117,23 +131,23 @@ impl SetupOverview {
         if read.round != self.round {
             return None;
         }
-        let nothing_read = !self
-            .pages
-            .iter()
-            .any(|(_, state)| matches!(state, PageState::Read(_)));
-        let (_, state) = self.pages.iter_mut().find(|(area, _)| *area == read.area)?;
+        let nothing_read = !self.pages.iter().any(|page| page.state == PageState::Read);
+        let page = self.pages.iter_mut().find(|page| page.area == read.area)?;
         match result {
-            Ok(page) => *state = PageState::Read(page),
+            Ok(content) => {
+                page.state = PageState::Read;
+                page.content = Some(content);
+            }
             // The receiver went away under the read: the page did not fail, it is still to come.
-            Err(_) if !can_read => *state = PageState::NotRead,
+            Err(_) if !can_read => page.state = PageState::NotRead,
             // Without one answer so far, Web Control was not found or does not answer: each
             // further page would wait for its time limit for nothing.
             Err(Error::Connection(_)) if nothing_read => {
-                *state = PageState::NotRead;
+                page.state = PageState::NotRead;
                 self.web_control_unreachable = true;
                 return None;
             }
-            Err(_) => *state = PageState::Failed,
+            Err(_) => page.state = PageState::Failed,
         }
         self.next(can_read)
     }
@@ -149,21 +163,21 @@ impl SetupOverview {
         if !can_read {
             return None;
         }
-        let (area, state) = self
+        let page = self
             .pages
             .iter_mut()
-            .find(|(_, state)| matches!(state, PageState::NotRead))?;
-        *state = PageState::Reading;
+            .find(|page| page.state == PageState::NotRead)?;
+        page.state = PageState::Reading;
         Some(OverviewRead {
             round: self.round,
-            area: *area,
+            area: page.area,
         })
     }
 
     pub fn is_reading(&self) -> bool {
         self.pages
             .iter()
-            .any(|(_, state)| matches!(state, PageState::Reading))
+            .any(|page| page.state == PageState::Reading)
     }
 
     /// How many sections are no longer read or waited for.
@@ -190,12 +204,12 @@ impl SetupOverview {
         if self.pages.is_empty() {
             return SectionState::Reading;
         }
-        let holds = |wanted: fn(&PageState) -> bool| self.states(section).any(wanted);
-        let waits = holds(|state| matches!(state, PageState::NotRead));
-        if holds(|state| matches!(state, PageState::Reading)) || (waits && self.is_reading()) {
+        let holds = |wanted: PageState| self.pages_of(section).any(|page| page.state == wanted);
+        let waits = holds(PageState::NotRead);
+        if holds(PageState::Reading) || (waits && self.is_reading()) {
             return SectionState::Reading;
         }
-        if holds(|state| matches!(state, PageState::Failed)) {
+        if holds(PageState::Failed) {
             return SectionState::Failed;
         }
         if waits {
@@ -212,18 +226,23 @@ impl SetupOverview {
         cards(self.read_pages(section), &sources)
     }
 
-    fn read_pages(&self, section: OverviewSection) -> impl Iterator<Item = &OverviewPage> {
-        self.states(section).filter_map(|state| match state {
-            PageState::Read(page) => Some(page),
-            PageState::NotRead | PageState::Reading | PageState::Failed => None,
-        })
+    /// Values of `section` are from an earlier round, and no new ones are on their way.
+    pub fn shows_earlier_values(&self, section: OverviewSection) -> bool {
+        let is_earlier = |page: &AreaPage| page.content.is_some() && page.state != PageState::Read;
+        self.section_state(section) != SectionState::Reading
+            && self.pages_of(section).any(is_earlier)
     }
 
-    fn states(&self, section: OverviewSection) -> impl Iterator<Item = &PageState> {
+    fn read_pages(&self, section: OverviewSection) -> impl Iterator<Item = &OverviewPage> {
+        self.pages_of(section)
+            .filter_map(|page| page.content.as_ref())
+    }
+
+    fn pages_of(&self, section: OverviewSection) -> impl Iterator<Item = &AreaPage> {
+        let areas = section.areas();
         self.pages
             .iter()
-            .filter(move |(area, _)| section.areas().contains(area))
-            .map(|(_, state)| state)
+            .filter(move |page| areas.contains(&page.area))
     }
 }
 
