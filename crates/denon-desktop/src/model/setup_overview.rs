@@ -326,13 +326,29 @@ mod tests {
         }
     }
 
+    /// They take the receiver longer than all other pages together, so everything else is
+    /// there meanwhile.
+    #[test]
+    fn the_speakers_are_read_last() {
+        let (overview, _) = read_until(OverviewArea::Speakers);
+        for section in OverviewSection::ALL {
+            let is_last = section == OverviewSection::Speakers;
+            let expected = if is_last {
+                SectionState::Reading
+            } else {
+                SectionState::Read
+            };
+            assert_eq!(overview.section_state(section), expected, "{section:?}");
+        }
+    }
+
     #[test]
     fn a_failed_page_does_not_stop_the_next_one() {
-        let (mut overview, read) = read_until(OverviewArea::Speakers);
+        let (mut overview, read) = read_until(OverviewArea::Inputs);
         let next = overview.answer(read, Err(unreachable()), true);
         assert_eq!(next.map(|read| read.area), Some(OverviewArea::Network));
         assert_eq!(
-            overview.section_state(OverviewSection::Speakers),
+            overview.section_state(OverviewSection::Inputs),
             SectionState::Failed
         );
         assert!(!overview.web_control_unreachable());
@@ -373,7 +389,7 @@ mod tests {
 
     #[test]
     fn a_lost_connection_keeps_what_was_read() {
-        let (mut overview, read) = read_until(OverviewArea::Speakers);
+        let (mut overview, read) = read_until(OverviewArea::Network);
         assert_eq!(overview.answer(read, Err(unreachable()), false), None);
         assert!(!overview.is_reading());
         assert!(!cards_of(&overview, OverviewSection::Inputs).is_empty());
@@ -416,7 +432,7 @@ mod tests {
     }
 
     fn all_read() -> SetupOverview {
-        let (mut overview, last) = read_until(OverviewArea::Advanced);
+        let (mut overview, last) = read_until(OverviewArea::Speakers);
         assert_eq!(overview.answer(last, Ok(page("Old")), true), None);
         overview
     }

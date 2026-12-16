@@ -909,10 +909,10 @@ mod tests {
     /// The reads of one receiver wait for each other, and the speakers take it seconds.
     #[tokio::test]
     async fn closing_the_overview_lets_the_next_read_go_at_once() {
-        const SLOW_PAGE: Duration = Duration::from_secs(9);
+        const SLOW_PAGE: Duration = Duration::from_secs(20);
         const LONG_BEFORE_IT: Duration = Duration::from_secs(5);
         const ON_ITS_WAY: Duration = Duration::from_millis(500);
-        const SECTIONS_BEFORE: usize = 3;
+        const SECTIONS_BEFORE: usize = 6;
         let mut fixture = Fixture::online().await;
         let (name, kind) = OverviewArea::Speakers.page();
         fixture

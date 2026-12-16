@@ -59,6 +59,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Over the time limit of an ordinary Web Control read, and what the speaker overview took on
 /// the X3800H (4.8 s, 2026-12-15).
 const SLOW_PAGE: Duration = Duration::from_millis(4800);
+const SPEAKERS_WITH_DIRAC_FILTERS: Duration = Duration::from_millis(11_900);
 
 fn device(receiver: &SimulatedReceiver, web_control_url: Option<String>) -> DeviceConfiguration {
     DeviceConfiguration {
@@ -615,12 +616,13 @@ async fn every_overview_page_is_read_once_and_only_when_asked() {
     }
 }
 
-/// The receiver takes about five seconds for its speaker overview, longer than any other page.
+/// With the filters of two Dirac slots and one the receiver took 11.9 s for its speaker overview
+/// (measured 2026-12-16), so it never showed.
 #[tokio::test]
 async fn the_slow_speaker_overview_is_waited_for() {
     let (receiver, handle, _events) = start_online(SimulatorProfile::X3800h, None).await;
     let (name, kind) = OverviewArea::Speakers.page();
-    receiver.delay_ajax_page(name, &kind.to_string(), SLOW_PAGE);
+    receiver.delay_ajax_page(name, &kind.to_string(), SPEAKERS_WITH_DIRAC_FILTERS);
     let page = handle.read_overview(OverviewArea::Speakers).await;
     assert!(page.is_ok(), "{page:?}");
 }

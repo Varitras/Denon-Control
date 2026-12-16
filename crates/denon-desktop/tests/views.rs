@@ -13951,9 +13951,13 @@ fn overview_opens_from_the_header_and_asks_for_a_read() {
 
 #[test]
 fn overview_shows_the_read_areas_while_the_others_are_read() {
-    let mut harness = overview_harness(with_overview(Some(OverviewArea::Speakers)));
+    let mut harness = overview_harness(with_overview(Some(OverviewArea::Network)));
     let progress = format!("{} 3/7", english(Text::OverviewReading));
     assert!(harness.query_by_label(&progress).is_some());
+    choose_section(&mut harness, "Network, reading");
+    let reading = harness.query_by_label(english(Text::OverviewReading));
+    assert!(reading.is_some());
+    choose_section(&mut harness, "Audio");
     for shown in [
         "Levels",
         "Limit",
@@ -13966,11 +13970,8 @@ fn overview_shows_the_read_areas_while_the_others_are_read() {
         assert!(found.is_some(), "{shown}");
     }
     choose_section(&mut harness, "Speakers, reading");
-    assert!(
-        harness
-            .query_by_label(english(Text::OverviewReading))
-            .is_some()
-    );
+    let takes_long = harness.query_by_label(english(Text::OverviewReadingSpeakers));
+    assert!(takes_long.is_some());
     assert!(harness.query_by_label("Limit").is_none());
 }
 
