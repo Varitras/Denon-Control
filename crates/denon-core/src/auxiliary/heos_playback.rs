@@ -191,6 +191,11 @@ async fn read_queue_pages(
     }
 }
 
+/// HEOS counts entries, but none of them came with its qid.
+fn lists_only_unusable(playback: &HeosPlayback) -> bool {
+    playback.queue_complete && playback.queue.is_empty() && playback.queue_count > 0
+}
+
 /// Only removing, moving and clearing change the queue; playing an entry and saving the queue
 /// leave it as it is (playing raised no `player_queue_changed` on the X3800H, 2026-12-06).
 fn changes_queue(command: &QueueCommand) -> bool {
@@ -600,7 +605,7 @@ impl Auxiliary {
     }
 
     /// A stale queue is read again from its start instead: a page appended to it would mix
-    /// two orders.
+    /// two orders. So is one read to its end without a usable entry: no page follows it.
     async fn extend_followed_queue(
         &self,
         link: &mut HeosLink,
@@ -608,7 +613,7 @@ impl Auxiliary {
         updates: &mpsc::Sender<HeosUpdate>,
     ) -> Result<u64, Error> {
         let turn = self.take_turn_after_events(link, followed, updates).await?;
-        if followed.playback.queue_stale {
+        if followed.playback.queue_stale || lists_only_unusable(&followed.playback) {
             drop(turn);
             let caused = self.reread_queue(link, followed).await?;
             publish(updates, caused).await;

@@ -67,8 +67,8 @@ pub fn show<'a>(
     if let Some(reason) = model.unavailable_reason() {
         notice_line(ui, tr(view.language, reason));
     }
-    if let Some(notice) = model.notice() {
-        notice_line(ui, tr(view.language, notice.text()));
+    if let Some(notice) = model.notice_text() {
+        notice_line(ui, tr(view.language, notice));
     }
     let now = dashboard_layout(model);
     // Customising works on what applies now; the greyed-out extras are only for reading.

@@ -103,7 +103,7 @@ impl Notice {
             Self::Refused(Refusal::Unsupported) => Text::NoticeUnsupported,
             Self::Refused(Refusal::SignedOut) => Text::SignInHeos,
             Self::Refused(Refusal::FavouriteMoved) => Text::NoticeFavouriteMoved,
-            Self::Refused(Refusal::QueueChanged) => Text::QueueStale,
+            Self::Refused(Refusal::QueueChanged) => Text::QueueChanged,
             Self::Refused(Refusal::Zone2Off) => Text::HistoryReasonZone2Off,
             Self::Refused(Refusal::Other) => Text::NoticeFailed,
             Self::Unconfirmed => Text::ReceiverDidNotConfirm,
@@ -980,6 +980,17 @@ impl DeviceModel {
 
     pub fn notice(&self) -> Option<&Notice> {
         self.notice.as_ref()
+    }
+
+    /// The notice's message. After a refused queue edit the title is only chosen again once the
+    /// list shown is current; until then it has to be read.
+    pub fn notice_text(&self) -> Option<Text> {
+        let notice = self.notice()?;
+        let queue_changed = *notice == Notice::Refused(Refusal::QueueChanged);
+        if queue_changed && self.queue_stale() {
+            return Some(Text::QueueStale);
+        }
+        Some(notice.text())
     }
 
     /// The changes of this session.

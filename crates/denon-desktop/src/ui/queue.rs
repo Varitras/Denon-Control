@@ -61,11 +61,14 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut 
             read_again(ui, Text::QueueStale, loading, language, actions);
         }
         list(ui, model, &view, loading, language, actions);
+        if view.next_page_unread {
+            read_again(ui, Text::QueuePageUnread, loading, language, actions);
+        }
     });
 }
 
 /// The entries read so far may all have come without their qid; the queue is empty only when
-/// nothing follows them.
+/// HEOS counts none.
 fn without_rows(
     ui: &mut Ui,
     view: &QueueView,
@@ -73,9 +76,13 @@ fn without_rows(
     language: Language,
     actions: &mut Vec<Action>,
 ) {
-    let more_follows = view.count > 0 && (view.can_load_more || loading);
-    if !more_follows {
+    if view.count == 0 {
         ui.label(tr(language, Text::QueueEmpty));
+        return;
+    }
+    let more_follows = view.can_load_more || loading;
+    if !more_follows {
+        read_again(ui, Text::QueueUnreadable, loading, language, actions);
         return;
     }
     ui.label(tr(language, Text::LibraryReading));
