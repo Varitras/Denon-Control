@@ -2061,6 +2061,30 @@ fn sound_mode_shows_the_active_menu_name() {
     );
 }
 
+/// The menu shown is the old source's until the new one's arrived. The fixed list names modes
+/// every source takes, so it stays usable.
+#[test]
+fn the_sound_mode_menu_is_greyed_while_the_source_is_switched() {
+    let label = english(Text::SoundMode);
+    let is_greyed = |model: DeviceModel| {
+        harness(vec![model], WIDE)
+            .get_all_by_role(Role::ComboBox)
+            .map(|node| node.accesskit_node())
+            .find(|node| node.label().is_some_and(|text| text == label))
+            .expect("sound mode drop-down")
+            .is_disabled()
+    };
+    let switching = |mut model: DeviceModel| {
+        let source = Action::Source("TV".to_owned());
+        let outcome = model.submit(&source, Origin::Click, 0.0, CLOCK, false);
+        assert!(outcome.request().is_some(), "{outcome:?}");
+        model
+    };
+    assert!(!is_greyed(with_sound_mode_menu()));
+    assert!(is_greyed(switching(with_sound_mode_menu())));
+    assert!(!is_greyed(switching(living_room())));
+}
+
 #[test]
 fn category_button_changes_list_without_command() {
     let mut harness = harness(vec![with_sound_mode_menu()], WIDE);

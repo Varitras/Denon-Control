@@ -6926,6 +6926,88 @@ mod tests {
         assert!(matches!(planned, UndoPlan::Send(_)), "{planned:?}");
     }
 
+    fn movie_entry(name: &str) -> Action {
+        Action::SoundModeEntry {
+            category: KnownSoundModeCategory::Movie,
+            name: name.to_owned(),
+        }
+    }
+
+    /// The menu still named the old source's active entry: chosen then, nothing was sent, and the
+    /// new source kept its own mode.
+    #[test]
+    fn a_menu_entry_waits_for_an_own_command_that_may_switch_the_source() {
+        for action in [
+            Action::Source("BD".to_owned()),
+            Action::QuickSelect(1),
+            zone_off(Zone::Main),
+            Action::SystemPower { on: false },
+            switch_to_net(),
+        ] {
+            let mut model = model_with_menu();
+            let request = request_of(&mut model, &action, 3.0);
+            for name in ["Multi Ch In", "Mono Movie"] {
+                let early = model.submit(&movie_entry(name), Origin::Click, 3.1, CLOCK, false);
+                assert_eq!(early, Outcome::Dropped, "{name} during {action:?}");
+            }
+            model.on_result(request, Err(Error::Shutdown));
+            let after = movie_entry("Mono Movie");
+            let after = model.submit(&after, Origin::Click, 3.2, CLOCK, false);
+            assert!(after.request().is_some(), "{action:?} ended: {after:?}");
+        }
+    }
+
+    /// The new source's menu may come after the source as well.
+    #[test]
+    fn a_menu_entry_waits_right_after_the_source_changed() {
+        let mut model = source_changed(false);
+        model.state.audio.sound_mode_menu = Some(pcm_menu("MOV", "Multi Ch In"));
+        let choice = movie_entry("Multi Ch In");
+        let early = model.submit(&choice, Origin::Click, 2.1, CLOCK, false);
+        assert_eq!(early, Outcome::Dropped);
+        let deadline = model.next_deadline().expect("a tick is due");
+        model.tick(deadline, false);
+        let choice = movie_entry("Mono Movie");
+        let later = model.submit(&choice, Origin::Click, deadline, CLOCK, false);
+        assert!(later.request().is_some(), "{later:?}");
+    }
+
+    /// An undo through the menu is held like a click, but not lost: it goes out after the wait.
+    #[test]
+    fn an_undo_through_the_menu_waits_for_a_source_switch() {
+        let mut model = model_with_menu();
+        model.state.main.source = tv();
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::MultiChIn));
+        let entry = confirm(&mut model, &Action::SoundMode(KnownSoundMode::Stereo), 1.0);
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        model.state.audio.sound_mode_menu = Some(pcm_menu("MOV", "Stereo"));
+        let undo = vec![movie_entry("Multi Ch In")];
+        assert_eq!(plan(&model, entry, true), UndoPlan::Send(undo.clone()));
+        let decided = model.undo_decided(entry);
+
+        let request = send(&mut model, &Action::Source("BD".to_owned()), 3.0);
+        assert_waits(&model, entry, "source switch under way");
+        let held = model.start_undo(entry, undo.clone(), decided.clone(), 3.1, CLOCK, false);
+        assert_eq!(held, None);
+        assert_eq!(model.take_paused_undos(), [entry]);
+        model.on_result(request, Ok(()));
+        report_source(&mut model, blu_ray());
+        model.tick(3.5, false);
+        assert_waits(&model, entry, "source just changed");
+        let held = model.start_undo(entry, undo.clone(), decided.clone(), 3.6, CLOCK, false);
+        assert_eq!(held, None);
+        assert_eq!(model.take_paused_undos(), [entry]);
+
+        let deadline = model.next_deadline().expect("a tick is due");
+        model.tick(deadline, false);
+        assert_eq!(plan(&model, entry, true), UndoPlan::Send(undo.clone()));
+        let sent = model.start_undo(entry, undo, decided, deadline, CLOCK, false);
+        assert!(
+            matches!(sent, Some(Outcome::SelectSoundModeEntry { .. })),
+            "{sent:?}"
+        );
+    }
+
     /// Pressed right after a click, Ctrl+Z took back an older, unrelated change.
     #[test]
     fn ctrl_z_waits_while_a_change_is_unanswered() {
