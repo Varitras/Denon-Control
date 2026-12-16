@@ -261,7 +261,7 @@ async fn quick_slot_out_of_range_is_refused_before_sending() {
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
     let result = run_in(environment, &["quick", "9"]).await;
     assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
-    assert!(result.stderr.contains("out of range"), "{}", result.stderr);
+    assert!(result.stderr.contains("1..=5"), "{}", result.stderr);
     assert!(
         !sent_lines(&receivers[0])
             .iter()
