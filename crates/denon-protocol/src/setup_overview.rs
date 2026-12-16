@@ -187,11 +187,13 @@ fn entry(element: &XmlElement) -> OverviewEntry {
     }
 }
 
-/// The receiver puts some headings in square brackets (`[ECO-Modus]`, `[ Verbindung ]`).
+/// The receiver puts some headings in square brackets (`[ECO-Modus]`, `[ Verbindung ]`) and pads
+/// the name of a Dirac filter inside a title with spaces.
 fn unbracketed(title: &str) -> String {
     let title = title.trim();
     let inner = title
         .strip_prefix('[')
         .and_then(|title| title.strip_suffix(']'));
-    inner.unwrap_or(title).trim().to_owned()
+    let words: Vec<&str> = inner.unwrap_or(title).split_whitespace().collect();
+    words.join(" ")
 }
