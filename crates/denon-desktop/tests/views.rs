@@ -5996,6 +5996,54 @@ fn dragging_a_row_below_the_next_reorders_it() {
     assert!(top_of(&harness, english(Text::SubwooferMode)) > top_of(&harness, english(Text::Lfe)));
 }
 
+/// Released over the list of parts, a dragged part moved in the card hidden behind it.
+#[test]
+fn a_part_released_over_the_chooser_stays_where_it_is() {
+    let mut harness = harness_on(Text::TabSound, vec![living_room()], SMALLEST_WINDOW);
+    start_customising(&mut harness);
+    open_chooser(&mut harness);
+    let from = centre_of_handle(&harness, english(Text::SubwooferMode));
+    let covered = centre_of_handle(&harness, english(Text::Lfe)).y + 8.0;
+    let chooser = rect_of(&harness, english(Text::Search));
+    drag(&mut harness, from, Pos2::new(chooser.center().x, covered));
+    assert_eq!(
+        stored_order(&harness, "section.sound"),
+        Vec::<String>::new()
+    );
+}
+
+/// A wheel movement glides to its end over several frames.
+const SCROLL_FRAMES: usize = 60;
+
+/// Released over the header, a part moved behind a row that was scrolled out of sight there.
+#[test]
+fn a_part_released_over_the_header_stays_where_it_is() {
+    let mut harness = harness_on(Text::TabSound, vec![living_room()], SMALLEST_WINDOW);
+    start_customising(&mut harness);
+    let tabs = harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabSound))
+        .rect();
+    // As far as brings the first row level with the tab row.
+    let mode = centre_of_handle(&harness, english(Text::SoundMode));
+    harness.hover_at(mode);
+    harness.event(eframe::egui::Event::MouseWheel {
+        unit: eframe::egui::MouseWheelUnit::Point,
+        delta: Vec2::new(0.0, tabs.center().y - mode.y),
+        phase: eframe::egui::TouchPhase::Move,
+        modifiers: eframe::egui::Modifiers::NONE,
+        source: eframe::egui::MouseWheelSource::Unknown,
+    });
+    harness.run_steps(SCROLL_FRAMES);
+    let hidden = centre_of_handle(&harness, english(Text::SoundMode));
+    assert!((hidden.y - tabs.center().y).abs() < 8.0, "{hidden} {tabs}");
+    let from = centre_of_handle(&harness, english(Text::SubwooferMode));
+    drag(&mut harness, from, Pos2::new(from.x + 100.0, hidden.y));
+    assert_eq!(
+        stored_order(&harness, "section.sound"),
+        Vec::<String>::new()
+    );
+}
+
 #[test]
 fn dragging_a_row_onto_another_card_does_nothing() {
     let mut harness = harness_for(playing_state());
@@ -7783,6 +7831,63 @@ fn narrow_chooser() -> Harness<'static, Fixture> {
     harness
 }
 
+/// A part the receiver does not offer now was stored, but its entry stayed as it was: nothing
+/// showed that the click had worked.
+#[test]
+fn a_part_not_offered_now_gets_its_tick_when_added() {
+    for tab in [Text::TabListen, Text::TabHome] {
+        let mut harness = harness_on(tab, vec![living_room()], SMALLEST_WINDOW);
+        start_customising(&mut harness);
+        open_chooser(&mut harness);
+        search_parts(&mut harness, &english(Text::BassSync).to_lowercase());
+        let entry = |harness: &Harness<'_, Fixture>| {
+            let node = harness
+                .get_all_by_role(Role::Button)
+                .find(|node| {
+                    let label = node.accesskit_node().label().unwrap_or_default();
+                    label.ends_with(&format!("› {}", english(Text::BassSync)))
+                })
+                .expect("the entry");
+            let data = node.accesskit_node();
+            (node.rect(), data.is_disabled(), data.description())
+        };
+        let (place, disabled, _) = entry(&harness);
+        assert!(!disabled);
+        harness.hover_at(place.center());
+        harness.run_steps(2);
+        harness.drag_at(place.center());
+        harness.drop_at(place.center());
+        harness.run_steps(SETTLE_FRAMES);
+        let (_, disabled, state) = entry(&harness);
+        assert!(disabled, "{tab:?}");
+        let state = state.expect("a state");
+        for text in [Text::Present, Text::NotAvailableNow] {
+            assert!(state.contains(english(text)), "{tab:?}: {state}");
+        }
+    }
+}
+
+/// A search from before hid nearly every part when the list was opened again.
+#[test]
+fn the_list_of_parts_opens_without_the_last_search() {
+    let mut harness = narrow_chooser();
+    search_parts(&mut harness, "bass");
+    let lfe = entry_label(&sound_group(), english(Text::Lfe));
+    assert!(!is_listed(&harness, &lfe));
+    harness.get_by_label(english(Text::Close)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    open_chooser(&mut harness);
+    assert!(is_listed(&harness, &lfe), "opened again");
+
+    let mut harness = harness_for_on(Text::TabListen, playing_state());
+    start_customising(&mut harness);
+    search_parts(&mut harness, "bass");
+    harness.get_by_label(english(Text::CustomiseDone)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    start_customising(&mut harness);
+    assert!(is_listed(&harness, &lfe), "customised again");
+}
+
 /// In a narrow window the list stood below the tab, out of sight.
 #[test]
 fn a_narrow_window_adds_parts_from_a_chooser_that_stays_open() {
@@ -7975,6 +8080,47 @@ fn the_add_button_fits_the_smallest_window() {
                 );
             }
         }
+    }
+}
+
+/// Zoomed in, the remote button left the window and others lay over the receiver's name; what
+/// has no room there is in the device menu.
+#[test]
+fn the_customise_header_fits_the_smallest_window_zoomed_in() {
+    for language in Language::ALL {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        std::fs::write(
+            folder.path().join("denon-desktop.state.toml"),
+            RECEIVER_TABS_STATE,
+        )
+        .expect("write");
+        let size = SMALLEST_WINDOW_ZOOMED;
+        let mut harness = harness_in(vec![living_room()], language, size, folder.path());
+        harness.get_by_label(tr(language, Text::Customise)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let tab = harness.get_by_label(LIVING_ROOM).rect();
+        let button = |harness: &Harness<'_, Fixture>, text: Text| {
+            harness
+                .get_by_role_and_label(Role::Button, tr(language, text))
+                .rect()
+        };
+        for text in [Text::AddParts, Text::RemoteTitle, Text::DeviceMenu] {
+            let place = button(&harness, text);
+            assert!(
+                place.left() >= tab.right(),
+                "{language:?} {text:?} {place} {tab}"
+            );
+        }
+        let menu = button(&harness, Text::DeviceMenu).center();
+        harness.hover_at(menu);
+        harness.drag_at(menu);
+        harness.drop_at(menu);
+        harness.run_steps(SETTLE_FRAMES);
+        let reset = tr(language, Text::CustomiseDefault);
+        harness.get_by_role_and_label(Role::Button, reset).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let question = tr(language, Text::CustomiseDefaultQuestion);
+        assert!(harness.query_by_label(question).is_some(), "{language:?}");
     }
 }
 
@@ -9116,6 +9262,8 @@ fn with_three_columns() -> DeviceModel {
 
 /// The smallest window the app allows.
 const SMALLEST_WINDOW: Vec2 = Vec2::new(640.0, 480.0);
+/// The smallest window at the largest zoom.
+const SMALLEST_WINDOW_ZOOMED: Vec2 = Vec2::new(427.0, 320.0);
 
 /// At the smallest window a note on a row was drawn past the right edge, and the table could
 /// not be scrolled sideways to the last column.
@@ -13889,6 +14037,32 @@ fn overview_fits_the_smallest_window() {
             let last = harness.get_by_label("Speaker preset 4").rect();
             assert!(last.left() > SMALLEST_WINDOW.x / 2.0, "{case}: {last:?}");
         }
+    }
+}
+
+/// Zoomed in, the German title ran under the search field.
+#[test]
+fn overview_title_ends_before_the_search_zoomed_in() {
+    for language in Language::ALL {
+        let mut model = living_room();
+        read_overview(&mut model, None);
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let size = SMALLEST_WINDOW_ZOOMED;
+        let mut harness = harness_in(vec![model], language, size, folder.path());
+        harness.get_by_label(tr(language, Text::DeviceMenu)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let open = tr(language, Text::OverviewOpen);
+        harness.get_by_label(open).click();
+        harness.run_steps(SETTLE_FRAMES);
+        let title = harness
+            .get_by_label(tr(language, Text::OverviewTitle))
+            .rect();
+        let name = tr(language, Text::OverviewSearch);
+        let search = harness.get_by_role_and_label(Role::TextInput, name).rect();
+        assert!(
+            title.right() <= search.left(),
+            "{language:?} {title} {search}"
+        );
     }
 }
 

@@ -296,6 +296,37 @@ fn the_reset_of_the_looks_keeps_the_general_settings() {
     }
 }
 
+/// Reached with Tab, a colour did not show that it has the keyboard.
+#[test]
+fn a_focused_colour_shows_the_focus_ring() {
+    let mut harness = dialog_in(
+        README_WINDOW,
+        view(Language::English, Appearance::default()),
+    );
+    click(&mut harness, Role::Tab, Text::Colours);
+    let frames = |harness: &Harness<'_, Dialog>, around: Rect| {
+        harness
+            .output()
+            .shapes
+            .iter()
+            .filter(|clipped| match &clipped.shape {
+                Shape::Rect(shape) => {
+                    shape.stroke.width > 1.0
+                        && shape.rect.contains_rect(around)
+                        && around.expand(4.0).contains_rect(shape.rect)
+                }
+                _ => false,
+            })
+            .count()
+    };
+    let name = english(Text::ColourWarning);
+    let swatch = harness.get_by_role_and_label(Role::ColorWell, name).rect();
+    assert_eq!(frames(&harness, swatch), 0);
+    harness.get_by_role_and_label(Role::ColorWell, name).focus();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(frames(&harness, swatch), 1);
+}
+
 /// The last swatch of the list.
 fn last_swatch(harness: &Harness<'_, Dialog>) -> Rect {
     let label = format!(

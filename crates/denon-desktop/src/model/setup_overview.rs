@@ -345,6 +345,17 @@ mod tests {
         assert!(!overview.web_control_unreachable());
     }
 
+    /// Web Control answered, if only to say that it lacks the page: a later page that takes too
+    /// long does not make it unreachable.
+    #[test]
+    fn a_page_without_an_answer_after_a_missing_one_does_not_stop_the_reads() {
+        let (mut overview, read) = read_until(OverviewArea::Audio);
+        let read = overview.answer(read, Err(missing()), true).expect("video");
+        let next = overview.answer(read, Err(unreachable()), true);
+        assert_eq!(next.map(|read| read.area), Some(OverviewArea::Inputs));
+        assert!(!overview.web_control_unreachable());
+    }
+
     #[test]
     fn without_web_control_only_the_first_page_is_tried() {
         let (mut overview, read) = read_until(OverviewArea::Audio);
