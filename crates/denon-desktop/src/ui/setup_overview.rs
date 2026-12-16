@@ -174,28 +174,27 @@ fn sections(ui: &mut Ui, language: Language, model: &DeviceModel, window: &mut O
     });
 }
 
-/// What the list shows behind an area's name.
+/// What the list shows behind an area's name: how its read went, and during a search how many
+/// settings match. The count never takes the place of a failure: what could not be read was not
+/// searched either.
 #[derive(Clone, Copy)]
-enum Mark {
-    None,
-    Reading,
-    Failed,
-    /// How many settings match the search.
-    Found(usize),
+struct Mark {
+    state: SectionState,
+    found: Option<usize>,
 }
 
 fn mark(model: &DeviceModel, section: OverviewSection, query: &str, language: Language) -> Mark {
-    let overview = &model.setup_overview;
-    let state = overview.section_state(section);
-    let was_read = state != SectionState::NotRead || overview.shows_earlier_values(section);
-    match state {
-        SectionState::Reading => Mark::Reading,
-        _ if was_read && !query.is_empty() => {
-            let found = found(&model.overview_cards(section), query, language);
-            Mark::Found(found.iter().map(Card::found).sum())
-        }
-        SectionState::Failed => Mark::Failed,
-        SectionState::Read | SectionState::NotRead => Mark::None,
+    let state = model.setup_overview.section_state(section);
+    let can_search = !query.is_empty() && state != SectionState::Reading;
+    let searched = can_search
+        .then(|| model.overview_cards(section))
+        .filter(|cards| state == SectionState::Read || !cards.is_empty());
+    Mark {
+        state,
+        found: searched.map(|cards| {
+            let hits = found(&cards, query, language);
+            hits.iter().map(Card::found).sum()
+        }),
     }
 }
 
@@ -216,13 +215,24 @@ pub(super) fn title_text(title: &Title, language: Language) -> &str {
 
 /// The area's name with its mark, for a screen reader.
 fn spoken(language: Language, name: &str, mark: Mark) -> String {
-    match mark {
-        Mark::None => name.to_owned(),
-        Mark::Reading => format!("{name}, {}", tr(language, Text::OverviewMarkReading)),
-        Mark::Failed => format!("{name}, {}", tr(language, Text::OverviewMarkFailed)),
-        Mark::Found(1) => format!("{name}, 1 {}", tr(language, Text::OverviewMatch)),
-        Mark::Found(count) => format!("{name}, {count} {}", tr(language, Text::OverviewMatches)),
-    }
+    let state = match mark.state {
+        SectionState::Reading => Some(tr(language, Text::OverviewMarkReading).to_owned()),
+        SectionState::Failed => Some(tr(language, Text::OverviewMarkFailed).to_owned()),
+        SectionState::Read | SectionState::NotRead => None,
+    };
+    let hits = mark.found.map(|count| {
+        let noun = if count == 1 {
+            Text::OverviewMatch
+        } else {
+            Text::OverviewMatches
+        };
+        format!("{count} {}", tr(language, noun))
+    });
+    let parts: Vec<String> = std::iter::once(name.to_owned())
+        .chain(state)
+        .chain(hits)
+        .collect();
+    parts.join(", ")
 }
 
 /// One area in the list, like a choice in a drop-down: the chosen one filled. Returns whether
@@ -248,7 +258,8 @@ fn section_entry(
     };
     let radius = f32::from(RADIUS_SMALL);
     ui.painter().rect_filled(rect, radius, fill);
-    let nothing_found = matches!(mark, Mark::Found(0));
+    let has_failed = mark.state == SectionState::Failed;
+    let nothing_found = mark.found == Some(0) && !has_failed;
     let colour = match (selected, nothing_found) {
         (true, _) => tokens.accent_text,
         (false, true) => tokens.text_faint,
@@ -259,22 +270,27 @@ fn section_entry(
     let place = inner.left_center();
     ui.painter()
         .text(place, Align2::LEFT_CENTER, name, font.clone(), colour);
-    let paint_mark = |text: String, colour| {
-        let place = inner.right_center();
-        ui.painter()
-            .text(place, Align2::RIGHT_CENTER, text, font, colour);
-    };
-    match mark {
-        Mark::None => {}
-        Mark::Found(count) => paint_mark(count.to_string(), colour),
-        Mark::Failed if selected => paint_mark(FAILED_MARK.to_owned(), colour),
-        Mark::Failed => paint_mark(FAILED_MARK.to_owned(), tokens.warning),
-        Mark::Reading => {
-            let size = vec2(SPINNER_SIZE, SPINNER_SIZE);
-            let place = Align2::RIGHT_CENTER.align_size_within_rect(size, inner);
-            Spinner::new().color(colour).paint_at(ui, place);
-        }
+    if mark.state == SectionState::Reading {
+        let size = vec2(SPINNER_SIZE, SPINNER_SIZE);
+        let place = Align2::RIGHT_CENTER.align_size_within_rect(size, inner);
+        Spinner::new().color(colour).paint_at(ui, place);
     }
+    let failure = has_failed.then(|| FAILED_MARK.to_owned());
+    let hits = mark.found.map(|count| count.to_string());
+    let words: Vec<String> = failure.into_iter().chain(hits).collect();
+    let mark_colour = if has_failed && !selected {
+        tokens.warning
+    } else {
+        colour
+    };
+    let place = inner.right_center();
+    ui.painter().text(
+        place,
+        Align2::RIGHT_CENTER,
+        words.join(" "),
+        font,
+        mark_colour,
+    );
     if response.has_focus() {
         focus_ring(ui, rect, radius);
     }
@@ -313,7 +329,10 @@ fn section_content(
     }
     let found = found(&cards, query, language);
     if found.is_empty() {
-        ui.label(tr(language, Text::OverviewNothingFound));
+        // Otherwise the line above says what is missing: the search did not see all of it.
+        if state == SectionState::Read {
+            ui.label(tr(language, Text::OverviewNothingFound));
+        }
         return;
     }
     area_cards(ui, language, &found);
