@@ -317,6 +317,11 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
     }
 }
 
+/// Whether the receiver keeps a value of its own for `key` per main zone source.
+pub fn kept_per_source(key: &GroupKey) -> bool {
+    *key != GroupKey::Control(ControlId::Source) && moved_by(key).contains(&ControlId::Source)
+}
+
 /// Whether `action` moves other values besides its own control's; see `moved_by`.
 pub fn moves_others(action: &Action) -> bool {
     match action {

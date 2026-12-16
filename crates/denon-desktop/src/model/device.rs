@@ -24,8 +24,8 @@ use super::history::{
     is_speaker_setup, other_dirac_source, other_speaker_setup, undo_now,
 };
 use super::history_values::{
-    GroupKey, Reported, Restore, group_key, moved_by, moves_others, records, reported, restore_for,
-    sent_value, source_restore,
+    GroupKey, Reported, Restore, group_key, kept_per_source, moved_by, moves_others, records,
+    reported, restore_for, sent_value, source_restore,
 };
 use super::inputs::{FieldKey, InputValue, field_list, moved_by_write, source_row};
 use super::library::LibraryView;
@@ -56,6 +56,10 @@ const SPEAKER_PRESET: ControlId = ControlId::DeviceDetail(DeviceDetailKind::Spea
 /// may still arrive: the receiver reports it after the connector's echo (about 0.1 s later,
 /// probe 2026-12-13). A later change of that mode is someone else's.
 const OWN_WRITE_FOLLOW_UP_SECONDS: f64 = 1.0;
+/// How long after the main zone's source changed the values the receiver keeps per source may
+/// still be the old source's: its Dirac slot came up to 1.6 s after the source (recordings
+/// 2026-12-15 and 2026-12-16).
+const SOURCE_FOLLOW_UP_SECONDS: f64 = 2.5;
 
 /// How a device is shown at a glance, derived from the connection and the whole-receiver
 /// power.
@@ -183,6 +187,17 @@ struct AwaitedMove {
     until: Option<f64>,
 }
 
+/// The main zone's source changed a moment ago, whoever changed it: the values the receiver keeps
+/// per source (`kept_per_source`) may still be the ones of the source before.
+#[derive(Debug, Clone, Copy, Default)]
+struct SourceFollowUp {
+    /// Set by the first tick after the change, as events carry no time.
+    until: Option<f64>,
+    /// The new source's Dirac slot arrived. One equal to the old source's is not reported as a
+    /// change, so this may stay unset until the end.
+    dirac_reported: bool,
+}
+
 /// A value sent whose report is still to come. The core hands a result over on another path
 /// than the event with the receiver's new value, so a confirmation can arrive a frame before
 /// that report: only the report, a failure or the end of the wait for it ends the value.
@@ -292,8 +307,9 @@ pub struct DeviceModel {
     /// `volume_intent`.
     sent_volumes: BTreeMap<Zone, AwaitedReport<f32>>,
     /// The newest request of each control that moves other values too (`moves_others`), with
-    /// the value its report will show when the action tells it; see `moved_by_own_command`.
+    /// the value its report will show when the action tells it; see `may_still_move`.
     own_switches: BTreeMap<ControlId, AwaitedReport<Option<Reported>>>,
+    source_follow_up: Option<SourceFollowUp>,
     notice: Option<Notice>,
     progress_anchor: Option<ProgressAnchor>,
     last_tick: Option<f64>,
@@ -354,6 +370,7 @@ impl DeviceModel {
             throttles: BTreeMap::new(),
             sent_volumes: BTreeMap::new(),
             own_switches: BTreeMap::new(),
+            source_follow_up: None,
             notice: None,
             progress_anchor: None,
             last_tick: None,
@@ -384,11 +401,14 @@ impl DeviceModel {
 
     /// Replaces everything with a fresh snapshot; also the recovery after the event stream lagged.
     pub fn resync(&mut self, snapshot: Snapshot) {
-        self.state = snapshot.state;
+        let source_before = std::mem::replace(&mut self.state, snapshot.state)
+            .main
+            .source;
         self.capabilities = snapshot.capabilities;
         self.speaker_map_expected = snapshot.speaker_map_expected;
         self.hdmi_read = snapshot.hdmi_read;
         self.set_connection(snapshot.connection);
+        self.note_source_change(source_before.as_ref());
         self.fill_awaited_afters();
         self.file_awaited_moves();
         self.end_reported_volumes();
@@ -401,6 +421,12 @@ impl DeviceModel {
         if let Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(_))) = event {
             self.note_preset_switch();
             self.own_switches.remove(&SPEAKER_PRESET);
+        }
+        // Before the state is read again: that may already hold a later source change.
+        if let Event::Changed(Changed::DiracActiveSlot(_)) = event
+            && let Some(follow_up) = &mut self.source_follow_up
+        {
+            follow_up.dirac_reported = true;
         }
         if ends_connection(event) {
             self.forget_unsent();
@@ -436,6 +462,7 @@ impl DeviceModel {
         // The requests of a lost connection get no report on the new one.
         self.sent_volumes.clear();
         self.own_switches.clear();
+        self.source_follow_up = None;
         self.progress_anchor = None;
     }
 
@@ -458,6 +485,16 @@ impl DeviceModel {
             self.notice = None;
         }
         self.connection = connection;
+    }
+
+    /// Starts the wait for the new source's values. The first source told after connecting is no
+    /// change.
+    fn note_source_change(&mut self, before: Option<&Source>) {
+        let now = self.state.main.source.as_ref();
+        let has_changed = before.is_some() && now.is_some() && before != now;
+        if has_changed && self.can_control() {
+            self.source_follow_up = Some(SourceFollowUp::default());
+        }
     }
 
     /// A preset switch loads another speaker configuration, so a setup read before (its present
@@ -490,20 +527,30 @@ impl DeviceModel {
         self.speaker_preset_switching() && is_speaker_setup(key)
     }
 
-    /// Whether a command of this app that is still on its way may move the value of `key`: the
-    /// one question every check of a reported value against the receiver's next one asks. Ends
-    /// with the report, a failure, the wait for it (`tick`) or the connection.
-    fn moved_by_own_command(&self, key: &GroupKey) -> bool {
+    /// Whether the value of `key` may still move by itself: a command of this app that is on its
+    /// way, or the main zone's source changed a moment ago. The one question every check of a
+    /// reported value against the receiver's next one asks. Ends with the report, a failure, the
+    /// wait for it (`tick`) or the connection.
+    fn may_still_move(&self, key: &GroupKey) -> bool {
         self.waits_for_preset_switch(key)
+            || self.follows_source_change(key)
             || moved_by(key)
                 .iter()
                 .any(|control| self.own_switches.contains_key(control))
     }
 
-    /// Whether a Dirac choice has to wait: each source keeps its own slot, and the app's own
-    /// command may be switching the source.
+    /// Whether the value of `key` may still be the one of the source before the last change.
+    fn follows_source_change(&self, key: &GroupKey) -> bool {
+        let is_dirac = *key == GroupKey::Control(ControlId::Dirac);
+        self.source_follow_up
+            .is_some_and(|follow_up| !(is_dirac && follow_up.dirac_reported))
+            && kept_per_source(key)
+    }
+
+    /// Whether a Dirac choice has to wait: each source keeps its own slot, and the source may be
+    /// changing or the slot shown may still be the one of the source before.
     pub fn dirac_waits(&self) -> bool {
-        self.moved_by_own_command(&GroupKey::Control(ControlId::Dirac))
+        self.may_still_move(&GroupKey::Control(ControlId::Dirac))
     }
 
     /// Starts a speaker setup read; returns its number. Its answer replaces the details.
@@ -870,6 +917,7 @@ impl DeviceModel {
         self.sent_volumes.retain(|_, sent| !sent.given_up(now));
         self.own_switches.retain(|_, switch| !switch.given_up(now));
         self.expire_awaited_moves(now);
+        self.expire_source_follow_up(now);
         self.anchor_progress(now);
         if self.notice == Some(Notice::UndoWaiting) && !self.newest_undo_waits() {
             self.notice = None;
@@ -906,6 +954,12 @@ impl DeviceModel {
             }))
             .chain(self.sent_volumes.values().map(|sent| sent.ends_at))
             .chain(self.own_switches.values().map(|switch| switch.ends_at))
+            .chain(self.source_follow_up.map(|follow_up| {
+                // Not started yet, as for an awaited move.
+                follow_up
+                    .until
+                    .unwrap_or_else(|| self.last_tick.unwrap_or_default())
+            }))
             .chain(
                 self.undo_runs
                     .iter()
@@ -1136,7 +1190,7 @@ impl DeviceModel {
         self.pending.is_pending(control)
             || volume_waiting
             || undo_under_way
-            || self.moved_by_own_command(&change.key)
+            || self.may_still_move(&change.key)
     }
 
     /// The values the undo of entry `entry` is decided on; see `History::undo_decided`.
@@ -1147,9 +1201,10 @@ impl DeviceModel {
     /// Takes back the entry `entry` with the actions of its plan, through the same checks as a
     /// click. `decided` holds the values the plan compared; each change is compared again right
     /// before its first action goes out, and one that changed since holds the undo for a new
-    /// decision (`take_paused_undos`), as does a command on its way that may move the value. Submits the first action and returns its outcome;
-    /// `next_undo` sends the others. The entry counts as undone once the first action is sent,
-    /// and opens again for whatever a refusal, a lost answer or a hold leaves. `None` when
+    /// decision (`take_paused_undos`), as does one that may still move. Submits the first action
+    /// and returns its outcome; `next_undo` sends the others. The entry counts as undone once the
+    /// first action is sent, and opens again for whatever a refusal, a lost answer or a hold
+    /// leaves. `None` when
     /// nothing went out: without actions (every value is back already) the entry is only
     /// marked undone; a first value changed since, or about to change, holds the undo.
     pub fn start_undo(
@@ -1167,7 +1222,7 @@ impl DeviceModel {
             return None;
         };
         let key = group_key(&first);
-        if self.changed_since_decided(&decided, &key) || self.moved_by_own_command(&key) {
+        if self.changed_since_decided(&decided, &key) || self.may_still_move(&key) {
             self.paused_undos.push(entry);
             return None;
         }
@@ -1193,9 +1248,8 @@ impl DeviceModel {
         !self.undo_runs.is_empty()
     }
 
-    /// The entries whose undo held because a value changed since it was decided or a command on
-    /// its way may move it; each is to be planned again, which asks about that value or waits for
-    /// the command.
+    /// The entries whose undo held because a value changed since it was decided or may still move;
+    /// each is to be planned again, which asks about that value or waits for it.
     pub fn take_paused_undos(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.paused_undos)
     }
@@ -1267,7 +1321,7 @@ impl DeviceModel {
             let changed = starts
                 && !moved
                 && self.changed_since_decided(&self.undo_runs[index].decided, &key);
-            if changed || self.moved_by_own_command(&key) {
+            if changed || self.may_still_move(&key) {
                 let mut run = self.undo_runs.remove(index);
                 run.left.push_front(action);
                 self.end_undo(run, false);
@@ -1350,7 +1404,7 @@ impl DeviceModel {
             return Outcome::AlreadyHeld;
         }
         // Asked before the action itself counts as a command on its way.
-        let value_moves = self.moved_by_own_command(&group_key(action));
+        let value_moves = self.may_still_move(&group_key(action));
         let outcome = self.decide(action, origin, now, loud);
         if !records(action) {
             return outcome;
@@ -1487,9 +1541,9 @@ impl DeviceModel {
     /// The receiver answers nothing when asked for the sound mode it already has, so such a
     /// request would only end as "not confirmed". A read value equal to the reported one is
     /// dropped too: the speaker preset dialog holds its action while the preset may change. Not
-    /// while another command on its way may move the value; then the core decides.
+    /// while the value may still move; then the core decides.
     fn is_already_set(&self, action: &Action) -> bool {
-        if self.moved_by_own_command(&group_key(action)) {
+        if self.may_still_move(&group_key(action)) {
             return false;
         }
         let audio = &self.state.audio;
@@ -1594,7 +1648,7 @@ impl DeviceModel {
                 self.note_sent(&action, request_id, now + PENDING_TIMEOUT_SECONDS);
                 // The before is read now; the history keeps the first of a drag.
                 if let Some((origin, clock)) = deferred {
-                    let value_moves = self.moved_by_own_command(&group_key(&action));
+                    let value_moves = self.may_still_move(&group_key(&action));
                     self.keep(request_id, &action, origin, &clock, value_moves);
                 }
                 Some((request_id, command))
@@ -1651,8 +1705,8 @@ impl DeviceModel {
     }
 
     /// The change `action` makes, with the value before it and the way back, for the history.
-    /// With `value_moves` a command sent before it may still move the value: what the receiver
-    /// reports now is then not what the change replaces, and going back to it could be a jump.
+    /// With `value_moves` the value may still move (`may_still_move`): what the receiver reports
+    /// now is then not what the change replaces, and going back to it could be a jump.
     fn recording(
         &mut self,
         request: Option<u64>,
@@ -1930,6 +1984,18 @@ impl DeviceModel {
                 .get_or_insert(now + OWN_WRITE_FOLLOW_UP_SECONDS);
             now < until
         });
+    }
+
+    fn expire_source_follow_up(&mut self, now: f64) {
+        let Some(follow_up) = &mut self.source_follow_up else {
+            return;
+        };
+        let until = *follow_up
+            .until
+            .get_or_insert(now + SOURCE_FOLLOW_UP_SECONDS);
+        if now >= until {
+            self.source_follow_up = None;
+        }
     }
 
     fn fill_awaited_afters(&mut self) {
@@ -6987,9 +7053,13 @@ mod tests {
             if !report_first {
                 report_source(&mut model, blu_ray());
             }
-            assert!(!model.dirac_waits());
+            let source = GroupKey::Control(ControlId::Source);
+            assert!(!model.may_still_move(&source));
             report_source(&mut model, tv());
-            assert!(!model.dirac_waits(), "report first: {report_first}");
+            assert!(
+                !model.may_still_move(&source),
+                "report first: {report_first}"
+            );
         }
     }
 
