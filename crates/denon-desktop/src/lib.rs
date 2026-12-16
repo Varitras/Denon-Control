@@ -3,6 +3,8 @@
 pub mod app;
 pub mod appearance;
 pub mod bridge;
+#[cfg(test)]
+mod captured_log;
 pub mod colour;
 pub mod cover_image;
 pub mod icon;

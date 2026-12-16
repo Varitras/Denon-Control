@@ -1,5 +1,7 @@
 mod actor;
 mod auxiliary;
+#[cfg(test)]
+mod captured_log;
 mod configuration;
 mod connection;
 mod cover;

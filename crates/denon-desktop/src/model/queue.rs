@@ -288,4 +288,27 @@ mod tests {
         assert_eq!(queue_titles(Language::English, 12), "12 titles");
         assert_eq!(queue_titles(Language::German, 1), "1 Titel");
     }
+
+    /// Every row of the first page came without its qid and was left out.
+    #[test]
+    fn a_queue_without_usable_rows_so_far_is_unread_once_the_next_page_is_refused() {
+        let mut model = model(Vec::new(), None);
+        if let Some(playback) = model.state.playback.as_mut() {
+            playback.queue_count = 80;
+            playback.queue_complete = false;
+        }
+        let view = queue_view(&model).expect("view");
+        assert_eq!((view.can_load_more, view.unread), (true, false));
+        let action = crate::model::action::Action::ExtendQueue;
+        let origin = crate::model::action::Origin::Click;
+        let crate::model::action::Outcome::ExtendQueue { request } =
+            model.submit(&action, origin, 0.0, "12:00:00", false)
+        else {
+            panic!("a page load");
+        };
+        let refused = denon_core::Error::DeviceReported("no".to_owned());
+        model.on_queue_result(request, Err(refused));
+        let view = queue_view(&model).expect("view");
+        assert_eq!((view.can_load_more, view.unread), (false, true));
+    }
 }

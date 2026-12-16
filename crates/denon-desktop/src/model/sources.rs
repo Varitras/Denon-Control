@@ -702,4 +702,28 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(*state, ReadState::Failed(SourcesFailure::Other));
     }
+
+    /// The log is shared with support material; what someone searched for is theirs.
+    #[test]
+    fn a_search_page_from_another_place_logs_no_search_text() {
+        let first = SourcesRead::Search {
+            location: BrowseLocation::source(3, "private-source"),
+            criterion: SearchCriterion {
+                id: 4,
+                name: "Station".to_owned(),
+                wildcard: false,
+            },
+            text: "private-text".to_owned(),
+            start: 0,
+        };
+        let mut view = Some(SourcesView::reading(&first));
+        let log = crate::captured_log::logged(|| {
+            let page = level_page(&["A"], 7, 8);
+            apply_answer(&mut view, &first, Ok(SourcesAnswer::Page(page)));
+        });
+        assert!(log.contains("browse page from another place"), "{log}");
+        for part in ["private-text", "private-source"] {
+            assert!(!log.contains(part), "{log}");
+        }
+    }
 }

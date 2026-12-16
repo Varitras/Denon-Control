@@ -12848,3 +12848,42 @@ fn the_sources_tab_is_greyed_while_unreachable() {
             .is_disabled()
     );
 }
+
+/// HEOS has more after a first page whose entries could not be used; "no entries" hid them.
+#[test]
+fn a_level_whose_first_page_had_no_usable_entry_offers_the_next_page() {
+    let mut view = read_level(trending(), Vec::new(), 1);
+    if let SourcesView::Level { next, .. } = &mut view {
+        *next = 2;
+    }
+    let mut harness = sources_harness(playing_state(), view);
+    let empty = harness.query_by_label(english(Text::SourcesNoEntries));
+    assert!(empty.is_none());
+    harness.get_by_label(english(Text::SourcesLoadMore)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let next_page = SourcesRead::Level {
+        location: trending(),
+        start: 2,
+    };
+    assert_eq!(take_sources_read(&mut harness), Some(next_page));
+}
+
+#[test]
+fn a_queue_whose_first_page_had_no_usable_row_is_read_on() {
+    let harness = queue_harness(0, 60);
+    assert!(harness.query_by_label(english(Text::QueueEmpty)).is_none());
+    assert!(asked_to_read_the_queue(&harness));
+}
+
+#[test]
+fn a_library_page_without_usable_entries_counts_those_left() {
+    let view = LibraryView::Read(LibrarySection::Favourites, favourites_page(&[], 20));
+    let harness = library_harness(playing_state(), view);
+    assert!(
+        harness
+            .query_by_label(english(Text::LibraryEmpty))
+            .is_none()
+    );
+    let left = format!("+ 20 {}", english(Text::QueueMore));
+    assert!(harness.query_by_label(&left).is_some());
+}
