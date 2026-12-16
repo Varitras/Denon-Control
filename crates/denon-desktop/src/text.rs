@@ -605,6 +605,7 @@ texts! {
     OverviewUnreachable => ("Web Control, die Weboberfläche des Receivers, ist nicht erreichbar.", "Web Control, the receiver's web page, cannot be reached."),
     OverviewDisconnected => ("Keine Verbindung zum Receiver. Schon gelesene Werte bleiben stehen.", "Not connected to the receiver. Values read before stay shown."),
     OverviewPerSource => ("Je Quelle", "Per source"),
+    OverviewSideBySide => ("Nebeneinander", "Side by side"),
     OverviewOther => ("Weitere Einstellungen", "Other settings"),
     OverviewAudio => ("Audio", "Audio"),
     OverviewVideo => ("Video", "Video"),

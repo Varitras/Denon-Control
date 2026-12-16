@@ -772,7 +772,8 @@ mod tests {
         for section in OverviewSection::ALL {
             assert_eq!(overview.section_state(section), SectionState::Read);
         }
-        let inputs = lines(&overview.cards(OverviewSection::Inputs));
+        let model = &fixture.session.models()[0];
+        let inputs = lines(&model.overview_cards(OverviewSection::Inputs));
         assert_eq!(
             inputs[..4],
             [
@@ -786,12 +787,12 @@ mod tests {
             inputs.contains(&"TV Audio = TV Audio: x | · | · | · | MAIN ZONE | 0 dB".to_owned()),
             "{inputs:?}"
         );
-        let video = lines(&overview.cards(OverviewSection::Video));
+        let video = lines(&model.overview_cards(OverviewSection::Video));
         assert_eq!(
             video[1],
             "[Video-Modus | HDMI-Upscaler | 4K/8K Signal Format | HDCP Kompatibilität]"
         );
-        let speakers = lines(&overview.cards(OverviewSection::Speakers));
+        let speakers = lines(&model.overview_cards(OverviewSection::Speakers));
         assert_eq!(
             speakers[1],
             "[LS-Konfig.-Preset 1 x2 | LS-Konfig.-Preset 2 x2]"
@@ -800,7 +801,7 @@ mod tests {
             speakers.contains(&"Surround L = 0.0 dB | +3.0 dB".to_owned()),
             "{speakers:?}"
         );
-        let network = lines(&overview.cards(OverviewSection::Network));
+        let network = lines(&model.overview_cards(OverviewSection::Network));
         assert!(
             network.contains(&"HEOS: Eingeloggt als = ACCOUNT_REDACTED".to_owned()),
             "{network:?}"
@@ -818,8 +819,8 @@ mod tests {
         fixture.receive_until(|_| Instant::now() >= until).await;
         assert_eq!(overview_reads(&fixture.simulator)[1..], [0; 7]);
         assert!(
-            overview(&fixture.session)
-                .cards(OverviewSection::Audio)
+            fixture.session.models()[0]
+                .overview_cards(OverviewSection::Audio)
                 .is_empty()
         );
     }

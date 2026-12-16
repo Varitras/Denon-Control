@@ -46,7 +46,7 @@ pub struct Row {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Table {
-    /// The rows are sources; otherwise the first column has no heading.
+    /// Every row is a source; otherwise the first column has no heading.
     pub per_source: bool,
     /// Headings over several columns each, with their number; empty without them.
     pub groups: Vec<(String, usize)>,
@@ -58,12 +58,17 @@ pub struct Table {
 /// quick select prints one label twice.
 type Key = (String, usize);
 
-pub fn cards<'page>(pages: impl Iterator<Item = &'page OverviewPage>) -> Vec<Card> {
+/// `sources` are the names known to be sources; a table whose rows are all among them is one
+/// per source.
+pub fn cards<'page>(
+    pages: impl Iterator<Item = &'page OverviewPage>,
+    sources: &BTreeSet<String>,
+) -> Vec<Card> {
     let mut groups: Vec<OverviewGroup> = pages
         .flat_map(|page| &page.groups)
         .flat_map(|area| top_groups(merged(area.clone())))
         .collect();
-    let mut cards: Vec<Card> = per_source(&mut groups).into_iter().collect();
+    let mut cards: Vec<Card> = side_by_side(&mut groups).into_iter().collect();
     let is_single = |group: &OverviewGroup| is_leaf(group) && group.entries.len() == 1;
     let gathers = groups.iter().filter(|group| is_single(group)).count() > 1;
     let mut singles = Vec::new();
@@ -84,7 +89,43 @@ pub fn cards<'page>(pages: impl Iterator<Item = &'page OverviewPage>) -> Vec<Car
             blocks: singles,
         });
     }
+    for card in &mut cards {
+        name_source_tables(&mut card.blocks, sources);
+        if matches!(card.blocks.as_slice(), [Block::Table(table)] if table.per_source)
+            && card.title == Title::App(Text::OverviewSideBySide)
+        {
+            card.title = Title::App(Text::OverviewPerSource);
+        }
+    }
     cards
+}
+
+/// The names of the sources: the ones the receiver reports, and the ones its page of the inputs
+/// has beside them (a streaming input is in no list of renamed sources).
+pub fn source_names(inputs: &[&OverviewPage], reported: BTreeSet<String>) -> BTreeSet<String> {
+    let mut names = reported.clone();
+    for area in inputs.iter().flat_map(|page| &page.groups) {
+        for list in name_lists(&merged(area.clone()), None) {
+            let rows = &list.table.rows;
+            let known = rows.iter().filter(|row| reported.contains(&row.label));
+            if 2 * known.count() > rows.len() {
+                names.extend(rows.iter().map(|row| row.label.clone()));
+            }
+        }
+    }
+    names
+}
+
+fn name_source_tables(blocks: &mut [Block], sources: &BTreeSet<String>) {
+    for block in blocks {
+        match block {
+            Block::Row(_) => {}
+            Block::Table(table) => {
+                table.per_source = table.rows.iter().all(|row| sources.contains(&row.label));
+            }
+            Block::Group(_, inner) => name_source_tables(inner, sources),
+        }
+    }
 }
 
 fn is_leaf(group: &OverviewGroup) -> bool {
@@ -167,6 +208,26 @@ fn entry_keys(group: &OverviewGroup) -> Vec<Key> {
     keys(group.entries.iter().map(|entry| &entry.label))
 }
 
+/// Whether a name that comes several times means the same thing in both lists. The receiver
+/// prints nothing else to tell two sources of one name apart, so only lists that have it equally
+/// often and in the same order between the names they share are put together.
+fn repeats_alike(one: &[Key], other: &[Key]) -> bool {
+    let has_name = |list: &[Key], name: &str| list.iter().any(|(known, _)| known == name);
+    let repeated: Vec<&Key> = one
+        .iter()
+        .chain(other)
+        .filter(|(name, before)| *before > 0 && has_name(one, name) && has_name(other, name))
+        .collect();
+    if repeated.is_empty() {
+        return true;
+    }
+    let in_both = |key: &&&Key| one.contains(key) && other.contains(key);
+    let same_number = repeated.iter().all(|key| in_both(&key));
+    let shared_of_one = one.iter().filter(|key| in_both(&key));
+    let shared_of_other = other.iter().filter(|key| in_both(&key));
+    same_number && shared_of_one.eq(shared_of_other)
+}
+
 /// The table's row names; its order is kept.
 fn row_keys(table: &Table) -> Vec<Key> {
     keys(table.rows.iter().map(|row| &row.label))
@@ -179,9 +240,9 @@ struct NameList {
     table: Table,
 }
 
-/// Takes the lists that name the same things (each a value per source) out of `groups` into one
-/// table with a row per name.
-fn per_source(groups: &mut Vec<OverviewGroup>) -> Option<Card> {
+/// Takes the lists that name the same things (each a value per source, say) out of `groups` into
+/// one table with a row per name.
+fn side_by_side(groups: &mut Vec<OverviewGroup>) -> Option<Card> {
     let lists: Vec<NameList> = groups
         .iter()
         .flat_map(|group| name_lists(group, None))
@@ -196,7 +257,7 @@ fn per_source(groups: &mut Vec<OverviewGroup>) -> Option<Card> {
     }
     groups.retain(|group| !is_empty(group));
     Some(Card {
-        title: Title::App(Text::OverviewPerSource),
+        title: Title::App(Text::OverviewSideBySide),
         blocks: vec![Block::Table(table)],
     })
 }
@@ -231,7 +292,7 @@ fn table_of_names(lists: &[NameList], names: &[Key]) -> Option<Table> {
         })
         .collect();
     Some(Table {
-        per_source: true,
+        per_source: false,
         groups: Vec::new(),
         columns,
         rows,
@@ -243,7 +304,8 @@ fn is_empty(group: &OverviewGroup) -> bool {
 }
 
 fn names_rows_of(names: &[Key], list: &Table) -> bool {
-    row_keys(list).iter().all(|key| names.contains(key))
+    let rows = row_keys(list);
+    rows.iter().all(|key| names.contains(key)) && repeats_alike(names, &rows)
 }
 
 fn values_at(list: &Table, key: &Key) -> Vec<Option<String>> {
@@ -254,8 +316,24 @@ fn values_at(list: &Table, key: &Key) -> Vec<Option<String>> {
     )
 }
 
-/// The group itself as a list with a row per name, when it is one.
+/// Whether the list gives one of its names to another one: after two sources swapped names, the
+/// row `Game` is the source that is called `Game` no longer.
+fn renames_rows(list: &Table) -> bool {
+    let is_row = |name: &String| list.rows.iter().any(|row| row.label == *name);
+    let mut values = list
+        .rows
+        .iter()
+        .flat_map(|row| row.values.iter().flatten().map(|value| (&row.label, value)));
+    values.any(|(label, value)| value != label && is_row(value))
+}
+
+/// The group itself as a list with a row per name, when it is one whose names mean the same as
+/// in other lists.
 fn name_list(group: &OverviewGroup) -> Option<Table> {
+    listed(group).filter(|list| !renames_rows(list))
+}
+
+fn listed(group: &OverviewGroup) -> Option<Table> {
     if has_row_per_group(&group.groups) {
         return Some(row_per_group(&group.groups));
     }
@@ -281,7 +359,7 @@ fn name_lists(group: &OverviewGroup, parent: Option<&str>) -> Vec<NameList> {
         .collect()
 }
 
-/// Empties the lists `per_source` took: the ones whose rows are among `names`.
+/// Empties the lists `side_by_side` took: the ones whose rows are among `names`.
 fn remove_name_lists(group: &mut OverviewGroup, names: &[Key]) {
     if let Some(list) = name_list(group) {
         if !names_rows_of(names, &list) {
@@ -366,7 +444,15 @@ fn are_alike(groups: &[OverviewGroup]) -> bool {
         let shared = own.iter().filter(|key| labels.contains(key)).count();
         shared > 0 && 2 * shared >= own.len().min(labels.len())
     };
-    !rest.is_empty() && groups.iter().all(is_leaf) && rest.iter().all(mostly_shared)
+    let keys: Vec<Vec<Key>> = groups.iter().map(entry_keys).collect();
+    let mut pairs = keys
+        .iter()
+        .enumerate()
+        .flat_map(|(index, one)| keys[index + 1..].iter().map(move |other| (one, other)));
+    !rest.is_empty()
+        && groups.iter().all(is_leaf)
+        && rest.iter().all(mostly_shared)
+        && pairs.all(|(one, other)| repeats_alike(one, other))
 }
 
 /// The settings more than one group has, in the order they first come.
@@ -440,7 +526,7 @@ fn row_per_group(groups: &[OverviewGroup]) -> Table {
         })
         .collect();
     Table {
-        per_source: true,
+        per_source: false,
         groups: Vec::new(),
         columns: columns.into_iter().map(|(name, _)| name).collect(),
         rows,
@@ -664,11 +750,20 @@ mod tests {
         }
     }
 
-    fn cards_of(groups: Vec<OverviewGroup>) -> Vec<Card> {
-        let page = OverviewPage {
+    fn page_of(groups: Vec<OverviewGroup>) -> OverviewPage {
+        OverviewPage {
             groups: vec![parent("Area", groups)],
-        };
-        cards(std::iter::once(&page))
+        }
+    }
+
+    fn sources() -> BTreeSet<String> {
+        ["Cable", "Disc", "Game", "Player", "TV Audio", "Tuner"]
+            .map(str::to_owned)
+            .into()
+    }
+
+    fn cards_of(groups: Vec<OverviewGroup>) -> Vec<Card> {
+        cards(std::iter::once(&page_of(groups)), &sources())
     }
 
     fn shown(groups: Vec<OverviewGroup>) -> Vec<String> {
@@ -927,6 +1022,29 @@ mod tests {
             ]
         );
         assert_eq!(headed_as_sources(&cards), [false]);
+    }
+
+    /// The trigger output lists the zones together with the sources.
+    #[test]
+    fn a_list_with_one_other_thing_is_not_called_sources() {
+        let list = |title| leaf(title, &[("Zone 2", "On"), ("Game", "On"), ("Tuner", "Off")]);
+        let cards = cards_of(vec![list("Trigger 1"), list("Trigger 2")]);
+        assert_eq!(headed_as_sources(&cards), [false]);
+        let sources = |title| leaf(title, &[("Disc", "On"), ("Game", "On"), ("Tuner", "Off")]);
+        let cards = cards_of(vec![sources("Trigger 1"), sources("Trigger 2")]);
+        assert_eq!(headed_as_sources(&cards), [true]);
+    }
+
+    /// The receiver reports no name for its streaming input; the page of the inputs has it in
+    /// the lists of the others. A list of settings on that page adds none.
+    #[test]
+    fn the_page_of_the_inputs_completes_the_names_of_the_sources() {
+        let level = leaf("Level", &[("Game", "1"), ("Tuner", "2"), ("Streams", "3")]);
+        let settings = leaf("Options", &[("Mode", "1"), ("Game", "2"), ("Format", "3")]);
+        let page = page_of(vec![level, settings]);
+        let reported: BTreeSet<String> = ["Game", "Tuner"].map(str::to_owned).into();
+        let expected: BTreeSet<String> = ["Game", "Streams", "Tuner"].map(str::to_owned).into();
+        assert_eq!(source_names(&[&page], reported), expected);
     }
 
     #[test]

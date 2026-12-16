@@ -1,9 +1,11 @@
 //! The settings overview: what was read of the receiver's own printout of every setup value,
 //! one page after the other while the window is open. It lives as long as the window.
 
+use std::collections::BTreeSet;
+
 use denon_core::{Error, OverviewArea, OverviewPage};
 
-use crate::model::overview_cards::{Card, cards};
+use crate::model::overview_cards::{Card, cards, source_names};
 use crate::text::Text;
 
 /// One entry of the window's area list.
@@ -202,12 +204,19 @@ impl SetupOverview {
         SectionState::Read
     }
 
-    /// What was read of `section` so far.
-    pub fn cards(&self, section: OverviewSection) -> Vec<Card> {
-        cards(self.states(section).filter_map(|state| match state {
+    /// What was read of `section` so far. `reported_sources` are the names the receiver reports
+    /// for its sources.
+    pub fn cards(&self, section: OverviewSection, reported_sources: BTreeSet<String>) -> Vec<Card> {
+        let inputs: Vec<&OverviewPage> = self.read_pages(OverviewSection::Inputs).collect();
+        let sources = source_names(&inputs, reported_sources);
+        cards(self.read_pages(section), &sources)
+    }
+
+    fn read_pages(&self, section: OverviewSection) -> impl Iterator<Item = &OverviewPage> {
+        self.states(section).filter_map(|state| match state {
             PageState::Read(page) => Some(page),
             PageState::NotRead | PageState::Reading | PageState::Failed => None,
-        }))
+        })
     }
 
     fn states(&self, section: OverviewSection) -> impl Iterator<Item = &PageState> {
@@ -239,6 +248,10 @@ mod tests {
         OverviewPage {
             groups: vec![group],
         }
+    }
+
+    fn cards_of(overview: &SetupOverview, section: OverviewSection) -> Vec<Card> {
+        overview.cards(section, BTreeSet::new())
     }
 
     fn unreachable() -> Error {
@@ -275,7 +288,7 @@ mod tests {
         assert!(!overview.is_reading());
         for section in OverviewSection::ALL {
             assert_eq!(overview.section_state(section), SectionState::Read);
-            assert!(!overview.cards(section).is_empty(), "{section:?}");
+            assert!(!cards_of(&overview, section).is_empty(), "{section:?}");
         }
     }
 
@@ -330,7 +343,7 @@ mod tests {
         let (mut overview, read) = read_until(OverviewArea::Speakers);
         assert_eq!(overview.answer(read, Err(unreachable()), false), None);
         assert!(!overview.is_reading());
-        assert!(!overview.cards(OverviewSection::Inputs).is_empty());
+        assert!(!cards_of(&overview, OverviewSection::Inputs).is_empty());
         for open in [OverviewSection::Speakers, OverviewSection::General] {
             assert_eq!(overview.section_state(open), SectionState::NotRead);
         }
@@ -349,8 +362,8 @@ mod tests {
         let (mut overview, read) = read_until(OverviewArea::Inputs);
         overview.close();
         assert_eq!(overview.answer(read, Ok(page("Late")), true), None);
-        assert!(overview.cards(OverviewSection::Inputs).is_empty());
-        assert!(overview.cards(OverviewSection::Audio).is_empty());
+        assert!(cards_of(&overview, OverviewSection::Inputs).is_empty());
+        assert!(cards_of(&overview, OverviewSection::Audio).is_empty());
     }
 
     /// Closed and opened again while a page is on its way: the old answer is none of the new
@@ -361,7 +374,7 @@ mod tests {
         overview.close();
         let current = overview.start(true).expect("the first page");
         assert_eq!(overview.answer(late, Ok(page("Late")), true), None);
-        assert!(overview.cards(OverviewSection::Audio).is_empty());
+        assert!(cards_of(&overview, OverviewSection::Audio).is_empty());
         assert!(
             overview
                 .answer(current, Ok(page("Setting")), true)
@@ -381,6 +394,6 @@ mod tests {
             overview.section_state(OverviewSection::Network),
             SectionState::Failed
         );
-        assert!(!overview.cards(OverviewSection::Network).is_empty());
+        assert!(!cards_of(&overview, OverviewSection::Network).is_empty());
     }
 }

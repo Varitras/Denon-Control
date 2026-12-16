@@ -188,7 +188,7 @@ fn mark(model: &DeviceModel, section: OverviewSection, query: &str, language: La
         SectionState::Reading => Mark::Reading,
         SectionState::Failed if query.is_empty() => Mark::Failed,
         SectionState::Read | SectionState::Failed if !query.is_empty() => {
-            let found = found(&model.setup_overview.cards(section), query, language);
+            let found = found(&model.overview_cards(section), query, language);
             Mark::Found(found.iter().map(Card::rows).sum())
         }
         SectionState::Read | SectionState::Failed | SectionState::NotRead => Mark::None,
@@ -284,7 +284,7 @@ fn section_content(
     query: &str,
 ) {
     let overview = &model.setup_overview;
-    let cards = overview.cards(section);
+    let cards = model.overview_cards(section);
     let state = overview.section_state(section);
     match state {
         SectionState::Reading => reading(ui, language),
