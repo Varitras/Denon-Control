@@ -12,7 +12,7 @@ use super::action::{Action, CHANNEL_STEP_DECIBELS, ControlId};
 use super::device::DeviceModel;
 use super::device_details::{self, auto_standby_text, dimmer_text};
 use super::hdmi::{self, HdmiSettingKind};
-use super::history_values::{GroupKey, Reported, Restore, group_key, reported};
+use super::history_values::{GroupKey, Reported, Restore, group_key, kept_per_source, reported};
 use super::inputs::{InputValue, column_text, connector_text, field_list};
 use super::sound_details::{self, sound_detail_text};
 use super::speaker_setup::distance_text;
@@ -45,9 +45,9 @@ pub struct Change {
     /// The speaker preset active when the change was filed: each preset holds its own speaker
     /// setup, so an undo must not write into another one.
     pub speaker_preset: Option<SpeakerPreset>,
-    /// The main zone's source when a Dirac slot was changed: each input holds its own slot, so an
-    /// undo must not write into another input's.
-    pub dirac_source: Option<Source>,
+    /// The main zone's source when a value kept per source (`kept_per_source`) was changed: an
+    /// undo must not write into another source's.
+    pub source: Option<Source>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +97,7 @@ pub struct DecidedValues {
     pub values: Vec<(GroupKey, Option<Reported>)>,
     pub speaker_preset: Option<SpeakerPreset>,
     pub distance_unit: Option<DistanceUnit>,
-    pub dirac_source: Option<Source>,
+    pub source: Option<Source>,
 }
 
 /// The read that brings the receiver's current values of a setup window.
@@ -350,7 +350,7 @@ impl History {
         if on_other_speaker_preset(entry, model) {
             return UndoPlan::Blocked(Text::HistoryReasonOtherSpeakerSetup);
         }
-        if on_other_dirac_source(entry, model) {
+        if on_other_source(entry, model) {
             return UndoPlan::Blocked(Text::HistoryReasonOtherSource);
         }
         if restores_source_of_zone2_not_on(entry, model) {
@@ -421,7 +421,7 @@ impl History {
             values,
             speaker_preset: model.speaker_preset(),
             distance_unit: model.distance_unit(),
-            dirac_source: model.main_source(),
+            source: model.main_source(),
         }
     }
 
@@ -519,21 +519,20 @@ fn other_distance_unit(
     is_distance && model.distance_unit() != distance_unit
 }
 
-/// Whether the Dirac slot of `key`, chosen while `source` was selected, now belongs to another
-/// input. A source that is not known, then or now, cannot be told from another one.
-pub fn other_dirac_source(model: &DeviceModel, key: &GroupKey, source: Option<&Source>) -> bool {
-    let is_dirac = matches!(key, GroupKey::Control(ControlId::Dirac));
+/// Whether the value of `key`, changed while `source` was selected, is another source's now. A
+/// source that is not known, then or now, cannot be told from another one.
+pub fn other_source(model: &DeviceModel, key: &GroupKey, source: Option<&Source>) -> bool {
     let same_known_source =
         matches!(source, Some(Source::Known(_))) && model.main_source().as_ref() == source;
-    is_dirac && !same_known_source
+    kept_per_source(key) && !same_known_source
 }
 
-fn on_other_dirac_source(entry: &Entry, model: &DeviceModel) -> bool {
+fn on_other_source(entry: &Entry, model: &DeviceModel) -> bool {
     entry
         .changes
         .iter()
         .filter(|change| is_reversible(&change.restore))
-        .any(|change| other_dirac_source(model, &change.key, change.dirac_source.as_ref()))
+        .any(|change| other_source(model, &change.key, change.source.as_ref()))
 }
 
 /// A value listed only so that an undo puts it back after a write that resets it: it did not
@@ -649,15 +648,15 @@ fn read_for(list: QueryTarget) -> UndoRead {
     }
 }
 
-/// Whether `newer` continues `kept`: the same control, and for a speaker setup value the same
-/// preset and distance unit. A switch between them would leave one entry no undo can write
-/// back.
+/// Whether `newer` continues `kept`: the same control, for a value kept per source the same
+/// source, and for a speaker setup value the same preset and distance unit. A switch between them
+/// would leave one entry no undo can write back.
 fn same_group(kept: &Change, newer: &Change) -> bool {
     if kept.key != newer.key {
         return false;
     }
-    if kept.key == GroupKey::Control(ControlId::Dirac) {
-        return kept.dirac_source == newer.dirac_source;
+    if kept_per_source(&kept.key) {
+        return kept.source == newer.source;
     }
     if !is_speaker_setup(&kept.key) {
         return true;
@@ -780,7 +779,7 @@ impl Words<'_> {
         let reason = undo_blocker(entry)
             .or_else(|| self.speaker_setup_blocker(entry))
             .or_else(|| {
-                on_other_dirac_source(entry, self.model).then_some(Text::HistoryReasonOtherSource)
+                on_other_source(entry, self.model).then_some(Text::HistoryReasonOtherSource)
             })
             .or_else(|| {
                 restores_source_of_zone2_not_on(entry, self.model)
@@ -1051,7 +1050,7 @@ mod tests {
             after: Some(Reported::Volume(volume(after))),
             distance_unit: None,
             speaker_preset: None,
-            dirac_source: None,
+            source: None,
         }
     }
 
@@ -1071,7 +1070,7 @@ mod tests {
             after: Some(Reported::Flag(muted)),
             distance_unit: None,
             speaker_preset: None,
-            dirac_source: None,
+            source: None,
         }
     }
 
@@ -1092,7 +1091,7 @@ mod tests {
             after: Some(Reported::Level(level(0.5))),
             distance_unit: None,
             speaker_preset: None,
-            dirac_source: None,
+            source: None,
         }
     }
 

@@ -21,7 +21,7 @@ use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
 use super::history::{
     Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, is_reversible,
-    is_speaker_setup, other_dirac_source, other_speaker_setup, undo_now,
+    is_speaker_setup, other_source, other_speaker_setup, undo_now,
 };
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, kept_per_source, moved_by, moves_others, records,
@@ -1307,7 +1307,7 @@ impl DeviceModel {
         };
         undo_now(self, key) != *value
             || other_speaker_setup(self, key, decided.speaker_preset, decided.distance_unit)
-            || other_dirac_source(self, key, decided.dirac_source.as_ref())
+            || other_source(self, key, decided.source.as_ref())
     }
 
     /// The next action of an undo whose previous action is confirmed; the caller sends it and
@@ -1740,8 +1740,7 @@ impl DeviceModel {
         let key = group_key(action);
         let is_distance = matches!(action, Action::SpeakerDistance { .. });
         let distance_unit = self.distance_unit().filter(|_| is_distance);
-        let is_dirac = key == GroupKey::Control(ControlId::Dirac);
-        let dirac_source = self.main_source().filter(|_| is_dirac);
+        let source = self.main_source().filter(|_| kept_per_source(&key));
         let (before, restore) = match self.value_before_own_write(origin, action) {
             Some((source, value)) => (
                 value.clone().map(Reported::SourceValue),
@@ -1762,7 +1761,7 @@ impl DeviceModel {
             after: None,
             distance_unit,
             speaker_preset: self.speaker_preset(),
-            dirac_source,
+            source,
         };
         Recording {
             change,
@@ -1957,7 +1956,7 @@ impl DeviceModel {
                     after: kept,
                     distance_unit: None,
                     speaker_preset: None,
-                    dirac_source: None,
+                    source: None,
                 },
             );
         }
@@ -1985,7 +1984,7 @@ impl DeviceModel {
                 after: Some(Reported::SourceValue(value)),
                 distance_unit: None,
                 speaker_preset: None,
-                dirac_source: None,
+                source: None,
             };
             self.history.add_moved(awaited.entry, change);
         }
@@ -5592,7 +5591,7 @@ mod tests {
             after: sent_value(&level(3)),
             distance_unit: None,
             speaker_preset: None,
-            dirac_source: None,
+            source: None,
         };
         assert_eq!(change.restore, Restore::Set(vec![level(0)]));
         let id = model
@@ -6631,6 +6630,7 @@ mod tests {
     #[test]
     fn an_undo_already_done_by_hand_does_not_stick() {
         let mut model = online_model();
+        model.state.main.source = tv();
         let earlier = muted_entry(&mut model);
         model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
         let id = confirm(
@@ -6879,7 +6879,7 @@ mod tests {
         model.on_result(source, Ok(()));
         let dirac = send(&mut model, &choice, 4.0);
         model.on_result(dirac, Ok(()));
-        assert_eq!(entries(&model)[0].changes[0].dirac_source, blu_ray());
+        assert_eq!(entries(&model)[0].changes[0].source, blu_ray());
     }
 
     /// A receiver online on TV with slot 2, whose source then changes to Blu-ray: by this app's
