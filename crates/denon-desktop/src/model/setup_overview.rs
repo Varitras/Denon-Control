@@ -232,6 +232,7 @@ mod tests {
     use denon_core::{OverviewEntry, OverviewGroup};
 
     use super::*;
+    use crate::model::overview_cards::testing::lines;
 
     fn page(label: &str) -> OverviewPage {
         let entry = OverviewEntry {
@@ -380,6 +381,50 @@ mod tests {
                 .answer(current, Ok(page("Setting")), true)
                 .is_some()
         );
+    }
+
+    fn all_read() -> SetupOverview {
+        let (mut overview, last) = read_until(OverviewArea::Advanced);
+        assert_eq!(overview.answer(last, Ok(page("Old")), true), None);
+        overview
+    }
+
+    #[test]
+    fn reading_again_keeps_the_old_values_until_the_new_ones_arrive() {
+        let mut overview = all_read();
+        let first = overview.start(true).expect("the first page");
+        for section in OverviewSection::ALL {
+            assert_eq!(overview.section_state(section), SectionState::Reading);
+            assert!(!cards_of(&overview, section).is_empty(), "{section:?}");
+        }
+        assert_eq!(overview.finished_sections(), 0);
+        overview.answer(first, Ok(page("New")), true);
+        let audio = cards_of(&overview, OverviewSection::Audio);
+        assert_eq!(lines(&audio), ["# New", "New = 1"]);
+    }
+
+    #[test]
+    fn old_values_stay_when_they_cannot_be_read_again() {
+        let mut overview = all_read();
+        let first = overview.start(true).expect("the first page");
+        assert_eq!(overview.answer(first, Err(unreachable()), true), None);
+        assert!(overview.web_control_unreachable(), "nothing answered now");
+        let mut overview_failed = all_read();
+        let first = overview_failed.start(true).expect("the first page");
+        overview_failed.answer(first, Err(missing()), true);
+        let audio = OverviewSection::Audio;
+        assert_eq!(overview_failed.section_state(audio), SectionState::Failed);
+        for overview in [&overview, &overview_failed] {
+            assert!(!cards_of(overview, audio).is_empty());
+        }
+    }
+
+    #[test]
+    fn closing_forgets_the_old_values() {
+        let mut overview = all_read();
+        overview.close();
+        overview.start(true);
+        assert!(cards_of(&overview, OverviewSection::Audio).is_empty());
     }
 
     #[test]

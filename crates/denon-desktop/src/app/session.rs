@@ -825,6 +825,37 @@ mod tests {
         );
     }
 
+    /// The reads of one receiver wait for each other, and the speakers take it seconds.
+    #[tokio::test]
+    async fn closing_the_overview_lets_the_next_read_go_at_once() {
+        const SLOW_PAGE: Duration = Duration::from_secs(9);
+        const LONG_BEFORE_IT: Duration = Duration::from_secs(5);
+        const ON_ITS_WAY: Duration = Duration::from_millis(500);
+        const SECTIONS_BEFORE: usize = 3;
+        let mut fixture = Fixture::online().await;
+        let (name, kind) = OverviewArea::Speakers.page();
+        fixture
+            .simulator
+            .delay_ajax_page(name, &kind.to_string(), SLOW_PAGE);
+        fixture.session.read_overview(DEVICE);
+        fixture
+            .receive_until(|session| overview(session).finished_sections() == SECTIONS_BEFORE)
+            .await;
+        let until = Instant::now() + ON_ITS_WAY;
+        fixture.receive_until(|_| Instant::now() >= until).await;
+
+        fixture.session.close_overview(DEVICE);
+        let closed = Instant::now();
+        fixture.session.read_input_setup(DEVICE);
+        fixture
+            .receive_until(|session| {
+                let setup = session.models()[0].input_setup();
+                matches!(setup, Some(InputSetupDetails::Read(_)))
+            })
+            .await;
+        assert!(closed.elapsed() < LONG_BEFORE_IT, "{:?}", closed.elapsed());
+    }
+
     #[tokio::test]
     async fn a_failed_overview_page_leaves_the_others() {
         let mut fixture = Fixture::online().await;

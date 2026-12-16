@@ -13111,6 +13111,19 @@ fn overview_names_what_could_not_be_read() {
     assert!(harness.query_by_label("First").is_some());
 }
 
+#[test]
+fn overview_says_that_values_it_could_not_read_again_are_old() {
+    let mut model = with_overview(None);
+    let first = model.setup_overview.start(true).expect("the first page");
+    let gone = Err(Error::Unsupported("gone".to_owned()));
+    model.setup_overview.answer(first, gone, true);
+    let mut harness = overview_harness(model);
+    choose_section(&mut harness, "Audio, not read");
+    assert!(harness.query_by_label("Limit").is_some());
+    let old = "This area could not be fully read again. Some values may be from before.";
+    assert!(harness.query_by_label_contains(old).is_some());
+}
+
 /// The field has the keyboard at once; the list counts the hits of every area read.
 #[test]
 fn overview_search_shows_the_hits_and_marks_the_areas() {
