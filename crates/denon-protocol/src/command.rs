@@ -448,11 +448,23 @@ pub enum CoalescingKey {
 
 impl CoalescingKey {
     /// Whether `command` moves the value this key sets. A newer set must not take an older
-    /// set's place in front of such a command, or it would no longer be the last word.
+    /// set's place in front of such a command, or it would no longer be the last word. A quick
+    /// select can hold a volume, and a zone switched on may take a power-on volume; a source
+    /// switches zone 2 on.
     pub fn is_moved_by(self, command: &Command) -> bool {
-        match (self, command) {
-            (Self::Volume(zone), Command::StepVolume { zone: moved, .. }) => zone == *moved,
-            (Self::Volume(_), _) => false,
+        let Self::Volume(zone) = self;
+        match command {
+            Command::StepVolume { zone: moved, .. }
+            | Command::QuickSelectRecall { zone: moved, .. }
+            | Command::ZonePower {
+                zone: moved,
+                on: true,
+            } => zone == *moved,
+            Command::SystemPower { on: true } => true,
+            Command::SelectSource { zone: moved, .. } => {
+                zone == Zone::Zone2 && *moved == Zone::Zone2
+            }
+            _ => false,
         }
     }
 }

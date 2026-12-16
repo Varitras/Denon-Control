@@ -58,8 +58,9 @@ impl CommandQueue {
     /// queries never share a coalescing key, so merging across lanes would gain nothing.
     ///
     /// The replacement takes the older item's queue position: a volume drag must not jump
-    /// behind commands that were queued after its first move. A step of the same value queued
-    /// after the older item stops that, since the newest set must stay the last word.
+    /// behind commands that were queued after its first move. A command queued after the older
+    /// item that may move the same value (`CoalescingKey::is_moved_by`) stops that, since the
+    /// newest set must stay the last word.
     pub fn push(&mut self, item: QueuedCommand, priority: Priority) -> Option<QueuedCommand> {
         let lane = match priority {
             Priority::Application => &mut self.application,
@@ -336,7 +337,7 @@ mod tests {
     }
 
     /// Put in the first set's place, the last volume asked for went out before a recall, which
-    /// then set the louder one stored with it. Switched on, a zone takes its power-on volume.
+    /// then set the louder one stored with it. Switched on, a zone may take a power-on volume.
     #[test]
     fn a_volume_stays_behind_what_may_set_another_one() {
         let recall = |zone| Command::QuickSelectRecall { zone, slot: 1 };
