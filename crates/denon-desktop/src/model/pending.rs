@@ -11,6 +11,10 @@ const QUEUE_MARGIN_SECONDS: f64 = 1.0;
 /// normally the bridge reports the result first.
 pub const PENDING_TIMEOUT_SECONDS: f64 =
     denon_core::LONGEST_CONFIRM_DEADLINE.as_secs_f64() + QUEUE_MARGIN_SECONDS;
+/// For a source or speaker preset switch: without an echo the core asks the receiver and answers
+/// within `SWITCH_ANSWER_DEADLINE`.
+pub const SWITCH_PENDING_TIMEOUT_SECONDS: f64 =
+    denon_core::SWITCH_ANSWER_DEADLINE.as_secs_f64() + QUEUE_MARGIN_SECONDS;
 /// For a source request made while a quick select recall of its zone runs: the core holds it
 /// until the recall settled and answers within `HELD_SOURCE_ANSWER_DEADLINE`.
 pub const HELD_SOURCE_PENDING_TIMEOUT_SECONDS: f64 =

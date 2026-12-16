@@ -33,7 +33,9 @@ use self::hdmi_round::{HdmiReads, HdmiRound};
 pub use self::overtaking::waits_behind_source;
 use self::overtaking::{Waiting, is_dropped_by};
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
-pub use self::pending::{HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE};
+pub use self::pending::{
+    HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE, SWITCH_ANSWER_DEADLINE, is_asked_about,
+};
 pub use self::sound_mode_selection::selection_deadline;
 use self::sound_mode_selection::{
     Next, Target, needs_web_or_steps, next_command, step_limit, wait_for_active, wait_for_menu,
@@ -318,7 +320,9 @@ impl ReceiverHandle {
     /// Queues `command` and waits until the receiver confirmed it or its confirmation deadline
     /// passed (1 s; 3 s for source and quick select in either zone, zone 2 power-on, sound mode
     /// commands, speaker setup lists, the speaker preset and the on-screen menu set). A menu key,
-    /// which the receiver never answers, resolves once written. Fails at once while the receiver
+    /// which the receiver never answers, resolves once written. A source or speaker preset
+    /// without an echo is asked about, and the receiver's answer decides
+    /// (`SWITCH_ANSWER_DEADLINE`). Fails at once while the receiver
     /// is not online. A set whose value the receiver has not reported yet (the command startup
     /// reads only power and volume) reads that value first: the receiver sends no echo for a value
     /// it already has, so the set could only end unconfirmed. A set the receiver does not echo
@@ -1790,6 +1794,10 @@ impl Actor {
             let probe = Command::Query(QueryTarget::SystemPower);
             self.enqueue(probe, Priority::Internal, Vec::new());
             self.machine.on_liveness_probe_sent(now);
+        }
+        // Ahead of the background reads: a caller waits for the answer.
+        for query in self.confirmations.ask_again(now) {
+            self.enqueue(Command::Query(query), Priority::Application, Vec::new());
         }
         for resolved in self.confirmations.expire(now) {
             self.on_resolved(resolved, now);

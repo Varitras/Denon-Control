@@ -88,6 +88,7 @@ texts! {
     ZoneIsOff => ("Zone ist aus", "Zone is off"),
     Reconnecting => ("Verbindung wird wiederhergestellt…", "Reconnecting…"),
     ReceiverDidNotConfirm => ("Receiver hat nicht bestätigt – Zone im Standby?", "Receiver did not confirm – zone in standby?"),
+    ReceiverDidNotSwitch => ("Receiver hat die Umschaltung nicht bestätigt – angezeigten Wert prüfen und bei Bedarf erneut wählen", "The receiver did not confirm the switch – check the value shown and choose again if needed"),
     ReceiverDidNotTakeDirac => ("Receiver hat Dirac nicht übernommen – in ein paar Sekunden erneut versuchen; klappt es nie, Lautsprecher-Konfiguration prüfen", "The receiver did not take Dirac – try again in a few seconds; if it never works, check the speaker configuration"),
     SynchronisationRunning => ("Synchronisierung läuft", "Synchronisation running"),
     DeviceMenu => ("Gerätemenü", "Device menu"),

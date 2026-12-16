@@ -12,8 +12,8 @@ use denon_core::{
     MAXIMUM_QUIET_DECIBELS, MAXIMUM_SET_DECIBELS, PlayState, Progress, QUICK_SELECT_SLOTS,
     QueryTarget, QuietRefusal, ReceiverState, Snapshot, SoundMode, SoundModeCategory,
     SoundModeMenu, Source, SpeakerPreset, SpeakerSetupRead, Volume, Zone, Zone2Channel,
-    Zone2Setting, Zone2Settings, is_directly_settable, menu_sound_mode, selection_deadline,
-    waits_behind_source,
+    Zone2Setting, Zone2Settings, is_asked_about, is_directly_settable, menu_sound_mode,
+    selection_deadline, waits_behind_source,
 };
 
 use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
@@ -31,6 +31,7 @@ use super::inputs::{FieldKey, InputValue, moved_by_write, source_row};
 use super::library::LibraryView;
 use super::pending::{
     HELD_SOURCE_PENDING_TIMEOUT_SECONDS, PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId,
+    SWITCH_PENDING_TIMEOUT_SECONDS,
 };
 use super::progress::ProgressAnchor;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
@@ -41,13 +42,14 @@ use crate::text::{Language, Text, tr};
 
 /// A HEOS request on a one-shot link waits for up to three HEOS replies (the player list, now
 /// playing before a skip, the command), each bounded by the core's reply deadline. A library
-/// request may first wait for the source switch's confirmation, which `PENDING_TIMEOUT_SECONDS`
+/// request may first wait for the source switch's answer, which `SWITCH_PENDING_TIMEOUT_SECONDS`
 /// covers.
 const HEOS_REPLIES_PER_REQUEST: f64 = 3.0;
 const HEOS_TIMEOUT_SECONDS: f64 =
-    PENDING_TIMEOUT_SECONDS + HEOS_REPLIES_PER_REQUEST * HEOS_REPLY_DEADLINE.as_secs_f64();
+    SWITCH_PENDING_TIMEOUT_SECONDS + HEOS_REPLIES_PER_REQUEST * HEOS_REPLY_DEADLINE.as_secs_f64();
 /// How often the shown HEOS position moves on while playing.
 const PROGRESS_STEP_SECONDS: f64 = 1.0;
+const SPEAKER_PRESET: ControlId = ControlId::DeviceDetail(DeviceDetailKind::SpeakerPreset);
 /// How long after an apply or undo ended a source's input mode its own connector write moved
 /// may still arrive: the receiver reports it after the connector's echo (about 0.1 s later,
 /// probe 2026-12-13). A later change of that mode is someone else's.
@@ -76,6 +78,8 @@ pub enum Notice {
     Refused(Refusal),
     /// The receiver did not echo the request in time.
     Unconfirmed,
+    /// The receiver did not take a source or speaker preset switch although the zone is on.
+    SwitchNotTaken,
     /// The receiver did not echo a Dirac slot set although the main zone is on.
     DiracNotTaken,
     /// The connection was down or shut down.
@@ -99,6 +103,7 @@ impl Notice {
             Self::Refused(Refusal::Zone2Off) => Text::HistoryReasonZone2Off,
             Self::Refused(Refusal::Other) => Text::NoticeFailed,
             Self::Unconfirmed => Text::ReceiverDidNotConfirm,
+            Self::SwitchNotTaken => Text::ReceiverDidNotSwitch,
             Self::DiracNotTaken => Text::ReceiverDidNotTakeDirac,
             Self::Unreachable => Text::NoticeUnreachable,
         }
@@ -279,8 +284,6 @@ pub struct DeviceModel {
     /// The newest absolute volume sent per zone until the receiver reports it; see
     /// `volume_intent`.
     sent_volumes: BTreeMap<Zone, AwaitedReport<f32>>,
-    /// The speaker preset switch sent last, until the receiver reports a preset.
-    preset_switch: Option<AwaitedReport<SpeakerPreset>>,
     /// The newest request of each control that moves other values too (`moves_others`), with
     /// the value its report will show when the action tells it; see `moved_by_own_command`.
     own_switches: BTreeMap<ControlId, AwaitedReport<Option<Reported>>>,
@@ -341,7 +344,6 @@ impl DeviceModel {
             pending: PendingRequests::default(),
             throttles: BTreeMap::new(),
             sent_volumes: BTreeMap::new(),
-            preset_switch: None,
             own_switches: BTreeMap::new(),
             notice: None,
             progress_anchor: None,
@@ -388,7 +390,7 @@ impl DeviceModel {
     pub fn apply(&mut self, event: &Event, snapshot: impl FnOnce() -> Snapshot) {
         if let Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(_))) = event {
             self.note_preset_switch();
-            self.preset_switch = None;
+            self.own_switches.remove(&SPEAKER_PRESET);
         }
         if ends_connection(event) {
             self.forget_unsent();
@@ -423,7 +425,6 @@ impl DeviceModel {
         }
         // The requests of a lost connection get no report on the new one.
         self.sent_volumes.clear();
-        self.preset_switch = None;
         self.own_switches.clear();
         self.progress_anchor = None;
     }
@@ -470,7 +471,7 @@ impl DeviceModel {
     /// Whether a speaker preset switch was sent and the receiver has not reported a preset since;
     /// speaker setup changes are held meanwhile.
     pub fn speaker_preset_switching(&self) -> bool {
-        self.preset_switch.is_some()
+        self.switch_under_way(SPEAKER_PRESET).is_some()
     }
 
     /// Whether speaker setup value `key` waits for a preset switch: until the receiver reports
@@ -756,9 +757,6 @@ impl DeviceModel {
         if !confirmed {
             self.sent_volumes
                 .retain(|_, sent| sent.request != request_id);
-            self.preset_switch = self
-                .preset_switch
-                .filter(|switch| switch.request != request_id);
             self.own_switches
                 .retain(|_, switch| switch.request != request_id);
             return;
@@ -844,7 +842,6 @@ impl DeviceModel {
         self.hdmi_periodic.tick();
         self.expire_stale(now);
         self.sent_volumes.retain(|_, sent| !sent.given_up(now));
-        self.preset_switch = self.preset_switch.filter(|switch| !switch.given_up(now));
         self.own_switches.retain(|_, switch| !switch.given_up(now));
         self.expire_awaited_moves(now);
         self.anchor_progress(now);
@@ -1417,6 +1414,9 @@ impl DeviceModel {
         if is_held {
             return HELD_SOURCE_PENDING_TIMEOUT_SECONDS;
         }
+        if is_asked_about(command) {
+            return SWITCH_PENDING_TIMEOUT_SECONDS;
+        }
         PENDING_TIMEOUT_SECONDS
     }
 
@@ -1485,8 +1485,8 @@ impl DeviceModel {
         }
     }
 
-    /// Keeps the newest absolute volume sent for `volume_intent`, and a speaker preset switch
-    /// until its report; a step moves from whatever the receiver has, so after it no absolute
+    /// Keeps the newest absolute volume sent for `volume_intent`, and a command that moves other
+    /// values until its report; a step moves from whatever the receiver has, so after it no absolute
     /// value is the one asked for. `ends_at` is when the request is given up on.
     fn note_sent(&mut self, action: &Action, request_id: RequestId, ends_at: f64) {
         if moves_others(action) {
@@ -1500,9 +1500,6 @@ impl DeviceModel {
             }
             Action::StepVolume { zone, .. } => {
                 self.sent_volumes.remove(zone);
-            }
-            Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(preset)) => {
-                self.preset_switch = Some(AwaitedReport::new(request_id, *preset, ends_at));
             }
             _ => {}
         }
@@ -1556,7 +1553,7 @@ impl DeviceModel {
     fn expire_stale(&mut self, now: f64) {
         let replaceable = matches!(
             self.notice,
-            None | Some(Notice::Unconfirmed | Notice::DiracNotTaken)
+            None | Some(Notice::Unconfirmed | Notice::SwitchNotTaken | Notice::DiracNotTaken)
         );
         let given_up = self.pending.expire(now);
         if let Some(newest) = given_up.last()
@@ -1956,11 +1953,17 @@ impl DeviceModel {
 
     /// The standby hint misleads for a Dirac slot the receiver refuses with the zone on: a
     /// subwoofer mode other than the calibrated one blocked every slot (seen 2026-12-13), and
-    /// with the right one the receiver still dropped a slot to Off in six of nine tries.
+    /// with the right one the receiver still dropped a slot to Off in six of nine tries. A switch
+    /// with its zone on was asked about, so its value shown is the receiver's.
     fn unconfirmed_notice(&self, control: ControlId) -> Notice {
-        let zone_is_on = self.state.main.power == Some(true);
-        if control == ControlId::Dirac && zone_is_on {
-            return Notice::DiracNotTaken;
+        let (zone, not_taken) = match control {
+            ControlId::Dirac => (Zone::Main, Notice::DiracNotTaken),
+            ControlId::Source | SPEAKER_PRESET => (Zone::Main, Notice::SwitchNotTaken),
+            ControlId::Zone2Source => (Zone::Zone2, Notice::SwitchNotTaken),
+            _ => return Notice::Unconfirmed,
+        };
+        if self.zone_is_on(zone) == Some(true) {
+            return not_taken;
         }
         Notice::Unconfirmed
     }
@@ -3758,8 +3761,9 @@ mod tests {
         assert_eq!(model.notice(), None);
     }
 
+    /// The core asks about a source without an echo, so it may take longer than the plain timeout.
     #[test]
-    fn a_main_zone_source_request_without_quick_select_keeps_the_plain_timeout() {
+    fn a_main_zone_source_request_without_quick_select_ends_after_the_questions_about_it() {
         let mut model = online_model();
         let source_asked_at = 1.0;
         send(
@@ -3768,6 +3772,8 @@ mod tests {
             source_asked_at,
         );
         model.tick(source_asked_at + PENDING_TIMEOUT_SECONDS, false);
+        assert!(is_pending(&model, ControlId::Source), "the core still asks");
+        model.tick(source_asked_at + SWITCH_PENDING_TIMEOUT_SECONDS, false);
         assert!(!is_pending(&model, ControlId::Source));
         assert_eq!(model.notice(), Some(&Notice::Unconfirmed));
     }

@@ -23,8 +23,8 @@ pub use actor::DevicePorts;
 pub use actor::{
     Confirmation, EVENT_CHANNEL_CAPACITY, Event, HELD_SOURCE_ANSWER_DEADLINE, HdmiOffered,
     HdmiRead, InputSetupRead, LONGEST_CONFIRM_DEADLINE, NOT_ON_HEOS_SOURCE, Receiver,
-    ReceiverHandle, SOURCE_SETUP_LISTS, Snapshot, SpeakerSetupRead, Startup, selection_deadline,
-    waits_behind_source,
+    ReceiverHandle, SOURCE_SETUP_LISTS, SWITCH_ANSWER_DEADLINE, Snapshot, SpeakerSetupRead,
+    Startup, is_asked_about, selection_deadline, waits_behind_source,
 };
 pub use auxiliary::is_heos_source;
 pub use configuration::{Configuration, DeviceConfiguration};
