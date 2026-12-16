@@ -2819,6 +2819,69 @@ fn a_refused_first_queue_read_does_not_say_empty() {
     assert!(asked_to_read_the_queue(&harness));
 }
 
+/// Loading on its own stops after a refusal, so the titles after the loaded ones could not be
+/// had any more.
+#[test]
+fn a_refused_next_page_keeps_the_rows_and_offers_to_read_it_again() {
+    let mut model = device(LIVING_ROOM, 2, true, queue_state(4, 10));
+    let request = model
+        .submit(&Action::ExtendQueue, Origin::Click, 0.0, CLOCK, false)
+        .request()
+        .expect("a page load");
+    let busy = Error::DeviceReported("Busy".to_owned());
+    model.on_queue_result(request, Err(busy));
+    let mut harness = harness(vec![model], WIDE);
+    let missing = harness.query_by_label(english(Text::QueuePageUnread));
+    assert!(missing.is_some());
+    assert!(!asked_to_read_the_queue(&harness), "asked on its own");
+    click_label(&mut harness, english(Text::QueueReadAgain));
+    assert!(asked_to_read_the_queue(&harness));
+    open_entry_menu(&mut harness, "SONG_3");
+    click_label(&mut harness, english(Text::QueueRemove));
+    assert_eq!(
+        queue_command(&harness),
+        Some(QueueCommand::Remove { queue_id: 3 })
+    );
+}
+
+/// Every reported title came without its place, so none can be shown.
+#[test]
+fn a_queue_without_a_readable_title_does_not_say_empty() {
+    let mut state = queue_state(0, 2);
+    if let Some(playback) = state.playback.as_mut() {
+        playback.queue_complete = true;
+    }
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(harness.query_by_label(english(Text::QueueEmpty)).is_none());
+    let unreadable = harness.query_by_label(english(Text::QueueUnreadable));
+    assert!(unreadable.is_some());
+    assert!(!asked_to_read_the_queue(&harness), "asked on its own");
+    click_label(&mut harness, english(Text::QueueReadAgain));
+    assert!(asked_to_read_the_queue(&harness));
+}
+
+/// The list shown is current again after the refusal: there is nothing to read first.
+#[test]
+fn an_edit_refused_on_a_changed_queue_asks_to_choose_the_title_again() {
+    for (stale, expected, other) in [
+        (false, Text::QueueChanged, Text::QueueStale),
+        (true, Text::QueueStale, Text::QueueChanged),
+    ] {
+        let mut model = device(LIVING_ROOM, 2, true, queue_state(4, 4));
+        let remove = Action::Queue(QueueCommand::Remove { queue_id: 1 });
+        let request = model
+            .submit(&remove, Origin::Click, 0.0, CLOCK, false)
+            .request()
+            .expect("an edit");
+        model.on_queue_result(request, Err(Error::QueueChanged("moved".to_owned())));
+        model.state.playback.as_mut().expect("playback").queue_stale = stale;
+        let harness = harness(vec![model], WIDE);
+        let shown = |text: Text| harness.query_all_by_label_contains(english(text)).count();
+        assert!(shown(expected) > 0, "stale: {stale}");
+        assert_eq!(shown(other), 0, "stale: {stale}");
+    }
+}
+
 /// The old rows stay for orientation, but every write by position waits for a fresh read.
 #[test]
 fn a_stale_queue_keeps_its_rows_and_offers_no_position_writes() {
