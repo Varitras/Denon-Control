@@ -19,6 +19,15 @@ pub(crate) enum Priority {
     Internal,
 }
 
+/// What the send queue holds, for the reads and HEOS requests that wait for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueueLoad {
+    Empty,
+    /// Only commands that wait behind a held source request.
+    OnlyHeld,
+    Sending,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct QueuedCommand {
     pub command: Command,
@@ -100,6 +109,28 @@ impl CommandQueue {
             Some(position) => self.application.remove(position),
             None => self.internal.pop_front(),
         }
+    }
+
+    /// Takes out the application commands `is_dropped` names, so their callers can be answered.
+    pub fn drop_commands(&mut self, is_dropped: impl Fn(&Command) -> bool) -> Vec<QueuedCommand> {
+        let (dropped, kept) = std::mem::take(&mut self.application)
+            .into_iter()
+            .partition(|queued| is_dropped(&queued.command));
+        self.application = kept;
+        dropped.into()
+    }
+
+    /// `waits` as in `pop_ready`.
+    pub fn load(&self, mut waits: impl FnMut(&Command) -> bool) -> QueueLoad {
+        if self.is_empty() {
+            return QueueLoad::Empty;
+        }
+        let only_held = self.internal.is_empty()
+            && self.application.iter().all(|queued| waits(&queued.command));
+        if only_held {
+            return QueueLoad::OnlyHeld;
+        }
+        QueueLoad::Sending
     }
 
     /// Holds the next send until `POWER_ON_SETTLE` after `sent_at`, the moment `PWON` went out.

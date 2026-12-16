@@ -625,6 +625,12 @@ impl TelnetState {
         let Some(zone) = target_zone(&change) else {
             return Vec::new();
         };
+        if let StateChange::ZoneSource { source, .. } = &change
+            && zone == Zone::Zone2
+            && !self.zone(zone).is_on()
+        {
+            return self.wake_zone2_with(source.clone());
+        }
         if !self.zone(zone).is_on() {
             return Vec::new();
         }
@@ -965,6 +971,15 @@ impl TelnetState {
             lines.push(self.system_power_line());
         }
         lines.extend(self.power_line(zone));
+        lines
+    }
+
+    /// Probe 2026-10-23: a source set switches zone 2 on. That the power line comes first is
+    /// assumed.
+    fn wake_zone2_with(&mut self, source: Source) -> Vec<String> {
+        self.zone_2.source = Some(source);
+        let mut lines = self.apply_zone_power(Zone::Zone2, true);
+        lines.extend(self.source_line(Zone::Zone2));
         lines
     }
 

@@ -29,6 +29,7 @@ use crate::configuration::DeviceConfiguration;
 use crate::error::Error;
 use crate::heos_link::HeosLink;
 use crate::http::{DeviceHttp, detect_web_control};
+use crate::queue::QueueLoad;
 
 use heos_playback::SessionRequest;
 pub(crate) use heos_playback::{HeosSession, HeosUpdate};
@@ -80,7 +81,7 @@ pub(crate) struct Auxiliary {
     web_control: OnceCell<String>,
     /// Serialises the auxiliary reads and writes of this receiver.
     turn: Mutex<()>,
-    queue_idle: watch::Receiver<bool>,
+    queue_load: watch::Receiver<QueueLoad>,
     capabilities: watch::Receiver<Option<Capabilities>>,
     /// The actor's HEOS session has delivered media and keeps the snapshot current.
     following_media: AtomicBool,
@@ -92,7 +93,7 @@ impl Auxiliary {
     pub(crate) fn new(
         device: &DeviceConfiguration,
         ports: DevicePorts,
-        queue_idle: watch::Receiver<bool>,
+        queue_load: watch::Receiver<QueueLoad>,
         capabilities: watch::Receiver<Option<Capabilities>>,
     ) -> Self {
         Self {
@@ -102,7 +103,7 @@ impl Auxiliary {
             configured_web_control: device.web_control_url.clone(),
             web_control: OnceCell::new(),
             turn: Mutex::new(()),
-            queue_idle,
+            queue_load,
             capabilities,
             following_media: AtomicBool::new(false),
             session_requests: std::sync::Mutex::new(None),
@@ -231,7 +232,7 @@ impl Auxiliary {
         name: &str,
         is_online: impl Fn() -> bool,
     ) -> Result<WebSelection, Error> {
-        let _turn = self.take_turn().await?;
+        let _turn = self.take_turn_after_all().await?;
         let base = self.web_control_base().await?;
         // Each set is a write: a connection that dropped after the first one sends no second.
         let online = || {
@@ -365,15 +366,32 @@ impl Auxiliary {
     }
 
     /// `/ajax` reads make the receiver emit extra Telnet lines and delay its answers (measured:
-    /// delayed, not lost), so no auxiliary read starts while Telnet commands are queued.
+    /// delayed, not lost), so no auxiliary read starts while Telnet commands are ready to go. A
+    /// source request held behind a quick select recall may wait for seconds and holds nothing
+    /// up here.
     async fn take_turn(&self) -> Result<MutexGuard<'_, ()>, Error> {
-        let turn = self.turn.lock().await;
-        let mut queue_idle = self.queue_idle.clone();
-        queue_idle
-            .wait_for(|idle| *idle)
-            .await
-            .map_err(|_| Error::Shutdown)?;
-        Ok(turn)
+        self.take_turn_when(|load| load != QueueLoad::Sending).await
+    }
+
+    /// For a write that belongs to the source the Telnet commands before it choose.
+    async fn take_turn_after_all(&self) -> Result<MutexGuard<'_, ()>, Error> {
+        self.take_turn_when(|load| load == QueueLoad::Empty).await
+    }
+
+    async fn take_turn_when(
+        &self,
+        is_free: impl Fn(QueueLoad) -> bool,
+    ) -> Result<MutexGuard<'_, ()>, Error> {
+        let mut queue_load = self.queue_load.clone();
+        loop {
+            let turn = self.turn.lock().await;
+            if is_free(*queue_load.borrow_and_update()) {
+                return Ok(turn);
+            }
+            // Released while waiting, so a turn that may start earlier is not kept back.
+            drop(turn);
+            queue_load.changed().await.map_err(|_| Error::Shutdown)?;
+        }
     }
 
     fn http(&self) -> Result<&DeviceHttp, Error> {
@@ -435,7 +453,7 @@ mod tests {
 
     struct Harness {
         auxiliary: Arc<Auxiliary>,
-        queue_idle: watch::Sender<bool>,
+        queue_load: watch::Sender<QueueLoad>,
         _capabilities: watch::Sender<Option<Capabilities>>,
     }
 
@@ -446,17 +464,17 @@ mod tests {
             mac: None,
             web_control_url: None,
         };
-        let (queue_idle, idle_receiver) = watch::channel(true);
+        let (queue_load, load_receiver) = watch::channel(QueueLoad::Empty);
         let (capabilities, capabilities_receiver) = watch::channel(None);
         let auxiliary = Auxiliary::new(
             &device,
             receiver.device_ports(),
-            idle_receiver,
+            load_receiver,
             capabilities_receiver,
         );
         Harness {
             auxiliary: Arc::new(auxiliary),
-            queue_idle,
+            queue_load,
             _capabilities: capabilities,
         }
     }
@@ -601,7 +619,7 @@ mod tests {
     async fn auxiliary_read_waits_for_an_empty_telnet_queue() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let harness = harness(&receiver);
-        harness.queue_idle.send_replace(false);
+        harness.queue_load.send_replace(QueueLoad::Sending);
         let auxiliary = Arc::clone(&harness.auxiliary);
         let read =
             tokio::spawn(async move { auxiliary.read_app_command(&["GetAllZoneVolume"]).await });
@@ -610,7 +628,7 @@ mod tests {
             !read.is_finished(),
             "read started while commands were queued"
         );
-        harness.queue_idle.send_replace(true);
+        harness.queue_load.send_replace(QueueLoad::Empty);
         let elements = read
             .await
             .expect("task")
@@ -622,7 +640,7 @@ mod tests {
     async fn device_info_read_ignores_the_telnet_queue() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let harness = harness(&receiver);
-        harness.queue_idle.send_replace(false);
+        harness.queue_load.send_replace(QueueLoad::Sending);
         let capabilities = harness.auxiliary.read_capabilities().await;
         assert!(capabilities.is_ok(), "{capabilities:?}");
     }

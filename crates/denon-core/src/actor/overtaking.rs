@@ -1,0 +1,510 @@
+//! What may overtake what: the one place that says which commands wait while a source request is
+//! held back, and which values a command still on its way may move besides its own.
+
+use denon_protocol::{Command, DeviceDetail, DeviceDetailKind, SoundDetailKind, StateChange, Zone};
+use tokio::time::Instant;
+
+use super::pending::Confirmations;
+
+const NO_ZONE: &[Zone] = &[];
+const MAIN: &[Zone] = &[Zone::Main];
+const ZONE_2: &[Zone] = &[Zone::Zone2];
+const EVERY_ZONE: &[Zone] = &[Zone::Main, Zone::Zone2];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Order {
+    /// Switches the zone's source itself.
+    Source,
+    /// The receiver keeps the value per source, so it belongs to the source asked for before it.
+    PerSource,
+    PowerOn,
+    /// Makes a source asked for before it pointless: carried out later, it would switch zone 2
+    /// on again.
+    PowerOff,
+    /// Means the same whichever source plays.
+    Any,
+}
+
+/// The zones a command acts on and how it stands to their source; no zone for what concerns
+/// the receiver as a whole.
+fn place(command: &Command) -> (&'static [Zone], Order) {
+    match command {
+        Command::SelectSource { zone, .. } | Command::QuickSelectRecall { zone, .. } => {
+            (one(*zone), Order::Source)
+        }
+        Command::ZonePower { zone, on } => (one(*zone), power(*on)),
+        Command::SystemPower { on } => (EVERY_ZONE, power(*on)),
+        Command::SelectSoundMode(_)
+        | Command::SelectSoundModeCategory(_)
+        | Command::StepSoundMode { .. }
+        | Command::DiracSlot(_) => (MAIN, Order::PerSource),
+        Command::SetSoundDetail(detail) if detail.kind() == SoundDetailKind::BassSync => {
+            (MAIN, Order::PerSource)
+        }
+        Command::SetDeviceDetail(detail) if is_kept_per_source(detail.kind()) => {
+            (MAIN, Order::PerSource)
+        }
+        Command::SetVolume { zone, .. }
+        | Command::StepVolume { zone, .. }
+        | Command::Mute { zone, .. }
+        | Command::Sleep { zone, .. } => (one(*zone), Order::Any),
+        Command::ToneControl(_)
+        | Command::Bass(_)
+        | Command::Treble(_)
+        | Command::SubwooferLevel { .. }
+        | Command::SubwooferMode(_)
+        | Command::Lfe(_)
+        | Command::StepChannelLevel { .. }
+        | Command::SetSoundDetail(_) => (MAIN, Order::Any),
+        Command::Zone2Bass(_)
+        | Command::Zone2Treble(_)
+        | Command::Zone2ChannelLevel { .. }
+        | Command::SetZone2Setting(_) => (ZONE_2, Order::Any),
+        Command::Dimmer(_)
+        | Command::AutoStandby(_)
+        | Command::SpeakerLevel { .. }
+        | Command::SpeakerDistance { .. }
+        | Command::Crossover { .. }
+        | Command::TactileTransducerLevel(_)
+        | Command::TactileTransducerLowPass(_)
+        | Command::SetDeviceDetail(_)
+        | Command::SetSourceName { .. }
+        | Command::SetSourceUsage { .. }
+        | Command::SetSourceConnector { .. }
+        | Command::SetSourceInputMode { .. }
+        | Command::SetSourceLevel { .. }
+        | Command::SetSourceHdcp { .. }
+        | Command::SetSourceSignalFormat { .. }
+        | Command::MenuKey(_)
+        | Command::OnScreenMenu { .. }
+        | Command::Query(_) => (NO_ZONE, Order::Any),
+    }
+}
+
+fn one(zone: Zone) -> &'static [Zone] {
+    match zone {
+        Zone::Main => MAIN,
+        Zone::Zone2 => ZONE_2,
+    }
+}
+
+fn power(on: bool) -> Order {
+    if on { Order::PowerOn } else { Order::PowerOff }
+}
+
+/// Bass Sync (`PCBSC`) is the third such value besides the Dirac slot.
+fn is_kept_per_source(kind: DeviceDetailKind) -> bool {
+    matches!(
+        kind,
+        DeviceDetailKind::VideoProcessing | DeviceDetailKind::Upscaler
+    )
+}
+
+/// Whether `command` can wait in the queue behind a source request of `zone` that a quick
+/// select recall holds back, so that its answer comes as late as that request's.
+pub fn waits_behind_source(command: &Command, zone: Zone) -> bool {
+    let (zones, order) = place(command);
+    let waits = matches!(order, Order::Source | Order::PerSource | Order::PowerOn);
+    waits && zones.contains(&zone)
+}
+
+/// Whether switching off with `later` makes the queued `earlier` pointless.
+pub(super) fn is_dropped_by(earlier: &Command, later: &Command) -> bool {
+    let Command::SelectSource { zone, .. } = earlier else {
+        return false;
+    };
+    let (zones, order) = place(later);
+    order == Order::PowerOff && zones.contains(zone)
+}
+
+/// Goes through the queued commands in order and says which of them wait.
+///
+/// Sent before a recall's own source line a source request would be overwritten, and judged
+/// against the old source it would be dropped as already set; it waits until the recall settled.
+/// The later source moves and per-source values of its zone keep their order behind it, and
+/// behind a power-on that waits there everything waits that needs the zone on.
+pub(super) struct Waiting<'a> {
+    confirmations: &'a Confirmations,
+    now: Instant,
+    held_sources: Vec<Zone>,
+    held_power: Vec<Zone>,
+}
+
+impl<'a> Waiting<'a> {
+    pub fn new(confirmations: &'a Confirmations, now: Instant) -> Self {
+        Self {
+            confirmations,
+            now,
+            held_sources: Vec::new(),
+            held_power: Vec::new(),
+        }
+    }
+
+    pub fn waits(&mut self, command: &Command) -> bool {
+        let (zones, order) = place(command);
+        let in_one_of = |held: &[Zone]| zones.iter().any(|zone| held.contains(zone));
+        let recall_runs = matches!(command, Command::SelectSource { zone, .. }
+            if self.confirmations.source_may_move(*zone, self.now));
+        let behind_source = order != Order::Any && in_one_of(&self.held_sources);
+        let waits = recall_runs || behind_source || in_one_of(&self.held_power);
+        if waits && order == Order::Source {
+            self.held_sources.extend(zones);
+        }
+        if waits && order == Order::PowerOn {
+            self.held_power.extend(zones);
+        }
+        waits
+    }
+}
+
+/// Whether a command waiting for the line `expected` may also move the value of `change`, so the
+/// value reported now does not say where the receiver ends up.
+pub(super) fn moves_besides(expected: &StateChange, change: &StateChange) -> bool {
+    match expected {
+        StateChange::ZoneSource { zone, .. } => {
+            (*zone == Zone::Main && is_per_source_value(change)) || is_power_of_zone2(*zone, change)
+        }
+        StateChange::QuickSelect { zone, .. } => {
+            let is_volume = matches!(change, StateChange::ZoneVolume { zone: moved, .. }
+                if moved == zone);
+            is_volume || (*zone == Zone::Main && is_per_source_value(change))
+        }
+        StateChange::SystemPower { .. } => matches!(change, StateChange::ZonePower { .. }),
+        StateChange::ZonePower { .. } => matches!(change, StateChange::SystemPower { .. }),
+        StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) => matches!(
+            change,
+            StateChange::SpeakerSetup(_) | StateChange::DiracActiveSlot(_)
+        ),
+        _ => false,
+    }
+}
+
+/// The values of `Order::PerSource`, as the receiver reports them.
+fn is_per_source_value(change: &StateChange) -> bool {
+    match change {
+        StateChange::SoundMode(_) | StateChange::DiracActiveSlot(_) => true,
+        StateChange::SoundDetail(detail) => detail.kind() == SoundDetailKind::BassSync,
+        StateChange::DeviceDetail(detail) => is_kept_per_source(detail.kind()),
+        _ => false,
+    }
+}
+
+/// A source switches zone 2 on when it is off.
+fn is_power_of_zone2(switched: Zone, change: &StateChange) -> bool {
+    let is_power = matches!(
+        change,
+        StateChange::ZonePower {
+            zone: Zone::Zone2,
+            ..
+        }
+    );
+    switched == Zone::Zone2 && is_power
+}
+
+#[cfg(test)]
+mod tests {
+    use denon_protocol::{
+        ChannelLevel, ConfirmationRule, Connector, ConnectorKind, CrossoverGroup, HdcpSetting,
+        KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory,
+        KnownSource, MenuKey, QueryTarget, SignalFormat, SoundDetail, SoundMode, Source,
+        SourceInputMode, SourceName, SpeakerPreset, Volume, Zone2Channel, Zone2Setting,
+    };
+
+    use super::*;
+
+    const ZONES: [Zone; 2] = [Zone::Main, Zone::Zone2];
+
+    fn volume() -> Volume {
+        Volume::from_telnet("40").unwrap()
+    }
+
+    fn level() -> ChannelLevel {
+        ChannelLevel::from_decibels(1.0).unwrap()
+    }
+
+    fn tuner() -> Source {
+        Source::Known(KnownSource::Tuner)
+    }
+
+    fn select(zone: Zone) -> Command {
+        Command::SelectSource {
+            zone,
+            source: tuner(),
+        }
+    }
+
+    /// Commands that wait behind a source request of their zone held back.
+    fn bound_to_source(zone: Zone) -> Vec<Command> {
+        let mut commands = vec![
+            select(zone),
+            Command::QuickSelectRecall { zone, slot: 1 },
+            Command::ZonePower { zone, on: true },
+            Command::SystemPower { on: true },
+        ];
+        if zone == Zone::Main {
+            commands.extend(per_source_sets());
+        }
+        commands
+    }
+
+    fn per_source_sets() -> Vec<Command> {
+        vec![
+            Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct)),
+            Command::SelectSoundModeCategory(KnownSoundModeCategory::Movie),
+            Command::StepSoundMode { forward: true },
+            Command::DiracSlot(Some(1)),
+            Command::SetSoundDetail(SoundDetail::BassSync(1)),
+            Command::SetDeviceDetail(DeviceDetail::Upscaler(true)),
+        ]
+    }
+
+    fn switching_off(zone: Zone) -> Vec<Command> {
+        vec![
+            Command::ZonePower { zone, on: false },
+            Command::SystemPower { on: false },
+        ]
+    }
+
+    /// Commands that act on `zone` whatever its source.
+    fn free_in(zone: Zone) -> Vec<Command> {
+        let mut commands = vec![
+            Command::SetVolume {
+                zone,
+                volume: volume(),
+            },
+            Command::StepVolume { zone, up: true },
+            Command::Mute { zone, muted: true },
+            Command::Sleep {
+                zone,
+                minutes: None,
+            },
+        ];
+        commands.extend(match zone {
+            Zone::Main => vec![
+                Command::ToneControl(true),
+                Command::Bass(1),
+                Command::Treble(1),
+                Command::SubwooferLevel {
+                    index: 1,
+                    level: level(),
+                },
+                Command::SubwooferMode(true),
+                Command::Lfe(-1),
+                Command::StepChannelLevel {
+                    channel: KnownChannel::Center,
+                    up: true,
+                },
+                Command::SetSoundDetail(SoundDetail::Imax(denon_protocol::ImaxMode::Auto)),
+            ],
+            Zone::Zone2 => vec![
+                Command::Zone2Bass(1),
+                Command::Zone2Treble(1),
+                Command::Zone2ChannelLevel {
+                    channel: Zone2Channel::FrontLeft,
+                    decibels: 1,
+                },
+                Command::SetZone2Setting(Zone2Setting::HighPass(true)),
+            ],
+        });
+        commands
+    }
+
+    /// Commands that concern no zone.
+    fn of_the_receiver() -> Vec<Command> {
+        let source = tuner();
+        vec![
+            Command::Dimmer(KnownDimmerLevel::Off),
+            Command::AutoStandby(KnownAutoStandby::Off),
+            Command::SpeakerLevel {
+                channel: KnownChannel::Center,
+                level: level(),
+            },
+            Command::SpeakerDistance {
+                channel: KnownChannel::Center,
+                raw: 1,
+            },
+            Command::Crossover {
+                group: CrossoverGroup::ALL[0],
+                hertz: 80,
+            },
+            Command::TactileTransducerLevel(1),
+            Command::TactileTransducerLowPass(80),
+            Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two)),
+            Command::SetSourceName {
+                source: source.clone(),
+                name: SourceName::new("Radio").unwrap(),
+            },
+            Command::SetSourceUsage {
+                source: source.clone(),
+                used: true,
+            },
+            Command::SetSourceConnector {
+                source: source.clone(),
+                kind: ConnectorKind::Hdmi,
+                connector: Connector::Off,
+            },
+            Command::SetSourceInputMode {
+                source: source.clone(),
+                mode: SourceInputMode::Auto,
+            },
+            Command::SetSourceLevel {
+                source: source.clone(),
+                decibels: 1,
+            },
+            Command::SetSourceHdcp {
+                source: source.clone(),
+                setting: HdcpSetting::Auto,
+            },
+            Command::SetSourceSignalFormat {
+                source,
+                format: SignalFormat::Standard,
+            },
+            Command::MenuKey(MenuKey::Enter),
+            Command::OnScreenMenu { open: true },
+            Command::Query(QueryTarget::DiracSlot),
+        ]
+    }
+
+    /// Every kind of command, each against a held source of every zone.
+    #[test]
+    fn only_what_belongs_to_a_held_source_waits_behind_it() {
+        let recall = |zone| Command::QuickSelectRecall { zone, slot: 1 };
+        for held in ZONES {
+            let mut confirmations = Confirmations::default();
+            let now = Instant::now();
+            confirmations.expect(
+                0,
+                String::new(),
+                recall(held).confirmation(),
+                now,
+                std::time::Duration::from_secs(3),
+                Vec::new(),
+            );
+            let waits = |command: &Command| {
+                let mut waiting = Waiting::new(&confirmations, now);
+                assert!(waiting.waits(&select(held)));
+                waiting.waits(command)
+            };
+            let other = match held {
+                Zone::Main => Zone::Zone2,
+                Zone::Zone2 => Zone::Main,
+            };
+            for command in bound_to_source(held) {
+                assert!(
+                    waits(&command),
+                    "{command:?} overtook the source of {held:?}"
+                );
+                assert!(waits_behind_source(&command, held), "{command:?}");
+            }
+            let others = bound_to_source(other)
+                .into_iter()
+                .filter(|command| *command != Command::SystemPower { on: true });
+            let free = others
+                .chain(free_in(held))
+                .chain(free_in(other))
+                .chain(of_the_receiver())
+                .chain([Command::ZonePower {
+                    zone: other,
+                    on: false,
+                }]);
+            for command in free {
+                assert!(!waits(&command), "{command:?} waits for {held:?}");
+                assert!(!waits_behind_source(&command, held), "{command:?}");
+                assert!(!is_dropped_by(&select(held), &command), "{command:?}");
+            }
+            for command in switching_off(held) {
+                assert!(is_dropped_by(&select(held), &command), "{command:?}");
+                assert!(!is_dropped_by(&recall(held), &command), "{command:?}");
+            }
+        }
+    }
+
+    /// Sent before the power-on they follow, these would reach a zone that is still off.
+    #[test]
+    fn what_needs_the_zone_on_waits_behind_a_held_power_on() {
+        let confirmations = Confirmations::default();
+        for command in free_in(Zone::Main)
+            .into_iter()
+            .chain(free_in(Zone::Zone2))
+            .chain(bound_to_source(Zone::Main))
+            .chain(switching_off(Zone::Main))
+        {
+            let mut waiting = Waiting::new(&confirmations, Instant::now());
+            waiting.held_sources.push(Zone::Zone2);
+            assert!(waiting.waits(&Command::SystemPower { on: true }));
+            assert!(waiting.waits(&command), "{command:?}");
+        }
+    }
+
+    fn expected(command: &Command) -> Option<StateChange> {
+        match command.confirmation() {
+            ConfirmationRule::Exact(expected) => Some(expected),
+            ConfirmationRule::Family(_) | ConfirmationRule::Unanswered => None,
+        }
+    }
+
+    /// Every set against every other one on its way: the values in `moved` are not settled.
+    #[test]
+    fn a_value_another_command_may_move_is_not_settled() {
+        let zone_power = |zone| Command::ZonePower { zone, on: false };
+        let set_volume = |zone| Command::SetVolume {
+            zone,
+            volume: volume(),
+        };
+        let recall = |zone| Command::QuickSelectRecall { zone, slot: 1 };
+        let with_volume = |zone, mut moved: Vec<Command>| {
+            moved.push(set_volume(zone));
+            moved
+        };
+        let cases = [
+            (select(Zone::Main), per_source_sets()),
+            (select(Zone::Zone2), vec![zone_power(Zone::Zone2)]),
+            (
+                recall(Zone::Main),
+                with_volume(Zone::Main, per_source_sets()),
+            ),
+            (recall(Zone::Zone2), with_volume(Zone::Zone2, Vec::new())),
+            (
+                Command::SystemPower { on: true },
+                ZONES.map(zone_power).to_vec(),
+            ),
+            (
+                zone_power(Zone::Zone2),
+                vec![Command::SystemPower { on: false }],
+            ),
+            (Command::Lfe(-1), Vec::new()),
+        ];
+        let sets = || {
+            ZONES
+                .into_iter()
+                .flat_map(|zone| [bound_to_source(zone), switching_off(zone), free_in(zone)])
+                .flatten()
+                .chain(of_the_receiver())
+        };
+        for (under_way, moved) in cases {
+            let echo = expected(&under_way).unwrap();
+            for command in sets() {
+                let Some(value) = expected(&command) else {
+                    continue;
+                };
+                let is_power_set = matches!(command, Command::ZonePower { .. });
+                let same_value = |wanted: &Command| {
+                    let same_zone = is_power_set
+                        && matches!((wanted, &command),
+                            (Command::ZonePower { zone: wanted, .. }, Command::ZonePower { zone, .. })
+                                if wanted == zone);
+                    let system = matches!(
+                        (wanted, &command),
+                        (Command::SystemPower { .. }, Command::SystemPower { .. })
+                    );
+                    *wanted == command || same_zone || system
+                };
+                assert_eq!(
+                    moves_besides(&echo, &value),
+                    moved.iter().any(same_value),
+                    "{command:?} during {under_way:?}"
+                );
+            }
+        }
+    }
+}
