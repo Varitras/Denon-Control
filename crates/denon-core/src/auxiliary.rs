@@ -443,7 +443,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use denon_protocol::KnownSoundModeCategory;
+    use denon_protocol::{HeosPlayback, KnownSoundModeCategory, QueueCommand};
 
     use super::*;
     use crate::simulator::{SimulatedReceiver, SimulatorProfile};
@@ -686,5 +686,41 @@ mod tests {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
         let result = harness(&receiver).auxiliary.read_dirac_slots().await;
         assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+    }
+
+    async fn next_playback(session: &mut HeosSession) -> HeosPlayback {
+        loop {
+            let update = session.updates.recv().await.expect("session runs");
+            if let HeosUpdate::Playback(playback) = update {
+                return playback;
+            }
+        }
+    }
+
+    /// The queue changed while the edit waited for its turn; the event had arrived, but the
+    /// edit was checked against the queue followed before it.
+    #[tokio::test]
+    async fn an_edit_that_waited_for_its_turn_is_checked_against_the_queue_changed_meanwhile() {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_heos_queue(&["A", "B"]);
+        let harness = harness(&receiver);
+        let mut session = HeosSession::start(Arc::clone(&harness.auxiliary));
+        let seen = next_playback(&mut session).await.queue_revision;
+        let updates = tokio::spawn(async move { while session.updates.recv().await.is_some() {} });
+        harness.queue_load.send_replace(QueueLoad::Sending);
+        let auxiliary = Arc::clone(&harness.auxiliary);
+        let edit = tokio::spawn(async move {
+            auxiliary
+                .control_queue(QueueCommand::Remove { queue_id: 1 }, Some(seen))
+                .await
+        });
+        tokio::time::sleep(SETTLE).await;
+        receiver.set_heos_queue(&["X", "Y"]);
+        tokio::time::sleep(SETTLE).await;
+        harness.queue_load.send_replace(QueueLoad::Empty);
+        let result = edit.await.expect("task");
+        updates.abort();
+        assert!(matches!(result, Err(Error::QueueChanged(_))), "{result:?}");
+        assert_eq!(receiver.heos_queue(), ["X", "Y"]);
     }
 }

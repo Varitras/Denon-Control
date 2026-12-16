@@ -1,7 +1,7 @@
 //! The dashboard as data: every tab, section and item has a fixed identity, so what is shown is
 //! decided and filtered in the model while the UI only draws.
 
-use denon_core::{Channel, DeviceDetailKind, KnownChannel, SoundDetailKind, Zone};
+use denon_core::{Channel, DeviceDetailKind, KnownChannel, SoundDetailKind, SpeakerMap, Zone};
 
 use super::dashboard::{
     DashboardTab, shows_audyssey_values, shows_tone_levels, shows_zone2_controls, signal_chips,
@@ -722,6 +722,15 @@ fn every_hdmi_item() -> impl Iterator<Item = ItemId> {
         .chain(HdmiSettingKind::ALL.map(ItemId::HdmiSetting))
 }
 
+const SPEAKER_SELECTION: ItemId = ItemId::DeviceDetail(DeviceDetailKind::SpeakerSelection);
+
+/// The receiver reports "Height + floor" even without height speakers, where the choice between
+/// playing with and without them means nothing. An unread speaker map hides nothing.
+fn speaker_selection_applies(model: &DeviceModel) -> bool {
+    let map = model.state.speaker_map.as_ref();
+    map.is_none_or(SpeakerMap::has_height_speakers)
+}
+
 /// The Device card shows its settings before its chips.
 fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let (settable, read_only) = split_by_control(device_detail_rows(&model.state.device));
@@ -730,6 +739,7 @@ fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
         .chain(settable)
         .chain([ItemId::EcoChip])
         .chain(read_only)
+        .filter(|item| *item != SPEAKER_SELECTION || speaker_selection_applies(model))
         .collect();
     let items = match scope {
         LayoutScope::Now => now,
@@ -982,8 +992,9 @@ mod tests {
     use std::collections::{BTreeMap, HashSet};
 
     use denon_core::{
-        Availability, Capabilities, Channel, ChannelLevel, ConnectionState, DiracSlotState,
-        NO_SAMPLE_RATE, ReceiverState, Snapshot, SoundDetail, SpeakerMap,
+        Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
+        ConnectionState, DeviceDetail, DiracSlotState, NO_SAMPLE_RATE, ReceiverState, Snapshot,
+        SoundDetail, SpeakerSelection,
     };
 
     use super::*;
@@ -1446,6 +1457,44 @@ mod tests {
             ids(&signal.subsections),
             [SectionId::InputSignal, SectionId::ActiveSpeakers]
         );
+    }
+
+    #[test]
+    fn speaker_selection_is_left_out_without_height_speakers() {
+        let item = ItemId::DeviceDetail(DeviceDetailKind::SpeakerSelection);
+        let speaker = |label, index| ChannelCell {
+            label,
+            index,
+            row: 0,
+            column: 0,
+            presence: ChannelPresence::Inactive,
+        };
+        let front_left = speaker("FL", 0);
+        let front_wide = speaker("FWR", 11);
+        let front_height = speaker("FHL", 12);
+        let map = |active_speakers| {
+            Some(SpeakerMap {
+                input_signal: vec![front_height.clone()],
+                active_speakers,
+                skipped_entries: 0,
+            })
+        };
+        let cases = [
+            (None, true),
+            (map(vec![front_left.clone(), front_wide]), false),
+            (map(vec![front_left, front_height.clone()]), true),
+        ];
+        for (speaker_map, listed) in cases {
+            let mut state = fixture_state();
+            state.speaker_map = speaker_map.clone();
+            state.device.details.insert(
+                DeviceDetailKind::SpeakerSelection,
+                DeviceDetail::SpeakerSelection(SpeakerSelection::HeightAndFloor),
+            );
+            let model = model_with(2, true, state);
+            let device = card(&model, DashboardTab::Device, SectionId::Device);
+            assert_eq!(device.items.contains(&item), listed, "{speaker_map:?}");
+        }
     }
 
     #[test]

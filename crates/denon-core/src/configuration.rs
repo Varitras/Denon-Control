@@ -263,4 +263,31 @@ host = \"b\"
             Err(Error::Configuration(_))
         ));
     }
+
+    /// The message of a value of the wrong type quotes the value, which can be an address.
+    #[test]
+    fn a_value_of_the_wrong_type_stays_out_of_the_error() {
+        for (text, value) in [
+            ("devices = \"192.0.2.10\"\n", "192.0.2.10"),
+            ("devices = [\"192.0.2.10\"]\n", "192.0.2.10"),
+            (
+                "devices = [\"a \\\", expected 192.0.2.10\"]\n",
+                "192.0.2.10",
+            ),
+            (
+                "[[devices]]\nname = \"a\"\nhost = 3232235786\n",
+                "3232235786",
+            ),
+            ("[[devices]]\nname = \"a\"\nhost = 192.02\n", "192.02"),
+            (
+                "[[devices]]\nname = \"a\"\nhost = \"h\"\nmac = [\"00:05:CD:00:00:01\"]\n",
+                "00:05:CD",
+            ),
+        ] {
+            let reason = Configuration::from_toml(text).unwrap_err().to_string();
+            assert!(!reason.contains(value), "{reason}");
+            assert!(reason.contains("line "), "{reason}");
+            assert!(reason.contains("expected"), "{reason}");
+        }
+    }
 }

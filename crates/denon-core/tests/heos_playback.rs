@@ -868,3 +868,77 @@ async fn reading_again_after_a_refused_first_read_shows_the_queue() {
     assert!(!playback.queue_stale);
     assert_eq!(songs(&playback), ["S1", "S2", "S3"]);
 }
+
+/// The queue changed after the session that showed A and B ended; also returns the revision they
+/// were seen at.
+async fn queue_seen_before_the_session_ended() -> (
+    SimulatedReceiver,
+    ReceiverHandle,
+    broadcast::Receiver<Event>,
+    u64,
+) {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_heos_queue(&["A", "B"]);
+    let handle = Receiver::spawn_with_ports(device(&receiver), receiver.device_ports());
+    let mut events = handle.subscribe();
+    wait_for(&mut events, |event| {
+        *event == Event::Connection(ConnectionState::Online)
+    })
+    .await;
+    receiver.inject_line("SINET");
+    let first = wait_for(&mut events, |event| {
+        playback_where(event, |playback| playback.queue_count == 2)
+    })
+    .await;
+    let Event::Changed(Changed::Playback(Some(first))) = first else {
+        unreachable!("matched a playback change");
+    };
+    receiver.drop_heos_connections();
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Changed(Changed::Playback(None)))
+    })
+    .await;
+    receiver.set_heos_queue(&["X", "Y"]);
+    (receiver, handle, events, first.queue_revision)
+}
+
+/// Between two sessions nobody follows the queue, so nothing can tell that the place still
+/// holds the entry seen.
+#[tokio::test]
+async fn a_position_seen_before_the_session_ended_is_refused_without_a_session() {
+    let (receiver, handle, _events, seen) = queue_seen_before_the_session_ended().await;
+    let result = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, Some(seen))
+        .await;
+    assert!(matches!(result, Err(Error::QueueChanged(_))), "{result:?}");
+    assert_eq!(receiver.heos_queue(), ["X", "Y"]);
+}
+
+/// Each session counted its revisions from one, so the next session's first queue had the
+/// number of the last session's.
+#[tokio::test]
+async fn a_position_seen_before_the_session_ended_is_refused_by_the_next_session() {
+    let (receiver, handle, mut events, seen) = queue_seen_before_the_session_ended().await;
+    wait_for(&mut events, |event| {
+        playback_where(event, |playback| playback.queue_count == 2)
+    })
+    .await;
+    let result = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, Some(seen))
+        .await;
+    assert!(matches!(result, Err(Error::QueueChanged(_))), "{result:?}");
+    assert_eq!(receiver.heos_queue(), ["X", "Y"]);
+}
+
+/// The command line names the place itself and opens no session.
+#[tokio::test]
+async fn an_unguarded_position_edit_still_works_without_a_session() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_heos_queue(&["A", "B"]);
+    let handle = online_for_commands_on_heos(&receiver).await;
+    let result = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, None)
+        .await;
+    assert_eq!(result, Ok(0));
+    assert_eq!(receiver.heos_queue(), ["B"]);
+}

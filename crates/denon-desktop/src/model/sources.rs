@@ -38,6 +38,13 @@ impl SourcesRead {
         self
     }
 
+    fn start(&self) -> usize {
+        match self {
+            Self::List => 0,
+            Self::Level { start, .. } | Self::Search { start, .. } => *start,
+        }
+    }
+
     /// A source's top level also brings its search criteria: search is offered per source.
     pub fn reads_criteria(&self) -> bool {
         matches!(self, Self::Level { location, start: 0 } if location.containers.is_empty())
@@ -55,18 +62,11 @@ pub enum SourcesAnswer {
 }
 
 impl SourcesAnswer {
-    /// A reply without its range parses as starting at 0; appended as a later page, it would
-    /// list entries a second time.
-    fn starts_at(&self, read: &SourcesRead) -> bool {
-        let page = match self {
-            Self::Sources(_) => return true,
-            Self::Page(page) | Self::TopLevel { page, .. } => page,
-        };
-        match read {
-            SourcesRead::List => true,
-            SourcesRead::Level { start, .. } | SourcesRead::Search { start, .. } => {
-                page.start == *start
-            }
+    /// The place of the page's first entry; the list of sources has no pages.
+    fn start(&self) -> usize {
+        match self {
+            Self::Sources(_) => 0,
+            Self::Page(page) | Self::TopLevel { page, .. } => page.start,
         }
     }
 }
@@ -383,8 +383,11 @@ pub fn apply_answer(
             return;
         }
     };
-    if !answer.starts_at(read) {
-        tracing::warn!(?read, "browse page from another place than asked");
+    // A reply without its range parses as starting at 0; appended as a later page, it would
+    // list entries a second time.
+    let (asked, answered) = (read.start(), answer.start());
+    if answered != asked {
+        tracing::warn!(asked, answered, "browse page from another place than asked");
         shown.fail(SourcesFailure::Other);
         return;
     }
@@ -701,5 +704,29 @@ mod tests {
         };
         assert_eq!(entries.len(), 1);
         assert_eq!(*state, ReadState::Failed(SourcesFailure::Other));
+    }
+
+    /// The log is shared with support material; what someone searched for is theirs.
+    #[test]
+    fn a_search_page_from_another_place_logs_no_search_text() {
+        let first = SourcesRead::Search {
+            location: BrowseLocation::source(3, "private-source"),
+            criterion: SearchCriterion {
+                id: 4,
+                name: "Station".to_owned(),
+                wildcard: false,
+            },
+            text: "private-text".to_owned(),
+            start: 0,
+        };
+        let mut view = Some(SourcesView::reading(&first));
+        let log = crate::captured_log::logged(|| {
+            let page = level_page(&["A"], 7, 8);
+            apply_answer(&mut view, &first, Ok(SourcesAnswer::Page(page)));
+        });
+        assert!(log.contains("browse page from another place"), "{log}");
+        for part in ["private-text", "private-source"] {
+            assert!(!log.contains(part), "{log}");
+        }
     }
 }

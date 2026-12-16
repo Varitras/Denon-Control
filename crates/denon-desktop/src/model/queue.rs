@@ -38,13 +38,14 @@ pub fn queue_view(model: &DeviceModel) -> Option<QueueView> {
     let playback = model.state.playback.as_ref()?;
     let stale = playback.queue_stale;
     let nothing_read = playback.queue.is_empty();
+    let refused = stale || model.queue_load_refused();
     Some(QueueView {
         loaded: playback.queue.len(),
         count: playback.queue_count,
         playing: playing_queue_id(model),
-        can_load_more: !playback.queue_complete && !model.queue_load_refused() && !stale,
+        can_load_more: !playback.queue_complete && !refused,
         stale,
-        unread: nothing_read && stale,
+        unread: nothing_read && refused,
     })
 }
 
@@ -287,5 +288,28 @@ mod tests {
         assert_eq!(queue_titles(Language::English, 1), "1 title");
         assert_eq!(queue_titles(Language::English, 12), "12 titles");
         assert_eq!(queue_titles(Language::German, 1), "1 Titel");
+    }
+
+    /// Every row of the first page came without its qid and was left out.
+    #[test]
+    fn a_queue_without_usable_rows_so_far_is_unread_once_the_next_page_is_refused() {
+        let mut model = model(Vec::new(), None);
+        if let Some(playback) = model.state.playback.as_mut() {
+            playback.queue_count = 80;
+            playback.queue_complete = false;
+        }
+        let view = queue_view(&model).expect("view");
+        assert_eq!((view.can_load_more, view.unread), (true, false));
+        let action = crate::model::action::Action::ExtendQueue;
+        let origin = crate::model::action::Origin::Click;
+        let crate::model::action::Outcome::ExtendQueue { request } =
+            model.submit(&action, origin, 0.0, "12:00:00", false)
+        else {
+            panic!("a page load");
+        };
+        let refused = denon_core::Error::DeviceReported("no".to_owned());
+        model.on_queue_result(request, Err(refused));
+        let view = queue_view(&model).expect("view");
+        assert_eq!((view.can_load_more, view.unread), (false, true));
     }
 }

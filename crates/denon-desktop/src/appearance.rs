@@ -155,29 +155,30 @@ impl StatusColour {
     pub const ALL: [Self; 3] = [Self::Success, Self::Warning, Self::Danger];
 }
 
-/// The base colours chosen for one theme; `None` keeps the built-in colour.
+/// The base colours chosen for one theme; `None` keeps the built-in colour. Like every settings
+/// table, each entry loads on its own: an unreadable one costs none of the others.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BaseColours {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub canvas: Option<Rgb>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub card: Option<Rgb>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub card_border: Option<Rgb>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub field: Option<Rgb>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub field_border: Option<Rgb>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub hover: Option<Rgb>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub pressed: Option<Rgb>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub text: Option<Rgb>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub text_dim: Option<Rgb>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub text_faint: Option<Rgb>,
 }
 
@@ -229,11 +230,11 @@ impl BaseColours {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatusColours {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub success: Option<Rgb>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub warning: Option<Rgb>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub danger: Option<Rgb>,
 }
 
@@ -264,11 +265,20 @@ impl StatusColours {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ColourChoices {
-    #[serde(skip_serializing_if = "StatusColours::is_empty")]
+    #[serde(
+        deserialize_with = "lenient",
+        skip_serializing_if = "StatusColours::is_empty"
+    )]
     pub status: StatusColours,
-    #[serde(skip_serializing_if = "BaseColours::is_empty")]
+    #[serde(
+        deserialize_with = "lenient",
+        skip_serializing_if = "BaseColours::is_empty"
+    )]
     pub light: BaseColours,
-    #[serde(skip_serializing_if = "BaseColours::is_empty")]
+    #[serde(
+        deserialize_with = "lenient",
+        skip_serializing_if = "BaseColours::is_empty"
+    )]
     pub dark: BaseColours,
 }
 

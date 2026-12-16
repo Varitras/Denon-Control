@@ -7,7 +7,7 @@ use denon_core::{
     Event, KnownSource, QueueMode, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile,
     Source, Startup,
 };
-use denon_protocol::{Changed, HeosPlayback, PlaybackCommand};
+use denon_protocol::{Changed, HeosPlayback, PlaybackCommand, QueueCommand};
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -307,4 +307,92 @@ async fn an_entry_that_only_opens_is_refused_before_sending() {
     let refused = playing.play_entry(&folder, QueueMode::PlayNow).await;
     assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
     assert!(played(&receiver).is_empty(), "{:?}", played(&receiver));
+}
+
+/// Playing with the queue A, B, C shown; also returns the revision it is shown under.
+async fn playing_three_tracks(receiver: &SimulatedReceiver) -> (ReceiverHandle, u64) {
+    receiver.set_heos_queue(&["A", "B", "C"]);
+    let handle = playing(receiver).await;
+    let playback = handle.snapshot().state.playback.expect("playback");
+    assert_eq!(playback.queue.len(), 3);
+    (handle, playback.queue_revision)
+}
+
+/// The edit was made on the queue shown before the music started, whose places name other
+/// tracks afterwards.
+#[tokio::test]
+async fn an_edit_made_while_music_starts_is_refused_instead_of_hitting_a_new_track() {
+    for mode in [
+        QueueMode::PlayNow,
+        QueueMode::PlayNext,
+        QueueMode::ReplaceAndPlay,
+    ] {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let (handle, seen) = playing_three_tracks(&receiver).await;
+        let song = usb_song(&handle).await;
+        receiver.set_heos_reply_delay(SLOW_REPLY);
+        let play = tokio::spawn({
+            let handle = handle.clone();
+            async move { handle.play_entry(&song, mode).await }
+        });
+        tokio::time::sleep(IN_FLIGHT).await;
+        let edit = tokio::spawn({
+            let handle = handle.clone();
+            async move {
+                handle
+                    .control_queue(QueueCommand::Remove { queue_id: 1 }, Some(seen))
+                    .await
+            }
+        });
+        assert_eq!(play.await.expect("task"), Ok(()), "{mode:?}");
+        receiver.set_heos_reply_delay(Duration::ZERO);
+        let result = edit.await.expect("task");
+        assert!(
+            matches!(result, Err(Error::QueueChanged(_))),
+            "{mode:?}: {result:?}"
+        );
+        assert!(receiver.heos_queue_requests().is_empty(), "{mode:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_queue_replaced_without_an_event_is_read_again() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, _) = playing_three_tracks(&receiver).await;
+    let song = usb_song(&handle).await;
+    receiver.set_heos_queue_events(false);
+    let mut events = handle.subscribe();
+    assert_eq!(
+        handle.play_entry(&song, QueueMode::ReplaceAndPlay).await,
+        Ok(())
+    );
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Changed(Changed::Playback(Some(playback)))
+            if playback.queue.len() == 1 && !playback.queue_stale)
+    })
+    .await;
+}
+
+/// The old places stay locked when the new queue cannot be read.
+#[tokio::test]
+async fn a_replaced_queue_that_cannot_be_read_takes_no_position() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, seen) = playing_three_tracks(&receiver).await;
+    let song = usb_song(&handle).await;
+    receiver.set_heos_queue_events(false);
+    receiver.fail_heos_command("player/get_queue", "Busy");
+    let mut events = handle.subscribe();
+    assert_eq!(
+        handle.play_entry(&song, QueueMode::ReplaceAndPlay).await,
+        Ok(())
+    );
+    let edit = handle
+        .control_queue(QueueCommand::Remove { queue_id: 1 }, Some(seen))
+        .await;
+    assert!(matches!(edit, Err(Error::QueueChanged(_))), "{edit:?}");
+    wait_for(&mut events, |event| {
+        matches!(event, Event::Changed(Changed::Playback(Some(playback))) if playback.queue_stale)
+    })
+    .await;
+    assert_eq!(receiver.heos_queue(), ["Song 1"]);
 }

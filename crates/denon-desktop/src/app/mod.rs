@@ -212,8 +212,7 @@ impl DenonApp {
             Ok(folder) => Self::start_with(folder, services),
             Err(error) => {
                 tracing::error!(%error, "the program's folder is not known");
-                let problem = StartupProblem::FolderUnknown;
-                Self::failed(PathBuf::new(), system_language(), problem, services)
+                Self::without_folder(services)
             }
         }
     }
@@ -251,16 +250,13 @@ impl DenonApp {
         }
     }
 
-    fn failed(
-        folder: PathBuf,
-        language: Language,
-        problem: StartupProblem,
-        services: Services,
-    ) -> Self {
+    /// The message window, which then neither reads nor stores settings: an empty path would
+    /// name the folder the app was started in.
+    fn without_folder(services: Services) -> Self {
         Self {
-            dashboard: Dashboard::new(language, folder.clone()),
-            folder,
-            content: Content::Failed(Failure::new(problem, None)),
+            dashboard: Dashboard::new(system_language(), None),
+            folder: PathBuf::new(),
+            content: Content::Failed(Failure::new(StartupProblem::FolderUnknown, None)),
             services,
             menu_search: None,
             device_dialog: None,

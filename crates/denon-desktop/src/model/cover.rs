@@ -75,6 +75,7 @@ impl CoverCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::captured_log::logged;
     use crate::cover_image::CoverImage;
 
     fn cover() -> CoverImage {
@@ -118,32 +119,6 @@ mod tests {
         assert!(!cache.wants("http://a/1.jpg"));
         assert!(cache.wants("http://a/2.jpg"));
         assert!(cache.wants("http://a/1.jpg"));
-    }
-
-    /// What the log received while `run` ran.
-    fn logged(run: impl FnOnce()) -> String {
-        let buffer = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let writer = std::sync::Arc::clone(&buffer);
-        let subscriber = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer(move || LogBuffer(std::sync::Arc::clone(&writer)))
-            .finish();
-        tracing::subscriber::with_default(subscriber, run);
-        let bytes = buffer.lock().expect("log buffer").clone();
-        String::from_utf8(bytes).expect("log text")
-    }
-
-    struct LogBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for LogBuffer {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().expect("log buffer").extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
     }
 
     /// The log is shared with support material; a cover address can carry a signed query.

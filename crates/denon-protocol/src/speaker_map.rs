@@ -16,6 +16,8 @@ const INDEX_ATTRIBUTE: &str = "index";
 const NOT_SHOWN: &str = "0";
 const PRESENT: &str = "1";
 const ACTIVE: &str = "2";
+/// On the active-speaker grid every index from front height on is a height or top speaker.
+const FIRST_HEIGHT_INDEX: u8 = 12;
 
 /// One grid position: the device index and label of each channel that can be shown there, in
 /// the receiver's order; empty for an empty cell (index 99 in Web Control).
@@ -98,6 +100,15 @@ pub struct SpeakerMap {
     /// Entries left out because their index is not on the grid, their value is unknown or
     /// they repeat an index; a firmware with more channels shows up here, not as a guess.
     pub skipped_entries: usize,
+}
+
+impl SpeakerMap {
+    /// Whether the receiver is set up with a speaker above ear height.
+    pub fn has_height_speakers(&self) -> bool {
+        self.active_speakers
+            .iter()
+            .any(|cell| cell.index >= FIRST_HEIGHT_INDEX)
+    }
 }
 
 pub fn parse_speaker_map(info_xml: &str) -> Result<SpeakerMap, ProtocolError> {
