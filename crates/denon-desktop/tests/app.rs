@@ -304,6 +304,22 @@ async fn a_layout_change_warns_about_the_dirac_filters() {
     running.step_until(|harness| !warns(harness)).await;
 }
 
+/// No recording shows the receiver telling by itself that the filters were exported again, so
+/// the Dirac details ask. The simulated one answers as after an export.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_the_dirac_details_asks_again_whether_the_filters_are_at_risk() {
+    let warning = english(Text::DiracFiltersAtRisk);
+    let warns =
+        |harness: &Harness<'_, DenonApp>| harness.query_all_by_label(warning).next().is_some();
+    let mut running = Running::online().await;
+    running.step_until_quiet().await;
+    running.simulator.inject_line("SSPRSPR1 NON");
+    running.step_until(warns).await;
+    let details = english(Text::DiracDetails);
+    running.harness.get_by_label(details).click();
+    running.step_until(|harness| !warns(harness)).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_repaint_requested_when_idle() {
     let mut running = Running::online().await;
