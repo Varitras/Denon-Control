@@ -69,6 +69,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 const LIVING_ROOM: &str = "Living room";
 const STUDIO: &str = "Studio";
 const WIDE: Vec2 = Vec2::new(1400.0, 900.0);
+/// Room for three cards side by side.
+const THREE_CARDS_WIDE: Vec2 = Vec2::new(1600.0, 900.0);
 const NARROW: Vec2 = Vec2::new(700.0, 900.0);
 /// Enough for fonts, theme, the first sizing passes and one reaction to a click.
 const SETTLE_FRAMES: usize = 6;
@@ -331,6 +333,45 @@ fn rect_of(harness: &Harness<'_, Fixture>, label: &str) -> Rect {
     harness.get_by_label(label).rect()
 }
 
+fn volume_slider<'a>(harness: &'a Harness<'_, Fixture>) -> egui_kittest::Node<'a> {
+    harness
+        .get_all_by_role_and_label(Role::Slider, english(Text::Volume))
+        .next()
+        .expect("volume slider")
+}
+
+/// The "+" of the volume row, which stands right above the slider.
+fn louder_button(harness: &Harness<'_, Fixture>) -> Rect {
+    let slider = volume_slider(harness).rect();
+    harness
+        .get_all_by_role_and_label(Role::Button, "+")
+        .map(|button| button.rect())
+        .filter(|button| button.bottom() <= slider.top())
+        .max_by(|first, second| first.top().total_cmp(&second.top()))
+        .expect("volume row")
+}
+
+fn in_volume_row(harness: &Harness<'_, Fixture>, rect: Rect) -> bool {
+    (rect.center().y - louder_button(harness).center().y).abs() < SAME_LINE
+}
+
+/// The mute button beside the volume; the remote window has a key of the same name.
+fn mute_button<'a>(harness: &'a Harness<'_, Fixture>) -> egui_kittest::Node<'a> {
+    harness
+        .get_all_by_role_and_label(Role::Button, english(Text::Mute))
+        .find(|button| in_volume_row(harness, button.rect()))
+        .expect("mute button")
+}
+
+/// How many of the volume row's buttons can be clicked, and how many cannot.
+fn volume_buttons(harness: &Harness<'_, Fixture>) -> (usize, usize) {
+    let (disabled, enabled): (Vec<_>, Vec<_>) = harness
+        .get_all_by_role(Role::Button)
+        .filter(|button| in_volume_row(harness, button.rect()))
+        .partition(|button| button.accesskit_node().is_disabled());
+    (enabled.len(), disabled.len())
+}
+
 fn first_switch_disabled(harness: &Harness<'_, Fixture>, label: &str) -> bool {
     harness
         .get_all_by_role_and_label(Role::Switch, label)
@@ -384,7 +425,7 @@ fn standby_zone_dims_controls_but_keeps_power() {
 
     assert!(harness.query_by_label(english(Text::ZoneIsOff)).is_some());
     assert!(!first_switch_disabled(&harness, english(Text::Power)));
-    assert!(first_switch_disabled(&harness, english(Text::Mute)));
+    assert!(mute_button(&harness).accesskit_node().is_disabled());
     let slider = harness.get_by_role(Role::Slider);
     assert!(slider.accesskit_node().is_disabled());
 
@@ -758,6 +799,186 @@ fn dirac_hidden_on_model_without_dirac() {
     assert!(with.query_by_label(english(Text::DiracSlot)).is_some());
 }
 
+fn mute_switches(harness: &Harness<'_, Fixture>) -> usize {
+    harness
+        .query_all_by_role_and_label(Role::Switch, english(Text::Mute))
+        .count()
+}
+
+fn muted_state() -> ReceiverState {
+    let mut state = playing_state();
+    state.main.muted = Some(true);
+    state
+}
+
+#[test]
+fn the_volume_row_carries_mute_as_a_button() {
+    let mut harness = harness_for(playing_state());
+    let button = mute_button(&harness);
+    let rect = button.rect();
+    assert!((rect.width() - rect.height()).abs() < SAME_LINE, "{rect:?}");
+    let plus = louder_button(&harness);
+    assert!(rect.left() > plus.right(), "{rect:?} {plus:?}");
+    assert!((rect.height() - plus.height()).abs() < SAME_LINE);
+    assert_eq!(button.accesskit_node().toggled(), Some(Toggled::False));
+    assert_eq!(mute_switches(&harness), 0);
+    button.click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        take_actions(&mut harness),
+        vec![(LIVING_ROOM.to_owned(), main_mute(true))]
+    );
+}
+
+/// Muted, the volume looks quiet but still works, and a screen reader hears both.
+#[test]
+fn a_muted_zone_keeps_its_volume_usable() {
+    let mut harness = harness_for(muted_state());
+    let toggled = mute_button(&harness).accesskit_node().toggled();
+    assert_eq!(toggled, Some(Toggled::True));
+    assert_eq!(volume_buttons(&harness), (3, 0));
+    let slider = volume_slider(&harness);
+    assert!(!slider.accesskit_node().is_disabled());
+    let spoken = slider.accesskit_node().value().unwrap_or_default();
+    assert!(
+        spoken.contains("dB") && spoken.contains("muted"),
+        "{spoken}"
+    );
+    mute_button(&harness).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        take_actions(&mut harness),
+        vec![(LIVING_ROOM.to_owned(), main_mute(false))]
+    );
+}
+
+#[test]
+fn the_mute_button_works_by_keyboard() {
+    let mut harness = harness_for(playing_state());
+    mute_button(&harness).focus();
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press(Key::Space);
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        take_actions(&mut harness),
+        vec![(LIVING_ROOM.to_owned(), main_mute(true))]
+    );
+}
+
+#[test]
+fn zone_2_has_its_mute_button_beside_its_volume() {
+    let mut harness = harness_for_on(Text::TabZone2, playing_state());
+    assert_eq!(mute_switches(&harness), 0);
+    mute_button(&harness).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let muted = Action::Mute {
+        zone: Zone::Zone2,
+        muted: true,
+    };
+    assert_eq!(
+        take_actions(&mut harness),
+        vec![(LIVING_ROOM.to_owned(), muted)]
+    );
+}
+
+#[test]
+fn mute_without_its_volume_keeps_its_switch() {
+    let mut harness = harness_for(playing_state());
+    hide(&mut harness, &CustomKey::Item(ItemId::Volume(Zone::Main)));
+    assert_eq!(mute_switches(&harness), 1);
+}
+
+#[test]
+fn customising_shows_volume_and_mute_as_rows_of_their_own() {
+    let mut harness = harness_for(playing_state());
+    start_customising(&mut harness);
+    assert_eq!(mute_switches(&harness), 1);
+    let mute = harness
+        .get_by_role_and_label(Role::Switch, english(Text::Mute))
+        .rect();
+    assert!(!in_volume_row(&harness, mute));
+    for part in [Text::Volume, Text::Mute] {
+        let handle = handle_label(english(part));
+        assert!(harness.query_by_label(&handle).is_some(), "{part:?}");
+    }
+}
+
+/// The button keeps the menu of the part it stands for.
+#[test]
+fn the_mute_button_is_hidden_by_its_own_menu() {
+    let mut harness = harness_for(playing_state());
+    pick_from_context_menu(&mut harness, english(Text::Mute), Text::Hide);
+    assert!(harness.query_by_label(english(Text::Mute)).is_none());
+    assert!(volume_slider(&harness).rect().is_positive());
+}
+
+/// Mute and volume each added to Home on their own share a row there; the button's menu takes
+/// off mute only.
+#[test]
+fn removing_the_mute_button_from_home_keeps_the_volume() {
+    let mut harness = harness_for(playing_state());
+    collect(&mut harness, &CustomKey::Item(ItemId::Volume(Zone::Main)));
+    collect(&mut harness, &CustomKey::Item(ItemId::Mute(Zone::Main)));
+    open_tab(&mut harness, Text::TabHome);
+    pick_from_context_menu(&mut harness, english(Text::Mute), Text::RemoveFromHome);
+    assert!(harness.query_by_label(english(Text::Mute)).is_none());
+    assert!(volume_slider(&harness).rect().is_positive());
+}
+
+fn volume_stands_below_the_source(harness: &Harness<'_, Fixture>) -> bool {
+    let source = harness
+        .get_all_by_role_and_label(Role::ComboBox, english(Text::Source))
+        .next()
+        .expect("source row")
+        .rect();
+    volume_slider(harness).rect().top() > source.bottom()
+}
+
+/// A row moves past the mute part that has no row of its own: swapping with it changed nothing
+/// on screen.
+#[test]
+fn a_row_moves_past_the_mute_part_in_the_volume_row() {
+    let mut harness = harness_for(playing_state());
+    pick_from_context_menu(&mut harness, english(Text::Volume), Text::MoveDown);
+    assert!(volume_stands_below_the_source(&harness));
+
+    let mut harness = harness_for(playing_state());
+    collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
+    open_tab(&mut harness, Text::TabHome);
+    pick_from_context_menu(&mut harness, english(Text::Volume), Text::MoveDown);
+    assert!(volume_stands_below_the_source(&harness));
+}
+
+#[test]
+fn with_words_only_the_mute_button_shows_its_word() {
+    let harness = harness_with_appearance(living_room(), "labels = \"text\"");
+    let rect = mute_button(&harness).rect();
+    assert!(rect.width() > rect.height() + SAME_LINE, "{rect:?}");
+    assert!(harness.query_all_by_label(english(Text::Mute)).count() == 1);
+}
+
+/// Zone 2 off: its mute part is left out, or on request stands greyed out and does nothing.
+#[test]
+fn the_mute_button_of_a_zone_that_is_off_is_greyed_out_on_request() {
+    let mut state = playing_state();
+    state.zone2.power = Some(false);
+    let zone2_tab = |appearance: &str| {
+        let device = device(LIVING_ROOM, 2, true, state.clone());
+        let mut harness = harness_with_appearance(device, appearance);
+        open_tab(&mut harness, Text::TabZone2);
+        harness
+    };
+    let left_out = zone2_tab("show_unavailable = false");
+    assert!(left_out.query_by_label(english(Text::Mute)).is_none());
+
+    let mut greyed = zone2_tab("show_unavailable = true");
+    assert!(mute_button(&greyed).accesskit_node().is_disabled());
+    take_actions(&mut greyed);
+    mute_button(&greyed).click();
+    greyed.run_steps(SETTLE_FRAMES);
+    assert!(take_actions(&mut greyed).is_empty());
+}
+
 #[test]
 fn pending_control_is_disabled_with_marker() {
     let mut model = living_room();
@@ -767,7 +988,12 @@ fn pending_control_is_disabled_with_marker() {
     };
     model.submit(&mute, Origin::Click, 0.0, CLOCK, false);
     let harness = harness(vec![model], WIDE);
-    assert!(first_switch_disabled(&harness, english(Text::Mute)));
+    assert!(mute_button(&harness).accesskit_node().is_disabled());
+    assert_eq!(
+        volume_buttons(&harness),
+        (2, 1),
+        "the volume can be changed meanwhile"
+    );
     assert!(!first_switch_disabled(&harness, english(Text::Power)));
     assert!(harness.query_by_label("…").is_some());
 }
@@ -3940,11 +4166,7 @@ fn the_signal_line_moves_below_the_cards() {
     let line_label = "Dolby Atmos";
     pick_from_context_menu(&mut harness, line_label, Text::MoveDown);
     let line = rect_of(&harness, line_label);
-    let mute = harness
-        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
-        .next()
-        .expect("mute switch")
-        .rect();
+    let mute = mute_button(&harness).rect();
     assert!(line.top() > mute.bottom(), "{line:?} {mute:?}");
 }
 
@@ -4483,15 +4705,10 @@ fn the_stacked_listen_tab_keeps_its_gap_when_a_card_is_hidden() {
     assert_eq!(gap_above_now_playing(&harness), before);
 }
 
-/// The right edge of the main zone card, taken from its mute switch, measured from its title.
+/// The right edge of the main zone card, taken from its mute button, measured from its title.
 fn main_zone_card_width(harness: &Harness<'_, Fixture>) -> f32 {
     let title = rect_of(harness, english(Text::MainZone));
-    let mute = harness
-        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
-        .next()
-        .expect("mute switch")
-        .rect();
-    mute.right() - title.left()
+    mute_button(harness).rect().right() - title.left()
 }
 
 #[test]
@@ -4668,11 +4885,7 @@ fn a_right_click_on_a_control_sends_nothing_to_the_receiver() {
     );
     harness.key_press(Key::Escape);
     harness.run_steps(SETTLE_FRAMES);
-    harness
-        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
-        .next()
-        .expect("mute switch")
-        .click_secondary();
+    mute_button(&harness).click_secondary();
     harness.run_steps(SETTLE_FRAMES);
     harness.key_press(Key::Escape);
     harness.run_steps(SETTLE_FRAMES);
@@ -6306,6 +6519,290 @@ fn customise_shows_the_cards_spread_as_outside_it() {
     assert!(titles_side_by_side(&harness, Text::MainZone, Text::Sound));
 }
 
+/// The Sound tab with its own rows, sound details and channel levels of about the same height.
+fn sound_in_three_parts() -> DeviceModel {
+    let mut state = playing_state();
+    state.audio.sound_details = [
+        SoundDetail::DialogueEnhancer(Intensity::Off),
+        SoundDetail::AudioDelay(40),
+        SoundDetail::BassSync(0),
+        SoundDetail::GraphicEq(false),
+    ]
+    .into_iter()
+    .map(|detail| (detail.kind(), detail))
+    .collect();
+    for channel in [
+        KnownChannel::FrontLeft,
+        KnownChannel::FrontRight,
+        KnownChannel::Center,
+        KnownChannel::SurroundLeft,
+        KnownChannel::SurroundRight,
+    ] {
+        let level = ChannelLevel::from_decibels(0.0).expect("valid level");
+        state
+            .audio
+            .channel_volumes
+            .insert(Channel::Known(channel), level);
+    }
+    device(LIVING_ROOM, 2, true, state)
+}
+
+fn with_third_column(harness: &mut Harness<'_, Fixture>) {
+    harness.state_mut().dashboard.view.appearance.third_column = true;
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn sound_stands_in_three_columns(harness: &Harness<'_, Fixture>) -> bool {
+    titles_side_by_side(harness, Text::Sound, Text::SoundDetails)
+        && titles_side_by_side(harness, Text::SoundDetails, Text::ChannelLevels)
+}
+
+#[test]
+fn a_wide_window_shows_a_tab_in_three_columns() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![sound_in_three_parts()],
+        THREE_CARDS_WIDE,
+    );
+    with_third_column(&mut harness);
+    assert!(sound_stands_in_three_columns(&harness));
+    // A card's title stands at most this far inside its edge.
+    const CARD_PADDING: f32 = 12.0;
+    let first_tab = harness
+        .get_by_role_and_label(Role::Tab, english(Text::TabListen))
+        .rect();
+    let inset = card_title(&harness, Text::Sound).left() - first_tab.left();
+    assert!(
+        (0.0..CARD_PADDING).contains(&inset),
+        "the tab row starts with the cards: {inset}"
+    );
+    assert!(stored_columns(&harness, "tab.sound").is_empty());
+
+    start_customising(&mut harness);
+    assert!(
+        !sound_stands_in_three_columns(&harness),
+        "customising arranges two columns"
+    );
+}
+
+#[test]
+fn a_window_for_two_cards_keeps_two_columns() {
+    let mut harness = harness_on(Text::TabSound, vec![sound_in_three_parts()], WIDE);
+    with_third_column(&mut harness);
+    assert!(!sound_stands_in_three_columns(&harness));
+}
+
+#[test]
+fn with_two_columns_switched_off_a_wide_window_adds_none() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![sound_in_three_parts()],
+        THREE_CARDS_WIDE,
+    );
+    with_third_column(&mut harness);
+    without_spread(&mut harness);
+    assert!(!sound_stands_in_three_columns(&harness));
+}
+
+/// A part moved by its menu goes to the other one of the two stored columns.
+#[test]
+fn a_move_in_three_columns_is_stored_in_two() {
+    let mut harness = harness_on(
+        Text::TabSound,
+        vec![sound_in_three_parts()],
+        THREE_CARDS_WIDE,
+    );
+    with_third_column(&mut harness);
+    assert!(sound_stands_in_three_columns(&harness));
+    pick_from_context_menu(
+        &mut harness,
+        english(Text::ChannelLevels),
+        Text::ToOtherColumn,
+    );
+    assert_eq!(
+        stored_columns(&harness, "tab.sound"),
+        [
+            vec![
+                "section.sound".to_owned(),
+                "section.channel_levels".to_owned()
+            ],
+            vec!["section.sound_details".to_owned()]
+        ]
+    );
+    assert!(titles_side_by_side(
+        &harness,
+        Text::ChannelLevels,
+        Text::SoundDetails
+    ));
+}
+
+/// Right-clicks the card titled `title`, not the tab of the same name.
+fn open_card_menu(harness: &mut Harness<'_, Fixture>, title: Text) {
+    harness
+        .get_all_by_label(english(title))
+        .find(|node| node.accesskit_node().role() != Role::Tab)
+        .expect("card title")
+        .click_secondary();
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+fn menu_offers(harness: &Harness<'_, Fixture>, entry: Text) -> bool {
+    harness
+        .query_by_label(english(entry))
+        .is_some_and(|entry| !entry.accesskit_node().is_disabled())
+}
+
+/// The first card of the right stored column would go to the end of the left one, which reads
+/// the same over three columns.
+#[test]
+fn three_columns_offer_no_column_change_that_shows_nothing() {
+    for (size, offered) in [(THREE_CARDS_WIDE, false), (WIDE, true)] {
+        let mut harness = harness_on(Text::TabSound, vec![sound_in_three_parts()], size);
+        with_third_column(&mut harness);
+        open_card_menu(&mut harness, Text::SoundDetails);
+        assert!(menu_offers(&harness, Text::CustomiseMenu));
+        assert_eq!(
+            menu_offers(&harness, Text::ToOtherColumn),
+            offered,
+            "{size:?}"
+        );
+    }
+}
+
+/// Channel levels taken out of the card by hand stand where three columns put them anyway.
+#[test]
+fn three_columns_offer_no_way_back_that_shows_nothing() {
+    for (size, offered) in [(THREE_CARDS_WIDE, false), (WIDE, true)] {
+        let mut harness = harness_on(Text::TabSound, vec![sound_in_three_parts()], size);
+        with_third_column(&mut harness);
+        channel_levels_on_the_right(&mut harness);
+        open_card_menu(&mut harness, Text::ChannelLevels);
+        assert!(menu_offers(&harness, Text::CustomiseMenu));
+        assert_eq!(
+            menu_offers(&harness, Text::BackIntoCard),
+            offered,
+            "{size:?}"
+        );
+    }
+}
+
+fn listen_while(state: ReceiverState, size: Vec2) -> Harness<'static, Fixture> {
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], size);
+    with_third_column(&mut harness);
+    harness
+}
+
+fn playing_song() -> ReceiverState {
+    let mut state = playback_state(PlayState::Play, MediaKind::Track);
+    if let Some(media) = &mut state.media {
+        media.artist = Some("ARTIST_NAME".to_owned());
+        media.album = Some("ALBUM_TITLE".to_owned());
+        media.source_id = Some(1024);
+    }
+    state
+}
+
+/// The last card of the left stored column would become the first of the right one, which reads
+/// the same over three columns; it goes past the card that stands there.
+#[test]
+fn a_move_down_at_a_column_edge_shows_in_three_columns() {
+    let after_move = |size: Vec2| {
+        let mut harness = listen_while(playing_song(), size);
+        open_card_menu(&mut harness, Text::Sound);
+        harness.get_by_label(english(Text::MoveDown)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        stored_columns(&harness, "tab.listen")
+    };
+    let [main, sound, playing, queue] = [
+        "section.main_zone",
+        "section.listen_sound",
+        "section.now_playing",
+        "section.queue",
+    ]
+    .map(str::to_owned);
+    assert_eq!(
+        after_move(THREE_CARDS_WIDE),
+        [
+            vec![main.clone()],
+            vec![playing.clone(), sound.clone(), queue.clone()]
+        ]
+    );
+    assert_eq!(after_move(WIDE), [vec![main], vec![sound, playing, queue]]);
+}
+
+#[test]
+fn a_move_up_at_a_column_edge_shows_in_three_columns() {
+    let mut harness = listen_while(playing_song(), THREE_CARDS_WIDE);
+    open_card_menu(&mut harness, Text::NowPlaying);
+    harness.get_by_label(english(Text::MoveUp)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(
+        stored_columns(&harness, "tab.listen"),
+        [
+            vec![
+                "section.main_zone".to_owned(),
+                "section.now_playing".to_owned(),
+                "section.listen_sound".to_owned()
+            ],
+            vec!["section.queue".to_owned()]
+        ]
+    );
+}
+
+/// A control must not change its column because the next title is a station.
+#[test]
+fn the_columns_do_not_follow_what_is_playing() {
+    let mut station = playback_state(PlayState::Play, MediaKind::Station);
+    if let Some(media) = &mut station.media {
+        media.station = Some("STATION_NAME".to_owned());
+    }
+    let mut nothing = playback_state(PlayState::Stop, MediaKind::Track);
+    nothing.media = None;
+    if let Some(playback) = &mut nothing.playback {
+        playback.progress = None;
+    }
+    let columns = |state: ReceiverState| {
+        let harness = listen_while(state, THREE_CARDS_WIDE);
+        [Text::Sound, Text::NowPlaying, Text::Queue].map(|title| card_title(&harness, title).left())
+    };
+    let song = columns(playing_song());
+    assert_eq!(columns(station), song, "a station");
+    assert_eq!(columns(nothing), song, "nothing playing");
+    // Without a HEOS player there is no queue card; the controls stay where they are.
+    let harness = listen_while(playing_state(), THREE_CARDS_WIDE);
+    assert_eq!(
+        card_title(&harness, Text::Sound).left(),
+        song[0],
+        "no player"
+    );
+}
+
+/// The third column takes the speaker grids out of the copied Signal card.
+#[test]
+fn a_part_split_off_a_copied_card_is_removed_with_the_copy() {
+    let mut model = with_speaker_map(0);
+    model.state.signal.sample_rate = Some("48 kHz".to_owned());
+    model.state.signal.channel_layout = Some("2/0/.0".to_owned());
+    model.state.signal.output_resolution = Some("1080p50".to_owned());
+    let mut harness = harness_on(Text::TabZone2, vec![model], THREE_CARDS_WIDE);
+    with_third_column(&mut harness);
+    add_to_tab(
+        &mut harness,
+        DashboardTab::Zone2,
+        &CustomKey::Section(SectionId::Signal),
+    );
+    let speakers = card_title(&harness, Text::ActiveSpeakers);
+    let signal = card_title(&harness, Text::Signal);
+    assert!(speakers.left() > signal.left(), "{speakers:?} {signal:?}");
+    open_card_menu(&mut harness, Text::ActiveSpeakers);
+    assert!(!menu_offers(&harness, Text::Hide));
+    harness.get_by_label(english(Text::RemoveFromTab)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(stored_added(&harness, "tab.zone2").is_empty());
+    open_tab(&mut harness, Text::TabSignal);
+    assert!(card_title(&harness, Text::ActiveSpeakers).is_positive());
+}
+
 /// Moves work on the columns the user sees: the spread right card goes back to the left.
 #[test]
 fn to_the_other_column_moves_a_spread_card_left() {
@@ -6326,6 +6823,20 @@ fn to_the_other_column_moves_a_spread_card_left() {
             Vec::new()
         ]
     );
+}
+
+/// The third column needs the spreading over two; without it the choice is greyed.
+#[test]
+fn the_third_column_is_chosen_in_settings() {
+    let mut harness = harness_for(playing_state());
+    open_appearance_menu(&mut harness);
+    harness.get_by_label(english(Text::ThirdColumn)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(stored_appearance(&harness).third_column);
+    harness.get_by_label(english(Text::AutoColumns)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    let choice = harness.get_by_label(english(Text::ThirdColumn));
+    assert!(choice.accesskit_node().is_disabled());
 }
 
 #[test]
@@ -7111,17 +7622,39 @@ fn volume_label_and_buttons_are_centred_on_the_reading() {
 /// On a wide window the cards stood at the left edge with the rest of the window empty.
 #[test]
 fn a_wide_window_centres_the_cards() {
+    for size in [WIDE, THREE_CARDS_WIDE] {
+        assert_cards_centred(&harness(vec![living_room()], size), size);
+    }
+}
+
+/// The main zone and now playing stand side by side in the middle of the window.
+fn assert_cards_centred(harness: &Harness<'_, Fixture>, size: Vec2) {
     const BALANCED: f32 = 24.0;
-    let harness = harness(vec![living_room()], WIDE);
-    let left_card = rect_of(&harness, english(Text::MainZone));
-    let right_card = rect_of(&harness, english(Text::NowPlaying));
+    let left_card = rect_of(harness, english(Text::MainZone));
+    let right_card = rect_of(harness, english(Text::NowPlaying));
     let left_margin = left_card.left();
     let right_card_right = right_card.left() + (right_card.left() - left_card.left());
-    let right_margin = WIDE.x - right_card_right;
+    let right_margin = size.x - right_card_right;
     assert!(
         (left_margin - right_margin).abs() < BALANCED,
         "left {left_margin}, right {right_margin}"
     );
+}
+
+/// Three columns are the user's choice; without it a wide window looks as it always did.
+#[test]
+fn a_wide_window_keeps_two_columns_until_the_third_is_chosen() {
+    let harness = harness_on(
+        Text::TabSound,
+        vec![sound_in_three_parts()],
+        THREE_CARDS_WIDE,
+    );
+    assert!(titles_side_by_side(
+        &harness,
+        Text::Sound,
+        Text::SoundDetails
+    ));
+    assert!(!sound_stands_in_three_columns(&harness));
 }
 
 /// The signal values ran together as one loose line of text.
@@ -11487,11 +12020,7 @@ fn remote_does_not_block_the_dashboard() {
     let mut harness = harness(vec![living_room()], WIDE);
     open_remote(&mut harness);
     take_actions(&mut harness);
-    harness
-        .get_all_by_role_and_label(Role::Switch, english(Text::Mute))
-        .next()
-        .expect("the main zone's mute switch")
-        .click();
+    mute_button(&harness).click();
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(
         take_actions(&mut harness),

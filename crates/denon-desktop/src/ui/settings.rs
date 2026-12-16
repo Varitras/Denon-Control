@@ -185,7 +185,7 @@ fn receiver_value_choices(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     (chosen != current).then_some(chosen)
 }
 
-/// Light or dark, zoom and two columns; the changed appearance, if any. Its Default resets the
+/// Light or dark, zoom and columns; the changed appearance, if any. Its Default resets the
 /// colours too, but not the volume scale and greyed-out settings, which General shows.
 fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
     let language = view.language;
@@ -241,6 +241,12 @@ fn appearance_choice(ui: &mut Ui, view: &ViewState) -> Option<Appearance> {
         ui,
         Checkbox::new(&mut chosen.auto_columns, tr(language, Text::AutoColumns)),
     );
+    ui.add_enabled_ui(chosen.auto_columns, |ui| {
+        check_box(
+            ui,
+            Checkbox::new(&mut chosen.third_column, tr(language, Text::ThirdColumn)),
+        );
+    });
     ui.separator();
     if ui.button(tr(language, Text::AppearanceDefault)).clicked() {
         chosen = Appearance {

@@ -409,6 +409,19 @@ pub fn dashboard_layout_in(model: &DeviceModel, scope: LayoutScope) -> Vec<TabLa
         .collect()
 }
 
+/// Whether the volume row of `zone` carries the zone's mute part as a button: where a card's
+/// `items` hold both, outside Customise.
+pub fn mute_in_volume_row(items: &[ItemId], zone: Zone) -> bool {
+    items.contains(&ItemId::Volume(zone)) && items.contains(&ItemId::Mute(zone))
+}
+
+/// The items of a card with a row of their own outside Customise.
+pub fn own_rows(items: &[ItemId]) -> impl Iterator<Item = &ItemId> {
+    items
+        .iter()
+        .filter(|item| !matches!(item, ItemId::Mute(zone) if mute_in_volume_row(items, *zone)))
+}
+
 impl Section {
     fn new(id: SectionId, items: Vec<ItemId>) -> Self {
         Self {

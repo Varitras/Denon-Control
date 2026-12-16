@@ -4,11 +4,12 @@
 
 use std::collections::HashSet;
 
-use super::customisation::{Customisation, parts_inside, visible_layout};
+use super::customisation::{Customisation, visible_layout};
 use super::dashboard::DashboardTab;
 use super::device::DeviceModel;
 use super::layout::{
-    CustomKey, LEFT_COLUMN, Section, SectionId, TabLayout, is_chip, parent_card, spans_columns,
+    CustomKey, LEFT_COLUMN, Section, SectionId, TabLayout, is_chip, own_rows, parent_card,
+    spans_columns,
 };
 
 /// The container key of the tab bar in `Customisation::order`.
@@ -162,7 +163,8 @@ fn line_target(
 }
 
 /// Moves `key` just past its nearest neighbour of the same kind (row, chip, sub-section, card, tab);
-/// with `skip_hidden`, hidden neighbours are passed over so the move shows. `layout` is the
+/// with `skip_hidden` (outside Customise), neighbours without a place of their own on screen are
+/// passed over so the move shows. `layout` is the
 /// ordered layout with Home and nothing hidden. Stores the container's full order.
 pub fn move_part(
     customisation: &mut Customisation,
@@ -405,6 +407,9 @@ fn moved_columns(
     skip_hidden: bool,
     hidden: impl Fn(&CustomKey) -> bool,
 ) -> Option<(Container, Vec<Vec<CustomKey>>)> {
+    if skip_hidden && hidden(key) {
+        return None;
+    }
     let container = container_of(layout, shown, key)?;
     let mut columns = members(layout, shown, container);
     let (column_index, index) = columns.iter().enumerate().find_map(|(column, parts)| {
@@ -577,30 +582,38 @@ fn with_stale(present: &[String], before: &[String], shown: &[Vec<String>]) -> V
     merged
 }
 
-/// The keys drawn on the `shown` tab, and every visible tab. Keys are global and copies show
-/// parts hidden at their origin, so only the shown tab tells what a move there passes over.
+/// The keys with a place of their own on the `shown` tab outside Customise, and every visible
+/// tab. Keys are global and copies show parts hidden at their origin, so only the shown tab
+/// tells what a move there passes over; Home shows whatever is hidden elsewhere.
 fn visible_keys(
     layout: &[TabLayout],
     customisation: Option<&Customisation>,
     shown: DashboardTab,
 ) -> HashSet<String> {
-    let receiver_tabs: Vec<TabLayout> = layout
+    let (home, receiver_tabs): (Vec<TabLayout>, Vec<TabLayout>) = layout
         .iter()
-        .filter(|tab| tab.tab != DashboardTab::Home)
         .cloned()
-        .collect();
+        .partition(|tab| tab.tab == DashboardTab::Home);
     let mut keys = HashSet::new();
-    for tab in visible_layout(receiver_tabs, customisation) {
+    let visible = visible_layout(receiver_tabs, customisation);
+    for tab in home.into_iter().chain(visible) {
         keys.insert(CustomKey::Tab(tab.tab).key());
         if tab.tab != shown {
             continue;
         }
         for card in tab.columns.iter().flatten() {
-            keys.insert(section_key(card));
-            keys.extend(parts_inside(card).iter().map(CustomKey::key));
+            insert_drawn(card, &mut keys);
         }
     }
     keys
+}
+
+fn insert_drawn(section: &Section, keys: &mut HashSet<String>) {
+    keys.insert(section_key(section));
+    keys.extend(own_rows(&section.items).map(|item| CustomKey::Item(item.clone()).key()));
+    for subsection in &section.subsections {
+        insert_drawn(subsection, keys);
+    }
 }
 
 /// The section holding `key` as an item or a sub-section, inside `section`.

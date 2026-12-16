@@ -105,6 +105,9 @@ Controls that do not apply right now are left out, for example bass and treble w
 control is off. Values the receiver does not let you change over the network are shown without a
 control.
 
+The speaker button beside the volume mutes the zone. While the zone is muted, the button is filled
+and the volume is grey; you can still change it.
+
 ![The Signal and picture tab with the incoming signal, the active speakers and what the TV accepts](docs/images/signal.png)
 
 *The Signal and picture tab: what comes in, which speakers play and what the TV accepts.*
@@ -113,8 +116,9 @@ control.
   use two columns, and add copies of parts to any tab with the **Add parts** panel. Right-click a
   part to hide it, move it, put it on Home or in the other column.
 - **Settings:** language, the tab to open at start, light or dark theme, zoom and all colours;
-  symbols with words, or words only, on buttons, tabs and rows; the volume in dB or on the
-  receiver's 0–98 scale; settings that do not apply right now shown greyed out instead of left out.
+  symbols with words, or words only, on buttons, tabs and rows; two columns when there is room
+  and, if you like, a third one in wide windows; the volume in dB or on the receiver's 0–98
+  scale; settings that do not apply right now shown greyed out instead of left out.
 - **Header buttons** beside the device menu: the remote, the inputs, the speaker setup, Dirac
   details (on a receiver with Dirac), device info and the history. When they do not fit, the
   device menu lists all but the remote.
