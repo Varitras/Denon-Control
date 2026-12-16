@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use eframe::egui::{Align, Layout, ScrollArea, Sense, Ui, vec2};
 
 use super::ViewState;
-use super::add_parts::{self, PANEL_WIDTH};
+use super::add_parts::{self, AddPlace};
 use super::customise::{Edit, HIDDEN_OPACITY};
 use super::icons;
 use super::items::draw_section;
@@ -26,6 +26,23 @@ use crate::text::tr;
 pub const STACK_BELOW_WIDTH: f32 = 900.0;
 /// No card grows wider than this: a control far from its label is hard to follow.
 pub const CARD_WIDTH: f32 = 460.0;
+
+/// While parts are added beside them, the columns may shrink to this, handle and checkbox included.
+const NARROWEST_COLUMN: f32 = 385.0;
+/// The add parts panel takes what the columns leave, between these.
+const PANEL_MINIMUM_WIDTH: f32 = 240.0;
+const PANEL_MAXIMUM_WIDTH: f32 = 270.0;
+
+/// The width of the add parts panel beside the two columns, or `None` where they need the whole
+/// width. `ui` still has the window's whole width; the header and the tab both follow this.
+pub fn panel_width(ui: &Ui) -> Option<f32> {
+    let spacing = ui.spacing();
+    let gaps = TAB_COLUMNS as f32 * spacing.item_spacing.x;
+    let room = ui.available_width() - gaps - spacing.scroll.allocated_width();
+    let beside = |column: f32| room - TAB_COLUMNS as f32 * column;
+    let fits = beside(NARROWEST_COLUMN) >= PANEL_MINIMUM_WIDTH;
+    fits.then(|| beside(CARD_WIDTH).clamp(PANEL_MINIMUM_WIDTH, PANEL_MAXIMUM_WIDTH))
+}
 
 /// Whether [`WIDE_COLUMNS`] cards at their full width fit beside the bar of the tab's scroll area.
 fn has_room_for_wide(ui: &Ui) -> bool {
@@ -63,7 +80,10 @@ pub fn show<'a>(
     };
     edit.unavailable = missing_items(&full, &now);
     edit.model = Some(model);
-    edit.spread = view.appearance.auto_columns && ui.available_width() >= STACK_BELOW_WIDTH;
+    // Decided from the whole width, before the add parts panel takes its part of it: customising
+    // must not change the arrangement being customised.
+    let side_by_side = ui.available_width() >= STACK_BELOW_WIDTH;
+    edit.spread = view.appearance.auto_columns && side_by_side;
     // The part menu and the add parts panel work on `now`: the app applies their requests to it.
     edit.move_layout = spread_if(
         shown_layout(now.clone(), edit.customisation, true),
@@ -76,15 +96,15 @@ pub fn show<'a>(
     );
     let shown = shown_tab(view.tab, &layout);
     edit.shown = shown;
-    // Beside the tab only where the tab keeps its two columns next to the panel; changing the
-    // arrangement on entering Customise would change what the user is arranging.
-    let room_beside = STACK_BELOW_WIDTH + PANEL_WIDTH + ui.spacing().item_spacing.x;
-    let beside = edit.editing && ui.available_width() >= room_beside;
+    let panel_width = match edit.adding {
+        AddPlace::Panel(width) if edit.editing => Some(width),
+        _ => None,
+    };
     let wide = view.appearance.allows_third_column() && !edit.editing && has_room_for_wide(ui);
     // Decided by the window alone: a tab with too little for three columns keeps its place, or
     // the tab row would jump when the user switches tabs.
     let centred_columns = if wide { WIDE_COLUMNS } else { TAB_COLUMNS };
-    let picked = if beside {
+    let picked = if panel_width.is_some() {
         tab_row(ui, view, edit, &layout, shown)
     } else {
         centred(ui, centred_columns, |ui| {
@@ -106,24 +126,24 @@ pub fn show<'a>(
     edit.copy_cards = copy_cards(&full, &tab_layout);
     let frame = TabFrame {
         columns: centred_columns,
-        panel_below: edit.editing && !beside,
+        side_by_side,
     };
-    if beside {
+    if let Some(panel_width) = panel_width {
         ui.horizontal_top(|ui| {
             let gap = ui.spacing().item_spacing.x;
-            let body_width = ui.available_width() - PANEL_WIDTH - gap;
+            let body_width = ui.available_width() - panel_width - gap;
             column(ui, body_width, |ui| {
                 tab_body(ui, model, view, edit, &tab_layout, &frame, actions);
             });
-            column(ui, PANEL_WIDTH, |ui| {
-                ScrollArea::vertical()
-                    .id_salt(("add-parts", model.name.as_str()))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| add_parts::panel(ui, edit, model, &tab_layout));
+            column(ui, panel_width, |ui| {
+                add_parts::panel(ui, edit, model, &tab_layout);
             });
         });
     } else {
         tab_body(ui, model, view, edit, &tab_layout, &frame, actions);
+    }
+    if let AddPlace::Chooser(anchor) = edit.adding {
+        add_parts::chooser(ui.ctx(), edit, model, &tab_layout, anchor);
     }
     edit.finish_drop(ui);
     picked
@@ -133,8 +153,8 @@ pub fn show<'a>(
 struct TabFrame {
     /// Centred at the width of this many cards.
     columns: usize,
-    /// The add parts panel stands under the tab (the edit mode on a narrow window).
-    panel_below: bool,
+    /// The tab's columns stand beside each other instead of stacked.
+    side_by_side: bool,
 }
 
 /// The shown tab in its own scroll area.
@@ -154,12 +174,16 @@ fn tab_body(
             // The scroll area keeps the whole width, so its bar stays at the window's edge.
             centred(ui, frame.columns, |ui| {
                 ui.push_id((model.name.as_str(), tab_layout.tab), |ui| {
-                    tab_content(ui, model, view, edit, tab_layout, actions);
+                    tab_content(
+                        ui,
+                        model,
+                        view,
+                        edit,
+                        tab_layout,
+                        frame.side_by_side,
+                        actions,
+                    );
                 });
-                if frame.panel_below {
-                    ui.add_space(CARD_GAP);
-                    add_parts::panel(ui, edit, model, tab_layout);
-                }
             });
         });
 }
@@ -222,6 +246,7 @@ fn tab_content(
     view: &ViewState,
     edit: &mut Edit,
     tab_layout: &TabLayout,
+    side_by_side: bool,
     actions: &mut Vec<Action>,
 ) {
     let (spanning, columns) = split_spanning(&tab_layout.columns);
@@ -253,7 +278,11 @@ fn tab_content(
         }
         _ => {
             let contents: Vec<ColumnContent> = (0..columns.len()).map(content).collect();
-            columns_side_by_side(ui, model, view, edit, &contents, actions);
+            if side_by_side {
+                columns_side_by_side(ui, model, view, edit, &contents, actions);
+            } else {
+                columns_stacked(ui, model, view, edit, &contents, actions);
+            }
         }
     }
     if line_below {
@@ -362,8 +391,27 @@ fn draw_content(
     }
 }
 
-/// Columns of equal width, at most `CARD_WIDTH` each, side by side; one below the other when
-/// narrow.
+/// The columns one below the other, at most `CARD_WIDTH` wide.
+fn columns_stacked(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &ViewState,
+    edit: &mut Edit,
+    contents: &[ColumnContent],
+    actions: &mut Vec<Action>,
+) {
+    let width = ui.available_width().min(CARD_WIDTH);
+    column(ui, width, |ui| {
+        for (index, content) in contents.iter().enumerate() {
+            if index > 0 {
+                ui.add_space(CARD_GAP);
+            }
+            draw_content(ui, model, view, edit, content, actions);
+        }
+    });
+}
+
+/// Columns of equal width, at most `CARD_WIDTH` each, side by side.
 fn columns_side_by_side(
     ui: &mut Ui,
     model: &DeviceModel,
@@ -372,18 +420,6 @@ fn columns_side_by_side(
     contents: &[ColumnContent],
     actions: &mut Vec<Action>,
 ) {
-    if ui.available_width() < STACK_BELOW_WIDTH {
-        let width = ui.available_width().min(CARD_WIDTH);
-        column(ui, width, |ui| {
-            for (index, content) in contents.iter().enumerate() {
-                if index > 0 {
-                    ui.add_space(CARD_GAP);
-                }
-                draw_content(ui, model, view, edit, content, actions);
-            }
-        });
-        return;
-    }
     let gaps = (contents.len() - 1) as f32 * ui.spacing().item_spacing.x;
     let width = ((ui.available_width() - gaps) / contents.len() as f32).min(CARD_WIDTH);
     ui.horizontal_top(|ui| {

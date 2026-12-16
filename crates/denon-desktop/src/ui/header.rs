@@ -4,12 +4,13 @@
 //! header keep the language switch.
 
 use eframe::egui::{
-    Align, Button, Color32, Context, Frame, Id, IntoAtoms, Layout, Modal, Response, RichText, Role,
-    ScrollArea, TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText, containers::menu::MenuButton,
+    Align, Button, Color32, Context, Frame, Id, IntoAtoms, Layout, Modal, Rect, Response, RichText,
+    Role, ScrollArea, Stroke, TextStyle, TextWrapMode, Ui, WidgetInfo, WidgetText,
+    containers::menu::MenuButton,
 };
 
-use super::theme::{Tokens, labels};
-use super::widgets::{DIALOG_SCREEN_GAP, painted_icon, status_dot, tab, toggle};
+use super::theme::{RADIUS_SMALL, Tokens, labels};
+use super::widgets::{DIALOG_SCREEN_GAP, PLUS, focus_ring, painted_icon, status_dot, tab, toggle};
 use super::{ViewState, icons};
 use crate::appearance::Appearance;
 use crate::model::action::ControlId;
@@ -58,6 +59,8 @@ pub enum HeaderRequest {
     RemoveDevice,
     /// Enter or leave the edit mode for hiding parts of the dashboard.
     Customise(bool),
+    /// Open or close the chooser of parts to add.
+    AddParts(bool),
     /// Ask before resetting the shown receiver model's customisation.
     AskCustomiseDefault,
     /// Store the tab the window opens on.
@@ -76,6 +79,9 @@ pub struct CustomiseButtons {
     /// The receiver has reported its model.
     pub available: bool,
     pub editing: bool,
+    /// Whether the chooser of parts to add is open; `None` without its button, where the panel
+    /// beside the cards serves.
+    pub adding: Option<bool>,
 }
 
 /// How the confirmation was closed.
@@ -113,7 +119,7 @@ pub fn show(
                 let windows = setup_windows(model);
                 let fit = header_fit(ui, &windows, view.language);
                 let (in_header, in_menu) = windows.split_at(fit.setup_in_header);
-                let menu = device_menu(ui, model, view.language, in_menu);
+                let menu = device_menu(ui, model, view.language, in_menu, fit.menu_as_symbol);
                 let setup = setup_buttons(ui, in_header, view.language);
                 let can_control = model.is_some_and(DeviceModel::can_control);
                 let remote = remote_button(ui, view.language, can_control, fit.remote_as_symbol);
@@ -211,6 +217,12 @@ fn customise_buttons(
         let default = ui
             .add(quiet_button(tr(language, Text::CustomiseDefault)))
             .clicked();
+        let add = customise
+            .adding
+            .and_then(|open| add_button(ui, language, open));
+        if add.is_some() {
+            return add;
+        }
         return [
             (done, HeaderRequest::Customise(false)),
             (default, HeaderRequest::AskCustomiseDefault),
@@ -222,6 +234,72 @@ fn customise_buttons(
     let start = header_button(ui, customise.available, icons::CUSTOMISE, name);
     let start = start.on_disabled_hover_text(tr(language, Text::CustomiseNeedsModel));
     start.clicked().then_some(HeaderRequest::Customise(true))
+}
+
+/// Where the button that opens the chooser of parts is kept between drawing and using it.
+const ADD_BUTTON_ID: &str = "header-add-parts";
+
+/// The button the chooser of parts opens under and gives the keyboard back to.
+#[derive(Clone, Copy, Debug)]
+pub struct AddButton {
+    pub id: Id,
+    pub rect: Rect,
+}
+
+impl AddButton {
+    /// As last drawn; `None` before the first time.
+    pub fn last_drawn(ctx: &Context) -> Option<Self> {
+        ctx.data(|data| data.get_temp(Id::unique(ADD_BUTTON_ID)))
+    }
+}
+
+/// "+ Add" in the accent, the one thing to do in this mode; only the plus where the header has no
+/// room for the word.
+fn add_button(ui: &mut Ui, language: Language, open: bool) -> Option<HeaderRequest> {
+    let tokens = Tokens::get(ui.ctx());
+    let name = tr(language, Text::AddParts);
+    let word = format!("{PLUS} {}", tr(language, Text::Add));
+    let shown = if add_word_fits(ui, &word, language) {
+        word.as_str()
+    } else {
+        PLUS
+    };
+    let response = ui
+        .scope(|ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            for (state, fill) in [
+                (&mut widgets.inactive, tokens.accent),
+                (&mut widgets.hovered, tokens.accent_hover),
+                (&mut widgets.active, tokens.accent_hover),
+            ] {
+                state.weak_bg_fill = fill;
+                state.bg_stroke = Stroke::NONE;
+                state.fg_stroke.color = tokens.accent_text;
+            }
+            ui.add(Button::new(shown))
+        })
+        .inner;
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, open, name));
+    if response.has_focus() {
+        focus_ring(ui, response.rect, f32::from(RADIUS_SMALL));
+    }
+    let button = AddButton {
+        id: response.id,
+        rect: response.rect,
+    };
+    ui.data_mut(|data| data.insert_temp(Id::unique(ADD_BUTTON_ID), button));
+    let clicked = response.on_hover_text(name).clicked();
+    clicked.then_some(HeaderRequest::AddParts(!open))
+}
+
+/// Whether `word` leaves room for what always stays beside it: the device menu and the remote,
+/// at least as its symbol.
+fn add_word_fits(ui: &Ui, word: &str, language: Language) -> bool {
+    let gap = ui.spacing().item_spacing.x;
+    let menu = header_button_width(ui, icons::DEVICE_MENU, tr(language, Text::DeviceMenu));
+    let remote = button_width(ui, symbol_text(icons::REMOTE));
+    let needed = button_width(ui, RichText::new(word)) + menu + remote + 2.0 * gap;
+    needed <= ui.available_width()
 }
 
 /// The modal asking before the shown receiver model's customisation is reset.
@@ -245,13 +323,14 @@ fn device_menu(
     model: Option<&DeviceModel>,
     language: Language,
     setup: &[SetupWindow],
+    as_symbol: bool,
 ) -> Option<HeaderRequest> {
     let can_switch_off = model.is_some_and(|model| {
         model.status() == DeviceStatus::Online
             && !model.pending().is_pending(ControlId::SystemPower)
     });
     let name = tr(language, Text::DeviceMenu);
-    let symbols = labels(ui.ctx()).shows_symbols();
+    let symbols = as_symbol || labels(ui.ctx()).shows_symbols();
     let button = if symbols {
         symbol_button(icons::DEVICE_MENU)
     } else {
@@ -355,10 +434,14 @@ fn setup_windows(model: Option<&DeviceModel>) -> Vec<SetupWindow> {
 /// The width a header button takes: its symbol, or its word when the style is text only.
 fn header_button_width(ui: &Ui, icon: char, name: &str) -> f32 {
     let content = if labels(ui.ctx()).shows_symbols() {
-        RichText::new(icon.to_string()).size(HEADER_ICON_SIZE)
+        symbol_text(icon)
     } else {
         RichText::new(name)
     };
+    button_width(ui, content)
+}
+
+fn button_width(ui: &Ui, content: RichText) -> f32 {
     let galley = WidgetText::from(content).into_galley(
         ui,
         Some(TextWrapMode::Extend),
@@ -375,12 +458,14 @@ struct HeaderFit {
     setup_in_header: usize,
     /// The remote button shows its symbol even when the style is text only.
     remote_as_symbol: bool,
+    /// The same for the device menu.
+    menu_as_symbol: bool,
 }
 
 /// Spelled out in a small window the setup windows do not all fit; the menu lists the ones
 /// without room, as a toolbar's overflow does. The remote button stays in the header, which it would be hard to
 /// find without: when even its word does not fit, it shows its symbol, as the remote's arrow
-/// keys do.
+/// keys do, and then the device menu does too.
 fn header_fit(ui: &Ui, windows: &[SetupWindow], language: Language) -> HeaderFit {
     let gap = ui.spacing().item_spacing.x;
     let available = ui.available_width();
@@ -388,6 +473,8 @@ fn header_fit(ui: &Ui, windows: &[SetupWindow], language: Language) -> HeaderFit
     let remote = header_button_width(ui, icons::REMOTE, tr(language, Text::RemoteTitle)) + gap;
     let mut used = menu + gap + remote;
     let remote_word_fits = used <= available;
+    let remote_symbol = button_width(ui, symbol_text(icons::REMOTE));
+    let menu_word_fits = menu + gap + remote_symbol <= available;
     let fits = |window: &&SetupWindow| {
         used += header_button_width(ui, window.icon, tr(language, window.text)) + gap;
         used <= available
@@ -396,6 +483,7 @@ fn header_fit(ui: &Ui, windows: &[SetupWindow], language: Language) -> HeaderFit
     HeaderFit {
         setup_in_header,
         remote_as_symbol: !remote_word_fits,
+        menu_as_symbol: !menu_word_fits,
     }
 }
 
@@ -438,7 +526,11 @@ fn quiet_button<'a>(content: impl IntoAtoms<'a>) -> Button<'a> {
 
 /// A quiet button showing only a symbol; [`named`] gives it its name.
 fn symbol_button(icon: char) -> Button<'static> {
-    quiet_button(RichText::new(icon.to_string()).size(HEADER_ICON_SIZE))
+    quiet_button(symbol_text(icon))
+}
+
+fn symbol_text(icon: char) -> RichText {
+    RichText::new(icon.to_string()).size(HEADER_ICON_SIZE)
 }
 
 /// A header button as the label style asks: its symbol (named for a screen reader and the

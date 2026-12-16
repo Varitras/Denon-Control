@@ -9,6 +9,7 @@ use eframe::egui::{
     WidgetInfo,
 };
 
+use super::add_parts::AddPlace;
 use super::theme::Tokens;
 use super::widgets::check_box;
 use crate::model::customisation::{
@@ -104,6 +105,10 @@ pub struct Edit<'a> {
     /// Whether one-column tabs are spread over two this frame (the setting and room for it), so
     /// moves work on the columns the user sees.
     pub spread: bool,
+    /// How parts are added while customising.
+    pub adding: AddPlace,
+    /// Close was clicked in the chooser.
+    pub stop_adding: bool,
     /// The shown tab is drawn in three columns: only moves that show there are offered.
     pub three_columns: bool,
     /// Parts drawn although they do not apply right now (the setting to show them greyed out).
@@ -177,6 +182,8 @@ impl<'a> Edit<'a> {
             move_layout: Vec::new(),
             unavailable: Vec::new(),
             spread: false,
+            adding: AddPlace::default(),
+            stop_adding: false,
             three_columns: false,
             drop_target: None,
             copy_cards: BTreeSet::new(),

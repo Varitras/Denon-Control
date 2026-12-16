@@ -1,7 +1,7 @@
 //! Everything that draws: theme, fonts, the small widget kit and the dashboard views. Reads
 //! state and reports actions, never sends.
 
-mod add_parts;
+pub mod add_parts;
 pub mod controls;
 pub mod cover;
 pub mod customise;

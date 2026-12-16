@@ -7920,7 +7920,7 @@ fn the_chooser_follows_the_tab_and_stays_on_clicks_outside() {
     harness.run_steps(SETTLE_FRAMES);
     assert!(chooser_title(&harness, Text::TabHome).is_some());
     click_entry(&mut harness, &sound_group(), english(Text::Lfe));
-    assert!(collected_keys(&harness).contains(&"item.lfe".to_owned()));
+    assert!(collected_keys(&harness).iter().any(|key| key == "item.lfe"));
 }
 
 #[test]

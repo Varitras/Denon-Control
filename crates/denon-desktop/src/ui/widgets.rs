@@ -48,6 +48,7 @@ const NOTICE_MARKER: &str = "·";
 const PENDING_MARKER: &str = "…";
 pub(crate) const MINUS: &str = "−";
 pub(crate) const PLUS: &str = "+";
+/// A drop-down is this wide, less where its card has no room for that.
 pub const COMBO_WIDTH: f32 = 170.0;
 
 /// Shown where the receiver has not reported a value yet.
@@ -318,7 +319,12 @@ pub fn value_rows_marked(ui: &mut Ui, rows: &[(RowLabel, &str, bool)]) -> Vec<Re
         .collect()
 }
 
-fn text_width(ui: &Ui, text: RichText) -> f32 {
+fn button_width(ui: &Ui, text: &str) -> f32 {
+    let width = text_width(ui, RichText::new(text)) + 2.0 * ui.spacing().button_padding.x;
+    width.max(ui.spacing().interact_size.x)
+}
+
+pub(crate) fn text_width(ui: &Ui, text: RichText) -> f32 {
     egui::WidgetText::from(text)
         .into_galley(
             ui,
@@ -405,16 +411,21 @@ pub fn combo_row_with<'a, R>(
     let label = label.into();
     let selected_text = selected_text.into();
     let spoken = icons::without_symbols(selected_text.text());
+    let row_width = ui.available_width();
     ui.horizontal(|ui| {
         let label_response = row_label(ui, label);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let room = control_room(ui);
+            let width = row_control_width(row_width).min(room);
             let picked = ui
                 .add_enabled_ui(!pending, |ui| {
+                    ui.set_max_width(room);
                     // egui's default height (about 200 points) hid the last of eleven sources below
                     // a scroll bar shown only on hover; the window height lets a list show whole.
                     let combo = ComboBox::from_id_salt(id_salt)
                         .close_behavior(close)
-                        .width(COMBO_WIDTH)
+                        .width(width)
+                        .truncate()
                         .height(ui.ctx().content_rect().height())
                         .selected_text(selected_text)
                         .show_ui(ui, add_choices);
@@ -590,6 +601,10 @@ fn stepper_within(
     // A plain `horizontal` row starts as tall as a button and centres on that; the full height up
     // front centres the buttons on a taller value.
     let row = egui::vec2(ui.available_width(), height);
+    // In a narrow card the value gives up the room around it before the stepper meets its label.
+    let buttons = button_width(ui, MINUS) + button_width(ui, PLUS);
+    let gaps = 2.0 * ui.spacing().item_spacing.x;
+    let value_width = (control_room(ui) - buttons - gaps).min(STEPPER_VALUE_MINIMUM_WIDTH);
     ui.allocate_ui_with_layout(row, layout, |ui| {
         let mut response = StepperResponse::default();
         for part in parts {
@@ -599,8 +614,8 @@ fn stepper_within(
                 }
                 StepperPart::Value => {
                     ui.add_sized(
-                        [STEPPER_VALUE_MINIMUM_WIDTH, height],
-                        egui::Label::new(value.clone()),
+                        [value_width.max(0.0), height],
+                        egui::Label::new(value.clone()).extend(),
                     );
                 }
                 StepperPart::Plus => {
@@ -845,6 +860,18 @@ pub fn pending_slot(ui: &mut Ui, pending: bool) {
     let tokens = Tokens::get(ui.ctx());
     let marker = egui::Label::new(RichText::new(PENDING_MARKER).color(tokens.accent_foreground()));
     ui.add_visible(pending, marker);
+}
+
+/// How wide the drop-down or slots of a row of `row_width` are: [`COMBO_WIDTH`], in a narrow card
+/// half the row, the same in every row so they still line up.
+pub fn row_control_width(row_width: f32) -> f32 {
+    COMBO_WIDTH.min(row_width / 2.0)
+}
+
+/// The width left for a row's control once the label and the pending marker have theirs.
+pub fn control_room(ui: &Ui) -> f32 {
+    let marker = text_width(ui, RichText::new(PENDING_MARKER)) + ui.spacing().item_spacing.x;
+    (ui.available_width() - marker).max(0.0)
 }
 
 /// Space above a notice inside a dialog.

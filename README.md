@@ -113,8 +113,9 @@ and the volume is grey; you can still change it.
 *The Signal and picture tab: what comes in, which speakers play and what the TV accepts.*
 
 - **Customise** (in the header): hide rows, sections or whole tabs, drag them into another order,
-  use two columns, and add copies of parts to any tab with the **Add parts** panel. Right-click a
-  part to hide it, move it, put it on Home or in the other column.
+  use two columns, and add copies of parts from the other tabs with the **Add parts** list. It
+  stands beside the cards; in a small window **+ Add** in the header opens it. Right-click a part
+  to hide it, move it, put it on Home or in the other column.
 - **Settings:** language, the tab to open at start, light or dark theme, zoom and all colours;
   symbols with words, or words only, on buttons, tabs and rows; two columns when there is room
   and, if you like, a third one in wide windows; the volume in dB or on the receiver's 0–98

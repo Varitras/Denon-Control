@@ -11,9 +11,10 @@ use eframe::egui::{
 
 use super::theme::{RADIUS_SMALL, Tokens, labels};
 use super::widgets::{
-    COMBO_WIDTH, ROW_ICON_SIZE, RowLabel, StepperLimits, UNKNOWN_VALUE, combo_row, focus_ring,
+    ROW_ICON_SIZE, RowLabel, StepperLimits, UNKNOWN_VALUE, combo_row, control_room, focus_ring,
     labelled_row, limited_stepper_row, painted_icon, pending_slot, reading_row_height,
-    reading_stepper, row_label, section_label, slider, status_chips, toggle_row,
+    reading_stepper, row_control_width, row_label, section_label, slider, status_chips, text_width,
+    toggle_row,
 };
 use super::{ViewState, icons};
 use crate::model::action::{Action, ControlId};
@@ -446,22 +447,39 @@ pub(crate) fn quick_select_row(
     let enabled = ui.is_enabled() && !pending;
     let label = RowLabel::with_icon(icons::QUICK_SELECT, tr(language, Text::QuickSelect));
     let slots = model.quick_select_slots();
+    let row_width = ui.available_width();
     labelled_row(ui, label, |ui| {
         // The slots share out a drop-down's width, so they line up with the rows above and below.
         let count = slots.clone().count().max(1) as f32;
         let gaps = ui.spacing().item_spacing.x * (count - 1.0);
-        let slot_width = (COMBO_WIDTH - gaps) / count;
+        let room = control_room(ui);
+        let slot_width = (row_control_width(row_width).min(room) - gaps) / count;
+        let text_of = |slot| {
+            quick_select_label(model, zone, slot, view.receiver_names)
+                .custom_name
+                .map_or_else(|| slot.to_string(), str::to_owned)
+        };
+        let padding = 2.0 * ui.spacing().button_padding.x;
+        let wanted: f32 = slots
+            .clone()
+            .map(|slot| (text_width(ui, text_of(slot).into()) + padding).max(slot_width))
+            .sum();
+        // Names too long for the row are cut evenly instead of running into the label.
+        let cut_width = (wanted + gaps > room).then_some((room - gaps) / count);
         // The row lays out right to left, so the last slot goes first.
         for slot in slots.rev() {
             let label = quick_select_label(model, zone, slot, view.receiver_names);
-            let text = label
-                .custom_name
-                .map_or_else(|| slot.to_string(), str::to_owned);
             // Framed also when not chosen: unframed digits read as plain text.
-            let button = Button::new(text)
-                .selected(current == Some(slot))
-                .min_size(vec2(slot_width, 0.0));
-            let mut response = ui.add_enabled(enabled, button);
+            let button = Button::new(text_of(slot)).selected(current == Some(slot));
+            let mut response = ui
+                .add_enabled_ui(enabled, |ui| match cut_width {
+                    Some(width) => {
+                        let size = vec2(width, ui.spacing().interact_size.y);
+                        ui.add_sized(size, button.truncate())
+                    }
+                    None => ui.add(button.min_size(vec2(slot_width, 0.0))),
+                })
+                .inner;
             if let Some(details) = &label.details {
                 response = response.on_hover_text(details);
             }
