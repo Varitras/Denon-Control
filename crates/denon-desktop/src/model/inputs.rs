@@ -392,11 +392,12 @@ impl InputDraft {
         (carried, notes)
     }
 
-    /// A draft on `current` with only the edits whose field `current` has no answer for.
-    pub fn held_onto(&self, current: &[InputRow]) -> Self {
+    /// A draft on `current` with only the edits of `unchecked`, each against the value it was
+    /// made against.
+    fn held_onto(&self, current: &[InputRow], unchecked: &BTreeSet<FieldKey>) -> Self {
         let mut held = Self::new(current.to_vec());
         for (key, value) in &self.edits {
-            if self.since_read(*key, current) == SinceRead::Unknown {
+            if unchecked.contains(key) {
                 held.hold(self, *key, value.clone());
             }
         }
@@ -644,9 +645,15 @@ impl InputWindow {
             self.notes.insert(key, InputNote::NotTaken);
         }
         self.end_apply();
+        let unchecked: BTreeSet<FieldKey> = self
+            .notes
+            .iter()
+            .filter(|(_, note)| **note == InputNote::CannotBeChecked)
+            .map(|(key, _)| *key)
+            .collect();
         let held = self.draft.as_ref().map_or_else(
             || InputDraft::new(current.to_vec()),
-            |draft| draft.held_onto(current),
+            |draft| draft.held_onto(current, &unchecked),
         );
         self.draft = Some(held);
         Vec::new()

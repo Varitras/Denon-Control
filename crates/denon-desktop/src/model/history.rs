@@ -692,11 +692,15 @@ struct Words<'a> {
 
 impl Words<'_> {
     fn row(&self, entry: &Entry) -> HistoryRow {
-        let shown: Vec<&Change> = entry
+        let mut shown: Vec<&Change> = entry
             .changes
             .iter()
             .filter(|change| !is_kept_value(change))
             .collect();
+        // What an undo cut short left to set back is all the entry is about now.
+        if shown.is_empty() {
+            shown = entry.changes.iter().collect();
+        }
         let several = shown.len() > 1;
         let details = if several {
             shown.iter().map(|change| self.detail(change)).collect()
@@ -762,6 +766,9 @@ impl Words<'_> {
             Some(value) => self.value(change, value),
             None => self.tr(Text::HistoryValueUnknown),
         };
+        if is_kept_value(change) {
+            return word(&change.before);
+        }
         format!("{}{ARROW}{}", word(&change.before), word(&change.after))
     }
 

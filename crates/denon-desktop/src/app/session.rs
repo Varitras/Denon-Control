@@ -7,7 +7,7 @@ use denon_core::{
     Command, Configuration, InputDefaults, KnownSoundModeCategory, LibrarySection, PlaybackCommand,
 };
 
-use crate::bridge::{Bridge, BridgeMessage, SubmitError};
+use crate::bridge::{Bridge, BridgeMessage, Delivery, SubmitError};
 use crate::model::action::{Outcome, Request, UndoRequest};
 use crate::model::device::{DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails};
 use crate::model::history::History;
@@ -165,7 +165,11 @@ impl Session {
                 let Some(model) = model_named(&mut self.models, &device) else {
                     return;
                 };
-                model.on_result(request, result);
+                match result {
+                    Ok(Delivery::AlreadySet) => model.on_already_set(request),
+                    Ok(Delivery::Sent) => model.on_result(request, Ok(())),
+                    Err(error) => model.on_result(request, Err(error)),
+                }
                 if let Some(section) = model.take_library_reread() {
                     self.read_library(&device, section);
                 }

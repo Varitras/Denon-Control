@@ -27,7 +27,7 @@ use super::history_values::{
     GroupKey, Reported, Restore, group_key, moved_by, moves_others, records, reported, restore_for,
     sent_value, source_restore,
 };
-use super::inputs::{FieldKey, InputValue, moved_by_write, source_row};
+use super::inputs::{FieldKey, InputValue, field_list, moved_by_write, source_row};
 use super::library::LibraryView;
 use super::pending::{
     HELD_SOURCE_PENDING_TIMEOUT_SECONDS, PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId,
@@ -875,6 +875,7 @@ impl DeviceModel {
                     .until
                     .unwrap_or_else(|| self.last_tick.unwrap_or_default())
             }))
+            .chain(self.sent_volumes.values().map(|sent| sent.ends_at))
             .chain(self.own_switches.keys().filter_map(|control| {
                 let switch = self.switch_under_way(*control)?;
                 Some(switch.ends_at)
@@ -961,9 +962,12 @@ impl DeviceModel {
     }
 
     /// The history, for the model that replaces this one for the same receiver after a restart.
-    /// Batches still collecting are listed as they are: the rest of their changes leaves with
-    /// this model's pending requests.
+    /// Batches still collecting are listed as they are, and what an undo under way has not set
+    /// back opens its entry again: the rest leaves with this model's pending requests.
     pub fn take_history(&mut self) -> History {
+        for run in std::mem::take(&mut self.undo_runs) {
+            self.end_undo(run, false);
+        }
         let mut history = std::mem::take(&mut self.history);
         history.close_all_batches();
         history
@@ -1689,6 +1693,11 @@ impl DeviceModel {
         let Some(moved) = moved_by_write(value.field()) else {
             return;
         };
+        // Unanswered by the last read, the value known may be out of date, and an undo would set
+        // it although the receiver held another one before this write.
+        if !self.setup_list_answered(field_list(moved)) {
+            return;
+        }
         // From this write on, a move of the field is this apply's or undo's.
         self.awaited_moves
             .retain(|awaited| awaited.key != (*source, moved));
@@ -1984,6 +1993,16 @@ impl DeviceModel {
         for (request_id, _) in done {
             self.on_result(request_id, Ok(()));
         }
+    }
+
+    /// The core sent nothing for request `request_id`: the receiver had the value already. That is
+    /// no change to list, except in an apply, where the receiver may have taken the value on after
+    /// an earlier write of the same apply, and its undo has to set it back.
+    pub fn on_already_set(&mut self, request_id: RequestId) {
+        self.recordings.retain(|recorded, recording| {
+            *recorded != request_id || matches!(recording.origin, Origin::Batch(_))
+        });
+        self.on_result(request_id, Ok(()));
     }
 
     /// Answers one request. The control shows `state` again either way: the receiver's value is
@@ -5402,6 +5421,7 @@ mod tests {
     fn connector_and_mode_apply(model: &mut DeviceModel) -> u64 {
         use denon_core::{Connector, SourceInputMode};
         report_aux2(model, Connector::Hdmi(6), SourceInputMode::Auto);
+        answer_source_setup_read(model);
         let batch = 41;
         let request = model
             .submit(
