@@ -553,6 +553,12 @@ impl DeviceModel {
         self.may_still_move(&GroupKey::Control(ControlId::Dirac))
     }
 
+    /// Whether a choice from the sound mode menu has to wait: the menu shown belongs to the source
+    /// before, and the core decides on it whether anything has to be sent.
+    pub fn sound_mode_menu_waits(&self) -> bool {
+        self.may_still_move(&GroupKey::Control(ControlId::SoundMode))
+    }
+
     /// Starts a speaker setup read; returns its number. Its answer replaces the details.
     pub fn start_speaker_setup_read(&mut self) -> u64 {
         self.speaker_read_switches = self.preset_switches;
@@ -1426,7 +1432,8 @@ impl DeviceModel {
             sends_to_the_menu(action) && availability(self) != RemoteAvailability::Available;
         // Into an unknown preset or source: the switch's report tells where a write would land.
         let place_unknown = self.waits_for_preset_switch(&group_key(action))
-            || (matches!(action, Action::Dirac(_)) && self.dirac_waits());
+            || (matches!(action, Action::Dirac(_)) && self.dirac_waits())
+            || (matches!(action, Action::SoundModeEntry { .. }) && self.sound_mode_menu_waits());
         if !self.can_control()
             || waiting
             || menu_unavailable
@@ -1577,13 +1584,7 @@ impl DeviceModel {
         now: f64,
     ) -> Outcome {
         let menu = self.state.audio.sound_mode_menu.clone().unwrap_or_default();
-        // The core sends nothing for it before a held source request went out.
-        let wait_for_turn = if self.pending.is_pending(ControlId::QuickSelect) {
-            HELD_SOURCE_PENDING_TIMEOUT_SECONDS
-        } else {
-            PENDING_TIMEOUT_SECONDS
-        };
-        let timeout = selection_deadline(&menu).as_secs_f64() + wait_for_turn;
+        let timeout = selection_deadline(&menu).as_secs_f64() + PENDING_TIMEOUT_SECONDS;
         let request = self
             .pending
             .register_with_timeout(ControlId::SoundMode, now, timeout);
