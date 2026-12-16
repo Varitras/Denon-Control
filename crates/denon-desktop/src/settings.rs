@@ -682,4 +682,112 @@ lines_below = \"sound\"
         let customisation = &load_state(folder.path()).customisations["Test"];
         assert!(customisation.lines_below.contains("sound"));
     }
+
+    fn stored_after(
+        folder: &Path,
+        written: &str,
+        change: impl FnOnce(&mut DesktopState),
+    ) -> String {
+        fs::write(folder.join(STATE_FILE), written).expect("write");
+        let before = load_state(folder);
+        let mut now = before.clone();
+        change(&mut now);
+        store_changes(folder, &before, &now).expect("store");
+        fs::read_to_string(folder.join(STATE_FILE)).expect("read")
+    }
+
+    fn customised(state: &mut DesktopState) -> &mut Customisation {
+        state.customisations.entry("Test".to_owned()).or_default()
+    }
+
+    fn put_line_below(state: &mut DesktopState) {
+        customised(state).set_line_below(DashboardTab::Sound, true);
+    }
+
+    fn hide_lfe(state: &mut DesktopState) {
+        customised(state).hidden.insert("item.lfe".to_owned());
+    }
+
+    /// A part a newer version stores in another form was gone with the next change for that
+    /// receiver model.
+    #[test]
+    fn an_unreadable_part_survives_a_change_of_another_part() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let written = "[customisations.Test]\nhidden = 5\norder = \"future\"\n";
+        let stored = stored_after(folder.path(), written, put_line_below);
+        assert!(stored.contains("hidden = 5"), "{stored}");
+        assert!(stored.contains("order = \"future\""), "{stored}");
+        let customisation = &load_state(folder.path()).customisations["Test"];
+        assert!(customisation.line_below(DashboardTab::Sound));
+
+        let stored = stored_after(folder.path(), &stored, hide_lfe);
+        assert!(!stored.contains("hidden = 5"), "changed now: {stored}");
+        assert!(stored.contains("order = \"future\""), "{stored}");
+        let customisation = &load_state(folder.path()).customisations["Test"];
+        assert!(customisation.hidden.contains("item.lfe"));
+    }
+
+    #[test]
+    fn a_reset_removes_the_readable_parts_only() {
+        let reset = |state: &mut DesktopState| {
+            state.customisations.remove("Test");
+        };
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let written = "[customisations.Test]
+hidden = 5
+order = \"future\"
+collected = [\"item.lfe\"]
+lines_below = [\"tab.sound\"]
+";
+        let stored = stored_after(folder.path(), written, reset);
+        assert!(stored.contains("hidden = 5"), "{stored}");
+        assert!(stored.contains("order = \"future\""), "{stored}");
+        assert!(!stored.contains("collected"), "{stored}");
+        assert!(!stored.contains("lines_below"), "{stored}");
+        assert_eq!(
+            load_state(folder.path()).customisations["Test"],
+            Customisation::default()
+        );
+
+        let written = "[customisations.Test]\nhidden = [\"item.lfe\"]\n";
+        let stored = stored_after(folder.path(), written, reset);
+        assert!(!stored.contains("Test"), "{stored}");
+    }
+
+    /// The window saved last replaced what another one had changed for the same receiver model.
+    #[test]
+    fn two_windows_changing_different_parts_of_a_model_both_keep_theirs() {
+        const WITHOUT: &str = "language = \"German\"\n";
+        const STORED: &str = "[customisations.Test]\ncollected = [\"item.bass\"]\n";
+        for written in [WITHOUT, STORED] {
+            let orders: [[fn(&mut DesktopState); 2]; 2] =
+                [[hide_lfe, put_line_below], [put_line_below, hide_lfe]];
+            for [first, second] in orders {
+                let state = saved_by_two_windows(written, first, second);
+                let customisation = &state.customisations["Test"];
+                assert!(customisation.hidden.contains("item.lfe"), "{written}");
+                assert!(customisation.line_below(DashboardTab::Sound), "{written}");
+                assert_eq!(customisation.collected.is_some(), written == STORED);
+            }
+        }
+    }
+
+    /// Keys stored under an old name are renamed when they load. A part the user does not change
+    /// keeps the old ones in the file, so every later load has to rename them again; a changed
+    /// part is written with the new names alone.
+    #[test]
+    fn old_names_in_an_unchanged_part_are_renamed_on_every_load() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let written = "[customisations.Test]\nhidden = [\"item.playback\"]\n";
+        let stored = stored_after(folder.path(), written, put_line_below);
+        let hidden = |folder: &Path| load_state(folder).customisations["Test"].hidden.clone();
+        let renamed = BTreeSet::from(["section.playback".to_owned()]);
+        assert_eq!(hidden(folder.path()), renamed);
+
+        let stored = stored_after(folder.path(), &stored, hide_lfe);
+        assert!(!stored.contains("item.playback"), "{stored}");
+        let mut with_lfe = renamed;
+        with_lfe.insert("item.lfe".to_owned());
+        assert_eq!(hidden(folder.path()), with_lfe);
+    }
 }
