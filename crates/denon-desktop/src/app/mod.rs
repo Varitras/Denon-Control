@@ -302,8 +302,8 @@ impl DenonApp {
                 for undo in dashboard.take_undo_requests() {
                     session.start_undo(undo, now, &clock, dashboard.view.loud);
                 }
-                if let Some(device) = dashboard.take_undo_waiting() {
-                    session.note_undo_waiting(&device);
+                if let Some((device, notice)) = dashboard.take_undo_notice() {
+                    session.note_undo(&device, notice);
                     ui.ctx().request_repaint();
                 }
                 let paused = session.take_paused_undos();

@@ -92,6 +92,9 @@ pub enum Notice {
     Unreachable,
     /// Ctrl+Z was pressed while the receiver still had to answer; ends with that wait.
     UndoWaiting,
+    /// Ctrl+Z was pressed while the newest change cannot be taken back, for the reason its row in
+    /// the history names; ends once it can, or with the next change.
+    UndoBlocked(Text),
 }
 
 impl Notice {
@@ -115,6 +118,7 @@ impl Notice {
             Self::DiracNotTaken => Text::ReceiverDidNotTakeDirac,
             Self::Unreachable => Text::NoticeUnreachable,
             Self::UndoWaiting => Text::HistoryUndoWaiting,
+            Self::UndoBlocked(reason) => *reason,
         }
     }
 }
@@ -940,7 +944,7 @@ impl DeviceModel {
         self.expire_awaited_moves(now);
         self.expire_source_follow_up(now);
         self.anchor_progress(now);
-        if self.notice == Some(Notice::UndoWaiting) && !self.newest_undo_waits() {
+        if self.undo_notice_ended() {
             self.notice = None;
         }
         let zones: Vec<Zone> = self.throttles.keys().copied().collect();
@@ -1105,9 +1109,21 @@ impl DeviceModel {
         self.can_control() && (self.newest_change_unanswered() || newest_waits())
     }
 
-    /// Says that Ctrl+Z waits, until the wait ends (`tick`).
-    pub fn note_undo_waiting(&mut self) {
-        self.notice = Some(Notice::UndoWaiting);
+    /// Says why Ctrl+Z did nothing, until that ends (`tick`).
+    pub fn note_undo(&mut self, notice: Notice) {
+        self.notice = Some(notice);
+    }
+
+    /// Whether the notice says why Ctrl+Z did nothing and that is over.
+    fn undo_notice_ended(&self) -> bool {
+        match self.notice {
+            Some(Notice::UndoWaiting) => !self.newest_undo_waits(),
+            Some(Notice::UndoBlocked(_)) => self.newest_to_undo().is_none_or(|entry| {
+                let plan = self.plan_undo(Language::English, VolumeScale::Decibels, entry, false);
+                matches!(plan, UndoPlan::Send(_) | UndoPlan::Ask { .. })
+            }),
+            _ => false,
+        }
     }
 
     /// Continues the history of the model this one replaces for the same receiver.
@@ -1681,6 +1697,7 @@ impl DeviceModel {
                     | Notice::SwitchNotTaken
                     | Notice::DiracNotTaken
                     | Notice::UndoWaiting
+                    | Notice::UndoBlocked(_)
             )
         );
         let given_up = self.pending.expire(now);
@@ -4167,6 +4184,10 @@ mod tests {
             (Notice::DiracNotTaken, Text::ReceiverDidNotTakeDirac),
             (Notice::Unreachable, Text::NoticeUnreachable),
             (Notice::UndoWaiting, Text::HistoryUndoWaiting),
+            (
+                Notice::UndoBlocked(Text::HistoryReasonOtherSource),
+                Text::HistoryReasonOtherSource,
+            ),
         ];
         for (notice, text) in expected {
             assert_eq!(notice.text(), text, "{notice:?}");

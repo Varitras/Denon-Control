@@ -11,7 +11,9 @@ use denon_core::{
 
 use crate::bridge::{Bridge, BridgeMessage, Delivery, RunningRead, SubmitError};
 use crate::model::action::{Outcome, Request, UndoRequest};
-use crate::model::device::{DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails};
+use crate::model::device::{
+    DeviceModel, DiracDetails, InputSetupDetails, Notice, SpeakerSetupDetails,
+};
 use crate::model::history::History;
 use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
@@ -501,9 +503,9 @@ impl Session {
         }
     }
 
-    pub fn note_undo_waiting(&mut self, device: &str) {
+    pub fn note_undo(&mut self, device: &str, notice: Notice) {
         if let Some(model) = model_named(&mut self.models, device) {
-            model.note_undo_waiting();
+            model.note_undo(notice);
         }
     }
 
@@ -668,7 +670,6 @@ mod tests {
     use crate::appearance::VolumeScale;
     use crate::model::action::{Action, ControlId, Refusal};
     use crate::model::cover::CoverState;
-    use crate::model::device::Notice;
     use crate::model::history::{EntryKind, UndoPlan};
     use crate::model::library::{LibraryFailure, LibraryView};
     use crate::model::overview_cards::testing::lines;

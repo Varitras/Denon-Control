@@ -30,7 +30,7 @@ use crate::model::customisation::{
     Customisation, can_hide, can_remove_copy, hides_home, hides_tab, reported_model, shown_layout,
 };
 use crate::model::dashboard::{DashboardTab, shown_tab};
-use crate::model::device::{DeviceModel, SpeakerSetupDetails};
+use crate::model::device::{DeviceModel, Notice, SpeakerSetupDetails};
 use crate::model::hdmi::{HdmiSettingKind, value_text};
 use crate::model::history::{DecidedValues, UndoPlan, UndoRead};
 use crate::model::inputs::InputWindow;
@@ -139,8 +139,8 @@ pub struct Dashboard {
     pending_undo: Option<PendingUndo>,
     /// The device and entry whose undo its read refused, with the reason; see `undo`.
     refused_undo: Option<(String, u64, Text)>,
-    /// The device Ctrl+Z was pressed for while its newest change still waited for an answer.
-    undo_waiting: Option<String>,
+    /// Why an undo did nothing, with its device; see `take_undo_notice`.
+    undo_notice: Option<(String, Notice)>,
     /// The setup reads undos were planned on, by device; see `end_undo_reads`.
     undo_reads: Vec<(String, UndoRead)>,
     /// Undos the app starts after this frame.
@@ -323,7 +323,7 @@ impl Dashboard {
             confirming_undo: None,
             pending_undo: None,
             refused_undo: None,
-            undo_waiting: None,
+            undo_notice: None,
             undo_requests: Vec::new(),
             undos_to_plan_again: Vec::new(),
             undo_reads: Vec::new(),
@@ -1184,15 +1184,15 @@ impl Dashboard {
             return;
         }
         if model.newest_undo_waits() {
-            self.undo_waiting = Some(model.name.clone());
+            self.undo_notice = Some((model.name.clone(), Notice::UndoWaiting));
         } else if let Some(entry) = model.newest_to_undo() {
             self.undo(model, entry, false);
         }
     }
 
-    /// The device whose newest change Ctrl+Z could not take back yet since the last call.
-    pub fn take_undo_waiting(&mut self) -> Option<String> {
-        self.undo_waiting.take()
+    /// Why an undo asked for since the last call did nothing, with its device.
+    pub fn take_undo_notice(&mut self) -> Option<(String, Notice)> {
+        self.undo_notice.take()
     }
 
     /// The keyboard belongs to whatever the user types into or answers, which every window
@@ -1364,10 +1364,19 @@ impl Dashboard {
             // A reason only the undo's read found is gone from the row once that read ends, so
             // the row keeps it until the next plan or until the window closes; without it a click
             // did nothing visible and read again.
-            UndoPlan::Blocked(reason) if read_done => {
-                self.refused_undo = Some((model.name.clone(), entry, reason));
+            UndoPlan::Blocked(reason) => {
+                // The open history tells it in the row, the line above the tabs when offline.
+                if self.showing_history.is_none() && model.can_control() {
+                    let notice = match reason {
+                        Text::HistoryUndoWaiting => Notice::UndoWaiting,
+                        reason => Notice::UndoBlocked(reason),
+                    };
+                    self.undo_notice = Some((model.name.clone(), notice));
+                }
+                if read_done {
+                    self.refused_undo = Some((model.name.clone(), entry, reason));
+                }
             }
-            UndoPlan::Blocked(_) => {}
         }
     }
 
