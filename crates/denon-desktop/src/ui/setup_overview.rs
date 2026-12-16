@@ -189,7 +189,7 @@ fn mark(model: &DeviceModel, section: OverviewSection, query: &str, language: La
         SectionState::Failed if query.is_empty() => Mark::Failed,
         SectionState::Read | SectionState::Failed if !query.is_empty() => {
             let found = found(&model.overview_cards(section), query, language);
-            Mark::Found(found.iter().map(Card::rows).sum())
+            Mark::Found(found.iter().map(Card::found).sum())
         }
         SectionState::Read | SectionState::Failed | SectionState::NotRead => Mark::None,
     }

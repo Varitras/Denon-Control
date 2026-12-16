@@ -71,7 +71,8 @@ pub struct OverviewPage {
 pub struct OverviewGroup {
     /// Empty for a group the receiver gives no title.
     pub title: String,
-    /// What each value of an entry is, for a group whose entries have several.
+    /// What each value of an entry is, for a group whose entries have several: one per value,
+    /// empty where only the other value has one.
     pub value_headings: Vec<String>,
     pub entries: Vec<OverviewEntry>,
     pub groups: Vec<OverviewGroup>,
@@ -137,15 +138,7 @@ fn group(element: &XmlElement) -> OverviewGroup {
         .iter()
         .find(|(name, _)| name.starts_with(TITLE_PREFIX))
         .map_or_else(String::new, |(_, title)| unbracketed(title));
-    let value_headings = element
-        .child(HEADINGS)
-        .map(|headings| {
-            let texts = SIDES
-                .iter()
-                .filter_map(|side| headings.attributes.get(*side));
-            texts.map(|text| unbracketed(text)).collect()
-        })
-        .unwrap_or_default();
+    let value_headings = element.child(HEADINGS).map(headings).unwrap_or_default();
     let entries = element.children.iter().filter(|child| child.name == ENTRY);
     OverviewGroup {
         title,
@@ -153,6 +146,15 @@ fn group(element: &XmlElement) -> OverviewGroup {
         entries: entries.map(entry).collect(),
         groups: subgroups(element),
     }
+}
+
+fn headings(element: &XmlElement) -> Vec<String> {
+    let heading = |side: &str| element.attributes.get(side).map(|text| unbracketed(text));
+    let headings = SIDES.map(|side| heading(side).unwrap_or_default());
+    if headings.iter().all(String::is_empty) {
+        return Vec::new();
+    }
+    headings.to_vec()
 }
 
 /// `<Param name="label">value</Param>`, or `<Param left="value" right="value">label</Param>`.

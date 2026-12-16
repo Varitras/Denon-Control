@@ -120,7 +120,9 @@ fn blocks(ui: &mut Ui, language: Language, shown: &[Block]) {
 }
 
 fn group(ui: &mut Ui, language: Language, title: &str, inner: &[Block]) {
-    section_label(ui, title);
+    if !title.is_empty() {
+        section_label(ui, title);
+    }
     let holds_groups = inner.iter().any(|block| matches!(block, Block::Group(..)));
     if holds_groups {
         ui.indent(title, |ui| blocks(ui, language, inner));
