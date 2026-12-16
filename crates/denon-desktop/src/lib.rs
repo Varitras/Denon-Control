@@ -1060,7 +1060,7 @@ impl Dashboard {
         if !pressed {
             return;
         }
-        if let Some(entry) = model.history().newest_to_undo() {
+        if let Some(entry) = model.newest_to_undo() {
             self.undo(model, entry, false);
         }
     }

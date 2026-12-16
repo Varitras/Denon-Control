@@ -931,6 +931,11 @@ impl DeviceModel {
         history
     }
 
+    /// What Ctrl+Z takes back now.
+    pub fn newest_to_undo(&self) -> Option<u64> {
+        self.history.newest_to_undo()
+    }
+
     /// Continues the history of the model this one replaces for the same receiver.
     pub fn continue_history(&mut self, history: History) {
         self.history = history;
@@ -6399,5 +6404,203 @@ mod tests {
             );
             assert!(!is_pending(&model, action.control()), "{action:?}");
         }
+    }
+
+    fn zone_off(zone: Zone) -> Action {
+        Action::ZonePower { zone, on: false }
+    }
+
+    fn switch_to_net() -> Action {
+        Action::PlayLibraryItem {
+            item: favourite(),
+            switch_to_net: true,
+        }
+    }
+
+    fn request_of(model: &mut DeviceModel, action: &Action, now: f64) -> RequestId {
+        model
+            .submit(action, Origin::Click, now, CLOCK, false)
+            .request()
+            .unwrap_or_else(|| panic!("{action:?} was not sent"))
+    }
+
+    fn assert_waits(model: &DeviceModel, entry: u64, case: &str) {
+        assert_eq!(
+            plan(model, entry, true),
+            UndoPlan::Blocked(Text::HistoryUndoWaiting),
+            "{case}"
+        );
+    }
+
+    /// The source reported now is not the one the undo would reach once the app's own command
+    /// arrived: the slot before went to the other source.
+    #[test]
+    fn dirac_undo_waits_for_an_own_command_that_may_switch_the_source() {
+        for action in [
+            Action::Source("BD".to_owned()),
+            Action::QuickSelect(1),
+            zone_off(Zone::Main),
+            Action::SystemPower { on: false },
+            switch_to_net(),
+        ] {
+            let mut model = online_model();
+            let entry = dirac_change_on(&mut model, tv(), Some(2), Some(1), 1.0);
+            let decided = model.undo_decided(entry);
+            let request = request_of(&mut model, &action, 3.0);
+            assert_waits(&model, entry, &format!("{action:?}"));
+            let undo = vec![Action::Dirac(Some(2))];
+            let outcome = model.start_undo(entry, undo, decided, 3.1, CLOCK, false);
+            assert_eq!(outcome, None, "held, not sent, during {action:?}");
+            model.on_result(request, Err(Error::Shutdown));
+            assert_eq!(
+                plan(&model, entry, true),
+                UndoPlan::Send(vec![Action::Dirac(Some(2))]),
+                "{action:?} ended without a switch"
+            );
+        }
+    }
+
+    /// Zone 2 was still reported on while the app switched it off; its old source then switched
+    /// it on again.
+    #[test]
+    fn zone2_source_undo_waits_for_an_own_command_for_zone2() {
+        for action in [
+            zone_off(Zone::Zone2),
+            Action::Zone2QuickSelect(1),
+            Action::SystemPower { on: false },
+        ] {
+            let mut model = online_model();
+            let entry = zone2_source_change(&mut model);
+            request_of(&mut model, &action, 3.0);
+            assert_waits(&model, entry, &format!("{action:?}"));
+        }
+    }
+
+    /// A result can arrive a frame before the report of the value it confirms.
+    #[test]
+    fn a_confirmed_source_switch_counts_as_under_way_until_it_is_reported() {
+        let mut model = online_model();
+        let entry = dirac_change_on(&mut model, tv(), Some(2), Some(1), 1.0);
+        let request = send(&mut model, &Action::Source("BD".to_owned()), 3.0);
+        model.on_result(request, Ok(()));
+        assert_waits(&model, entry, "not reported yet");
+        model.state.main.source = blu_ray();
+        assert_undo_blocked(&model, entry, "reported");
+    }
+
+    /// Nothing waits for ever: a lost answer and a lost connection both end the wait.
+    #[test]
+    fn the_wait_for_an_own_source_switch_ends() {
+        let ends: [(&str, fn(&mut DeviceModel)); 2] = [
+            ("no answer", |model| {
+                let deadline = model.next_deadline().expect("a tick is due");
+                model.tick(deadline, false);
+            }),
+            ("disconnected", |model| {
+                for connection in [ConnectionState::Disconnected, ConnectionState::Online] {
+                    model.apply(&Event::Connection(connection), || unreachable!());
+                }
+            }),
+        ];
+        for (case, end) in ends {
+            let mut model = online_model();
+            let entry = dirac_change_on(&mut model, tv(), Some(2), Some(1), 1.0);
+            let request = send(&mut model, &Action::Source("BD".to_owned()), 3.0);
+            model.on_result(request, Ok(()));
+            assert_waits(&model, entry, case);
+            end(&mut model);
+            let planned = plan(&model, entry, true);
+            assert!(matches!(planned, UndoPlan::Send(_)), "{case}: {planned:?}");
+        }
+    }
+
+    /// Each source keeps its own slot: chosen during the switch, the slot was filed under the
+    /// source before it, and an undo there would have set the wrong one.
+    #[test]
+    fn a_dirac_choice_waits_for_an_own_source_switch() {
+        let mut model = online_model();
+        model.state.main.source = tv();
+        model.state.audio.dirac_active_slot = Some(Some(1));
+        let source = send(&mut model, &Action::Source("BD".to_owned()), 3.0);
+        let choice = Action::Dirac(Some(2));
+        let early = model.submit(&choice, Origin::Click, 3.5, CLOCK, false);
+        assert_eq!(early, Outcome::Dropped);
+        model.state.main.source = blu_ray();
+        model.on_result(source, Ok(()));
+        let dirac = send(&mut model, &choice, 4.0);
+        model.on_result(dirac, Ok(()));
+        assert_eq!(entries(&model)[0].changes[0].dirac_source, blu_ray());
+    }
+
+    /// Pressed right after a click, Ctrl+Z took back an older, unrelated change.
+    #[test]
+    fn ctrl_z_waits_while_a_change_is_unanswered() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-20.0));
+        let older = confirm(&mut model, &set_main_volume(-45.0), 1.0);
+        model.state.main.volume = Some(volume(-45.0));
+        model.state.main.source = tv();
+        let recall = send(&mut model, &Action::QuickSelect(1), 5.0);
+        assert_eq!(model.newest_to_undo(), Some(older), "a recall has no undo");
+        model.on_result(recall, Ok(()));
+        let request = send(&mut model, &Action::Source("BD".to_owned()), 10.0);
+        assert_eq!(model.newest_to_undo(), None);
+        model.on_result(request, Ok(()));
+        let newest = entries(&model)[0].id;
+        assert_ne!(newest, older);
+        assert_eq!(model.newest_to_undo(), Some(newest));
+    }
+
+    #[test]
+    fn ctrl_z_waits_for_a_volume_held_back_by_the_throttle() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-20.0));
+        let first = send(&mut model, &set_main_volume(-45.0), 1.0);
+        let held = model.submit(&set_main_volume(-44.0), Origin::Click, 1.01, CLOCK, false);
+        assert_eq!(held, Outcome::Deferred);
+        model.on_result(first, Ok(()));
+        assert_eq!(model.newest_to_undo(), None);
+    }
+
+    /// The mode the old source plays in says nothing about the one after the switch.
+    #[test]
+    fn the_current_sound_mode_is_sent_again_during_an_own_source_switch() {
+        let mut model = online_model();
+        model.state.audio.sound_mode = Some(SoundMode::Known(KnownSoundMode::Stereo));
+        let stereo = Action::SoundMode(KnownSoundMode::Stereo);
+        let before = model.submit(&stereo, Origin::Click, 1.0, CLOCK, false);
+        assert_eq!(before, Outcome::Dropped);
+        send(&mut model, &Action::Source("BD".to_owned()), 2.0);
+        send(&mut model, &stereo, 2.1);
+    }
+
+    /// The core holds these behind the source request; given up on too early they read as not
+    /// confirmed.
+    #[test]
+    fn commands_held_behind_a_source_request_keep_their_longer_wait() {
+        for action in [
+            Action::Source("BD".to_owned()),
+            Action::SoundMode(KnownSoundMode::Stereo),
+            Action::ZonePower {
+                zone: Zone::Main,
+                on: true,
+            },
+        ] {
+            let mut model = online_model();
+            send(&mut model, &Action::QuickSelect(1), 1.0);
+            send(&mut model, &action, 1.1);
+            model.tick(1.1 + PENDING_TIMEOUT_SECONDS, false);
+            assert!(is_pending(&model, action.control()), "{action:?}");
+        }
+    }
+
+    /// Switched off while it still waited, the source request needs no complaint.
+    #[test]
+    fn a_source_request_dropped_by_switching_off_shows_no_notice() {
+        let mut model = online_model();
+        let request = send(&mut model, &Action::Zone2Source("BD".to_owned()), 1.0);
+        model.on_result(request, Err(Error::Superseded));
+        assert_eq!(model.notice(), None);
+        assert!(entries(&model).is_empty());
     }
 }
