@@ -6676,4 +6676,69 @@ mod tests {
         assert_eq!(model.notice(), None);
         assert!(entries(&model).is_empty());
     }
+
+    fn preset_switch() -> Action {
+        Action::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two))
+    }
+
+    /// The core asks again after an unconfirmed switch; given up on before its answer, a speaker
+    /// value could go into the other preset.
+    #[test]
+    fn speaker_setup_stays_held_while_the_core_asks_which_preset_is_active() {
+        let mut model = online_model();
+        model.state.main.power = Some(true);
+        set_speaker_preset(&mut model, Some(SpeakerPreset::One));
+        let request = send(&mut model, &preset_switch(), 1.0);
+        model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
+        assert!(model.speaker_preset_switching(), "the core still asks");
+        let unconfirmed = Error::Unconfirmed {
+            command: "SPPR 2".to_owned(),
+        };
+        model.on_result(request, Err(unconfirmed));
+        assert!(!model.speaker_preset_switching(), "the preset is known");
+    }
+
+    #[test]
+    fn a_preset_switch_never_answered_ends_by_itself() {
+        let mut model = online_model();
+        set_speaker_preset(&mut model, Some(SpeakerPreset::One));
+        let request = send(&mut model, &preset_switch(), 1.0);
+        let deadline = model.next_deadline().expect("a tick is due");
+        model.tick(deadline, false);
+        assert!(!model.speaker_preset_switching(), "no result");
+
+        let request_again = send(&mut model, &preset_switch(), 20.0);
+        assert_ne!(request, request_again);
+        let lost = Event::Connection(ConnectionState::Disconnected);
+        model.apply(&lost, || unreachable!("connection events carry no state"));
+        assert!(!model.speaker_preset_switching(), "connection lost");
+    }
+
+    /// With the zone on, a switch not confirmed has nothing to do with standby.
+    #[test]
+    fn an_unconfirmed_switch_with_the_zone_on_does_not_name_standby() {
+        let standby = Text::ReceiverDidNotConfirm;
+        for (action, zone) in [
+            (preset_switch(), Zone::Main),
+            (Action::Source("BD".to_owned()), Zone::Main),
+            (Action::Zone2Source("BD".to_owned()), Zone::Zone2),
+        ] {
+            for (on, names_standby) in [(true, false), (false, true)] {
+                let mut model = online_model();
+                let state = match zone {
+                    Zone::Main => &mut model.state.main,
+                    Zone::Zone2 => &mut model.state.zone2,
+                };
+                state.power = Some(on);
+                let request = send(&mut model, &action, 1.0);
+                let unconfirmed = Error::Unconfirmed {
+                    command: String::new(),
+                };
+                model.on_result(request, Err(unconfirmed));
+                let text = model.notice().map(Notice::text);
+                assert!(text.is_some());
+                assert_eq!(text == Some(standby), names_standby, "{action:?}, on: {on}");
+            }
+        }
+    }
 }

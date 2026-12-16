@@ -403,6 +403,11 @@ impl SimulatedReceiver {
         self.telnet.set_unanswered(lines);
     }
 
+    /// These exact command lines are carried out from now on without any echo.
+    pub fn set_silently_taken(&self, lines: &[&str]) {
+        self.telnet.set_silently_taken(lines);
+    }
+
     /// While `false`, the HDMI field queries go unanswered and everything else is answered, like
     /// a model without them or a receiver that stopped answering them.
     pub fn set_hdmi_answering(&self, answering: bool) {

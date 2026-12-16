@@ -165,6 +165,8 @@ struct TelnetInner {
     lost_commands: usize,
     /// Commands recorded but never answered; see `SimulatedReceiver::set_unanswered`.
     unanswered: Vec<String>,
+    /// Commands carried out without an echo; see `SimulatedReceiver::set_silently_taken`.
+    silently_taken: Vec<String>,
 }
 
 /// The HDMI field queries (`SSINFMO1INT ?`, `SSINFSIGCOS ?` …); `SSINFSIGRES` is the resolution.
@@ -200,6 +202,7 @@ impl TelnetSide {
                 last_arrival: HashMap::new(),
                 lost_commands: 0,
                 unanswered: Vec::new(),
+                silently_taken: Vec::new(),
             }),
             clients: Clients::default(),
             split_reads: AtomicBool::new(false),
@@ -232,7 +235,7 @@ impl TelnetSide {
         }
         let falls_off = inner.state.is_direct_dirac_switch(&line);
         let lines = inner.state.handle_command(&line);
-        if lines.is_empty() {
+        if lines.is_empty() || inner.silently_taken.contains(&line) {
             return;
         }
         if falls_off {
@@ -357,6 +360,10 @@ impl TelnetSide {
 
     pub(super) fn set_unanswered(&self, lines: &[&str]) {
         lock(&self.inner).unanswered = lines.iter().map(|line| (*line).to_owned()).collect();
+    }
+
+    pub(super) fn set_silently_taken(&self, lines: &[&str]) {
+        lock(&self.inner).silently_taken = lines.iter().map(|line| (*line).to_owned()).collect();
     }
 
     pub(super) fn lost_commands(&self) -> usize {
