@@ -256,12 +256,12 @@ async fn json_output_lists_each_command() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn quick_slot_out_of_range_is_refused_by_the_core() {
+async fn quick_slot_out_of_range_is_refused_before_sending() {
     let (receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
     let result = run_in(environment, &["quick", "9"]).await;
     assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
-    assert!(result.stderr.contains("out of range"), "{}", result.stderr);
+    assert!(result.stderr.contains("1..=5"), "{}", result.stderr);
     assert!(
         !sent_lines(&receivers[0])
             .iter()
@@ -281,8 +281,13 @@ async fn out_of_range_values_are_refused_and_malformed_ones_are_usage_errors() {
         (vec!["dirac", "300"], "1..=3"),
         (vec!["sleep", "70000"], "1..=120"),
         (vec!["quick", "300"], "1..=5"),
+        (vec!["subwoofer", "1", "12.25"], "-12"),
     ];
-    let malformed = [vec!["subwoofer", "1", "0.3"], vec!["bass", "1.5"]];
+    let malformed = [
+        vec!["subwoofer", "1", "0.3"],
+        vec!["bass", "1.5"],
+        vec!["volume", "-30.5", "-z", "2"],
+    ];
     for (arguments, range) in refused {
         let (receivers, environment, _workspace) =
             simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;

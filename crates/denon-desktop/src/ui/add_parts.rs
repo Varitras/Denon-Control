@@ -419,8 +419,8 @@ fn parts_of(
             plain
         };
         let available = keys.offered.contains(&key.key());
-        let present = is_present(&key, offered_card, &keys.on_tab)
-            || (!available && is_stored(&key, card, &keys.stored));
+        let present =
+            is_present(&key, offered_card, &keys.on_tab) || is_stored(&key, card, &keys.stored);
         parts.push(Part {
             spoken: format!("{}: {group} › {name}", tr(language, Text::AddParts)),
             icon: symbol_of(&key),
@@ -477,8 +477,9 @@ fn is_present(key: &CustomKey, card: Option<&Section>, on_tab: &BTreeSet<String>
         .all(|inner| on_tab.contains(&inner.key()))
 }
 
-/// A part that cannot be drawn now is told from what was stored: its own copy, or one of a card
-/// or sub-section it belongs to.
+/// Whether the part was copied, by itself or with a card or sub-section it belongs to. The tab
+/// alone does not tell: a copy is not drawn while the receiver does not offer it, nor a card
+/// whose sub-sections were all moved out of it.
 fn is_stored(key: &CustomKey, card: &Section, stored: &BTreeSet<String>) -> bool {
     let copied_around = || {
         sections_in(card)

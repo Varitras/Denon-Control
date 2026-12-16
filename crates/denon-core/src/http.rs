@@ -22,10 +22,12 @@ pub(crate) const DIRAC_PORT: u16 = 8090;
 /// Port 8080 can hang for about a minute (measured after the tuner page); this deadline keeps
 /// room for the Telnet queries of synchronisation inside `CONNECT_DEADLINE`.
 pub(crate) const HTTP_DEADLINE: Duration = Duration::from_secs(3);
-/// The overview of the speakers takes the X3800H 4.8 s (measured 2026-12-15; the other overview
-/// pages 0.3 to 0.7 s; about 5 s on 2026-12-16), longer than the deadline above. No longer than
-/// twice that: every other read of the receiver waits behind it.
-pub(crate) const SPEAKER_OVERVIEW_DEADLINE: Duration = Duration::from_secs(10);
+/// The overview of the speakers lists distances, levels and crossovers once per speaker preset
+/// and Dirac slot, "off" included; each such set takes the X3800H about 2.2 s (measured
+/// 2026-12-16: 11.9 s for five sets, 5.1 s for two; the other overview pages 0.3 to 0.7 s). Two
+/// presets with "off" and three slots, the most it can have, take about 19 s. Every other read
+/// of the receiver waits behind it.
+pub(crate) const SPEAKER_OVERVIEW_DEADLINE: Duration = Duration::from_secs(30);
 const HTTP_SCHEME: &str = "http";
 const HTTPS_SCHEME: &str = "https";
 /// Answers on both generations and is cheap: the zone power flags.

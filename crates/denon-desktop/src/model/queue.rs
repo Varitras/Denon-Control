@@ -31,6 +31,8 @@ pub struct QueueView {
     pub stale: bool,
     /// Nothing could be read, so the queue is unknown rather than empty.
     pub unread: bool,
+    /// HEOS refused the page after the rows shown.
+    pub next_page_unread: bool,
 }
 
 /// `None` while HEOS reports no player of the receiver.
@@ -38,14 +40,17 @@ pub fn queue_view(model: &DeviceModel) -> Option<QueueView> {
     let playback = model.state.playback.as_ref()?;
     let stale = playback.queue_stale;
     let nothing_read = playback.queue.is_empty();
-    let refused = stale || model.queue_load_refused();
+    let page_refused = model.queue_load_refused();
+    let refused = stale || page_refused;
+    let complete = playback.queue_complete;
     Some(QueueView {
         loaded: playback.queue.len(),
         count: playback.queue_count,
         playing: playing_queue_id(model),
-        can_load_more: !playback.queue_complete && !refused,
+        can_load_more: !complete && !refused,
         stale,
         unread: nothing_read && refused,
+        next_page_unread: !nothing_read && !complete && !stale && page_refused,
     })
 }
 

@@ -70,8 +70,8 @@ pub fn show<'a>(
     if model.dirac_filters_at_risk() {
         notice_line(ui, tr(view.language, Text::DiracFiltersAtRisk));
     }
-    if let Some(notice) = model.notice() {
-        notice_line(ui, tr(view.language, notice.text()));
+    if let Some(notice) = model.notice_text() {
+        notice_line(ui, tr(view.language, notice));
     }
     let now = dashboard_layout(model);
     // Customising works on what applies now; the greyed-out extras are only for reading.

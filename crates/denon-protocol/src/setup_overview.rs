@@ -33,16 +33,17 @@ pub enum OverviewArea {
 }
 
 impl OverviewArea {
-    /// In the order Web Control prints them.
+    /// In the order to read them: as Web Control prints them, but the speakers last, because
+    /// the receiver takes longer for them than for all others together.
     pub const ALL: [Self; 8] = [
         Self::Audio,
         Self::Video,
         Self::Inputs,
-        Self::Speakers,
         Self::Network,
         Self::Account,
         Self::General,
         Self::Advanced,
+        Self::Speakers,
     ];
 
     /// The Web Control area and page type, X3800H (read 2026-12-15).
@@ -187,11 +188,13 @@ fn entry(element: &XmlElement) -> OverviewEntry {
     }
 }
 
-/// The receiver puts some headings in square brackets (`[ECO-Modus]`, `[ Verbindung ]`).
+/// The receiver puts some headings in square brackets (`[ECO-Modus]`, `[ Verbindung ]`) and pads
+/// the name of a Dirac filter inside a title with spaces.
 fn unbracketed(title: &str) -> String {
     let title = title.trim();
     let inner = title
         .strip_prefix('[')
         .and_then(|title| title.strip_suffix(']'));
-    inner.unwrap_or(title).trim().to_owned()
+    let words: Vec<&str> = inner.unwrap_or(title).split_whitespace().collect();
+    words.join(" ")
 }

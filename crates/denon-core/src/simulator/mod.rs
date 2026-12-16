@@ -569,6 +569,11 @@ impl SimulatedReceiver {
         self.heos.set_queue_events(on);
     }
 
+    /// While `false`, the queue lists its songs without their qid, so none of them can be used.
+    pub fn set_heos_queue_ids(&self, listed: bool) {
+        self.heos.set_queue_ids(listed);
+    }
+
     /// While `true`, a queue edit takes effect only when its `player_queue_changed` goes out,
     /// shortly after the success reply, as on the X3800H; by default it is applied before.
     pub fn set_heos_queue_edits_after_reply(&self, after: bool) {

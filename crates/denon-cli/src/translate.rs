@@ -27,8 +27,9 @@ fn usage(error: impl ToString) -> CliError {
     CliError::Usage(error.to_string())
 }
 
-/// A value outside a settable range, worded like the encoder's own refusal. Values the wire
-/// types cannot hold never reach the encoder, so they are refused here with the same range.
+/// A value outside a settable range, worded like the encoder's own refusal. The range is checked
+/// here, before the step: the conversion to a wire type checks its own wider range and would
+/// report the step of a value that is out of range.
 fn out_of_range(value: impl Display, minimum: impl Display, maximum: impl Display) -> CliError {
     let error = ProtocolError::OutOfRange {
         value: value.to_string(),
@@ -38,31 +39,34 @@ fn out_of_range(value: impl Display, minimum: impl Display, maximum: impl Displa
     CliError::Refused(error.to_string())
 }
 
-/// A number typed wider than the receiver's slot type: inside the type the encoder checks the
-/// range, beyond it the range check is made here.
-fn narrowed<T: TryFrom<u32> + Display>(
-    value: u32,
-    settable: RangeInclusive<T>,
-) -> Result<T, CliError> {
-    T::try_from(value).map_err(|_| out_of_range(value, settable.start(), settable.end()))
+/// A whole number the receiver takes, such as a slot.
+fn whole_in_range<T>(value: i64, settable: RangeInclusive<T>) -> Result<T, CliError>
+where
+    T: TryFrom<i64> + PartialOrd + Display,
+{
+    T::try_from(value)
+        .ok()
+        .filter(|number| settable.contains(number))
+        .ok_or_else(|| out_of_range(value, settable.start(), settable.end()))
 }
 
-/// A decibel value that is a number at all; the range is the encoder's.
-fn finite(decibels: f32) -> Result<f32, CliError> {
-    if decibels.is_finite() {
+fn decibels_in_range(decibels: f32, settable: RangeInclusive<f32>) -> Result<f32, CliError> {
+    if !decibels.is_finite() {
+        return Err(usage(format!("{decibels} is not a number of decibels")));
+    }
+    if settable.contains(&decibels) {
         return Ok(decibels);
     }
-    Err(usage(format!("{decibels} is not a number of decibels")))
+    Err(out_of_range(decibels, settable.start(), settable.end()))
 }
 
-/// A level the wire type cannot hold is out of range; every other error is about the grid.
-fn level_error(error: ProtocolError, decibels: f32, settable: RangeInclusive<f32>) -> CliError {
-    match error {
-        ProtocolError::OutOfRange { .. } => {
-            out_of_range(decibels, settable.start(), settable.end())
-        }
-        other => usage(other),
+fn require_whole_decibels(decibels: f32) -> Result<(), CliError> {
+    if decibels.fract() == 0.0 {
+        return Ok(());
     }
+    Err(usage(format!(
+        "{decibels} dB is not a whole number of decibels"
+    )))
 }
 
 fn zone(argument: ZoneArgument) -> Zone {
@@ -110,17 +114,17 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
         Action::Bass { decibels } => Command::Bass(whole_decibels(*decibels)?),
         Action::Treble { decibels } => Command::Treble(whole_decibels(*decibels)?),
         Action::Subwoofer { index, decibels } => Command::SubwooferLevel {
-            index: narrowed(*index, SUBWOOFER_INDICES)?,
+            index: whole_in_range(*index, SUBWOOFER_INDICES)?,
             level: subwoofer_level(*decibels)?,
         },
         Action::SubwooferMode { state } => Command::SubwooferMode(state.is_on()),
         Action::Dirac { slot } => Command::DiracSlot(match slot {
             SlotOrOff::Off => None,
-            SlotOrOff::Slot(number) => Some(narrowed(*number, DIRAC_SLOTS)?),
+            SlotOrOff::Slot(number) => Some(whole_in_range(*number, DIRAC_SLOTS)?),
         }),
         Action::Quick { slot } => Command::QuickSelectRecall {
             zone: Zone::Main,
-            slot: narrowed(*slot, QUICK_SELECT_SLOTS)?,
+            slot: whole_in_range(*slot, QUICK_SELECT_SLOTS)?,
         },
         Action::Sleep {
             minutes,
@@ -129,7 +133,7 @@ pub fn translate(action: &Action) -> Result<Request, CliError> {
             zone: zone(*selected),
             minutes: match minutes {
                 MinutesOrOff::Off => None,
-                MinutesOrOff::Minutes(count) => Some(narrowed(*count, SLEEP_MINUTES)?),
+                MinutesOrOff::Minutes(count) => Some(whole_in_range(*count, SLEEP_MINUTES)?),
             },
         },
         Action::Status
@@ -294,10 +298,13 @@ fn volume(
         VolumeSetting::Up(steps) => Ok(steps_of(selected, true, steps)),
         VolumeSetting::Down(steps) => Ok(steps_of(selected, false, steps)),
         VolumeSetting::Decibels(decibels) => {
-            check_volume(decibels, loud).map_err(refusal)?;
             let settable = MINIMUM_VOLUME_DECIBELS..=MAXIMUM_SET_DECIBELS;
-            let volume = Volume::from_decibels(finite(decibels)?)
-                .map_err(|error| level_error(error, decibels, settable))?;
+            let decibels = decibels_in_range(decibels, settable)?;
+            check_volume(decibels, loud).map_err(refusal)?;
+            if selected == Zone::Zone2 {
+                require_whole_decibels(decibels)?;
+            }
+            let volume = Volume::from_decibels(decibels).map_err(usage)?;
             Ok(vec![Command::SetVolume {
                 zone: selected,
                 volume,
@@ -333,26 +340,15 @@ fn sound_mode(token: &str) -> Result<SoundMode, CliError> {
 
 fn subwoofer_level(decibels: f32) -> Result<ChannelLevel, CliError> {
     let settable = -LEVEL_LIMIT_DECIBELS..=LEVEL_LIMIT_DECIBELS;
-    ChannelLevel::from_decibels(finite(decibels)?)
-        .map_err(|error| level_error(error, decibels, settable))
+    ChannelLevel::from_decibels(decibels_in_range(decibels, settable)?).map_err(usage)
 }
 
-/// Whole decibels, as the bass and treble knobs take them; the range is the encoder's, except
-/// for a number an `i8` cannot hold.
+/// Whole decibels, as the bass and treble knobs take them.
 fn whole_decibels(decibels: f32) -> Result<i8, CliError> {
-    if finite(decibels)?.fract() != 0.0 {
-        return Err(usage(format!(
-            "{decibels} dB is not a whole number of decibels"
-        )));
-    }
-    let representable = (f32::from(i8::MIN)..=f32::from(i8::MAX)).contains(&decibels);
-    if !representable {
-        return Err(out_of_range(
-            decibels,
-            BASS_TREBLE_DECIBELS.start(),
-            BASS_TREBLE_DECIBELS.end(),
-        ));
-    }
+    let settable =
+        f32::from(*BASS_TREBLE_DECIBELS.start())..=f32::from(*BASS_TREBLE_DECIBELS.end());
+    let decibels = decibels_in_range(decibels, settable)?;
+    require_whole_decibels(decibels)?;
     Ok(decibels as i8)
 }
 
@@ -365,7 +361,8 @@ mod tests {
     fn requested(arguments: &[&str]) -> Result<Request, CliError> {
         let mut full = vec!["denon"];
         full.extend_from_slice(arguments);
-        let cli = parse(full.into_iter().map(Into::into)).expect("arguments parse");
+        let cli = parse(full.into_iter().map(Into::into))
+            .map_err(|error| CliError::Usage(error.to_string()))?;
         translate(&cli.action)
     }
 
@@ -602,7 +599,6 @@ mod tests {
             vec![Command::Bass(-6)]
         );
         assert_usage(&["bass", "1.5"]);
-        assert_usage(&["treble", "1000.5"]);
         assert_usage(&["bass", "nan"]);
     }
 
@@ -625,6 +621,30 @@ mod tests {
         assert_refused_naming(&["bass", "-200"], "-6..=6");
     }
 
+    /// `subwoofer 1 50.25` named the range while `subwoofer 1 12.25` named the step: whatever else
+    /// is wrong with it, a value outside the range is told by the range.
+    #[test]
+    fn a_value_out_of_range_is_refused_before_its_step_is_checked() {
+        assert_refused_naming(&["subwoofer", "1", "12.25"], "-12..=12");
+        assert_refused_naming(&["subwoofer", "1", "50.25"], "-12..=12");
+        assert_refused_naming(&["subwoofer", "9", "0.25"], "1..=4");
+        assert_refused_naming(&["bass", "6.5"], "-6..=6");
+        assert_refused_naming(&["treble", "1000.5"], "-6..=6");
+        assert_refused_naming(&["volume", "18.25", "--loud"], "-80..=18");
+        assert_refused_naming(&["volume", "-80.25"], "-80..=18");
+        assert_refused_naming(&["volume", "18.5", "--loud", "-z", "2"], "-80..=18");
+        assert_refused_naming(&["volume", "50"], "-80..=18");
+    }
+
+    #[test]
+    fn a_value_in_range_off_its_step_is_a_usage_error() {
+        assert_usage(&["subwoofer", "1", "11.75"]);
+        assert_usage(&["bass", "5.5"]);
+        assert_usage(&["treble", "-5.5"]);
+        assert_usage(&["volume", "17.75", "--loud"]);
+        assert_usage(&["volume", "-30.5", "-z", "2"]);
+    }
+
     /// `volume 20 --loud` said 19.5 and `19.5` was then refused at 18.
     #[test]
     fn a_volume_beyond_the_wire_range_is_refused_with_the_settable_range() {
@@ -638,6 +658,17 @@ mod tests {
         assert_refused_naming(&["quick", "300"], "1..=5");
         assert_refused_naming(&["subwoofer", "300", "1"], "1..=4");
         assert_refused_naming(&["sleep", "70000"], "1..=120");
+    }
+
+    /// Numbers below zero or too long for the argument's type were usage errors.
+    #[test]
+    fn a_whole_number_out_of_range_is_refused_however_it_is_written() {
+        for number in ["0", "-1", "5000000000", "99999999999999999999"] {
+            assert_refused_naming(&["dirac", number], "1..=3");
+            assert_refused_naming(&["quick", number], "1..=5");
+            assert_refused_naming(&["subwoofer", number, "1"], "1..=4");
+            assert_refused_naming(&["sleep", number], "1..=120");
+        }
     }
 
     #[test]
