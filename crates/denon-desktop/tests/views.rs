@@ -8007,6 +8007,42 @@ fn a_part_not_offered_now_gets_its_tick_when_added() {
     }
 }
 
+/// Its only sub-section moved to the other column, so the copied card itself was not drawn and
+/// was offered again; the click then changed nothing.
+#[test]
+fn a_copied_card_whose_sub_section_moved_out_is_not_offered_again() {
+    let now_playing = CustomKey::Section(SectionId::NowPlaying);
+    for tab in [Text::TabZone2, Text::TabHome] {
+        let mut harness = harness_for(playing_song());
+        add_to_tab(&mut harness, DashboardTab::Zone2, &now_playing);
+        collect(&mut harness, &now_playing);
+        collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
+        open_tab(&mut harness, tab);
+        start_customising(&mut harness);
+        pick_from_context_menu(&mut harness, english(Text::Playback), Text::ToOtherColumn);
+        harness.state_mut().devices[0].state.media = None;
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_label(english(Text::NowPlaying)).is_none());
+        search_parts(&mut harness, "now playing");
+        let group = group(Text::TabListen, Text::NowPlaying);
+        for name in [
+            whole(Text::NowPlaying),
+            whole(Text::Playback),
+            english(Text::LibraryPart).to_owned(),
+            whole(Text::TrackDetails),
+        ] {
+            let label = entry_label(&group, &name);
+            let entry = harness.get_by_role_and_label(Role::Button, &label);
+            assert!(entry.accesskit_node().is_disabled(), "{tab:?}: {name}");
+        }
+        harness.get_by_label(english(Text::CustomiseDone)).click();
+        harness.state_mut().devices[0].state.media = playing_song().media;
+        harness.run_steps(SETTLE_FRAMES);
+        let cards = harness.query_all_by_label(english(Text::NowPlaying));
+        assert_eq!(cards.count(), 1, "{tab:?}");
+    }
+}
+
 /// A search from before hid nearly every part when the list was opened again.
 #[test]
 fn the_list_of_parts_opens_without_the_last_search() {
