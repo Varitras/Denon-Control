@@ -14,7 +14,7 @@ use std::time::Duration;
 use denon_core::{
     Command, Configuration, Devices, DiracSlot, Error, Event, InputDefaults, InputSetupRead,
     KnownSoundModeCategory, LibraryPage, LibrarySection, OverviewPage, PlaybackCommand,
-    QueueCommand, ReceiverHandle, Snapshot, SpeakerSetupRead,
+    QueryTarget, QueueCommand, ReceiverHandle, Snapshot, SpeakerSetupRead,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -551,10 +551,19 @@ async fn run_job(job: Job, outbox: Outbox) {
             }
             return;
         }
-        Work::ReadDiracSlots => BridgeMessage::DiracSlots {
-            device: job.device,
-            result: job.handle.read_dirac_slots().await,
-        },
+        Work::ReadDiracSlots => {
+            // Asked again here: whether the receiver tells a new export by itself is not known.
+            let layout = Command::Query(QueryTarget::DiracLayoutChanges);
+            let (result, asked) =
+                tokio::join!(job.handle.read_dirac_slots(), job.handle.send(layout));
+            if let Err(error) = asked {
+                tracing::debug!(device = %job.device, %error, "Dirac layout state not read");
+            }
+            BridgeMessage::DiracSlots {
+                device: job.device,
+                result,
+            }
+        }
         Work::ReadSpeakerSetup(read) => BridgeMessage::SpeakerSetup {
             device: job.device,
             read,
