@@ -813,6 +813,134 @@ mod tests {
         );
     }
 
+    const THREE_SETTINGS: [(&str, &str); 3] = [("Front", "1"), ("Centre", "2"), ("Surround", "3")];
+
+    /// Two sources called `Player`, of which one list has only one: nothing tells which.
+    #[test]
+    fn a_name_that_comes_more_often_in_one_list_keeps_the_lists_apart() {
+        let both = leaf(
+            "Level",
+            &[
+                ("Player", "1"),
+                ("Game", "2"),
+                ("Player", "3"),
+                ("Tuner", "4"),
+            ],
+        );
+        let one = leaf("Format", &[("Game", "5"), ("Player", "6"), ("Tuner", "7")]);
+        assert_eq!(
+            shown(vec![both, one]),
+            [
+                "# Level",
+                "Player = 1",
+                "Game = 2",
+                "Player = 3",
+                "Tuner = 4",
+                "# Format",
+                "Game = 5",
+                "Player = 6",
+                "Tuner = 7",
+            ]
+        );
+    }
+
+    /// Both lists have two players, but not the same two: the order tells.
+    #[test]
+    fn a_repeated_name_in_another_order_keeps_the_lists_apart() {
+        let list = |title, names: [&str; 4]| leaf(title, &names.map(|name| (name, "1")));
+        let shown = shown(vec![
+            list("Level", ["Player", "Game", "Player", "Tuner"]),
+            list("Format", ["Game", "Player", "Tuner", "Player"]),
+        ]);
+        assert_eq!(shown[0], "# Level");
+        assert_eq!(shown[5], "# Format");
+    }
+
+    #[test]
+    fn a_setting_that_comes_more_often_in_one_quick_select_keeps_them_apart() {
+        let first = leaf("1", &[("Source", "a"), ("Volume", "On"), ("Source", "b")]);
+        let second = leaf("2", &[("Volume", "Off"), ("Source", "c")]);
+        let slots = parent("Quick Select", vec![first, second]);
+        assert_eq!(
+            shown(vec![slots, leaf("Other", &[("A", "1"), ("B", "2")])])[..8],
+            [
+                "# Quick Select",
+                "## 1",
+                "Source = a",
+                "Volume = On",
+                "Source = b",
+                "## 2",
+                "Volume = Off",
+                "Source = c",
+            ]
+        );
+    }
+
+    /// Two sources got each other's name: the list of the names still has the old ones, so its
+    /// rows are other sources than the same names elsewhere.
+    #[test]
+    fn a_list_of_swapped_names_is_not_combined_with_the_others() {
+        let names = leaf(
+            "Names",
+            &[("Game", "Disc"), ("Disc", "Game"), ("Tuner", "Tuner")],
+        );
+        let list = |title| leaf(title, &[("Game", "1"), ("Disc", "2"), ("Tuner", "3")]);
+        assert_eq!(
+            shown(vec![names, list("Level"), list("Sync")])[1..],
+            [
+                "[Level | Sync]",
+                "Game = 1 | 1",
+                "Disc = 2 | 2",
+                "Tuner = 3 | 3",
+                "# Names",
+                "Game = Disc",
+                "Disc = Game",
+                "Tuner = Tuner",
+            ]
+        );
+    }
+
+    /// Whether the first column of each table is headed as a list of sources.
+    fn headed_as_sources(cards: &[Card]) -> Vec<bool> {
+        let tables = cards
+            .iter()
+            .flat_map(|card| &card.blocks)
+            .filter_map(|block| match block {
+                Block::Table(table) => Some(table.per_source),
+                Block::Row(_) | Block::Group(..) => None,
+            });
+        tables.collect()
+    }
+
+    #[test]
+    fn lists_of_other_things_are_not_called_sources() {
+        let cards = cards_of(vec![
+            leaf("Distances", &THREE_SETTINGS),
+            leaf("Levels", &THREE_SETTINGS),
+        ]);
+        assert_eq!(
+            lines(&cards)[..3],
+            [
+                "# OverviewSideBySide",
+                "[Distances | Levels]",
+                "Front = 1 | 1"
+            ]
+        );
+        assert_eq!(headed_as_sources(&cards), [false]);
+    }
+
+    #[test]
+    fn a_row_per_group_is_not_called_a_source() {
+        let zone = |title: &str| leaf(title, &[("Bass", "0 dB"), ("Treble", "0 dB")]);
+        let zones = parent(
+            "Tone",
+            vec![zone("Main zone"), zone("Zone 2"), zone("Zone 3")],
+        );
+        let cards = cards_of(vec![zones, leaf("Other", &[("A", "1"), ("B", "2")])]);
+        assert_eq!(lines(&cards)[1], "[Bass | Treble]");
+        assert_eq!(headed_as_sources(&cards), [false]);
+    }
+
     /// With one preset each, the lists' titles tell nothing apart.
     #[test]
     fn lists_of_the_same_title_stay_in_their_groups() {
