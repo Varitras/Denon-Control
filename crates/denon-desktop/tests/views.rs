@@ -11749,6 +11749,7 @@ fn history_undo_of_two_source_values_sends_both_after_one_read() {
 /// is read only when its window opens, so taking it back reads it first.
 fn with_unread_speaker_change() -> DeviceModel {
     let mut model = living_room();
+    model.speaker_setup_details = Some(speaker_read(None));
     let centre = Channel::Known(KnownChannel::Center);
     let level = |decibels| ChannelLevel::from_decibels(decibels).expect("a level");
     let levels = &mut model.state.speaker_setup.levels;
@@ -11758,6 +11759,7 @@ fn with_unread_speaker_change() -> DeviceModel {
         decibels: 1.0,
     };
     confirmed_change(&mut model, &to_one, 0.0);
+    model.speaker_setup_details = None;
     model.state.speaker_setup.levels.clear();
     model
 }
@@ -12169,6 +12171,8 @@ fn ctrl_z_works_after_inputs_closed_by_discard_or_stop() {
 fn with_35_source_changes() -> DeviceModel {
     const BATCH: u64 = 9;
     let mut model = living_room();
+    let read = model.start_input_setup_read();
+    model.answer_input_setup_read(read, source_read(None));
     let sources = &KnownSource::ALL[..7];
     for source in sources {
         model.state.sources.insert(
@@ -12444,7 +12448,9 @@ fn history_an_undo_replaced_by_another_one_closes_its_read() {
         channel: KnownChannel::Center,
         decibels: 1.0,
     };
+    model.speaker_setup_details = Some(speaker_read(None));
     confirmed_change(&mut model, &to_one, 1.0);
+    model.speaker_setup_details = None;
     model.state.speaker_setup.levels.clear();
     let mut harness = harness(vec![model], WIDE);
     open_history(&mut harness);

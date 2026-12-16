@@ -21,7 +21,7 @@ use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
 use super::history::{
     Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, is_reversible,
-    is_speaker_setup, other_source, other_speaker_setup, undo_now,
+    is_speaker_setup, is_up_to_date, other_source, other_speaker_setup, undo_now,
 };
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, kept_per_source, moved_by, moves_others, records,
@@ -1718,8 +1718,9 @@ impl DeviceModel {
     }
 
     /// The change `action` makes, with the value before it and the way back, for the history.
-    /// With `value_moves` the value may still move (`may_still_move`): what the receiver reports
-    /// now is then not what the change replaces, and going back to it could be a jump.
+    /// With `value_moves` the value may still move (`may_still_move`), and a setup value the last
+    /// read left out may have changed since (`is_up_to_date`): what the app holds now is then not
+    /// what the change replaces, and going back to it could be a jump.
     fn recording(
         &mut self,
         request: Option<u64>,
@@ -1738,13 +1739,14 @@ impl DeviceModel {
         let is_distance = matches!(action, Action::SpeakerDistance { .. });
         let distance_unit = self.distance_unit().filter(|_| is_distance);
         let source = self.main_source().filter(|_| kept_per_source(&key));
+        let is_unknown = value_moves || !is_up_to_date(self, &key);
         let (before, restore) = match self.value_before_own_write(origin, action) {
             Some((source, value)) => (
                 value.clone().map(Reported::SourceValue),
                 source_restore(source, value),
             ),
             None => match restore_for(self, action) {
-                restore if value_moves && is_reversible(&restore) => (None, Restore::Unknown),
+                restore if is_unknown && is_reversible(&restore) => (None, Restore::Unknown),
                 restore => (reported(self, &key), restore),
             },
         };
@@ -4392,6 +4394,7 @@ mod tests {
     /// Sends one level change per source as one Inputs apply; `refused` names the answers that
     /// fail. The batch is closed once the last change is sent and before it is answered.
     fn apply_inputs(model: &mut DeviceModel, refused: [bool; 3]) {
+        answer_source_setup_read(model);
         for source in INPUTS_APPLIED {
             let info = denon_core::SourceInfo {
                 level: Some(0),
@@ -4610,7 +4613,9 @@ mod tests {
                 maximum_milliseconds: 50,
                 channels: vec![channel],
             }),
-            answered: Vec::new(),
+            answered: vec![QueryTarget::SpeakerSetup(
+                denon_core::SpeakerSetupKind::Distances,
+            )],
         }));
         confirm(
             &mut model,
@@ -4833,6 +4838,7 @@ mod tests {
         let channel = denon_core::KnownChannel::Center;
         let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
         let mut model = online_model();
+        read_speaker_setup(&mut model, speaker_read());
         let levels = &mut model.state.speaker_setup.levels;
         levels.insert(denon_core::Channel::Known(channel), level(0.0));
         let action = Action::SpeakerLevel {
@@ -4889,6 +4895,7 @@ mod tests {
         let channel = denon_core::KnownChannel::Center;
         let level = |decibels| denon_core::ChannelLevel::from_decibels(decibels).unwrap();
         let mut model = online_model();
+        read_speaker_setup(&mut model, speaker_read());
         let levels = &mut model.state.speaker_setup.levels;
         levels.insert(denon_core::Channel::Known(channel), level(0.0));
         let to_one = Action::SpeakerLevel {
@@ -4968,7 +4975,6 @@ mod tests {
     #[test]
     fn an_input_value_the_read_left_out_is_no_value_to_go_back_to() {
         let mut model = online_model();
-        answer_source_setup_read(&mut model);
         apply_inputs(&mut model, [false; 3]);
         let known = entries(&model)[0];
         assert!(known.changes.iter().all(|change| change.before.is_some()));

@@ -478,8 +478,13 @@ impl History {
 /// unanswered keeps the value known before, which can be the value after the change while the
 /// receiver holds another: such a value is unknown.
 pub fn undo_now(model: &DeviceModel, key: &GroupKey) -> Option<Reported> {
-    let answered = read_list(key).is_none_or(|list| model.setup_list_answered(list));
-    reported(model, key).filter(|_| answered)
+    reported(model, key).filter(|_| is_up_to_date(model, key))
+}
+
+/// Whether the value shown for `key` is the receiver's: a setup window's value is only as long as
+/// the last read answered its list.
+pub fn is_up_to_date(model: &DeviceModel, key: &GroupKey) -> bool {
+    read_list(key).is_none_or(|list| model.setup_list_answered(list))
 }
 
 /// Whether a speaker setup value of `key`, known while `preset` was active and its distances
