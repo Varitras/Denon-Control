@@ -854,6 +854,41 @@ fn a_muted_zone_keeps_its_volume_usable() {
     );
 }
 
+/// The colours of the texts painted inside `area`.
+fn text_colours_in(harness: &Harness<'_, Fixture>, area: Rect) -> Vec<eframe::egui::Color32> {
+    let mut colours = Vec::new();
+    for clipped in &harness.output().shapes {
+        let eframe::egui::Shape::Text(text) = &clipped.shape else {
+            continue;
+        };
+        if !area.contains_rect(text.visual_bounding_rect()) {
+            continue;
+        }
+        let section = text.galley.job.sections[0].format.color;
+        colours.push(text.override_text_color.unwrap_or(section));
+    }
+    colours
+}
+
+/// Its symbol and its word took the card's colour, which a chosen warning colour can equal.
+#[test]
+fn a_muted_button_stays_readable_on_every_warning_colour() {
+    use eframe::egui::Color32;
+    for labels in ["symbols_and_text", "text"] {
+        for (warning, expected) in [("#FCFCFC", Color32::BLACK), ("#202020", Color32::WHITE)] {
+            let appearance = format!(
+                "theme = \"light\"\nlabels = \"{labels}\"\n\
+                 [appearance.colours.status]\nwarning = \"{warning}\""
+            );
+            let model = device(LIVING_ROOM, 2, true, muted_state());
+            let harness = harness_with_appearance(model, &appearance);
+            let button = mute_button(&harness).rect();
+            let colours = text_colours_in(&harness, button);
+            assert_eq!(colours, [expected], "{labels} {warning}");
+        }
+    }
+}
+
 #[test]
 fn the_mute_button_works_by_keyboard() {
     let mut harness = harness_for(playing_state());
