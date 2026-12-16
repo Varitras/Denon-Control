@@ -132,6 +132,46 @@ impl SimulatorProfile {
                         config_type: "4",
                         body: fixture!("http/ajax_inputs_4_x3800h.xml"),
                     },
+                    AjaxFixture {
+                        area: "audio",
+                        config_type: "15",
+                        body: fixture!("http/ajax_audio_15_x3800h.xml"),
+                    },
+                    AjaxFixture {
+                        area: "video",
+                        config_type: "15",
+                        body: fixture!("http/ajax_video_15_x3800h.xml"),
+                    },
+                    AjaxFixture {
+                        area: "inputs",
+                        config_type: "7",
+                        body: fixture!("http/ajax_inputs_7_x3800h.xml"),
+                    },
+                    AjaxFixture {
+                        area: "speakers",
+                        config_type: "21",
+                        body: fixture!("http/ajax_speakers_21_x3800h.xml"),
+                    },
+                    AjaxFixture {
+                        area: "network",
+                        config_type: "14",
+                        body: fixture!("http/ajax_network_14_x3800h.xml"),
+                    },
+                    AjaxFixture {
+                        area: "account",
+                        config_type: "10",
+                        body: fixture!("http/ajax_account_10_x3800h.xml"),
+                    },
+                    AjaxFixture {
+                        area: "general",
+                        config_type: "24",
+                        body: fixture!("http/ajax_general_24_x3800h.xml"),
+                    },
+                    AjaxFixture {
+                        area: "advanced",
+                        config_type: "17",
+                        body: fixture!("http/ajax_advanced_17_x3800h.xml"),
+                    },
                 ],
                 dirac_slots: Some(fixture!("http/dirac_slots.json")),
                 heos_player_address: "HOST_1",
@@ -340,6 +380,12 @@ impl SimulatedReceiver {
     /// receiver whose page content changed.
     pub fn replace_ajax_page(&self, area: &str, config_type: &str, body: String) {
         self.http.replace_ajax_page(area, config_type, body);
+    }
+
+    /// Answers the Web Control page `area` / `type=config_type` only after `delay`, like the
+    /// speaker overview of the real receiver.
+    pub fn delay_ajax_page(&self, area: &str, config_type: &str, delay: Duration) {
+        self.http.delay_ajax_page(area, config_type, delay);
     }
 
     /// How often the Web Control page `area` / `type=config_type` was requested.

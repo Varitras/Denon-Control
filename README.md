@@ -120,8 +120,8 @@ and the volume is grey; you can still change it.
   and, if you like, a third one in wide windows; the volume in dB or on the receiver's 0–98
   scale; settings that do not apply right now shown greyed out instead of left out.
 - **Header buttons** beside the device menu: the remote, the inputs, the speaker setup, Dirac
-  details (on a receiver with Dirac), device info and the history. When they do not fit, the
-  device menu lists all but the remote.
+  details (on a receiver with Dirac), device info, the history and all settings. The ones that
+  do not fit move into the device menu, all settings first; the remote always stays.
 - **Remote** (in the header): a small window with the keys for the receiver's on-screen menu
   (Setup, CH Level, Info, arrows, Enter, Back, Option) and the main zone's volume and mute.
   Setup opens or closes the receiver's setup menu on the TV. Click into the window to also use the
@@ -148,6 +148,13 @@ and the volume is grey; you can still change it.
   select, a running sleep timer and factory resets are listed with the reason they cannot be
   taken back. A factory reset is listed as soon as it is requested, because the app cannot
   always check the result. The list starts empty and is not kept when you close the app.
+- **All settings…** (in the header): every setup value the receiver lists, area by area, with a
+  search over names and values. The window only shows; it changes nothing. The values are read
+  when you open it, which takes a few seconds, and again with **Read again**. Names and values
+  come in the language of the receiver's own menu. The window can show network addresses, the
+  serial number and the name of your HEOS account, so look before you share a screenshot. It
+  needs the receiver's built-in web pages (*Web Control*). Some models do not offer these pages;
+  the window then says that an area could not be read.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations
   and tracks, playlists, and the music sources, with a search where the source offers one. The
   receiver must be signed in to a HEOS account (in the HEOS app).

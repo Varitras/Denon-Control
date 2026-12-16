@@ -16,6 +16,7 @@ mod heos_queue;
 mod input_setup;
 mod level;
 mod receiver_names;
+mod setup_overview;
 mod sound_detail;
 mod sound_detail_availability;
 mod sound_mode_menu;
@@ -83,6 +84,9 @@ pub use input_setup::{
 };
 pub use receiver_names::{
     QuickSelectName, ReceiverNames, parse_receiver_names, receiver_names_request,
+};
+pub use setup_overview::{
+    OverviewArea, OverviewEntry, OverviewGroup, OverviewPage, parse_overview_page,
 };
 pub use sound_detail::{
     AUDIO_DELAY_MILLISECONDS, AuroMaticMode, AuroMaticPreset, BASS_SYNC_LEVELS,

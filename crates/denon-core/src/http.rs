@@ -21,7 +21,11 @@ pub(crate) const WEB_CONTROL_HTTPS_PORT: u16 = 10443;
 pub(crate) const DIRAC_PORT: u16 = 8090;
 /// Port 8080 can hang for about a minute (measured after the tuner page); this deadline keeps
 /// room for the Telnet queries of synchronisation inside `CONNECT_DEADLINE`.
-const HTTP_DEADLINE: Duration = Duration::from_secs(3);
+pub(crate) const HTTP_DEADLINE: Duration = Duration::from_secs(3);
+/// The overview of the speakers takes the X3800H 4.8 s (measured 2026-12-15; the other overview
+/// pages 0.3 to 0.7 s; about 5 s on 2026-12-16), longer than the deadline above. No longer than
+/// twice that: every other read of the receiver waits behind it.
+pub(crate) const SPEAKER_OVERVIEW_DEADLINE: Duration = Duration::from_secs(10);
 const HTTP_SCHEME: &str = "http";
 const HTTPS_SCHEME: &str = "https";
 /// Answers on both generations and is cheap: the zone power flags.
@@ -75,7 +79,12 @@ impl DeviceHttp {
     }
 
     pub(crate) async fn get(&self, url: &str) -> Result<String, Error> {
-        let response = self.client.get(url).send().await;
+        self.get_within(url, HTTP_DEADLINE).await
+    }
+
+    /// `get` for a page the receiver is known to take longer for.
+    pub(crate) async fn get_within(&self, url: &str, deadline: Duration) -> Result<String, Error> {
+        let response = self.client.get(url).timeout(deadline).send().await;
         answer_text(url, response).await
     }
 

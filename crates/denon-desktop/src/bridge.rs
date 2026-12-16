@@ -13,16 +13,18 @@ use std::time::Duration;
 
 use denon_core::{
     Command, Configuration, Devices, DiracSlot, Error, Event, InputDefaults, InputSetupRead,
-    KnownSoundModeCategory, LibraryPage, LibrarySection, PlaybackCommand, QueueCommand,
-    ReceiverHandle, Snapshot, SpeakerSetupRead,
+    KnownSoundModeCategory, LibraryPage, LibrarySection, OverviewPage, PlaybackCommand,
+    QueueCommand, ReceiverHandle, Snapshot, SpeakerSetupRead,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc as tokio_mpsc;
+use tokio::sync::oneshot;
 
 use crate::cover_image::{CoverImage, decode_cover};
 use crate::model::library::LibraryChange;
 use crate::model::pending::RequestId;
+use crate::model::setup_overview::OverviewRead;
 use crate::model::sources::{SourcesAnswer, SourcesRead};
 
 /// How long closing the window waits for the receivers' connections to wind down.
@@ -75,6 +77,12 @@ pub enum BridgeMessage {
         read: u64,
         result: Result<InputSetupRead, Error>,
     },
+    /// The answer to `read_overview` for `read`.
+    Overview {
+        device: String,
+        read: OverviewRead,
+        result: Result<OverviewPage, Error>,
+    },
     /// The answer to `read_library` for `section`.
     Library {
         device: String,
@@ -110,6 +118,13 @@ pub enum SubmitError {
     Stopped,
 }
 
+/// A read that is only worth its time while somebody waits for it: dropping this ends the read
+/// where it is, and no answer arrives.
+#[derive(Debug)]
+pub struct RunningRead {
+    _wanted: oneshot::Sender<()>,
+}
+
 type Waker = Arc<dyn Fn() + Send + Sync>;
 type Handles = BTreeMap<String, ReceiverHandle>;
 
@@ -139,6 +154,8 @@ enum Work {
         request: RequestId,
         command: PlaybackCommand,
     },
+    /// Ends early when the sender of the receiver beside it is dropped.
+    ReadOverview(OverviewRead, oneshot::Receiver<()>),
     ReadLibrary(LibrarySection),
     ReadSources(SourcesRead),
     Library {
@@ -343,6 +360,19 @@ impl Bridge {
         self.queue(device, Work::SetInputDefaults(defaults, read))
     }
 
+    /// Reads one page of the receiver's overview; the answer arrives as
+    /// `BridgeMessage::Overview` unless the returned `RunningRead` is dropped before. The
+    /// receiver's other reads wait for this one, and one page takes it seconds.
+    pub fn read_overview(
+        &self,
+        device: &str,
+        read: OverviewRead,
+    ) -> Result<RunningRead, SubmitError> {
+        let (wanted, unwanted) = oneshot::channel();
+        self.queue(device, Work::ReadOverview(read, unwanted))?;
+        Ok(RunningRead { _wanted: wanted })
+    }
+
     /// Reads one library section; the page arrives as `BridgeMessage::Library`.
     pub fn read_library(&self, device: &str, section: LibrarySection) -> Result<(), SubmitError> {
         self.queue(device, Work::ReadLibrary(section))
@@ -542,6 +572,17 @@ async fn run_job(job: Job, outbox: Outbox) {
                 Err(error) => Err(error),
             };
             BridgeMessage::InputSetup {
+                device: job.device,
+                read,
+                result,
+            }
+        }
+        Work::ReadOverview(read, unwanted) => {
+            let result = tokio::select! {
+                result = job.handle.read_overview(read.area) => result,
+                _ = unwanted => return,
+            };
+            BridgeMessage::Overview {
                 device: job.device,
                 read,
                 result,

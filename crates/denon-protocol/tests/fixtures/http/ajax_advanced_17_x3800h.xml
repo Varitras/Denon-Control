@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Print>
+<CIMenu layer1="CI-Menü">
+<Settings layer2="Settings">
+<CIMode layer3="CI Modus">
+<CIMode layer4="">
+<Enable layer5="">
+<Param name="CI Modus">Aus</Param>
+</Enable>
+<Item layer5="">
+<Param name="AirPlay">Aus</Param>
+<Param name="Spotify Connect">Ein</Param>
+<Param name="Update erlauben">Ein</Param>
+</Item>
+<MenuLock layer5="">
+<Param name="Menü-Sperre">Aus</Param>
+</MenuLock>
+<PanelLock layer5="">
+<Param name="Front Panel-Sperre">Aus</Param>
+</PanelLock>
+</CIMode>
+</CIMode>
+</Settings>
+</CIMenu>
+</Print>

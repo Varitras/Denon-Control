@@ -335,6 +335,13 @@ impl DenonApp {
                 if let Some(device) = dashboard.take_input_setup_read_request() {
                     session.read_input_setup(&device);
                 }
+                // A window closed and opened again in one frame reads anew.
+                if let Some(device) = dashboard.take_overview_close() {
+                    session.close_overview(&device);
+                }
+                if let Some(device) = dashboard.take_overview_read_request() {
+                    session.read_overview(&device);
+                }
                 if let Some((device, defaults)) = dashboard.take_input_defaults_request() {
                     session.set_input_defaults(&device, defaults, now, &clock);
                 }

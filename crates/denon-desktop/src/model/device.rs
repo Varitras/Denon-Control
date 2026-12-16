@@ -29,12 +29,14 @@ use super::history_values::{
 };
 use super::inputs::{FieldKey, InputValue, field_list, moved_by_write, source_row};
 use super::library::LibraryView;
+use super::overview_cards::Card;
 use super::pending::{
     HELD_SOURCE_PENDING_TIMEOUT_SECONDS, PENDING_TIMEOUT_SECONDS, PendingRequests, RequestId,
     SWITCH_PENDING_TIMEOUT_SECONDS,
 };
 use super::progress::ProgressAnchor;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
+use super::setup_overview::{OverviewSection, SetupOverview};
 use super::sources::SourcesView;
 use super::throttle::VolumeThrottle;
 use crate::appearance::VolumeScale;
@@ -250,6 +252,8 @@ pub struct DeviceModel {
     /// was on its way then; see `setup_read_current`.
     speaker_read_switches: u64,
     speaker_read_during_switch: bool,
+    /// The overview window's reads; nothing is read while it is closed.
+    pub setup_overview: SetupOverview,
     /// Read on demand only; `None` while the library dialog is closed.
     pub library: Option<LibraryView>,
     /// The library dialog's Sources tab; `None` while it is not shown.
@@ -329,6 +333,7 @@ impl DeviceModel {
             preset_switches: 0,
             speaker_read_switches: 0,
             speaker_read_during_switch: false,
+            setup_overview: SetupOverview::default(),
             library: None,
             sources: None,
             favourites_change: None,
@@ -807,6 +812,13 @@ impl DeviceModel {
             .filter(|name| !name.is_empty())
             .unwrap_or(token)
             .to_owned()
+    }
+
+    /// One section of the overview window as cards.
+    pub fn overview_cards(&self, section: OverviewSection) -> Vec<Card> {
+        let names = self.state.sources.keys();
+        let names = names.map(|token| self.source_name(token)).collect();
+        self.setup_overview.cards(section, names)
     }
 
     /// The sources zone 2 can play, as `sources_in_use` without TV: zone 2 does not offer the TV

@@ -131,6 +131,8 @@ pub(super) struct HttpSide {
     available: AtomicBool,
     /// Pages a test replaced, served instead of the fixture.
     replaced_ajax: Mutex<HashMap<AjaxPage, String>>,
+    /// Pages answered only after a while.
+    delayed_ajax: Mutex<HashMap<AjaxPage, Duration>>,
     ajax_reads: Mutex<HashMap<AjaxPage, usize>>,
     /// AppCommand answers a test replaced, by command name.
     replaced_app_commands: Mutex<HashMap<String, String>>,
@@ -154,6 +156,7 @@ impl HttpSide {
             web_sound_mode_ignored: AtomicBool::new(false),
             available: AtomicBool::new(true),
             replaced_ajax: Mutex::new(HashMap::new()),
+            delayed_ajax: Mutex::new(HashMap::new()),
             ajax_reads: Mutex::new(HashMap::new()),
             replaced_app_commands: Mutex::new(HashMap::new()),
             app_command_reads: Mutex::new(HashMap::new()),
@@ -186,6 +189,16 @@ impl HttpSide {
 
     pub(super) fn replace_ajax_page(&self, area: &str, config_type: &str, body: String) {
         lock(&self.replaced_ajax).insert((area.to_owned(), config_type.to_owned()), body);
+    }
+
+    pub(super) fn delay_ajax_page(&self, area: &str, config_type: &str, delay: Duration) {
+        lock(&self.delayed_ajax).insert((area.to_owned(), config_type.to_owned()), delay);
+    }
+
+    fn delay_of(&self, request: &Request) -> Option<Duration> {
+        let (path, query) = request.target.split_once('?')?;
+        let page = ajax_page(path, query)?;
+        lock(&self.delayed_ajax).get(&page).copied()
     }
 
     pub(super) fn ajax_reads(&self, area: &str, config_type: &str) -> usize {
@@ -307,6 +320,9 @@ where
         .await
         .ok()
         .flatten();
+    if let Some(delay) = request.as_ref().and_then(|request| side.delay_of(request)) {
+        tokio::time::sleep(delay).await;
+    }
     // Taken only now: a stalled request must still run into its read deadline.
     let _hold = ClockHold::start();
     let available = side.available.load(Ordering::SeqCst);
@@ -519,12 +535,17 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
-fn ajax_response(side: &HttpSide, path: &str, query: &str) -> Option<Response> {
+fn ajax_page(path: &str, query: &str) -> Option<AjaxPage> {
     let area = path.strip_prefix(AJAX_PREFIX)?.strip_suffix(AJAX_SUFFIX)?;
     let config_type = query
         .split('&')
         .find_map(|parameter| parameter.strip_prefix(AJAX_TYPE_PARAMETER))?;
-    let page = (area.to_owned(), config_type.to_owned());
+    Some((area.to_owned(), config_type.to_owned()))
+}
+
+fn ajax_response(side: &HttpSide, path: &str, query: &str) -> Option<Response> {
+    let page = ajax_page(path, query)?;
+    let (area, config_type) = (page.0.as_str(), page.1.as_str());
     *lock(&side.ajax_reads).entry(page.clone()).or_default() += 1;
     if let Some(body) = lock(&side.replaced_ajax).get(&page) {
         return Some(Response::ok(XML_CONTENT_TYPE, body));

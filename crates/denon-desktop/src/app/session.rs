@@ -1,19 +1,22 @@
 //! The running window's link to the receivers: applies what the bridge reports to the device
 //! models and turns the user's actions into commands. It knows nothing about egui.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use denon_core::{
-    Command, Configuration, InputDefaults, KnownSoundModeCategory, LibrarySection, PlaybackCommand,
+    Command, Configuration, Error, InputDefaults, KnownSoundModeCategory, LibrarySection,
+    PlaybackCommand,
 };
 
-use crate::bridge::{Bridge, BridgeMessage, Delivery, SubmitError};
+use crate::bridge::{Bridge, BridgeMessage, Delivery, RunningRead, SubmitError};
 use crate::model::action::{Outcome, Request, UndoRequest};
 use crate::model::device::{DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails};
 use crate::model::history::History;
 use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
+use crate::model::setup_overview::OverviewRead;
 use crate::model::sources::{self, SourcesFailure, SourcesRead};
 
 pub struct Session {
@@ -22,6 +25,8 @@ pub struct Session {
     /// differs from it.
     configuration: Configuration,
     models: Vec<DeviceModel>,
+    /// The overview page on its way, by device name.
+    overview_reads: BTreeMap<String, RunningRead>,
 }
 
 /// A device's name before and after a rename.
@@ -45,6 +50,7 @@ impl Session {
             bridge,
             configuration,
             models,
+            overview_reads: BTreeMap::new(),
         }
     }
 
@@ -248,6 +254,22 @@ impl Session {
                 };
                 model.answer_input_setup_read(read, details);
             }
+            BridgeMessage::Overview {
+                device,
+                read,
+                result,
+            } => {
+                let Some(model) = model_named(&mut self.models, &device) else {
+                    return;
+                };
+                if let Err(error) = &result {
+                    tracing::warn!(%device, area = ?read.area, %error, "overview page unavailable");
+                }
+                let can_read = model.can_control();
+                if let Some(next) = model.setup_overview.answer(read, result, can_read) {
+                    self.ask_for_overview_page(&device, next);
+                }
+            }
             BridgeMessage::SpeakerSetup {
                 device,
                 read,
@@ -338,6 +360,44 @@ impl Session {
     pub fn forget_speaker_setup(&mut self, device: &str) {
         if let Some(model) = model_named(&mut self.models, device) {
             model.forget_speaker_setup();
+        }
+    }
+
+    /// Starts reading the receiver's overview of every setup value, page after page.
+    pub fn read_overview(&mut self, device: &str) {
+        let Some(model) = model_named(&mut self.models, device) else {
+            return;
+        };
+        let can_read = model.can_control();
+        if let Some(first) = model.setup_overview.start(can_read) {
+            self.ask_for_overview_page(device, first);
+        }
+    }
+
+    fn ask_for_overview_page(&mut self, device: &str, read: OverviewRead) {
+        let error = match self.bridge.read_overview(device, read) {
+            Ok(running) => {
+                self.overview_reads.insert(device.to_owned(), running);
+                return;
+            }
+            Err(error) => error,
+        };
+        tracing::warn!(%device, ?error, "overview read not handed to the bridge");
+        // The bridge takes no further page either.
+        if let Some(model) = model_named(&mut self.models, device) {
+            let can_read = false;
+            model
+                .setup_overview
+                .answer(read, Err(Error::Shutdown), can_read);
+        }
+    }
+
+    /// The overview window closed: the page on its way and the remaining ones are not read, and
+    /// a late answer is dropped.
+    pub fn close_overview(&mut self, device: &str) {
+        self.overview_reads.remove(device);
+        if let Some(model) = model_named(&mut self.models, device) {
+            model.setup_overview.close();
         }
     }
 
@@ -592,15 +652,15 @@ fn change_library(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
     use denon_core::{
         Capabilities, Configuration, ConnectionState, DeviceConfiguration, KnownSource,
-        LibraryPage, LibrarySection, MacAddress, QuietRefusal, ReceiverState, SimulatedReceiver,
-        SimulatorProfile, Snapshot, Source, Volume, Zone,
+        LibraryPage, LibrarySection, MacAddress, OverviewArea, QuietRefusal, ReceiverState,
+        SimulatedReceiver, SimulatorProfile, Snapshot, Source, Volume, Zone,
     };
     use tokio::sync::mpsc;
 
@@ -611,7 +671,9 @@ mod tests {
     use crate::model::device::Notice;
     use crate::model::history::{EntryKind, UndoPlan};
     use crate::model::library::{LibraryFailure, LibraryView};
+    use crate::model::overview_cards::testing::lines;
     use crate::model::pending::PENDING_TIMEOUT_SECONDS;
+    use crate::model::setup_overview::{OverviewSection, SectionState, SetupOverview};
     use crate::model::sources::{ReadState, SourcesRead, SourcesView};
     use crate::text::Language;
 
@@ -690,6 +752,140 @@ mod tests {
 
     fn above_quiet() -> Notice {
         Notice::Refused(Refusal::Quiet(QuietRefusal::AboveQuiet))
+    }
+
+    fn overview_reads(simulator: &SimulatedReceiver) -> Vec<usize> {
+        OverviewArea::ALL
+            .map(|area| {
+                let (name, kind) = area.page();
+                simulator.ajax_reads(name, &kind.to_string())
+            })
+            .to_vec()
+    }
+
+    fn overview(session: &Session) -> &SetupOverview {
+        &session.models()[0].setup_overview
+    }
+
+    /// From the recorded pages to the cards: the tables of sources and of presets.
+    #[tokio::test]
+    async fn the_overview_is_read_page_after_page() {
+        let mut fixture = Fixture::online().await;
+        fixture.session.read_overview(DEVICE);
+        assert!(overview(&fixture.session).is_reading());
+        fixture
+            .receive_until(|session| !overview(session).is_reading())
+            .await;
+        assert_eq!(overview_reads(&fixture.simulator), [1; 8]);
+        let overview = overview(&fixture.session);
+        for section in OverviewSection::ALL {
+            assert_eq!(overview.section_state(section), SectionState::Read);
+        }
+        let model = &fixture.session.models()[0];
+        let inputs = lines(&model.overview_cards(OverviewSection::Inputs));
+        assert_eq!(
+            inputs[..4],
+            [
+                "# OverviewPerSource",
+                "[HDMI | DIGITAL | ANALOG | INPUT MODE | Quellen ausblenden | Eingangspegel]",
+                "CBL/SAT = 1 | COAX1 | 1 | AUTO | ZONE2 | 0 dB",
+                "Streamer = 2 | COAX2 | 2 | AUTO | Anzeigen | 0 dB",
+            ]
+        );
+        assert!(
+            inputs.contains(&"TV Audio = TV Audio: x | · | · | · | MAIN ZONE | 0 dB".to_owned()),
+            "{inputs:?}"
+        );
+        let video = lines(&model.overview_cards(OverviewSection::Video));
+        assert_eq!(
+            video[1],
+            "[Video-Modus | HDMI-Upscaler | 4K/8K Signal Format | HDCP Kompatibilität]"
+        );
+        let speakers = lines(&model.overview_cards(OverviewSection::Speakers));
+        assert_eq!(
+            speakers[1],
+            "[LS-Konfig.-Preset 1 x2 | LS-Konfig.-Preset 2 x2]"
+        );
+        assert!(
+            speakers.contains(&"Surround L = 0.0 dB | +3.0 dB".to_owned()),
+            "{speakers:?}"
+        );
+        let network = lines(&model.overview_cards(OverviewSection::Network));
+        assert!(
+            network.contains(&"HEOS: Eingeloggt als = ACCOUNT_REDACTED".to_owned()),
+            "{network:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn closing_the_overview_leaves_the_remaining_pages_unread() {
+        const LONGER_THAN_A_PAGE: Duration = Duration::from_secs(1);
+        let mut fixture = Fixture::online().await;
+        fixture.session.read_overview(DEVICE);
+        assert!(overview(&fixture.session).is_reading());
+        fixture.session.close_overview(DEVICE);
+        let until = Instant::now() + LONGER_THAN_A_PAGE;
+        fixture.receive_until(|_| Instant::now() >= until).await;
+        assert_eq!(overview_reads(&fixture.simulator)[1..], [0; 7]);
+        assert!(
+            fixture.session.models()[0]
+                .overview_cards(OverviewSection::Audio)
+                .is_empty()
+        );
+    }
+
+    /// The reads of one receiver wait for each other, and the speakers take it seconds.
+    #[tokio::test]
+    async fn closing_the_overview_lets_the_next_read_go_at_once() {
+        const SLOW_PAGE: Duration = Duration::from_secs(9);
+        const LONG_BEFORE_IT: Duration = Duration::from_secs(5);
+        const ON_ITS_WAY: Duration = Duration::from_millis(500);
+        const SECTIONS_BEFORE: usize = 3;
+        let mut fixture = Fixture::online().await;
+        let (name, kind) = OverviewArea::Speakers.page();
+        fixture
+            .simulator
+            .delay_ajax_page(name, &kind.to_string(), SLOW_PAGE);
+        fixture.session.read_overview(DEVICE);
+        fixture
+            .receive_until(|session| overview(session).finished_sections() == SECTIONS_BEFORE)
+            .await;
+        let until = Instant::now() + ON_ITS_WAY;
+        fixture.receive_until(|_| Instant::now() >= until).await;
+
+        fixture.session.close_overview(DEVICE);
+        let closed = Instant::now();
+        fixture.session.read_input_setup(DEVICE);
+        fixture
+            .receive_until(|session| {
+                let setup = session.models()[0].input_setup();
+                matches!(setup, Some(InputSetupDetails::Read(_)))
+            })
+            .await;
+        assert!(closed.elapsed() < LONG_BEFORE_IT, "{:?}", closed.elapsed());
+    }
+
+    #[tokio::test]
+    async fn a_failed_overview_page_leaves_the_others() {
+        let mut fixture = Fixture::online().await;
+        let (name, kind) = OverviewArea::Video.page();
+        fixture
+            .simulator
+            .replace_ajax_page(name, &kind.to_string(), "<listGlobals/>".to_owned());
+        fixture.session.read_overview(DEVICE);
+        assert!(overview(&fixture.session).is_reading());
+        fixture
+            .receive_until(|session| !overview(session).is_reading())
+            .await;
+        let overview = overview(&fixture.session);
+        for section in OverviewSection::ALL {
+            let expected = if section == OverviewSection::Video {
+                SectionState::Failed
+            } else {
+                SectionState::Read
+            };
+            assert_eq!(overview.section_state(section), expected, "{section:?}");
+        }
     }
 
     #[tokio::test]
@@ -1227,6 +1423,7 @@ Connection: close
             bridge,
             configuration: Configuration { devices: vec![] },
             models: vec![DeviceModel::from_snapshot("Ghost", snapshot)],
+            overview_reads: BTreeMap::new(),
         };
         let action = Action::ZonePower {
             zone: Zone::Main,
