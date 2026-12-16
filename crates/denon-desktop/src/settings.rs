@@ -189,7 +189,8 @@ fn changed_keys<'a>(before: &'a Table, now: &'a Table) -> BTreeSet<&'a String> {
 }
 
 /// Puts the change of entry `key` from `was` to `is` into `stored`: into the single values of a
-/// table all three hold, `levels` tables deep, otherwise as a whole value or a removal.
+/// stored table, `levels` tables deep, otherwise as a whole value or a removal. Empty tables are
+/// not written, so one that is missing before or after the change counts as empty.
 fn merge_entry(
     stored: &mut Table,
     key: &str,
@@ -197,16 +198,27 @@ fn merge_entry(
     is: Option<&Value>,
     levels: usize,
 ) {
+    let empty = Table::new();
     let tables = (
-        was.and_then(Value::as_table),
-        is.and_then(Value::as_table),
+        was.map_or(Some(&empty), Value::as_table),
+        is.map_or(Some(&empty), Value::as_table),
         stored.get_mut(key).and_then(Value::as_table_mut),
     );
     if levels > 0
-        && let (Some(was), Some(is), Some(stored)) = tables
+        && let (Some(was), Some(now), Some(inner_stored)) = tables
     {
-        for inner in changed_keys(was, is) {
-            merge_entry(stored, inner, was.get(inner), is.get(inner), levels - 1);
+        for inner in changed_keys(was, now) {
+            merge_entry(
+                inner_stored,
+                inner,
+                was.get(inner),
+                now.get(inner),
+                levels - 1,
+            );
+        }
+        let emptied = is.is_none() && inner_stored.is_empty();
+        if emptied {
+            stored.remove(key);
         }
         return;
     }
@@ -433,7 +445,8 @@ hidden = [\"item.lfe\"]
         assert!(state.customisations["Test"].hidden.contains("item.lfe"));
     }
 
-    /// One receiver model's broken entry must not cost the others.
+    /// One receiver model's broken entry must not cost the others; nothing of it is readable, so
+    /// it loads as if nothing had been changed for that model.
     #[test]
     fn a_bad_customisation_keeps_the_others() {
         let folder = tempfile::tempdir().expect("temporary folder");
@@ -451,7 +464,7 @@ hidden = [\"item.lfe\"]
         .expect("write");
         let state = load_state(folder.path());
         assert_eq!(state.language, Some(Language::German));
-        assert!(!state.customisations.contains_key("Broken"));
+        assert_eq!(state.customisations["Broken"], Customisation::default());
         assert!(state.customisations["Test"].hidden.contains("item.lfe"));
     }
 

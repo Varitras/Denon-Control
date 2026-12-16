@@ -78,7 +78,8 @@ pub struct Dashboard {
     /// The receiver model whose customisation the "Default" confirmation was opened for.
     confirming_default: Option<String>,
     /// Where the remembered choices (`denon-desktop.state.toml`) are stored.
-    state_folder: PathBuf,
+    /// Where the choices are kept between runs; `None` keeps them for this run only.
+    state_folder: Option<PathBuf>,
     /// The choices as this window loaded or last stored them; a save writes only what changed
     /// since, so another open window's choices stay.
     stored: DesktopState,
@@ -257,8 +258,9 @@ fn opening_tab(stored: &DesktopState) -> DashboardTab {
 const DEFAULT_ZOOM_FACTOR: f32 = 1.0;
 
 impl Dashboard {
-    pub fn new(language: Language, state_folder: PathBuf) -> Self {
-        let stored = load_state(&state_folder);
+    pub fn new(language: Language, state_folder: impl Into<Option<PathBuf>>) -> Self {
+        let state_folder = state_folder.into();
+        let stored = state_folder.as_deref().map(load_state).unwrap_or_default();
         let receiver_names = stored.receiver_names.unwrap_or(RECEIVER_NAMES_BY_DEFAULT);
         let mut dashboard = Self {
             selected: 0,
@@ -838,8 +840,11 @@ impl Dashboard {
     /// Stores the choices changed since the last store. One that could not be stored stays a
     /// change, so the next store tries it again.
     fn store_state(&mut self) {
+        let Some(folder) = &self.state_folder else {
+            return;
+        };
         let now = self.remembered();
-        if let Err(error) = store_changes(&self.state_folder, &self.stored, &now) {
+        if let Err(error) = store_changes(folder, &self.stored, &now) {
             tracing::warn!(%error, "cannot store the window settings");
             return;
         }
