@@ -6747,4 +6747,93 @@ mod tests {
             }
         }
     }
+
+    /// The old model's pending requests end with it, so the rest of its undo never goes out.
+    #[test]
+    fn a_restart_during_an_undo_opens_the_rest_again() {
+        let mut model = online_model();
+        apply_inputs(&mut model, [false; 3]);
+        let entry = entries(&model)[0].id;
+        answer_source_setup_read(&mut model);
+        let request = start(&mut model, entry, inputs_set_to(0, &INPUTS_APPLIED));
+        set_level(&mut model, INPUTS_APPLIED[0], 0);
+        model.on_result(request, Ok(()));
+        let history = model.take_history();
+        let entry = history.entry(entry).expect("the apply");
+        assert!(!entry.undone, "two of three values never went back");
+        assert_eq!(entry.changes.len(), 2);
+    }
+
+    /// The connector went back, the mode it resets did not: the row read "0 changes" and still
+    /// offered an undo.
+    #[test]
+    fn a_row_with_only_the_kept_mode_left_names_it() {
+        let (mut model, entry) = undo_with_the_connector_confirmed();
+        let automatic = denon_core::SourceInputMode::Auto;
+        receiver_reports_mode(&mut model, KnownSource::Aux2, automatic);
+        let (request, _) = model.next_undo(6.0, CLOCK, false).expect("the mode");
+        model.on_result(request, Err(Error::Shutdown));
+        let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+        let row = rows.iter().find(|row| row.id == entry).expect("the row");
+        let mode = tr(Language::English, Text::InputMode);
+        assert!(row.label.starts_with(mode), "{row:?}");
+        assert_eq!(row.undo, Ok(()));
+    }
+
+    /// The slider kept a value the receiver had long replaced until something else drew a frame.
+    #[test]
+    fn a_confirmed_volume_without_its_report_schedules_its_end() {
+        let mut model = online_model();
+        model.state.main.volume = Some(volume(-40.0));
+        let request = send(&mut model, &set_main_volume(-30.0), 1.0);
+        model.on_result(request, Ok(()));
+        assert_eq!(model.volume_intent(Zone::Main), Some(-30.0));
+        let deadline = model.next_deadline().expect("a tick is due");
+        model.tick(deadline, false);
+        assert_eq!(model.volume_intent(Zone::Main), None);
+        assert_eq!(model.next_deadline(), None);
+    }
+
+    /// The last read left the modes unanswered, so the mode known may be out of date: taken for
+    /// the one before the connector write, the undo would set a mode nobody chose.
+    #[test]
+    fn a_mode_the_last_read_did_not_answer_is_no_value_to_go_back_to() {
+        use denon_core::{Connector, SourceInputMode};
+        for (before, after) in [
+            (Connector::Off, Connector::Analog(4)),
+            (Connector::Analog(4), Connector::Off),
+        ] {
+            for reported in [None, Some(SourceInputMode::Auto)] {
+                let mut model = online_model();
+                report_aux2_analog(&mut model, before, SourceInputMode::Hdmi);
+                let read = model.start_input_setup_read();
+                let mut answered = denon_core::SOURCE_SETUP_LISTS.to_vec();
+                answered.retain(|list| *list != QueryTarget::SourceInputModes);
+                let without_modes = InputSetupRead {
+                    page: None,
+                    answered,
+                };
+                model.answer_input_setup_read(read, InputSetupDetails::Read(without_modes));
+                let batch = 47;
+                let request = model
+                    .submit(&aux2_analog(after), Origin::Batch(batch), 0.0, CLOCK, false)
+                    .request()
+                    .expect("the connector goes out");
+                report_aux2_analog(&mut model, after, SourceInputMode::Hdmi);
+                model.on_result(request, Ok(()));
+                model.close_history_batch(batch);
+                model.tick(0.1, false);
+                if let Some(mode) = reported.clone() {
+                    receiver_reports_mode(&mut model, KnownSource::Aux2, mode);
+                }
+                let entry = entries(&model)[0].id;
+                let connector = group_key(&aux2_analog(after));
+                assert_eq!(
+                    change_keys(&model, entry),
+                    [connector],
+                    "{after:?}, {reported:?}"
+                );
+            }
+        }
+    }
 }

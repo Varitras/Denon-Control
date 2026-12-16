@@ -1299,4 +1299,30 @@ Connection: close
             [pair(LIVING_ROOM, LIVING_ROOM)]
         );
     }
+
+    /// The core sends nothing for the value the receiver already has. Listed as a change, it hid
+    /// the last real one from Ctrl+Z.
+    #[tokio::test]
+    async fn choosing_the_current_source_or_dirac_slot_is_no_change() {
+        let mut fixture = Fixture::online().await;
+        fixture
+            .receive_until(|session| {
+                let state = &session.models()[0].state;
+                state.main.source.is_some() && state.audio.dirac_active_slot.is_some()
+            })
+            .await;
+        let state = &fixture.session.models()[0].state;
+        let source = state.main.source.as_ref().expect("reported").to_string();
+        let slot = state.audio.dirac_active_slot.expect("reported");
+        for action in [Action::Source(source), Action::Dirac(slot)] {
+            let request = vec![Request::click(DEVICE, action)];
+            fixture.session.dispatch(request, FIRST_SEND, CLOCK, false);
+            fixture
+                .receive_until(|session| session.models()[0].pending().next_deadline().is_none())
+                .await;
+        }
+        let model = &fixture.session.models()[0];
+        assert_eq!(model.history().entries().count(), 0);
+        assert_eq!(model.notice(), None);
+    }
 }
