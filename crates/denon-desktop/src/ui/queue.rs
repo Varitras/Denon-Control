@@ -1,6 +1,8 @@
 //! The queue card: the HEOS queue page by page, each entry playable, movable and removable,
 //! the whole queue clearable and savable. Draws the model and reports actions, never sends.
 
+use std::sync::Arc;
+
 use denon_core::{QueueCommand, QueueEntry};
 use eframe::egui::{
     Align, DragAndDrop, Id, Label, LayerId, Layout, Order, Popup, PopupCloseBehavior, RichText,
@@ -21,6 +23,7 @@ use crate::text::{Language, Text, tr};
 const QUEUE_VISIBLE_ROWS: usize = 5;
 const QUEUE_SCROLL_ID: &str = "queue-list";
 const SAVE_NAME_ID: &str = "queue-save-name";
+const OPENED_ON_ID: &str = "queue-opened-on";
 const DROP_TARGET_ID: &str = "queue-drop-target";
 const POSITION_WIDTH: f32 = 28.0;
 const MARK_WIDTH: f32 = 14.0;
@@ -45,7 +48,7 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut 
     let pending = model.pending().is_pending(ControlId::Queue);
     let loading = model.pending().is_pending(ControlId::QueueLoad);
     ui.add_enabled_ui(!pending, |ui| {
-        header(ui, &view, language, actions);
+        header(ui, model, &view, language, actions);
         if view.unread {
             read_again(ui, Text::QueueUnread, loading, language, actions);
             return;
@@ -98,21 +101,48 @@ fn read_again(
     });
 }
 
-fn header(ui: &mut Ui, view: &QueueView, language: Language, actions: &mut Vec<Action>) {
+fn header(
+    ui: &mut Ui,
+    model: &DeviceModel,
+    view: &QueueView,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
+    let shown = shown_queue(model);
     ui.horizontal(|ui| {
         ui.label(queue_titles(language, view.count));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_enabled_ui(view.count > 0, |ui| {
-                clear_menu(ui, language, actions);
-                save_menu(ui, language, actions);
+                clear_menu(ui, shown, language, actions);
+                save_menu(ui, shown, language, actions);
             });
         });
     });
 }
 
+/// A menu belongs to the queue it was opened on: it closes once the order changed, since its
+/// choice would hit whatever stands in that place now.
+fn show_menu(popup: Popup<'_>, ui: &Ui, shown: &[QueueEntry], content: impl FnOnce(&mut Ui)) {
+    let popup_id = popup.get_id();
+    let opened_on_id = popup_id.with(OPENED_ON_ID);
+    let was_open = Popup::is_id_open(ui.ctx(), popup_id);
+    let opened_on = ui.data(|data| data.get_temp::<Arc<[QueueEntry]>>(opened_on_id));
+    let order_changed = opened_on.is_some_and(|opened_on| !keeps_order(&opened_on, shown));
+    if was_open && order_changed {
+        Popup::close_id(ui.ctx(), popup_id);
+        return;
+    }
+    popup.show(content);
+    let just_opened = !was_open && Popup::is_id_open(ui.ctx(), popup_id);
+    if just_opened {
+        ui.data_mut(|data| data.insert_temp::<Arc<[QueueEntry]>>(opened_on_id, shown.into()));
+    }
+}
+
 /// Clearing cannot be undone, so it asks first.
-fn clear_menu(ui: &mut Ui, language: Language, actions: &mut Vec<Action>) {
-    ui.menu_button(tr(language, Text::QueueClear), |ui| {
+fn clear_menu(ui: &mut Ui, shown: &[QueueEntry], language: Language, actions: &mut Vec<Action>) {
+    let button = ui.button(tr(language, Text::QueueClear));
+    show_menu(Popup::menu(&button), ui, shown, |ui| {
         ui.label(tr(language, Text::QueueClearConfirm));
         ui.horizontal(|ui| {
             if ui.button(tr(language, Text::QueueClear)).clicked() {
@@ -127,10 +157,10 @@ fn clear_menu(ui: &mut Ui, language: Language, actions: &mut Vec<Action>) {
 }
 
 /// Typing into the name field must not close it, so only a click outside does.
-fn save_menu(ui: &mut Ui, language: Language, actions: &mut Vec<Action>) {
+fn save_menu(ui: &mut Ui, shown: &[QueueEntry], language: Language, actions: &mut Vec<Action>) {
     let button = ui.button(tr(language, Text::QueueSave));
     let popup = Popup::menu(&button).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-    popup.show(|ui| {
+    show_menu(popup, ui, shown, |ui| {
         let id = Id::unique(SAVE_NAME_ID);
         let mut name = ui
             .data(|data| data.get_temp::<String>(id))
@@ -214,7 +244,9 @@ fn entry_row(
         let mark = RichText::new(mark).color(tokens.accent_foreground());
         ui.add_sized([MARK_WIDTH, row_height], Label::new(mark));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_enabled_ui(writable, |ui| entry_menu(ui, row, view, language, actions));
+            ui.add_enabled_ui(writable, |ui| {
+                entry_menu(ui, model, row, view, language, actions)
+            });
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 let title = RichText::new(&row.title);
                 let title = if row.playing { title.strong() } else { title };
@@ -251,6 +283,7 @@ fn drag_handle(ui: &mut Ui, row: &QueueRow, model: &DeviceModel, language: Langu
 
 fn entry_menu(
     ui: &mut Ui,
+    model: &DeviceModel,
     row: &QueueRow,
     view: &QueueView,
     language: Language,
@@ -274,7 +307,7 @@ fn entry_menu(
         visuals.text_color(),
     );
     let queue_id = row.queue_id;
-    Popup::menu(&response).show(|ui| {
+    show_menu(Popup::menu(&response), ui, shown_queue(model), |ui| {
         let mut choice = |ui: &mut Ui, text: Text, command: Option<QueueCommand>| {
             let button = eframe::egui::Button::new(tr(language, text));
             if ui.add_enabled(command.is_some(), button).clicked()
