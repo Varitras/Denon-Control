@@ -20,7 +20,7 @@ use denon_core::{
 use denon_desktop::DenonApp;
 use denon_desktop::app::search::{BoxFuture, Discoverer, Services};
 use denon_desktop::bridge::{Bridge, SHUTDOWN_DEADLINE};
-use denon_desktop::settings::{DesktopState, load_state, store_changes};
+use denon_desktop::settings::{DesktopState, STATE_FILE, load_state, store_changes};
 use denon_desktop::text::{Language, Text, tr};
 use denon_desktop::ui::testing;
 use eframe::egui::accesskit::Toggled;
@@ -156,6 +156,22 @@ fn unknown_program_folder_shows_message_window() {
     assert!(message.is_some());
     assert!(harness.query_by_label(english(Text::SetUpAgain)).is_none());
     assert!(harness.query_by_label(german(Text::SetUpAgain)).is_none());
+}
+
+/// An empty folder path names the folder the app was started in, where a settings file of
+/// anyone's could lie.
+#[test]
+fn without_a_program_folder_no_settings_are_stored_where_the_app_was_started() {
+    let stray = Path::new(STATE_FILE);
+    assert!(!stray.exists());
+    let error = std::io::Error::other("no folder");
+    let mut harness = harness(DenonApp::start(Err(error), || {}));
+    harness.run_steps(SETTLE_FRAMES);
+    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::Plus);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.ctx.zoom_factor() > 1.0, "the zoom did not change");
+    let stored = std::fs::remove_file(stray).is_ok();
+    assert!(!stored);
 }
 
 struct Running {
@@ -1072,6 +1088,15 @@ async fn removing_the_last_device_opens_the_setup() {
             .is_ok(),
         "the receiver still has a client"
     );
+}
+
+/// The dialog compares the file with what the app started with, so opening it again, as the
+/// notice said, was refused again.
+#[test]
+fn the_notice_of_a_changed_configuration_asks_for_a_restart_of_the_app() {
+    let notice = Text::NoticeDialogConfigurationChanged;
+    assert!(english(notice).contains("restart the app"));
+    assert!(german(notice).contains("App neu starten"));
 }
 
 /// The dialog said "search again", though no search had run.
