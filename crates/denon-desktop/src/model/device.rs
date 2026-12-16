@@ -5424,6 +5424,96 @@ mod tests {
         assert_undo_blocked(&model, entry, "unknown source when filed");
     }
 
+    /// For each value the receiver keeps per source, a change from one value to another.
+    fn changes_kept_per_source() -> [(Action, Action); 5] {
+        use denon_core::SoundDetail;
+        let upscaler = |on| Action::SetDeviceDetail(DeviceDetail::Upscaler(on));
+        let bass_sync = |value| Action::SetSoundDetail(SoundDetail::BassSync(value));
+        [
+            (
+                Action::SoundMode(KnownSoundMode::Stereo),
+                Action::SoundMode(KnownSoundMode::Direct),
+            ),
+            (movie_entry("Multi Ch In"), movie_entry("Mono Movie")),
+            (Action::Dirac(Some(2)), Action::Dirac(Some(1))),
+            (bass_sync(0), bass_sync(3)),
+            (upscaler(false), upscaler(true)),
+        ]
+    }
+
+    /// Makes the receiver hold the value `action` sets on the source playing now.
+    fn hold_per_source_value(model: &mut DeviceModel, action: &Action) {
+        let audio = &mut model.state.audio;
+        match action {
+            Action::SoundMode(mode) => audio.sound_mode = Some(SoundMode::Known(*mode)),
+            Action::SoundModeEntry { name, .. } => {
+                let mode = menu_sound_mode(name).expect("a known entry").mode;
+                audio.sound_mode = Some(SoundMode::Known(mode));
+                audio.sound_mode_menu = Some(pcm_menu("MOV", name));
+            }
+            Action::Dirac(slot) => audio.dirac_active_slot = Some(*slot),
+            Action::SetSoundDetail(detail) => {
+                audio.sound_details.insert(detail.kind(), *detail);
+            }
+            Action::SetDeviceDetail(detail) => {
+                model.state.device.details.insert(detail.kind(), *detail);
+            }
+            other => panic!("not kept per source: {other:?}"),
+        }
+    }
+
+    fn per_source_change(
+        model: &mut DeviceModel,
+        source: Option<Source>,
+        (before, after): &(Action, Action),
+        now: f64,
+    ) -> u64 {
+        model.state.main.source = source;
+        hold_per_source_value(model, before);
+        let request = request_of(model, after, now);
+        hold_per_source_value(model, after);
+        model.on_result(request, Ok(()));
+        entries(model)[0].id
+    }
+
+    /// Undone on another source that already had the value, the change went to that source.
+    #[test]
+    fn undo_of_a_value_kept_per_source_stays_on_its_source() {
+        for change in changes_kept_per_source() {
+            let case = format!("{:?}", change.1);
+            let mut model = online_model();
+            let entry = per_source_change(&mut model, tv(), &change, 1.0);
+            let undo = vec![change.0.clone()];
+            assert_eq!(
+                plan(&model, entry, true),
+                UndoPlan::Send(undo.clone()),
+                "{case}"
+            );
+            let decided = model.undo_decided(entry);
+            for other in [blu_ray(), None, Some(Source::from_token("XYZ"))] {
+                model.state.main.source = other;
+                assert_undo_blocked(&model, entry, &case);
+            }
+            // Switched while the question about the undo was open.
+            model.state.main.source = blu_ray();
+            let held = model.start_undo(entry, undo, decided, 5.0, CLOCK, false);
+            assert_eq!(held, None, "{case}");
+            assert_eq!(model.take_paused_undos(), [entry], "{case}");
+        }
+    }
+
+    #[test]
+    fn changes_kept_per_source_do_not_join_across_sources() {
+        for change in changes_kept_per_source() {
+            let mut model = online_model();
+            let first = per_source_change(&mut model, tv(), &change, 1.0);
+            let same = per_source_change(&mut model, tv(), &change, 1.2);
+            let other = per_source_change(&mut model, blu_ray(), &change, 1.4);
+            assert_eq!(first, same, "{change:?}");
+            assert_ne!(first, other, "{change:?}");
+        }
+    }
+
     /// The control: on the source the change was made on, the slot goes back.
     #[test]
     fn undo_of_a_dirac_slot_on_the_same_source_sends_the_slot_before() {
@@ -7001,15 +7091,16 @@ mod tests {
         assert_eq!(plan(&model, entry, true), UndoPlan::Send(undo.clone()));
         let decided = model.undo_decided(entry);
 
-        let request = send(&mut model, &Action::Source("BD".to_owned()), 3.0);
-        assert_waits(&model, entry, "source switch under way");
+        let request = send(&mut model, &Action::QuickSelect(1), 3.0);
+        assert_waits(&model, entry, "the recall may switch the source");
         let held = model.start_undo(entry, undo.clone(), decided.clone(), 3.1, CLOCK, false);
         assert_eq!(held, None);
         assert_eq!(model.take_paused_undos(), [entry]);
         model.on_result(request, Ok(()));
         report_source(&mut model, blu_ray());
+        report_source(&mut model, tv());
         model.tick(3.5, false);
-        assert_waits(&model, entry, "source just changed");
+        assert_waits(&model, entry, "back on the source a moment ago");
         let held = model.start_undo(entry, undo.clone(), decided.clone(), 3.6, CLOCK, false);
         assert_eq!(held, None);
         assert_eq!(model.take_paused_undos(), [entry]);

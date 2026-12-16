@@ -270,12 +270,40 @@ pub fn sound_detail_text(language: Language, text: SoundDetailText) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use denon_core::{Availability, Intensity, SoundDetail};
 
     use super::*;
     use crate::model::action::{Action, ControlId};
     use crate::model::setting_control::Step;
+
+    /// A value of every kind, in the order of `SoundDetailKind::ALL`.
+    pub fn one_of_each() -> [SoundDetail; 22] {
+        [
+            SoundDetail::DialogueEnhancer(Intensity::Off),
+            SoundDetail::AudioDelay(0),
+            SoundDetail::BassSync(0),
+            SoundDetail::GraphicEq(false),
+            SoundDetail::HeadphoneEq(false),
+            SoundDetail::Restorer(Intensity::Off),
+            SoundDetail::AudysseyLfc(false),
+            SoundDetail::ContainmentAmount(1),
+            SoundDetail::CenterSpread(false),
+            SoundDetail::SpeakerVirtualizer(true),
+            SoundDetail::NeuralX(true),
+            SoundDetail::DialogControl(0),
+            SoundDetail::Imax(ImaxMode::Auto),
+            SoundDetail::ImaxAudio(ImaxAudio::Auto),
+            SoundDetail::ImaxHighPass(80),
+            SoundDetail::ImaxLowPass(120),
+            SoundDetail::ImaxSubwooferOutput(ImaxSubwooferOutput::Lfe),
+            SoundDetail::EffectLevel(0),
+            SoundDetail::DelayTime(0),
+            SoundDetail::AuroMaticPreset(AuroMaticPreset::Medium),
+            SoundDetail::AuroMaticStrength(12),
+            SoundDetail::AuroMaticMode(AuroMaticMode::Expansion),
+        ]
+    }
 
     fn audio_with(details: &[SoundDetail]) -> AudioState {
         let mut audio = AudioState::default();
@@ -411,30 +439,7 @@ mod tests {
     /// A kind added to the settable list needs its own choices or step.
     #[test]
     fn every_settable_sound_detail_offers_a_control() {
-        let samples = [
-            SoundDetail::DialogueEnhancer(Intensity::Off),
-            SoundDetail::AudioDelay(0),
-            SoundDetail::BassSync(0),
-            SoundDetail::GraphicEq(false),
-            SoundDetail::HeadphoneEq(false),
-            SoundDetail::Restorer(Intensity::Off),
-            SoundDetail::AudysseyLfc(false),
-            SoundDetail::ContainmentAmount(1),
-            SoundDetail::CenterSpread(false),
-            SoundDetail::SpeakerVirtualizer(true),
-            SoundDetail::NeuralX(true),
-            SoundDetail::DialogControl(0),
-            SoundDetail::Imax(ImaxMode::Auto),
-            SoundDetail::ImaxAudio(ImaxAudio::Auto),
-            SoundDetail::ImaxHighPass(80),
-            SoundDetail::ImaxLowPass(120),
-            SoundDetail::ImaxSubwooferOutput(ImaxSubwooferOutput::Lfe),
-            SoundDetail::EffectLevel(0),
-            SoundDetail::DelayTime(0),
-            SoundDetail::AuroMaticPreset(AuroMaticPreset::Medium),
-            SoundDetail::AuroMaticStrength(12),
-            SoundDetail::AuroMaticMode(AuroMaticMode::Expansion),
-        ];
+        let samples = one_of_each();
         let kinds: Vec<SoundDetailKind> = samples.iter().map(SoundDetail::kind).collect();
         assert_eq!(kinds, SoundDetailKind::ALL);
         for row in sound_detail_rows(&audio_with(&samples)) {
