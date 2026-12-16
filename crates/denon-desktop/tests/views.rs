@@ -13971,6 +13971,63 @@ fn overview_search_shows_the_hits_and_marks_the_areas() {
     );
 }
 
+/// `living_room` with Account unread, General unread, and Video read before but not again.
+fn with_failed_areas() -> DeviceModel {
+    let mut model = living_room();
+    read_overview(&mut model, Some(OverviewArea::Account));
+    let gone = || Err(Error::Unsupported("gone".to_owned()));
+    for area in [OverviewArea::Account, OverviewArea::General] {
+        let read = OverviewRead { round: 1, area };
+        model.setup_overview.answer(read, gone(), true);
+    }
+    let mut next = model.setup_overview.start(true);
+    while let Some(read) = next {
+        let result = match read.area {
+            OverviewArea::Video | OverviewArea::Account | OverviewArea::General => gone(),
+            area => Ok(overview_page(area)),
+        };
+        next = model.setup_overview.answer(read, result, true);
+    }
+    model
+}
+
+/// The count of hits took the place of the failure: an area nobody could read looked searched,
+/// with nothing found.
+#[test]
+fn overview_search_keeps_the_mark_of_areas_that_could_not_be_read() {
+    let mut harness = overview_harness(with_failed_areas());
+    type_into_search(&mut harness, "first");
+    for entry in [
+        "Audio, 0 matches",
+        "Video, not read, 1 match",
+        "Network, not read, 1 match",
+        "General, not read",
+    ] {
+        let found = harness.query_by_role_and_label(Role::Tab, entry);
+        assert!(found.is_some(), "{entry}");
+    }
+    let painted = painted_texts(&harness);
+    assert!(painted.contains("! 1"), "{painted}");
+}
+
+/// Where a part could not be read, nothing found there does not mean nothing is there.
+#[test]
+fn overview_search_says_not_read_instead_of_no_match() {
+    let mut harness = overview_harness(with_failed_areas());
+    type_into_search(&mut harness, "nowhere");
+    for (entry, reason) in [
+        ("Video, not read, 0 matches", Text::OverviewEarlierValues),
+        ("Network, not read, 0 matches", Text::OverviewPartlyFailed),
+        ("General, not read", Text::OverviewFailed),
+    ] {
+        choose_section(&mut harness, entry);
+        let shown = harness.query_by_label_contains(english(reason));
+        assert!(shown.is_some(), "{entry}");
+        let no_match = harness.query_by_label(english(Text::OverviewNothingFound));
+        assert!(no_match.is_none(), "{entry}");
+    }
+}
+
 /// A screen reader reads one cell at a time, without the headings beside and above it.
 #[test]
 fn overview_cells_name_their_row_and_column() {
