@@ -1111,6 +1111,28 @@ fn zone2_shows_its_source_and_quick_select() {
     );
 }
 
+/// A source switches zone 2 on, so it waits until zone 2 is known to be on; the other controls of
+/// a zone whose power is unknown stay usable.
+#[test]
+fn the_zone2_source_is_greyed_while_its_power_is_unknown() {
+    for (power, is_greyed) in [(Some(true), false), (None, true)] {
+        let mut state = playing_state();
+        state.zone2.power = power;
+        let model = device(LIVING_ROOM, 2, true, state);
+        let harness = harness_on(Text::TabZone2, vec![model], WIDE);
+        let source = harness
+            .get_all_by_role(Role::ComboBox)
+            .map(|node| node.accesskit_node())
+            .find(|node| {
+                node.label()
+                    .is_some_and(|text| text == english(Text::Source))
+            })
+            .expect("source drop-down");
+        assert_eq!(source.is_disabled(), is_greyed, "{power:?}");
+        assert!(!mute_button(&harness).accesskit_node().is_disabled());
+    }
+}
+
 /// Measured 2026-10-25: zone 2 tone and levels can be set while zone 2 is off.
 #[test]
 fn zone2_card_shows_level_steppers_while_zone2_is_off() {

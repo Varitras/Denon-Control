@@ -5261,6 +5261,20 @@ mod tests {
         }
     }
 
+    /// The same for a choice from the list: it would switch zone 2 on.
+    #[test]
+    fn a_zone2_source_is_sent_only_while_zone2_is_known_to_be_on() {
+        let choice = Action::Zone2Source("CD".to_owned());
+        for (power, is_sent) in [(Some(true), true), (Some(false), false), (None, false)] {
+            let mut model = online_model();
+            model.state.zone2.power = power;
+            let outcome = model.submit(&choice, Origin::Click, 1.0, CLOCK, false);
+            assert_eq!(outcome.request().is_some(), is_sent, "{power:?}");
+            let refused = Some(Text::HistoryReasonZone2Off).filter(|_| !is_sent);
+            assert_eq!(model.notice().map(Notice::text), refused, "{power:?}");
+        }
+    }
+
     #[test]
     fn undo_of_a_zone2_source_change_is_planned_while_zone2_is_on() {
         let mut model = online_model();
