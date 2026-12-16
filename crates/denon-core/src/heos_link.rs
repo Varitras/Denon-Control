@@ -188,7 +188,14 @@ impl HeosLink {
         let reply = self
             .request(&queue_page_request(self.own_player_id()?, start))
             .await?;
-        Ok(heos_queue(&reply)?)
+        let page = heos_queue(&reply)?;
+        if page.start != start {
+            return Err(Error::Malformed(format!(
+                "queue page from place {} instead of {start}",
+                page.start
+            )));
+        }
+        Ok(page)
     }
 
     /// HEOS confirms a queue edit with its reply; the queue itself changes shortly after.
