@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use denon_core::{
-    Command, Confirmation, ConnectionState, DeviceConfiguration, Error, Event, KnownSoundMode,
-    KnownSource, PlaybackCommand, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile,
-    SoundMode, Source, Zone,
+    Command, Confirmation, ConnectionState, DeviceConfiguration, DeviceDetail, Error, Event,
+    KnownSoundMode, KnownSource, PlaybackCommand, Receiver, ReceiverHandle, SimulatedReceiver,
+    SimulatorProfile, SoundDetail, SoundMode, Source, Zone,
 };
 use tokio::task::JoinHandle;
 
@@ -90,6 +90,48 @@ async fn switching_a_zone_off_drops_its_held_source() {
         assert_eq!(is_on, Some(false), "{off:?}");
         let answer = dropped.expect("answered when dropped").expect("task");
         assert!(answer.is_err(), "{answer:?}");
+    }
+}
+
+/// What belongs to the held source went out after the source itself was dropped, to the source
+/// the recall had chosen.
+#[tokio::test(start_paused = true)]
+async fn switching_off_drops_what_waited_for_the_held_source() {
+    for off in [power(Zone::Main, false), Command::SystemPower { on: false }] {
+        let (receiver, handle) = start().await;
+        handle.send(power(Zone::Zone2, true)).await.expect("on");
+        let held = hold_source(&handle, Zone::Main).await;
+        let before = receiver.sent_lines().len();
+        let mut waiting = vec![held];
+        for command in [
+            Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct)),
+            Command::DiracSlot(None),
+            Command::SetSoundDetail(SoundDetail::BassSync(3)),
+            Command::SetDeviceDetail(DeviceDetail::Upscaler(false)),
+        ] {
+            waiting.push(send_in_background(&handle, command).await);
+        }
+        let mute = Command::Mute {
+            zone: Zone::Zone2,
+            muted: true,
+        };
+        handle.send(mute).await.expect("independent");
+        handle.send(off.clone()).await.expect("off");
+        for sent in waiting {
+            let answer = sent.await.expect("task");
+            assert_eq!(answer, Err(Error::Superseded), "{off:?}");
+        }
+        tokio::time::sleep(SOURCE_SETTLE).await;
+        let sent: Vec<String> = receiver.sent_lines()[before..]
+            .iter()
+            .map(|(_, line)| line.clone())
+            .filter(|line| !line.ends_with('?'))
+            .collect();
+        let off_line = match off {
+            Command::SystemPower { .. } => "PWSTANDBY",
+            _ => "ZMOFF",
+        };
+        assert_eq!(sent, ["Z2MUON", off_line]);
     }
 }
 
