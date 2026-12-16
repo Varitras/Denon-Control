@@ -982,8 +982,9 @@ mod tests {
     use std::collections::{BTreeMap, HashSet};
 
     use denon_core::{
-        Availability, Capabilities, Channel, ChannelLevel, ConnectionState, DiracSlotState,
-        NO_SAMPLE_RATE, ReceiverState, Snapshot, SoundDetail, SpeakerMap,
+        Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
+        ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlotState, NO_SAMPLE_RATE,
+        ReceiverState, Snapshot, SoundDetail, SpeakerMap, SpeakerSelection,
     };
 
     use super::*;
@@ -1446,6 +1447,44 @@ mod tests {
             ids(&signal.subsections),
             [SectionId::InputSignal, SectionId::ActiveSpeakers]
         );
+    }
+
+    #[test]
+    fn speaker_selection_is_left_out_without_height_speakers() {
+        let item = ItemId::DeviceDetail(DeviceDetailKind::SpeakerSelection);
+        let speaker = |label, index| ChannelCell {
+            label,
+            index,
+            row: 0,
+            column: 0,
+            presence: ChannelPresence::Inactive,
+        };
+        let front_left = speaker("FL", 0);
+        let front_wide = speaker("FWR", 11);
+        let front_height = speaker("FHL", 12);
+        let map = |active_speakers| {
+            Some(SpeakerMap {
+                input_signal: vec![front_height.clone()],
+                active_speakers,
+                skipped_entries: 0,
+            })
+        };
+        let cases = [
+            (None, true),
+            (map(vec![front_left.clone(), front_wide]), false),
+            (map(vec![front_left, front_height.clone()]), true),
+        ];
+        for (speaker_map, listed) in cases {
+            let mut state = fixture_state();
+            state.speaker_map = speaker_map.clone();
+            state.device.details.insert(
+                DeviceDetailKind::SpeakerSelection,
+                DeviceDetail::SpeakerSelection(SpeakerSelection::HeightAndFloor),
+            );
+            let model = model_with(2, true, state);
+            let device = card(&model, DashboardTab::Device, SectionId::Device);
+            assert_eq!(device.items.contains(&item), listed, "{speaker_map:?}");
+        }
     }
 
     #[test]

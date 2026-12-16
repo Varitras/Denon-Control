@@ -9682,8 +9682,8 @@ const HDCP_OF_BLU_RAY: &str = "HDCP (Blu-ray)";
 fn hdmi_the_card_shows_the_tv_raster() {
     let harness = hdmi_harness(hdmi_state(), hdmi_read_offered());
     assert!(harness.query_by_label(english(Text::HdmiCard)).is_some());
-    assert!(harness.query_by_label("TV on HDMI 1").is_some());
-    assert!(harness.query_by_label("TV on HDMI 2").is_none());
+    assert!(harness.query_by_label("TV on HDMI 1 supports").is_some());
+    assert!(harness.query_by_label("TV on HDMI 2 supports").is_none());
     for chip in [
         "HDR10",
         "Dolby Vision",
@@ -9717,7 +9717,11 @@ fn hdmi_the_card_shows_the_tv_raster() {
         .get_by_role_and_label(Role::Tab, tr(Language::German, Text::TabSignal))
         .click();
     german.run_steps(SETTLE_FRAMES);
-    assert!(german.query_by_label("Fernseher an HDMI 1").is_some());
+    assert!(
+        german
+            .query_by_label("Fernseher an HDMI 1 unterstützt")
+            .is_some()
+    );
 }
 
 #[test]
@@ -9728,8 +9732,8 @@ fn hdmi_two_tvs_show_two_blocks() {
         .televisions
         .insert(HdmiOutput::Two, hdmi_television());
     let harness = hdmi_harness(state, hdmi_read_offered());
-    assert!(harness.query_by_label("TV on HDMI 1").is_some());
-    assert!(harness.query_by_label("TV on HDMI 2").is_some());
+    assert!(harness.query_by_label("TV on HDMI 1 supports").is_some());
+    assert!(harness.query_by_label("TV on HDMI 2 supports").is_some());
 }
 
 #[test]
@@ -9748,7 +9752,7 @@ fn hdmi_no_tv_says_so() {
             .query_by_label(english(Text::NoTelevision))
             .is_some()
     );
-    assert!(harness.query_by_label("TV on HDMI 1").is_none());
+    assert!(harness.query_by_label("TV on HDMI 1 supports").is_none());
 }
 
 #[test]
@@ -9846,7 +9850,7 @@ fn hdmi_tuner_has_no_hdmi_rows() {
     state.main.source = Some(Source::from_token("TUNER"));
     let harness = hdmi_harness(state, hdmi_read_offered());
     assert!(harness.query_by_label_contains("HDCP").is_none());
-    assert!(harness.query_by_label("TV on HDMI 1").is_some());
+    assert!(harness.query_by_label("TV on HDMI 1 supports").is_some());
 }
 
 #[test]
@@ -9996,7 +10000,7 @@ fn hdmi_the_card_reports_being_drawn() {
     let home = "start_tab = \"home\"\n\n[customisations.Test]\ncollected = [\"section.hdmi\"]\n";
     let devices = vec![hdmi_device(hdmi_state(), hdmi_read_offered())];
     let mut on_home = harness_with_state_for(devices, home);
-    assert!(on_home.query_by_label("TV on HDMI 1").is_some());
+    assert!(on_home.query_by_label("TV on HDMI 1 supports").is_some());
     assert_eq!(
         on_home.state_mut().dashboard.take_hdmi_card_drawn(),
         Some(LIVING_ROOM.to_owned())
@@ -10019,7 +10023,7 @@ fn hdmi_hiding_the_card_and_its_items() {
     assert!(harness.query_by_label(HDCP_OF_BLU_RAY).is_none());
     assert!(harness.query_by_label("4K/8K format (Blu-ray)").is_some());
     hide(&mut harness, &CustomKey::Section(SectionId::Hdmi));
-    assert!(harness.query_by_label("TV on HDMI 1").is_none());
+    assert!(harness.query_by_label("TV on HDMI 1 supports").is_none());
     assert!(harness.query_by_label("4K/8K format (Blu-ray)").is_none());
 }
 
