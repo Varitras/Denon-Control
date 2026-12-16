@@ -365,7 +365,8 @@ mod tests {
     fn requested(arguments: &[&str]) -> Result<Request, CliError> {
         let mut full = vec!["denon"];
         full.extend_from_slice(arguments);
-        let cli = parse(full.into_iter().map(Into::into)).expect("arguments parse");
+        let cli = parse(full.into_iter().map(Into::into))
+            .map_err(|error| CliError::Usage(error.to_string()))?;
         translate(&cli.action)
     }
 
@@ -602,7 +603,6 @@ mod tests {
             vec![Command::Bass(-6)]
         );
         assert_usage(&["bass", "1.5"]);
-        assert_usage(&["treble", "1000.5"]);
         assert_usage(&["bass", "nan"]);
     }
 
@@ -625,6 +625,30 @@ mod tests {
         assert_refused_naming(&["bass", "-200"], "-6..=6");
     }
 
+    /// `subwoofer 1 50.25` named the range while `subwoofer 1 12.25` named the step: whatever else
+    /// is wrong with it, a value outside the range is told by the range.
+    #[test]
+    fn a_value_out_of_range_is_refused_before_its_step_is_checked() {
+        assert_refused_naming(&["subwoofer", "1", "12.25"], "-12..=12");
+        assert_refused_naming(&["subwoofer", "1", "50.25"], "-12..=12");
+        assert_refused_naming(&["subwoofer", "9", "0.25"], "1..=4");
+        assert_refused_naming(&["bass", "6.5"], "-6..=6");
+        assert_refused_naming(&["treble", "1000.5"], "-6..=6");
+        assert_refused_naming(&["volume", "18.25", "--loud"], "-80..=18");
+        assert_refused_naming(&["volume", "-80.25"], "-80..=18");
+        assert_refused_naming(&["volume", "18.5", "--loud", "-z", "2"], "-80..=18");
+        assert_refused_naming(&["volume", "50"], "-80..=18");
+    }
+
+    #[test]
+    fn a_value_in_range_off_its_step_is_a_usage_error() {
+        assert_usage(&["subwoofer", "1", "11.75"]);
+        assert_usage(&["bass", "5.5"]);
+        assert_usage(&["treble", "-5.5"]);
+        assert_usage(&["volume", "17.75", "--loud"]);
+        assert_usage(&["volume", "-30.5", "-z", "2"]);
+    }
+
     /// `volume 20 --loud` said 19.5 and `19.5` was then refused at 18.
     #[test]
     fn a_volume_beyond_the_wire_range_is_refused_with_the_settable_range() {
@@ -638,6 +662,17 @@ mod tests {
         assert_refused_naming(&["quick", "300"], "1..=5");
         assert_refused_naming(&["subwoofer", "300", "1"], "1..=4");
         assert_refused_naming(&["sleep", "70000"], "1..=120");
+    }
+
+    /// Numbers below zero or too long for the argument's type were usage errors.
+    #[test]
+    fn a_whole_number_out_of_range_is_refused_however_it_is_written() {
+        for number in ["0", "-1", "5000000000", "99999999999999999999"] {
+            assert_refused_naming(&["dirac", number], "1..=3");
+            assert_refused_naming(&["quick", number], "1..=5");
+            assert_refused_naming(&["subwoofer", number, "1"], "1..=4");
+            assert_refused_naming(&["sleep", number], "1..=120");
+        }
     }
 
     #[test]
