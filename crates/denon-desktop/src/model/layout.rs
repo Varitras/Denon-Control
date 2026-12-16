@@ -1,7 +1,7 @@
 //! The dashboard as data: every tab, section and item has a fixed identity, so what is shown is
 //! decided and filtered in the model while the UI only draws.
 
-use denon_core::{Channel, DeviceDetailKind, KnownChannel, SoundDetailKind, Zone};
+use denon_core::{Channel, DeviceDetailKind, KnownChannel, SoundDetailKind, SpeakerMap, Zone};
 
 use super::dashboard::{
     DashboardTab, shows_audyssey_values, shows_tone_levels, shows_zone2_controls, signal_chips,
@@ -722,6 +722,15 @@ fn every_hdmi_item() -> impl Iterator<Item = ItemId> {
         .chain(HdmiSettingKind::ALL.map(ItemId::HdmiSetting))
 }
 
+const SPEAKER_SELECTION: ItemId = ItemId::DeviceDetail(DeviceDetailKind::SpeakerSelection);
+
+/// The receiver reports "Height + floor" even without height speakers, where the choice between
+/// playing with and without them means nothing. An unread speaker map hides nothing.
+fn speaker_selection_applies(model: &DeviceModel) -> bool {
+    let map = model.state.speaker_map.as_ref();
+    map.is_none_or(SpeakerMap::has_height_speakers)
+}
+
 /// The Device card shows its settings before its chips.
 fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
     let (settable, read_only) = split_by_control(device_detail_rows(&model.state.device));
@@ -730,6 +739,7 @@ fn device_section(model: &DeviceModel, scope: LayoutScope) -> Section {
         .chain(settable)
         .chain([ItemId::EcoChip])
         .chain(read_only)
+        .filter(|item| *item != SPEAKER_SELECTION || speaker_selection_applies(model))
         .collect();
     let items = match scope {
         LayoutScope::Now => now,
@@ -983,8 +993,8 @@ mod tests {
 
     use denon_core::{
         Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
-        ConnectionState, DeviceDetail, DeviceDetailKind, DiracSlotState, NO_SAMPLE_RATE,
-        ReceiverState, Snapshot, SoundDetail, SpeakerMap, SpeakerSelection,
+        ConnectionState, DeviceDetail, DiracSlotState, NO_SAMPLE_RATE, ReceiverState, Snapshot,
+        SoundDetail, SpeakerSelection,
     };
 
     use super::*;

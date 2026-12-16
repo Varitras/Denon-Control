@@ -88,7 +88,7 @@ texts! {
     ZoneIsOff => ("Zone ist aus", "Zone is off"),
     Reconnecting => ("Verbindung wird wiederhergestellt…", "Reconnecting…"),
     ReceiverDidNotConfirm => ("Receiver hat nicht bestätigt – Zone im Standby?", "Receiver did not confirm – zone in standby?"),
-    ReceiverDidNotTakeDirac => ("Receiver hat Dirac nicht übernommen – in ein paar Sekunden erneut versuchen; klappt es nie, Lautsprecher-Konfiguration prüfen", "The receiver did not take Dirac – try again in a few seconds; if it never works, check the speaker configuration"),
+    ReceiverDidNotTakeDirac => ("Receiver hat Dirac nicht übernommen – in ein paar Sekunden erneut versuchen; klappt es nie, Filter aus Dirac Live neu übertragen", "The receiver did not take Dirac – try again in a few seconds; if it never works, export the filters from Dirac Live again"),
     SynchronisationRunning => ("Synchronisierung läuft", "Synchronisation running"),
     DeviceMenu => ("Gerätemenü", "Device menu"),
     SwitchReceiverOff => ("Ganzen Receiver ausschalten", "Switch whole receiver off"),
@@ -686,11 +686,11 @@ pub fn hdmi_last_read(language: Language, time: &str) -> String {
     }
 }
 
-/// The heading of one TV's block.
+/// The heading of one TV's block: what the TV can take, not what is playing.
 pub fn television_on_output(language: Language, output: u8) -> String {
     match language {
-        Language::German => format!("Fernseher an HDMI {output}"),
-        Language::English => format!("TV on HDMI {output}"),
+        Language::German => format!("Fernseher an HDMI {output} unterstützt"),
+        Language::English => format!("TV on HDMI {output} supports"),
     }
 }
 

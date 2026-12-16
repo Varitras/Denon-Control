@@ -195,7 +195,7 @@ denon watch
 | `bass <dB>`, `treble <dB>` | Tone levels in whole dB, -6 to 6. |
 | `subwoofer <1-4> <dB>` | Level of one subwoofer, -12 to 12 dB in 0.5 dB steps. |
 | `subwoofer-mode on\|off` | Subwoofer output in the 2-channel modes. |
-| `dirac <slot>\|off` | Select a Dirac filter slot. The receiver often refuses a switch straight from one slot to another, and sometimes one from off; the command then ends with exit code 1. Try again, or switch Dirac off first and then select the slot. |
+| `dirac <slot>\|off` | Select a Dirac filter slot. When the receiver refuses the slot, the command ends with exit code 1. On an AVC-X3800H that happened after a change of the speaker layout, even one that was undone: export the filters from Dirac Live again. |
 | `quick <n>` | Recall a quick select slot of the main zone (the X3800H and X3600H have 4); storing a slot is not possible. |
 | `sleep <minutes>\|off [-z 2]` | Sleep timer. |
 | `play`, `pause`, `stop` | Control what HEOS plays (the receiver's network input `NET`, such as a streaming service or a station). Refused while the main zone plays another source. HEOS stops a station when asked to pause. |
