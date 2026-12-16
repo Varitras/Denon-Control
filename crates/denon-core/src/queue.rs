@@ -111,8 +111,12 @@ impl CommandQueue {
         }
     }
 
-    /// Takes out the application commands `is_dropped` names, so their callers can be answered.
-    pub fn drop_commands(&mut self, is_dropped: impl Fn(&Command) -> bool) -> Vec<QueuedCommand> {
+    /// Takes out the application commands `is_dropped` names, so their callers can be answered;
+    /// it sees them in order.
+    pub fn drop_commands(
+        &mut self,
+        mut is_dropped: impl FnMut(&Command) -> bool,
+    ) -> Vec<QueuedCommand> {
         let (dropped, kept) = std::mem::take(&mut self.application)
             .into_iter()
             .partition(|queued| is_dropped(&queued.command));

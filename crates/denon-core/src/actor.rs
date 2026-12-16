@@ -31,7 +31,7 @@ use tracing::Instrument;
 pub use self::hdmi_round::{HdmiOffered, HdmiRead};
 use self::hdmi_round::{HdmiReads, HdmiRound};
 pub use self::overtaking::waits_behind_source;
-use self::overtaking::{Waiting, is_dropped_by};
+use self::overtaking::{Dropping, Waiting};
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
 pub use self::pending::{
     HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE, SWITCH_ANSWER_DEADLINE, is_asked_about,
@@ -1734,11 +1734,11 @@ impl Actor {
         self.enqueue(command, Priority::Application, vec![reply]);
     }
 
-    /// The source requests of a zone about to be switched off; their callers are answered.
+    /// The source requests of a zone about to be switched off and what waited for them; their
+    /// callers are answered.
     fn drop_pointless(&mut self, later: &Command) {
-        let dropped = self
-            .queue
-            .drop_commands(|earlier| is_dropped_by(earlier, later));
+        let mut dropping = Dropping::by(later);
+        let dropped = self.queue.drop_commands(|earlier| dropping.drops(earlier));
         for item in dropped {
             let replies = self.queued_replies.remove(&item.ticket).unwrap_or_default();
             answer(replies, &Err(Error::Superseded));
