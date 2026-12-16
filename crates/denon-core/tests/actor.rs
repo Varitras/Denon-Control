@@ -154,6 +154,17 @@ async fn start_online_settled(
     (receiver, handle, events)
 }
 
+/// Whether the filters are at risk is asked once per connection, and only where there is Dirac.
+#[tokio::test(start_paused = true)]
+async fn the_synchronisation_asks_whether_the_dirac_layout_changed() {
+    for (profile, asked) in [(SimulatorProfile::X3800h, 1), (SimulatorProfile::X3600h, 0)] {
+        let (receiver, _handle, _events) = start_online(profile).await;
+        let sent = receiver.sent_lines();
+        let asking = sent.iter().filter(|(_, line)| line == "SSPRS ?").count();
+        assert_eq!(asking, asked);
+    }
+}
+
 fn spawn_send(
     handle: &ReceiverHandle,
     command: Command,

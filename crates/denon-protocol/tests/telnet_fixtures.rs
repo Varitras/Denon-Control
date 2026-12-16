@@ -211,6 +211,9 @@ fn malformed_values_stay_unrecognised() {
         "CVFL 5055",
         "CVFL 553",
         "OPDLSSL999NAME X",
+        "SSPRSPR1",
+        "SSPRSPR1 MAYBE",
+        "SSPRSPR9 USE",
         "SLP12345",
         "MSQUICKX",
         "",
@@ -220,6 +223,15 @@ fn malformed_values_stay_unrecognised() {
         "SLP+10",
     ] {
         assert!(is_unrecognised(line), "{line:?} -> {:?}", parsed(line));
+    }
+}
+
+/// Answer to `SSPRS ?` and what the receiver sends after a change of the speaker layout (X3800H,
+/// 2026-12-16).
+#[test]
+fn the_dirac_layout_list_is_recognised() {
+    for line in ["SSPRSPR1 USE", "SSPRSPR1 NON", "SSPRSPR2 USE", "SSPRS END"] {
+        assert!(!is_unrecognised(line), "{line:?}");
     }
 }
 

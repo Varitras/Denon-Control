@@ -288,6 +288,22 @@ async fn app_drains_bridge_messages_into_model() {
         .await;
 }
 
+/// The receiver tells by itself that a layout change put the filters at risk: without a new
+/// export they are gone once it loses power (measured on the X3800H).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_layout_change_warns_about_the_dirac_filters() {
+    const WARNING: &str = "The speaker layout was changed. If the receiver loses power now, the \
+        Dirac filters can be lost. Export them from Dirac Live again.";
+    let warns = |harness: &Harness<'_, DenonApp>| harness.query_by_label(WARNING).is_some();
+    let mut running = Running::online().await;
+    running.step_until_quiet().await;
+    assert!(!warns(&running.harness));
+    running.simulator.inject_line("SSPRSPR1 NON");
+    running.step_until(warns).await;
+    running.simulator.inject_line("SSPRSPR1 USE");
+    running.step_until(|harness| !warns(harness)).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_repaint_requested_when_idle() {
     let mut running = Running::online().await;
