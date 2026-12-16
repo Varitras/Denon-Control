@@ -63,7 +63,7 @@ pub(super) fn write_numbered(
             .collect();
         return write_json(stdout, &LibraryPageJson { items, total });
     }
-    if entries.is_empty() {
+    if entries.is_empty() && total == 0 {
         return writeln!(stdout, "{empty}");
     }
     let width = entries.len().to_string().len();

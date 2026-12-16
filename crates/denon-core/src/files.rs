@@ -30,11 +30,31 @@ name = "Bedroom"
 host = "192.0.2.11"
 "#;
 
-/// A TOML error in `text` as its position and reason. The parsers' own text quotes the line,
-/// which can hold a MAC address or a receiver's address, and these texts end up in logs.
-pub fn toml_problem(text: &str, message: &str, span: Option<Range<usize>>) -> String {
-    let Some(before) = span.and_then(|span| text.get(..span.start)) else {
+/// serde's messages about a wrong value: `invalid type: string "…", expected a sequence`.
+const WRONG_VALUE_PREFIXES: [&str; 2] = ["invalid type: ", "invalid value: "];
+const EXPECTED: &str = ", expected ";
+const VALUE_QUOTES: [char; 2] = ['"', '`'];
+
+/// `message` with what kind of value was found and expected, but without the value.
+fn without_value(message: &str) -> String {
+    let names_a_value = WRONG_VALUE_PREFIXES
+        .iter()
+        .any(|prefix| message.starts_with(prefix));
+    let parts = message.rsplit_once(EXPECTED).filter(|_| names_a_value);
+    let Some((found, expected)) = parts else {
         return message.to_owned();
+    };
+    let kind = found.split(VALUE_QUOTES).next().unwrap_or_default();
+    format!("{}{EXPECTED}{expected}", kind.trim_end())
+}
+
+/// A TOML error in `text` as its position and reason. The parsers' own text quotes the line or
+/// the value, which can be a MAC address or a receiver's address, and these texts end up in
+/// logs.
+pub fn toml_problem(text: &str, message: &str, span: Option<Range<usize>>) -> String {
+    let message = without_value(message);
+    let Some(before) = span.and_then(|span| text.get(..span.start)) else {
+        return message;
     };
     let line = before.matches('\n').count() + 1;
     let column = before

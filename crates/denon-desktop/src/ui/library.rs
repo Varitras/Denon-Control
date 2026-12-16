@@ -178,7 +178,7 @@ fn list(
     language: Language,
     response: &mut LibraryResponse,
 ) {
-    if page.items.is_empty() {
+    if page.items.is_empty() && page.total == 0 {
         ui.label(tr(language, Text::LibraryEmpty));
         return;
     }

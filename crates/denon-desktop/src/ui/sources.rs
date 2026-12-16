@@ -139,7 +139,9 @@ fn entries(
     else {
         return;
     };
-    if view.state() == ReadState::Read && entries.is_empty() {
+    // A page can hold only entries that neither open nor play, with usable ones after it.
+    let nothing_there = entries.is_empty() && *remaining == 0;
+    if view.state() == ReadState::Read && nothing_there {
         let empty = match view {
             SourcesView::Search { .. } => Text::SourcesNoHits,
             _ => Text::SourcesNoEntries,

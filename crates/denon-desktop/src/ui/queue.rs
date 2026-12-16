@@ -51,7 +51,7 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut 
             return;
         }
         if view.loaded == 0 {
-            ui.label(tr(language, Text::QueueEmpty));
+            without_rows(ui, &view, loading, language, actions);
             return;
         }
         if view.stale {
@@ -59,6 +59,26 @@ pub fn show(ui: &mut Ui, model: &DeviceModel, language: Language, actions: &mut 
         }
         list(ui, model, &view, loading, language, actions);
     });
+}
+
+/// The entries read so far may all have come without their qid; the queue is empty only when
+/// nothing follows them.
+fn without_rows(
+    ui: &mut Ui,
+    view: &QueueView,
+    loading: bool,
+    language: Language,
+    actions: &mut Vec<Action>,
+) {
+    let more_follows = view.count > 0 && (view.can_load_more || loading);
+    if !more_follows {
+        ui.label(tr(language, Text::QueueEmpty));
+        return;
+    }
+    ui.label(tr(language, Text::LibraryReading));
+    if !loading {
+        actions.push(Action::ExtendQueue);
+    }
 }
 
 /// Only on request: reading again automatically could repeat a refusal every frame.

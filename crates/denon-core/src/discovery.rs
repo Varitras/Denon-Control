@@ -34,7 +34,7 @@ const DATAGRAM_CAPACITY: usize = 1500;
 /// A confirmed Denon AV receiver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundReceiver {
-    /// The HEOS player name when known, else the model.
+    /// The HEOS player name when known and not blank, else the model.
     pub name: String,
     pub model: String,
     pub host: String,
@@ -131,7 +131,9 @@ fn receiver_named_by(players: &[HeosPlayer], host: String, confirmed: Confirmed)
     let name = players
         .iter()
         .find(|player| same_host(&player.ip, &host))
-        .map_or_else(|| model.clone(), |player| flattened(&player.name));
+        .map(|player| flattened(&player.name))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| model.clone());
     FoundReceiver {
         name,
         model,
@@ -141,13 +143,13 @@ fn receiver_named_by(players: &[HeosPlayer], host: String, confirmed: Confirmed)
 }
 
 /// The player name becomes the name of a config entry: control characters from the receiver
-/// (a line break, an escape) are turned into single spaces.
+/// (a line break, an escape) are turned into single spaces, and spaces around it go.
 fn flattened(name: &str) -> String {
     let words: Vec<&str> = name
         .split(char::is_control)
         .filter(|word| !word.is_empty())
         .collect();
-    words.join(" ")
+    words.join(" ").trim().to_owned()
 }
 
 /// HEOS reports IP addresses; a player whose `ip` is anything else is not looked up, so no
@@ -237,12 +239,12 @@ async fn search_from(
     let socket = match UdpSocket::bind((source, 0)).await {
         Ok(socket) => socket,
         Err(error) => {
-            tracing::warn!(%source, %error, "SSDP socket unavailable");
+            tracing::warn!(%error, "SSDP socket unavailable");
             return None;
         }
     };
     if let Err(error) = socket.send_to(SEARCH_REQUEST.as_bytes(), target).await {
-        tracing::warn!(%source, %error, "SSDP search not sent");
+        tracing::warn!(%error, "SSDP search not sent");
         return None;
     }
     let deadline = Instant::now() + wait;
