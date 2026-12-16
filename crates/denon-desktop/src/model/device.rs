@@ -1643,8 +1643,8 @@ impl DeviceModel {
         }
     }
 
-    /// Whether the throttle holds the action back. A step sent now makes an older waiting
-    /// volume of that zone obsolete.
+    /// Whether the throttle holds the action back. A step or a quick select sent now makes an
+    /// older waiting volume of that zone obsolete.
     fn throttle_defers(&mut self, action: &Action, now: f64) -> bool {
         match action {
             Action::SetVolume { zone, decibels } => self
@@ -1653,11 +1653,18 @@ impl DeviceModel {
                 .or_default()
                 .offer(now, *decibels)
                 .is_none(),
-            Action::StepVolume { zone, .. } => {
-                self.throttles.entry(*zone).or_default().discard_waiting();
+            _ => {
+                let overtaken = match action {
+                    Action::StepVolume { zone, .. } => Some(*zone),
+                    Action::QuickSelect(_) => Some(Zone::Main),
+                    Action::Zone2QuickSelect(_) => Some(Zone::Zone2),
+                    _ => None,
+                };
+                if let Some(throttle) = overtaken.and_then(|zone| self.throttles.get_mut(&zone)) {
+                    throttle.discard_waiting();
+                }
                 false
             }
-            _ => false,
         }
     }
 
