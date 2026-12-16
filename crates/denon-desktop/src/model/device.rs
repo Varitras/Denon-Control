@@ -4918,6 +4918,93 @@ mod tests {
         assert_eq!(plan(&model, id, true), UndoPlan::Send(vec![back]));
     }
 
+    /// A speaker setup read in which the receiver left `unanswered` out.
+    fn speaker_read_without(unanswered: QueryTarget) -> SpeakerSetupDetails {
+        let SpeakerSetupDetails::Read(mut read) = speaker_read() else {
+            panic!("a read");
+        };
+        read.answered.retain(|list| *list != unanswered);
+        SpeakerSetupDetails::Read(read)
+    }
+
+    fn newest_undo(model: &DeviceModel) -> Change {
+        let entry = entries(model)[0];
+        assert!(matches!(entry.kind, EntryKind::Undo { .. }), "{entry:?}");
+        entry.changes[0].clone()
+    }
+
+    /// The level had changed outside the app, the read did not tell it, and the undo was sent all
+    /// the same. Its own entry then offered to put back the value the app still remembered.
+    #[test]
+    fn an_undo_made_without_knowing_the_speaker_value_has_no_way_back() {
+        let channel = denon_core::KnownChannel::Center;
+        let to = |decibels| Action::SpeakerLevel { channel, decibels };
+        let levels = QueryTarget::SpeakerSetup(denon_core::SpeakerSetupKind::Levels);
+        let mut model = online_model();
+        read_speaker_setup(&mut model, speaker_read());
+        hold_speaker_value(&mut model, &to(0.0));
+        let request = send(&mut model, &to(1.0), 1.0);
+        hold_speaker_value(&mut model, &to(1.0));
+        model.on_result(request, Ok(()));
+        let entry = entries(&model)[0].id;
+
+        read_speaker_setup(&mut model, speaker_read_without(levels));
+        let UndoPlan::Ask { actions, .. } = plan(&model, entry, true) else {
+            panic!("an unknown value is asked about");
+        };
+        let request = start(&mut model, entry, actions);
+        hold_speaker_value(&mut model, &to(0.0));
+        model.on_result(request, Ok(()));
+        read_speaker_setup(&mut model, speaker_read());
+        assert_eq!(newest_undo(&model).before, None);
+        let undo = entries(&model)[0].id;
+        assert_eq!(
+            plan(&model, undo, true),
+            UndoPlan::Blocked(Text::HistoryReasonUnknown)
+        );
+    }
+
+    /// The same for the input fields, undone and set directly.
+    #[test]
+    fn an_input_value_the_read_left_out_is_no_value_to_go_back_to() {
+        let mut model = online_model();
+        answer_source_setup_read(&mut model);
+        apply_inputs(&mut model, [false; 3]);
+        let known = entries(&model)[0];
+        assert!(known.changes.iter().all(|change| change.before.is_some()));
+        let entry = known.id;
+
+        let mut answered = denon_core::SOURCE_SETUP_LISTS.to_vec();
+        answered.retain(|list| *list != QueryTarget::SourceLevels);
+        let read = model.start_input_setup_read();
+        let partly = InputSetupRead {
+            page: None,
+            answered,
+        };
+        model.answer_input_setup_read(read, InputSetupDetails::Read(partly));
+        let UndoPlan::Ask { actions, .. } = plan(&model, entry, true) else {
+            panic!("an unknown value is asked about");
+        };
+        let mut request = Some(start(&mut model, entry, actions));
+        while let Some(sent) = request {
+            model.on_result(sent, Ok(()));
+            request = model.next_undo(6.0, CLOCK, false).map(|(next, _)| next);
+        }
+        let undo = entries(&model)[0];
+        assert!(matches!(undo.kind, EntryKind::Undo { .. }), "{undo:?}");
+        assert_eq!(undo.changes.len(), INPUTS_APPLIED.len());
+        for change in &undo.changes {
+            assert_eq!(
+                (&change.before, &change.restore),
+                (&None, &Restore::Unknown)
+            );
+        }
+
+        let direct = inputs_set_to(5, &[KnownSource::BluRay]).remove(0);
+        confirm(&mut model, &direct, 20.0);
+        assert_eq!(entries(&model)[0].changes[0].before, None);
+    }
+
     const OTHER_SPEAKER_SETUP: &str = "Another speaker preset or distance unit is active now";
 
     /// Each kind of speaker setup change as the value before it, the value after it and another
