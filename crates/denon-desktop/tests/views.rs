@@ -13133,7 +13133,7 @@ fn overview_search_shows_the_hits_and_marks_the_areas() {
     type_into_search(&mut harness, "LIMIT");
     assert!(harness.query_by_label("Limit").is_some());
     assert!(harness.query_by_label("Power On Level").is_none());
-    for entry in ["Audio, 1 matches", "Video, 0 matches"] {
+    for entry in ["Audio, 1 match", "Video, 0 matches"] {
         let found = harness.query_by_role_and_label(Role::Tab, entry);
         assert!(found.is_some(), "{entry}");
     }
@@ -13143,6 +13143,48 @@ fn overview_search_shows_the_hits_and_marks_the_areas() {
             .query_by_label(english(Text::OverviewNothingFound))
             .is_some()
     );
+}
+
+/// A screen reader reads one cell at a time, without the headings beside and above it.
+#[test]
+fn overview_cells_name_their_row_and_column() {
+    let preset = |title: &str, connection: &str| OverviewGroup {
+        title: title.to_owned(),
+        value_headings: vec!["Setup".to_owned(), "Connection".to_owned()],
+        entries: vec![OverviewEntry {
+            label: "Front".to_owned(),
+            indentation: 0,
+            values: vec!["Yes".to_owned(), connection.to_owned()],
+        }],
+        groups: Vec::new(),
+    };
+    let layout = OverviewGroup {
+        groups: vec![preset("Preset 1", "Pre-out"), preset("Preset 2", "---")],
+        ..overview_group("Layout", &[])
+    };
+    let mut model = living_room();
+    let first = model.setup_overview.start(true).expect("the first page");
+    let area = OverviewGroup {
+        groups: vec![layout],
+        ..overview_group("Area", &[])
+    };
+    let page = OverviewPage { groups: vec![area] };
+    let second = model.setup_overview.answer(first, Ok(page), true);
+    let levels = overview_page(OverviewArea::Speakers);
+    model
+        .setup_overview
+        .answer(second.expect("the second page"), Ok(levels), true);
+    let mut harness = overview_harness(model);
+    for cell in [
+        "Front, Preset 1, Connection: Pre-out",
+        "Front, Preset 2, Setup: Yes",
+        "Front, Preset 2, Connection: –",
+    ] {
+        assert!(harness.query_by_label(cell).is_some(), "{cell}");
+    }
+    choose_section(&mut harness, "Video");
+    let level = "Subwoofer, Speaker preset 3: +3.0 dB";
+    assert!(harness.query_by_label(level).is_some());
 }
 
 #[test]

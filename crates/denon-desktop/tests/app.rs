@@ -1984,7 +1984,8 @@ async fn the_overview_shows_every_setup_value_of_the_receiver() {
         .get_by_role_and_label(Role::Tab, "Speakers")
         .click();
     running.harness.run_steps(SETTLE_FRAMES);
-    assert!(running.harness.query_by_label("Vollbereich").is_some());
+    let crossover = "Front, LS-Konfig.-Preset 2: Vollbereich";
+    assert!(running.harness.query_by_label(crossover).is_some());
 
     running.harness.key_press(Key::Escape);
     running.harness.run_steps(SETTLE_FRAMES);
