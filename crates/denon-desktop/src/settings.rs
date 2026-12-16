@@ -195,7 +195,8 @@ fn changed_keys<'a>(before: &'a Table, now: &'a Table) -> BTreeSet<&'a String> {
 
 /// Puts the change of entry `key` from `was` to `is` into `stored`: into the single values of a
 /// stored table, `levels` tables deep, otherwise as a whole value or a removal. Empty tables are
-/// not written, so one that is missing before or after the change counts as empty.
+/// not written, so one that is missing before or after the change counts as empty, and so does
+/// one missing in the file: another window may have taken its last value back meanwhile.
 fn merge_entry(
     stored: &mut Table,
     key: &str,
@@ -207,10 +208,13 @@ fn merge_entry(
     let tables = (
         was.map_or(Some(&empty), Value::as_table),
         is.map_or(Some(&empty), Value::as_table),
-        stored.get_mut(key).and_then(Value::as_table_mut),
     );
+    let was_missing = !stored.contains_key(key);
     if levels > 0
-        && let (Some(was), Some(now), Some(inner_stored)) = tables
+        && let (Some(was), Some(now)) = tables
+        && let Value::Table(inner_stored) = stored
+            .entry(key)
+            .or_insert_with(|| Value::Table(Table::new()))
     {
         for inner in changed_keys(was, now) {
             merge_entry(
@@ -221,7 +225,7 @@ fn merge_entry(
                 levels - 1,
             );
         }
-        let emptied = is.is_none() && inner_stored.is_empty();
+        let emptied = inner_stored.is_empty() && (is.is_none() || was_missing);
         if emptied {
             stored.remove(key);
         }
