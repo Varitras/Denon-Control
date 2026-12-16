@@ -3,7 +3,7 @@
 
 use eframe::egui::{
     self, Align, Button, ComboBox, Frame, InnerResponse, Layout, Margin, PopupCloseBehavior, Rect,
-    Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo,
+    Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo,
 };
 
 use super::customise::HIDDEN_OPACITY;
@@ -25,16 +25,21 @@ const CHIP_OUTLINE_WIDTH: f32 = 2.0 * (CHIP_MARGIN_X as f32 + CHIP_STROKE);
 const CARD_TITLE_GAP: f32 = 4.5;
 const SECTION_LABEL_SIZE: f32 = 11.5;
 const STATUS_DOT_DIAMETER: f32 = 9.0;
-const TOGGLE_SIZE: Vec2 = Vec2::new(34.0, 18.0);
+pub const TOGGLE_SIZE: Vec2 = Vec2::new(34.0, 18.0);
 const TOGGLE_KNOB_INSET: f32 = 2.0;
 const DISABLED_OVERLAY: f32 = 0.5;
 const FOCUS_RING_GAP: f32 = 1.0;
 const FOCUS_RING_WIDTH: f32 = 2.0;
+const JOINED_CHOICE_PADDING: Vec2 = Vec2::new(9.0, 1.0);
+const JOINED_CHOICE_GAP: f32 = 2.0;
+const JOINED_CHOICE_INSET: f32 = 2.0;
+const JOINED_CHOICE_STROKE: f32 = 1.0;
+const JOINED_CHOICE_RADIUS: f32 = 4.0;
 const STEPPER_VALUE_MINIMUM_WIDTH: f32 = 72.0;
 /// A row symbol is a little larger than the 13 point text: Tabler draws inside padding on a
 /// thin stroke, so at the text's size it looked small beside it.
 pub(crate) const ROW_ICON_SIZE: f32 = 15.0;
-const ROW_ICON_WIDTH: f32 = 18.0;
+pub const ROW_ICON_WIDTH: f32 = 18.0;
 /// The chosen tab's accent line.
 const TAB_UNDERLINE_HEIGHT: f32 = 2.0;
 /// Type size of a card's main reading; at twice the body text it looked too big beside the rows.
@@ -43,6 +48,7 @@ const NOTICE_MARKER: &str = "·";
 const PENDING_MARKER: &str = "…";
 pub(crate) const MINUS: &str = "−";
 pub(crate) const PLUS: &str = "+";
+/// A drop-down is this wide, less where its card has no room for that.
 pub const COMBO_WIDTH: f32 = 170.0;
 
 /// Shown where the receiver has not reported a value yet.
@@ -313,7 +319,12 @@ pub fn value_rows_marked(ui: &mut Ui, rows: &[(RowLabel, &str, bool)]) -> Vec<Re
         .collect()
 }
 
-fn text_width(ui: &Ui, text: RichText) -> f32 {
+fn button_width(ui: &Ui, text: &str) -> f32 {
+    let width = text_width(ui, RichText::new(text)) + 2.0 * ui.spacing().button_padding.x;
+    width.max(ui.spacing().interact_size.x)
+}
+
+pub(crate) fn text_width(ui: &Ui, text: RichText) -> f32 {
     egui::WidgetText::from(text)
         .into_galley(
             ui,
@@ -400,16 +411,21 @@ pub fn combo_row_with<'a, R>(
     let label = label.into();
     let selected_text = selected_text.into();
     let spoken = icons::without_symbols(selected_text.text());
+    let row_width = ui.available_width();
     ui.horizontal(|ui| {
         let label_response = row_label(ui, label);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let room = control_room(ui);
+            let width = row_control_width(row_width).min(room);
             let picked = ui
                 .add_enabled_ui(!pending, |ui| {
+                    ui.set_max_width(room);
                     // egui's default height (about 200 points) hid the last of eleven sources below
                     // a scroll bar shown only on hover; the window height lets a list show whole.
                     let combo = ComboBox::from_id_salt(id_salt)
                         .close_behavior(close)
-                        .width(COMBO_WIDTH)
+                        .width(width)
+                        .truncate()
                         .height(ui.ctx().content_rect().height())
                         .selected_text(selected_text)
                         .show_ui(ui, add_choices);
@@ -495,12 +511,7 @@ pub fn limited_stepper_row<'a>(
             down: enabled && can_step.down,
             up: enabled && can_step.up,
         };
-        let response = stepper_within(
-            ui,
-            RichText::new(value_text).monospace(),
-            ui.spacing().interact_size.y,
-            limits,
-        );
+        let response = limited_stepper(ui, value_text, limits);
         pending_slot(ui, pending);
         response
     })
@@ -525,9 +536,14 @@ impl<T> From<&Neighbours<T>> for StepperLimits {
 /// Minus, value and plus. It only reports clicks; the caller sends and the value shown stays
 /// whatever the receiver last reported.
 pub fn stepper(ui: &mut Ui, value_text: &str, enabled: bool) -> StepperResponse {
+    limited_stepper(ui, value_text, both_ways(enabled))
+}
+
+/// [`stepper`] with each end enabled on its own.
+pub fn limited_stepper(ui: &mut Ui, value_text: &str, limits: StepperLimits) -> StepperResponse {
     let value = RichText::new(value_text).monospace();
     let height = ui.spacing().interact_size.y;
-    stepper_within(ui, value, height, both_ways(enabled))
+    stepper_within(ui, value, height, limits)
 }
 
 /// [`stepper`] with the value in large type and in `colour`, for the one reading a card is opened
@@ -585,6 +601,10 @@ fn stepper_within(
     // A plain `horizontal` row starts as tall as a button and centres on that; the full height up
     // front centres the buttons on a taller value.
     let row = egui::vec2(ui.available_width(), height);
+    // In a narrow card the value gives up the room around it before the stepper meets its label.
+    let buttons = button_width(ui, MINUS) + button_width(ui, PLUS);
+    let gaps = 2.0 * ui.spacing().item_spacing.x;
+    let value_width = (control_room(ui) - buttons - gaps).min(STEPPER_VALUE_MINIMUM_WIDTH);
     ui.allocate_ui_with_layout(row, layout, |ui| {
         let mut response = StepperResponse::default();
         for part in parts {
@@ -594,8 +614,8 @@ fn stepper_within(
                 }
                 StepperPart::Value => {
                     ui.add_sized(
-                        [STEPPER_VALUE_MINIMUM_WIDTH, height],
-                        egui::Label::new(value.clone()),
+                        [value_width.max(0.0), height],
+                        egui::Label::new(value.clone()).extend(),
                     );
                 }
                 StepperPart::Plus => {
@@ -604,6 +624,65 @@ fn stepper_within(
             }
         }
         response
+    })
+    .inner
+}
+
+/// Choices joined in one frame, so the ones not chosen read as choices before they are hovered;
+/// the chosen one is filled with the accent. `name` names the group for a screen reader. Returns
+/// the choice clicked.
+pub fn joined_choice<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    name: &str,
+    current: T,
+    choices: &[(T, &str)],
+) -> Option<T> {
+    let tokens = Tokens::get(ui.ctx());
+    let inset = JOINED_CHOICE_INSET + JOINED_CHOICE_STROKE;
+    let words: f32 = choices
+        .iter()
+        .map(|(_, text)| text_width(ui, RichText::new(*text)) + 2.0 * JOINED_CHOICE_PADDING.x)
+        .sum();
+    let gaps = (choices.len().max(1) - 1) as f32 * JOINED_CHOICE_GAP;
+    let height = ui.text_style_height(&egui::TextStyle::Button) + 2.0 * JOINED_CHOICE_PADDING.y;
+    let size = Vec2::new(words + gaps, height) + Vec2::splat(2.0 * inset);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect(
+        rect,
+        JOINED_CHOICE_RADIUS,
+        tokens.field,
+        Stroke::new(JOINED_CHOICE_STROKE, tokens.field_border),
+        StrokeKind::Inside,
+    );
+    // Laid out left to right whatever the row's layout, so Tab walks the choices as they read.
+    let group = UiBuilder::new()
+        .max_rect(rect.shrink(inset))
+        .layout(Layout::left_to_right(Align::Center))
+        .accessibility_role(Role::RadioGroup)
+        .accessibility_label(name);
+    ui.scope_builder(group, |ui| {
+        ui.spacing_mut().item_spacing.x = JOINED_CHOICE_GAP;
+        ui.spacing_mut().button_padding = JOINED_CHOICE_PADDING;
+        ui.spacing_mut().interact_size.y = height;
+        let mut picked = None;
+        for (choice, text) in choices {
+            let chosen = *choice == current;
+            let colour = if chosen {
+                tokens.accent_text
+            } else {
+                tokens.text_dim
+            };
+            let button = Button::selectable(chosen, RichText::new(*text).color(colour))
+                .wrap_mode(egui::TextWrapMode::Extend);
+            let response = ui.add(button);
+            if response.has_focus() {
+                focus_ring(ui, response.rect, f32::from(RADIUS_SMALL));
+            }
+            if response.clicked() {
+                picked = Some(*choice);
+            }
+        }
+        picked
     })
     .inner
 }
@@ -781,6 +860,18 @@ pub fn pending_slot(ui: &mut Ui, pending: bool) {
     let tokens = Tokens::get(ui.ctx());
     let marker = egui::Label::new(RichText::new(PENDING_MARKER).color(tokens.accent_foreground()));
     ui.add_visible(pending, marker);
+}
+
+/// How wide the drop-down or slots of a row of `row_width` are: [`COMBO_WIDTH`], in a narrow card
+/// half the row, the same in every row so they still line up.
+pub fn row_control_width(row_width: f32) -> f32 {
+    COMBO_WIDTH.min(row_width / 2.0)
+}
+
+/// The width left for a row's control once the label and the pending marker have theirs.
+pub fn control_room(ui: &Ui) -> f32 {
+    let marker = text_width(ui, RichText::new(PENDING_MARKER)) + ui.spacing().item_spacing.x;
+    (ui.available_width() - marker).max(0.0)
 }
 
 /// Space above a notice inside a dialog.

@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use denon_core::{InputDefaults, KnownSource, LibrarySection};
-use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers, Theme, Ui};
+use eframe::egui::{Context, Key, KeyboardShortcut, Modifiers, Popup, Theme, Ui};
 
 use crate::appearance::{ThemeChoice, clamped_zoom, percent_of};
 use crate::model::action::{Action, Origin, Request, UndoRequest};
@@ -44,9 +44,10 @@ use crate::settings::{
     DesktopState, RECEIVER_NAMES_BY_DEFAULT, SavedWindow, StartTab, load_state, store_changes,
 };
 use crate::text::{Language, Text, hdmi_change_question, tr};
+use crate::ui::add_parts::{self, AddPlace, ChooserPlace};
 use crate::ui::customise::{CustomRequest, Edit};
 use crate::ui::device_dialog::DialogKind;
-use crate::ui::header::{self, Answer, CustomiseButtons, HeaderRequest};
+use crate::ui::header::{self, AddButton, Answer, CustomiseButtons, HeaderRequest};
 use crate::ui::history::HistoryAnswer;
 use crate::ui::remote::{self, RemoteView};
 use crate::ui::setup_overview::OverviewWindow;
@@ -67,6 +68,10 @@ pub struct Dashboard {
     window: Option<SavedWindow>,
     /// The edit mode for hiding parts of the dashboard; not remembered between runs.
     customising: bool,
+    /// The chooser of parts to add is open, where the window has no room for the panel.
+    adding: bool,
+    /// The chooser opened this frame and takes the keyboard.
+    adding_opened: bool,
     /// The tab stored in the state file: a hidden tab looked at while customising never is, and
     /// a tab picked while customising is remembered when the edit mode ends.
     remembered_tab: DashboardTab,
@@ -285,6 +290,8 @@ impl Dashboard {
             customisations: stored.customisations,
             window: stored.window,
             customising: false,
+            adding: false,
+            adding_opened: false,
             remembered_tab: stored.dashboard_tab.unwrap_or_default(),
             settle_pending: true,
             picked_while_customising: false,
@@ -341,7 +348,9 @@ impl Dashboard {
     pub fn show(&mut self, ui: &mut Ui, devices: &[DeviceModel]) -> Vec<Request> {
         self.apply_appearance(ui.ctx());
         self.selected = self.selected.min(devices.len().saturating_sub(1));
-        let header_buttons = self.customise_buttons(devices);
+        self.stop_adding_on_escape(ui.ctx());
+        let panel_width = layout::panel_width(ui);
+        let header_buttons = self.customise_buttons(devices, panel_width);
         if let Some(request) = header::show(ui, devices, self.selected, &self.view, header_buttons)
         {
             self.handle(request, devices);
@@ -353,7 +362,8 @@ impl Dashboard {
         self.plan_held_undos(devices);
         // After the header: a receiver switch there already draws the new receiver's own view.
         let model_key = devices.get(self.selected).and_then(reported_model);
-        let customise = self.customise_buttons(devices);
+        let customise = self.customise_buttons(devices, panel_width);
+        let adding = self.add_place(ui.ctx(), customise.editing, panel_width);
         let Some(model) = devices.get(self.selected) else {
             return Vec::new();
         };
@@ -369,10 +379,14 @@ impl Dashboard {
             customise.editing,
             self.view.language,
         );
+        edit.adding = adding;
         let picked = layout::show(ui, model, &self.view, &mut edit, &mut actions);
         let requests = edit.requests;
         let spread = edit.spread;
         let three_columns = edit.three_columns;
+        if edit.stop_adding {
+            self.stop_adding(ui.ctx());
+        }
         if let Some(tab) = picked {
             self.pick_tab(tab);
         }
@@ -562,6 +576,10 @@ impl Dashboard {
             HeaderRequest::RemoveDevice => self.dialog_requested = Some(DialogKind::Remove),
             HeaderRequest::Customise(true) => self.customising = true,
             HeaderRequest::Customise(false) => self.finish_editing(devices),
+            HeaderRequest::AddParts(open) => {
+                self.adding = open;
+                self.adding_opened = open;
+            }
             HeaderRequest::AskCustomiseDefault => {
                 self.confirming_default = devices.get(self.selected).and_then(reported_model);
             }
@@ -601,8 +619,55 @@ impl Dashboard {
         self.settle_tab(model, &key);
     }
 
+    /// How parts are added now: in the panel where it has room, else in the chooser while that is
+    /// open. Leaving the edit mode, a lost model and room for the panel close the chooser.
+    fn add_place(&mut self, ctx: &Context, editing: bool, panel_width: Option<f32>) -> AddPlace {
+        self.adding &= editing && panel_width.is_none();
+        let opened = std::mem::take(&mut self.adding_opened);
+        if !editing {
+            add_parts::forget_search(ctx);
+            return AddPlace::Nowhere;
+        }
+        if let Some(width) = panel_width {
+            return AddPlace::Panel(width);
+        }
+        AddButton::last_drawn(ctx)
+            .filter(|_| self.adding)
+            .map_or(AddPlace::Nowhere, |button| {
+                AddPlace::Chooser(ChooserPlace {
+                    button: button.rect,
+                    opened,
+                })
+            })
+    }
+
+    /// Closes the chooser; the keyboard goes back to the button that opened it.
+    fn stop_adding(&mut self, ctx: &Context) {
+        self.adding = false;
+        if let Some(button) = AddButton::last_drawn(ctx) {
+            ctx.memory_mut(|memory| memory.request_focus(button.id));
+        }
+    }
+
+    /// Asked before anything is drawn: a menu or dialog open then takes the key for itself, and
+    /// once it has closed on it nothing tells that it was there.
+    fn stop_adding_on_escape(&mut self, ctx: &Context) {
+        let covered =
+            Popup::is_any_open(ctx) || ctx.memory(|memory| memory.top_modal_layer().is_some());
+        if !self.adding || covered {
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.stop_adding(ctx);
+        }
+    }
+
     /// The header's Customise state for the shown receiver.
-    fn customise_buttons(&self, devices: &[DeviceModel]) -> CustomiseButtons {
+    fn customise_buttons(
+        &self,
+        devices: &[DeviceModel],
+        panel_width: Option<f32>,
+    ) -> CustomiseButtons {
         let available = devices
             .get(self.selected)
             .and_then(reported_model)
@@ -610,6 +675,7 @@ impl Dashboard {
         CustomiseButtons {
             available,
             editing: self.customising && available,
+            adding: panel_width.is_none().then_some(self.adding),
         }
     }
 

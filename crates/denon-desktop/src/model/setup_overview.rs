@@ -131,7 +131,9 @@ impl SetupOverview {
         if read.round != self.round {
             return None;
         }
-        let nothing_read = !self.pages.iter().any(|page| page.state == PageState::Read);
+        let is_answered =
+            |page: &AreaPage| matches!(page.state, PageState::Read | PageState::Failed);
+        let nothing_answered = !self.pages.iter().any(is_answered);
         let page = self.pages.iter_mut().find(|page| page.area == read.area)?;
         match result {
             Ok(content) => {
@@ -142,7 +144,7 @@ impl SetupOverview {
             Err(_) if !can_read => page.state = PageState::NotRead,
             // Without one answer so far, Web Control was not found or does not answer: each
             // further page would wait for its time limit for nothing.
-            Err(Error::Connection(_)) if nothing_read => {
+            Err(Error::Connection(_)) if nothing_answered => {
                 page.state = PageState::NotRead;
                 self.web_control_unreachable = true;
                 return None;
@@ -342,6 +344,17 @@ mod tests {
         let (mut overview, read) = read_until(OverviewArea::Audio);
         let next = overview.answer(read, Err(missing()), true);
         assert_eq!(next.map(|read| read.area), Some(OverviewArea::Video));
+        assert!(!overview.web_control_unreachable());
+    }
+
+    /// Web Control answered, if only to say that it lacks the page: a later page that takes too
+    /// long does not make it unreachable.
+    #[test]
+    fn a_page_without_an_answer_after_a_missing_one_does_not_stop_the_reads() {
+        let (mut overview, read) = read_until(OverviewArea::Audio);
+        let read = overview.answer(read, Err(missing()), true).expect("video");
+        let next = overview.answer(read, Err(unreachable()), true);
+        assert_eq!(next.map(|read| read.area), Some(OverviewArea::Inputs));
         assert!(!overview.web_control_unreachable());
     }
 
