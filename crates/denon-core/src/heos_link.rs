@@ -416,7 +416,7 @@ pub(crate) fn require_favourite_in_place(
 
 #[cfg(test)]
 mod tests {
-    use denon_protocol::PlaybackCommand;
+    use denon_protocol::{PlaybackCommand, QUEUE_PAGE_SIZE};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
 
@@ -506,5 +506,19 @@ mod tests {
         let mut link = HeosLink::connect("127.0.0.1", port).await.expect("connect");
         link.find_own_player("127.0.0.1").await.expect("own player");
         assert_eq!(link.send_playback(PlaybackCommand::Pause).await, Ok(()));
+    }
+
+    /// Appended as the second page, a repeated first one showed a full queue whose second half
+    /// was missing.
+    #[tokio::test]
+    async fn a_queue_page_from_another_place_than_asked_is_refused() {
+        let first_page = r#"{"heos":{"command":"player/get_queue","result":"success","message":"pid=1&range=0,49&returned=1&count=51"},"payload":[{"song":"A","qid":1}]}"#;
+        let port = peer(first_page).await;
+        let mut link = HeosLink::connect("127.0.0.1", port).await.expect("connect");
+        link.find_own_player("127.0.0.1").await.expect("own player");
+        let first = link.queue_page(0).await;
+        assert!(first.is_ok(), "{first:?}");
+        let second = link.queue_page(QUEUE_PAGE_SIZE).await;
+        assert!(matches!(second, Err(Error::Malformed(_))), "{second:?}");
     }
 }

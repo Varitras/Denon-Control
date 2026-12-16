@@ -58,6 +58,9 @@ const REMOVE_FAVOURITE_OPTION: &str = "20";
 const UNDER_PROCESS: &str = "command under process";
 /// Measured 2026-12-06: `player_queue_changed` followed the reply after 19-56 ms.
 const QUEUE_EDIT_DELAY: Duration = Duration::from_millis(50);
+/// Measured 2026-12-15: `player_queue_changed` followed the replies to `add_to_queue`,
+/// `play_preset` and `play_stream` after 22 ms.
+const PLAY_QUEUE_EVENT_DELAY: Duration = Duration::from_millis(22);
 const QUEUE_EDIT_COMMANDS: [&str; 5] = [
     PLAY_QUEUE_COMMAND,
     REMOVE_FROM_QUEUE_COMMAND,
@@ -98,7 +101,7 @@ struct PlayerModel {
     edits_after_reply: bool,
     /// The edit of the request just answered, applied once the reply has gone out.
     deferred_edit: Option<QueueEdit>,
-    /// While unset, queue edits raise no `player_queue_changed`.
+    /// While unset, queue edits and playing music raise no `player_queue_changed`.
     queue_events: bool,
 }
 
@@ -186,6 +189,8 @@ impl PlayerModel {
 struct Answer {
     reply: String,
     events: Vec<String>,
+    /// Sent `PLAY_QUEUE_EVENT_DELAY` after the reply.
+    queue_event: Option<String>,
 }
 
 impl Answer {
@@ -193,6 +198,15 @@ impl Answer {
         Self {
             reply,
             events: Vec::new(),
+            queue_event: None,
+        }
+    }
+
+    fn with_events(reply: String, events: Vec<String>) -> Self {
+        Self {
+            reply,
+            events,
+            queue_event: None,
         }
     }
 }
@@ -357,6 +371,13 @@ impl HeosSide {
                 side.subscribers
                     .broadcast(format!("{event}{LINE_END}").as_bytes());
             }
+            if let Some(event) = answer.queue_event {
+                let side = Arc::clone(&side);
+                tokio::spawn(async move {
+                    tokio::time::sleep(PLAY_QUEUE_EVENT_DELAY).await;
+                    side.inject_event(&event);
+                });
+            }
             if let Some(edit) = deferred_edit {
                 tokio::spawn(async move {
                     tokio::time::sleep(QUEUE_EDIT_DELAY).await;
@@ -506,13 +527,13 @@ impl HeosSide {
             }
         };
         player.state = reached;
-        Answer {
-            reply: status_line(SET_PLAY_STATE_COMMAND, SUCCESS, query),
-            events: vec![
+        Answer::with_events(
+            status_line(SET_PLAY_STATE_COMMAND, SUCCESS, query),
+            vec![
                 self.event(PLAY_STATE_CHANGED_EVENT, &format!("&{STATE_KEY}={reached}")),
                 self.event(NOW_PLAYING_CHANGED_EVENT, ""),
             ],
-        }
+        )
     }
 
     /// A station refuses next and accepts previous without effect (measured 2026-10-28); a queue
@@ -532,10 +553,10 @@ impl HeosSide {
         let moves = !player.is_station() && target.is_some();
         if moves && let Some(position) = target {
             player.play_queue_entry(position);
-            return Answer {
-                reply: status_line(command, SUCCESS, query),
-                events: vec![self.event(NOW_PLAYING_CHANGED_EVENT, "")],
-            };
+            return Answer::with_events(
+                status_line(command, SUCCESS, query),
+                vec![self.event(NOW_PLAYING_CHANGED_EVENT, "")],
+            );
         }
         if forward {
             return Answer::reply(status_line(command, FAILURE, SKIP_LIMIT));
@@ -564,10 +585,7 @@ impl HeosSide {
                 &format!("&{SHUFFLE_KEY}={shuffle}"),
             ));
         }
-        Answer {
-            reply: status_line(SET_PLAY_MODE_COMMAND, SUCCESS, query),
-            events,
-        }
+        Answer::with_events(status_line(SET_PLAY_MODE_COMMAND, SUCCESS, query), events)
     }
 
     /// Starting an item or changing the favourites; HEOS announces what plays next.
@@ -583,10 +601,12 @@ impl HeosSide {
         } else {
             Err(NOT_LOGGED_IN)
         };
+        let touches_queue = command != SET_SERVICE_OPTION_COMMAND && player.queue_events;
         match outcome {
             Ok(()) => Answer {
                 reply: status_line(command, SUCCESS, query),
                 events: vec![self.event(NOW_PLAYING_CHANGED_EVENT, "")],
+                queue_event: touches_queue.then(|| self.event(QUEUE_CHANGED_EVENT, "")),
             },
             Err(failure) => Answer::reply(status_line(command, FAILURE, failure)),
         }
@@ -717,10 +737,7 @@ impl HeosSide {
             player.deferred_edit = Some(edit);
             return Answer::reply(reply);
         }
-        Answer {
-            reply,
-            events: self.apply_queue_edit(player, edit),
-        }
+        Answer::with_events(reply, self.apply_queue_edit(player, edit))
     }
 
     /// Changes the queue as the X3800H did (2026-12-06): the playing track keeps playing and
@@ -1457,6 +1474,26 @@ mod tests {
         assert_eq!(media.song.as_deref(), Some("Song 1"));
         let queue = client.request("player/get_queue?pid=1&range=0,49").await;
         assert_eq!(heos_queue(&queue).expect("queue").count, 2);
+    }
+
+    /// Measured 2026-12-15 for all three commands.
+    #[tokio::test]
+    async fn playing_music_announces_a_changed_queue() {
+        for command in [
+            "browse/add_to_queue?pid=1&sid=-1000&cid=usb1/all&mid=usb1/all/t-1&aid=4",
+            "browse/play_stream?pid=1&sid=3&cid=tunein-trending&mid=s110052&name=CNBC",
+            "browse/play_preset?pid=1&preset=1",
+        ] {
+            let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+            let mut client = registered(&receiver).await;
+            let (reply, mut events) = exchange(&mut client, command).await;
+            assert_eq!(reply_result(&reply), &HeosResult::Success, "{command}");
+            events.extend(later_events(&mut client).await);
+            assert!(
+                own_events(&events).contains(&PlaybackEvent::QueueChanged),
+                "{command}"
+            );
+        }
     }
 
     #[tokio::test]
