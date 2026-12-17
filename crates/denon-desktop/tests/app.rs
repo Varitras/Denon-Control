@@ -1680,11 +1680,7 @@ async fn ctrl_z_says_why_the_newest_change_cannot_be_taken_back() {
         harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
         harness.run_steps(SETTLE_FRAMES);
     };
-    let waiting = english(Text::HistoryUndoWaiting);
-    press(&mut running);
-    running
-        .step_until(|harness| harness.query_by_label(waiting).is_none())
-        .await;
+    // At the first press: waiting for the new source's values would change nothing.
     press(&mut running);
     let reason = english(Text::HistoryReasonOtherSource);
     assert!(running.harness.query_by_label(reason).is_some());

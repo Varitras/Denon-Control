@@ -2163,6 +2163,18 @@ fn the_sound_mode_menu_is_greyed_while_the_source_is_switched() {
     assert!(!is_greyed(switching(living_room())));
 }
 
+/// Opened before the source changed, the list took a choice that was then dropped.
+#[test]
+fn an_open_sound_mode_menu_closes_when_the_source_is_switched() {
+    let mut harness = harness(vec![with_sound_mode_menu()], WIDE);
+    open_sound_mode_picker(&mut harness);
+    assert!(harness.query_by_label("Multi In + DSurr").is_some());
+    let source = Action::Source("TV".to_owned());
+    harness.state_mut().devices[0].submit(&source, Origin::Click, 0.0, CLOCK, false);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("Multi In + DSurr").is_none());
+}
+
 #[test]
 fn category_button_changes_list_without_command() {
     let mut harness = harness(vec![with_sound_mode_menu()], WIDE);

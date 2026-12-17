@@ -5321,6 +5321,24 @@ mod tests {
         }
     }
 
+    /// Back on the preset of the change, an undo only has to read the values first.
+    #[test]
+    fn the_note_about_another_preset_ends_back_on_the_preset() {
+        use denon_core::SpeakerPreset;
+        let [before, after, _] = &speaker_setup_changes()[0];
+        let mut model = online_model();
+        speaker_change_on(&mut model, Some(SpeakerPreset::One), before, after);
+        set_speaker_preset(&mut model, Some(SpeakerPreset::Two));
+        model.forget_speaker_setup();
+        let note = Notice::UndoBlocked(Text::HistoryReasonOtherSpeakerSetup);
+        model.note_undo(note.clone());
+        model.tick(2.0, false);
+        assert_eq!(model.notice(), Some(&note));
+        set_speaker_preset(&mut model, Some(SpeakerPreset::One));
+        model.tick(3.0, false);
+        assert_eq!(model.notice(), None);
+    }
+
     /// The second level of an undo of two is held when the preset switched while the first one
     /// went out.
     #[test]
@@ -7402,6 +7420,30 @@ mod tests {
         assert_eq!(entry.changes[0].before, None);
         assert_eq!(
             plan(&model, entry.id, true),
+            UndoPlan::Blocked(Text::HistoryReasonUnknown)
+        );
+    }
+
+    /// Passed over, the newest change left Ctrl+Z to the one before it: after a change of the
+    /// source and then of the upscaler it switched the source back.
+    #[test]
+    fn ctrl_z_stops_at_a_change_without_a_known_value_before() {
+        let mut model = online_model();
+        model.state.main.muted = Some(false);
+        let older = confirm(&mut model, &mute(Zone::Main), 0.5);
+        model.state.main.volume = Some(volume(-20.0));
+        let recall = send(&mut model, &Action::QuickSelect(1), 1.0);
+        let request = send(&mut model, &set_main_volume(-45.0), 1.5);
+        assert_eq!(model.newest_to_undo(), None, "still unanswered");
+        assert!(model.newest_undo_waits());
+        model.on_result(recall, Ok(()));
+        model.state.main.volume = Some(volume(-45.0));
+        model.on_result(request, Ok(()));
+        let newest = entries(&model)[0].id;
+        assert_ne!(newest, older);
+        assert_eq!(model.newest_to_undo(), Some(newest));
+        assert_eq!(
+            plan(&model, newest, false),
             UndoPlan::Blocked(Text::HistoryReasonUnknown)
         );
     }
