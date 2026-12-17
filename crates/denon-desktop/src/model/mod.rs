@@ -8,6 +8,7 @@ pub mod customisation;
 pub mod dashboard;
 pub mod device;
 pub mod device_details;
+pub mod dirac_heading;
 pub mod hdmi;
 pub mod history;
 pub mod history_values;

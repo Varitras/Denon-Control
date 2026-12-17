@@ -604,6 +604,7 @@ texts! {
     HistoryUndoAnyway => ("Trotzdem rückgängig machen", "Undo anyway"),
     HistoryUndoReading => ("Liest…", "Reading…"),
     HistoryUndoWaiting => ("Wartet auf den Receiver…", "Waiting for the receiver…"),
+    OverviewDiracSlot => ("Speicher", "Slot"),
     OverviewTitle => ("Alle Einstellungen", "All settings"),
     OverviewOpen => ("Alle Einstellungen…", "All settings…"),
     OverviewSearch => ("Name oder Wert suchen", "Search name or value"),
