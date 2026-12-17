@@ -30,7 +30,7 @@ use crate::model::customisation::{
     Customisation, can_hide, can_remove_copy, hides_home, hides_tab, reported_model, shown_layout,
 };
 use crate::model::dashboard::{DashboardTab, shown_tab};
-use crate::model::device::{DeviceModel, SpeakerSetupDetails};
+use crate::model::device::{DeviceModel, Notice, SpeakerSetupDetails};
 use crate::model::hdmi::{HdmiSettingKind, value_text};
 use crate::model::history::{DecidedValues, UndoPlan, UndoRead};
 use crate::model::inputs::InputWindow;
@@ -38,6 +38,7 @@ use crate::model::layout::{TabLayout, catalogue, dashboard_layout};
 use crate::model::library::LibraryQuestion;
 use crate::model::order::{back_into_card, move_part, place_part, to_other_column};
 use crate::model::remote::{self as remote_model, RemoteAvailability};
+use crate::model::setup_overview::OverviewScope;
 use crate::model::sources::SourcesRead;
 use crate::model::wide_moves::WideTab;
 use crate::settings::{
@@ -127,8 +128,8 @@ pub struct Dashboard {
     /// The device whose overview of every setup value is open.
     showing_overview: Option<String>,
     overview_window: OverviewWindow,
-    /// The overview asked for a read of every page; the app answers it.
-    overview_read_requested: Option<String>,
+    /// The overview asked for a read; the app answers it.
+    overview_read_requested: Option<(String, OverviewScope)>,
     /// The device whose overview closed this frame; the app ends its reads.
     overview_closed: Option<String>,
     /// The device whose history window is open.
@@ -139,8 +140,8 @@ pub struct Dashboard {
     pending_undo: Option<PendingUndo>,
     /// The device and entry whose undo its read refused, with the reason; see `undo`.
     refused_undo: Option<(String, u64, Text)>,
-    /// The device Ctrl+Z was pressed for while its newest change still waited for an answer.
-    undo_waiting: Option<String>,
+    /// Why an undo did nothing, with its device; see `take_undo_notice`.
+    undo_notice: Option<(String, Notice)>,
     /// The setup reads undos were planned on, by device; see `end_undo_reads`.
     undo_reads: Vec<(String, UndoRead)>,
     /// Undos the app starts after this frame.
@@ -323,7 +324,7 @@ impl Dashboard {
             confirming_undo: None,
             pending_undo: None,
             refused_undo: None,
-            undo_waiting: None,
+            undo_notice: None,
             undo_requests: Vec::new(),
             undos_to_plan_again: Vec::new(),
             undo_reads: Vec::new(),
@@ -570,7 +571,7 @@ impl Dashboard {
                 let device = devices.get(self.selected).map(|model| model.name.clone());
                 self.showing_overview.clone_from(&device);
                 self.overview_window = OverviewWindow::default();
-                self.overview_read_requested = device;
+                self.overview_read_requested = device.map(|device| (device, OverviewScope::All));
             }
             HeaderRequest::RenameDevice => self.dialog_requested = Some(DialogKind::Rename),
             HeaderRequest::RemoveDevice => self.dialog_requested = Some(DialogKind::Remove),
@@ -968,8 +969,8 @@ impl Dashboard {
         std::mem::take(&mut self.speaker_setup_closed)
     }
 
-    /// The device whose overview was asked to be read since the last call.
-    pub fn take_overview_read_request(&mut self) -> Option<String> {
+    /// The device whose overview was asked to be read since the last call, and how much of it.
+    pub fn take_overview_read_request(&mut self) -> Option<(String, OverviewScope)> {
         self.overview_read_requested.take()
     }
 
@@ -1094,8 +1095,8 @@ impl Dashboard {
             self.overview_closed = self.showing_overview.take();
             return;
         }
-        if response.read_again {
-            self.overview_read_requested = Some(model.name.clone());
+        if let Some(scope) = response.read {
+            self.overview_read_requested = Some((model.name.clone(), scope));
         }
     }
 
@@ -1183,16 +1184,17 @@ impl Dashboard {
         if !pressed {
             return;
         }
-        if model.newest_undo_waits() {
-            self.undo_waiting = Some(model.name.clone());
-        } else if let Some(entry) = model.newest_to_undo() {
+        // The entry's own plan first: it knows a reason that waiting would not change.
+        if let Some(entry) = model.newest_to_undo() {
             self.undo(model, entry, false);
+        } else if model.newest_undo_waits() {
+            self.undo_notice = Some((model.name.clone(), Notice::UndoWaiting));
         }
     }
 
-    /// The device whose newest change Ctrl+Z could not take back yet since the last call.
-    pub fn take_undo_waiting(&mut self) -> Option<String> {
-        self.undo_waiting.take()
+    /// Why an undo asked for since the last call did nothing, with its device.
+    pub fn take_undo_notice(&mut self) -> Option<(String, Notice)> {
+        self.undo_notice.take()
     }
 
     /// The keyboard belongs to whatever the user types into or answers, which every window
@@ -1364,10 +1366,19 @@ impl Dashboard {
             // A reason only the undo's read found is gone from the row once that read ends, so
             // the row keeps it until the next plan or until the window closes; without it a click
             // did nothing visible and read again.
-            UndoPlan::Blocked(reason) if read_done => {
-                self.refused_undo = Some((model.name.clone(), entry, reason));
+            UndoPlan::Blocked(reason) => {
+                // The open history tells it in the row, the line above the tabs when offline.
+                if self.showing_history.is_none() && model.can_control() {
+                    let notice = match reason {
+                        Text::HistoryUndoWaiting => Notice::UndoWaiting,
+                        reason => Notice::UndoBlocked(reason),
+                    };
+                    self.undo_notice = Some((model.name.clone(), notice));
+                }
+                if read_done {
+                    self.refused_undo = Some((model.name.clone(), entry, reason));
+                }
             }
-            UndoPlan::Blocked(_) => {}
         }
     }
 

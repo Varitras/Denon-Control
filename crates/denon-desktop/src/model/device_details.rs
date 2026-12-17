@@ -226,7 +226,7 @@ pub fn auto_standby_text(language: Language, setting: KnownAutoStandby) -> Strin
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use denon_core::{
         BluetoothOutput, DeviceDetail, DeviceServices, HdmiAudioOutput, InputMode, SpeakerPreset,
         VideoProcessing,
@@ -235,6 +235,22 @@ mod tests {
     use super::*;
     use crate::model::action::{Action, ControlId};
     use crate::model::setting_control::Choice;
+
+    /// A value of every kind, in the order of `DeviceDetailKind::ALL`.
+    pub fn one_of_each() -> [DeviceDetail; 10] {
+        [
+            DeviceDetail::HdmiMonitor(HdmiMonitor::Auto),
+            DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier),
+            DeviceDetail::VideoProcessing(VideoProcessing::Auto),
+            DeviceDetail::Upscaler(false),
+            DeviceDetail::InputMode(InputMode::Auto),
+            DeviceDetail::BluetoothTransmitter(false),
+            DeviceDetail::BluetoothOutput(BluetoothOutput::WithSpeakers),
+            DeviceDetail::SpeakerPreset(SpeakerPreset::One),
+            DeviceDetail::SpeakerSelection(SpeakerSelection::Floor),
+            DeviceDetail::FrontSpeakers(FrontSpeakers::A),
+        ]
+    }
 
     fn settings_with(details: &[DeviceDetail]) -> DeviceSettings {
         let mut settings = DeviceSettings::default();
@@ -302,18 +318,7 @@ mod tests {
     /// A kind added to the settable list needs its own choices.
     #[test]
     fn every_settable_device_detail_offers_choices() {
-        let samples = [
-            DeviceDetail::HdmiMonitor(HdmiMonitor::Auto),
-            DeviceDetail::HdmiAudioOutput(HdmiAudioOutput::Amplifier),
-            DeviceDetail::VideoProcessing(VideoProcessing::Auto),
-            DeviceDetail::Upscaler(false),
-            DeviceDetail::InputMode(InputMode::Auto),
-            DeviceDetail::BluetoothTransmitter(false),
-            DeviceDetail::BluetoothOutput(BluetoothOutput::WithSpeakers),
-            DeviceDetail::SpeakerPreset(SpeakerPreset::One),
-            DeviceDetail::SpeakerSelection(SpeakerSelection::Floor),
-            DeviceDetail::FrontSpeakers(FrontSpeakers::A),
-        ];
+        let samples = one_of_each();
         let kinds: Vec<DeviceDetailKind> = samples.iter().map(DeviceDetail::kind).collect();
         assert_eq!(kinds, DeviceDetailKind::ALL);
         let settings = settings_with(&samples);

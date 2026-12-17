@@ -44,6 +44,14 @@ impl OverviewSection {
         }
     }
 
+    /// What to say while it is read.
+    pub fn reading_text(self) -> Text {
+        match self {
+            Self::Speakers => Text::OverviewReadingSpeakers,
+            _ => Text::OverviewReading,
+        }
+    }
+
     /// The HEOS account is one line; it belongs to the network.
     fn areas(self) -> &'static [OverviewArea] {
         match self {
@@ -56,6 +64,13 @@ impl OverviewSection {
             Self::ControlInterface => &[OverviewArea::Advanced],
         }
     }
+}
+
+/// What to read again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverviewScope {
+    All,
+    Section(OverviewSection),
 }
 
 /// How far one section is.
@@ -72,7 +87,10 @@ pub enum SectionState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PageState {
+    /// Nothing asks for it in this round.
     NotRead,
+    /// Its turn is still to come.
+    Waiting,
     Reading,
     Read,
     Failed,
@@ -98,6 +116,8 @@ pub struct OverviewRead {
 pub struct SetupOverview {
     /// Counts on when the window closes and opens, so a late answer fits no later round.
     round: u64,
+    /// Whether the round reads every section, not a single one.
+    reads_all: bool,
     /// Empty while the window is closed.
     pages: Vec<AreaPage>,
     web_control_unreachable: bool,
@@ -108,15 +128,34 @@ impl SetupOverview {
     /// Returns the first one to ask for, or `None` while the receiver cannot be read.
     pub fn start(&mut self, can_read: bool) -> Option<OverviewRead> {
         self.round += 1;
+        self.reads_all = true;
         self.web_control_unreachable = false;
         let mut earlier = std::mem::take(&mut self.pages).into_iter();
         self.pages = OverviewArea::ALL
             .map(|area| AreaPage {
                 area,
-                state: PageState::NotRead,
+                state: PageState::Waiting,
                 content: earlier.next().and_then(|page| page.content),
             })
             .to_vec();
+        self.next(can_read)
+    }
+
+    /// Starts reading the pages of `section` anew and leaves the others as they are.
+    pub fn start_section(
+        &mut self,
+        section: OverviewSection,
+        can_read: bool,
+    ) -> Option<OverviewRead> {
+        self.round += 1;
+        self.reads_all = false;
+        self.web_control_unreachable = false;
+        let areas = section.areas();
+        for page in &mut self.pages {
+            if areas.contains(&page.area) {
+                page.state = PageState::Waiting;
+            }
+        }
         self.next(can_read)
     }
 
@@ -147,6 +186,7 @@ impl SetupOverview {
             Err(Error::Connection(_)) if nothing_answered => {
                 page.state = PageState::NotRead;
                 self.web_control_unreachable = true;
+                self.end_round();
                 return None;
             }
             Err(_) => page.state = PageState::Failed,
@@ -163,17 +203,32 @@ impl SetupOverview {
 
     fn next(&mut self, can_read: bool) -> Option<OverviewRead> {
         if !can_read {
+            self.end_round();
             return None;
         }
         let page = self
             .pages
             .iter_mut()
-            .find(|page| page.state == PageState::NotRead)?;
+            .find(|page| page.state == PageState::Waiting)?;
         page.state = PageState::Reading;
         Some(OverviewRead {
             round: self.round,
             area: page.area,
         })
+    }
+
+    /// The pages that still wait are not asked for.
+    fn end_round(&mut self) {
+        for page in &mut self.pages {
+            if page.state == PageState::Waiting {
+                page.state = PageState::NotRead;
+            }
+        }
+    }
+
+    /// Whether every section is being read, not a single one.
+    pub fn is_reading_all(&self) -> bool {
+        self.reads_all && self.is_reading()
     }
 
     pub fn is_reading(&self) -> bool {
@@ -207,14 +262,13 @@ impl SetupOverview {
             return SectionState::Reading;
         }
         let holds = |wanted: PageState| self.pages_of(section).any(|page| page.state == wanted);
-        let waits = holds(PageState::NotRead);
-        if holds(PageState::Reading) || (waits && self.is_reading()) {
+        if holds(PageState::Reading) || holds(PageState::Waiting) {
             return SectionState::Reading;
         }
         if holds(PageState::Failed) {
             return SectionState::Failed;
         }
-        if waits {
+        if holds(PageState::NotRead) {
             return SectionState::NotRead;
         }
         SectionState::Read
@@ -326,13 +380,29 @@ mod tests {
         }
     }
 
+    /// They take the receiver longer than all other pages together, so everything else is
+    /// there meanwhile.
+    #[test]
+    fn the_speakers_are_read_last() {
+        let (overview, _) = read_until(OverviewArea::Speakers);
+        for section in OverviewSection::ALL {
+            let is_last = section == OverviewSection::Speakers;
+            let expected = if is_last {
+                SectionState::Reading
+            } else {
+                SectionState::Read
+            };
+            assert_eq!(overview.section_state(section), expected, "{section:?}");
+        }
+    }
+
     #[test]
     fn a_failed_page_does_not_stop_the_next_one() {
-        let (mut overview, read) = read_until(OverviewArea::Speakers);
+        let (mut overview, read) = read_until(OverviewArea::Inputs);
         let next = overview.answer(read, Err(unreachable()), true);
         assert_eq!(next.map(|read| read.area), Some(OverviewArea::Network));
         assert_eq!(
-            overview.section_state(OverviewSection::Speakers),
+            overview.section_state(OverviewSection::Inputs),
             SectionState::Failed
         );
         assert!(!overview.web_control_unreachable());
@@ -373,7 +443,7 @@ mod tests {
 
     #[test]
     fn a_lost_connection_keeps_what_was_read() {
-        let (mut overview, read) = read_until(OverviewArea::Speakers);
+        let (mut overview, read) = read_until(OverviewArea::Network);
         assert_eq!(overview.answer(read, Err(unreachable()), false), None);
         assert!(!overview.is_reading());
         assert!(!cards_of(&overview, OverviewSection::Inputs).is_empty());
@@ -416,7 +486,7 @@ mod tests {
     }
 
     fn all_read() -> SetupOverview {
-        let (mut overview, last) = read_until(OverviewArea::Advanced);
+        let (mut overview, last) = read_until(OverviewArea::Speakers);
         assert_eq!(overview.answer(last, Ok(page("Old")), true), None);
         overview
     }
@@ -448,6 +518,52 @@ mod tests {
         assert_eq!(overview_failed.section_state(audio), SectionState::Failed);
         for overview in [&overview, &overview_failed] {
             assert!(!cards_of(overview, audio).is_empty());
+        }
+    }
+
+    #[test]
+    fn reading_one_section_again_asks_for_its_pages_only() {
+        let mut overview = all_read();
+        let first = overview
+            .start_section(OverviewSection::Network, true)
+            .expect("the first page");
+        assert_eq!(first.area, OverviewArea::Network);
+        for section in OverviewSection::ALL {
+            let is_chosen = section == OverviewSection::Network;
+            let expected = if is_chosen {
+                SectionState::Reading
+            } else {
+                SectionState::Read
+            };
+            assert_eq!(overview.section_state(section), expected, "{section:?}");
+            assert!(!cards_of(&overview, section).is_empty(), "{section:?}");
+        }
+        let second = overview
+            .answer(first, Ok(page("New")), true)
+            .expect("the second page");
+        assert_eq!(second.area, OverviewArea::Account);
+        assert_eq!(overview.answer(second, Ok(page("New")), true), None);
+        assert!(!overview.is_reading());
+    }
+
+    /// Areas the first round never got to stay unread; only the chosen one is asked for.
+    #[test]
+    fn reading_one_section_leaves_unread_ones_unread() {
+        let (mut overview, read) = read_until(OverviewArea::Audio);
+        overview.answer(read, Err(unreachable()), true);
+        let read = overview
+            .start_section(OverviewSection::Video, true)
+            .expect("the page");
+        assert_eq!(read.area, OverviewArea::Video);
+        assert!(!overview.web_control_unreachable(), "tried again");
+        assert_eq!(overview.answer(read, Ok(page("New")), true), None);
+        for section in OverviewSection::ALL {
+            let expected = if section == OverviewSection::Video {
+                SectionState::Read
+            } else {
+                SectionState::NotRead
+            };
+            assert_eq!(overview.section_state(section), expected, "{section:?}");
         }
     }
 

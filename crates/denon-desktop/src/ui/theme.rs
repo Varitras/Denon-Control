@@ -133,14 +133,6 @@ impl Tokens {
 
     /// `colour` as the accent, with a readable text colour and a hover shade derived from it.
     pub fn with_accent(self, colour: Color32) -> Self {
-        let luminance = relative_luminance(colour);
-        let white_contrast = contrast(luminance, relative_luminance(Color32::WHITE));
-        let black_contrast = contrast(luminance, relative_luminance(Color32::BLACK));
-        let accent_text = if white_contrast >= black_contrast {
-            Color32::WHITE
-        } else {
-            Color32::BLACK
-        };
         let towards = if self.dark {
             Color32::WHITE
         } else {
@@ -149,7 +141,7 @@ impl Tokens {
         Self {
             accent: colour,
             accent_hover: colour.lerp_to_gamma(towards, ACCENT_HOVER_MIX),
-            accent_text,
+            accent_text: readable_on(colour),
             ..self
         }
     }
@@ -166,6 +158,11 @@ impl Tokens {
         } else {
             self.text
         }
+    }
+
+    /// Text and symbols on a fill of the warning colour, which the user can choose freely.
+    pub fn warning_text(&self) -> Color32 {
+        readable_on(self.warning)
     }
 
     /// The colours the user changed in place of the built-in ones: the status colours in both
@@ -266,6 +263,18 @@ fn relative_luminance(colour: Color32) -> f32 {
         .zip(LUMINANCE_WEIGHTS)
         .map(|(channel, weight)| linear(*channel) * weight)
         .sum()
+}
+
+/// Black or white, whichever stands out more on `fill`.
+fn readable_on(fill: Color32) -> Color32 {
+    let luminance = relative_luminance(fill);
+    let white_contrast = contrast(luminance, relative_luminance(Color32::WHITE));
+    let black_contrast = contrast(luminance, relative_luminance(Color32::BLACK));
+    if white_contrast >= black_contrast {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    }
 }
 
 fn contrast(first: f32, second: f32) -> f32 {

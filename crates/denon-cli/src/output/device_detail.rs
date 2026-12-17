@@ -2,7 +2,7 @@
 
 use denon_core::{
     BluetoothOutput, DeviceDetail, DeviceServices, FrontSpeakers, HdmiAudioOutput, HdmiMonitor,
-    InputMode, SpeakerPreset, SpeakerSelection, VideoProcessing,
+    InputMode, SpeakerSelection, VideoProcessing,
 };
 
 /// Choices in lower snake case.
@@ -40,10 +40,7 @@ pub fn device_detail_text(detail: &DeviceDetail) -> String {
             BluetoothOutput::WithSpeakers => "with_speakers",
             BluetoothOutput::BluetoothOnly => "bluetooth_only",
         },
-        DeviceDetail::SpeakerPreset(preset) => match preset {
-            SpeakerPreset::One => "1",
-            SpeakerPreset::Two => "2",
-        },
+        DeviceDetail::SpeakerPreset(preset) => preset.token(),
         DeviceDetail::SpeakerSelection(selection) => match selection {
             SpeakerSelection::Floor => "floor",
             SpeakerSelection::HeightAndFloor => "height_and_floor",

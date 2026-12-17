@@ -4,7 +4,9 @@
 
 use eframe::egui::{Context, Id, Modal, ScrollArea, Ui};
 
-use super::widgets::{SECTION_GAP, STANDARD_MODAL_MINIMUM_WIDTH, labelled_row, section_label};
+use super::widgets::{
+    SECTION_GAP, STANDARD_MODAL_MINIMUM_WIDTH, labelled_row, notice_line, section_label,
+};
 use crate::model::device::{DeviceModel, DiracDetails};
 use crate::text::{Language, Text, decibels, milliseconds, tr};
 
@@ -18,6 +20,10 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> bool {
         ui.set_min_width(STANDARD_MODAL_MINIMUM_WIDTH);
         ui.strong(&model.name);
         ui.add_space(SECTION_GAP);
+        if model.dirac_filters_at_risk() {
+            notice_line(ui, tr(language, Text::DiracFiltersAtRisk));
+            ui.add_space(SECTION_GAP);
+        }
         match &model.dirac_details {
             None | Some(DiracDetails::Reading) => {
                 ui.label(tr(language, Text::DiracDetailsReading));

@@ -20,7 +20,7 @@ use crate::model::layout::{
     CustomKey, ItemId, Section, SectionId, TAB_COLUMNS, TabLayout, dashboard_layout,
     layout_with_unavailable, spans_columns,
 };
-use crate::text::tr;
+use crate::text::{Text, tr};
 
 /// Below this width a tab's two columns are stacked.
 pub const STACK_BELOW_WIDTH: f32 = 900.0;
@@ -67,8 +67,11 @@ pub fn show<'a>(
     if let Some(reason) = model.unavailable_reason() {
         notice_line(ui, tr(view.language, reason));
     }
-    if let Some(notice) = model.notice() {
-        notice_line(ui, tr(view.language, notice.text()));
+    if model.dirac_filters_at_risk() {
+        notice_line(ui, tr(view.language, Text::DiracFiltersAtRisk));
+    }
+    if let Some(notice) = model.notice_text() {
+        notice_line(ui, tr(view.language, notice));
     }
     let now = dashboard_layout(model);
     // Customising works on what applies now; the greyed-out extras are only for reading.

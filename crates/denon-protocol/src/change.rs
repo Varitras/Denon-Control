@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::device_detail::DeviceDetail;
+use crate::device_detail::{DeviceDetail, SpeakerPreset};
 use crate::device_services::DeviceServices;
 use crate::hdmi_info::{
     Colorimetry, ColourSpace, HdmiOutput, HdmiSignal, HdmiTelevision, InOut, PixelDepth,
@@ -422,6 +422,12 @@ pub enum StateChange {
         index: u8,
         filter_type: String,
     },
+    /// `SSPRSPR<preset> NON|USE`: whether the speaker layout of the preset changed since the Dirac
+    /// filters were exported.
+    DiracLayoutChanged {
+        preset: SpeakerPreset,
+        changed: bool,
+    },
     InputFormat(String),
     SampleRate(String),
     ChannelLayout(String),
@@ -602,6 +608,11 @@ pub enum Changed {
     DiracSlotFilterType {
         index: u8,
         filter_type: String,
+    },
+    /// Whether the speaker layout of the preset changed since the Dirac filters were exported.
+    DiracLayoutChanged {
+        preset: SpeakerPreset,
+        changed: bool,
     },
     InputFormat(String),
     SampleRate(String),

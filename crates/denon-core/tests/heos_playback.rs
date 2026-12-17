@@ -869,6 +869,43 @@ async fn reading_again_after_a_refused_first_read_shows_the_queue() {
     assert_eq!(songs(&playback), ["S1", "S2", "S3"]);
 }
 
+/// Every title came without its place, so none could be shown; the queue read to its end had no
+/// way to be read again.
+#[tokio::test]
+async fn reading_again_after_no_title_was_usable_starts_at_the_first_page() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_heos_queue(&["S1", "S2"]);
+    receiver.set_heos_queue_ids(false);
+    let handle = Receiver::spawn_with_ports(device(&receiver), receiver.device_ports());
+    let mut events = handle.subscribe();
+    wait_for(&mut events, |event| {
+        *event == Event::Connection(ConnectionState::Online)
+    })
+    .await;
+    receiver.inject_line("SINET");
+    wait_for(&mut events, |event| {
+        playback_where(event, |playback| {
+            playback.queue_complete && playback.queue_count == 2 && playback.queue.is_empty()
+        })
+    })
+    .await;
+    receiver.set_heos_queue_ids(true);
+    let revision = handle.extend_queue().await.expect("read again");
+    let playback = published(&mut events, revision).await;
+    assert_eq!(songs(&playback), ["S1", "S2"]);
+}
+
+#[tokio::test]
+async fn a_refused_next_page_can_be_asked_for_again() {
+    let (receiver, handle, mut events) = playing_queue(100).await;
+    receiver.fail_heos_command("player/get_queue", "Busy");
+    handle.extend_queue().await.expect_err("refused");
+    let revision = handle.extend_queue().await.expect("extended");
+    let playback = published(&mut events, revision).await;
+    let expected: Vec<String> = (1..=100).map(|index| format!("S{index}")).collect();
+    assert_eq!(songs(&playback), expected);
+}
+
 /// The queue changed after the session that showed A and B ended; also returns the revision they
 /// were seen at.
 async fn queue_seen_before_the_session_ended() -> (

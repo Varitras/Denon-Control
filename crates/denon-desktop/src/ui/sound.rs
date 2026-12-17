@@ -106,7 +106,7 @@ fn sound_mode_menu_row(
         RowLabel::of(language, Text::SoundMode),
         "sound-mode",
         &current_text,
-        pending(model, ControlId::SoundMode),
+        pending(model, ControlId::SoundMode) || model.sound_mode_menu_waits(),
         PopupCloseBehavior::CloseOnClickOutside,
         |ui| {
             reserve_tallest_category(ui, menu);

@@ -103,6 +103,7 @@ struct PlayerModel {
     deferred_edit: Option<QueueEdit>,
     /// While unset, queue edits and playing music raise no `player_queue_changed`.
     queue_events: bool,
+    queue_ids: bool,
 }
 
 impl PlayerModel {
@@ -125,6 +126,7 @@ impl PlayerModel {
             edits_after_reply: false,
             deferred_edit: None,
             queue_events: true,
+            queue_ids: true,
         }
     }
 
@@ -330,6 +332,10 @@ impl HeosSide {
 
     pub(super) fn queue(&self) -> Vec<String> {
         lock(&self.player).queue.clone()
+    }
+
+    pub(super) fn set_queue_ids(&self, listed: bool) {
+        lock(&self.player).queue_ids = listed;
     }
 
     pub(super) fn set_queue_events(&self, on: bool) {
@@ -682,9 +688,12 @@ impl HeosSide {
             .skip(start)
             .take(QUEUE_PAGE_SIZE)
             .map(|(index, song)| {
-                serde_json::json!({
-                    "song": song, "album": "", "artist": QUEUE_ARTIST, "qid": index + 1
-                })
+                let mut entry =
+                    serde_json::json!({ "song": song, "album": "", "artist": QUEUE_ARTIST });
+                if player.queue_ids {
+                    entry["qid"] = Value::from(index + 1);
+                }
+                entry
             })
             .collect();
         let last = start + QUEUE_PAGE_SIZE - 1;

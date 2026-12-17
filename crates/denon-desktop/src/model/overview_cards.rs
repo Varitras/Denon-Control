@@ -80,7 +80,8 @@ pub fn cards<'page>(
         .flat_map(|page| &page.groups)
         .flat_map(|area| top_groups(merged(area.clone())))
         .collect();
-    let mut cards: Vec<Card> = side_by_side(&mut groups).into_iter().collect();
+    let headings = column_titles(&groups);
+    let mut cards: Vec<Card> = side_by_side(&mut groups, &headings).into_iter().collect();
     let is_single = |group: &OverviewGroup| {
         is_leaf(group) && group.value_headings.is_empty() && group.entries.len() == 1
     };
@@ -98,7 +99,7 @@ pub fn cards<'page>(
             } else {
                 Title::Receiver(group.title.clone())
             },
-            blocks: blocks(group),
+            blocks: blocks(group, &headings),
         });
     }
     if !singles.is_empty() {
@@ -123,7 +124,9 @@ pub fn cards<'page>(
 pub fn source_names(inputs: &[&OverviewPage], reported: BTreeSet<String>) -> BTreeSet<String> {
     let mut names = reported.clone();
     for area in inputs.iter().flat_map(|page| &page.groups) {
-        for list in name_lists(&merged(area.clone()), None) {
+        let area = merged(area.clone());
+        let headings = column_titles(std::slice::from_ref(&area));
+        for list in name_lists(&area, None, &headings) {
             let rows = &list.table.rows;
             let known = rows.iter().filter(|row| reported.contains(&row.label));
             if 2 * known.count() > rows.len() {
@@ -295,10 +298,10 @@ struct NameList {
 
 /// Takes the lists that name the same things (each a value per source, say) out of `groups` into
 /// one table with a row per name.
-fn side_by_side(groups: &mut Vec<OverviewGroup>) -> Option<Card> {
+fn side_by_side(groups: &mut Vec<OverviewGroup>, headings: &BTreeSet<String>) -> Option<Card> {
     let lists: Vec<NameList> = groups
         .iter()
-        .flat_map(|group| name_lists(group, None))
+        .flat_map(|group| name_lists(group, None, headings))
         .collect();
     let mut candidates: Vec<Vec<Key>> = lists.iter().map(|list| row_keys(&list.table)).collect();
     candidates.sort_by_key(|names| std::cmp::Reverse(names.len()));
@@ -306,7 +309,7 @@ fn side_by_side(groups: &mut Vec<OverviewGroup>) -> Option<Card> {
         .into_iter()
         .find_map(|names| table_of_names(&lists, &names).map(|table| (names, table)))?;
     for group in groups.iter_mut() {
-        remove_name_lists(group, &names);
+        remove_name_lists(group, &names, headings);
     }
     groups.retain(|group| !is_empty(group));
     Some(Card {
@@ -381,12 +384,12 @@ fn renames_rows(list: &Table) -> bool {
 
 /// The group itself as a list with a row per name, when it is one whose names mean the same as
 /// in other lists.
-fn name_list(group: &OverviewGroup) -> Option<Table> {
-    listed(group).filter(|list| !renames_rows(list))
+fn name_list(group: &OverviewGroup, headings: &BTreeSet<String>) -> Option<Table> {
+    listed(group, headings).filter(|list| !renames_rows(list))
 }
 
-fn listed(group: &OverviewGroup) -> Option<Table> {
-    if has_row_per_group(&group.groups) {
+fn listed(group: &OverviewGroup, headings: &BTreeSet<String>) -> Option<Table> {
+    if has_row_per_group(&group.groups, headings) {
         return Some(row_per_group(&group.groups));
     }
     let has_one_value_each = group.entries.iter().all(|entry| entry.values.len() == 1);
@@ -403,20 +406,24 @@ fn listed(group: &OverviewGroup) -> Option<Table> {
     })
 }
 
-fn name_lists(group: &OverviewGroup, parent: Option<&str>) -> Vec<NameList> {
-    if let Some(table) = name_list(group) {
+fn name_lists(
+    group: &OverviewGroup,
+    parent: Option<&str>,
+    headings: &BTreeSet<String>,
+) -> Vec<NameList> {
+    if let Some(table) = name_list(group, headings) {
         let parent = parent.map(str::to_owned);
         return vec![NameList { parent, table }];
     }
     let children = group.groups.iter();
     children
-        .flat_map(|child| name_lists(child, Some(&group.title)))
+        .flat_map(|child| name_lists(child, Some(&group.title), headings))
         .collect()
 }
 
 /// Empties the lists `side_by_side` took: the ones whose rows are among `names`.
-fn remove_name_lists(group: &mut OverviewGroup, names: &[Key]) {
-    if let Some(list) = name_list(group) {
+fn remove_name_lists(group: &mut OverviewGroup, names: &[Key], headings: &BTreeSet<String>) {
+    if let Some(list) = name_list(group, headings) {
         if !names_rows_of(names, &list) {
             return;
         }
@@ -428,12 +435,12 @@ fn remove_name_lists(group: &mut OverviewGroup, names: &[Key]) {
         return;
     }
     for child in &mut group.groups {
-        remove_name_lists(child, names);
+        remove_name_lists(child, names, headings);
     }
     group.groups.retain(|child| !is_empty(child));
 }
 
-fn blocks(group: OverviewGroup) -> Vec<Block> {
+fn blocks(group: OverviewGroup, headings: &BTreeSet<String>) -> Vec<Block> {
     let repeats_title = |child: &OverviewGroup| has_only_entry(child, &group.title);
     let only_names_groups =
         !is_leaf(&group) && group.entries.is_empty() && group.groups.iter().all(repeats_title);
@@ -448,7 +455,7 @@ fn blocks(group: OverviewGroup) -> Vec<Block> {
         return rows.map(Block::Row).collect();
     }
     let mut blocks = entry_blocks(&group);
-    if has_row_per_group(&group.groups) {
+    if has_row_per_group(&group.groups, headings) {
         blocks.push(Block::Table(row_per_group(&group.groups)));
         return blocks;
     }
@@ -461,7 +468,10 @@ fn blocks(group: OverviewGroup) -> Vec<Block> {
             blocks.extend(entry_blocks(&child));
             continue;
         }
-        blocks.push(Block::Group(child.title.clone(), self::blocks(child)));
+        blocks.push(Block::Group(
+            child.title.clone(),
+            self::blocks(child, headings),
+        ));
     }
     blocks
 }
@@ -523,9 +533,28 @@ fn shared_settings(groups: &[OverviewGroup]) -> Vec<Key> {
     shared
 }
 
+/// The titles that head the columns of some table, as decided by each list of groups alone.
+fn column_titles(groups: &[OverviewGroup]) -> BTreeSet<String> {
+    let mut titles: BTreeSet<String> = groups
+        .iter()
+        .flat_map(|group| column_titles(&group.groups))
+        .collect();
+    if are_alike(groups) && !has_few_settings_each(groups) {
+        titles.extend(groups.iter().map(|group| group.title.clone()));
+    }
+    titles
+}
+
+/// Whether the groups become rows. Not when the same ones head the columns of another table:
+/// with few speakers a preset has more Dirac filters than crossovers, but not than distances.
+fn has_row_per_group(groups: &[OverviewGroup], headings: &BTreeSet<String>) -> bool {
+    let head_columns = groups.iter().all(|group| headings.contains(&group.title));
+    !head_columns && has_few_settings_each(groups)
+}
+
 /// Many groups with few settings each (a group per source) read better with a row per group. A
 /// column's heading has no place for the setting it belongs to, so there must be none.
-fn has_row_per_group(groups: &[OverviewGroup]) -> bool {
+fn has_few_settings_each(groups: &[OverviewGroup]) -> bool {
     let has_one_value_each = |group: &OverviewGroup| {
         group.value_headings.is_empty() && group.entries.iter().all(|entry| entry.values.len() == 1)
     };

@@ -6,8 +6,8 @@ use denon_protocol::{
     DynamicVolumeLevel, EcoMode, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
     KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode,
     KnownSoundMode, KnownSoundModeCategory, KnownSource, MultEqMode, ReceiverState, SleepTimer,
-    SoundMode, SoundModeCategory, SoundModeMenuEntry, Source, StateChange, Volume, Zone,
-    Zone2AutoStandby, Zone2Setting, parse_line,
+    SoundMode, SoundModeCategory, SoundModeMenuEntry, Source, SpeakerPreset, StateChange, Volume,
+    Zone, Zone2AutoStandby, Zone2Setting, parse_line,
 };
 
 /// The preset switch burst (write probe 2026-10-25, `SPPR 2`) carries setup families no other
@@ -211,6 +211,9 @@ fn malformed_values_stay_unrecognised() {
         "CVFL 5055",
         "CVFL 553",
         "OPDLSSL999NAME X",
+        "SSPRSPR1",
+        "SSPRSPR1 MAYBE",
+        "SSPRSPR9 USE",
         "SLP12345",
         "MSQUICKX",
         "",
@@ -220,6 +223,15 @@ fn malformed_values_stay_unrecognised() {
         "SLP+10",
     ] {
         assert!(is_unrecognised(line), "{line:?} -> {:?}", parsed(line));
+    }
+}
+
+/// Answer to `SSPRS ?` and what the receiver sends after a change of the speaker layout (X3800H,
+/// 2026-12-16).
+#[test]
+fn the_dirac_layout_list_is_recognised() {
+    for line in ["SSPRSPR1 USE", "SSPRSPR1 NON", "SSPRSPR2 USE", "SSPRS END"] {
+        assert!(!is_unrecognised(line), "{line:?}");
     }
 }
 
@@ -349,6 +361,20 @@ fn dirac_signal_source_and_identity_families() {
             StateChange::DiracSlotFilterType {
                 index: 1,
                 filter_type: "ART".to_owned(),
+            },
+        ),
+        (
+            "SSPRSPR1 NON",
+            StateChange::DiracLayoutChanged {
+                preset: SpeakerPreset::One,
+                changed: true,
+            },
+        ),
+        (
+            "SSPRSPR2 USE",
+            StateChange::DiracLayoutChanged {
+                preset: SpeakerPreset::Two,
+                changed: false,
             },
         ),
         ("SYSDA PCM", StateChange::InputFormat("PCM".to_owned())),

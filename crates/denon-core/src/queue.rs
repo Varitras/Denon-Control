@@ -58,8 +58,9 @@ impl CommandQueue {
     /// queries never share a coalescing key, so merging across lanes would gain nothing.
     ///
     /// The replacement takes the older item's queue position: a volume drag must not jump
-    /// behind commands that were queued after its first move. A step of the same value queued
-    /// after the older item stops that, since the newest set must stay the last word.
+    /// behind commands that were queued after its first move. A command queued after the older
+    /// item that may move the same value (`CoalescingKey::is_moved_by`) stops that, since the
+    /// newest set must stay the last word.
     pub fn push(&mut self, item: QueuedCommand, priority: Priority) -> Option<QueuedCommand> {
         let lane = match priority {
             Priority::Application => &mut self.application,
@@ -111,8 +112,12 @@ impl CommandQueue {
         }
     }
 
-    /// Takes out the application commands `is_dropped` names, so their callers can be answered.
-    pub fn drop_commands(&mut self, is_dropped: impl Fn(&Command) -> bool) -> Vec<QueuedCommand> {
+    /// Takes out the application commands `is_dropped` names, so their callers can be answered;
+    /// it sees them in order.
+    pub fn drop_commands(
+        &mut self,
+        mut is_dropped: impl FnMut(&Command) -> bool,
+    ) -> Vec<QueuedCommand> {
         let (dropped, kept) = std::mem::take(&mut self.application)
             .into_iter()
             .partition(|queued| is_dropped(&queued.command));
@@ -316,6 +321,47 @@ mod tests {
                 set_volume(Zone::Main, "70"),
             ]
         );
+    }
+
+    /// Tickets in the order sent, after volume 1, `between` as 2 and volume 3 of `zone`.
+    fn order_around(zone: Zone, between: Command) -> Vec<u64> {
+        let start = Instant::now();
+        let mut queue = CommandQueue::new(start);
+        queue.push(item(set_volume(zone, "55"), 1), Priority::Application);
+        queue.push(item(between, 2), Priority::Application);
+        queue.push(item(set_volume(zone, "40"), 3), Priority::Application);
+        drain(&mut queue, start)
+            .into_iter()
+            .map(|(_, popped)| popped.ticket)
+            .collect()
+    }
+
+    /// Put in the first set's place, the last volume asked for went out before a recall, which
+    /// then set the louder one stored with it. Switched on, a zone may take a power-on volume.
+    #[test]
+    fn a_volume_stays_behind_what_may_set_another_one() {
+        let recall = |zone| Command::QuickSelectRecall { zone, slot: 1 };
+        let switch_on = |zone| Command::ZonePower { zone, on: true };
+        let select = |zone| Command::SelectSource {
+            zone,
+            source: denon_protocol::Source::Known(denon_protocol::KnownSource::Tv),
+        };
+        let all_on = Command::SystemPower { on: true };
+        let both = [(Zone::Main, Zone::Zone2), (Zone::Zone2, Zone::Main)];
+        for (zone, other) in both {
+            for between in [recall(zone), switch_on(zone), all_on.clone()] {
+                let order = order_around(zone, between.clone());
+                assert_eq!(order, [1, 2, 3], "{between:?} for {zone:?}");
+            }
+            for between in [recall(other), switch_on(other)] {
+                let order = order_around(zone, between.clone());
+                assert_eq!(order, [3, 2], "{between:?} for {zone:?}");
+            }
+        }
+        // A source switches zone 2 on, the main zone not.
+        assert_eq!(order_around(Zone::Zone2, select(Zone::Zone2)), [1, 2, 3]);
+        assert_eq!(order_around(Zone::Main, select(Zone::Main)), [3, 2]);
+        assert_eq!(order_around(Zone::Main, select(Zone::Zone2)), [3, 2]);
     }
 
     #[test]

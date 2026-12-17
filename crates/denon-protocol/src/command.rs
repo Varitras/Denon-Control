@@ -221,6 +221,8 @@ pub enum QueryTarget {
     DiracSlot,
     /// Names and filter details of all Dirac slots.
     DiracSlots,
+    /// Per speaker preset, whether the layout changed since the Dirac filters were exported.
+    DiracLayoutChanges,
     SampleRate,
     ChannelLayout,
     /// Input and output video resolution.
@@ -281,6 +283,7 @@ pub enum ChangeFamily {
     SubwooferMode,
     DiracActiveSlot,
     DiracSlots,
+    DiracLayoutChanges,
     SampleRate,
     ChannelLayout,
     Resolution,
@@ -354,6 +357,7 @@ impl ChangeFamily {
                 | StateChange::DiracSlotFilterLoaded { .. }
                 | StateChange::DiracSlotFilterType { .. },
             )
+            | (Self::DiracLayoutChanges, StateChange::DiracLayoutChanged { .. })
             | (Self::SampleRate, StateChange::SampleRate(_))
             | (Self::ChannelLayout, StateChange::ChannelLayout(_))
             | (
@@ -444,11 +448,23 @@ pub enum CoalescingKey {
 
 impl CoalescingKey {
     /// Whether `command` moves the value this key sets. A newer set must not take an older
-    /// set's place in front of such a command, or it would no longer be the last word.
+    /// set's place in front of such a command, or it would no longer be the last word. A quick
+    /// select can hold a volume, and a zone switched on may take a power-on volume; a source
+    /// switches zone 2 on.
     pub fn is_moved_by(self, command: &Command) -> bool {
-        match (self, command) {
-            (Self::Volume(zone), Command::StepVolume { zone: moved, .. }) => zone == *moved,
-            (Self::Volume(_), _) => false,
+        let Self::Volume(zone) = self;
+        match command {
+            Command::StepVolume { zone: moved, .. }
+            | Command::QuickSelectRecall { zone: moved, .. }
+            | Command::ZonePower {
+                zone: moved,
+                on: true,
+            } => zone == *moved,
+            Command::SystemPower { on: true } => true,
+            Command::SelectSource { zone: moved, .. } => {
+                zone == Zone::Zone2 && *moved == Zone::Zone2
+            }
+            _ => false,
         }
     }
 }
@@ -471,6 +487,7 @@ impl QueryTarget {
             Self::SubwooferMode => ChangeFamily::SubwooferMode,
             Self::DiracSlot => ChangeFamily::DiracActiveSlot,
             Self::DiracSlots => ChangeFamily::DiracSlots,
+            Self::DiracLayoutChanges => ChangeFamily::DiracLayoutChanges,
             Self::SampleRate => ChangeFamily::SampleRate,
             Self::ChannelLayout => ChangeFamily::ChannelLayout,
             Self::Resolution => ChangeFamily::Resolution,

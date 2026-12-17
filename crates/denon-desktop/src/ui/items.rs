@@ -385,8 +385,10 @@ pub fn draw_item(
         | ItemId::Source(zone)
         | ItemId::QuickSelect(zone)
         | ItemId::Sleep(zone) => {
-            let zone_on = model.zone_is_on(*zone) != Some(false);
-            ui.add_enabled_ui(zone_on, |ui| zone_control(ui, model, view, item, actions));
+            let is_zone2_source = matches!(item, ItemId::Source(Zone::Zone2));
+            let takes_it = !is_zone2_source || model.takes_zone2_source();
+            let usable = takes_it && model.zone_is_on(*zone) != Some(false);
+            ui.add_enabled_ui(usable, |ui| zone_control(ui, model, view, item, actions));
         }
         ItemId::Zone2Line => controls::zone2_line(ui, model, view, actions),
         ItemId::SoundMode | ItemId::ListenSoundMode => {

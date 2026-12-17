@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use denon_core::{
-    Command, Confirmation, ConnectionState, DeviceConfiguration, Error, Event, KnownSoundMode,
-    KnownSource, PlaybackCommand, Receiver, ReceiverHandle, SimulatedReceiver, SimulatorProfile,
-    SoundMode, Source, Zone,
+    Command, Confirmation, ConnectionState, DeviceConfiguration, DeviceDetail, Error, Event,
+    KnownSoundMode, KnownSource, PlaybackCommand, Receiver, ReceiverHandle, SimulatedReceiver,
+    SimulatorProfile, SoundDetail, SoundMode, Source, Startup, Zone,
 };
 use tokio::task::JoinHandle;
 
@@ -91,6 +91,115 @@ async fn switching_a_zone_off_drops_its_held_source() {
         let answer = dropped.expect("answered when dropped").expect("task");
         assert!(answer.is_err(), "{answer:?}");
     }
+}
+
+/// What belongs to the held source went out after the source itself was dropped, to the source
+/// the recall had chosen.
+#[tokio::test(start_paused = true)]
+async fn switching_off_drops_what_waited_for_the_held_source() {
+    for off in [power(Zone::Main, false), Command::SystemPower { on: false }] {
+        let (receiver, handle) = start().await;
+        handle.send(power(Zone::Zone2, true)).await.expect("on");
+        let held = hold_source(&handle, Zone::Main).await;
+        let before = receiver.sent_lines().len();
+        let mut waiting = vec![held];
+        for command in [
+            Command::SelectSoundMode(SoundMode::Known(KnownSoundMode::Direct)),
+            Command::DiracSlot(None),
+            Command::SetSoundDetail(SoundDetail::BassSync(3)),
+            Command::SetDeviceDetail(DeviceDetail::Upscaler(false)),
+        ] {
+            waiting.push(send_in_background(&handle, command).await);
+        }
+        let mute = Command::Mute {
+            zone: Zone::Zone2,
+            muted: true,
+        };
+        handle.send(mute).await.expect("independent");
+        handle.send(off.clone()).await.expect("off");
+        for sent in waiting {
+            let answer = sent.await.expect("task");
+            assert_eq!(answer, Err(Error::Superseded), "{off:?}");
+        }
+        tokio::time::sleep(SOURCE_SETTLE).await;
+        let sent: Vec<String> = receiver.sent_lines()[before..]
+            .iter()
+            .map(|(_, line)| line.clone())
+            .filter(|line| !line.ends_with('?'))
+            .collect();
+        let off_line = match off {
+            Command::SystemPower { .. } => "PWSTANDBY",
+            _ => "ZMOFF",
+        };
+        assert_eq!(sent, ["Z2MUON", off_line]);
+    }
+}
+
+/// The app knows of zone 2 only that it is on, and of the main zone not its source; the queries
+/// for both sources stay unanswered.
+async fn start_without_sources() -> (SimulatedReceiver, ReceiverHandle) {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SI?", "Z2?"]);
+    let device = DeviceConfiguration {
+        name: "Simulated".to_owned(),
+        host: receiver.telnet_address().ip().to_string(),
+        mac: None,
+        web_control_url: None,
+    };
+    let ports = receiver.device_ports();
+    let handle = Receiver::spawn_with_ports_and_startup(device, ports, Startup::Commands);
+    let mut events = handle.subscribe();
+    while events.recv().await != Ok(Event::Connection(ConnectionState::Online)) {}
+    receiver.inject_line("Z2ON");
+    tokio::time::sleep(IN_FLIGHT).await;
+    let state = handle.snapshot().state;
+    assert_eq!((&state.main.source, &state.zone2.source), (&None, &None));
+    assert_eq!(state.zone2.power, Some(true));
+    (receiver, handle)
+}
+
+/// A source whose current value is unknown is read before the set. Switched off meanwhile, the
+/// zone was switched on again by the source, for zone 2 at once: the echo of the power-off
+/// answered the read.
+#[tokio::test(start_paused = true)]
+async fn switching_off_supersedes_a_source_still_reading_its_value() {
+    for (zone, off, source_line) in [
+        (Zone::Main, power(Zone::Main, false), "SITUNER"),
+        (Zone::Main, Command::SystemPower { on: false }, "SITUNER"),
+        (Zone::Zone2, power(Zone::Zone2, false), "Z2TUNER"),
+        (Zone::Zone2, Command::SystemPower { on: false }, "Z2TUNER"),
+    ] {
+        let (receiver, handle) = start_without_sources().await;
+        let reading = send_in_background(&handle, source(zone, KnownSource::Tuner)).await;
+        handle.send(off.clone()).await.expect("off");
+        let answer = reading.await.expect("task");
+        assert_eq!(answer, Err(Error::Superseded), "{zone:?} {off:?}");
+        tokio::time::sleep(SOURCE_SETTLE).await;
+        assert_eq!(position(&receiver, source_line), None, "{zone:?} {off:?}");
+    }
+}
+
+/// Chosen after the power-off, the source is meant.
+#[tokio::test(start_paused = true)]
+async fn a_source_asked_for_after_switching_off_is_sent() {
+    let (receiver, handle) = start_without_sources().await;
+    let off = power(Zone::Zone2, false);
+    handle.send(off).await.expect("off");
+    let later = handle.send(source(Zone::Zone2, KnownSource::Tuner)).await;
+    assert_ne!(later, Err(Error::Superseded));
+    assert!(position(&receiver, "Z2TUNER").is_some());
+}
+
+/// The other zone's source is still meant.
+#[tokio::test(start_paused = true)]
+async fn switching_a_zone_off_keeps_the_other_zones_source_still_reading() {
+    let (receiver, handle) = start_without_sources().await;
+    let reading = send_in_background(&handle, source(Zone::Main, KnownSource::Tuner)).await;
+    let off = power(Zone::Zone2, false);
+    handle.send(off).await.expect("off");
+    let answer = reading.await.expect("task");
+    assert_ne!(answer, Err(Error::Superseded));
+    assert!(position(&receiver, "SITUNER").is_some());
 }
 
 /// Switching one zone off leaves the source the other zone waits for.

@@ -288,6 +288,38 @@ async fn app_drains_bridge_messages_into_model() {
         .await;
 }
 
+/// The receiver tells by itself that a layout change put the filters at risk: without a new
+/// export they are gone once it loses power (measured on the X3800H).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_layout_change_warns_about_the_dirac_filters() {
+    const WARNING: &str = "The speaker layout was changed. If the receiver loses power now, the \
+        Dirac filters can be lost. Export them from Dirac Live again.";
+    let warns = |harness: &Harness<'_, DenonApp>| harness.query_by_label(WARNING).is_some();
+    let mut running = Running::online().await;
+    running.step_until_quiet().await;
+    assert!(!warns(&running.harness));
+    running.simulator.inject_line("SSPRSPR1 NON");
+    running.step_until(warns).await;
+    running.simulator.inject_line("SSPRSPR1 USE");
+    running.step_until(|harness| !warns(harness)).await;
+}
+
+/// No recording shows the receiver telling by itself that the filters were exported again, so
+/// the Dirac details ask. The simulated one answers as after an export.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_the_dirac_details_asks_again_whether_the_filters_are_at_risk() {
+    let warning = english(Text::DiracFiltersAtRisk);
+    let warns =
+        |harness: &Harness<'_, DenonApp>| harness.query_all_by_label(warning).next().is_some();
+    let mut running = Running::online().await;
+    running.step_until_quiet().await;
+    running.simulator.inject_line("SSPRSPR1 NON");
+    running.step_until(warns).await;
+    let details = english(Text::DiracDetails);
+    running.harness.get_by_label(details).click();
+    running.step_until(|harness| !warns(harness)).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_repaint_requested_when_idle() {
     let mut running = Running::online().await;
@@ -1622,6 +1654,43 @@ async fn ctrl_z_during_an_unanswered_change_says_that_it_waits() {
     running.harness.state_mut().close();
 }
 
+/// The newest change belongs to another source: Ctrl+Z did nothing and said nothing. The note is
+/// the reason in the history's row and goes once the change can be taken back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_z_says_why_the_newest_change_cannot_be_taken_back() {
+    let mut running = Running::online().await;
+    running.step_until_quiet().await;
+    let click = |running: &mut Running, label: Text| {
+        running.harness.get_by_label(english(label)).click();
+        running.harness.run_steps(SETTLE_FRAMES);
+    };
+    click(&mut running, Text::TabSound);
+    running
+        .harness
+        .get_by_role_and_label(Role::ComboBox, english(Text::DiracSlot))
+        .click();
+    running.harness.run_steps(SETTLE_FRAMES);
+    click(&mut running, Text::DiracOff);
+    running.step_until_quiet().await;
+    running.simulator.inject_line("SICD");
+    running.step_until_quiet().await;
+
+    let press = |running: &mut Running| {
+        let harness = &mut running.harness;
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        harness.run_steps(SETTLE_FRAMES);
+    };
+    // At the first press: waiting for the new source's values would change nothing.
+    press(&mut running);
+    let reason = english(Text::HistoryReasonOtherSource);
+    assert!(running.harness.query_by_label(reason).is_some());
+    running.simulator.inject_line("SITV");
+    running
+        .step_until(|harness| harness.query_by_label(reason).is_none())
+        .await;
+    running.harness.state_mut().close();
+}
+
 /// What an undo did: whether it asked first, and the lines the receiver got after Ctrl+Z.
 struct UndoSeen {
     asked: bool,
@@ -1974,7 +2043,7 @@ async fn the_overview_shows_every_setup_value_of_the_receiver() {
     running.harness.run_steps(SETTLE_FRAMES);
     running
         .step_until(|harness| {
-            let last = harness.query_by_role_and_label(Role::Tab, "CI menu");
+            let last = harness.query_by_role_and_label(Role::Tab, "Speakers");
             last.is_some() && harness.query_by_label("Anzeige").is_some()
         })
         .await;

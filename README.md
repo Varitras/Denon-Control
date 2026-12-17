@@ -26,7 +26,9 @@ Other Denon receivers of the HEOS generation may work but are not tested.
   source, quick select (setups stored on the receiver) and sleep timer.
 - **Adjust the sound:** sound mode from the receiver's own menu, room correction (Dirac Live
   filter slot; Audyssey values are shown), bass and treble, subwoofer levels and many sound
-  details such as Dialogue Enhancer or Audio Delay.
+  details such as Dialogue Enhancer or Audio Delay. The app warns when the speaker layout
+  was changed and the receiver could lose its Dirac filters at the next power cut. After a new
+  export from Dirac Live, opening **Dirac details** checks it again.
 - **Change speaker and receiver settings:** speaker levels, distances and crossovers, speaker
   preset, HDMI output, display brightness, auto standby and the zone 2 settings.
 - **Play music through HEOS** (the receiver's built-in streaming): now playing with cover,
@@ -145,15 +147,19 @@ and the volume is grey; you can still change it.
   picture can go black. The card reads again every 30 seconds while it is shown.
 - **History** (in the header): the changes the receiver confirmed in this session, newest first,
   with **Undo** where the value before is known. **Ctrl+Z** takes back the newest change and
-  goes one change further back with each press. Playback, favourites, queue changes, quick
-  select, a running sleep timer and factory resets are listed with the reason they cannot be
-  taken back. A factory reset is listed as soon as it is requested, because the app cannot
-  always check the result. The list starts empty and is not kept when you close the app.
+  goes one change further back with each press. When that change cannot be taken back now, a
+  note says why; older changes can be taken back in the history window. Playback, favourites,
+  queue changes, quick select, a running sleep timer and factory resets are listed with the
+  reason they cannot be taken back. A factory reset is listed as soon as it is requested,
+  because the app cannot always check the result. The list starts empty and is not kept when you
+  close the app.
 - **All settings…** (in the header): every setup value the receiver lists, area by area, with a
   search over names and values. The window only shows; it changes nothing. The values are read
-  when you open it, which takes a few seconds, and again with **Read again**. Names and values
-  come in the language of the receiver's own menu. The window can show network addresses, the
-  serial number and the name of your HEOS account, so look before you share a screenshot. It
+  when you open it, which takes a few seconds, and again with **Read all again** or, for the
+  shown area only, **Read this area again**. The speakers come last and can take up to 20
+  seconds, because the receiver lists them once per speaker preset and Dirac filter. Names and
+  values come in the language of the receiver's own menu. The window can show network addresses,
+  the serial number and the name of your HEOS account, so look before you share a screenshot. It
   needs the receiver's built-in web pages (*Web Control*). Some models do not offer these pages;
   the window then says that an area could not be read.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations
@@ -242,14 +248,17 @@ Good to know:
 - `--json` uses stable field names in `snake_case` (lower case with underscores). `status`
   always gives an array with one entry per device. `sleep_minutes` and `dirac_slot` are `null`
   when unknown and `0` when off.
-- A value the receiver does not accept is refused with exit code 1, and the message names the
-  allowed range. This covers volume, bass and treble, subwoofer level, slot numbers, the
-  subwoofer number and sleep minutes. For the main zone's volume the receiver can report a limit
-  below 18 dB; a value above that limit, up to 19.5 dB, is refused with the lower limit, a higher
-  value with 18 dB.
-- A malformed value is a usage error (exit code 2): one that is not a number, is not on the
-  0.5 dB step (or whole dB for bass and treble), is negative or above 4294967295 where a slot,
-  subwoofer number or minutes are expected, or a step count of 0 or above 255.
+- A value outside the allowed range always ends with exit code 1, and the message names the range.
+  This covers volume, bass and treble, subwoofer level, slot numbers, the subwoofer number and
+  sleep minutes. The range is checked before the step: `bass 6.5` is out of range.
+- A value inside the range but off its step is a usage error (exit code 2). The step is 0.5 dB for
+  the subwoofer level and the main zone's volume, and whole dB for bass, treble and zone 2's volume.
+- The volume range is -80 to 18 dB. The receiver can report a lower limit for the main zone; the
+  tool learns it only once connected, after the step was checked. A value above that limit is
+  refused with exit code 1 and the lower limit.
+- A malformed value is a usage error (exit code 2) too: one that is not a number, is not a whole
+  one where a slot, subwoofer number or minutes are expected, a step count (`volume up <count>`)
+  of 0 or above 255, or an entry number below 1 in `queue play`, `queue remove` and `queue move`.
 - Without `config.toml` the tool reports a configuration error that names the expected path; it
   never creates the file.
 
@@ -257,7 +266,7 @@ Good to know:
 | --- | --- |
 | 0 | Success. |
 | 1 | The request was refused, by the receiver or before sending, or not confirmed, for example a value out of range or volume while the zone is in standby. |
-| 2 | Usage or configuration error, including a malformed value and a volume above 0 dB without `--loud`. |
+| 2 | Usage or configuration error, including a malformed value, a value off its step and a volume above 0 dB without `--loud`. |
 | 3 | The receiver is not reachable within 10 seconds. |
 
 With `-d all` every device is reported (one that cannot be reached as `unreachable`) and the exit

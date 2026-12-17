@@ -10,7 +10,7 @@ use super::customise::HIDDEN_OPACITY;
 use super::icons;
 use super::theme::{FAMILY_MEDIUM, RADIUS_SMALL, RADIUS_WINDOW, Tokens, labels};
 use crate::model::action::Action;
-use crate::model::device::{DeviceStatus, Notice};
+use crate::model::device::DeviceStatus;
 use crate::model::setting_control::{Choice, Step};
 use crate::model::steps::Neighbours;
 use crate::text::{Language, Text, tr};
@@ -428,7 +428,15 @@ pub fn combo_row_with<'a, R>(
                         .truncate()
                         .height(ui.ctx().content_rect().height())
                         .selected_text(selected_text)
-                        .show_ui(ui, add_choices);
+                        .show_ui(ui, |ui| {
+                            // The open list is no child of the disabled row and would still
+                            // take a choice.
+                            if pending {
+                                ui.close();
+                                return None;
+                            }
+                            add_choices(ui)
+                        });
                     // egui reports the shown text as the value, symbol included.
                     let enabled = ui.is_enabled();
                     combo.response.widget_info(|| {
@@ -879,12 +887,12 @@ const DIALOG_NOTICE_GAP: f32 = 12.0;
 
 /// A dialog's dimmed backdrop hides the dashboard's notice line, so a dialog that sends
 /// commands shows the device's notice itself.
-pub fn dialog_notice(ui: &mut Ui, language: Language, notice: Option<&Notice>) {
+pub fn dialog_notice(ui: &mut Ui, language: Language, notice: Option<Text>) {
     let Some(notice) = notice else {
         return;
     };
     ui.add_space(DIALOG_NOTICE_GAP);
-    notice_line(ui, tr(language, notice.text()));
+    notice_line(ui, tr(language, notice));
 }
 
 pub fn notice_line(ui: &mut Ui, text: &str) {

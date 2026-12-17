@@ -151,7 +151,7 @@ fn mute_button(
                 ui.spacing_mut().button_padding = Vec2::ZERO;
             }
             let widget = if muted {
-                Button::new(face.color(tokens.card)).fill(tokens.warning)
+                Button::new(face.color(tokens.warning_text())).fill(tokens.warning)
             } else {
                 Button::new(face)
             };
@@ -405,8 +405,7 @@ fn zone2_source_name(model: &DeviceModel, language: Language) -> String {
     }
 }
 
-/// Only reachable while zone 2 is on (the card disables it otherwise): with zone 2 off, a
-/// source command switches zone 2 on.
+/// Disabled by the card unless zone 2 takes a source (`takes_zone2_source`).
 pub(crate) fn zone2_source_row(
     ui: &mut Ui,
     model: &DeviceModel,

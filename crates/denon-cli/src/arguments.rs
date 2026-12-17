@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::num::{IntErrorKind, ParseIntError};
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -59,11 +60,22 @@ pub enum ZoneArgument {
     Zone2,
 }
 
+/// Any whole number, so that the range check and not the parser words the refusal of one out of
+/// range. One too long for the type is out of every range and stays so at the type's end.
+fn whole_number(text: &str) -> Result<i64, ParseIntError> {
+    text.parse()
+        .or_else(|error: ParseIntError| match error.kind() {
+            IntErrorKind::PosOverflow => Ok(i64::MAX),
+            IntErrorKind::NegOverflow => Ok(i64::MIN),
+            _ => Err(error),
+        })
+}
+
 /// Dirac slot number or `off`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlotOrOff {
     Off,
-    Slot(u32),
+    Slot(i64),
 }
 
 impl FromStr for SlotOrOff {
@@ -73,7 +85,7 @@ impl FromStr for SlotOrOff {
         if text.eq_ignore_ascii_case(OFF_WORD) {
             return Ok(Self::Off);
         }
-        text.parse()
+        whole_number(text)
             .map(Self::Slot)
             .map_err(|_| format!("expected a slot number or `{OFF_WORD}`"))
     }
@@ -83,7 +95,7 @@ impl FromStr for SlotOrOff {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MinutesOrOff {
     Off,
-    Minutes(u32),
+    Minutes(i64),
 }
 
 impl FromStr for MinutesOrOff {
@@ -93,7 +105,7 @@ impl FromStr for MinutesOrOff {
         if text.eq_ignore_ascii_case(OFF_WORD) {
             return Ok(Self::Off);
         }
-        text.parse()
+        whole_number(text)
             .map(Self::Minutes)
             .map_err(|_| format!("expected a number of minutes or `{OFF_WORD}`"))
     }
@@ -190,7 +202,8 @@ pub enum Action {
     },
     /// Set the level of one subwoofer relative to its calibration
     Subwoofer {
-        index: u32,
+        #[arg(allow_negative_numbers = true, value_parser = whole_number)]
+        index: i64,
         #[arg(allow_negative_numbers = true)]
         decibels: f32,
     },
@@ -200,11 +213,18 @@ pub enum Action {
         state: OnOff,
     },
     /// Select a Dirac filter slot, or `off`
-    Dirac { slot: SlotOrOff },
+    Dirac {
+        #[arg(allow_negative_numbers = true)]
+        slot: SlotOrOff,
+    },
     /// Recall a quick select slot
-    Quick { slot: u32 },
+    Quick {
+        #[arg(allow_negative_numbers = true, value_parser = whole_number)]
+        slot: i64,
+    },
     /// Set the sleep timer in minutes, or `off`
     Sleep {
+        #[arg(allow_negative_numbers = true)]
         minutes: MinutesOrOff,
         #[arg(short = 'z', long, value_enum, default_value_t)]
         zone: ZoneArgument,

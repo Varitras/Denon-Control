@@ -6,7 +6,7 @@ use crate::change::{
     MultEqMode, SleepTimer, SoundMode, SoundModeMenu, SoundModeMenuEntry, Source, StateChange,
     Zone, shortened,
 };
-use crate::device_detail::{DeviceDetail, DeviceDetailKind};
+use crate::device_detail::{DeviceDetail, DeviceDetailKind, SpeakerPreset};
 use crate::device_services::DeviceServices;
 use crate::hdmi_info::{
     HdmiOutput, HdmiSignal, HdmiState, HdmiTelevision, InOut, ResolutionEntry, SignalSide,
@@ -128,6 +128,10 @@ pub struct AudioState {
     /// `Some(None)` when the receiver reported the Dirac filter off.
     pub dirac_active_slot: Option<Option<u8>>,
     pub dirac_slots: BTreeMap<u8, DiracSlotState>,
+    /// Whether the speaker layout of a preset changed since the Dirac filters were exported: the
+    /// receiver can then lose them with its next power cut, although it still lists them as loaded
+    /// (X3800H, 2026-12-16). `false` does not tell that there are filters.
+    pub dirac_layout_changed: BTreeMap<SpeakerPreset, bool>,
     pub tone_control: Option<bool>,
     pub subwoofer_mode: Option<bool>,
     pub bass: Option<i8>,
@@ -327,6 +331,10 @@ impl ReceiverState {
                 filter_type.clone(),
             )
             .then_some(Changed::DiracSlotFilterType { index, filter_type }),
+            StateChange::DiracLayoutChanged { preset, changed } => {
+                update_entry(&mut self.audio.dirac_layout_changed, preset, changed)
+                    .then_some(Changed::DiracLayoutChanged { preset, changed })
+            }
             StateChange::InputFormat(format) => {
                 update(&mut self.signal.input_format, format.clone())
                     .then_some(Changed::InputFormat(format))
@@ -972,6 +980,26 @@ mod tests {
                 .get(&2)
                 .and_then(|slot| slot.filter_type.as_deref()),
             Some("FULL")
+        );
+    }
+
+    #[test]
+    fn a_layout_change_is_stored_per_speaker_preset() {
+        let mut state = ReceiverState::default();
+        let mut apply = |line: &str| state.apply(crate::parse_line(line.as_bytes()));
+        assert!(apply("SSPRSPR1 USE").is_some());
+        assert!(apply("SSPRSPR2 USE").is_some());
+        assert_eq!(
+            apply("SSPRSPR1 NON"),
+            Some(Changed::DiracLayoutChanged {
+                preset: SpeakerPreset::One,
+                changed: true
+            })
+        );
+        assert_eq!(apply("SSPRSPR1 NON"), None);
+        assert_eq!(
+            state.audio.dirac_layout_changed,
+            BTreeMap::from([(SpeakerPreset::One, true), (SpeakerPreset::Two, false)])
         );
     }
 

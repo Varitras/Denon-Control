@@ -12,7 +12,7 @@ use super::theme::{RADIUS_SMALL, Tokens};
 use super::widgets::{CARD_GAP, DIALOG_SCREEN_GAP, focus_ring, notice_line, text_field};
 use crate::model::device::DeviceModel;
 use crate::model::overview_cards::{Card, Title};
-use crate::model::setup_overview::{OverviewSection, SectionState};
+use crate::model::setup_overview::{OverviewScope, OverviewSection, SectionState};
 use crate::text::{Language, Text, tr};
 
 const MODAL_ID: &str = "setup-overview";
@@ -22,7 +22,7 @@ const SECTION_LIST_WIDTH: f32 = 168.0;
 const SECTION_ENTRY_HEIGHT: f32 = 28.0;
 const SEARCH_WIDTH: f32 = 240.0;
 /// Leaves the German title its room in the smallest window at the largest zoom.
-const SEARCH_MINIMUM_WIDTH: f32 = 95.0;
+const SEARCH_MINIMUM_WIDTH: f32 = 140.0;
 /// A longer receiver name is cut instead of pushing the search field out.
 const DEVICE_NAME_WIDTH: f32 = 160.0;
 const SPINNER_SIZE: f32 = 12.0;
@@ -40,7 +40,7 @@ pub struct OverviewWindow {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OverviewResponse {
     pub closed: bool,
-    pub read_again: bool,
+    pub read: Option<OverviewScope>,
 }
 
 /// Draws the window over the dashboard.
@@ -63,7 +63,7 @@ pub fn show(
         .show(ctx, |ui| {
             ui.set_width(room.x.min(WINDOW_MAXIMUM_WIDTH));
             ui.set_height(room.y);
-            let response = head(ui, language, model, window);
+            let closed = head(ui, language, model, window);
             ui.add_space(CARD_GAP);
             if !model.can_control() {
                 notice_line(ui, tr(language, Text::OverviewDisconnected));
@@ -72,8 +72,8 @@ pub fn show(
                 notice_line(ui, tr(language, Text::OverviewUnreachable));
                 ui.add_space(CARD_GAP);
             }
-            sections(ui, language, model, window);
-            response
+            let read = sections(ui, language, model, window);
+            OverviewResponse { closed, read }
         });
     OverviewResponse {
         closed: modal.inner.closed || modal.should_close(),
@@ -81,14 +81,9 @@ pub fn show(
     }
 }
 
-/// Title, receiver and how far the reads are at the left; search, Read again and Close at the
-/// right.
-fn head(
-    ui: &mut Ui,
-    language: Language,
-    model: &DeviceModel,
-    window: &mut OverviewWindow,
-) -> OverviewResponse {
+/// Title, receiver and how far the reads are at the left; search and Close at the right. Returns
+/// whether to close.
+fn head(ui: &mut Ui, language: Language, model: &DeviceModel, window: &mut OverviewWindow) -> bool {
     let tokens = Tokens::get(ui.ctx());
     let title = RichText::new(tr(language, Text::OverviewTitle)).heading();
     let device = RichText::new(&model.name).color(tokens.text_dim);
@@ -108,23 +103,20 @@ fn head(
     let layout = Layout::right_to_left(Align::Center);
     ui.allocate_ui_with_layout(row, layout, |ui| {
         let closed = ui.button(tr(language, Text::Close)).clicked();
-        let can_read = model.can_control() && !overview.is_reading();
-        let again = Button::new(tr(language, Text::InputsReadAgain));
-        let read_again = ui.add_enabled(can_read, again).clicked();
         let room = ui.available_width() - titles_width;
         let search_width = room.clamp(SEARCH_MINIMUM_WIDTH, SEARCH_WIDTH);
         search(ui, language, window, search_width);
         // The area list tells the same; without room for the words they are left out.
         let progress_fits =
             ui.available_width() - titles_width >= width_of(ui, progress.clone()) + gap;
-        if overview.is_reading() && progress_fits {
+        if overview.is_reading_all() && progress_fits {
             ui.label(progress);
         }
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.label(title);
             ui.add(Label::new(device).truncate());
         });
-        OverviewResponse { closed, read_again }
+        closed
     })
     .inner
 }
@@ -144,14 +136,25 @@ fn search(ui: &mut Ui, language: Language, window: &mut OverviewWindow, width: f
     response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, hint));
 }
 
-fn sections(ui: &mut Ui, language: Language, model: &DeviceModel, window: &mut OverviewWindow) {
+/// The list of areas and the cards of the chosen one, each with its button to read it again.
+fn sections(
+    ui: &mut Ui,
+    language: Language,
+    model: &DeviceModel,
+    window: &mut OverviewWindow,
+) -> Option<OverviewScope> {
     let query = window.query.trim().to_lowercase();
+    let can_read = model.can_control() && !model.setup_overview.is_reading();
+    let mut read = None;
     ui.horizontal_top(|ui| {
         let list = vec2(SECTION_LIST_WIDTH, ui.available_height());
         ui.allocate_ui_with_layout(list, Layout::top_down(Align::Min), |ui| {
+            let button_height = ui.spacing().interact_size.y;
+            let list_height = ui.available_height() - button_height - CARD_GAP;
             ScrollArea::vertical()
                 .id_salt("overview-sections")
-                .auto_shrink([false, false])
+                .auto_shrink([false, true])
+                .max_height(list_height)
                 .show(ui, |ui| {
                     for section in OverviewSection::ALL {
                         let mark = mark(model, section, &query, language);
@@ -161,41 +164,71 @@ fn sections(ui: &mut Ui, language: Language, model: &DeviceModel, window: &mut O
                         }
                     }
                 });
+            ui.add_space(CARD_GAP);
+            let size = vec2(ui.available_width(), button_height);
+            let button = Button::new(tr(language, Text::OverviewReadAll));
+            let clicked = ui
+                .add_enabled_ui(can_read, |ui| ui.add_sized(size, button).clicked())
+                .inner;
+            if clicked {
+                read = Some(OverviewScope::All);
+            }
         });
         ui.add_space(CARD_GAP);
         let section = window.section;
-        ScrollArea::vertical()
-            .id_salt(("overview-cards", section))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                // The row around it would go on in here and put the cards side by side.
-                ui.vertical(|ui| section_content(ui, language, model, section, &query));
-            });
+        // The row around it would go on in here and put the cards side by side.
+        ui.vertical(|ui| {
+            if section_head(ui, language, section, can_read) {
+                read = Some(OverviewScope::Section(section));
+            }
+            ScrollArea::vertical()
+                .id_salt(("overview-cards", section))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    section_content(ui, language, model, section, &query)
+                });
+        });
     });
+    read
 }
 
-/// What the list shows behind an area's name.
+/// The area's name and, at the right, the button to read it again; whether that was clicked.
+fn section_head(ui: &mut Ui, language: Language, section: OverviewSection, can_read: bool) -> bool {
+    let row = vec2(ui.available_width(), ui.spacing().interact_size.y);
+    let layout = Layout::right_to_left(Align::Center);
+    ui.allocate_ui_with_layout(row, layout, |ui| {
+        let button = Button::new(tr(language, Text::OverviewReadSection));
+        let clicked = ui.add_enabled(can_read, button).clicked();
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            let name = RichText::new(tr(language, section.title())).strong();
+            ui.add(Label::new(name).truncate());
+        });
+        clicked
+    })
+    .inner
+}
+
+/// What the list shows behind an area's name: how its read went, and during a search how many
+/// settings match. The count never takes the place of a failure: what could not be read was not
+/// searched either.
 #[derive(Clone, Copy)]
-enum Mark {
-    None,
-    Reading,
-    Failed,
-    /// How many settings match the search.
-    Found(usize),
+struct Mark {
+    state: SectionState,
+    found: Option<usize>,
 }
 
 fn mark(model: &DeviceModel, section: OverviewSection, query: &str, language: Language) -> Mark {
-    let overview = &model.setup_overview;
-    let state = overview.section_state(section);
-    let was_read = state != SectionState::NotRead || overview.shows_earlier_values(section);
-    match state {
-        SectionState::Reading => Mark::Reading,
-        _ if was_read && !query.is_empty() => {
-            let found = found(&model.overview_cards(section), query, language);
-            Mark::Found(found.iter().map(Card::found).sum())
-        }
-        SectionState::Failed => Mark::Failed,
-        SectionState::Read | SectionState::NotRead => Mark::None,
+    let state = model.setup_overview.section_state(section);
+    let can_search = !query.is_empty() && state != SectionState::Reading;
+    let searched = can_search
+        .then(|| model.overview_cards(section))
+        .filter(|cards| state == SectionState::Read || !cards.is_empty());
+    Mark {
+        state,
+        found: searched.map(|cards| {
+            let hits = found(&cards, query, language);
+            hits.iter().map(Card::found).sum()
+        }),
     }
 }
 
@@ -216,13 +249,24 @@ pub(super) fn title_text(title: &Title, language: Language) -> &str {
 
 /// The area's name with its mark, for a screen reader.
 fn spoken(language: Language, name: &str, mark: Mark) -> String {
-    match mark {
-        Mark::None => name.to_owned(),
-        Mark::Reading => format!("{name}, {}", tr(language, Text::OverviewMarkReading)),
-        Mark::Failed => format!("{name}, {}", tr(language, Text::OverviewMarkFailed)),
-        Mark::Found(1) => format!("{name}, 1 {}", tr(language, Text::OverviewMatch)),
-        Mark::Found(count) => format!("{name}, {count} {}", tr(language, Text::OverviewMatches)),
-    }
+    let state = match mark.state {
+        SectionState::Reading => Some(tr(language, Text::OverviewMarkReading).to_owned()),
+        SectionState::Failed => Some(tr(language, Text::OverviewMarkFailed).to_owned()),
+        SectionState::Read | SectionState::NotRead => None,
+    };
+    let hits = mark.found.map(|count| {
+        let noun = if count == 1 {
+            Text::OverviewMatch
+        } else {
+            Text::OverviewMatches
+        };
+        format!("{count} {}", tr(language, noun))
+    });
+    let parts: Vec<String> = std::iter::once(name.to_owned())
+        .chain(state)
+        .chain(hits)
+        .collect();
+    parts.join(", ")
 }
 
 /// One area in the list, like a choice in a drop-down: the chosen one filled. Returns whether
@@ -248,7 +292,8 @@ fn section_entry(
     };
     let radius = f32::from(RADIUS_SMALL);
     ui.painter().rect_filled(rect, radius, fill);
-    let nothing_found = matches!(mark, Mark::Found(0));
+    let has_failed = mark.state == SectionState::Failed;
+    let nothing_found = mark.found == Some(0) && !has_failed;
     let colour = match (selected, nothing_found) {
         (true, _) => tokens.accent_text,
         (false, true) => tokens.text_faint,
@@ -259,22 +304,27 @@ fn section_entry(
     let place = inner.left_center();
     ui.painter()
         .text(place, Align2::LEFT_CENTER, name, font.clone(), colour);
-    let paint_mark = |text: String, colour| {
-        let place = inner.right_center();
-        ui.painter()
-            .text(place, Align2::RIGHT_CENTER, text, font, colour);
-    };
-    match mark {
-        Mark::None => {}
-        Mark::Found(count) => paint_mark(count.to_string(), colour),
-        Mark::Failed if selected => paint_mark(FAILED_MARK.to_owned(), colour),
-        Mark::Failed => paint_mark(FAILED_MARK.to_owned(), tokens.warning),
-        Mark::Reading => {
-            let size = vec2(SPINNER_SIZE, SPINNER_SIZE);
-            let place = Align2::RIGHT_CENTER.align_size_within_rect(size, inner);
-            Spinner::new().color(colour).paint_at(ui, place);
-        }
+    if mark.state == SectionState::Reading {
+        let size = vec2(SPINNER_SIZE, SPINNER_SIZE);
+        let place = Align2::RIGHT_CENTER.align_size_within_rect(size, inner);
+        Spinner::new().color(colour).paint_at(ui, place);
     }
+    let failure = has_failed.then(|| FAILED_MARK.to_owned());
+    let hits = mark.found.map(|count| count.to_string());
+    let words: Vec<String> = failure.into_iter().chain(hits).collect();
+    let mark_colour = if has_failed && !selected {
+        tokens.warning
+    } else {
+        colour
+    };
+    let place = inner.right_center();
+    ui.painter().text(
+        place,
+        Align2::RIGHT_CENTER,
+        words.join(" "),
+        font,
+        mark_colour,
+    );
     if response.has_focus() {
         focus_ring(ui, rect, radius);
     }
@@ -292,7 +342,7 @@ fn section_content(
     let cards = model.overview_cards(section);
     let state = overview.section_state(section);
     match state {
-        SectionState::Reading => reading(ui, language),
+        SectionState::Reading => reading(ui, tr(language, section.reading_text())),
         SectionState::NotRead | SectionState::Failed if overview.shows_earlier_values(section) => {
             notice_line(ui, tr(language, Text::OverviewEarlierValues));
         }
@@ -313,16 +363,19 @@ fn section_content(
     }
     let found = found(&cards, query, language);
     if found.is_empty() {
-        ui.label(tr(language, Text::OverviewNothingFound));
+        // Otherwise the line above says what is missing: the search did not see all of it.
+        if state == SectionState::Read {
+            ui.label(tr(language, Text::OverviewNothingFound));
+        }
         return;
     }
     area_cards(ui, language, &found);
 }
 
-fn reading(ui: &mut Ui, language: Language) {
+fn reading(ui: &mut Ui, text: &str) {
     let tokens = Tokens::get(ui.ctx());
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add(Spinner::new().size(SPINNER_SIZE).color(tokens.text_dim));
-        ui.label(tr(language, Text::OverviewReading));
+        ui.label(text);
     });
 }

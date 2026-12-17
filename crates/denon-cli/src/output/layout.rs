@@ -42,6 +42,10 @@ pub(super) fn on_off(on: bool) -> String {
     if on { "on" } else { "off" }.to_owned()
 }
 
+pub(super) fn yes_no(yes: bool) -> String {
+    if yes { "yes" } else { "no" }.to_owned()
+}
+
 pub(super) fn on_standby(on: bool) -> String {
     if on { "on" } else { "standby" }.to_owned()
 }

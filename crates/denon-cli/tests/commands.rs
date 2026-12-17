@@ -256,12 +256,12 @@ async fn json_output_lists_each_command() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn quick_slot_out_of_range_is_refused_by_the_core() {
+async fn quick_slot_out_of_range_is_refused_before_sending() {
     let (receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
     let result = run_in(environment, &["quick", "9"]).await;
     assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
-    assert!(result.stderr.contains("out of range"), "{}", result.stderr);
+    assert!(result.stderr.contains("1..=5"), "{}", result.stderr);
     assert!(
         !sent_lines(&receivers[0])
             .iter()
@@ -281,8 +281,13 @@ async fn out_of_range_values_are_refused_and_malformed_ones_are_usage_errors() {
         (vec!["dirac", "300"], "1..=3"),
         (vec!["sleep", "70000"], "1..=120"),
         (vec!["quick", "300"], "1..=5"),
+        (vec!["subwoofer", "1", "12.25"], "-12"),
     ];
-    let malformed = [vec!["subwoofer", "1", "0.3"], vec!["bass", "1.5"]];
+    let malformed = [
+        vec!["subwoofer", "1", "0.3"],
+        vec!["bass", "1.5"],
+        vec!["volume", "-30.5", "-z", "2"],
+    ];
     for (arguments, range) in refused {
         let (receivers, environment, _workspace) =
             simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
@@ -585,6 +590,31 @@ async fn read_snapshot_text_lists_the_sound_mode_menu() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn read_snapshot_reports_the_dirac_layout_per_speaker_preset() {
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["--json", "read", "snapshot"]).await;
+    let snapshot: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(
+        snapshot["audio"]["dirac_layout_changed"],
+        serde_json::json!({"1": false, "2": false})
+    );
+
+    let (_receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let result = run_in(environment, &["read", "snapshot"]).await;
+    let row = result
+        .stdout
+        .lines()
+        .find(|line| {
+            line.trim_start()
+                .starts_with("Dirac layout changed, preset 1")
+        })
+        .unwrap_or_else(|| panic!("no row: {}", result.stdout));
+    assert!(row.ends_with("no"), "{row}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn read_snapshot_text_lists_state_rows() {
     let (_receivers, environment, _workspace) =
         simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
@@ -867,6 +897,22 @@ async fn watch_json_lines_carry_device_and_local_time() {
     assert_eq!(value["value"], "-35.0 dB");
     let time = value["time"].as_str().unwrap();
     assert!(chrono::DateTime::parse_from_rfc3339(time).is_ok(), "{time}");
+}
+
+/// Sent by the receiver itself after a change of the speaker layout.
+#[tokio::test(start_paused = true)]
+async fn watch_shows_a_layout_change_that_puts_the_dirac_filters_at_risk() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3800h", SimulatorProfile::X3800h)]).await;
+    let changed = "dirac_layout_changed  -  1: yes";
+    let result = watch_until(
+        environment,
+        &["watch"],
+        || receivers[0].inject_line("SSPRSPR1 NON"),
+        |text| text.contains(changed),
+    )
+    .await;
+    assert_eq!(result.outcome, Outcome::Success, "{}", result.stderr);
 }
 
 #[tokio::test(start_paused = true)]

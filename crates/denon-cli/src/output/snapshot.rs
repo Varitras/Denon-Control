@@ -8,7 +8,9 @@ use denon_core::{
 use serde::Serialize;
 
 use super::device_detail::device_detail_text;
-use super::layout::{Rows, decibels, joined, on_off, or_unknown, row, write_json, write_rows};
+use super::layout::{
+    Rows, decibels, joined, on_off, or_unknown, row, write_json, write_rows, yes_no,
+};
 use super::media::NowPlayingReport;
 use super::receiver_names::ReceiverNamesReport;
 use super::sound_detail::{availability_name, sound_detail_text};
@@ -256,6 +258,8 @@ struct AudioReport {
     subwoofer_levels_db: BTreeMap<u8, f32>,
     channel_volumes_db: BTreeMap<String, f32>,
     dirac_slots: BTreeMap<u8, DiracSlotStateReport>,
+    /// By speaker preset: whether its layout changed since the Dirac filters were exported.
+    dirac_layout_changed: BTreeMap<&'static str, bool>,
 }
 
 impl AudioReport {
@@ -302,6 +306,11 @@ impl AudioReport {
                         },
                     )
                 })
+                .collect(),
+            dirac_layout_changed: audio
+                .dirac_layout_changed
+                .iter()
+                .map(|(preset, changed)| (preset.token(), *changed))
                 .collect(),
         }
     }
@@ -403,9 +412,7 @@ impl AudioReport {
         let decibel_row =
             |label: &str, value: Option<f32>| row(label, or_unknown(value.map(decibels)));
         let flag_row = |label: &str, value: Option<bool>| row(label, or_unknown(value.map(on_off)));
-        let calibrated = self
-            .audyssey_calibrated
-            .map(|calibrated| if calibrated { "yes" } else { "no" }.to_owned());
+        let calibrated = self.audyssey_calibrated.map(yes_no);
         let mut rows = vec![
             row("Audyssey calibrated", or_unknown(calibrated)),
             flag_row("Dynamic EQ", self.dynamic_eq),
@@ -443,6 +450,10 @@ impl AudioReport {
                 .map(|loaded| if loaded { "loaded" } else { "empty" });
             let detail = joined(&[slot.name.as_deref(), slot.filter_type.as_deref(), loaded]);
             rows.push(row(format!("Dirac slot {index}"), detail));
+        }
+        for (preset, changed) in &self.dirac_layout_changed {
+            let label = format!("Dirac layout changed, preset {preset}");
+            rows.push(row(label, yes_no(*changed)));
         }
         rows
     }

@@ -1,6 +1,8 @@
 //! What may overtake what: the one place that says which commands wait while a source request is
 //! held back, and which values a command still on its way may move besides its own.
 
+use std::collections::BTreeMap;
+
 use denon_protocol::{Command, DeviceDetail, DeviceDetailKind, SoundDetailKind, StateChange, Zone};
 use tokio::time::Instant;
 
@@ -108,13 +110,75 @@ pub fn waits_behind_source(command: &Command, zone: Zone) -> bool {
     waits && zones.contains(&zone)
 }
 
-/// Whether switching off with `later` makes the queued `earlier` pointless.
-pub(super) fn is_dropped_by(earlier: &Command, later: &Command) -> bool {
-    let Command::SelectSource { zone, .. } = earlier else {
-        return false;
-    };
-    let (zones, order) = place(later);
-    order == Order::PowerOff && zones.contains(zone)
+/// Goes through the queued commands in order and says which of them switching off makes
+/// pointless: the source requests of the zones switched off, and what was queued after such a
+/// request because it belongs to that source. Sent alone it would land on another source.
+pub(super) struct Dropping {
+    switched_off: &'static [Zone],
+    /// The zones whose last source request so far was dropped.
+    dropped_sources: Vec<Zone>,
+}
+
+impl Dropping {
+    /// `later` is the command that may switch off.
+    pub fn by(later: &Command) -> Self {
+        let (zones, order) = place(later);
+        Self {
+            switched_off: if order == Order::PowerOff {
+                zones
+            } else {
+                NO_ZONE
+            },
+            dropped_sources: Vec::new(),
+        }
+    }
+
+    pub fn drops(&mut self, earlier: &Command) -> bool {
+        match earlier {
+            Command::SelectSource { zone, .. } if self.switched_off.contains(zone) => {
+                self.dropped_sources.push(*zone);
+                true
+            }
+            // What follows a recall belongs to the source the recall picks.
+            Command::QuickSelectRecall { zone, .. } => {
+                self.dropped_sources.retain(|dropped| dropped != zone);
+                false
+            }
+            _ => {
+                let (zones, order) = place(earlier);
+                let source_dropped = zones.iter().any(|zone| self.dropped_sources.contains(zone));
+                order == Order::PerSource && source_dropped
+            }
+        }
+    }
+}
+
+/// When each zone was last switched off, as the place of that command in the order the callers
+/// asked in. A source still reading its value then reaches the actor only after the power-off.
+#[derive(Debug, Default)]
+pub(super) struct SwitchedOff {
+    asked_at: BTreeMap<Zone, u64>,
+}
+
+impl SwitchedOff {
+    pub fn note(&mut self, command: &Command, asked_at: u64) {
+        let (zones, order) = place(command);
+        if order != Order::PowerOff {
+            return;
+        }
+        for zone in zones {
+            let latest = self.asked_at.entry(*zone).or_default();
+            *latest = asked_at.max(*latest);
+        }
+    }
+
+    /// Whether `command` is a source request asked for before its zone was switched off.
+    pub fn supersedes(&self, command: &Command, asked_at: u64) -> bool {
+        let Command::SelectSource { zone, .. } = command else {
+            return false;
+        };
+        self.asked_at.get(zone).is_some_and(|off| asked_at < *off)
+    }
 }
 
 /// Goes through the queued commands in order and says which of them wait.
@@ -213,6 +277,10 @@ mod tests {
     use super::*;
 
     const ZONES: [Zone; 2] = [Zone::Main, Zone::Zone2];
+
+    fn is_dropped_by(earlier: &Command, later: &Command) -> bool {
+        Dropping::by(later).drops(earlier)
+    }
 
     fn volume() -> Volume {
         Volume::from_telnet("40").unwrap()
@@ -415,6 +483,44 @@ mod tests {
             for command in switching_off(held) {
                 assert!(is_dropped_by(&select(held), &command), "{command:?}");
                 assert!(!is_dropped_by(&recall(held), &command), "{command:?}");
+            }
+        }
+    }
+
+    /// Queued in the order source, what belongs to it, recall, what belongs to the recall's source.
+    #[test]
+    fn switching_off_drops_what_belongs_to_a_dropped_source_only() {
+        for off in switching_off(Zone::Main) {
+            for command in per_source_sets() {
+                let mut dropping = Dropping::by(&off);
+                assert!(!dropping.drops(&command), "{command:?} without a source");
+                assert!(dropping.drops(&select(Zone::Main)));
+                assert!(dropping.drops(&command), "{command:?}");
+                assert!(!dropping.drops(&Command::QuickSelectRecall {
+                    zone: Zone::Main,
+                    slot: 1
+                }));
+                assert!(!dropping.drops(&command), "{command:?} after a recall");
+            }
+            let mut dropping = Dropping::by(&off);
+            assert!(dropping.drops(&select(Zone::Main)));
+            let kept = free_in(Zone::Main)
+                .into_iter()
+                .chain(free_in(Zone::Zone2))
+                .chain(of_the_receiver());
+            for command in kept {
+                assert!(!dropping.drops(&command), "{command:?}");
+            }
+        }
+        for later in switching_off(Zone::Zone2)
+            .iter()
+            .chain(&free_in(Zone::Main))
+        {
+            let mut dropping = Dropping::by(later);
+            let drops_main = *later == Command::SystemPower { on: false };
+            assert_eq!(dropping.drops(&select(Zone::Main)), drops_main);
+            for command in per_source_sets() {
+                assert_eq!(dropping.drops(&command), drops_main, "{later:?}");
             }
         }
     }

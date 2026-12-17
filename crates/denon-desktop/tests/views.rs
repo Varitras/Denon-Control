@@ -50,7 +50,7 @@ use denon_desktop::model::inputs::InputValue;
 use denon_desktop::model::layout::{CustomKey, ItemId, SectionId, SignalValue};
 use denon_desktop::model::library::{LibraryFailure, LibraryView};
 use denon_desktop::model::pending::{PENDING_TIMEOUT_SECONDS, RequestId};
-use denon_desktop::model::setup_overview::OverviewRead;
+use denon_desktop::model::setup_overview::{OverviewRead, OverviewScope, OverviewSection};
 use denon_desktop::model::sources::{ReadState, SourcesFailure, SourcesRead, SourcesView};
 use denon_desktop::settings::{StartTab, load_state};
 use denon_desktop::text::{Language, Text, tr};
@@ -854,6 +854,41 @@ fn a_muted_zone_keeps_its_volume_usable() {
     );
 }
 
+/// The colours of the texts painted inside `area`.
+fn text_colours_in(harness: &Harness<'_, Fixture>, area: Rect) -> Vec<eframe::egui::Color32> {
+    let mut colours = Vec::new();
+    for clipped in &harness.output().shapes {
+        let eframe::egui::Shape::Text(text) = &clipped.shape else {
+            continue;
+        };
+        if !area.contains_rect(text.visual_bounding_rect()) {
+            continue;
+        }
+        let section = text.galley.job.sections[0].format.color;
+        colours.push(text.override_text_color.unwrap_or(section));
+    }
+    colours
+}
+
+/// Its symbol and its word took the card's colour, which a chosen warning colour can equal.
+#[test]
+fn a_muted_button_stays_readable_on_every_warning_colour() {
+    use eframe::egui::Color32;
+    for labels in ["symbols_and_text", "text"] {
+        for (warning, expected) in [("#FCFCFC", Color32::BLACK), ("#202020", Color32::WHITE)] {
+            let appearance = format!(
+                "theme = \"light\"\nlabels = \"{labels}\"\n\
+                 [appearance.colours.status]\nwarning = \"{warning}\""
+            );
+            let model = device(LIVING_ROOM, 2, true, muted_state());
+            let harness = harness_with_appearance(model, &appearance);
+            let button = mute_button(&harness).rect();
+            let colours = text_colours_in(&harness, button);
+            assert_eq!(colours, [expected], "{labels} {warning}");
+        }
+    }
+}
+
 #[test]
 fn the_mute_button_works_by_keyboard() {
     let mut harness = harness_for(playing_state());
@@ -1109,6 +1144,28 @@ fn zone2_shows_its_source_and_quick_select() {
         1,
         "the zone 2 tab holds the zone 2 card alone"
     );
+}
+
+/// A source switches zone 2 on, so it waits until zone 2 is known to be on; the other controls of
+/// a zone whose power is unknown stay usable.
+#[test]
+fn the_zone2_source_is_greyed_while_its_power_is_unknown() {
+    for (power, is_greyed) in [(Some(true), false), (None, true)] {
+        let mut state = playing_state();
+        state.zone2.power = power;
+        let model = device(LIVING_ROOM, 2, true, state);
+        let harness = harness_on(Text::TabZone2, vec![model], WIDE);
+        let source = harness
+            .get_all_by_role(Role::ComboBox)
+            .map(|node| node.accesskit_node())
+            .find(|node| {
+                node.label()
+                    .is_some_and(|text| text == english(Text::Source))
+            })
+            .expect("source drop-down");
+        assert_eq!(source.is_disabled(), is_greyed, "{power:?}");
+        assert!(!mute_button(&harness).accesskit_node().is_disabled());
+    }
 }
 
 /// Measured 2026-10-25: zone 2 tone and levels can be set while zone 2 is off.
@@ -1941,6 +1998,27 @@ fn dirac_details_are_requested_and_shown() {
     );
 }
 
+/// The same sentence above the tabs and in the Dirac details.
+#[test]
+fn filters_at_risk_are_named_on_the_dashboard_and_in_the_dirac_details() {
+    let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::Two);
+    let mut model = living_room();
+    model.state.device.details.insert(preset.kind(), preset);
+    let warning = english(Text::DiracFiltersAtRisk);
+    let shown = |harness: &Harness<'_, Fixture>| harness.query_all_by_label(warning).count();
+    assert_eq!(shown(&harness(vec![model.clone()], WIDE)), 0);
+
+    model.state.audio.dirac_layout_changed = BTreeMap::from([(SpeakerPreset::Two, true)]);
+    let narrow = harness(vec![model.clone()], SMALLEST_WINDOW);
+    let line = narrow.get_by_label(warning).rect();
+    assert!(line.right() <= SMALLEST_WINDOW.x, "{line:?}");
+    let mut harness = harness(vec![model], WIDE);
+    assert_eq!(shown(&harness), 1);
+    harness.get_by_label(english(Text::DiracDetails)).click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(shown(&harness), 2);
+}
+
 #[test]
 fn missing_dirac_details_still_show_the_known_slots() {
     let mut living_room = living_room();
@@ -2059,6 +2137,42 @@ fn sound_mode_shows_the_active_menu_name() {
         combo.accesskit_node().value().as_deref(),
         Some("Multi Ch In")
     );
+}
+
+/// The menu shown is the old source's until the new one's arrived. The fixed list names modes
+/// every source takes, so it stays usable.
+#[test]
+fn the_sound_mode_menu_is_greyed_while_the_source_is_switched() {
+    let label = english(Text::SoundMode);
+    let is_greyed = |model: DeviceModel| {
+        harness(vec![model], WIDE)
+            .get_all_by_role(Role::ComboBox)
+            .map(|node| node.accesskit_node())
+            .find(|node| node.label().is_some_and(|text| text == label))
+            .expect("sound mode drop-down")
+            .is_disabled()
+    };
+    let switching = |mut model: DeviceModel| {
+        let source = Action::Source("TV".to_owned());
+        let outcome = model.submit(&source, Origin::Click, 0.0, CLOCK, false);
+        assert!(outcome.request().is_some(), "{outcome:?}");
+        model
+    };
+    assert!(!is_greyed(with_sound_mode_menu()));
+    assert!(is_greyed(switching(with_sound_mode_menu())));
+    assert!(!is_greyed(switching(living_room())));
+}
+
+/// Opened before the source changed, the list took a choice that was then dropped.
+#[test]
+fn an_open_sound_mode_menu_closes_when_the_source_is_switched() {
+    let mut harness = harness(vec![with_sound_mode_menu()], WIDE);
+    open_sound_mode_picker(&mut harness);
+    assert!(harness.query_by_label("Multi In + DSurr").is_some());
+    let source = Action::Source("TV".to_owned());
+    harness.state_mut().devices[0].submit(&source, Origin::Click, 0.0, CLOCK, false);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(harness.query_by_label("Multi In + DSurr").is_none());
 }
 
 #[test]
@@ -2819,6 +2933,69 @@ fn a_refused_first_queue_read_does_not_say_empty() {
     assert!(asked_to_read_the_queue(&harness));
 }
 
+/// Loading on its own stops after a refusal, so the titles after the loaded ones could not be
+/// had any more.
+#[test]
+fn a_refused_next_page_keeps_the_rows_and_offers_to_read_it_again() {
+    let mut model = device(LIVING_ROOM, 2, true, queue_state(4, 10));
+    let request = model
+        .submit(&Action::ExtendQueue, Origin::Click, 0.0, CLOCK, false)
+        .request()
+        .expect("a page load");
+    let busy = Error::DeviceReported("Busy".to_owned());
+    model.on_queue_result(request, Err(busy));
+    let mut harness = harness(vec![model], WIDE);
+    let missing = harness.query_by_label(english(Text::QueuePageUnread));
+    assert!(missing.is_some());
+    assert!(!asked_to_read_the_queue(&harness), "asked on its own");
+    click_label(&mut harness, english(Text::QueueReadAgain));
+    assert!(asked_to_read_the_queue(&harness));
+    open_entry_menu(&mut harness, "SONG_3");
+    click_label(&mut harness, english(Text::QueueRemove));
+    assert_eq!(
+        queue_command(&harness),
+        Some(QueueCommand::Remove { queue_id: 3 })
+    );
+}
+
+/// Every reported title came without its place, so none can be shown.
+#[test]
+fn a_queue_without_a_readable_title_does_not_say_empty() {
+    let mut state = queue_state(0, 2);
+    if let Some(playback) = state.playback.as_mut() {
+        playback.queue_complete = true;
+    }
+    let mut harness = harness(vec![device(LIVING_ROOM, 2, true, state)], WIDE);
+    assert!(harness.query_by_label(english(Text::QueueEmpty)).is_none());
+    let unreadable = harness.query_by_label(english(Text::QueueUnreadable));
+    assert!(unreadable.is_some());
+    assert!(!asked_to_read_the_queue(&harness), "asked on its own");
+    click_label(&mut harness, english(Text::QueueReadAgain));
+    assert!(asked_to_read_the_queue(&harness));
+}
+
+/// The list shown is current again after the refusal: there is nothing to read first.
+#[test]
+fn an_edit_refused_on_a_changed_queue_asks_to_choose_the_title_again() {
+    for (stale, expected, other) in [
+        (false, Text::QueueChanged, Text::QueueStale),
+        (true, Text::QueueStale, Text::QueueChanged),
+    ] {
+        let mut model = device(LIVING_ROOM, 2, true, queue_state(4, 4));
+        let remove = Action::Queue(QueueCommand::Remove { queue_id: 1 });
+        let request = model
+            .submit(&remove, Origin::Click, 0.0, CLOCK, false)
+            .request()
+            .expect("an edit");
+        model.on_queue_result(request, Err(Error::QueueChanged("moved".to_owned())));
+        model.state.playback.as_mut().expect("playback").queue_stale = stale;
+        let harness = harness(vec![model], WIDE);
+        let shown = |text: Text| harness.query_all_by_label_contains(english(text)).count();
+        assert!(shown(expected) > 0, "stale: {stale}");
+        assert_eq!(shown(other), 0, "stale: {stale}");
+    }
+}
+
 /// The old rows stay for orientation, but every write by position waits for a fresh read.
 #[test]
 fn a_stale_queue_keeps_its_rows_and_offers_no_position_writes() {
@@ -2913,6 +3090,81 @@ fn a_drop_after_the_queue_changed_moves_nothing() {
     harness.drop_at(to);
     harness.run_steps(SETTLE_FRAMES);
     assert_eq!(queue_command(&harness), None);
+}
+
+/// Another controller replaces the queue by as many other titles.
+fn replace_queue(harness: &mut Harness<'_, Fixture>) {
+    let playback = harness.state_mut().devices[0]
+        .state
+        .playback
+        .as_mut()
+        .expect("playback");
+    for entry in &mut playback.queue {
+        entry.song = Some(format!("OTHER_{}", entry.queue_id));
+    }
+    playback.queue_revision += 1;
+    harness.run_steps(SETTLE_FRAMES);
+}
+
+/// The menu was opened on a title that is no longer at that place; its choice would hit the
+/// title there now.
+#[test]
+fn an_open_entry_menu_closes_when_the_queue_is_replaced() {
+    for choice in [
+        Text::QueuePlay,
+        Text::PlayNext,
+        Text::QueueMoveToEnd,
+        Text::QueueRemove,
+    ] {
+        let mut harness = queue_harness(5, 5);
+        open_entry_menu(&mut harness, "SONG_4");
+        let offered = harness.get_all_by_role_and_label(Role::Button, english(choice));
+        assert!(offered.count() > 0, "{choice:?}");
+        replace_queue(&mut harness);
+        assert!(harness.query_by_label("OTHER_4").is_some());
+        let stays_open = harness.query_by_label(english(Text::QueueRemove)).is_some();
+        if stays_open {
+            click_label(&mut harness, english(choice));
+        }
+        assert_eq!(queue_command(&harness), None, "{choice:?}");
+        assert!(!stays_open, "{choice:?}");
+    }
+}
+
+/// Clearing cannot be undone, so the question answers for the queue it was asked about only;
+/// saving likewise keeps the queue the user looked at.
+#[test]
+fn the_clear_and_save_menus_close_when_the_queue_is_replaced() {
+    for (button, content) in [
+        (Text::QueueClear, Text::QueueClearConfirm),
+        (Text::QueueSave, Text::QueueSaveConfirm),
+    ] {
+        let mut harness = queue_harness(3, 3);
+        click_label(&mut harness, english(button));
+        assert!(harness.query_by_label(english(content)).is_some());
+        replace_queue(&mut harness);
+        assert!(
+            harness.query_by_label(english(content)).is_none(),
+            "{button:?}"
+        );
+        click_label(&mut harness, english(button));
+        assert!(harness.query_by_label(english(content)).is_some());
+    }
+}
+
+/// A next page appended meanwhile moves no title.
+#[test]
+fn an_open_entry_menu_stays_when_more_titles_are_loaded() {
+    let mut harness = queue_harness(5, 7);
+    open_entry_menu(&mut harness, "SONG_4");
+    let more = queue_state(7, 7).playback;
+    harness.state_mut().devices[0].state.playback = more;
+    harness.run_steps(SETTLE_FRAMES);
+    click_label(&mut harness, english(Text::QueueRemove));
+    assert_eq!(
+        queue_command(&harness),
+        Some(QueueCommand::Remove { queue_id: 4 })
+    );
 }
 
 #[test]
@@ -7869,6 +8121,42 @@ fn a_part_not_offered_now_gets_its_tick_when_added() {
     }
 }
 
+/// Its only sub-section moved to the other column, so the copied card itself was not drawn and
+/// was offered again; the click then changed nothing.
+#[test]
+fn a_copied_card_whose_sub_section_moved_out_is_not_offered_again() {
+    let now_playing = CustomKey::Section(SectionId::NowPlaying);
+    for tab in [Text::TabZone2, Text::TabHome] {
+        let mut harness = harness_for(playing_song());
+        add_to_tab(&mut harness, DashboardTab::Zone2, &now_playing);
+        collect(&mut harness, &now_playing);
+        collect(&mut harness, &CustomKey::Section(SectionId::MainZone));
+        open_tab(&mut harness, tab);
+        start_customising(&mut harness);
+        pick_from_context_menu(&mut harness, english(Text::Playback), Text::ToOtherColumn);
+        harness.state_mut().devices[0].state.media = None;
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_label(english(Text::NowPlaying)).is_none());
+        search_parts(&mut harness, "now playing");
+        let group = group(Text::TabListen, Text::NowPlaying);
+        for name in [
+            whole(Text::NowPlaying),
+            whole(Text::Playback),
+            english(Text::LibraryPart).to_owned(),
+            whole(Text::TrackDetails),
+        ] {
+            let label = entry_label(&group, &name);
+            let entry = harness.get_by_role_and_label(Role::Button, &label);
+            assert!(entry.accesskit_node().is_disabled(), "{tab:?}: {name}");
+        }
+        harness.get_by_label(english(Text::CustomiseDone)).click();
+        harness.state_mut().devices[0].state.media = playing_song().media;
+        harness.run_steps(SETTLE_FRAMES);
+        let cards = harness.query_all_by_label(english(Text::NowPlaying));
+        assert_eq!(cards.count(), 1, "{tab:?}");
+    }
+}
+
 /// A search from before hid nearly every part when the list was opened again.
 #[test]
 fn the_list_of_parts_opens_without_the_last_search() {
@@ -11682,6 +11970,7 @@ fn history_undo_of_two_source_values_sends_both_after_one_read() {
 /// is read only when its window opens, so taking it back reads it first.
 fn with_unread_speaker_change() -> DeviceModel {
     let mut model = living_room();
+    model.speaker_setup_details = Some(speaker_read(None));
     let centre = Channel::Known(KnownChannel::Center);
     let level = |decibels| ChannelLevel::from_decibels(decibels).expect("a level");
     let levels = &mut model.state.speaker_setup.levels;
@@ -11691,6 +11980,7 @@ fn with_unread_speaker_change() -> DeviceModel {
         decibels: 1.0,
     };
     confirmed_change(&mut model, &to_one, 0.0);
+    model.speaker_setup_details = None;
     model.state.speaker_setup.levels.clear();
     model
 }
@@ -12102,6 +12392,8 @@ fn ctrl_z_works_after_inputs_closed_by_discard_or_stop() {
 fn with_35_source_changes() -> DeviceModel {
     const BATCH: u64 = 9;
     let mut model = living_room();
+    let read = model.start_input_setup_read();
+    model.answer_input_setup_read(read, source_read(None));
     let sources = &KnownSource::ALL[..7];
     for source in sources {
         model.state.sources.insert(
@@ -12377,7 +12669,9 @@ fn history_an_undo_replaced_by_another_one_closes_its_read() {
         channel: KnownChannel::Center,
         decibels: 1.0,
     };
+    model.speaker_setup_details = Some(speaker_read(None));
     confirmed_change(&mut model, &to_one, 1.0);
+    model.speaker_setup_details = None;
     model.state.speaker_setup.levels.clear();
     let mut harness = harness(vec![model], WIDE);
     open_history(&mut harness);
@@ -13735,16 +14029,20 @@ fn overview_opens_from_the_header_and_asks_for_a_read() {
     let dashboard = &mut harness.state_mut().dashboard;
     assert_eq!(
         dashboard.take_overview_read_request(),
-        Some(LIVING_ROOM.to_owned())
+        Some((LIVING_ROOM.to_owned(), OverviewScope::All))
     );
     assert_eq!(dashboard.take_overview_close(), None);
 }
 
 #[test]
 fn overview_shows_the_read_areas_while_the_others_are_read() {
-    let mut harness = overview_harness(with_overview(Some(OverviewArea::Speakers)));
+    let mut harness = overview_harness(with_overview(Some(OverviewArea::Network)));
     let progress = format!("{} 3/7", english(Text::OverviewReading));
     assert!(harness.query_by_label(&progress).is_some());
+    choose_section(&mut harness, "Network, reading");
+    let reading = harness.query_by_label(english(Text::OverviewReading));
+    assert!(reading.is_some());
+    choose_section(&mut harness, "Audio");
     for shown in [
         "Levels",
         "Limit",
@@ -13757,11 +14055,8 @@ fn overview_shows_the_read_areas_while_the_others_are_read() {
         assert!(found.is_some(), "{shown}");
     }
     choose_section(&mut harness, "Speakers, reading");
-    assert!(
-        harness
-            .query_by_label(english(Text::OverviewReading))
-            .is_some()
-    );
+    let takes_long = harness.query_by_label(english(Text::OverviewReadingSpeakers));
+    assert!(takes_long.is_some());
     assert!(harness.query_by_label("Limit").is_none());
 }
 
@@ -13833,6 +14128,63 @@ fn overview_search_shows_the_hits_and_marks_the_areas() {
     );
 }
 
+/// `living_room` with Account unread, General unread, and Video read before but not again.
+fn with_failed_areas() -> DeviceModel {
+    let mut model = living_room();
+    read_overview(&mut model, Some(OverviewArea::Account));
+    let gone = || Err(Error::Unsupported("gone".to_owned()));
+    for area in [OverviewArea::Account, OverviewArea::General] {
+        let read = OverviewRead { round: 1, area };
+        model.setup_overview.answer(read, gone(), true);
+    }
+    let mut next = model.setup_overview.start(true);
+    while let Some(read) = next {
+        let result = match read.area {
+            OverviewArea::Video | OverviewArea::Account | OverviewArea::General => gone(),
+            area => Ok(overview_page(area)),
+        };
+        next = model.setup_overview.answer(read, result, true);
+    }
+    model
+}
+
+/// The count of hits took the place of the failure: an area nobody could read looked searched,
+/// with nothing found.
+#[test]
+fn overview_search_keeps_the_mark_of_areas_that_could_not_be_read() {
+    let mut harness = overview_harness(with_failed_areas());
+    type_into_search(&mut harness, "first");
+    for entry in [
+        "Audio, 0 matches",
+        "Video, not read, 1 match",
+        "Network, not read, 1 match",
+        "General, not read",
+    ] {
+        let found = harness.query_by_role_and_label(Role::Tab, entry);
+        assert!(found.is_some(), "{entry}");
+    }
+    let painted = painted_texts(&harness);
+    assert!(painted.contains("! 1"), "{painted}");
+}
+
+/// Where a part could not be read, nothing found there does not mean nothing is there.
+#[test]
+fn overview_search_says_not_read_instead_of_no_match() {
+    let mut harness = overview_harness(with_failed_areas());
+    type_into_search(&mut harness, "nowhere");
+    for (entry, reason) in [
+        ("Video, not read, 0 matches", Text::OverviewEarlierValues),
+        ("Network, not read, 0 matches", Text::OverviewPartlyFailed),
+        ("General, not read", Text::OverviewFailed),
+    ] {
+        choose_section(&mut harness, entry);
+        let shown = harness.query_by_label_contains(english(reason));
+        assert!(shown.is_some(), "{entry}");
+        let no_match = harness.query_by_label(english(Text::OverviewNothingFound));
+        assert!(no_match.is_none(), "{entry}");
+    }
+}
+
 /// A screen reader reads one cell at a time, without the headings beside and above it.
 #[test]
 fn overview_cells_name_their_row_and_column() {
@@ -13899,24 +14251,61 @@ fn overview_closes_with_escape_and_with_its_button() {
     }
 }
 
+fn can_click(harness: &Harness<'_, Fixture>, button: Text) -> bool {
+    let button = harness.get_by_role_and_label(Role::Button, english(button));
+    !button.accesskit_node().is_disabled()
+}
+
 #[test]
 fn overview_reads_again_only_when_it_can() {
-    let again = |harness: &Harness<'_, Fixture>| {
-        let button = harness.get_by_role_and_label(Role::Button, english(Text::InputsReadAgain));
-        !button.accesskit_node().is_disabled()
-    };
-    let reading = overview_harness(with_overview(Some(OverviewArea::Speakers)));
-    assert!(!again(&reading), "while reading");
-    let offline = overview_harness(offline_overview(OverviewArea::Speakers));
-    assert!(!again(&offline), "while not connected");
+    for button in [Text::OverviewReadAll, Text::OverviewReadSection] {
+        let reading = overview_harness(with_overview(Some(OverviewArea::Speakers)));
+        assert!(!can_click(&reading, button), "{button:?} while reading");
+        let offline = overview_harness(offline_overview(OverviewArea::Speakers));
+        assert!(
+            !can_click(&offline, button),
+            "{button:?} while not connected"
+        );
+        let idle = overview_harness(with_overview(None));
+        assert!(can_click(&idle, button), "{button:?}");
+    }
+}
+
+#[test]
+fn overview_reads_everything_or_the_chosen_area_again() {
     let mut harness = overview_harness(with_overview(None));
-    assert!(again(&harness));
-    harness.get_by_label(english(Text::InputsReadAgain)).click();
-    harness.run_steps(SETTLE_FRAMES);
-    assert_eq!(
-        harness.state_mut().dashboard.take_overview_read_request(),
-        Some(LIVING_ROOM.to_owned())
+    assert!(
+        harness
+            .query_by_label(english(Text::InputsReadAgain))
+            .is_none()
     );
+    choose_section(&mut harness, "Network");
+    let network = OverviewScope::Section(OverviewSection::Network);
+    for (button, scope) in [
+        (Text::OverviewReadSection, network),
+        (Text::OverviewReadAll, OverviewScope::All),
+    ] {
+        harness.get_by_label(english(button)).click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert_eq!(
+            harness.state_mut().dashboard.take_overview_read_request(),
+            Some((LIVING_ROOM.to_owned(), scope))
+        );
+    }
+}
+
+/// "0/7" would say that everything is read.
+#[test]
+fn overview_counts_no_areas_while_one_is_read_again() {
+    let mut model = with_overview(None);
+    model
+        .setup_overview
+        .start_section(OverviewSection::Audio, true);
+    let harness = overview_harness(model);
+    let reading = harness.query_by_role_and_label(Role::Tab, "Audio, reading");
+    assert!(reading.is_some());
+    assert!(harness.query_by_label_contains("/7").is_none());
+    assert!(harness.query_by_label("Limit").is_some(), "old values stay");
 }
 
 #[test]
@@ -13942,8 +14331,8 @@ fn overview_says_when_web_control_cannot_be_reached() {
     let harness = overview_harness(model);
     let unreachable = english(Text::OverviewUnreachable);
     assert!(harness.query_by_label_contains(unreachable).is_some());
-    let again = harness.get_by_role_and_label(Role::Button, english(Text::InputsReadAgain));
-    assert!(!again.accesskit_node().is_disabled());
+    assert!(can_click(&harness, Text::OverviewReadAll));
+    assert!(can_click(&harness, Text::OverviewReadSection));
 }
 
 #[test]
@@ -13996,9 +14385,12 @@ fn overview_fits_the_smallest_window() {
     const LONG_NAME: &str = "Living room on the first floor beside the kitchen";
     let content = Rect::from_min_size(Pos2::ZERO, SMALLEST_WINDOW);
     for language in [Language::English, Language::German] {
-        for until in [None, Some(OverviewArea::General)] {
+        for reads_again in [false, true] {
             let mut model = device(LONG_NAME, 2, true, playing_state());
-            read_overview(&mut model, until);
+            read_overview(&mut model, None);
+            if reads_again {
+                model.setup_overview.start(true);
+            }
             let folder = tempfile::tempdir().expect("temporary folder");
             let mut harness = harness_in(vec![model], language, SMALLEST_WINDOW, folder.path());
             let open = tr(language, Text::OverviewOpen);
@@ -14008,14 +14400,19 @@ fn overview_fits_the_smallest_window() {
             }
             harness.get_by_label(open).click();
             harness.run_steps(SETTLE_FRAMES);
-            let speakers = tr(language, Text::OverviewSpeakers);
+            let mut speakers = tr(language, Text::OverviewSpeakers).to_owned();
+            if reads_again {
+                speakers = format!("{speakers}, {}", tr(language, Text::OverviewMarkReading));
+            }
+            let speakers = speakers.as_str();
             choose_section(&mut harness, speakers);
-            let case = format!("{language:?} {until:?}");
+            let case = format!("{language:?} {reads_again}");
             let controls = [
                 (Role::Button, tr(language, Text::Close)),
-                (Role::Button, tr(language, Text::InputsReadAgain)),
                 (Role::TextInput, tr(language, Text::OverviewSearch)),
                 (Role::Tab, speakers),
+                (Role::Button, tr(language, Text::OverviewReadAll)),
+                (Role::Button, tr(language, Text::OverviewReadSection)),
             ];
             let mut seen: Vec<Rect> = Vec::new();
             for (role, name) in controls {
@@ -14031,9 +14428,9 @@ fn overview_fits_the_smallest_window() {
             let title = harness
                 .get_by_label(tr(language, Text::OverviewTitle))
                 .rect();
-            assert!(title.right() <= seen[2].left(), "{case}: {title:?}");
+            assert!(title.right() <= seen[1].left(), "{case}: {title:?}");
             let heading = harness.get_by_label("Speaker preset 1").rect();
-            let cards = seen[3].right();
+            let cards = seen[2].right();
             assert!(heading.left() >= cards, "{case}: {heading:?}");
             assert!(content.contains_rect(heading), "{case}: {heading:?}");
             let last = harness.get_by_label("Speaker preset 4").rect();
@@ -14042,9 +14439,10 @@ fn overview_fits_the_smallest_window() {
     }
 }
 
-/// Zoomed in, the German title ran under the search field.
+/// Zoomed in, the German title ran under the search field; the buttons have to fit too, and the
+/// name of the area beside its button.
 #[test]
-fn overview_title_ends_before_the_search_zoomed_in() {
+fn overview_fits_the_smallest_window_zoomed_in() {
     for language in Language::ALL {
         let mut model = living_room();
         read_overview(&mut model, None);
@@ -14065,6 +14463,25 @@ fn overview_title_ends_before_the_search_zoomed_in() {
             title.right() <= search.left(),
             "{language:?} {title} {search}"
         );
+        for section in OverviewSection::ALL {
+            let name = tr(language, section.title());
+            harness
+                .get_by_role_and_label(Role::Tab, name)
+                .scroll_to_me();
+            harness.run_steps(SETTLE_FRAMES);
+            choose_section(&mut harness, name);
+            let content = Rect::from_min_size(Pos2::ZERO, SMALLEST_WINDOW_ZOOMED);
+            let button = |text: Text| {
+                let name = tr(language, text);
+                harness.get_by_role_and_label(Role::Button, name).rect()
+            };
+            let section_button = button(Text::OverviewReadSection);
+            let heading = harness.get_by_role_and_label(Role::Label, name).rect();
+            for rect in [button(Text::OverviewReadAll), section_button, heading] {
+                assert!(content.contains_rect(rect), "{language:?} {name}: {rect:?}");
+            }
+            assert!(heading.right() <= section_button.left(), "{name}");
+        }
     }
 }
 

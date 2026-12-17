@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use denon_protocol::{
@@ -31,7 +32,7 @@ use tracing::Instrument;
 pub use self::hdmi_round::{HdmiOffered, HdmiRead};
 use self::hdmi_round::{HdmiReads, HdmiRound};
 pub use self::overtaking::waits_behind_source;
-use self::overtaking::{Waiting, is_dropped_by};
+use self::overtaking::{Dropping, SwitchedOff, Waiting};
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
 pub use self::pending::{
     HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE, SWITCH_ANSWER_DEADLINE, is_asked_about,
@@ -297,10 +298,12 @@ impl Receiver {
             speaker_map_outdated: false,
             speaker_map_unsupported: false,
             hdmi_reads: HdmiReads::default(),
+            switched_off: SwitchedOff::default(),
         };
         tokio::spawn(actor.run().instrument(span));
         ReceiverHandle {
             requests,
+            asked: Arc::default(),
             events,
             snapshot: snapshot_receiver,
             auxiliary,
@@ -311,6 +314,9 @@ impl Receiver {
 #[derive(Clone)]
 pub struct ReceiverHandle {
     requests: mpsc::Sender<Request>,
+    /// Numbers the commands in the order they are asked for; one that reads its value first
+    /// reaches the actor later than one asked for after it.
+    asked: Arc<AtomicU64>,
     events: broadcast::Sender<Event>,
     snapshot: watch::Receiver<Snapshot>,
     auxiliary: Arc<Auxiliary>,
@@ -329,32 +335,37 @@ impl ReceiverHandle {
     /// (`Command::query_after`) is followed by that query.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
+        let asked_at = self.next_place();
         let unread = unread_value_query(&self.snapshot.borrow().state, &command);
         if let Some(query) = unread {
-            self.read_before_set(query).await?;
+            self.read_before_set(query, asked_at).await?;
         }
         let Some(after) = command.query_after() else {
-            return self.request(command).await;
+            return self.request(command, asked_at).await;
         };
         // Queued behind the set, the query's answer carries the line that confirms the set
         // where the receiver sends no echo of its own.
-        let set = self.submit(command).await?;
-        let query = self.submit(Command::Query(after)).await?;
+        let set = self.submit(command, asked_at).await?;
+        let query = self.submit(Command::Query(after), asked_at).await?;
         let (set, _) = tokio::join!(set, query);
         set.map_err(|_| Error::Shutdown)?
     }
 
     /// A read the receiver leaves unanswered or the model does not offer leaves the value
     /// unknown; the set then goes out and its own checks decide.
-    async fn read_before_set(&self, query: QueryTarget) -> Result<(), Error> {
-        match self.request(Command::Query(query)).await {
+    async fn read_before_set(&self, query: QueryTarget, asked_at: u64) -> Result<(), Error> {
+        match self.request(Command::Query(query), asked_at).await {
             Ok(_) | Err(Error::Unconfirmed { .. } | Error::Unsupported(_)) => Ok(()),
             Err(error) => Err(error),
         }
     }
 
-    async fn request(&self, command: Command) -> Result<Confirmation, Error> {
-        let answer = self.submit(command).await?;
+    fn next_place(&self) -> u64 {
+        self.asked.fetch_add(1, Ordering::Relaxed)
+    }
+
+    async fn request(&self, command: Command, asked_at: u64) -> Result<Confirmation, Error> {
+        let answer = self.submit(command, asked_at).await?;
         answer.await.map_err(|_| Error::Shutdown)?
     }
 
@@ -362,10 +373,15 @@ impl ReceiverHandle {
     async fn submit(
         &self,
         command: Command,
+        asked_at: u64,
     ) -> Result<oneshot::Receiver<Result<Confirmation, Error>>, Error> {
         let (reply, answer) = oneshot::channel();
         self.requests
-            .send(Request::Command { command, reply })
+            .send(Request::Command {
+                command,
+                asked_at,
+                reply,
+            })
             .await
             .map_err(|_| Error::Shutdown)?;
         Ok(answer)
@@ -648,8 +664,8 @@ impl ReceiverHandle {
     /// refused off the HEOS source like `control_playback`. Answers with the queue revision
     /// the snapshot reaches once it shows the edit, or shows the queue stale when HEOS refused
     /// the read after it (0 when no session follows the queue). With `seen_revision`, an edit
-    /// by position is refused with `Error::QueueChanged` unless the followed queue is still
-    /// that revision and not stale, or no session follows it; `None` checks nothing.
+    /// by position is refused with `Error::QueueChanged` unless a session follows the queue and
+    /// it is still that revision and not stale; `None` checks nothing.
     pub async fn control_queue(
         &self,
         command: QueueCommand,
@@ -840,7 +856,12 @@ impl ReceiverHandle {
 }
 
 enum Request {
-    Command { command: Command, reply: Reply },
+    Command {
+        command: Command,
+        /// The command's place in the order the callers asked in.
+        asked_at: u64,
+        reply: Reply,
+    },
     RefreshHdmi,
     Shutdown(oneshot::Sender<()>),
 }
@@ -916,6 +937,7 @@ struct Actor {
     /// The model does not offer the info page; reset with each connection.
     speaker_map_unsupported: bool,
     hdmi_reads: HdmiReads,
+    switched_off: SwitchedOff,
 }
 
 impl Actor {
@@ -926,7 +948,9 @@ impl Actor {
             tokio::select! {
                 request = self.requests.recv() => {
                     match request {
-                        Some(Request::Command { command, reply }) => self.submit(command, reply),
+                        Some(Request::Command { command, asked_at, reply }) => {
+                            self.submit(command, asked_at, reply);
+                        }
                         Some(Request::RefreshHdmi) => self.request_hdmi_round(Instant::now()),
                         Some(Request::Shutdown(done)) => {
                             self.stop();
@@ -1722,7 +1746,7 @@ impl Actor {
         }
     }
 
-    fn submit(&mut self, command: Command, reply: Reply) {
+    fn submit(&mut self, command: Command, asked_at: u64, reply: Reply) {
         if self.machine.state() != ConnectionState::Online {
             let error = Error::Connection(NOT_ONLINE.to_owned());
             return answer(vec![reply], &Err(error));
@@ -1730,15 +1754,19 @@ impl Actor {
         if let Err(error) = self.encode_for_device(&command) {
             return answer(vec![reply], &Err(error));
         }
+        if self.switched_off.supersedes(&command, asked_at) {
+            return answer(vec![reply], &Err(Error::Superseded));
+        }
+        self.switched_off.note(&command, asked_at);
         self.drop_pointless(&command);
         self.enqueue(command, Priority::Application, vec![reply]);
     }
 
-    /// The source requests of a zone about to be switched off; their callers are answered.
+    /// The source requests of a zone about to be switched off and what waited for them; their
+    /// callers are answered.
     fn drop_pointless(&mut self, later: &Command) {
-        let dropped = self
-            .queue
-            .drop_commands(|earlier| is_dropped_by(earlier, later));
+        let mut dropping = Dropping::by(later);
+        let dropped = self.queue.drop_commands(|earlier| dropping.drops(earlier));
         for item in dropped {
             let replies = self.queued_replies.remove(&item.ticket).unwrap_or_default();
             answer(replies, &Err(Error::Superseded));

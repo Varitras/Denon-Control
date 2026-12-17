@@ -317,6 +317,11 @@ pub fn moved_by(key: &GroupKey) -> &'static [ControlId] {
     }
 }
 
+/// Whether the receiver keeps a value of its own for `key` per main zone source.
+pub fn kept_per_source(key: &GroupKey) -> bool {
+    *key != GroupKey::Control(ControlId::Source) && moved_by(key).contains(&ControlId::Source)
+}
+
 /// Whether `action` moves other values besides its own control's; see `moved_by`.
 pub fn moves_others(action: &Action) -> bool {
     match action {
@@ -619,17 +624,18 @@ fn signal_format_of(state: &ReceiverState, source: KnownSource) -> Option<&Signa
 #[cfg(test)]
 mod tests {
     use denon_core::{
-        BrowseEntry, BrowseEntryKind, Channel, ChannelLevel, ConnectionState, Connector,
+        BrowseEntry, BrowseEntryKind, Channel, ChannelLevel, Command, ConnectionState, Connector,
         ConnectorKind, CrossoverGroup, CrossoverSetting, DeviceDetail, HdcpSetting,
         KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory,
         KnownSource, LibraryIds, LibraryItem, LibraryItemKind, MenuKey, MenuMode, PlaybackCommand,
-        QueueCommand, QueueMode, ReceiverState, SignalFormat, SleepTimer, Snapshot, SoundDetail,
-        SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo,
-        Volume, Zone, Zone2Channel, Zone2Setting, ZoneState, menu_sound_mode,
+        QueueCommand, QueueMode, ReceiverState, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
+        SignalFormat, SleepTimer, Snapshot, SoundDetail, SoundMode, SoundModeCategory,
+        SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, Volume, Zone, Zone2Channel,
+        Zone2Setting, ZoneState, menu_sound_mode, waits_behind_source,
     };
 
     use super::*;
-    use crate::model::action::CHANNEL_STEP_DECIBELS;
+    use crate::model::action::{CHANNEL_STEP_DECIBELS, to_command};
     use crate::model::device::DeviceModel;
     use crate::model::hdmi::HdmiSettingKind;
     use crate::model::inputs::InputValue;
@@ -1441,6 +1447,56 @@ mod tests {
                 "{action:?} must round trip"
             );
         }
+    }
+
+    /// The core sends a value kept per source after the source request before it; the app must not
+    /// put one back on another source. Both name the same values.
+    #[test]
+    fn the_values_kept_per_source_are_the_ones_the_core_keeps_behind_a_source() {
+        let model = model_with(baseline());
+        let sound_details = crate::model::sound_details::tests::one_of_each()
+            .into_iter()
+            .filter(|detail| SETTABLE_SOUND_DETAILS.contains(&detail.kind()))
+            .map(|detail| {
+                (
+                    Action::SetSoundDetail(detail),
+                    Command::SetSoundDetail(detail),
+                )
+            });
+        let device_details = crate::model::device_details::tests::one_of_each()
+            .into_iter()
+            .filter(|detail| SETTABLE_DEVICE_DETAILS.contains(&detail.kind()))
+            .map(|detail| {
+                (
+                    Action::SetDeviceDetail(detail),
+                    Command::SetDeviceDetail(detail),
+                )
+            });
+        let others = samples().into_iter().filter_map(|(action, _)| {
+            let command = to_command(&action, &model, true).ok()?;
+            Some((action, command))
+        });
+        let mut kept = Vec::new();
+        for (action, command) in sound_details.chain(device_details).chain(others) {
+            let switches = matches!(
+                command,
+                Command::SelectSource { .. }
+                    | Command::QuickSelectRecall { .. }
+                    | Command::ZonePower { .. }
+                    | Command::SystemPower { .. }
+            );
+            let is_kept = waits_behind_source(&command, Zone::Main) && !switches;
+            assert_eq!(kept_per_source(&group_key(&action)), is_kept, "{action:?}");
+            if is_kept && !kept.contains(&group_key(&action)) {
+                kept.push(group_key(&action));
+            }
+        }
+        assert_eq!(kept.len(), 4, "{kept:?}");
+        let entry = Action::SoundModeEntry {
+            category: KnownSoundModeCategory::Movie,
+            name: "Dolby Surround".to_owned(),
+        };
+        assert!(kept.contains(&group_key(&entry)), "a mode from the menu");
     }
 
     /// A set is echoed as sent, so its value is known without waiting for the echo. A step

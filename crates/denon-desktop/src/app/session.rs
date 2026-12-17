@@ -11,12 +11,14 @@ use denon_core::{
 
 use crate::bridge::{Bridge, BridgeMessage, Delivery, RunningRead, SubmitError};
 use crate::model::action::{Outcome, Request, UndoRequest};
-use crate::model::device::{DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails};
+use crate::model::device::{
+    DeviceModel, DiracDetails, InputSetupDetails, Notice, SpeakerSetupDetails,
+};
 use crate::model::history::History;
 use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
-use crate::model::setup_overview::OverviewRead;
+use crate::model::setup_overview::{OverviewRead, OverviewScope};
 use crate::model::sources::{self, SourcesFailure, SourcesRead};
 
 pub struct Session {
@@ -363,13 +365,18 @@ impl Session {
         }
     }
 
-    /// Starts reading the receiver's overview of every setup value, page after page.
-    pub fn read_overview(&mut self, device: &str) {
+    /// Starts reading `scope` of the receiver's overview of every setup value, page after page.
+    pub fn read_overview(&mut self, device: &str, scope: OverviewScope) {
         let Some(model) = model_named(&mut self.models, device) else {
             return;
         };
         let can_read = model.can_control();
-        if let Some(first) = model.setup_overview.start(can_read) {
+        let overview = &mut model.setup_overview;
+        let first = match scope {
+            OverviewScope::All => overview.start(can_read),
+            OverviewScope::Section(section) => overview.start_section(section, can_read),
+        };
+        if let Some(first) = first {
             self.ask_for_overview_page(device, first);
         }
     }
@@ -501,9 +508,9 @@ impl Session {
         }
     }
 
-    pub fn note_undo_waiting(&mut self, device: &str) {
+    pub fn note_undo(&mut self, device: &str, notice: Notice) {
         if let Some(model) = model_named(&mut self.models, device) {
-            model.note_undo_waiting();
+            model.note_undo(notice);
         }
     }
 
@@ -668,7 +675,6 @@ mod tests {
     use crate::appearance::VolumeScale;
     use crate::model::action::{Action, ControlId, Refusal};
     use crate::model::cover::CoverState;
-    use crate::model::device::Notice;
     use crate::model::history::{EntryKind, UndoPlan};
     use crate::model::library::{LibraryFailure, LibraryView};
     use crate::model::overview_cards::testing::lines;
@@ -771,7 +777,7 @@ mod tests {
     #[tokio::test]
     async fn the_overview_is_read_page_after_page() {
         let mut fixture = Fixture::online().await;
-        fixture.session.read_overview(DEVICE);
+        fixture.session.read_overview(DEVICE, OverviewScope::All);
         assert!(overview(&fixture.session).is_reading());
         fixture
             .receive_until(|session| !overview(session).is_reading())
@@ -817,11 +823,100 @@ mod tests {
         );
     }
 
+    /// Distances, levels and crossovers per Dirac filter: with few speakers a preset has more
+    /// filters than settings, which put a filter in each row of one table and a column in the
+    /// next.
+    #[tokio::test]
+    async fn every_dirac_filter_has_its_column_in_every_table() {
+        const PAGE: &str = include_str!(
+            "../../../denon-protocol/tests/fixtures/http/ajax_speakers_21_filters_x3800h.xml"
+        );
+        const FIRST_PRESET: &str = "[Dirac Live : Aus \
+            | Dirac Live : Filter_Main (Slot1) - Active Room Treatment \
+            | Dirac Live : Filter_Main (Slot2) - Active Room Treatment]";
+        const SECOND_PRESET: &str = "[Dirac Live : Aus \
+            | Dirac Live : Filter_B (Slot1) - Active Room Treatment]";
+        let mut fixture = Fixture::online().await;
+        let (name, kind) = OverviewArea::Speakers.page();
+        fixture
+            .simulator
+            .replace_ajax_page(name, &kind.to_string(), PAGE.to_owned());
+        fixture.session.read_overview(DEVICE, OverviewScope::All);
+        fixture
+            .receive_until(|session| !overview(session).is_reading())
+            .await;
+        let model = &fixture.session.models()[0];
+        let shown = lines(&model.overview_cards(OverviewSection::Speakers));
+        let expected = [
+            "# Abstände",
+            "## LS-Konfig.-Preset 1",
+            FIRST_PRESET,
+            "Einheit = Meter | ms | ms",
+            "Schrittweite = 0.1 m | 1 ms | 1 ms",
+            "Front L = 0.00 m | 0.0 ms | 0.0 ms",
+            "Front R = 0.00 m | 0.0 ms | 0.0 ms",
+            "Subwoofer 1 = 0.03 m | 0.3 ms | 0.3 ms",
+            "Subwoofer 2 = 0.03 m | 0.3 ms | 0.3 ms",
+            "Surround L = 0.40 m | 4.0 ms | 4.0 ms",
+            "Surround R = 0.28 m | 2.8 ms | 2.8 ms",
+            "## LS-Konfig.-Preset 2",
+            SECOND_PRESET,
+            "Einheit = Meter | ms",
+            "Schrittweite = 0.1 m | 1 ms",
+            "Front L = 3.60 m | 0.1 ms",
+            "Front R = 3.60 m | 0.0 ms",
+            "Surround L = 3.00 m | 4.5 ms",
+            "Surround R = 3.00 m | 3.1 ms",
+            "# Pegel",
+            "## LS-Konfig.-Preset 1",
+            FIRST_PRESET,
+            "Front L = -0.5 dB | -0.5 dB | -0.5 dB",
+            "Front R = -1.0 dB | -1.0 dB | -1.0 dB",
+            "Surround R = +0.5 dB | +0.5 dB | +0.5 dB",
+            "Surround L = -0.5 dB | -0.5 dB | -0.5 dB",
+            "Subwoofer 1 = 0.0 dB | 0.0 dB | 0.0 dB",
+            "Subwoofer 2 = +1.0 dB | +1.0 dB | +1.0 dB",
+            "## LS-Konfig.-Preset 2",
+            SECOND_PRESET,
+            "Front L = 0.0 dB | -0.5 dB",
+            "Front R = 0.0 dB | -1.0 dB",
+            "Surround R = +3.0 dB | +1.0 dB",
+            "Surround L = +3.0 dB | 0.0 dB",
+            "# Übernahmefrequenz",
+            "## LS-Konfig.-Preset 1",
+            FIRST_PRESET,
+            "Front = 80 Hz | 80 Hz | 80 Hz",
+            "Surround = 80 Hz | 80 Hz | 80 Hz",
+            "## LS-Konfig.-Preset 2",
+            SECOND_PRESET,
+            "Front = Vollbereich | Vollbereich",
+            "Surround = 40 Hz | 40 Hz",
+        ];
+        assert_eq!(shown, expected, "{shown:#?}");
+    }
+
+    #[tokio::test]
+    async fn one_area_of_the_overview_is_read_again_alone() {
+        let mut fixture = Fixture::online().await;
+        let network = OverviewScope::Section(OverviewSection::Network);
+        for scope in [OverviewScope::All, network] {
+            fixture.session.read_overview(DEVICE, scope);
+            fixture
+                .receive_until(|session| !overview(session).is_reading())
+                .await;
+        }
+        let reads = OverviewArea::ALL.map(|area| match area {
+            OverviewArea::Network | OverviewArea::Account => 2,
+            _ => 1,
+        });
+        assert_eq!(overview_reads(&fixture.simulator), reads);
+    }
+
     #[tokio::test]
     async fn closing_the_overview_leaves_the_remaining_pages_unread() {
         const LONGER_THAN_A_PAGE: Duration = Duration::from_secs(1);
         let mut fixture = Fixture::online().await;
-        fixture.session.read_overview(DEVICE);
+        fixture.session.read_overview(DEVICE, OverviewScope::All);
         assert!(overview(&fixture.session).is_reading());
         fixture.session.close_overview(DEVICE);
         let until = Instant::now() + LONGER_THAN_A_PAGE;
@@ -837,16 +932,16 @@ mod tests {
     /// The reads of one receiver wait for each other, and the speakers take it seconds.
     #[tokio::test]
     async fn closing_the_overview_lets_the_next_read_go_at_once() {
-        const SLOW_PAGE: Duration = Duration::from_secs(9);
+        const SLOW_PAGE: Duration = Duration::from_secs(20);
         const LONG_BEFORE_IT: Duration = Duration::from_secs(5);
         const ON_ITS_WAY: Duration = Duration::from_millis(500);
-        const SECTIONS_BEFORE: usize = 3;
+        const SECTIONS_BEFORE: usize = 6;
         let mut fixture = Fixture::online().await;
         let (name, kind) = OverviewArea::Speakers.page();
         fixture
             .simulator
             .delay_ajax_page(name, &kind.to_string(), SLOW_PAGE);
-        fixture.session.read_overview(DEVICE);
+        fixture.session.read_overview(DEVICE, OverviewScope::All);
         fixture
             .receive_until(|session| overview(session).finished_sections() == SECTIONS_BEFORE)
             .await;
@@ -872,7 +967,7 @@ mod tests {
         fixture
             .simulator
             .replace_ajax_page(name, &kind.to_string(), "<listGlobals/>".to_owned());
-        fixture.session.read_overview(DEVICE);
+        fixture.session.read_overview(DEVICE, OverviewScope::All);
         assert!(overview(&fixture.session).is_reading());
         fixture
             .receive_until(|session| !overview(session).is_reading())

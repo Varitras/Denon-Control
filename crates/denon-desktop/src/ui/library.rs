@@ -67,7 +67,7 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> LibraryRe
                 content(ui, model, language, &mut response);
             }
         });
-        dialog_notice(ui, language, model.notice());
+        dialog_notice(ui, language, model.notice_text());
         ui.add_space(SECTION_GAP);
         ui.horizontal(|ui| {
             let refresh = ui
