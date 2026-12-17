@@ -16,6 +16,7 @@ const FIXTURE_FILES: &[&str] = &[
     "x3800h.txt",
     "x3600h.txt",
     "x3800h_speaker_preset_switch.txt",
+    "x3800h_dirac_slots_per_source.txt",
     "x3800h_hdmi_page_burst.txt",
 ];
 fn telnet_fixture_directory() -> PathBuf {
@@ -214,6 +215,10 @@ fn malformed_values_stay_unrecognised() {
         "SSPRSPR1",
         "SSPRSPR1 MAYBE",
         "SSPRSPR9 USE",
+        "PCDIRACTV 1",
+        "PCDIRACSP1 1",
+        "PCDIRACTVSP9 1",
+        "PCDIRACTVSP1 ON",
         "SLP12345",
         "MSQUICKX",
         "",
@@ -233,6 +238,29 @@ fn the_dirac_layout_list_is_recognised() {
     for line in ["SSPRSPR1 USE", "SSPRSPR1 NON", "SSPRSPR2 USE", "SSPRS END"] {
         assert!(!is_unrecognised(line), "{line:?}");
     }
+}
+
+/// Answer to `PCDIRAC ?` (X3800H, 2026-12-17).
+#[test]
+fn the_dirac_slots_per_source_are_read() {
+    let expected = [
+        (
+            "PCDIRACSAT/CBLSP1 1",
+            SpeakerPreset::One,
+            "SAT/CBL",
+            Some(1),
+        ),
+        ("PCDIRACTVSP2 OFF", SpeakerPreset::Two, "TV", None),
+    ];
+    for (line, preset, source, slot) in expected {
+        let change = StateChange::DiracSlotOfSource {
+            preset,
+            source: Source::from_token(source),
+            slot,
+        };
+        assert_eq!(parsed(line), change, "{line}");
+    }
+    assert!(!is_unrecognised("PCDIRAC END"));
 }
 
 #[test]

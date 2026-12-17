@@ -29,6 +29,8 @@ const DIRAC_FILTER_LOADED: &str = "IMP ";
 const DIRAC_FILTER_TYPE: &str = "TYP ";
 const DIRAC_SLOT_NAME: &str = "NAME";
 const DIRAC_LAYOUT_AS_EXPORTED: &str = "USE";
+/// Between source and speaker preset in `PCDIRACTVSP1`.
+const PRESET_OF_SOURCE: &str = "SP";
 const DIRAC_LAYOUT_CHANGED: &str = "NON";
 const LIST_END: &str = "END";
 /// `OPSMLALL MUS091Stereo`: category, two-digit number, active flag, display name.
@@ -161,6 +163,7 @@ const RULES: &[(&str, Rule)] = &[
     ("CV", channel_volume),
     ("OPDLSSL", dirac_slot),
     ("SSPRSPR", dirac_layout_changed),
+    ("PCDIRAC", dirac_slot_of_source),
     ("OPINFASP ", |value| {
         non_empty(value).map(|map| StateChange::ActiveSpeakers(map.to_owned()))
     }),
@@ -623,6 +626,22 @@ fn dirac_layout_changed(value: &str) -> Option<StateChange> {
     };
     let preset = SpeakerPreset::from_token(preset)?;
     Some(StateChange::DiracLayoutChanged { preset, changed })
+}
+
+/// `PCDIRAC<source>SP<preset> <slot>|OFF`, sent only as an answer. The list names slots without a
+/// loaded filter too (X3800H, 2026-12-17).
+fn dirac_slot_of_source(value: &str) -> Option<StateChange> {
+    let (key, slot) = keyed(value)?;
+    let (source, preset) = key.rsplit_once(PRESET_OF_SOURCE)?;
+    let slot = match slot {
+        OFF => None,
+        slot => Some(number(slot)?),
+    };
+    Some(StateChange::DiracSlotOfSource {
+        preset: SpeakerPreset::from_token(preset)?,
+        source: Source::from_token(non_empty(source)?),
+        slot,
+    })
 }
 
 /// `SSINFSIGRES I<input>` and `SSINFSIGRES O<output>` arrive as separate lines.

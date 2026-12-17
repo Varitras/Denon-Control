@@ -415,6 +415,7 @@ fn dirac_refused_on_audyssey_model() {
         Command::Query(QueryTarget::DiracSlot),
         Command::Query(QueryTarget::DiracSlots),
         Command::Query(QueryTarget::DiracLayoutChanges),
+        Command::Query(QueryTarget::DiracSlotsPerSource),
     ] {
         assert!(
             is_unsupported(command.clone(), Some(&audyssey_model())),
@@ -541,6 +542,7 @@ fn queries_use_measured_syntax() {
         (QueryTarget::Firmware, "SSINFFRM ?"),
         (QueryTarget::DiracSlots, "OPDLS ?"),
         (QueryTarget::DiracLayoutChanges, "SSPRS ?"),
+        (QueryTarget::DiracSlotsPerSource, "PCDIRAC ?"),
         (QueryTarget::SoundModeMenu, "OPSMLALL ?"),
         (QueryTarget::SoundModeCategory, "SSSMG ?"),
         (QueryTarget::DynamicEq, "PSDYNEQ ?"),
@@ -817,6 +819,7 @@ const QUERY_PROTOTYPES: &[QueryTarget] = &[
     QueryTarget::DiracSlot,
     QueryTarget::DiracSlots,
     QueryTarget::DiracLayoutChanges,
+    QueryTarget::DiracSlotsPerSource,
     QueryTarget::SampleRate,
     QueryTarget::ChannelLayout,
     QueryTarget::Resolution,
@@ -911,6 +914,7 @@ fn query_samples(prototype: QueryTarget) -> Vec<QueryTarget> {
         | QueryTarget::DiracSlot
         | QueryTarget::DiracSlots
         | QueryTarget::DiracLayoutChanges
+        | QueryTarget::DiracSlotsPerSource
         | QueryTarget::SampleRate
         | QueryTarget::ChannelLayout
         | QueryTarget::Resolution
@@ -1489,7 +1493,7 @@ fn confirmation_rule_matches_echo() {
 
 #[test]
 fn queries_are_confirmed_by_any_line_of_their_family() {
-    let cases: [(QueryTarget, &[&str], &[&str]); 9] = [
+    let cases: [(QueryTarget, &[&str], &[&str]); 10] = [
         (
             QueryTarget::Zone2,
             &["Z2ON", "Z240", "Z2SOURCE"],
@@ -1519,6 +1523,11 @@ fn queries_are_confirmed_by_any_line_of_their_family() {
             QueryTarget::DiracLayoutChanges,
             &["SSPRSPR1 USE", "SSPRSPR1 NON"],
             &["OPDLSSL1TYP ART", "SPPR 1"],
+        ),
+        (
+            QueryTarget::DiracSlotsPerSource,
+            &["PCDIRACTVSP1 1", "PCDIRACSAT/CBLSP2 OFF"],
+            &["PSDIRAC 1", "PCDIRAC END"],
         ),
         (
             QueryTarget::SubwooferLevels,
@@ -1564,6 +1573,7 @@ fn every_query_is_confirmed_by_a_line_it_asks_for() {
         "PSDIRAC 1",
         "OPDLSSL1TYP ART",
         "SSPRSPR1 USE",
+        "PCDIRACTVSP1 1",
         "SSINFAISFSV 48K",
         "SSINFAISFOR 3/2/.1",
         "SSINFSIGRES O1080p50",

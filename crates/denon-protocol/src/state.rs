@@ -132,6 +132,11 @@ pub struct AudioState {
     /// receiver can then lose them with its next power cut, although it still lists them as loaded
     /// (X3800H, 2026-12-16). `false` does not tell that there are filters.
     pub dirac_layout_changed: BTreeMap<SpeakerPreset, bool>,
+    /// The slot the receiver keeps per speaker preset and source token, for `kept_dirac_slot`. A
+    /// change of it is told to nobody: only the one of the current source counts, and that is
+    /// `dirac_active_slot`.
+    #[doc(hidden)]
+    pub dirac_slots_per_source: BTreeMap<(SpeakerPreset, String), Option<u8>>,
     pub tone_control: Option<bool>,
     pub subwoofer_mode: Option<bool>,
     pub bass: Option<i8>,
@@ -221,6 +226,23 @@ pub struct ReceiverState {
 }
 
 impl ReceiverState {
+    /// The Dirac slot the receiver keeps for the main zone's source with the active speaker preset,
+    /// `Some(None)` for off. `None` while that is not known, and for a slot without a loaded
+    /// filter: the receiver lists one for a preset that has none, and stays off.
+    pub fn kept_dirac_slot(&self) -> Option<Option<u8>> {
+        let source = self.main.source.as_ref()?.to_string();
+        let preset = self.device.details.get(&DeviceDetailKind::SpeakerPreset)?;
+        let DeviceDetail::SpeakerPreset(preset) = preset else {
+            return None;
+        };
+        let slot = *self.audio.dirac_slots_per_source.get(&(*preset, source))?;
+        let is_usable = slot.is_none_or(|slot| {
+            let known = self.audio.dirac_slots.get(&slot);
+            known.is_some_and(|known| known.filter_loaded == Some(true))
+        });
+        is_usable.then_some(slot)
+    }
+
     /// Applies one parsed line; returns `Some` only when a stored value changed. For
     /// denon-core's own use; `StateChange` is not part of the application surface.
     #[doc(hidden)]
@@ -334,6 +356,15 @@ impl ReceiverState {
             StateChange::DiracLayoutChanged { preset, changed } => {
                 update_entry(&mut self.audio.dirac_layout_changed, preset, changed)
                     .then_some(Changed::DiracLayoutChanged { preset, changed })
+            }
+            StateChange::DiracSlotOfSource {
+                preset,
+                source,
+                slot,
+            } => {
+                let slots = &mut self.audio.dirac_slots_per_source;
+                slots.insert((preset, source.to_string()), slot);
+                None
             }
             StateChange::InputFormat(format) => {
                 update(&mut self.signal.input_format, format.clone())

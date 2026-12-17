@@ -428,6 +428,12 @@ pub enum StateChange {
         preset: SpeakerPreset,
         changed: bool,
     },
+    /// `PCDIRAC<source>SP<preset> <slot>|OFF`: the slot the receiver keeps for a source.
+    DiracSlotOfSource {
+        preset: SpeakerPreset,
+        source: Source,
+        slot: Option<u8>,
+    },
     InputFormat(String),
     SampleRate(String),
     ChannelLayout(String),
