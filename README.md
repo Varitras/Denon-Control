@@ -27,7 +27,8 @@ Other Denon receivers of the HEOS generation may work but are not tested.
 - **Adjust the sound:** sound mode from the receiver's own menu, room correction (Dirac Live
   filter slot; Audyssey values are shown), bass and treble, subwoofer levels and many sound
   details such as Dialogue Enhancer or Audio Delay. The app warns when the speaker layout
-  was changed and the receiver could lose its Dirac filters at the next power cut.
+  was changed and the receiver could lose its Dirac filters at the next power cut. After a new
+  export from Dirac Live, opening **Dirac details** checks it again.
 - **Change speaker and receiver settings:** speaker levels, distances and crossovers, speaker
   preset, HDMI output, display brightness, auto standby and the zone 2 settings.
 - **Play music through HEOS** (the receiver's built-in streaming): now playing with cover,
@@ -146,10 +147,12 @@ and the volume is grey; you can still change it.
   picture can go black. The card reads again every 30 seconds while it is shown.
 - **History** (in the header): the changes the receiver confirmed in this session, newest first,
   with **Undo** where the value before is known. **Ctrl+Z** takes back the newest change and
-  goes one change further back with each press. Playback, favourites, queue changes, quick
-  select, a running sleep timer and factory resets are listed with the reason they cannot be
-  taken back. A factory reset is listed as soon as it is requested, because the app cannot
-  always check the result. The list starts empty and is not kept when you close the app.
+  goes one change further back with each press. When that change cannot be taken back now, a
+  note says why; older changes can be taken back in the history window. Playback, favourites,
+  queue changes, quick select, a running sleep timer and factory resets are listed with the
+  reason they cannot be taken back. A factory reset is listed as soon as it is requested,
+  because the app cannot always check the result. The list starts empty and is not kept when you
+  close the app.
 - **All settings…** (in the header): every setup value the receiver lists, area by area, with a
   search over names and values. The window only shows; it changes nothing. The values are read
   when you open it, which takes a few seconds, and again with **Read all again** or, for the

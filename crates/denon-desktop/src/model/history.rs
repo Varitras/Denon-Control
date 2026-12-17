@@ -290,7 +290,7 @@ impl History {
                     && entry
                         .changes
                         .iter()
-                        .any(|change| is_reversible(&change.restore))
+                        .any(|change| takes_ctrl_z(&change.restore))
             })
             .map(|entry| entry.id)
     }
@@ -576,6 +576,13 @@ fn on_other_speaker_preset(entry: &Entry, model: &DeviceModel) -> bool {
         .iter()
         .filter(|change| is_reversible(&change.restore))
         .any(|change| other_speaker_preset(model, &change.key, change.speaker_preset))
+}
+
+/// Whether Ctrl+Z means a change with `restore`. One without a known value before is not passed
+/// over, or Ctrl+Z would take back an older change the user is not thinking of; one that never
+/// had a way back, such as a quick select, is.
+pub fn takes_ctrl_z(restore: &Restore) -> bool {
+    is_reversible(restore) || *restore == Restore::Unknown
 }
 
 /// Whether an undo has something to set.

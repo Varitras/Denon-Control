@@ -428,7 +428,15 @@ pub fn combo_row_with<'a, R>(
                         .truncate()
                         .height(ui.ctx().content_rect().height())
                         .selected_text(selected_text)
-                        .show_ui(ui, add_choices);
+                        .show_ui(ui, |ui| {
+                            // The open list is no child of the disabled row and would still
+                            // take a choice.
+                            if pending {
+                                ui.close();
+                                return None;
+                            }
+                            add_choices(ui)
+                        });
                     // egui reports the shown text as the value, symbol included.
                     let enabled = ui.is_enabled();
                     combo.response.widget_info(|| {

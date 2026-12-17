@@ -21,7 +21,7 @@ use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
 use super::history::{
     Change, DecidedValues, EntryKind, History, HistoryRow, UndoPlan, is_reversible,
-    is_speaker_setup, is_up_to_date, other_source, other_speaker_setup, undo_now,
+    is_speaker_setup, is_up_to_date, other_source, other_speaker_setup, takes_ctrl_z, undo_now,
 };
 use super::history_values::{
     GroupKey, Reported, Restore, group_key, kept_per_source, moved_by, moves_others, records,
@@ -1101,7 +1101,7 @@ impl DeviceModel {
     fn newest_change_unanswered(&self) -> bool {
         let is_unanswered = self.recordings.values().any(|recording| {
             let is_undo = matches!(recording.origin, Origin::Undo(_));
-            !is_undo && is_reversible(&recording.change.restore)
+            !is_undo && takes_ctrl_z(&recording.change.restore)
         });
         let holds_volume = self
             .throttles
@@ -1130,8 +1130,10 @@ impl DeviceModel {
         match self.notice {
             Some(Notice::UndoWaiting) => !self.newest_undo_waits(),
             Some(Notice::UndoBlocked(_)) => self.newest_to_undo().is_none_or(|entry| {
-                let plan = self.plan_undo(Language::English, VolumeScale::Decibels, entry, false);
-                matches!(plan, UndoPlan::Send(_) | UndoPlan::Ask { .. })
+                // As after a read: another distance unit shows only then, and before it the plan
+                // would be that read and end the note at once.
+                let plan = self.plan_undo(Language::English, VolumeScale::Decibels, entry, true);
+                !matches!(plan, UndoPlan::Blocked(_))
             }),
             _ => false,
         }

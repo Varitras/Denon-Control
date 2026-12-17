@@ -1184,10 +1184,11 @@ impl Dashboard {
         if !pressed {
             return;
         }
-        if model.newest_undo_waits() {
-            self.undo_notice = Some((model.name.clone(), Notice::UndoWaiting));
-        } else if let Some(entry) = model.newest_to_undo() {
+        // The entry's own plan first: it knows a reason that waiting would not change.
+        if let Some(entry) = model.newest_to_undo() {
             self.undo(model, entry, false);
+        } else if model.newest_undo_waits() {
+            self.undo_notice = Some((model.name.clone(), Notice::UndoWaiting));
         }
     }
 
