@@ -231,6 +231,7 @@ fn side_texts<T>(values: &InOut<T>, text: impl Fn(&T) -> String) -> Vec<String> 
 
 fn colour_space_text(space: ColourSpace) -> String {
     match space {
+        ColourSpace::YCbCr422 => "YCbCr 4:2:2".to_owned(),
         ColourSpace::YCbCr444 => "YCbCr 4:4:4".to_owned(),
         ColourSpace::Rgb => "RGB".to_owned(),
         ColourSpace::YCbCr420 => "YCbCr 4:2:0".to_owned(),

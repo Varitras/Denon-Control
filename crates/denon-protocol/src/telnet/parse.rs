@@ -704,7 +704,7 @@ fn listed(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// `I<value>` or `O<value>`, as `SSINFSIGRES`; `---` is no value.
+/// `I<value>` or `O<value>`, as `SSINFSIGRES`; `---` is no value, also between spaces (X3600H).
 fn signal_side(value: &str) -> Option<(SignalSide, Option<String>)> {
     let (side, rest) = if let Some(rest) = value.strip_prefix(INPUT_RESOLUTION_MARK) {
         (SignalSide::Input, rest)
@@ -714,7 +714,7 @@ fn signal_side(value: &str) -> Option<(SignalSide, Option<String>)> {
             value.strip_prefix(OUTPUT_RESOLUTION_MARK)?,
         )
     };
-    let rest = non_empty(rest)?;
+    let rest = non_empty(rest.trim())?;
     Some((side, (rest != NO_RESOLUTION).then(|| rest.to_owned())))
 }
 

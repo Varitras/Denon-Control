@@ -3231,6 +3231,28 @@ async fn hdmi_resolutions_missing_over_telnet_come_from_the_information_page() {
     assert_eq!(receiver.ajax_reads(area, kind), 2, "a TV connected again");
 }
 
+/// The page took the X3600H 5 s, longer than other pages may take; a read that failed all the same
+/// is repeated with the next round.
+#[tokio::test(start_paused = true)]
+async fn hdmi_resolutions_survive_a_slow_and_a_failed_information_page() {
+    let (area, kind) = INFORMATION_PAGE;
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    for (delay, reads) in [(6, 1), (40, 2)] {
+        let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        receiver.set_unanswered(&["SSINFMO1RES ?"]);
+        receiver.replace_ajax_page(area, kind, page.to_owned());
+        receiver.delay_ajax_page(area, kind, Duration::from_secs(delay));
+        let (handle, mut events) = spawn(&receiver);
+        wait_for_connection(&mut events, ConnectionState::Online).await;
+        tokio::time::sleep(PAGE_WAIT).await;
+        receiver.delay_ajax_page(area, kind, Duration::ZERO);
+        handle.refresh_hdmi_information().await.unwrap();
+        tokio::time::sleep(PAGE_WAIT).await;
+        assert_eq!(television_families(&handle).len(), 4, "{delay} s");
+        assert_eq!(receiver.ajax_reads(area, kind), reads, "{delay} s");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn hdmi_a_model_that_lists_the_resolutions_needs_no_page() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;

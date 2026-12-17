@@ -21,9 +21,9 @@ use denon_protocol::{
     InputDefaults, InputSetupPage, KnownSoundModeCategory, KnownSource, LibraryItem, LibraryPage,
     LibraryRequest, LibrarySection, MAXIMUM_SET_VOLUME, MusicSource, NowPlaying, OverviewArea,
     OverviewPage, PlaybackCommand, QueryTarget, QueueCommand, QueueEntry, QueueMode, ReceiverNames,
-    ReceiverState, SearchCriterion, SoundDetailKind, Source, SpeakerLayout, SpeakerMap,
-    SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind, encode,
-    encode_with_maximum_volume, parse_line, parse_speaker_layout, unread_value_query,
+    ReceiverState, ResolutionEntry, SearchCriterion, SoundDetailKind, Source, SpeakerLayout,
+    SpeakerMap, SpeakerSetupKind, StateChange, VolumeDisplay, XmlElement, Zone, Zone2SettingKind,
+    encode, encode_with_maximum_volume, parse_line, parse_speaker_layout, unread_value_query,
 };
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -294,6 +294,8 @@ impl Receiver {
             connecting: None,
             device_info_read: None,
             speaker_map_read: None,
+            hdmi_page_read: None,
+            hdmi_page_asked: false,
             audyssey_read: None,
             availability_read: None,
             services_read: None,
@@ -874,6 +876,8 @@ enum Request {
 type Connecting = Pin<Box<dyn Future<Output = Result<(TelnetReader, TelnetWriter), Error>> + Send>>;
 type DeviceInfoRead = Pin<Box<dyn Future<Output = DeviceInfo> + Send>>;
 type SpeakerMapRead = Pin<Box<dyn Future<Output = Result<SpeakerMap, Error>> + Send>>;
+type ResolutionLists = BTreeMap<HdmiOutput, Vec<ResolutionEntry>>;
+type HdmiPageRead = Pin<Box<dyn Future<Output = Result<ResolutionLists, Error>> + Send>>;
 type AudysseyRead = Pin<Box<dyn Future<Output = Result<bool, Error>> + Send>>;
 type ServicesRead = Pin<Box<dyn Future<Output = Result<DeviceServices, Error>> + Send>>;
 type NamesRead = Pin<Box<dyn Future<Output = Result<ReceiverNames, Error>> + Send>>;
@@ -930,6 +934,10 @@ struct Actor {
     connecting: Option<Connecting>,
     device_info_read: Option<DeviceInfoRead>,
     speaker_map_read: Option<SpeakerMapRead>,
+    hdmi_page_read: Option<HdmiPageRead>,
+    /// The information page was asked for the TVs now connected; a read without an answer does
+    /// not count.
+    hdmi_page_asked: bool,
     /// Read once per connection after synchronisation; Audyssey calibration rarely changes.
     audyssey_read: Option<AudysseyRead>,
     availability_read: Option<AvailabilityRead>,
@@ -985,6 +993,10 @@ impl Actor {
                 speaker_map = completion(&mut self.speaker_map_read) => {
                     self.speaker_map_read = None;
                     self.on_speaker_map(speaker_map);
+                }
+                resolutions = completion(&mut self.hdmi_page_read) => {
+                    self.hdmi_page_read = None;
+                    self.on_hdmi_page(resolutions);
                 }
                 audyssey = completion(&mut self.audyssey_read) => {
                     self.audyssey_read = None;
@@ -1295,6 +1307,11 @@ impl Actor {
                 ..
             }
         );
+        let television_gone = matches!(&changed, Changed::HdmiTelevision(_, television)
+            if television.connected == Some(false));
+        if television_gone {
+            self.hdmi_page_asked = false;
+        }
         let input_channels_changed = matches!(changed, Changed::InputChannels(_));
         let main_zone_switched_on = matches!(
             changed,
@@ -1555,7 +1572,43 @@ impl Actor {
                 self.read_television_fields(output);
             }
         }
+        if let QueryTarget::HdmiTelevision(_, HdmiTelevisionField::Resolutions) = target
+            && !confirmed
+        {
+            self.read_hdmi_page();
+        }
         self.finish_hdmi_round_if_done(now);
+    }
+
+    /// The X3600H leaves the resolutions out over Telnet but lists them on its information page
+    /// (2026-12-17). That took it 5 s, so it is read once per TV instead of with every round.
+    fn read_hdmi_page(&mut self) {
+        if self.hdmi_page_asked {
+            return;
+        }
+        self.hdmi_page_asked = true;
+        let auxiliary = Arc::clone(&self.auxiliary);
+        self.hdmi_page_read = Some(Box::pin(
+            async move { auxiliary.read_hdmi_resolutions().await },
+        ));
+    }
+
+    fn on_hdmi_page(&mut self, lists: Result<ResolutionLists, Error>) {
+        let lists = match lists {
+            Ok(lists) => lists,
+            Err(error) => {
+                tracing::debug!(%error, "HDMI resolutions unavailable");
+                // Only a read that got no answer is worth another one in the next round.
+                self.hdmi_page_asked = !matches!(error, Error::Connection(_));
+                return;
+            }
+        };
+        for (output, entries) in lists {
+            for entry in entries {
+                self.apply(StateChange::HdmiResolution { output, entry });
+            }
+            self.apply(StateChange::HdmiResolutionsEnd { output });
+        }
     }
 
     fn read_television_fields(&mut self, output: HdmiOutput) {
@@ -2104,6 +2157,8 @@ impl Actor {
         self.connecting = None;
         self.device_info_read = None;
         self.cancel_speaker_map_read();
+        self.hdmi_page_read = None;
+        self.hdmi_page_asked = false;
         self.audyssey_read = None;
         self.availability_read = None;
         self.availability_due = None;

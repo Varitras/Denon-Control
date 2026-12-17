@@ -120,7 +120,8 @@ pub struct HdmiTelevision {
     pub max_frl: Option<String>,
 }
 
-/// Colour space codes of `SSINFSIGCOS`, matched against the receiver's info screen.
+/// Colour space codes of `SSINFSIGCOS`, matched against the receiver's info screen and the
+/// information page of Web Control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColourSpace {
     YCbCr422,
@@ -135,6 +136,7 @@ impl ColourSpace {
     pub fn from_code(code: u8) -> Option<Self> {
         match code {
             0 => None,
+            1 => Some(Self::YCbCr422),
             2 => Some(Self::YCbCr444),
             3 => Some(Self::Rgb),
             8 => Some(Self::YCbCr420),
