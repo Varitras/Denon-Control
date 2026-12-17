@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use denon_core::{
     Confirmation, ConnectionState, DeviceConfiguration, EVENT_CHANNEL_CAPACITY, Error, Event,
-    HdmiOffered, HdmiRead, Receiver, ReceiverHandle, SOURCE_SETUP_LISTS, SimulatedReceiver,
-    SimulatorProfile, Startup,
+    HdmiOffered, HdmiRead, OverviewArea, Receiver, ReceiverHandle, SOURCE_SETUP_LISTS,
+    SimulatedReceiver, SimulatorProfile, Startup,
 };
 use denon_protocol::{
     AutoStandby, Availability, BluetoothOutput, Changed, Channel, ChannelLevel, ColourSpace,
@@ -3373,4 +3373,25 @@ async fn a_hung_web_server_is_left_alone_and_tried_again_later() {
         tokio::time::sleep(Duration::from_secs(60)).await;
     }
     panic!("not read again by itself");
+}
+
+/// The older Web Control (X3600H, HTTPS on 10443) has none of the print pages, and asking it for
+/// pages it does not know hung its web server (2026-12-17).
+#[tokio::test(start_paused = true)]
+async fn only_the_newer_web_control_offers_all_settings() {
+    for (profile, offered) in [
+        (SimulatorProfile::X3800h, true),
+        (SimulatorProfile::X3600h, false),
+    ] {
+        let (receiver, handle, _events) = start_online_settled(profile).await;
+        let offered_now = handle.snapshot().state.device.offers_setup_overview;
+        assert_eq!(offered_now, Some(offered), "{profile:?}");
+        let (area, kind) = OverviewArea::Audio.page();
+        let read = handle.read_overview(OverviewArea::Audio).await;
+        assert_eq!(read.is_ok(), offered, "{profile:?}");
+        assert_eq!(
+            receiver.ajax_reads(area, &kind.to_string()),
+            usize::from(offered)
+        );
+    }
 }

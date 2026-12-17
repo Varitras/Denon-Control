@@ -14018,6 +14018,16 @@ fn type_into_search(harness: &mut Harness<'_, Fixture>, text: &str) {
     harness.run_steps(SETTLE_FRAMES);
 }
 
+/// The receiver's web interface has no pages for it (X3600H).
+#[test]
+fn the_overview_is_left_out_where_the_receiver_has_no_pages_for_it() {
+    let mut model = living_room();
+    model.state.device.offers_setup_overview = Some(false);
+    let harness = harness(vec![model], WIDE);
+    let open = english(Text::OverviewOpen);
+    assert!(harness.query_by_label(open).is_none());
+}
+
 #[test]
 fn overview_opens_from_the_header_and_asks_for_a_read() {
     let mut harness = harness(vec![living_room()], WIDE);

@@ -112,6 +112,9 @@ pub struct DeviceSettings {
     pub services: DeviceServices,
     /// From AppCommand, read once per connection.
     pub names: ReceiverNames,
+    /// Whether Web Control has the pages that print all setup values; `None` until Web Control
+    /// was found on this connection.
+    pub offers_setup_overview: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
