@@ -14,12 +14,20 @@ function Assert-CrateAbsent([string] $crate) {
     $global:LASTEXITCODE = if ($absent) { 0 } else { 1 }
 }
 
+# The scan tool runs on the PowerShell that comes with Windows as well.
+function Invoke-ScanToolTests {
+    pwsh -NoProfile -File tools/denon_scan.tests.ps1
+    if ($LASTEXITCODE -ne 0 -or -not $IsWindows) { return }
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/denon_scan.tests.ps1
+}
+
 $gates = @(
     @{ Name = 'fmt'; Command = { cargo fmt --all --check } },
     @{ Name = 'no aws-lc'; Command = { Assert-CrateAbsent 'aws-lc-sys' } },
     @{ Name = 'clippy'; Command = { cargo clippy --workspace --all-targets --locked -- -D warnings } },
     @{ Name = 'test'; Command = { cargo test --workspace --locked --all-features } },
     @{ Name = 'audit'; Command = { cargo audit } },
+    @{ Name = 'scan tool'; Command = { Invoke-ScanToolTests } },
     @{ Name = 'licences'; Command = { cargo about generate --fail --workspace about.hbs -o (Join-Path ([IO.Path]::GetTempPath()) 'denon-licences.txt') } }
 )
 

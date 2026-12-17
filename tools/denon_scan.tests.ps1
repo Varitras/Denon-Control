@@ -164,24 +164,24 @@ $FakeReceiver = {
     $Received['ports'] = @{}
     foreach ($name in $listeners.Keys) { $Received['ports'][$name] = $listeners[$name].LocalEndpoint.Port }
     $telnetClients = New-Object System.Collections.Generic.List[object]
-    $buffers = @{}
     $asked = 0
     while (-not $Stop.Value) {
-        if ($listeners['telnet'].Pending()) { $telnetClients.Add($listeners['telnet'].AcceptTcpClient()) }
-        foreach ($client in @($telnetClients)) {
+        if ($listeners['telnet'].Pending()) { $telnetClients.Add(@{ Client = $listeners['telnet'].AcceptTcpClient(); Buffer = '' }) }
+        foreach ($connection in $telnetClients.ToArray()) {
+            $client = $connection.Client
             if ($client.Available -le 0) { continue }
             $bytes = New-Object byte[] $client.Available
             [void]$client.GetStream().Read($bytes, 0, $bytes.Length)
-            $buffers[$client] += [Text.Encoding]::ASCII.GetString($bytes)
-            while ($buffers[$client].Contains("`r")) {
-                $at = $buffers[$client].IndexOf("`r")
-                $line = $buffers[$client].Substring(0, $at)
-                $buffers[$client] = $buffers[$client].Substring($at + 1)
-                $Received['telnet'].Add($line)
+            $connection.Buffer += [Text.Encoding]::ASCII.GetString($bytes)
+            while ($connection.Buffer.Contains("`r")) {
+                $at = $connection.Buffer.IndexOf("`r")
+                $line = $connection.Buffer.Substring(0, $at)
+                $connection.Buffer = $connection.Buffer.Substring($at + 1)
+                [void]$Received['telnet'].Add($line)
                 $asked++
                 $answer = @($Telnet[$line])
                 if ($ChangeAfter -gt 0 -and $asked -eq $ChangeAfter) { $answer += 'MV30' }
-                $text = (($answer | Where-Object { $_ }) | ForEach-Object { "$_`r" }) -join ''
+                $text = (@($answer | Where-Object { $_ }) | ForEach-Object { "$_`r" }) -join ''
                 if ($text) { $data = [Text.Encoding]::UTF8.GetBytes($text); $client.GetStream().Write($data, 0, $data.Length) }
             }
         }
@@ -197,7 +197,7 @@ $FakeReceiver = {
             $body = New-Object char[] $length
             if ($length) { [void]$reader.ReadBlock($body, 0, $length) }
             $method, $path, $version = $request -split ' '
-            $Received['http'].Add("$port $method $path $(-join $body)")
+            [void]$Received['http'].Add("$port $method $path $(-join $body)")
             $key = "$method $path"
             $answer = if ($Http[$port].ContainsKey($key)) { $Http[$port][$key] } else { @(404, '') }
             $content = [Text.Encoding]::UTF8.GetBytes([string]$answer[1])
@@ -208,7 +208,7 @@ $FakeReceiver = {
         }
         Start-Sleep -Milliseconds 2
     }
-    foreach ($client in $telnetClients) { $client.Close() }
+    foreach ($connection in $telnetClients) { $connection.Client.Close() }
     foreach ($listener in $listeners.Values) { $listener.Stop() }
 }
 
@@ -236,14 +236,16 @@ function Invoke-FakeScan([hashtable]$Telnet, [hashtable]$Http, [int]$ChangeAfter
     } finally {
         $stop.Value = $true
         [void]$shell.EndInvoke($running)
+        $fakeErrors = @($shell.Streams.Error | Select-Object -First 1 | ForEach-Object { "$_ at $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim())" })
+        Assert-True ($fakeErrors.Count -eq 0) "the fake receiver ran without errors: $($fakeErrors -join '; ')"
         $shell.Dispose()
         Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue
     }
     # Web Control ports are mapped back to their real numbers for the checks.
-    $http = @($received['http'] | ForEach-Object {
+    $requests = @($received['http'] | ForEach-Object {
             $_ -replace "^$($ports['http11080']) ", '11080 ' -replace "^$($ports['http10443']) ", '10443 ' -replace "^$($ports['http8080']) ", '8080 '
         })
-    return @{ Report = $report; Text = $text; Telnet = @($received['telnet']); Http = $http }
+    return @{ Report = $report; Text = $text; Telnet = @($received['telnet']); Http = $requests }
 }
 
 # Fast timing for the fakes; the receiver's own is tested above in real time.

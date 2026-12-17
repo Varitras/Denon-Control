@@ -1,0 +1,700 @@
+<#
+.SYNOPSIS
+Reads everything a Denon or Marantz AV receiver tells over the network into
+one JSON file, to help support a model the project has no access to.
+
+.DESCRIPTION
+Asks the receiver over Telnet (port 23), its HTTP interface (8080), the
+Web Control setup pages (11080 or 10443), the UPnP description (60006),
+HEOS (1255) and Dirac Live (8090). Only reads: every Telnet line ends in
+"?", HTTP only fetches pages and asks "Get" commands, and of the setup
+pages only those the receiver's own web page offers are fetched.
+
+Serial numbers, network addresses and the names you gave the receiver,
+its zones and sources are replaced with [redacted]. Look through the file
+before you share it.
+
+Close Denon Control and other control apps first: some receivers accept
+only one Telnet connection. The scan stops when someone operates the
+receiver (power, source, volume, mute) and keeps what it read so far.
+
+Runs on the PowerShell that comes with Windows (5.1) and on PowerShell 7,
+also on Linux. denon_scan.tests.ps1 checks it offline.
+#>
+param(
+    # Not mandatory: Enter alone at the prompt gets a plain message below.
+    [string]$HostName = '',
+    [string]$OutFile = ("denon_scan_{0:yyyyMMdd_HHmmss}.json" -f (Get-Date)),
+    [int]$TelnetPort = 23,
+    [int]$HttpPort = 8080,
+    [int]$UpnpPort = 60006,
+    [int]$HeosPort = 1255,
+    [int]$DiracPort = 8090,
+    [int]$WebControlPort = 11080,
+    [int]$OldWebControlPort = 10443,
+    # The older Web Control speaks HTTPS; the offline tests serve it as HTTP.
+    [string]$OldWebControlScheme = 'https',
+    # Pauses between setup pages; the older web server hangs when rushed.
+    [int]$OldPagePauseMs = 2000,
+    [int]$NewPagePauseMs = 1000
+)
+
+Set-StrictMode -Version 3
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Net.Http
+
+$Redacted = '[redacted]'
+
+# -- what is asked -------------------------------------------------------------
+
+# Every query the project knows, each answered without changing anything.
+$TelnetQueries = @(
+    'ZM?', 'Z2?', 'Z3?', 'SI?', 'SPPR ?', 'MV?', 'MS?', 'PSDIRAC ?', 'SSPRS ?', 'PSBSC ?', 'OPDLS ?', 'PCDIRAC ?',
+    'PCBSC ?', 'PCVPM ?', 'PCSCH ?', 'VSVPM ?', 'VSSCH ?', 'MNZST ?', 'SSIPM ?', 'SSHDC ?', 'SS48K ?', 'MNMEN ?',
+    'OPALS ?', 'SSALS ?', 'SV?', 'OPVSE ?', 'SSOSD ?', 'SSHOS ?', 'SSPTSLST ?', 'SSTO1 ?', 'SSTO2 ?', 'TR?',
+    'SSVDO ?', 'SSVCTZ ?', 'SSBEL ?', 'SSSCO ?', 'SSLDS ?', 'SSDSS ?', 'SSAUSCHS ?', 'SSLFL ?', 'SSSWO ?',
+    'SSPAA ?', 'CVTTR ?', 'SSAEQLRS ?', 'SSGEQSPS ?', 'SSLAN ?', 'SSTIZ ?', 'SYMODTUN ?', 'NSARA ?', 'NSNST ?',
+    'NSSPO ?', 'NSHEA ?', 'NSAPY ?', 'SD?', 'BTTX ?', 'SYCIM ?', 'SSSUD ?', 'SSLOC ?', 'SSSIM ?', 'SSAST ?',
+    'OPSTS ?', 'OPCLA ?', 'OPTXM ?', 'PSINF1 ?', 'SSAUDSTS ?', 'SSEACSTS ?', 'SSLRSSTS ?', 'SSSDPSTS ?',
+    'SSINFAISSTS ?', 'SSINFAISSIG ?', 'SSINFSIGGMS ?', 'SSKPI ?', 'SSPAAMOD ?', 'SSSDESTP ?', 'SSINFINA ?',
+    'SSINS ?', 'SSECOSTS ?', 'SSFRSD ?', 'SYHDDEDI ?', 'PSRSZ ?', 'PSDIM ?', 'PSCEN ?', 'PSCLV ?', 'PSSURLEV ?',
+    'SYHDD ?', 'SYHDMIDIA ?', 'SYIPT ?', 'SYDT ?', 'PCDLS ?', 'PCDLSSL ?', 'PCDLSSL1 ?', 'PCDLSSL1NAME ?',
+    'PCDLSSL1NAMESP1 ?', 'PCDLSSL1NAMESP2 ?', 'PCDLSSL1IMPSP2 ?', 'PCDLSSL1TYPSP2 ?', 'OPDLSSP2 ?', 'OPDLS SP2 ?',
+    'PCSDESP2SL1 ?', 'PCSDESP2 ?', 'VSASP ?', 'VSSC ?', 'VSVST ?', 'PV?', 'PVCN ?', 'PVBR ?', 'PVDNR ?', 'DC?',
+    'PSLFE ?', 'PSLFL ?', 'PSCEI ?', 'PSPAN ?', 'Z2CV?', 'TFAN?', 'TPAN?', 'TMAN?', 'NSET ?', 'SSTO ?',
+    'SSINFSIG ?', 'SYSDV ?', 'SYSMI ?', 'SSINFMO ?', 'VSMONI ?', 'VSAUDIO ?', 'PSSP: ?', 'PSFRONT?', 'PSDEH ?',
+    'PSDELAY ?', 'PSGEQ ?', 'PSHEQ ?', 'PSRSTR ?', 'PSLFC ?', 'PSCNTAMT ?', 'PSCES ?', 'PSSPV ?', 'PSNEURAL ?',
+    'PSDIC ?', 'PSIMAX ?', 'PSIMAXAUD ?', 'PSIMAXHPF ?', 'PSIMAXLPF ?', 'PSIMAXSWO ?', 'PSEFF ?', 'PSDEL ?',
+    'PSAUROPR ?', 'PSAUROST ?', 'PSAUROMODE ?', 'SSSPC ?', 'SSLEV ?', 'SSSDE ?', 'SSCFR ?', 'SSTTR ?',
+    'Z2PSBAS ?', 'Z2PSTRE ?', 'Z2CS?', 'Z2HPF?', 'Z2HDA?', 'Z2STBY?', 'PW?', 'MU?', 'Z2MU?', 'SLP?', 'Z2SLP?',
+    'PSTONE CTRL ?', 'PSBAS ?', 'PSTRE ?', 'PSSWL ?', 'PSSWR ?', 'SSINFAISFSV ?', 'SSINFAISFOR ?',
+    'SSINFSIGRES ?', 'SSFUN ?', 'SSSOD ?', 'SSHDM ?', 'SSDIN ?', 'SSANA ?', 'SSSLV ?', 'MSQUICK ?', 'SSINFFRM ?',
+    'PSDYNEQ ?', 'PSDYNVOL ?', 'PSMULTEQ: ?', 'PSREFLEV ?', 'PSCINEMA EQ. ?', 'PSLOM ?', 'PSDRC ?', 'ECO?',
+    'DIM ?', 'STBY?', 'MNMEN?', 'Z2QUICK ?', 'OPSMLALL ?', 'SSSMG ?', 'SSINFMO1INT ?', 'SSINFMO1HDR ?',
+    'SSINFMO1RES ?', 'SSINFMO1FEA ?', 'SSINFMO1MFR ?', 'SSINFMO2INT ?', 'SSINFMO2HDR ?', 'SSINFMO2RES ?',
+    'SSINFMO2FEA ?', 'SSINFMO2MFR ?', 'SSINFSIGHDR ?', 'SSINFSIGCOS ?', 'SSINFSIGPIX ?', 'SSINFSIGECI ?',
+    'SSINFSIGFRL ?', 'NSFRN ?', 'Z2NAME ?', 'Z3NAME ?', 'Z3MU?', 'Z3CV?', 'Z3SLP?', 'Z3PSBAS ?', 'Z3PSTRE ?'
+)
+# Quick select contents, memory, reset, reboot and the locks: some of these
+# act on an older model even as a query, so none of them is ever sent.
+$ForbiddenPrefixes = @('SSQS', 'MEMORY', 'CVZRL', 'formi', 'NSRBT', 'SYRST', 'RCKSK', 'SYPANEL', 'SYREMOTE', 'SYMNLOCK')
+$StateQueries = @('PW?', 'ZM?', 'SI?', 'MV?', 'MU?', 'Z2?', 'Z3?')
+
+# Each a single command per request: the receiver refuses more than five.
+$AppCommands = @('GetAllZonePowerStatus', 'GetAllZoneVolume', 'GetAllZoneStereo', 'GetZoneName', 'GetRenameSource')
+# The parameters the vendor app asks for; the locks are left out.
+$AppCommands0300 = [ordered]@{
+    GetDialogEnhancer    = @('mode')
+    GetAudioDelay        = @('audiodelay')
+    GetRestorerMode      = @('mode')
+    GetBassSync          = @('basssync')
+    GetEQSetting         = @('eqenable')
+    GetAudyssey          = @('audysseylfc', 'containamount')
+    GetSurroundParameter = @('dtsneux', 'dialogcontrol', 'imax', 'imaxaud', 'imaxhpf', 'imaxlpf', 'imaxswo', 'effectlev')
+    GetAirPlay           = @('airplay')
+    GetSpotify           = @('spotify')
+}
+$HttpPages = @(
+    '/goform/Deviceinfo.xml',
+    '/goform/formMainZone_MainZoneXmlStatusLite.xml',
+    '/goform/formZone2_Zone2XmlStatusLite.xml',
+    '/goform/formZone3_Zone3XmlStatusLite.xml'
+)
+$UpnpPath = '/upnp/desc/aios_device/aios_device.xml'
+$DiracPath = '/api/list-slots'
+# The path the app detects Web Control with; both generations answer it.
+$WebControlProbe = '/ajax/globals/get_config?type=4'
+
+# The newer Web Control: the pages an AVC-X3800H answered, without the
+# diagnostics, firmware, usage data, lock, quick select, save/load and the
+# "All settings" print pages.
+$NewWebControlPages = [ordered]@{
+    audio    = @(1, 3, 4, 5, 7, 9, 10, 11, 14)
+    control  = @(1, 2, 4, 5, 7, 8, 9, 10)
+    general  = @(1, 2, 3, 4, 6, 8, 10, 12, 17, 19, 23)
+    globals  = @(2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13)
+    info     = @(1, 2, 3)
+    inputs   = @(1, 2, 3, 4, 5, 6)
+    network  = @(1, 2, 4, 5, 6, 9, 10, 11, 12, 13)
+    option   = @(1, 2, 4, 7, 8, 9, 10, 11, 12)
+    speakers = @(1, 4, 5, 6, 7, 8, 10, 11, 12, 13, 15, 16, 17, 18, 24)
+    video    = @(1, 3, 4, 7, 9, 11, 12, 13, 14)
+}
+# The older Web Control hangs on a page type it does not know, so only the
+# areas' own menus decide; these entries are never read, offered or not.
+$OldWebControlAreas = @('audio', 'video', 'inputs', 'speakers', 'network', 'general')
+$OldSkippedEntries = @('QuickSelectNames', 'QuickSelectOptions', 'Firmware', 'UsageData', 'SetupLock', 'SaveLoad',
+    'Reset', 'Diagnostics', 'RemoteID', 'CrestronConnected')
+# Measured on an AVR-X3600H; globals has no menu page of its own.
+$OldGlobalsPages = @(2, 3, 4, 5, 6, 7)
+$MenuPage = 1
+$OfferedValues = @('2', '3')
+# The receiver's own spellings of entries whose names differ from the menu.
+$NameRewrites = [ordered]@{ 'FOUR' = '4'; 'EIGHT' = '8'; 'TWO' = '2'; 'SURROUNDPARAMETER' = 'SURRONDPARAMETER' }
+
+# HEOS: no account, no update check, no browsing (favourites and playlists
+# are personal), no playing media.
+$HeosPlayerCommands = @('get_player_info', 'get_play_state', 'get_volume', 'get_mute', 'get_play_mode')
+
+# -- timing ----------------------------------------------------------------------
+
+$TelnetQuietMs = 400
+$TelnetSilentMs = 1500
+$TelnetGapMs = 100
+$HttpTimeoutSeconds = 10
+$WebControlTimeoutSeconds = 30
+$HeosTimeoutMs = 10000
+$ConnectTimeoutMs = 5000
+
+# -- read-only guard --------------------------------------------------------------
+
+function Assert-ReadOnlyQuery([string]$Query) {
+    if (-not $Query.EndsWith('?')) { throw "Refused to send '$Query': not a query." }
+    foreach ($prefix in $ForbiddenPrefixes) {
+        if ($Query.StartsWith($prefix)) { throw "Refused to send '$Query'." }
+    }
+}
+
+# -- receiver state ------------------------------------------------------------------
+
+# The lines that change when someone operates the receiver; $null for others.
+function Get-WatchKey([string]$Line) {
+    if ($Line -match '^(PW|ZM|SI|MU)') { return $Matches[1] }
+    if ($Line -match '^MV\d') { return 'MV' }
+    if ($Line -match '^(Z[23])(ON|OFF)$') { return $Matches[1] }
+    return $null
+}
+
+# Throws when a watched line differs from what the receiver said before;
+# a watched kind first seen now becomes part of the baseline.
+function Assert-Unchanged([string]$Line, [hashtable]$Baseline) {
+    $key = Get-WatchKey $Line
+    if (-not $key) { return }
+    if (-not $Baseline.ContainsKey($key)) { $Baseline[$key] = $Line; return }
+    if ($Baseline[$key] -ne $Line) { throw [System.OperationCanceledException]::new("receiver changed: $Line") }
+}
+
+# -- Telnet ------------------------------------------------------------------------
+
+function New-TcpConnection([string]$Target, [int]$Port) {
+    $client = New-Object System.Net.Sockets.TcpClient
+    $pending = $client.BeginConnect($Target, $Port, $null, $null)
+    if (-not $pending.AsyncWaitHandle.WaitOne($ConnectTimeoutMs)) {
+        $client.Close()
+        throw "No answer on port $Port."
+    }
+    $client.EndConnect($pending)
+    return $client
+}
+
+function Open-Telnet([string]$Target) {
+    $client = New-TcpConnection $Target $TelnetPort
+    return @{ Client = $client; Stream = $client.GetStream(); Pending = ''; Started = [Diagnostics.Stopwatch]::StartNew() }
+}
+
+# Lines until $QuietMs pass after the last one, or $SilentMs without any.
+function Read-TelnetLines($Telnet, [int]$QuietMs, [int]$SilentMs) {
+    $lines = New-Object System.Collections.Generic.List[string]
+    $buffer = New-Object byte[] 8192
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $lastLine = $null
+    while ($true) {
+        if ($Telnet.Client.Available -gt 0) {
+            $count = $Telnet.Stream.Read($buffer, 0, $buffer.Length)
+            $Telnet.Pending += [Text.Encoding]::UTF8.GetString($buffer, 0, $count)
+            $parts = $Telnet.Pending -split "`r|`n"
+            $Telnet.Pending = $parts[-1]
+            for ($index = 0; $index -lt $parts.Length - 1; $index++) {
+                if ($parts[$index].Trim()) { $lines.Add($parts[$index].TrimEnd()); $lastLine = $clock.ElapsedMilliseconds }
+            }
+            continue
+        }
+        $quietEnough = $null -ne $lastLine -and ($clock.ElapsedMilliseconds - $lastLine) -ge $QuietMs
+        $silentEnough = $null -eq $lastLine -and $clock.ElapsedMilliseconds -ge $SilentMs
+        if ($quietEnough -or $silentEnough) { return , $lines.ToArray() }
+        Start-Sleep -Milliseconds 20
+    }
+}
+
+function Send-TelnetQuery($Telnet, [string]$Query) {
+    Assert-ReadOnlyQuery $Query
+    $bytes = [Text.Encoding]::ASCII.GetBytes("$Query`r")
+    $Telnet.Stream.Write($bytes, 0, $bytes.Length)
+    $lines = Read-TelnetLines $Telnet $TelnetQuietMs $TelnetSilentMs
+    Start-Sleep -Milliseconds $TelnetGapMs
+    return , $lines
+}
+
+# -- HTTP --------------------------------------------------------------------------
+
+function New-HttpClient([int]$TimeoutSeconds) {
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    # The receiver is on the local network; a system proxy cannot reach it.
+    $handler.UseProxy = $false
+    # The older Web Control has a self-signed certificate.
+    $handler.ServerCertificateCustomValidationCallback = [System.Net.Http.HttpClientHandler]::DangerousAcceptAnyServerCertificateValidator
+    $client = New-Object System.Net.Http.HttpClient $handler
+    $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
+    # The receiver does not answer "100 Continue"; waiting for it only delays.
+    $client.DefaultRequestHeaders.ExpectContinue = $false
+    return $client
+}
+
+# IPv6 needs brackets in a URL and its zone id escaped.
+function Get-UrlHost([string]$Target) {
+    if ($Target.Contains(':')) { return '[' + $Target.Replace('%', '%25') + ']' }
+    return $Target
+}
+
+# No body means GET; a [string] parameter would turn $null into "" and POST.
+function Invoke-Http($Client, [string]$Url, $Body = $null) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        if ($null -eq $Body) {
+            $response = $Client.GetAsync($Url).GetAwaiter().GetResult()
+        } else {
+            $content = New-Object System.Net.Http.StringContent $Body, ([Text.Encoding]::UTF8), 'text/xml'
+            $response = $Client.PostAsync($Url, $content).GetAwaiter().GetResult()
+        }
+        # Bytes as UTF-8: a body without a charset is no Latin-1 text.
+        $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+        return [ordered]@{ status = [int]$response.StatusCode; seconds = [math]::Round($clock.Elapsed.TotalSeconds, 2); answer = [Text.Encoding]::UTF8.GetString($bytes) }
+    } catch {
+        return [ordered]@{ status = 'no answer'; seconds = [math]::Round($clock.Elapsed.TotalSeconds, 2); answer = $_.Exception.GetBaseException().Message }
+    }
+}
+
+function Get-AppCommandBody([string]$Command) {
+    return "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<tx>`n<cmd id=`"1`">$Command</cmd>`n</tx>`n"
+}
+
+function Get-AppCommand0300Body([string]$Command, [string[]]$Parameters) {
+    $list = ($Parameters | ForEach-Object { "<param name=`"$_`"/>`n" }) -join ''
+    return "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<tx>`n<cmd id=`"3`">`n<name>$Command</name>`n<list>`n$list</list>`n</cmd>`n</tx>`n"
+}
+
+# -- the older Web Control's own menus ---------------------------------------------
+
+# The area's own interface script, next to the page. Every area page also
+# loads the shared one from its parent folder, whose numbers mean something
+# else: a source with a slash is never taken.
+function Get-AreaScriptName([string]$Html) {
+    $match = [regex]::Match($Html, 'src="([^"/]+ServerInterface\.js)"')
+    if ($match.Success) { return $match.Groups[1].Value }
+    return $null
+}
+
+function Get-ConfigTable([string]$Script) {
+    $table = [ordered]@{}
+    foreach ($match in [regex]::Matches($Script, 'CONFIG_([A-Z0-9_]+):"(\d+)"')) {
+        $name = $match.Groups[1].Value
+        if ($name.StartsWith('OPTION_')) { continue }
+        if (-not $table.Contains($name)) { $table[$name] = [int]$match.Groups[2].Value }
+    }
+    return $table
+}
+
+function ConvertTo-EntryKey([string]$Name) {
+    $key = ($Name.ToUpperInvariant() -replace '[^A-Z0-9]', '')
+    foreach ($word in $NameRewrites.Keys) { $key = $key.Replace($word, $NameRewrites[$word]) }
+    return $key
+}
+
+# The page types of the entries the menu offers (2 = greyed, 3 = shown).
+function Get-OfferedPages([string]$MenuXml, $ConfigTable) {
+    $byKey = @{}
+    foreach ($name in $ConfigTable.Keys) { $byKey[(ConvertTo-EntryKey $name)] = $ConfigTable[$name] }
+    $result = [ordered]@{ read = @(); not_mapped = @(); left_out = @() }
+    foreach ($match in [regex]::Matches($MenuXml, '<(\w+)(?:\s[^>]*)?>([^<]*)</\1>')) {
+        $entry = $match.Groups[1].Value
+        if ($OfferedValues -notcontains $match.Groups[2].Value.Trim()) { continue }
+        if ($OldSkippedEntries -contains $entry) { $result.left_out += $entry; continue }
+        $key = ConvertTo-EntryKey $entry
+        if ($byKey.ContainsKey($key)) { $result.read += $byKey[$key] } else { $result.not_mapped += $entry }
+    }
+    return $result
+}
+
+# -- redaction -----------------------------------------------------------------------
+
+# Elements whose whole content goes; the case is the receiver's own.
+$SensitiveElements = @('FriendlyName', 'friendlyName', 'CurrentName', 'SSID', 'MacAddress', 'Ethernet', 'WiFi',
+    'Rename', 'Auto', 'Name', 'SourceName', 'ZoneName', 'Url', 'Path', 'serialNumber', 'UDN', 'DeviceID', 'lanMac',
+    'wlanMac', 'IpAddress')
+# Answers that are names and nothing else: every text in them goes.
+$NameOnlyAnswers = @('AppCommand GetZoneName', 'AppCommand GetRenameSource', 'globals 6')
+# Telnet lines that carry a name or the time zone after the command.
+$SensitiveTelnet = @('^(NSFRN|Z2NAME|Z3NAME|SSTIZ)\s*\S.*$', '^(SSFUN\S+)\s.*$', '^(PCDLSSL\S*NAME\S*)\s.*$')
+$HeosKeys = @('name', 'ip', 'serial', 'mac', 'ssid', 'service_username')
+$HeosKeysAlways = @('ip', 'serial', 'mac', 'ssid', 'service_username')
+$DiracKeys = @('name', 'description', 'path')
+# Values found in these are replaced everywhere: the receiver's name shows up
+# in HEOS, UPnP and Telnet alike.
+$SharedElements = @('FriendlyName', 'friendlyName', 'serialNumber', 'UDN', 'SSID', 'DeviceID')
+$ModelElements = @('ModelName', 'modelName', 'ManualModelName')
+# Shorter values would take common words with them.
+$MinSharedLength = 4
+$SensitivePatterns = @(
+    # Private IPv4 only: version numbers like 3.90.50.82 stay.
+    '(?<![\d.])(?:10(?:\.\d{1,3}){3}|127(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|169\.254(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?!\.?\d)',
+    '(?<![0-9A-Za-z])[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}(?![0-9A-Za-z])',
+    # A MAC address without separators, as the network pages show it.
+    '(?<![0-9A-Za-z])[0-9A-Fa-f]{12}(?![0-9A-Za-z])',
+    '(?i)(?<![\w:])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}(?![\w:])',
+    '(?i)(?<![\w:])[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?(?![\w:])',
+    '[\w.+-]+@[\w-]+\.[\w.-]+',
+    # Serial numbers: letters, then a long run of digits.
+    '(?<![0-9A-Za-z])[A-Z]{2,6}\d{7,}(?![0-9A-Za-z])'
+)
+
+function Get-ElementTexts([string]$Text, [string[]]$Elements) {
+    $found = @()
+    foreach ($element in $Elements) {
+        foreach ($match in [regex]::Matches($Text, "<$element(?:\s[^>]*)?>([^<]+)</$element>")) {
+            $found += $match.Groups[1].Value.Trim()
+        }
+    }
+    return $found
+}
+
+function Get-JsonValues([string]$Text, [string]$Key) {
+    return @([regex]::Matches($Text, "`"$Key`"\s*:\s*`"((?:[^`"\\]|\\.)*)`"") | ForEach-Object { $_.Groups[1].Value })
+}
+
+# The values to replace in every answer, from all answers at once.
+function Get-SharedValues($Entries, [string]$Target) {
+    $values = @()
+    $models = @()
+    foreach ($entry in $Entries) {
+        $text = [string]$entry['answer']
+        $values += Get-ElementTexts $text $SharedElements
+        $models += Get-ElementTexts $text $ModelElements
+        if ($entry.part -eq 'heos' -and $entry.request -like 'player/*') {
+            $values += Get-JsonValues $text 'name'
+            $values += Get-JsonValues $text 'serial'
+            $models += Get-JsonValues $text 'model'
+        }
+        foreach ($line in @($entry['lines'])) {
+            if ([string]$line -match '^NSFRN\s*(\S.*)$') { $values += $Matches[1].Trim() }
+        }
+    }
+    if ($Target) { $values += $Target }
+    $kept = $values | Where-Object { $_ -and $_.Length -ge $MinSharedLength -and $models -notcontains $_ -and $_ -ne $Redacted }
+    if (-not $kept) { return @() }
+    # Longest first, so that a name containing another goes whole.
+    return @($kept | Sort-Object -Unique | Sort-Object Length -Descending)
+}
+
+function Protect-Text([string]$Text, [string]$Kind, [string[]]$SharedValues) {
+    if (-not $Text) { return $Text }
+    if ($Kind -eq 'names') {
+        $Text = [regex]::Replace($Text, '>([^<]*\S[^<]*)<', ">$Redacted<")
+    }
+    if ($Kind -in 'xml', 'names') {
+        foreach ($element in $SensitiveElements) {
+            $Text = [regex]::Replace($Text, "(?s)(<$element(?:\s[^>]*)?>).*?(</$element>)", "`$1$Redacted`$2")
+        }
+    }
+    if ($Kind -eq 'telnet') {
+        foreach ($pattern in $SensitiveTelnet) { $Text = [regex]::Replace($Text, $pattern, "`$1 $Redacted") }
+    }
+    if ($Kind -in 'heos-player', 'heos', 'dirac') {
+        $keys = @{ 'heos-player' = $HeosKeys; 'heos' = $HeosKeysAlways; 'dirac' = $DiracKeys }[$Kind]
+        foreach ($key in $keys) {
+            $Text = [regex]::Replace($Text, "(`"$key`"\s*:\s*)`"(?:[^`"\\]|\\.)*`"", "`$1`"$Redacted`"")
+        }
+    }
+    foreach ($value in $SharedValues) {
+        if (-not $value) { continue }
+        $Text = [regex]::Replace($Text, '(?<![\w])' + [regex]::Escape($value) + '(?![\w])', $Redacted)
+    }
+    foreach ($pattern in $SensitivePatterns) { $Text = [regex]::Replace($Text, $pattern, $Redacted) }
+    return $Text
+}
+
+function Get-AnswerKind($Entry) {
+    if ($NameOnlyAnswers -contains "$($Entry.part) $($Entry.request)") { return 'names' }
+    switch ($Entry.part) {
+        'heos' { if ($Entry.request -like 'player/*' -or $Entry.request -like 'group/*') { return 'heos-player' } return 'heos' }
+        'dirac' { return 'dirac' }
+        'telnet' { return 'plain' }
+    }
+    return 'xml'
+}
+
+# One owner for redaction: every text of every entry passes here.
+function Protect-Entries($Entries, [string]$Target) {
+    $shared = Get-SharedValues $Entries $Target
+    $protected = @()
+    foreach ($entry in $Entries) {
+        $copy = [ordered]@{}
+        foreach ($field in $entry.Keys) { $copy[$field] = $entry[$field] }
+        if ($copy.Contains('request')) { $copy.request = Protect-Text ([string]$copy.request) 'plain' $shared }
+        if ($copy.Contains('answer')) { $copy.answer = Protect-Text ([string]$copy.answer) (Get-AnswerKind $entry) $shared }
+        if ($copy.Contains('lines')) {
+            $copy.lines = @($copy.lines | ForEach-Object { Protect-Text ([string]$_) 'telnet' $shared })
+        }
+        $protected += $copy
+    }
+    return , $protected
+}
+
+# -- JSON ----------------------------------------------------------------------------
+# Of its own: ConvertTo-Json of Windows PowerShell cuts nesting at depth 2
+# and writes < and > as escapes.
+
+function ConvertTo-JsonText($Value) {
+    if ($null -eq $Value) { return 'null' }
+    if ($Value -is [bool]) { if ($Value) { return 'true' } return 'false' }
+    if ($Value -is [int] -or $Value -is [long] -or $Value -is [double]) {
+        return ([double]$Value).ToString('R', [Globalization.CultureInfo]::InvariantCulture)
+    }
+    if ($Value -is [string]) {
+        $escaped = [regex]::Replace($Value, '[\\"\x00-\x1f]', {
+                param($match)
+                switch ($match.Value) {
+                    '\' { return '\\' }
+                    '"' { return '\"' }
+                    "`n" { return '\n' }
+                    "`r" { return '\r' }
+                    "`t" { return '\t' }
+                    default { return '\u{0:x4}' -f [int][char]$match.Value }
+                }
+            })
+        return '"' + $escaped + '"'
+    }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $pairs = foreach ($key in $Value.Keys) { (ConvertTo-JsonText ([string]$key)) + ': ' + (ConvertTo-JsonText $Value[$key]) }
+        return '{' + (@($pairs) -join ', ') + '}'
+    }
+    if ($Value -is [System.Collections.IEnumerable]) {
+        $items = foreach ($item in $Value) { ConvertTo-JsonText $item }
+        return '[' + (@($items) -join ', ') + ']'
+    }
+    return ConvertTo-JsonText ([string]$Value)
+}
+
+# -- the report ----------------------------------------------------------------------
+
+function New-Report {
+    return [ordered]@{
+        tool        = 'denon_scan'
+        format      = 1
+        started     = (Get-Date).ToString('s')
+        finished    = $null
+        stopped     = $null
+        standby     = $false
+        web_control = $null
+        entries     = New-Object System.Collections.Generic.List[object]
+    }
+}
+
+# The whole file again after every part: a value found late is redacted in
+# what was read early, and an interrupted scan keeps a redacted file.
+function Save-Report($Report, [string]$Path, [string]$Target) {
+    $copy = [ordered]@{}
+    foreach ($key in $Report.Keys) { $copy[$key] = $Report[$key] }
+    $copy.entries = Protect-Entries $Report.entries $Target
+    if ($null -ne $copy.web_control) {
+        $copy.web_control = [ordered]@{}
+        foreach ($key in $Report.web_control.Keys) { $copy.web_control[$key] = $Report.web_control[$key] }
+    }
+    $text = ConvertTo-JsonText $copy
+    $full = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Path))
+    $temporary = "$full.partial"
+    [IO.File]::WriteAllText($temporary, $text, (New-Object Text.UTF8Encoding $false))
+    if (Test-Path -LiteralPath $full) { Remove-Item -LiteralPath $full }
+    Move-Item -LiteralPath $temporary -Destination $full
+}
+
+function Add-Entry($Report, [string]$Part, [string]$Request, $Result) {
+    $entry = [ordered]@{ part = $Part; request = $Request }
+    foreach ($key in $Result.Keys) { $entry[$key] = $Result[$key] }
+    $Report.entries.Add($entry)
+    return $entry
+}
+
+# -- the parts -----------------------------------------------------------------------
+
+function Read-State($Telnet, $Report, [hashtable]$Baseline, [string]$Step) {
+    foreach ($query in $StateQueries) {
+        $lines = Send-TelnetQuery $Telnet $query
+        [void](Add-Entry $Report 'state' "$Step $query" ([ordered]@{ lines = $lines }))
+        foreach ($line in $lines) { Assert-Unchanged $line $Baseline }
+    }
+}
+
+function Read-TelnetPart($Telnet, $Report, [hashtable]$Baseline) {
+    foreach ($query in $TelnetQueries) {
+        $lines = Send-TelnetQuery $Telnet $query
+        [void](Add-Entry $Report 'telnet' $query ([ordered]@{ lines = $lines }))
+        foreach ($line in $lines) { Assert-Unchanged $line $Baseline }
+    }
+}
+
+function Read-HttpPart($Report, [string]$UrlHost) {
+    $client = New-HttpClient $HttpTimeoutSeconds
+    $base = "http://${UrlHost}:$HttpPort"
+    foreach ($path in $HttpPages) { [void](Add-Entry $Report 'http' $path (Invoke-Http $client "$base$path" $null)) }
+    foreach ($command in $AppCommands) {
+        [void](Add-Entry $Report 'AppCommand' $command (Invoke-Http $client "$base/goform/AppCommand.xml" (Get-AppCommandBody $command)))
+    }
+    foreach ($command in $AppCommands0300.Keys) {
+        $body = Get-AppCommand0300Body $command $AppCommands0300[$command]
+        [void](Add-Entry $Report 'AppCommand0300' $command (Invoke-Http $client "$base/goform/AppCommand0300.xml" $body))
+    }
+    [void](Add-Entry $Report 'upnp' $UpnpPath (Invoke-Http $client "http://${UrlHost}:$UpnpPort$UpnpPath" $null))
+    [void](Add-Entry $Report 'dirac' $DiracPath (Invoke-Http $client "http://${UrlHost}:$DiracPort$DiracPath" $null))
+}
+
+function Find-WebControl($Client, [string]$UrlHost) {
+    $candidates = @(
+        @{ generation = 'new'; base = "http://${UrlHost}:$WebControlPort" },
+        @{ generation = 'old'; base = "${OldWebControlScheme}://${UrlHost}:$OldWebControlPort" }
+    )
+    foreach ($candidate in $candidates) {
+        $probe = Invoke-Http $Client "$($candidate.base)$WebControlProbe" $null
+        if ($probe.status -is [int] -and $probe.status -ge 200 -and $probe.status -lt 300) { return $candidate }
+    }
+    return $null
+}
+
+function Read-WebPage($Client, $Telnet, $Report, [hashtable]$Baseline, [string]$Base, [string]$Area, [int]$Type) {
+    $result = Invoke-Http $Client "$Base/ajax/$Area/get_config?type=$Type" $null
+    $result.lines = Read-TelnetLines $Telnet $TelnetQuietMs $TelnetQuietMs
+    [void](Add-Entry $Report $Area "$Type" $result)
+    foreach ($line in $result.lines) { Assert-Unchanged $line $Baseline }
+    return $result
+}
+
+function Read-WebControlPart($Telnet, $Report, [hashtable]$Baseline, [string]$UrlHost) {
+    $client = New-HttpClient $WebControlTimeoutSeconds
+    $found = Find-WebControl $client $UrlHost
+    if (-not $found) { $Report.web_control = [ordered]@{ generation = 'none' }; return }
+    $Report.web_control = [ordered]@{ generation = $found.generation }
+    if ($found.generation -eq 'new') {
+        foreach ($area in $NewWebControlPages.Keys) {
+            foreach ($type in $NewWebControlPages[$area]) {
+                $result = Read-WebPage $client $Telnet $Report $Baseline $found.base $area $type
+                # The newer server answers an unknown type with 500 and goes on.
+                if ($result.status -isnot [int]) { $Report.web_control.stopped = "no answer at $area $type"; return }
+                Start-Sleep -Milliseconds $NewPagePauseMs
+            }
+        }
+        return
+    }
+    $menus = [ordered]@{}
+    $Report.web_control.areas = $menus
+    $plan = [ordered]@{}
+    foreach ($area in $OldWebControlAreas) {
+        $html = Invoke-Http $client "$($found.base)/$area/$area.html" $null
+        $scriptName = if ($html.status -eq 200) { Get-AreaScriptName $html.answer } else { $null }
+        if (-not $scriptName) { $menus[$area] = [ordered]@{ problem = "no menu script ($($html.status))" }; continue }
+        $script = Invoke-Http $client "$($found.base)/$area/$scriptName" $null
+        if ($script.status -ne 200) { $menus[$area] = [ordered]@{ problem = "menu script $($script.status)" }; continue }
+        $table = Get-ConfigTable $script.answer
+        $menu = Read-WebPage $client $Telnet $Report $Baseline $found.base $area $MenuPage
+        if ($menu.status -ne 200) { $Report.web_control.stopped = "$area $MenuPage answered $($menu.status)"; return }
+        Start-Sleep -Milliseconds $OldPagePauseMs
+        $offered = Get-OfferedPages $menu.answer $table
+        $menus[$area] = [ordered]@{ config = $table; read = $offered.read; not_mapped = $offered.not_mapped; left_out = $offered.left_out }
+        $plan[$area] = $offered.read
+    }
+    $plan['globals'] = $OldGlobalsPages
+    foreach ($area in $plan.Keys) {
+        foreach ($type in $plan[$area]) {
+            $result = Read-WebPage $client $Telnet $Report $Baseline $found.base $area $type
+            # One unanswered page is enough: the older server may be hanging.
+            if ($result.status -ne 200) { $Report.web_control.stopped = "$area $type answered $($result.status)"; return }
+            Start-Sleep -Milliseconds $OldPagePauseMs
+        }
+    }
+}
+
+function Read-HeosPart($Report, [string]$Target) {
+    try { $client = New-TcpConnection $Target $HeosPort }
+    catch { [void](Add-Entry $Report 'heos' 'connect' ([ordered]@{ status = 'no answer'; answer = $_.Exception.Message })); return }
+    try {
+        $stream = $client.GetStream()
+        $stream.ReadTimeout = $HeosTimeoutMs
+        $reader = New-Object System.IO.StreamReader $stream, ([Text.Encoding]::UTF8)
+        $ask = {
+            param([string]$Request)
+            $bytes = [Text.Encoding]::UTF8.GetBytes("heos://$Request`r`n")
+            $stream.Write($bytes, 0, $bytes.Length)
+            while ($true) {
+                $line = $reader.ReadLine()
+                if ($null -eq $line) { throw 'HEOS closed the connection.' }
+                # A first answer may only say the command is under way.
+                if ($line -notmatch 'command under process') { break }
+            }
+            [void](Add-Entry $Report 'heos' $Request ([ordered]@{ status = 'ok'; answer = $line }))
+            return $line
+        }
+        $players = & $ask 'player/get_players'
+        foreach ($match in [regex]::Matches($players, '"pid"\s*:\s*(-?\d+)')) {
+            foreach ($command in $HeosPlayerCommands) { [void](& $ask "player/$command`?pid=$($match.Groups[1].Value)") }
+        }
+        [void](& $ask 'group/get_groups')
+        [void](& $ask 'browse/get_music_sources')
+    } catch {
+        [void](Add-Entry $Report 'heos' 'stopped' ([ordered]@{ status = 'no answer'; answer = $_.Exception.GetBaseException().Message }))
+    } finally {
+        $client.Close()
+    }
+}
+
+function Invoke-Scan([string]$Target, [string]$Path) {
+    $report = New-Report
+    $urlHost = Get-UrlHost $Target
+    $baseline = @{}
+    $telnet = $null
+    try {
+        try { $telnet = Open-Telnet $Target }
+        catch { throw "No Telnet connection to the receiver. Close Denon Control and other control apps, check the address, and try again." }
+        Read-State $telnet $report $baseline 'before'
+        if ($baseline['PW'] -eq 'PWSTANDBY') {
+            $report.standby = $true
+            Write-Host 'The receiver is in standby: many values stay empty. Switch it on for a full scan.'
+        }
+        Save-Report $report $Path $Target
+        Write-Host 'Reading HTTP ...'
+        Read-HttpPart $report $urlHost
+        Save-Report $report $Path $Target
+        Write-Host "Reading $($TelnetQueries.Count) Telnet values (about four minutes) ..."
+        Read-TelnetPart $telnet $report $baseline
+        Save-Report $report $Path $Target
+        Write-Host 'Reading the setup pages ...'
+        Read-WebControlPart $telnet $report $baseline $urlHost
+        Save-Report $report $Path $Target
+        Write-Host 'Reading HEOS ...'
+        Read-HeosPart $report $Target
+        Read-State $telnet $report $baseline 'after'
+    } catch [System.OperationCanceledException] {
+        $report.stopped = $_.Exception.Message
+        Write-Host "Stopped: the $($_.Exception.Message). What was read so far is saved."
+    } catch {
+        $report.stopped = $_.Exception.Message
+        Write-Host $_.Exception.Message
+    } finally {
+        if ($telnet) { $telnet.Client.Close() }
+        $report.finished = (Get-Date).ToString('s')
+        Save-Report $report $Path $Target
+    }
+    return $report
+}
+
+# Dot-sourced by the tests: only the functions.
+if ($MyInvocation.InvocationName -ne '.') {
+    if (-not $HostName -and $env:DENON_SCAN_HOST) { $HostName = $env:DENON_SCAN_HOST }
+    # The prompt keeps a pasted space.
+    $HostName = $HostName.Trim()
+    if (-not $HostName) {
+        Write-Host 'No address given: start again and enter the IP address of the receiver.'
+        exit 1
+    }
+    $report = Invoke-Scan $HostName $OutFile
+    Write-Host "$($report.entries.Count) answers written to $OutFile."
+    Write-Host 'Addresses, serial numbers and names are replaced with [redacted]; look through the file before you share it.'
+    if ($report.stopped) { exit 2 }
+}
