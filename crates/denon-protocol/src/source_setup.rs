@@ -268,7 +268,9 @@ mod tests {
 
     #[test]
     fn connector_tokens_round_trip() {
-        for token in ["OFF", "HD1", "HD6", "CO1", "CO2", "OP1", "OP2", "AN5"] {
+        for token in [
+            "OFF", "HD1", "HD6", "FRO", "CO1", "CO2", "OP1", "OP2", "AN5",
+        ] {
             assert_eq!(Connector::parse(token).unwrap().token(), token);
         }
         assert_eq!(Connector::parse("XX1"), None);
@@ -277,6 +279,7 @@ mod tests {
 
     #[test]
     fn a_connector_fits_only_its_own_list() {
+        assert!(Connector::parse("FRO").is_some_and(|front| front.fits(ConnectorKind::Hdmi)));
         assert!(Connector::Optical(1).fits(ConnectorKind::Digital));
         assert!(!Connector::Optical(1).fits(ConnectorKind::Hdmi));
         assert!(Connector::Off.fits(ConnectorKind::Analog));
