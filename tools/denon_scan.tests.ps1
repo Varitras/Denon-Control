@@ -1,0 +1,335 @@
+<#
+Offline checks of denon_scan.ps1: the read-only guard, the stop when the
+receiver changes, which setup pages are read, redaction, the JSON writer,
+and whole scans against a fake receiver on the loopback address. Exits 1
+and names each failed check.
+
+    pwsh -NoProfile -File tools/denon_scan.tests.ps1
+#>
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'denon_scan.ps1')
+
+$script:Failures = New-Object System.Collections.Generic.List[string]
+$script:Checks = 0
+
+function Assert-True([bool]$Condition, [string]$Name) {
+    $script:Checks++
+    if (-not $Condition) { $script:Failures.Add($Name) }
+}
+
+function Test-Throws([scriptblock]$Action) {
+    try { & $Action; return $false } catch { return $true }
+}
+
+function Test-ValidJson([string]$Text) {
+    # An independent parser where there is one, so the tool does not vouch
+    # for its own output.
+    if ($PSVersionTable.PSVersion.Major -lt 6) {
+        try { [void]($Text | ConvertFrom-Json); return $true } catch { return $false }
+    }
+    try {
+        [System.Text.Json.JsonDocument]::Parse($Text).Dispose()
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# -- read only ---------------------------------------------------------------------
+
+foreach ($query in @('SSQSNAM ?', 'MEMORY ?', 'CVZRL ?', 'formiPhoneAppPower ?', 'NSRBT ?', 'SYRST ?', 'RCKSK ?',
+        'SYPANEL LOCK ?', 'SYREMOTE LOCK ?', 'SYMNLOCK ?', 'PWON', 'MV50', 'SSSPCCEN NON', 'PSDIRAC ? ')) {
+    Assert-True (Test-Throws { Assert-ReadOnlyQuery $query }) "'$query' is refused"
+}
+foreach ($query in $TelnetQueries + $StateQueries) {
+    Assert-True (-not (Test-Throws { Assert-ReadOnlyQuery $query })) "'$query' passes the guard"
+}
+Assert-True ($TelnetQueries.Count -eq @($TelnetQueries | Sort-Object -Unique).Count) 'no query is asked twice'
+foreach ($command in $AppCommands + @($AppCommands0300.Keys)) {
+    Assert-True ($command.StartsWith('Get') -and $command -notmatch 'Lock|QuickSelect|Update|Firmware') "$command only reads"
+}
+
+# -- stop when the receiver changes -----------------------------------------------------
+
+$baseline = @{}
+foreach ($line in @('PWON', 'ZMON', 'SIMPLAY', 'MV44', 'MUOFF', 'Z2OFF')) { Assert-Unchanged $line $baseline }
+foreach ($same in @('MV44', 'MVMAX 98', 'ZMON', 'Z2OFF', 'Z2MPLAY', 'PSDIRAC SLOT1', 'SSINFMO1RES 1080p')) {
+    Assert-True (-not (Test-Throws { Assert-Unchanged $same $baseline })) "'$same' does not stop the scan"
+}
+foreach ($changed in @('MV45', 'MV445', 'PWSTANDBY', 'ZMOFF', 'SITV', 'MUON', 'Z2ON')) {
+    $stops = $false
+    try { Assert-Unchanged $changed $baseline.Clone() } catch [System.OperationCanceledException] { $stops = $true }
+    Assert-True $stops "'$changed' stops the scan"
+}
+Assert-Unchanged 'Z3OFF' $baseline
+Assert-True ($baseline['Z3'] -eq 'Z3OFF') 'a zone first seen joins the baseline'
+
+# -- which setup pages the older Web Control gets asked for ---------------------------
+
+$areaHtml = '<script type="text/javascript" src="../jquery.js"></script><script type="text/javascript" src="../GlobalsServerInterface.js"></script><script type="text/javascript" src="AudioServerInterface.js"></script>'
+Assert-True ((Get-AreaScriptName $areaHtml) -eq 'AudioServerInterface.js') "the area's own script, not the shared one: $(Get-AreaScriptName $areaHtml)"
+Assert-True ($null -eq (Get-AreaScriptName '<script src="../GlobalsServerInterface.js"></script>')) 'no own script, no pages'
+
+$config = Get-ConfigTable 'a={CONFIG_SETUPMENU:"1",CONFIG_CENTERLEVELADJUST:"2",CONFIG_SURRONDPARAMETER:"4",CONFIG_4KSIGNALFORMAT:"8",CONFIG_2CHPLAYBACK:"9",CONFIG_SPEAKER_PRESET:"11",CONFIG_4K8KSIGNALFORMAT_PERINPUT:"14",CONFIG_FIRMWARE:"16",CONFIG_BILINGUALMODE:"7",CONFIG_OPTION_DEFULT:"0",CONFIG_CENTERLEVELADJUST:"99"}'
+Assert-True (-not $config.Contains('OPTION_DEFULT')) 'option numbers are no page types'
+Assert-True ($config['CENTERLEVELADJUST'] -eq 2) "the first definition counts: $($config['CENTERLEVELADJUST'])"
+$menu = '<?xml version="1.0" encoding="utf-8"?><listSetupMenu><CenterLevelAdjust>3</CenterLevelAdjust><SurroundParameter gray="1">2</SurroundParameter><FourKSignalFormat>3</FourKSignalFormat><TwoChPlayback gray="0">3</TwoChPlayback><SpeakerPreset>2</SpeakerPreset><FourKEightKSignalFormatPerInput>3</FourKEightKSignalFormatPerInput><BilingualMode>1</BilingualMode><Firmware>3</Firmware><WirelessSpeakerSetup>3</WirelessSpeakerSetup><AdvancedSetup>0</AdvancedSetup></listSetupMenu>'
+$offered = Get-OfferedPages $menu $config
+Assert-True ((@($offered.read) -join ',') -eq '2,4,8,9,11,14') "offered and greyed entries are read, by the receiver's numbers: $(@($offered.read) -join ',')"
+Assert-True ((@($offered.not_mapped) -join ',') -eq 'WirelessSpeakerSetup') "an entry without a number is not read: $(@($offered.not_mapped) -join ',')"
+Assert-True ((@($offered.left_out) -join ',') -eq 'Firmware') "the firmware entry is left out: $(@($offered.left_out) -join ',')"
+Assert-True (@($offered.read) -notcontains 7) 'an entry not offered is not read'
+
+foreach ($area in $NewWebControlPages.Keys) {
+    Assert-True ($area -ne 'advanced') 'the newer diagnostics area is not read'
+}
+foreach ($page in @('network 7', 'network 14', 'general 11', 'general 14', 'general 21', 'general 22', 'general 24', 'globals 8', 'audio 15', 'video 15', 'inputs 7')) {
+    $area, $type = $page -split ' '
+    Assert-True (@($NewWebControlPages[$area]) -notcontains [int]$type) "newer page $page is not read"
+}
+
+# -- redaction ------------------------------------------------------------------------
+
+function Protect-One([string]$Text, [string]$Part = 'http', [string]$Request = '/x', [string]$Target = '') {
+    $entry = [ordered]@{ part = $Part; request = $Request; answer = $Text }
+    return (Protect-Entries @($entry) $Target)[0].answer
+}
+
+$xmlCases = [ordered]@{
+    'the friendly name'      = @('<Network><FriendlyName>Synthetic Lounge</FriendlyName></Network>', 'Synthetic Lounge')
+    'a MAC without colons'   = @('<MacAddress><Ethernet>0A1B2C3D4E5F</Ethernet><WiFi>0A1B2C3D4E60</WiFi></MacAddress>', '0A1B2C3D4E')
+    'a renamed source'       = @('<Source><Default>TV Audio</Default><Rename>Synthetic Box</Rename></Source>', 'Synthetic Box')
+    'a source name'          = @('<SourceList><Zone><Source><Name>Synthetic Deck</Name></Source></Zone></SourceList>', 'Synthetic Deck')
+    'the network name'       = @('<Network><SSID>SyntheticNet</SSID></Network>', 'SyntheticNet')
+    'a private address'      = @('<Info><Ip>192.168.7.21</Ip><Gw>10.1.2.3</Gw><X>172.20.0.4</X></Info>', '192.168')
+    'a MAC with colons'      = @('<Info>02:00:00:00:00:01</Info>', '02:00:00:00:00:01')
+    'an IPv6 address'        = @('<Info>fe80::1a2b:3c4d:5e6f:7a8b</Info>', 'fe80')
+    'a serial number'        = @('<Data>ABCD123456789</Data>', 'ABCD123456789')
+    'an e-mail address'      = @('<Data>someone@example.org</Data>', 'example.org')
+}
+foreach ($name in $xmlCases.Keys) {
+    $text, $secret = $xmlCases[$name]
+    $out = Protect-One $text
+    Assert-True (-not $out.Contains($secret)) "$name is redacted: $out"
+}
+$kept = Protect-One '<Info><Dts>3.90.50.82</Dts><Default>TV Audio</Default><Model>AVR-X9999H</Model><Dns>8.8.8.8</Dns></Info>'
+foreach ($word in @('3.90.50.82', 'TV Audio', 'AVR-X9999H', '8.8.8.8')) { Assert-True ($kept.Contains($word)) "'$word' stays: $kept" }
+
+$zones = Protect-One '<rx><cmd><zone1>Synthetic Main</zone1><zone2>Synthetic Patio</zone2></cmd></rx>' 'AppCommand' 'GetZoneName'
+Assert-True (-not $zones.Contains('Synthetic')) "zone names from the app command are redacted: $zones"
+$zoneRename = Protect-One '<ZoneRename><MainZone>Synthetic Main</MainZone><Zone2>Synthetic Patio</Zone2></ZoneRename>' 'globals' '6'
+Assert-True (-not $zoneRename.Contains('Synthetic')) "zone names from the setup page are redacted: $zoneRename"
+
+$telnetEntry = [ordered]@{ part = 'telnet'; request = 'x'; lines = @('NSFRN Synthetic Lounge', 'SSFUNSAT/CBL Synthetic Box', 'PCDLSSL1NAMESP1 Synthetic Filter', 'SSTIZ Europe/Synthetic', 'SSFUNBD', 'MV44', 'SSINFFRMDTS 3.90.50.82') }
+$telnetOut = (Protect-Entries @($telnetEntry) '')[0].lines
+Assert-True (($telnetOut -join '|') -eq "NSFRN $Redacted|SSFUNSAT/CBL $Redacted|PCDLSSL1NAMESP1 $Redacted|SSTIZ $Redacted|SSFUNBD|MV44|SSINFFRMDTS 3.90.50.82") "Telnet names are redacted, codes stay: $($telnetOut -join '|')"
+
+$heosPlayer = Protect-One '{"payload": [{"name": "Synthetic Lounge", "pid": 12, "model": "AVR-X9999H", "ip": "192.168.7.21", "serial": "XYZ12"}]}' 'heos' 'player/get_players'
+Assert-True (-not $heosPlayer.Contains('Synthetic') -and -not $heosPlayer.Contains('XYZ12') -and $heosPlayer.Contains('AVR-X9999H')) "HEOS player name and serial are redacted, the model stays: $heosPlayer"
+$heosSources = Protect-One '{"payload": [{"name": "Spotify", "service_username": "someone"}]}' 'heos' 'browse/get_music_sources'
+Assert-True ($heosSources.Contains('Spotify') -and -not $heosSources.Contains('someone')) "music service names stay, the account goes: $heosSources"
+$dirac = Protect-One '{"slots": [{"name": "Synthetic Filter", "description": "Synthetic Room", "path": "C:/Synthetic"}]}' 'dirac' '/api/list-slots'
+Assert-True (-not $dirac.Contains('Synthetic')) "Dirac filter names are redacted: $dirac"
+
+$shared = @(
+    [ordered]@{ part = 'upnp'; request = '/u'; answer = '<root><friendlyName>Synthetic Lounge</friendlyName><modelName>AVR-X9999H</modelName><serialNumber>SN-SYNTH-0001</serialNumber></root>' },
+    [ordered]@{ part = 'telnet'; request = 'x'; lines = @('SSINFINA Synthetic Lounge online') },
+    [ordered]@{ part = 'http'; request = '/d'; answer = '<Device><Text>serial SN-SYNTH-0001</Text><ModelName>AVR-X9999H</ModelName></Device>' },
+    [ordered]@{ part = 'http'; request = '/e'; answer = '<Device><friendlyName>AVR-X9999H</friendlyName></Device>' }
+)
+$sharedOut = Protect-Entries $shared 'receiver.example'
+$sharedText = ConvertTo-JsonText $sharedOut
+Assert-True (-not $sharedText.Contains('Synthetic Lounge') -and -not $sharedText.Contains('SN-SYNTH-0001')) "a name or serial found once is redacted everywhere: $sharedText"
+Assert-True ($sharedText.Contains('AVR-X9999H')) "a friendly name equal to the model leaves the model: $sharedText"
+$hostOut = Protect-One '<Err>receiver.example:8080 refused</Err>' 'http' '/x' 'receiver.example'
+Assert-True (-not $hostOut.Contains('receiver.example')) "the address given is redacted: $hostOut"
+
+# -- JSON ------------------------------------------------------------------------------
+
+$json = ConvertTo-JsonText ([ordered]@{ text = "a `"quoted`" <xml> line`r`nwith`ttab and " + [char]1 + ' and ' + [char]0xFC; list = @(1, 2.5, $true, $null, @()); nested = [ordered]@{ deeper = [ordered]@{ deepest = @('x') } } })
+Assert-True (Test-ValidJson $json) "the writer's JSON is valid: $json"
+Assert-True ($json.Contains('<xml>')) "angle brackets stay readable: $json"
+Assert-True ($json.Contains('"deepest": ["x"]')) "deep nesting is kept: $json"
+
+# -- whole scans against a fake receiver ------------------------------------------------
+
+# A fake receiver in its own runspace: Telnet answers from a table, HTTP
+# from a table by method and path, every request is recorded.
+$FakeReceiver = {
+    param($Telnet, $Http, $Received, $Stop, $ChangeAfter)
+    $listeners = @{}
+    $listeners['telnet'] = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    foreach ($port in $Http.Keys) { $listeners["http$port"] = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0) }
+    foreach ($listener in $listeners.Values) { $listener.Start() }
+    $Received['ports'] = @{}
+    foreach ($name in $listeners.Keys) { $Received['ports'][$name] = $listeners[$name].LocalEndpoint.Port }
+    $telnetClients = New-Object System.Collections.Generic.List[object]
+    $buffers = @{}
+    $asked = 0
+    while (-not $Stop.Value) {
+        if ($listeners['telnet'].Pending()) { $telnetClients.Add($listeners['telnet'].AcceptTcpClient()) }
+        foreach ($client in @($telnetClients)) {
+            if ($client.Available -le 0) { continue }
+            $bytes = New-Object byte[] $client.Available
+            [void]$client.GetStream().Read($bytes, 0, $bytes.Length)
+            $buffers[$client] += [Text.Encoding]::ASCII.GetString($bytes)
+            while ($buffers[$client].Contains("`r")) {
+                $at = $buffers[$client].IndexOf("`r")
+                $line = $buffers[$client].Substring(0, $at)
+                $buffers[$client] = $buffers[$client].Substring($at + 1)
+                $Received['telnet'].Add($line)
+                $asked++
+                $answer = @($Telnet[$line])
+                if ($ChangeAfter -gt 0 -and $asked -eq $ChangeAfter) { $answer += 'MV30' }
+                $text = (($answer | Where-Object { $_ }) | ForEach-Object { "$_`r" }) -join ''
+                if ($text) { $data = [Text.Encoding]::UTF8.GetBytes($text); $client.GetStream().Write($data, 0, $data.Length) }
+            }
+        }
+        foreach ($port in $Http.Keys) {
+            $listener = $listeners["http$port"]
+            if (-not $listener.Pending()) { continue }
+            $client = $listener.AcceptTcpClient()
+            $stream = $client.GetStream()
+            $reader = New-Object System.IO.StreamReader $stream, ([Text.Encoding]::ASCII)
+            $request = $reader.ReadLine()
+            $length = 0
+            while (($header = $reader.ReadLine())) { if ($header -match '^Content-Length:\s*(\d+)') { $length = [int]$Matches[1] } }
+            $body = New-Object char[] $length
+            if ($length) { [void]$reader.ReadBlock($body, 0, $length) }
+            $method, $path, $version = $request -split ' '
+            $Received['http'].Add("$port $method $path $(-join $body)")
+            $key = "$method $path"
+            $answer = if ($Http[$port].ContainsKey($key)) { $Http[$port][$key] } else { @(404, '') }
+            $content = [Text.Encoding]::UTF8.GetBytes([string]$answer[1])
+            $head = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $($answer[0]) X`r`nContent-Length: $($content.Length)`r`nConnection: close`r`n`r`n")
+            $stream.Write($head, 0, $head.Length)
+            $stream.Write($content, 0, $content.Length)
+            $client.Close()
+        }
+        Start-Sleep -Milliseconds 2
+    }
+    foreach ($client in $telnetClients) { $client.Close() }
+    foreach ($listener in $listeners.Values) { $listener.Stop() }
+}
+
+function Invoke-FakeScan([hashtable]$Telnet, [hashtable]$Http, [int]$ChangeAfter = 0) {
+    $received = [hashtable]::Synchronized(@{ telnet = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)); http = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)) })
+    $stop = [ref]$false
+    $shell = [PowerShell]::Create()
+    [void]$shell.AddScript($FakeReceiver).AddArgument($Telnet).AddArgument($Http).AddArgument($received).AddArgument($stop).AddArgument($ChangeAfter)
+    $running = $shell.BeginInvoke()
+    while (-not $received.ContainsKey('ports')) { Start-Sleep -Milliseconds 20 }
+    $ports = $received['ports']
+    # Ports the fake does not serve stay closed.
+    $closed = { param($name) if ($ports.ContainsKey($name)) { $ports[$name] } else { 9 } }
+    $script:TelnetPort = $ports['telnet']
+    $script:HttpPort = & $closed 'http8080'
+    $script:UpnpPort = & $closed 'http60006'
+    $script:DiracPort = & $closed 'http8090'
+    $script:WebControlPort = & $closed 'http11080'
+    $script:OldWebControlPort = & $closed 'http10443'
+    $script:HeosPort = 9
+    $path = Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid())
+    try {
+        $report = Invoke-Scan '127.0.0.1' $path 6>$null
+        $text = [IO.File]::ReadAllText($path)
+    } finally {
+        $stop.Value = $true
+        [void]$shell.EndInvoke($running)
+        $shell.Dispose()
+        Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue
+    }
+    # Web Control ports are mapped back to their real numbers for the checks.
+    $http = @($received['http'] | ForEach-Object {
+            $_ -replace "^$($ports['http11080']) ", '11080 ' -replace "^$($ports['http10443']) ", '10443 ' -replace "^$($ports['http8080']) ", '8080 '
+        })
+    return @{ Report = $report; Text = $text; Telnet = @($received['telnet']); Http = $http }
+}
+
+# Fast timing for the fakes; the receiver's own is tested above in real time.
+$TelnetQuietMs = 30
+$TelnetSilentMs = 60
+$TelnetGapMs = 0
+$OldPagePauseMs = 0
+$NewPagePauseMs = 0
+$OldWebControlScheme = 'http'
+
+$telnetAnswers = @{ 'PW?' = 'PWON'; 'ZM?' = 'ZMON'; 'SI?' = 'SIMPLAY'; 'MV?' = @('MV44', 'MVMAX 98'); 'MU?' = 'MUOFF'; 'Z2?' = @('Z2OFF', 'Z2MPLAY'); 'NSFRN ?' = 'NSFRN Synthetic Lounge'; 'SSFUN ?' = @('SSFUNBD Synthetic Deck', 'SSFUNTV TV Audio') }
+$audioHtml = '<script src="../GlobalsServerInterface.js"></script><script src="AudioServerInterface.js"></script>'
+$audioScript = 'x={CONFIG_SETUPMENU:"1",CONFIG_CENTERLEVELADJUST:"2",CONFIG_SUBWOOFERLEVELADJUST:"3",CONFIG_DIRACLIVE:"14"}'
+$globalsScript = 'g={CONFIG_FRIENDLYNAME:"3",CONFIG_CENTERLEVELADJUST:"5"}'
+$audioMenu = '<listSetupMenu><CenterLevelAdjust>3</CenterLevelAdjust><SubwooferLevelAdjust gray="1">1</SubwooferLevelAdjust><DiracLive>2</DiracLive></listSetupMenu>'
+$oldWeb = @{ 'GET /ajax/globals/get_config?type=4' = @(200, '<ZonePower/>'); 'GET /audio/audio.html' = @(200, $audioHtml); 'GET /audio/AudioServerInterface.js' = @(200, $audioScript); 'GET /GlobalsServerInterface.js' = @(200, $globalsScript); 'GET /ajax/audio/get_config?type=1' = @(200, $audioMenu) }
+foreach ($type in 2, 14) { $oldWeb["GET /ajax/audio/get_config?type=$type"] = @(200, "<Page$type/>") }
+foreach ($type in $OldGlobalsPages) { $oldWeb["GET /ajax/globals/get_config?type=$type"] = @(200, "<Globals$type/>") }
+$oldWeb['GET /ajax/globals/get_config?type=3'] = @(200, '<FriendlyName>Synthetic Lounge</FriendlyName>')
+$port8080 = @{ 'GET /goform/Deviceinfo.xml' = @(200, '<Device_Info><ModelName>AVR-X9999H</ModelName><MacAddress>0A1B2C3D4E5F</MacAddress></Device_Info>'); 'POST /goform/AppCommand.xml' = @(200, '<rx><cmd><zone1>ON</zone1></cmd></rx>') }
+
+$old = Invoke-FakeScan $telnetAnswers @{ 8080 = $port8080; 10443 = $oldWeb }
+Assert-True (Test-ValidJson $old.Text) 'an older receiver gives a valid file'
+Assert-True ($null -eq $old.Report.stopped) "an older receiver is scanned to the end: $($old.Report.stopped)"
+Assert-True ($old.Report.web_control.generation -eq 'old') "the older Web Control is found: $($old.Report.web_control.generation)"
+$pages = @($old.Http | Where-Object { $_ -like '10443 GET /ajax/*' } | ForEach-Object { ($_ -split ' ')[2] -replace '/get_config\?type=', ' ' -replace '^/ajax/', '' })
+Assert-True (($pages -join ',') -eq 'globals 4,audio 1,audio 2,audio 14,globals 2,globals 3,globals 4,globals 5,globals 6,globals 7') "only offered pages, by the area's own numbers: $($pages -join ',')"
+Assert-True (@($old.Http | Where-Object { $_ -like '*GlobalsServerInterface*' }).Count -eq 0) 'the shared script is not read'
+foreach ($line in $old.Telnet) {
+    Assert-True (-not (Test-Throws { Assert-ReadOnlyQuery $line })) "only queries go out over Telnet: '$line'"
+}
+Assert-True ($old.Telnet.Count -eq $TelnetQueries.Count + 2 * $StateQueries.Count) "every query is asked once: $($old.Telnet.Count)"
+$methods = @($old.Http | ForEach-Object { ($_ -split ' ')[1] + ' ' + ($_ -split ' ')[2] } | Where-Object { $_ -notlike 'GET *' })
+Assert-True (@($methods | Where-Object { $_ -notmatch '^POST /goform/AppCommand(0300)?\.xml$' }).Count -eq 0) "only the app commands are posted: $($methods -join ', ')"
+$posted = @($old.Http | Where-Object { $_ -like '* POST *' }) -join ' '
+Assert-True ($posted -notmatch 'Lock|QuickSelect') 'no lock or quick select is asked'
+foreach ($secret in @('Synthetic', '0A1B2C3D4E5F', '127.0.0.1')) {
+    Assert-True (-not $old.Text.Contains($secret)) "'$secret' is not in the file"
+}
+Assert-True ($old.Text.Contains('AVR-X9999H') -and $old.Text.Contains('SSFUNTV')) 'the model and the source codes are in the file'
+Assert-True ($old.Text.Contains('"part": "heos"')) 'a receiver without HEOS is noted, not a stop'
+
+$newWeb = @{ 'GET /ajax/globals/get_config?type=4' = @(200, '<ZonePower/>') }
+$newScan = Invoke-FakeScan $telnetAnswers @{ 11080 = $newWeb }
+$newPages = @($newScan.Http | Where-Object { $_ -like '11080 GET /ajax/*' }).Count
+$expected = 1 + (@($NewWebControlPages.Values | ForEach-Object { $_ }) | Measure-Object).Count
+Assert-True ($newScan.Report.web_control.generation -eq 'new' -and $newPages -eq $expected) "a newer receiver gets its page list, unknown pages answered 404 go on: $newPages of $expected"
+Assert-True ($null -eq $newScan.Report.stopped) "a newer receiver without 8080 is scanned to the end: $($newScan.Report.stopped)"
+
+$standby = Invoke-FakeScan @{ 'PW?' = 'PWSTANDBY'; 'ZM?' = 'ZMOFF' } @{}
+Assert-True ($standby.Report.standby -and $standby.Text.Contains('"standby": true')) 'a receiver in standby is noted'
+Assert-True ($standby.Report.web_control.generation -eq 'none') 'no Web Control, no pages'
+
+$changed = Invoke-FakeScan $telnetAnswers @{} 20
+Assert-True ([string]$changed.Report.stopped -like 'receiver changed: MV30') "operating the receiver stops the scan: $($changed.Report.stopped)"
+Assert-True ((Test-ValidJson $changed.Text) -and $changed.Text.Contains('receiver changed')) 'a stopped scan still saves its file'
+Assert-True ($changed.Telnet.Count -lt 30) "nothing is asked after the stop: $($changed.Telnet.Count)"
+
+# A silent query ends on the receiver's own timing.
+$TelnetQuietMs = 400
+$TelnetSilentMs = 1500
+$silent = Invoke-Command {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $script:TelnetPort = $listener.LocalEndpoint.Port
+    try {
+        $telnet = Open-Telnet '127.0.0.1'
+        $server = $listener.AcceptTcpClient()
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $lines = Send-TelnetQuery $telnet 'PW?'
+        $took = $clock.ElapsedMilliseconds
+        $reply = [Text.Encoding]::ASCII.GetBytes("PSA`r`nPSB`rPSC`r")
+        $server.GetStream().Write($reply, 0, $reply.Length)
+        $more = Read-TelnetLines $telnet $TelnetQuietMs $TelnetSilentMs
+        $server.Close(); $telnet.Client.Close()
+        @{ Took = $took; Lines = $lines; More = $more }
+    } finally { $listener.Stop() }
+}
+Assert-True ($silent.Lines.Count -eq 0 -and $silent.Took -ge 1500 -and $silent.Took -lt 2500) "a silent query ends after the silence limit: $($silent.Took) ms"
+Assert-True (($silent.More -join ',') -eq 'PSA,PSB,PSC') "lines ending in CR or CR LF all arrive: $($silent.More -join ',')"
+
+# -----------------------------------------------------------------------------------------
+
+if ($script:Failures.Count) {
+    $script:Failures | ForEach-Object { Write-Host "FAILED: $_" }
+    Write-Host "$($script:Failures.Count) of $($script:Checks) checks failed"
+    exit 1
+}
+Write-Host "all $($script:Checks) checks passed (PowerShell $($PSVersionTable.PSVersion))"
