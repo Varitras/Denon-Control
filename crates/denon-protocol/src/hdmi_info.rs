@@ -123,6 +123,7 @@ pub struct HdmiTelevision {
 /// Colour space codes of `SSINFSIGCOS`, matched against the receiver's info screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColourSpace {
+    YCbCr422,
     YCbCr444,
     Rgb,
     YCbCr420,

@@ -3191,3 +3191,51 @@ async fn a_menu_opened_on_the_physical_remote_is_followed() {
     }
     assert_eq!(handle.snapshot().state.on_screen_menu, Some(true));
 }
+
+fn television_families(handle: &ReceiverHandle) -> Vec<String> {
+    let televisions = handle.snapshot().state.hdmi.televisions;
+    let television = televisions.get(&HdmiOutput::One);
+    let resolutions = television.map(|television| television.resolutions.clone());
+    let resolutions = resolutions.unwrap_or_default().into_iter();
+    resolutions.map(|resolution| resolution.family).collect()
+}
+
+const INFORMATION_PAGE: (&str, &str) = ("general", "12");
+/// Past a whole HDMI round with unanswered queries and the page read after it.
+const PAGE_WAIT: Duration = Duration::from_secs(60);
+
+/// The X3600H tells the TV and its HDR formats over Telnet but not the resolutions, so the card
+/// had no table (2026-12-17). Its page takes 5 s, hence one read per TV.
+#[tokio::test(start_paused = true)]
+async fn hdmi_resolutions_missing_over_telnet_come_from_the_information_page() {
+    let (area, kind) = INFORMATION_PAGE;
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSINFMO1RES ?"]);
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    receiver.replace_ajax_page(area, kind, page.to_owned());
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    tokio::time::sleep(PAGE_WAIT).await;
+    assert_eq!(
+        television_families(&handle),
+        ["1080i", "720p", "1080p", "4K"]
+    );
+    handle.refresh_hdmi_information().await.unwrap();
+    tokio::time::sleep(PAGE_WAIT).await;
+    assert_eq!(receiver.ajax_reads(area, kind), 1, "the same TV");
+
+    receiver.inject_line("SSINFMO1INT NON");
+    receiver.inject_line("SSINFMO1INT HDM");
+    handle.refresh_hdmi_information().await.unwrap();
+    tokio::time::sleep(PAGE_WAIT).await;
+    assert_eq!(receiver.ajax_reads(area, kind), 2, "a TV connected again");
+}
+
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_model_that_lists_the_resolutions_needs_no_page() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(PAGE_WAIT).await;
+    assert!(!television_families(&handle).is_empty());
+    let (area, kind) = INFORMATION_PAGE;
+    assert_eq!(receiver.ajax_reads(area, kind), 0);
+}
