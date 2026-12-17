@@ -3200,6 +3200,24 @@ fn television_families(handle: &ReceiverHandle) -> Vec<String> {
     resolutions.map(|resolution| resolution.family).collect()
 }
 
+/// Runs HDMI rounds until the information page was read `reads` times. With the paused clock a
+/// request can meet its time limit before the simulator took it; the next round then repeats it.
+async fn wait_for_information_page(
+    receiver: &SimulatedReceiver,
+    handle: &ReceiverHandle,
+    reads: usize,
+) {
+    let (area, kind) = INFORMATION_PAGE;
+    for _ in 0..20 {
+        if receiver.ajax_reads(area, kind) >= reads {
+            break;
+        }
+        handle.refresh_hdmi_information().await.unwrap();
+        tokio::time::sleep(PAGE_WAIT).await;
+    }
+    tokio::time::sleep(PAGE_WAIT).await;
+}
+
 const INFORMATION_PAGE: (&str, &str) = ("general", "12");
 /// Past a whole HDMI round with unanswered queries and the page read after it.
 const PAGE_WAIT: Duration = Duration::from_secs(60);
@@ -3215,7 +3233,7 @@ async fn hdmi_resolutions_missing_over_telnet_come_from_the_information_page() {
     receiver.replace_ajax_page(area, kind, page.to_owned());
     let (handle, mut events) = spawn(&receiver);
     wait_for_connection(&mut events, ConnectionState::Online).await;
-    tokio::time::sleep(PAGE_WAIT).await;
+    wait_for_information_page(&receiver, &handle, 1).await;
     assert_eq!(
         television_families(&handle),
         ["1080i", "720p", "1080p", "4K"]
@@ -3226,8 +3244,7 @@ async fn hdmi_resolutions_missing_over_telnet_come_from_the_information_page() {
 
     receiver.inject_line("SSINFMO1INT NON");
     receiver.inject_line("SSINFMO1INT HDM");
-    handle.refresh_hdmi_information().await.unwrap();
-    tokio::time::sleep(PAGE_WAIT).await;
+    wait_for_information_page(&receiver, &handle, 2).await;
     assert_eq!(receiver.ajax_reads(area, kind), 2, "a TV connected again");
 }
 

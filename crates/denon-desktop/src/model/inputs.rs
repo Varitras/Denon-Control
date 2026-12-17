@@ -865,6 +865,7 @@ pub fn reset_history_text(defaults: InputDefaults) -> Text {
 pub fn connector_text(language: Language, connector: Connector) -> String {
     let (kind, number) = match connector {
         Connector::Off => return tr(language, Text::InputsNoConnector).to_owned(),
+        Connector::FrontHdmi => return tr(language, Text::InputsHdmiFront).to_owned(),
         Connector::Hdmi(number) => (Text::InputsHdmi, number),
         Connector::Coaxial(number) => (Text::ConnectorCoaxial, number),
         Connector::Optical(number) => (Text::ConnectorOptical, number),

@@ -11,6 +11,8 @@ use crate::telnet::{find_token, switch, switch_token};
 pub const AUDIO_DELAY_MILLISECONDS: RangeInclusive<u16> = 0..=500;
 pub const BASS_SYNC_LEVELS: RangeInclusive<u8> = 0..=16;
 const CONTAINMENT_AMOUNT: RangeInclusive<u8> = 1..=7;
+/// The X3600H answered 0 with Audyssey LFC off (2026-12-17).
+const CONTAINMENT_AMOUNT_READ: RangeInclusive<u8> = 0..=7;
 const DIALOG_CONTROL: RangeInclusive<u8> = 0..=6;
 /// The settable range of the sheet.
 pub const EFFECT_LEVEL_DECIBELS: RangeInclusive<u8> = 1..=15;
@@ -20,6 +22,8 @@ pub const DELAY_TIME_MILLISECONDS: RangeInclusive<u16> = 0..=300;
 const AURO_MATIC_STRENGTH: RangeInclusive<u8> = 1..=16;
 pub const IMAX_HIGH_PASS_HERTZ: [u16; 11] = [40, 60, 80, 90, 100, 110, 120, 150, 180, 200, 250];
 pub const IMAX_LOW_PASS_HERTZ: [u16; 9] = [80, 90, 100, 110, 120, 150, 180, 200, 250];
+/// The X3600H answered 70 for both, which the sheet does not offer (2026-12-17).
+const IMAX_READ_HERTZ: RangeInclusive<u16> = 1..=999;
 /// Numbers come as fixed-width ASCII digits.
 const TWO_DIGITS: usize = 2;
 const THREE_DIGITS: usize = 3;
@@ -197,7 +201,7 @@ impl SoundDetailKind {
             Self::Restorer => SoundDetail::Restorer(Intensity::from_restorer(value)?),
             Self::AudysseyLfc => SoundDetail::AudysseyLfc(switch(value)?),
             Self::ContainmentAmount => {
-                SoundDetail::ContainmentAmount(number(value, TWO_DIGITS, &CONTAINMENT_AMOUNT)?)
+                SoundDetail::ContainmentAmount(number(value, TWO_DIGITS, &CONTAINMENT_AMOUNT_READ)?)
             }
             Self::CenterSpread => SoundDetail::CenterSpread(switch(value)?),
             Self::SpeakerVirtualizer => SoundDetail::SpeakerVirtualizer(switch(value)?),
@@ -207,8 +211,12 @@ impl SoundDetailKind {
             }
             Self::Imax => SoundDetail::Imax(ImaxMode::from_token(value)?),
             Self::ImaxAudio => SoundDetail::ImaxAudio(ImaxAudio::from_token(value)?),
-            Self::ImaxHighPass => SoundDetail::ImaxHighPass(listed(value, &IMAX_HIGH_PASS_HERTZ)?),
-            Self::ImaxLowPass => SoundDetail::ImaxLowPass(listed(value, &IMAX_LOW_PASS_HERTZ)?),
+            Self::ImaxHighPass => {
+                SoundDetail::ImaxHighPass(number(value, THREE_DIGITS, &IMAX_READ_HERTZ)?)
+            }
+            Self::ImaxLowPass => {
+                SoundDetail::ImaxLowPass(number(value, THREE_DIGITS, &IMAX_READ_HERTZ)?)
+            }
             Self::ImaxSubwooferOutput => {
                 SoundDetail::ImaxSubwooferOutput(ImaxSubwooferOutput::from_token(value)?)
             }
@@ -285,11 +293,14 @@ impl SoundDetail {
         }
     }
 
-    /// Whether the value lies in the sheet's set range. Every answer form the parser reads back
-    /// is one, except an Effect Level of 0, which the receiver reports but the sheet never sets.
+    /// Whether the value lies in the sheet's set range. Receivers also report some values the
+    /// sheet never sets; those are read but not sent.
     pub fn is_in_set_range(&self) -> bool {
         match *self {
             Self::EffectLevel(decibels) => EFFECT_LEVEL_DECIBELS.contains(&decibels),
+            Self::ContainmentAmount(amount) => CONTAINMENT_AMOUNT.contains(&amount),
+            Self::ImaxHighPass(hertz) => IMAX_HIGH_PASS_HERTZ.contains(&hertz),
+            Self::ImaxLowPass(hertz) => IMAX_LOW_PASS_HERTZ.contains(&hertz),
             _ => true,
         }
     }
@@ -488,8 +499,4 @@ where
         return None;
     }
     value.parse().ok().filter(|parsed| range.contains(parsed))
-}
-
-fn listed(value: &str, allowed: &[u16]) -> Option<u16> {
-    number(value, THREE_DIGITS, &(0..=u16::MAX)).filter(|hertz| allowed.contains(hertz))
 }

@@ -13,6 +13,7 @@ pub const SOURCE_NAME_LIMIT: usize = 16;
 pub const SOURCE_LEVEL_DECIBELS: RangeInclusive<i8> = -12..=12;
 
 const OFF: &str = "OFF";
+const FRONT_HDMI: &str = "FRO";
 const HDMI_PREFIX: &str = "HD";
 const COAXIAL_PREFIX: &str = "CO";
 const OPTICAL_PREFIX: &str = "OP";
@@ -47,16 +48,21 @@ type Numbered = fn(u8) -> Connector;
 pub enum Connector {
     Off,
     Hdmi(u8),
+    /// The HDMI input on the front of some models (X3600H).
+    FrontHdmi,
     Coaxial(u8),
     Optical(u8),
     Analog(u8),
 }
 
 impl Connector {
-    /// `OFF`, `HD1`, `CO2`, `OP1`, `AN4`.
+    /// `OFF`, `HD1`, `FRO`, `CO2`, `OP1`, `AN4`.
     pub fn parse(token: &str) -> Option<Self> {
         if token == OFF {
             return Some(Self::Off);
+        }
+        if token == FRONT_HDMI {
+            return Some(Self::FrontHdmi);
         }
         let numbered: [(&str, Numbered); 4] = [
             (HDMI_PREFIX, Self::Hdmi),
@@ -74,6 +80,7 @@ impl Connector {
         match self {
             Self::Off => OFF.to_owned(),
             Self::Hdmi(number) => format!("{HDMI_PREFIX}{number}"),
+            Self::FrontHdmi => FRONT_HDMI.to_owned(),
             Self::Coaxial(number) => format!("{COAXIAL_PREFIX}{number}"),
             Self::Optical(number) => format!("{OPTICAL_PREFIX}{number}"),
             Self::Analog(number) => format!("{ANALOG_PREFIX}{number}"),
@@ -84,7 +91,7 @@ impl Connector {
     pub fn fits(self, kind: ConnectorKind) -> bool {
         match self {
             Self::Off => true,
-            Self::Hdmi(_) => kind == ConnectorKind::Hdmi,
+            Self::Hdmi(_) | Self::FrontHdmi => kind == ConnectorKind::Hdmi,
             Self::Coaxial(_) | Self::Optical(_) => kind == ConnectorKind::Digital,
             Self::Analog(_) => kind == ConnectorKind::Analog,
         }

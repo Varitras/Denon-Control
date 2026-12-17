@@ -304,6 +304,7 @@ texts! {
     InputsSource => ("Quelle", "Source"),
     InputsName => ("Name", "Name"),
     InputsHdmi => ("HDMI", "HDMI"),
+    InputsHdmiFront => ("HDMI vorn", "HDMI front"),
     InputsDigital => ("Digital", "Digital"),
     InputsAnalog => ("Analog", "Analogue"),
     InputsMode => ("Eingangsmodus", "Input mode"),
