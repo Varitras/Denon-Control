@@ -14227,6 +14227,39 @@ fn overview_cells_name_their_row_and_column() {
     assert!(harness.query_by_label(level).is_some());
 }
 
+/// The receiver's long titles broke into two lines over one slot and into three over the next,
+/// so the headings of one table stood at different heights.
+#[test]
+fn overview_headings_of_dirac_slots_have_two_lines_and_one_top() {
+    let slots = [
+        "Dirac Live : Aus",
+        "Dirac Live : Sub_Support (Slot1) - Active Room Treatment",
+        "Dirac Live : Sub_Support (Slot2) - Active Room Treatment",
+    ];
+    let distances = [("Front L", "0.0 ms"), ("Front R", "0.1 ms")];
+    let distances = [distances.as_slice(), &[("Surround", "4.0 ms")]].concat();
+    let groups = slots.map(|title| overview_group(title, &distances));
+    let area = OverviewGroup {
+        groups: vec![OverviewGroup {
+            groups: groups.into(),
+            ..overview_group("Distances", &[])
+        }],
+        ..overview_group("Area", &[])
+    };
+    let mut model = living_room();
+    let first = model.setup_overview.start(true).expect("the first page");
+    let page = OverviewPage { groups: vec![area] };
+    model.setup_overview.answer(first, Ok(page), true);
+    let harness = overview_harness(model);
+    let heading = |text: &str| harness.get_by_label(text).rect();
+    let off = heading(english(Text::DiracOff));
+    let [one, two] = [1, 2].map(|slot| heading(&format!("Slot {slot}\nSub_Support (ART)")));
+    assert_eq!([off.top(), one.top()], [two.top(); 2]);
+    assert_eq!(one.height(), two.height());
+    let cell = format!("Front R, {}: 0.1 ms", slots[2]);
+    assert!(harness.query_by_label(&cell).is_some(), "{cell}");
+}
+
 #[test]
 fn overview_closes_with_escape_and_with_its_button() {
     let close: [fn(&mut Harness<'_, Fixture>); 2] = [
