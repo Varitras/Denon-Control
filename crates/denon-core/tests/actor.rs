@@ -1537,6 +1537,98 @@ async fn a_source_change_reads_the_resolution_once_the_picture_settles() {
     .await;
 }
 
+/// Online on TV with slot 2; the receiver keeps slot 1 for Blu-ray and slot 3, which holds no
+/// filter, for the game console.
+async fn with_dirac_slots_per_source() -> (SimulatedReceiver, ReceiverHandle) {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    for line in ["PCDIRACTVSP1 2", "PCDIRACBDSP1 1", "PCDIRACGAME1SP1 3"] {
+        receiver.inject_line(line);
+    }
+    receiver.inject_line("PCDIRAC END");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(2)));
+    (receiver, handle)
+}
+
+fn active_dirac_slot(handle: &ReceiverHandle) -> Option<Option<u8>> {
+    handle.snapshot().state.audio.dirac_active_slot
+}
+
+/// Long enough for an injected line, short of the read that follows a source change.
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(50)).await;
+}
+
+/// The receiver told the new source's slot up to 1.6 s after the source.
+#[tokio::test(start_paused = true)]
+async fn a_source_change_tells_the_dirac_slot_kept_for_the_new_source() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    receiver.inject_line("SIBD");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)));
+    receiver.inject_line("SIGAME1");
+    settle().await;
+    let without_filter = active_dirac_slot(&handle);
+    assert_eq!(without_filter, Some(Some(1)), "a slot without a filter");
+    receiver.inject_line("SICD");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)), "nothing known");
+    receiver.inject_line("SITV");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(2)));
+}
+
+/// The old source's slot counted as reported, so choosing it for the new source sent nothing.
+#[tokio::test(start_paused = true)]
+async fn the_old_sources_dirac_slot_is_sent_for_the_new_source() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    receiver.inject_line("SIBD");
+    settle().await;
+    let before = sent_count(&receiver, "PSDIRAC 2");
+    let _choice = spawn_send(&handle, Command::DiracSlot(Some(2)));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(sent_count(&receiver, "PSDIRAC 2"), before + 1);
+}
+
+/// The receiver never sends the list by itself, so it is asked for after everything that may
+/// change it, once for a burst.
+#[tokio::test(start_paused = true)]
+async fn the_dirac_slots_per_source_are_asked_for_after_a_change() {
+    const QUERY: &str = "PCDIRAC ?";
+    let (receiver, _handle) = with_dirac_slots_per_source().await;
+    for lines in [
+        ["PSDIRAC OFF", "PSDIRAC 1"].as_slice(),
+        &["SIBD"],
+        &["OPDLSSL3IMP ON", "OPDLSSL3NAME NEW"],
+    ] {
+        let before = sent_count(&receiver, QUERY);
+        for line in lines {
+            receiver.inject_line(line);
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(sent_count(&receiver, QUERY), before + 1, "{lines:?}");
+    }
+    let (receiver, _handle, _events) = start_online_settled(SimulatorProfile::X3600h).await;
+    receiver.inject_line("SIBD");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(sent_count(&receiver, QUERY), 0, "a model without Dirac");
+}
+
+/// A quick select may load another slot than the list last told; an unchanged line is no news and
+/// must not take back a slot the receiver reported since.
+#[tokio::test(start_paused = true)]
+async fn only_a_changed_line_of_the_current_source_moves_the_dirac_slot() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    receiver.inject_line("PSDIRAC 1");
+    receiver.inject_line("PCDIRACTVSP1 2");
+    receiver.inject_line("PCDIRACBDSP1 2");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)), "no news");
+    receiver.inject_line("PCDIRACTVSP1 OFF");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(None));
+}
+
 /// A new stream within the same source changes the input channels; the resolution may change with
 /// it and is not sent either.
 #[tokio::test(start_paused = true)]

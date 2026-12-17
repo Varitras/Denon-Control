@@ -7132,6 +7132,36 @@ mod tests {
         assert_eq!(model.next_deadline(), None);
     }
 
+    /// The core tells the new source's slot from the receiver's list at once. One equal to the old
+    /// source's is not reported as a change, yet nothing is left to wait for.
+    #[test]
+    fn a_dirac_slot_known_for_the_new_source_needs_no_wait() {
+        let mut model = online_model();
+        let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::One);
+        model.state.device.details.insert(preset.kind(), preset);
+        model.state.main.source = tv();
+        let audio = &mut model.state.audio;
+        audio.dirac_active_slot = Some(Some(2));
+        audio.dirac_slots.entry(2).or_default().filter_loaded = Some(true);
+        let blu_ray_slot = (SpeakerPreset::One, "BD".to_owned());
+        audio.dirac_slots_per_source.insert(blu_ray_slot, Some(2));
+        model.tick(1.0, false);
+        let switch = send(&mut model, &Action::Source("BD".to_owned()), 1.0);
+        assert!(model.dirac_waits(), "the source is still on its way");
+        report_source(&mut model, blu_ray());
+        model.on_result(switch, Ok(()));
+        model.tick(2.0, false);
+        assert!(!model.dirac_waits());
+        assert!(model.sound_mode_menu_waits(), "no list tells its mode");
+        confirm(&mut model, &Action::Dirac(Some(1)), 2.1);
+        assert_eq!(
+            entries(&model)[0].changes[0].before,
+            Some(Reported::Dirac(Some(2)))
+        );
+        model.state.audio.dirac_active_slot = Some(Some(1));
+        assert!(model.dirac_waits(), "the slot shown is not the kept one");
+    }
+
     /// The source report reaches the model between two ticks; the window may have been idle for
     /// long, so the wait starts with the next tick and that tick has to come.
     #[test]
