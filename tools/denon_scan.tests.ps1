@@ -141,6 +141,23 @@ $sharedOut = Protect-Entries $shared 'receiver.example'
 $sharedText = ConvertTo-JsonText $sharedOut
 Assert-True (-not $sharedText.Contains('Synthetic Lounge') -and -not $sharedText.Contains('SN-SYNTH-0001')) "a name or serial found once is redacted everywhere: $sharedText"
 Assert-True ($sharedText.Contains('AVR-X9999H')) "a friendly name equal to the model leaves the model: $sharedText"
+# Names the receiver took from a connected device or that were given to a
+# source turn up on other pages and in the device information too.
+$renamed = @(
+    [ordered]@{ part = 'inputs'; request = '3'; answer = '<SourceRename><Source index="1"><Default>CBL/SAT</Default><Rename>Synthetic Box</Rename><Auto>Synthetic Box</Auto></Source><Source index="4"><Default>Game</Default><Rename>Game</Rename><Auto>SyntheticPlayer</Auto></Source><Source index="7"><Default>AUX1</Default><Rename>AUX1</Rename><Auto>PC</Auto></Source></SourceRename>' },
+    [ordered]@{ part = 'video'; request = '3'; answer = '<List><HDMI1>Synthetic Box</HDMI1><HDMI3>Blu-ray</HDMI3><HDMI4>SyntheticPlayer</HDMI4><Front>AUX1</Front></List>' },
+    [ordered]@{ part = 'http'; request = '/goform/Deviceinfo.xml'; answer = '<Value><DispName>Synthetic Box</DispName><DispName>Game</DispName><DispName>PC</DispName></Value>' },
+    [ordered]@{ part = 'general'; request = '6'; answer = '<ZoneRename><Zone index="1"><Rename>MAIN ZONE</Rename></Zone><Zone index="2"><Rename>ZONE2</Rename></Zone></ZoneRename>' },
+    [ordered]@{ part = 'general'; request = '1'; answer = '<listSetupMenu><ZONE2Setup>3</ZONE2Setup></listSetupMenu><Zone>MAIN ZONE</Zone>' }
+)
+$renamedText = ConvertTo-JsonText (Protect-Entries $renamed '')
+foreach ($name in @('Synthetic Box', 'SyntheticPlayer', '>PC<')) {
+    Assert-True (-not $renamedText.Contains($name)) "a source name '$name' is redacted wherever it shows: $renamedText"
+}
+foreach ($default in @('Blu-ray', '>Game<', 'AUX1', 'ZONE2Setup', 'MAIN ZONE')) {
+    Assert-True ($renamedText.Contains($default)) "the default name '$default' stays: $renamedText"
+}
+
 $hostOut = Protect-One '<Err>receiver.example:8080 refused</Err>' 'http' '/x' 'receiver.example'
 Assert-True (-not $hostOut.Contains('receiver.example')) "the address given is redacted: $hostOut"
 
