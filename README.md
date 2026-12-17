@@ -307,6 +307,25 @@ Files next to the programs:
 | `denon-desktop.state.toml` | The app's settings and your customisations. |
 | `denon-desktop.state.toml.<seconds>.bak` | A `denon-desktop.state.toml` that could not be read at all, kept before the app wrote a new one. |
 
+## Other receivers
+
+Is your Denon receiver not tested yet? The scan tool reads everything the receiver tells over the
+network into one file. Attached to an [issue](https://github.com/Varitras/Denon-Control/issues),
+that file helps to support it.
+
+- **Windows:** put [`tools/denon_scan.bat`](tools/denon_scan.bat) and
+  [`tools/denon_scan.ps1`](tools/denon_scan.ps1) into one folder (both are needed), double-click
+  `denon_scan.bat` and enter the receiver's IP address.
+- **Linux:** install [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-linux)
+  and run `pwsh denon_scan.ps1 <address>`.
+- Close Denon Control and other control apps first: some receivers accept only one connection.
+  Switch the receiver on; in standby many values stay empty.
+- The scan only reads and takes up to about ten minutes. It stops when someone uses the receiver
+  and keeps what it has read so far.
+- The file `denon_scan_<date>_<time>.json` lands in the current folder. Serial numbers, network
+  addresses and the names you gave the receiver, its zones, sources and Dirac filters are replaced
+  with `[redacted]`. Look through the file before you share it.
+
 ## For developers
 
 The workspace has four crates:
@@ -327,8 +346,8 @@ port 1255.
 The [wiki](https://github.com/Varitras/Denon-Control/wiki) documents the receivers' network
 interfaces as measured on real hardware.
 
-`check.ps1` runs formatting, a dependency guard, clippy, the tests, `cargo audit` and the
-licence check. It needs `rustfmt`, `clippy`, `cargo-audit` and `cargo-about`
+`check.ps1` runs formatting, a dependency guard, clippy, the tests, `cargo audit`, the scan
+tool's offline tests (with PowerShell 7 and, on Windows, Windows PowerShell) and the licence check. It needs `rustfmt`, `clippy`, `cargo-audit` and `cargo-about`
 (`cargo install cargo-audit cargo-about`):
 
 ```powershell
