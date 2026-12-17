@@ -361,6 +361,22 @@ function Get-JsonValues([string]$Text, [string]$Key) {
     return @([regex]::Matches($Text, "`"$Key`"\s*:\s*`"((?:[^`"\\]|\\.)*)`"") | ForEach-Object { $_.Groups[1].Value })
 }
 
+# Names given to a source or taken from the device connected to it (the
+# Source entries of the source rename page); a default name stays everywhere.
+# Short ones count too: a source may well be called "PC".
+function Get-SourceNames([string]$Text) {
+    $names = @()
+    foreach ($source in [regex]::Matches($Text, '(?s)<Source\b[^>]*>(.*?)</Source>')) {
+        $default = [regex]::Match($source.Groups[1].Value, '<Default>([^<]*)</Default>')
+        if (-not $default.Success) { continue }
+        foreach ($given in [regex]::Matches($source.Groups[1].Value, '<(?:Rename|Auto)>([^<]+)</(?:Rename|Auto)>')) {
+            $name = $given.Groups[1].Value.Trim()
+            if ($name -and $name -ne $default.Groups[1].Value.Trim()) { $names += $name }
+        }
+    }
+    return $names
+}
+
 # The values to replace in every answer, from all answers at once.
 function Get-SharedValues($Entries, [string]$Target) {
     $values = @()
@@ -379,7 +395,8 @@ function Get-SharedValues($Entries, [string]$Target) {
         }
     }
     if ($Target) { $values += $Target }
-    $kept = $values | Where-Object { $_ -and $_.Length -ge $MinSharedLength -and $models -notcontains $_ -and $_ -ne $Redacted }
+    $kept = @($values | Where-Object { $_ -and $_.Length -ge $MinSharedLength -and $models -notcontains $_ -and $_ -ne $Redacted })
+    foreach ($entry in $Entries) { $kept += Get-SourceNames ([string]$entry['answer']) }
     if (-not $kept) { return @() }
     # Longest first, so that a name containing another goes whole.
     return @($kept | Sort-Object -Unique | Sort-Object Length -Descending)
