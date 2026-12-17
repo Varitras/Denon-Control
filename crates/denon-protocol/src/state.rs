@@ -600,6 +600,11 @@ impl ReceiverState {
         Some(Changed::ReceiverNames(names))
     }
 
+    pub fn set_setup_overview_offered(&mut self, offered: bool) -> Option<Changed> {
+        update(&mut self.device.offers_setup_overview, offered)
+            .then_some(Changed::SetupOverviewOffered(offered))
+    }
+
     pub fn set_speaker_map(&mut self, map: SpeakerMap) -> Option<Changed> {
         update(&mut self.speaker_map, map.clone()).then_some(Changed::SpeakerMap(map))
     }

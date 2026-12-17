@@ -594,6 +594,8 @@ pub enum Changed {
     DeviceDetail(DeviceDetail),
     DeviceServices(DeviceServices),
     ReceiverNames(ReceiverNames),
+    /// Whether Web Control has the pages that print all setup values.
+    SetupOverviewOffered(bool),
     Zone2Setting(Zone2Setting),
     SpeakerSetup(SpeakerSetupLine),
     /// The whole new map; a kind missing from it is unknown.

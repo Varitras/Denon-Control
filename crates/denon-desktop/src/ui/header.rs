@@ -423,7 +423,7 @@ struct SetupWindow {
 }
 
 /// Inputs, speakers, Dirac (on a receiver that has it), the device info, the history and the
-/// overview, left to right. Where the header has no room for all, the last move into the menu
+/// overview (where Web Control has its pages), left to right. Where the header has no room for all, the last move into the menu
 /// first.
 fn setup_windows(model: Option<&DeviceModel>) -> Vec<SetupWindow> {
     let Some(model) = model else {
@@ -463,11 +463,14 @@ fn setup_windows(model: Option<&DeviceModel>) -> Vec<SetupWindow> {
         Text::History,
         HeaderRequest::ShowHistory,
     ));
-    windows.push(window(
-        icons::OVERVIEW,
-        Text::OverviewOpen,
-        HeaderRequest::ShowOverview,
-    ));
+    let has_overview_pages = model.state.device.offers_setup_overview != Some(false);
+    if has_overview_pages {
+        windows.push(window(
+            icons::OVERVIEW,
+            Text::OverviewOpen,
+            HeaderRequest::ShowOverview,
+        ));
+    }
     windows
 }
 

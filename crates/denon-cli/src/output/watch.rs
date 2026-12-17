@@ -344,6 +344,9 @@ pub fn describe_change(change: &Changed) -> WatchLine {
         Changed::ReceiverNames(names) => {
             WatchLine::new("receiver_names", None, receiver_names_text(names))
         }
+        Changed::SetupOverviewOffered(offered) => {
+            WatchLine::new("setup_overview_offered", None, yes_no(*offered))
+        }
         Changed::SoundDetailAvailability(availability) => {
             let listed: Vec<String> = SoundDetailKind::ALL
                 .iter()

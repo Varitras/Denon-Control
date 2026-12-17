@@ -636,12 +636,13 @@ async fn other_overview_pages_keep_the_ordinary_time_limit() {
     assert!(matches!(page, Err(Error::Connection(_))), "{page:?}");
 }
 
+/// Not even asked: pages the older Web Control does not know hung its web server (X3600H).
 #[tokio::test]
 async fn a_model_without_the_overview_is_unsupported() {
     let (receiver, handle, _events) = start_online(SimulatorProfile::X3600h, None).await;
     let page = handle.read_overview(OverviewArea::Audio).await;
     assert!(matches!(page, Err(Error::Unsupported(_))), "{page:?}");
-    assert_eq!(overview_reads(&receiver, OverviewArea::Audio), 1);
+    assert_eq!(overview_reads(&receiver, OverviewArea::Audio), 0);
 }
 
 #[tokio::test]

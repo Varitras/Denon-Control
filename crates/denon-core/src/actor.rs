@@ -1694,6 +1694,13 @@ impl Actor {
     /// receiver in standby may leave out much it answers otherwise.
     fn note_background_read<T>(&mut self, service: HttpService, result: &Result<T, Error>) {
         let main_zone_on = self.snapshot.borrow().state.main.power == Some(true);
+        let offers_overview = match service {
+            HttpService::WebControl => self.auxiliary.offers_setup_overview(),
+            HttpService::AppCommand => None,
+        };
+        if let Some(offered) = offers_overview {
+            self.set_setup_overview_offered(offered);
+        }
         let patience = match service {
             HttpService::WebControl => &mut self.web_control_patience,
             HttpService::AppCommand => &mut self.app_command_patience,
@@ -1716,6 +1723,17 @@ impl Actor {
                 self.read_device_services();
                 self.schedule_availability_read(Instant::now());
             }
+        }
+    }
+
+    fn set_setup_overview_offered(&mut self, offered: bool) {
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_setup_overview_offered(offered);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
         }
     }
 
