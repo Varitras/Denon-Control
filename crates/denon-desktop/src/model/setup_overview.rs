@@ -428,6 +428,21 @@ mod tests {
         assert!(!overview.web_control_unreachable());
     }
 
+    /// The X3600H refused pages it does not know with HTTP 500, and shortly after its web server
+    /// stopped answering (2026-12-17).
+    #[test]
+    fn a_server_error_ends_the_read() {
+        let (mut overview, read) = read_until(OverviewArea::Video);
+        let refused = Error::DeviceReported("HTTP 500".to_owned());
+        assert_eq!(overview.answer(read, Err(refused), true), None);
+        assert!(!overview.is_reading());
+        assert!(!overview.web_control_unreachable());
+        let state = |section| overview.section_state(section);
+        assert_eq!(state(OverviewSection::Audio), SectionState::Read);
+        assert_eq!(state(OverviewSection::Video), SectionState::Failed);
+        assert_eq!(state(OverviewSection::Network), SectionState::NotRead);
+    }
+
     #[test]
     fn without_web_control_only_the_first_page_is_tried() {
         let (mut overview, read) = read_until(OverviewArea::Audio);

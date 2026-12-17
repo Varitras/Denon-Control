@@ -3278,3 +3278,99 @@ async fn hdmi_a_model_that_lists_the_resolutions_needs_no_page() {
     let (area, kind) = INFORMATION_PAGE;
     assert_eq!(receiver.ajax_reads(area, kind), 0);
 }
+
+/// Every field asked again and again would keep each round incomplete on a model that lacks one
+/// (X3600H), so it is left out for a while and then tried once more.
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_field_never_answered_is_left_out_and_tried_again_later() {
+    const SILENT: &str = "SSINFMO1FEA ?";
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&[SILENT]);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    for _ in 0..6 {
+        handle.refresh_hdmi_information().await.unwrap();
+        tokio::time::sleep(HDMI_ROUND_GAP + Duration::from_secs(8)).await;
+    }
+    assert_eq!(sent_count(&receiver, SILENT), 3);
+    let read = handle.snapshot().hdmi_read;
+    assert!(!read.failed && read.read_at.is_some(), "{read:?}");
+
+    receiver.set_unanswered(&[]);
+    tokio::time::sleep(Duration::from_secs(6 * 60)).await;
+    handle.refresh_hdmi_information().await.unwrap();
+    tokio::time::sleep(HDMI_ROUND_GAP + Duration::from_secs(8)).await;
+    assert_eq!(sent_count(&receiver, SILENT), 4);
+    let televisions = handle.snapshot().state.hdmi.televisions;
+    assert!(!televisions[&HdmiOutput::One].features.is_empty());
+}
+
+/// Left out, such a field would keep its old value under a new reading time.
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_field_that_answered_before_is_always_asked() {
+    const FIELD: &str = "SSINFMO1FEA ?";
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    receiver.set_unanswered(&[FIELD]);
+    let before = sent_count(&receiver, FIELD);
+    for _ in 0..5 {
+        handle.refresh_hdmi_information().await.unwrap();
+        tokio::time::sleep(HDMI_ROUND_GAP + Duration::from_secs(8)).await;
+    }
+    assert!(sent_count(&receiver, FIELD) >= before + 5);
+    assert!(handle.snapshot().hdmi_read.failed);
+}
+
+/// The receiver may have been busy or its television off when the first round got no answer.
+#[tokio::test(start_paused = true)]
+async fn hdmi_queries_without_any_answer_are_tried_again_later() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_hdmi_answering(false);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.hdmi_read.offered == HdmiOffered::NotOffered
+    })
+    .await;
+    receiver.set_hdmi_answering(true);
+    tokio::time::sleep(Duration::from_secs(11 * 60)).await;
+    assert_eq!(handle.snapshot().hdmi_read.offered, HdmiOffered::Offered);
+}
+
+/// The web server of an X3600H stopped answering while everything else went on (2026-12-17).
+#[tokio::test(start_paused = true)]
+async fn a_hung_web_server_is_left_alone_and_tried_again_later() {
+    const HANGS: Duration = Duration::from_secs(60);
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    for (area, kind) in [("info", "2"), ("audio", "9")] {
+        receiver.delay_ajax_page(area, kind, HANGS);
+    }
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    for count in 0..10 {
+        let digit = count % 2 + 1;
+        receiver.inject_line(&format!("OPINFASP {digit}2021100000000000000000000000000"));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    assert!(receiver.ajax_reads("info", "2") <= 3);
+    assert_eq!(handle.snapshot().state.speaker_map, None);
+
+    for (area, kind) in [("info", "2"), ("audio", "9")] {
+        receiver.delay_ajax_page(area, kind, Duration::ZERO);
+    }
+    receiver.inject_line("OPINFASP 22021100000000000000000000000000");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(
+        handle.snapshot().state.speaker_map,
+        None,
+        "still left alone"
+    );
+    assert!(handle.read_speaker_map().await.is_ok(), "asked by a person");
+    for _ in 0..180 {
+        if handle.snapshot().state.speaker_map.is_some() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+    panic!("not read again by itself");
+}
