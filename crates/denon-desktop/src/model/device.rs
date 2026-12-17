@@ -198,7 +198,7 @@ struct SourceFollowUp {
     /// Set by the first tick after the change, as events carry no time.
     until: Option<f64>,
     /// The new source's Dirac slot arrived. One equal to the old source's is not reported as a
-    /// change, so this may stay unset until the end.
+    /// change, so this may stay unset until the end; see `dirac_slot_arrived`.
     dirac_reported: bool,
 }
 
@@ -547,8 +547,15 @@ impl DeviceModel {
     fn follows_source_change(&self, key: &GroupKey) -> bool {
         let is_dirac = *key == GroupKey::Control(ControlId::Dirac);
         self.source_follow_up
-            .is_some_and(|follow_up| !(is_dirac && follow_up.dirac_reported))
+            .is_some_and(|follow_up| !(is_dirac && self.dirac_slot_arrived(follow_up)))
             && kept_per_source(key)
+    }
+
+    /// Whether the slot shown is the new source's: reported, or the one the receiver's list names
+    /// for it.
+    fn dirac_slot_arrived(&self, follow_up: SourceFollowUp) -> bool {
+        let kept = self.state.kept_dirac_slot();
+        follow_up.dirac_reported || (kept.is_some() && kept == self.state.audio.dirac_active_slot)
     }
 
     /// Whether a Dirac choice has to wait: each source keeps its own slot, and the source may be

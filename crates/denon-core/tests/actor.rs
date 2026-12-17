@@ -1614,19 +1614,51 @@ async fn the_dirac_slots_per_source_are_asked_for_after_a_change() {
     assert_eq!(sent_count(&receiver, QUERY), 0, "a model without Dirac");
 }
 
-/// A quick select may load another slot than the list last told; an unchanged line is no news and
-/// must not take back a slot the receiver reported since.
+/// A quick select may load another slot than the list last told, and its report may come before
+/// the source.
 #[tokio::test(start_paused = true)]
-async fn only_a_changed_line_of_the_current_source_moves_the_dirac_slot() {
+async fn a_newer_list_corrects_the_dirac_slot_told_at_the_source_change() {
     let (receiver, handle) = with_dirac_slots_per_source().await;
-    receiver.inject_line("PSDIRAC 1");
-    receiver.inject_line("PCDIRACTVSP1 2");
-    receiver.inject_line("PCDIRACBDSP1 2");
+    for line in ["PSDIRAC OFF", "SIBD"] {
+        receiver.inject_line(line);
+    }
     settle().await;
-    assert_eq!(active_dirac_slot(&handle), Some(Some(1)), "no news");
-    receiver.inject_line("PCDIRACTVSP1 OFF");
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)), "the old list");
+    receiver.inject_line("PCDIRACBDSP1 OFF");
     settle().await;
     assert_eq!(active_dirac_slot(&handle), Some(None));
+}
+
+/// The list may have been put together before the slot that the receiver reported last.
+#[tokio::test(start_paused = true)]
+async fn a_list_line_never_replaces_a_reported_dirac_slot() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    for line in ["PSDIRAC 1", "PCDIRACTVSP1 OFF"] {
+        receiver.inject_line(line);
+    }
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)), "same source");
+    for line in ["SIBD", "PSDIRAC 2", "PCDIRACBDSP1 OFF"] {
+        receiver.inject_line(line);
+    }
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(2)), "new source");
+}
+
+/// The receiver may still report another slot for the new source, for example after a quick
+/// select, so the one its list told is no reason to leave out a set.
+#[tokio::test(start_paused = true)]
+async fn the_dirac_slot_told_by_the_list_is_still_sent_when_chosen() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    receiver.inject_line("SIBD");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)));
+    let sent = sent_count(&receiver, "PSDIRAC 1");
+    let asked = sent_count(&receiver, "PSDIRAC ?");
+    let _choice = spawn_send(&handle, Command::DiracSlot(Some(1)));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(sent_count(&receiver, "PSDIRAC 1"), sent + 1);
+    assert_eq!(sent_count(&receiver, "PSDIRAC ?"), asked + 1);
 }
 
 /// A new stream within the same source changes the input channels; the resolution may change with
