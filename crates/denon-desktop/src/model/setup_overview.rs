@@ -189,6 +189,13 @@ impl SetupOverview {
                 self.end_round();
                 return None;
             }
+            // A refusal other than "no such page": the web server is in trouble, and the next
+            // pages may hang it (X3600H, 2026-12-17).
+            Err(Error::DeviceReported(_)) => {
+                page.state = PageState::Failed;
+                self.end_round();
+                return None;
+            }
             Err(_) => page.state = PageState::Failed,
         }
         self.next(can_read)

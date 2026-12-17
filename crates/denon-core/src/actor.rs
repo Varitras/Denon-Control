@@ -3,6 +3,7 @@
 
 mod hdmi_round;
 mod overtaking;
+mod patience;
 mod pending;
 mod sound_mode_selection;
 mod sync;
@@ -33,6 +34,7 @@ pub use self::hdmi_round::{HdmiOffered, HdmiRead};
 use self::hdmi_round::{HdmiReads, HdmiRound};
 pub use self::overtaking::waits_behind_source;
 use self::overtaking::{Dropping, SwitchedOff, Waiting};
+use self::patience::Patience;
 use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
 pub use self::pending::{
     HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE, SWITCH_ANSWER_DEADLINE, is_asked_about,
@@ -80,6 +82,8 @@ const RESOLUTION_POLL: Duration = Duration::from_secs(10);
 /// The least gap between two HDMI read rounds, so a burst of triggers (source switches, the TV
 /// turned off and on) runs at most one more round.
 const HDMI_REREAD: Duration = Duration::from_secs(2);
+/// A model without the HDMI queries answers none; a receiver that was only busy gets another round.
+const HDMI_RETRY: Duration = Duration::from_secs(10 * 60);
 /// HEOS controls its streaming module, not what the receiver plays: off the HEOS source a
 /// command would act unheard.
 pub const NOT_ON_HEOS_SOURCE: &str = "the main zone does not play the HEOS source";
@@ -296,6 +300,9 @@ impl Receiver {
             speaker_map_read: None,
             hdmi_page_read: None,
             hdmi_page_asked: false,
+            hdmi_patience: HashMap::new(),
+            web_control_patience: Patience::default(),
+            app_command_patience: Patience::default(),
             audyssey_read: None,
             availability_read: None,
             services_read: None,
@@ -876,6 +883,13 @@ enum Request {
 type Connecting = Pin<Box<dyn Future<Output = Result<(TelnetReader, TelnetWriter), Error>> + Send>>;
 type DeviceInfoRead = Pin<Box<dyn Future<Output = DeviceInfo> + Send>>;
 type SpeakerMapRead = Pin<Box<dyn Future<Output = Result<SpeakerMap, Error>> + Send>>;
+/// The web services the actor reads from by itself.
+#[derive(Debug, Clone, Copy)]
+enum HttpService {
+    WebControl,
+    AppCommand,
+}
+
 type ResolutionLists = BTreeMap<HdmiOutput, Vec<ResolutionEntry>>;
 type HdmiPageRead = Pin<Box<dyn Future<Output = Result<ResolutionLists, Error>> + Send>>;
 type AudysseyRead = Pin<Box<dyn Future<Output = Result<bool, Error>> + Send>>;
@@ -938,6 +952,11 @@ struct Actor {
     /// The information page was asked for the TVs now connected; a read without an answer does
     /// not count.
     hdmi_page_asked: bool,
+    /// Per HDMI field query; a field without any answer is left out of the rounds for a while.
+    hdmi_patience: HashMap<&'static str, Patience>,
+    /// For the reads the actor starts by itself; a person's read is always sent.
+    web_control_patience: Patience,
+    app_command_patience: Patience,
     /// Read once per connection after synchronisation; Audyssey calibration rarely changes.
     audyssey_read: Option<AudysseyRead>,
     availability_read: Option<AvailabilityRead>,
@@ -1036,6 +1055,8 @@ impl Actor {
             self.device_info_retry_at,
             self.heos_retry_at,
             self.resolution_read_at,
+            self.web_control_patience.paused_until(),
+            self.app_command_patience.paused_until(),
             self.dirac_list_due,
             self.hdmi_wait_until(),
             self.held_volume_limit
@@ -1144,6 +1165,8 @@ impl Actor {
         if learned {
             // Queries for gated families were skipped while capabilities were unknown, and the
             // reads over HTTP failed while it was down.
+            self.web_control_patience = Patience::default();
+            self.app_command_patience = Patience::default();
             self.enqueue_queries();
             self.read_after_online(now);
             return;
@@ -1307,10 +1330,11 @@ impl Actor {
                 ..
             }
         );
-        let television_gone = matches!(&changed, Changed::HdmiTelevision(_, television)
-            if television.connected == Some(false));
-        if television_gone {
+        if let Changed::HdmiTelevision(output, television) = &changed
+            && television.connected == Some(false)
+        {
             self.hdmi_page_asked = false;
+            self.forget_television_fields(*output);
         }
         let input_channels_changed = matches!(changed, Changed::InputChannels(_));
         let main_zone_switched_on = matches!(
@@ -1400,12 +1424,17 @@ impl Actor {
             self.speaker_map_outdated = true;
             return;
         }
+        if !self.web_control_patience.may_try(Instant::now()) {
+            self.set_speaker_map_expected(false);
+            return;
+        }
         let auxiliary = Arc::clone(&self.auxiliary);
         self.speaker_map_read = Some(Box::pin(async move { auxiliary.read_speaker_map().await }));
     }
 
     /// A failed read keeps the map the snapshot already has.
     fn on_speaker_map(&mut self, result: Result<SpeakerMap, Error>) {
+        self.note_background_read(HttpService::WebControl, &result);
         // Before the map itself, so the snapshot its change event leads to is already final.
         self.set_speaker_map_expected(false);
         match result {
@@ -1512,7 +1541,7 @@ impl Actor {
 
     fn hdmi_wait_until(&self) -> Option<Instant> {
         match self.hdmi_reads {
-            HdmiReads::Waiting { until } => Some(until),
+            HdmiReads::Waiting { until } | HdmiReads::NotOffered { until } => Some(until),
             _ => None,
         }
     }
@@ -1528,7 +1557,7 @@ impl Actor {
         }
         match &mut self.hdmi_reads {
             HdmiReads::Running { queued, .. } => *queued = true,
-            HdmiReads::Waiting { .. } | HdmiReads::NotOffered => {}
+            HdmiReads::Waiting { .. } | HdmiReads::NotOffered { .. } => {}
             HdmiReads::Idle { ended } => match ended.map(|ended| ended + HDMI_REREAD) {
                 Some(until) if now < until => self.hdmi_reads = HdmiReads::Waiting { until },
                 _ => self.start_hdmi_round(),
@@ -1542,7 +1571,11 @@ impl Actor {
         let interfaces = HdmiOutput::ALL
             .map(|output| QueryTarget::HdmiTelevision(output, HdmiTelevisionField::Interface));
         let signal = HdmiSignalField::ALL.map(QueryTarget::HdmiSignal);
-        for target in interfaces.into_iter().chain(signal) {
+        let signal = signal
+            .into_iter()
+            .filter(|target| self.may_ask_hdmi(*target));
+        let targets: Vec<QueryTarget> = interfaces.into_iter().chain(signal).collect();
+        for target in targets {
             let ticket = self.enqueue(Command::Query(target), Priority::Internal, Vec::new());
             round.track(ticket, target);
         }
@@ -1556,9 +1589,19 @@ impl Actor {
         let HdmiReads::Running { round, .. } = &mut self.hdmi_reads else {
             return;
         };
-        let Some(target) = round.on_resolved(ticket, confirmed) else {
+        let Some(target) = round.on_resolved(ticket) else {
             return;
         };
+        let patience = self.hdmi_patience.entry(target.telnet()).or_default();
+        round.note(
+            confirmed,
+            patience.has_answered() || !patience.has_given_up(),
+        );
+        if confirmed {
+            patience.answered();
+        } else {
+            patience.missed(now);
+        }
         if let QueryTarget::HdmiTelevision(output, HdmiTelevisionField::Interface) = target {
             let connected = self
                 .snapshot
@@ -1583,7 +1626,7 @@ impl Actor {
     /// The X3600H leaves the resolutions out over Telnet but lists them on its information page
     /// (2026-12-17). That took it 5 s, so it is read once per TV instead of with every round.
     fn read_hdmi_page(&mut self) {
-        if self.hdmi_page_asked {
+        if self.hdmi_page_asked || !self.web_control_patience.may_try(Instant::now()) {
             return;
         }
         self.hdmi_page_asked = true;
@@ -1594,6 +1637,7 @@ impl Actor {
     }
 
     fn on_hdmi_page(&mut self, lists: Result<ResolutionLists, Error>) {
+        self.note_background_read(HttpService::WebControl, &lists);
         let lists = match lists {
             Ok(lists) => lists,
             Err(error) => {
@@ -1617,10 +1661,71 @@ impl Actor {
             .filter(|field| *field != HdmiTelevisionField::Interface);
         for field in fields {
             let target = QueryTarget::HdmiTelevision(output, field);
+            if !self.may_ask_hdmi(target) {
+                if field == HdmiTelevisionField::Resolutions {
+                    self.read_hdmi_page();
+                }
+                continue;
+            }
             let ticket = self.enqueue(Command::Query(target), Priority::Internal, Vec::new());
             if let HdmiReads::Running { round, .. } = &mut self.hdmi_reads {
                 round.track(ticket, target);
             }
+        }
+    }
+
+    /// A field that answered once is always asked: left out, its old value would stand under a new
+    /// reading time.
+    fn may_ask_hdmi(&self, target: QueryTarget) -> bool {
+        self.hdmi_patience
+            .get(target.telnet())
+            .is_none_or(|patience| patience.has_answered() || patience.may_try(Instant::now()))
+    }
+
+    /// Another TV may take what the last one left unanswered.
+    fn forget_television_fields(&mut self, output: HdmiOutput) {
+        for field in HdmiTelevisionField::ALL {
+            let target = QueryTarget::HdmiTelevision(output, field);
+            self.hdmi_patience.remove(target.telnet());
+        }
+    }
+
+    /// Takes how a read of the actor's own went: only a missing answer counts as a miss. A
+    /// receiver in standby may leave out much it answers otherwise.
+    fn note_background_read<T>(&mut self, service: HttpService, result: &Result<T, Error>) {
+        let main_zone_on = self.snapshot.borrow().state.main.power == Some(true);
+        let patience = match service {
+            HttpService::WebControl => &mut self.web_control_patience,
+            HttpService::AppCommand => &mut self.app_command_patience,
+        };
+        let had_given_up = patience.has_given_up();
+        if matches!(result, Err(Error::Connection(_))) {
+            if main_zone_on || had_given_up {
+                patience.missed(Instant::now());
+            }
+            return;
+        }
+        patience.answered();
+        if !had_given_up {
+            return;
+        }
+        tracing::info!(?service, "answers again");
+        match service {
+            HttpService::WebControl => self.refresh_speaker_map(),
+            HttpService::AppCommand => {
+                self.read_device_services();
+                self.schedule_availability_read(Instant::now());
+            }
+        }
+    }
+
+    /// One read per service once its pause is over; its answer brings the others back.
+    fn retry_paused_services(&mut self, now: Instant) {
+        if self.web_control_patience.take_retry(now) {
+            self.read_audyssey();
+        }
+        if self.app_command_patience.take_retry(now) {
+            self.read_receiver_names();
         }
     }
 
@@ -1634,7 +1739,9 @@ impl Actor {
         };
         let read = round.outcome(&self.snapshot.borrow().hdmi_read);
         self.hdmi_reads = match (read.offered, queued) {
-            (HdmiOffered::NotOffered, _) => HdmiReads::NotOffered,
+            (HdmiOffered::NotOffered, _) => HdmiReads::NotOffered {
+                until: now + HDMI_RETRY,
+            },
             (_, true) => HdmiReads::Waiting {
                 until: now + HDMI_REREAD,
             },
@@ -1667,6 +1774,7 @@ impl Actor {
 
     /// A failed read leaves the services unknown.
     fn on_device_services(&mut self, result: Result<DeviceServices, Error>) {
+        self.note_background_read(HttpService::AppCommand, &result);
         let services = match result {
             Ok(services) => services,
             Err(error) => {
@@ -1696,6 +1804,7 @@ impl Actor {
 
     /// A failed read leaves the names unknown; the app then shows its own labels.
     fn on_receiver_names(&mut self, result: Result<ReceiverNames, Error>) {
+        self.note_background_read(HttpService::AppCommand, &result);
         let names = match result {
             Ok(names) => names,
             Err(error) => {
@@ -1734,6 +1843,9 @@ impl Actor {
             return;
         }
         self.availability_due = None;
+        if !self.app_command_patience.may_try(Instant::now()) {
+            return;
+        }
         let auxiliary = Arc::clone(&self.auxiliary);
         self.availability_read = Some(Box::pin(async move {
             auxiliary.read_sound_detail_availability().await
@@ -1745,6 +1857,7 @@ impl Actor {
         &mut self,
         result: Result<BTreeMap<SoundDetailKind, Availability>, Error>,
     ) {
+        self.note_background_read(HttpService::AppCommand, &result);
         let availability = match result {
             Ok(availability) => availability,
             Err(error) => {
@@ -1764,6 +1877,7 @@ impl Actor {
 
     /// A model without the page (or a failed read) leaves the flag unknown.
     fn on_audyssey(&mut self, result: Result<bool, Error>) {
+        self.note_background_read(HttpService::WebControl, &result);
         let calibrated = match result {
             Ok(calibrated) => calibrated,
             Err(error) => {
@@ -1968,6 +2082,7 @@ impl Actor {
             self.device_info_retry_at = None;
             self.start_device_info_read();
         }
+        self.retry_paused_services(now);
         if self.availability_due.is_some_and(|due| now >= due) {
             self.start_availability_read();
         }
@@ -2159,6 +2274,9 @@ impl Actor {
         self.cancel_speaker_map_read();
         self.hdmi_page_read = None;
         self.hdmi_page_asked = false;
+        self.hdmi_patience.clear();
+        self.web_control_patience = Patience::default();
+        self.app_command_patience = Patience::default();
         self.audyssey_read = None;
         self.availability_read = None;
         self.availability_due = None;
