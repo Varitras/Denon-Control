@@ -3248,6 +3248,25 @@ async fn hdmi_resolutions_missing_over_telnet_come_from_the_information_page() {
     assert_eq!(receiver.ajax_reads(area, kind), 2, "a TV connected again");
 }
 
+/// A list begun over Telnet and never ended cut the page's list down to the entries after the
+/// one both named.
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_partial_telnet_list_does_not_cut_the_page_list() {
+    let (area, kind) = INFORMATION_PAGE;
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSINFMO1RES ?"]);
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    receiver.replace_ajax_page(area, kind, page.to_owned());
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    receiver.inject_line("SSINFMO1RES 4K24/25/30/50/60");
+    wait_for_information_page(&receiver, &handle, 1).await;
+    assert_eq!(
+        television_families(&handle),
+        ["1080i", "720p", "1080p", "4K"]
+    );
+}
+
 /// The page took the X3600H 5 s, longer than other pages may take; a read that failed all the same
 /// is repeated with the next round.
 #[tokio::test(start_paused = true)]
