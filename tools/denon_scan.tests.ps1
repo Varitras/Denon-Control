@@ -158,6 +158,38 @@ foreach ($default in @('Blu-ray', '>Game<', 'AUX1', 'ZONE2Setup', 'MAIN ZONE')) 
     Assert-True ($renamedText.Contains($default)) "the default name '$default' stays: $renamedText"
 }
 
+# HEOS numbers each player for good: the same number in two shared files
+# would link them. Each file gets its own numbering, the same player the
+# same placeholder throughout it.
+$players = @(
+    [ordered]@{ part = 'heos'; request = 'player/get_players'; answer = '{"heos": {"message": ""}, "payload": [{"name": "A", "pid": -2109430578, "gid": 99887766}, {"name": "B", "pid": 1234567}]}' },
+    [ordered]@{ part = 'heos'; request = 'player/get_volume?pid=-2109430578'; answer = '{"heos": {"message": "pid=-2109430578&level=30"}}' },
+    [ordered]@{ part = 'heos'; request = 'group/get_groups'; answer = '{"payload": [{"gid": "99887766", "players": [{"pid": "1234567"}]}]}' }
+)
+$playersText = ConvertTo-JsonText (Protect-Entries $players '')
+foreach ($id in @('2109430578', '1234567', '99887766')) {
+    Assert-True (-not $playersText.Contains($id)) "HEOS id $id is replaced: $playersText"
+}
+$firstPlayer = [regex]::Matches($playersText, 'player-\d+') | ForEach-Object { $_.Value } | Select-Object -First 1
+if (-not $firstPlayer) { $firstPlayer = "no placeholder" }
+Assert-True (([regex]::Matches($playersText, [regex]::Escape($firstPlayer))).Count -eq 3) "one player keeps one placeholder in requests, messages and answers: $playersText"
+Assert-True ($playersText.Contains('level=30')) "the rest of a HEOS message stays: $playersText"
+
+$diracPage = Protect-One '<Distances mode="diracmenulock"><Unit>3</Unit><Dirac display="3">Synthetic Filter</Dirac></Distances>' 'speakers' '4'
+Assert-True (-not $diracPage.Contains('Synthetic') -and $diracPage.Contains('<Dirac display="3">')) "a Dirac filter name on a setup page is redacted: $diracPage"
+
+# Redacting names must leave the XML whole, so the file can still be parsed.
+$zoneXml = Protect-One '<rx><cmd><zone1>Synthetic Main</zone1><zone2>Synthetic Patio</zone2></cmd></rx>' 'AppCommand' 'GetZoneName'
+Assert-True ($zoneXml -eq "<rx><cmd><zone1>$Redacted</zone1><zone2>$Redacted</zone2></cmd></rx>") "only the text of a name answer goes, not its elements: $zoneXml"
+$renameXml = Protect-One "<rx>`n<cmd>`n<list>`n<param name=`"BD`">Synthetic</param>`n</list>`n</cmd>`n</rx>" 'AppCommand' 'GetRenameSource'
+$renameParameter = try { ([xml]$renameXml).rx.cmd.list.param.name } catch { 'not XML' }
+Assert-True ($renameParameter -eq 'BD' -and -not $renameXml.Contains('Synthetic')) "a name answer stays valid XML: $renameXml"
+
+# The source rename page comes first, so that a stopped scan has already
+# learnt the given names before other pages repeat them.
+Assert-True ($OldWebControlAreas[0] -eq 'inputs') "the older Web Control reads the inputs first: $($OldWebControlAreas -join ',')"
+Assert-True (@($NewWebControlPages.Keys)[0] -eq 'inputs') "the newer Web Control reads the inputs first: $(@($NewWebControlPages.Keys) -join ',')"
+
 $hostOut = Protect-One '<Err>receiver.example:8080 refused</Err>' 'http' '/x' 'receiver.example'
 Assert-True (-not $hostOut.Contains('receiver.example')) "the address given is redacted: $hostOut"
 
@@ -320,6 +352,48 @@ $changed = Invoke-FakeScan $telnetAnswers @{} 20
 Assert-True ([string]$changed.Report.stopped -like 'receiver changed: MV30') "operating the receiver stops the scan: $($changed.Report.stopped)"
 Assert-True ((Test-ValidJson $changed.Text) -and $changed.Text.Contains('receiver changed')) 'a stopped scan still saves its file'
 Assert-True ($changed.Telnet.Count -lt 30) "nothing is asked after the stop: $($changed.Telnet.Count)"
+
+# An existing file is never replaced, and a scan that never reached the
+# receiver writes nothing.
+$existing = Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid())
+[IO.File]::WriteAllText($existing, 'earlier capture')
+$script:TelnetPort = 9
+$refusedExisting = Invoke-Scan '127.0.0.1' $existing 6>$null
+Assert-True ([IO.File]::ReadAllText($existing) -eq 'earlier capture') 'an earlier capture is not overwritten'
+Assert-True ([string]$refusedExisting.stopped -like '*exists*') "a scan to an existing file says so: $($refusedExisting.stopped)"
+Remove-Item -LiteralPath $existing
+$refusedPath = Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid())
+[void](Invoke-Scan '127.0.0.1' $refusedPath 6>$null)
+Assert-True (-not (Test-Path -LiteralPath $refusedPath)) 'a scan without a Telnet connection writes no file'
+Assert-True (@(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter '*.partial' | Where-Object { $_.Name -like 'denon_scan_test_*' }).Count -eq 0) 'no temporary file is left behind'
+
+# A receiver that never stops talking still ends each read.
+$TelnetQuietMs = 400
+$TelnetSilentMs = 1500
+$chatty = Invoke-Command {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $script:TelnetPort = $listener.LocalEndpoint.Port
+    try {
+        $telnet = Open-Telnet '127.0.0.1'
+        $server = $listener.AcceptTcpClient()
+        $talk = [PowerShell]::Create()
+        [void]$talk.AddScript({
+                param($Client)
+                $stream = $Client.GetStream()
+                try { for ($index = 0; $index -lt 200; $index++) { $line = [Text.Encoding]::ASCII.GetBytes("PSTALK $index`r"); $stream.Write($line, 0, $line.Length); Start-Sleep -Milliseconds 100 } } catch { }
+            }).AddArgument($server)
+        $running = $talk.BeginInvoke()
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $lines = Read-TelnetLines $telnet $TelnetQuietMs $TelnetSilentMs
+        $took = $clock.ElapsedMilliseconds
+        $server.Close(); $telnet.Client.Close()
+        [void]$talk.EndInvoke($running); $talk.Dispose()
+        @{ Took = $took; Count = $lines.Count }
+    } finally { $listener.Stop() }
+}
+$readLimit = if (Get-Variable TelnetMaxMs -ErrorAction SilentlyContinue) { $TelnetMaxMs } else { 0 }
+Assert-True ($readLimit -gt 0 -and $chatty.Took -lt ($readLimit + 1000) -and $chatty.Count -gt 0) "a read ends while the receiver keeps talking: $($chatty.Took) ms, $($chatty.Count) lines"
 
 # A silent query ends on the receiver's own timing.
 $TelnetQuietMs = 400
