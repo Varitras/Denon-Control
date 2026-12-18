@@ -101,9 +101,9 @@ fn readable_entries<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
         .collect())
 }
 
-/// The window as the user left it, in the screen's logical points (the app's zoom taken out):
-/// its outer top-left corner and its content size before it was maximized. The corner is missing
-/// where the system does not tell it (Wayland).
+/// The window as the user left it: its outer top-left corner in screen pixels, and its content
+/// size before it was maximized in the screen's logical points (the app's zoom taken out). The
+/// corner is missing where the system does not tell it (Wayland).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedWindow {
     pub x: Option<f32>,
