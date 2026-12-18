@@ -29,7 +29,7 @@ const MILLISECONDS_MAXIMUM_ELEMENT: &str = "MsecMax";
 const LIST_ELEMENT: &str = "List";
 const INDEX_ATTRIBUTE: &str = "index";
 const DISPLAY_ATTRIBUTE: &str = "display";
-/// `display` values the Web Control app draws: 2 editable, 3 shown only.
+/// `display` values of the rows the Web Control app shows.
 const SHOWN_DISPLAYS: [&str; 2] = ["2", "3"];
 /// Raw distances are centimetres for metres and feet (the Web Control app's conversion).
 const CENTIMETRES_PER_METRE: f32 = 100.0;

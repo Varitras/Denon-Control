@@ -883,8 +883,8 @@ impl DeviceModel {
     }
 
     /// Whether the speaker setup must be read again: it was read before and a reconnect emptied
-    /// the state or the speaker preset was switched. Answered once; seen while handling events,
-    /// so also with the window minimised.
+    /// the state or the speaker preset or Dirac slot was switched. Answered once; seen while
+    /// handling events, so also with the window minimised.
     pub fn take_speaker_setup_reread(&mut self) -> bool {
         std::mem::take(&mut self.speaker_setup_reread)
     }
