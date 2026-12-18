@@ -475,6 +475,86 @@ $chatty = Invoke-Command {
 $readLimit = if (Get-Variable TelnetMaxMs -ErrorAction SilentlyContinue) { $TelnetMaxMs } else { 0 }
 Assert-True ($readLimit -gt 0 -and $chatty.Took -lt ($readLimit + 1000) -and $chatty.Count -gt 0) "a read ends while the receiver keeps talking: $($chatty.Took) ms, $($chatty.Count) lines"
 
+# A receiver that sends without a pause, with or without line ends, still
+# ends each read on time and with bounded text. The sender stops on its own
+# after a hard limit, so a broken read cannot hang the tests.
+$ContinuousSender = {
+    param($Client, [string]$Payload, [int]$LimitMs)
+    $stream = $Client.GetStream()
+    $block = [Text.Encoding]::ASCII.GetBytes($Payload)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try { while ($clock.ElapsedMilliseconds -lt $LimitMs) { $stream.Write($block, 0, $block.Length) } } catch { }
+}
+function Measure-ContinuousRead([string]$Payload) {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $script:TelnetPort = $listener.LocalEndpoint.Port
+    try {
+        $telnet = Open-Telnet '127.0.0.1'
+        $server = $listener.AcceptTcpClient()
+        $sender = [PowerShell]::Create()
+        [void]$sender.AddScript($ContinuousSender).AddArgument($server).AddArgument($Payload).AddArgument($TelnetMaxMs + 6000)
+        $running = $sender.BeginInvoke()
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $lines = Read-TelnetLines $telnet $TelnetQuietMs $TelnetSilentMs
+        $took = $clock.ElapsedMilliseconds
+        $pending = $telnet.Pending.Length
+        $server.Close(); $telnet.Client.Close()
+        [void]$sender.EndInvoke($running); $sender.Dispose()
+        $longest = ($lines | ForEach-Object { $_.Length } | Measure-Object -Maximum).Maximum
+        return @{ Took = $took; Count = $lines.Count; Longest = [int]$longest; Pending = $pending }
+    } finally { $listener.Stop() }
+}
+$lineLimit = if (Get-Variable TelnetMaxLineLength -ErrorAction SilentlyContinue) { $TelnetMaxLineLength } else { 0 }
+$talking = Measure-ContinuousRead ((0..999 | ForEach-Object { "PSTALK $_`r" }) -join '')
+Assert-True ($talking.Took -lt ($TelnetMaxMs + 1000) -and $talking.Count -gt 0 -and $talking.Count -le $TelnetMaxLines) "a read ends while the receiver sends lines without a pause: $($talking.Took) ms, $($talking.Count) lines"
+$endless = Measure-ContinuousRead ('X' * 65536)
+Assert-True ($endless.Took -lt ($TelnetMaxMs + 1000)) "a read ends while the receiver sends without a line end: $($endless.Took) ms"
+Assert-True ($lineLimit -gt 0 -and $endless.Pending -le $lineLimit -and $endless.Longest -le $lineLimit) "text without a line end stays bounded: $($endless.Pending) pending, longest line $($endless.Longest)"
+
+# HEOS that trickles one character at a time, or sends one endless line,
+# still ends its answer on time.
+$HeosSender = {
+    param($Listener, [string]$Payload, [int]$PauseMs, [int]$LimitMs)
+    $client = $Listener.AcceptTcpClient()
+    $stream = $client.GetStream()
+    $block = [Text.Encoding]::ASCII.GetBytes($Payload)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        while ($clock.ElapsedMilliseconds -lt $LimitMs) {
+            $stream.Write($block, 0, $block.Length)
+            Start-Sleep -Milliseconds $PauseMs
+        }
+    } catch { }
+    $client.Close()
+}
+function Measure-HeosRead([string]$Payload, [int]$PauseMs) {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $script:HeosPort = $listener.LocalEndpoint.Port
+    $sender = [PowerShell]::Create()
+    [void]$sender.AddScript($HeosSender).AddArgument($listener).AddArgument($Payload).AddArgument($PauseMs).AddArgument(8000)
+    $running = $sender.BeginInvoke()
+    try {
+        $report = New-Report
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Read-HeosPart $report '127.0.0.1'
+        $took = $clock.ElapsedMilliseconds
+        [void]$sender.EndInvoke($running); $sender.Dispose()
+        $stopped = @($report.entries | Where-Object { $_.request -eq 'stopped' })
+        return @{ Took = $took; Stopped = $stopped.Count; Answers = @($report.entries | Where-Object { $_.status -eq 'ok' }).Count }
+    } finally { $listener.Stop() }
+}
+$heosTimeout = $HeosTimeoutMs
+$HeosTimeoutMs = 1500
+$trickle = Measure-HeosRead '{' 200
+Assert-True ($trickle.Took -lt ($HeosTimeoutMs + 1000) -and $trickle.Stopped -eq 1 -and $trickle.Answers -eq 0) "a HEOS answer that trickles in ends on time: $($trickle.Took) ms"
+$HeosTimeoutMs = 20000
+$HeosMaxLineBytes = 65536
+$endlessHeos = Measure-HeosRead ('x' * 8192) 1
+Assert-True ($endlessHeos.Took -lt 3000 -and $endlessHeos.Stopped -eq 1 -and $endlessHeos.Answers -eq 0) "a HEOS line without an end stops at its length limit: $($endlessHeos.Took) ms"
+$HeosTimeoutMs = $heosTimeout
+
 # A silent query ends on the receiver's own timing.
 $TelnetQuietMs = 400
 $TelnetSilentMs = 1500
