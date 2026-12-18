@@ -281,6 +281,20 @@ $diracShape = try { (Get-JsonShape ($collisionOut[3].answer | ConvertFrom-Json))
 Assert-True ($diracShape -eq ((Get-JsonShape ($collisionDirac | ConvertFrom-Json)) -join ' ')) "Dirac keys and numbers stay: $diracShape"
 Assert-True (($collisionOut[4].lines -join '|') -eq "PSCEN 0|SSINFINA $Redacted") "a name that is a number leaves Telnet numbers: $($collisionOut[4].lines -join '|')"
 
+# Only the text inside a name element goes: an empty one before a full one, and
+# the elements nested in a name, stay in the tree.
+$nameTrees = [ordered]@{
+    'an empty name before a full one' = '<Info><Name/><Name display="1"/><Volume>3</Volume><Name display="2">Synthetic Deck</Name><Level>-10.5</Level></Info>'
+    'names nested in a name'          = "<Network><MacAddress>`n<Ethernet>0A1B2C3D4E5F</Ethernet><WiFi>0A1B2C3D4E60</WiFi></MacAddress><FriendlyName display=`"3`"><DefaultName>Synthetic Default</DefaultName><CurrentName>Synthetic Lounge</CurrentName></FriendlyName><Dhcp>1</Dhcp></Network>"
+    'a name as character data'        = '<Network><SSID><![CDATA[Synthetic <Net>]]></SSID><Dhcp>1</Dhcp></Network>'
+}
+foreach ($name in $nameTrees.Keys) {
+    $treeOut = Protect-One $nameTrees[$name]
+    $treeShape = try { Get-XmlShape $treeOut } catch { "not XML: $treeOut" }
+    $treeExpected = Get-XmlShape ($nameTrees[$name] -replace '<!\[CDATA\[.*?\]\]>|Synthetic \w+|0A1B2C3D4E\w\w', $Redacted)
+    Assert-True ($treeShape -ceq $treeExpected) "$name leaves the elements whole: $treeShape"
+}
+
 # The source rename page comes first, so that a stopped scan has already
 # learnt the given names before other pages repeat them.
 Assert-True ($OldWebControlAreas[0] -eq 'inputs') "the older Web Control reads the inputs first: $($OldWebControlAreas -join ',')"
