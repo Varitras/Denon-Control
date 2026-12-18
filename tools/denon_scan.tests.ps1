@@ -158,6 +158,20 @@ foreach ($default in @('Blu-ray', '>Game<', 'AUX1', 'ZONE2Setup', 'MAIN ZONE')) 
     Assert-True ($renamedText.Contains($default)) "the default name '$default' stays: $renamedText"
 }
 
+# The newer server may answer the rename page with 500: lists that show
+# source names must not need it to hide a given name.
+$passThroughOnly = Protect-One '<HDMISetup><PassThroughSource display="2"><Source>7</Source><List><HDMI1>Synthetic Box</HDMI1></List></PassThroughSource></HDMISetup>' 'video' '3'
+Assert-True (-not $passThroughOnly.Contains('Synthetic') -and $passThroughOnly.Contains('<Source>7</Source>')) "a pass-through source name without the rename page is redacted: $passThroughOnly"
+$shortcutOnly = Protect-One '<Device_Info><Shortcut><Category>4</Category><DispName>Synthetic Box</DispName><FuncName>CBL/SAT</FuncName></Shortcut><Shortcut><Category>3</Category><DispName>Quick Select 1</DispName><FuncName>Quick Select1</FuncName></Shortcut></Device_Info>' 'http' '/goform/Deviceinfo.xml'
+Assert-True (-not $shortcutOnly.Contains('Synthetic') -and $shortcutOnly.Contains('Quick Select 1')) "a shortcut's given name without the rename page is redacted, its own name stays: $shortcutOnly"
+$renameCommandOnly = @(
+    [ordered]@{ part = 'AppCommand'; request = 'GetRenameSource'; answer = '<rx><cmd><functionrename><list><name>CBL/SAT</name><rename>Synthetic Box   </rename></list><list><name>CD</name><rename>CD              </rename></list></functionrename></cmd></rx>' },
+    [ordered]@{ part = 'http'; request = '/goform/formMainZone_MainZoneXmlStatusLite.xml'; answer = '<item><InputFuncSelect><value>Synthetic Box</value></InputFuncSelect></item>' },
+    [ordered]@{ part = 'telnet'; request = 'SSINFINA ?'; lines = @('SSINFINA Synthetic Box') }
+)
+$renameCommandText = ConvertTo-JsonText (Protect-Entries $renameCommandOnly '')
+Assert-True (-not $renameCommandText.Contains('Synthetic')) "a name given in the app's rename list is redacted everywhere: $renameCommandText"
+
 # HEOS numbers each player for good: the same number in two shared files
 # would link them. Each file gets its own numbering, the same player the
 # same placeholder throughout it.
@@ -345,6 +359,27 @@ $newPages = @($newScan.Http | Where-Object { $_ -like '11080 GET /ajax/*' }).Cou
 $expected = 1 + (@($NewWebControlPages.Values | ForEach-Object { $_ }) | Measure-Object).Count
 Assert-True ($newScan.Report.web_control.generation -eq 'new' -and $newPages -eq $expected) "a newer receiver gets its page list, unknown pages answered 404 go on: $newPages of $expected"
 Assert-True ($null -eq $newScan.Report.stopped) "a newer receiver without 8080 is scanned to the end: $($newScan.Report.stopped)"
+
+# Every checkpoint is a file someone may share: none may hold a given name,
+# even when the rename page failed and no other page taught it.
+$script:Checkpoints = New-Object System.Collections.Generic.List[string]
+$protectEntries = ${function:Protect-Entries}
+function Protect-Entries {
+    $protected = @(& $protectEntries @args)
+    $script:Checkpoints.Add((ConvertTo-JsonText $protected))
+    return , $protected
+}
+$refusedRenameWeb = @{
+    'GET /ajax/globals/get_config?type=4' = @(200, '<ZonePower/>')
+    'GET /ajax/inputs/get_config?type=3'  = @(500, '')
+    'GET /ajax/video/get_config?type=3'   = @(200, '<HDMISetup><PassThroughSource display="2"><Source>7</Source><List><HDMI1>Synthetic Box</HDMI1></List></PassThroughSource></HDMISetup>')
+}
+$refusedRename8080 = @{ 'GET /goform/Deviceinfo.xml' = @(200, '<Device_Info><Shortcut><Category>4</Category><DispName>Synthetic Box</DispName><FuncName>CBL/SAT</FuncName></Shortcut></Device_Info>') }
+$refusedRename = Invoke-FakeScan $telnetAnswers @{ 8080 = $refusedRename8080; 11080 = $refusedRenameWeb }
+${function:Protect-Entries} = $protectEntries
+Assert-True ($script:Checkpoints.Count -ge 5) "a checkpoint follows every stage: $($script:Checkpoints.Count)"
+Assert-True (@($script:Checkpoints | Where-Object { $_.Contains('Synthetic') }).Count -eq 0) "no checkpoint holds a name the failed rename page would have taught: $(@($script:Checkpoints | Where-Object { $_.Contains('Synthetic') }) | Select-Object -First 1)"
+Assert-True (-not $refusedRename.Text.Contains('Synthetic')) "the file of a scan whose rename page failed holds no given name"
 
 $standby = Invoke-FakeScan @{ 'PW?' = 'PWSTANDBY'; 'ZM?' = 'ZMOFF' } @{}
 Assert-True ($standby.Report.standby -and $standby.Text.Contains('"standby": true')) 'a receiver in standby is noted'
