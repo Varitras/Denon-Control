@@ -1,25 +1,80 @@
-//! The warning before `read setup` asks the older Web Control for a page it may not offer.
+//! The warning before `read setup` asks the older Web Control for a page it may not offer. That
+//! Web Control (HTTPS, such as the AVR-X3600H) answered page types it does not know with errors,
+//! and `advanced` 15 stopped its web interface for more than ten minutes (2026-12-17). An area's
+//! menu page lists what it offers, but by names only its web script maps to page types; this
+//! program does not do that mapping, so it asks about every page not known to be answered.
 
 use std::io::{BufRead, Write};
+use std::ops::RangeInclusive;
 
 use crate::CliError;
 
 /// Where a question gets its answer; `None` when no terminal can answer.
 pub type Answers = Option<Box<dyn BufRead + Send>>;
 
-/// Whether reading page `area` / `kind` has to be confirmed first.
-pub fn needs_confirmation(_overview_offered: bool, _area: &str, _kind: u16) -> bool {
-    false
+/// The areas whose page `type=1` is their own menu, read on the X3600H.
+const MENU_AREAS: [&str; 6] = ["inputs", "audio", "video", "speakers", "network", "general"];
+const MENU_PAGE: u16 = 1;
+/// `globals` has no menu; these of its pages the X3600H answered.
+const GLOBALS_AREA: &str = "globals";
+const ANSWERED_GLOBALS_PAGES: RangeInclusive<u16> = 2..=7;
+const YES_ANSWERS: [&str; 2] = ["y", "yes"];
+
+/// Whether reading page `area` / `kind` has to be confirmed first: on the older Web Control
+/// (`overview_offered` false), unless it is a page known to be answered there.
+pub fn needs_confirmation(overview_offered: bool, area: &str, kind: u16) -> bool {
+    if overview_offered {
+        return false;
+    }
+    let is_menu = kind == MENU_PAGE && MENU_AREAS.contains(&area);
+    let is_answered_global = area == GLOBALS_AREA && ANSWERED_GLOBALS_PAGES.contains(&kind);
+    !(is_menu || is_answered_global)
 }
 
 /// Warns and asks whether to read page `area` / `kind`; reading goes on only after a yes.
+/// Without a terminal nothing is asked and the page stays unread.
 pub async fn confirm(
-    _area: &str,
-    _kind: u16,
-    _answers: &mut Answers,
-    _stderr: &mut impl Write,
+    area: &str,
+    kind: u16,
+    answers: &mut Answers,
+    stderr: &mut impl Write,
 ) -> Result<(), CliError> {
+    let Some(reader) = answers.take() else {
+        return Err(CliError::Refused(format!(
+            "page {area} {kind} was not read: this receiver's older Web Control may not offer it, \
+             and a page type it does not offer can stop its web interface for many minutes; \
+             add --anyway to read it"
+        )));
+    };
+    writeln!(
+        stderr,
+        "warning: this receiver's older Web Control may not offer page {area} {kind}; a page \
+         type it does not offer can stop its web interface for many minutes."
+    )?;
+    write!(stderr, "Read it anyway? [y/N] ")?;
+    stderr.flush()?;
+    // The terminal may take long to answer, and the receiver's connection runs meanwhile.
+    let (reader, answer) = tokio::task::spawn_blocking(move || {
+        let mut reader = reader;
+        let mut line = String::new();
+        let answer = reader.read_line(&mut line).map(|_| line);
+        (reader, answer)
+    })
+    .await
+    .map_err(unreadable_answer)?;
+    *answers = Some(reader);
+    let answer = answer.map_err(unreadable_answer)?;
+    let is_yes = YES_ANSWERS.contains(&answer.trim().to_lowercase().as_str());
+    if !is_yes {
+        return Err(CliError::Refused(format!(
+            "page {area} {kind} was not read"
+        )));
+    }
     Ok(())
+}
+
+fn unreadable_answer(error: impl std::fmt::Display) -> CliError {
+    CliError::Refused(format!("cannot read the answer: {error}"))
 }
 
 #[cfg(test)]
