@@ -28,7 +28,9 @@ pub use actor::{
     ReceiverHandle, SOURCE_SETUP_LISTS, SWITCH_ANSWER_DEADLINE, Snapshot, SpeakerSetupRead,
     Startup, is_asked_about, selection_deadline, waits_behind_source,
 };
-pub use auxiliary::is_heos_source;
+#[cfg(feature = "test-support")]
+pub use auxiliary::setup_overview_offered_with_ports;
+pub use auxiliary::{is_heos_source, setup_overview_offered};
 pub use configuration::{Configuration, DeviceConfiguration};
 pub use connection::ConnectionState;
 pub use cover::fetch_cover;

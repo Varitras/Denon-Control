@@ -97,6 +97,18 @@ impl Connector {
         denon_core::discover_receivers().await
     }
 
+    /// Whether the Web Control of `device` has the pages of all setup values; over HTTP alone.
+    pub async fn setup_overview_offered(
+        &self,
+        device: &DeviceConfiguration,
+    ) -> Result<bool, CliError> {
+        #[cfg(feature = "test-support")]
+        if let Some(ports) = self.ports.get(&device.name) {
+            return Ok(denon_core::setup_overview_offered_with_ports(device, *ports).await?);
+        }
+        Ok(denon_core::setup_overview_offered(device).await?)
+    }
+
     /// The core reconnects forever, so the deadline lives here: past it the handle is shut
     /// down and the device reported unreachable.
     pub async fn connect(

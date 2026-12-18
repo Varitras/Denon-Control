@@ -53,7 +53,6 @@ pub async fn confirm(
     )?;
     write!(stderr, "Read it anyway? [y/N] ")?;
     stderr.flush()?;
-    // The terminal may take long to answer, and the receiver's connection runs meanwhile.
     let (reader, answer) = tokio::task::spawn_blocking(move || {
         let mut reader = reader;
         let mut line = String::new();

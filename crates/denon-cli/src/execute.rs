@@ -386,13 +386,24 @@ pub async fn read(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Result<(), CliError> {
+    if let ReadAction::Setup {
+        area,
+        kind,
+        anyway: false,
+    } = action
+    {
+        let offered = connector.setup_overview_offered(device).await?;
+        if setup_guard::needs_confirmation(offered, area, *kind) {
+            setup_guard::confirm(area, *kind, answers, stderr).await?;
+        }
+    }
     let startup = if action.needs_full_state() {
         Startup::Full
     } else {
         Startup::Commands
     };
     let handle = connector.connect(device, startup).await?;
-    let result = read_from(&handle, device, action, answers, json, stdout, stderr).await;
+    let result = read_from(&handle, device, action, json, stdout).await;
     handle.shutdown().await;
     result
 }
@@ -401,19 +412,11 @@ async fn read_from(
     handle: &ReceiverHandle,
     device: &DeviceConfiguration,
     action: &ReadAction,
-    answers: &mut Answers,
     json: bool,
     stdout: &mut impl Write,
-    stderr: &mut impl Write,
 ) -> Result<(), CliError> {
     match action {
-        ReadAction::Setup { area, kind, anyway } => {
-            if !anyway {
-                let offered = handle.read_setup_overview_offered().await?;
-                if setup_guard::needs_confirmation(offered, area, *kind) {
-                    setup_guard::confirm(area, *kind, answers, stderr).await?;
-                }
-            }
+        ReadAction::Setup { area, kind, .. } => {
             let page = handle.read_setup(area, *kind).await?;
             output::write_xml_tree(stdout, &page, json)?;
         }

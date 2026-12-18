@@ -40,9 +40,10 @@ fn main() -> ExitCode {
     let stop = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    let answers: Answers = io::stdin()
-        .is_terminal()
-        .then(|| Box::new(BufReader::new(io::stdin())) as Box<dyn BufRead + Send>);
+    // A question written to a redirected stderr is not seen, so it is not asked either.
+    let can_ask = io::stdin().is_terminal() && io::stderr().is_terminal();
+    let answers: Answers =
+        can_ask.then(|| Box::new(BufReader::new(io::stdin())) as Box<dyn BufRead + Send>);
     let environment = Environment {
         paths,
         connector: Connector::new(),
