@@ -14,9 +14,13 @@ diagnostics, remote ID and Crestron entries, plus a fixed set of global
 pages; the newer one (11080) for a fixed list without diagnostics,
 firmware, usage data, lock, quick select, save/load and the print pages.
 
-Serial numbers, network addresses, HEOS player numbers and the names you
-gave the receiver, its zones, sources and Dirac filters are replaced with
-[redacted] or a placeholder. Look through the file before you share it.
+These are replaced with [redacted] or a placeholder: serial numbers, MAC
+addresses, private IP addresses, e-mail addresses, the Wi-Fi name, user
+names of music services, HEOS player and group numbers, and the names of
+the receiver, its zones, sources and Dirac filters. A name can also turn up
+in an answer that does not mark it as a name: the scan replaces the copies
+it recognizes, but can miss some, above all names shorter than four
+characters. Look through the file before you share it.
 
 Close Denon Control and other control apps first: some receivers accept
 only one Telnet connection. The scan stops when someone switches the
@@ -971,6 +975,6 @@ if ($MyInvocation.InvocationName -ne '.') {
     $report = Invoke-Scan $HostName $OutFile
     if (-not $report.finished) { exit 2 }
     Write-Host "$($report.entries.Count) answers written to $OutFile."
-    Write-Host 'Addresses, serial numbers and names are replaced with [redacted]; look through the file before you share it.'
+    Write-Host 'Addresses, serial numbers and the names the scan recognizes are replaced; look through the file before you share it.'
     if ($report.stopped) { exit 2 }
 }
