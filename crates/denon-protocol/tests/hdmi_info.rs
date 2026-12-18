@@ -146,6 +146,36 @@ fn a_resolution_list_counts_only_at_its_end() {
     assert_eq!(one.resolutions.len(), 1);
 }
 
+/// Unplugged and replaced, the output showed the old TV's list and formats under the new one,
+/// and a list the old TV had begun ran on into the new one's.
+#[test]
+fn hdmi_a_replaced_tv_does_not_show_the_old_resolutions() {
+    let mut lines: Vec<&str> = MEASURED.to_vec();
+    lines.extend([
+        "SSINFMO1RES 720p50/60",
+        "SSINFMO1INT NON",
+        "SSINFMO1INT HDM",
+    ]);
+    let replaced = state_after(&lines);
+    let one = &replaced.hdmi.televisions[&HdmiOutput::One];
+    assert_eq!(one.connected, Some(true));
+    assert!(one.resolutions.is_empty(), "{:?}", one.resolutions);
+    assert!(one.unread.is_empty());
+    assert!(one.hdr.is_empty());
+    assert!(one.features.is_empty());
+    assert_eq!(one.max_frl, None);
+
+    lines.extend(["SSINFMO1RES 1080i50/60", "SSINFMO1RES END"]);
+    let listed = state_after(&lines);
+    let one = &listed.hdmi.televisions[&HdmiOutput::One];
+    let families: Vec<&str> = one
+        .resolutions
+        .iter()
+        .map(|resolution| resolution.family.as_str())
+        .collect();
+    assert_eq!(families, ["1080i"]);
+}
+
 #[test]
 fn an_unknown_interface_still_shows_the_tv() {
     let state = state_after(&["SSINFMO1INT DVI"]);
