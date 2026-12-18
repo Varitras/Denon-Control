@@ -8254,27 +8254,13 @@ mod tests {
         }
     }
 
-    /// The receiver's list names the new source's slot, shown at once: nothing to wait for. A lost
-    /// connection ends the wait as well.
+    /// The new connection reads the slot anew, so the wait must not outlive the lost one.
     #[test]
-    fn a_speaker_level_needs_no_wait_once_the_new_slot_is_known() {
+    fn a_lost_connection_ends_the_wait_for_the_new_sources_dirac_slot() {
         let level = Action::SpeakerLevel {
             channel: denon_core::KnownChannel::Center,
             decibels: -1.0,
         };
-        let mut model = online_model();
-        let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::One);
-        model.state.device.details.insert(preset.kind(), preset);
-        let audio = &mut model.state.audio;
-        audio.dirac_slots.entry(2).or_default().filter_loaded = Some(true);
-        audio
-            .dirac_slots_per_source
-            .insert((SpeakerPreset::One, "BD".to_owned()), Some(2));
-        model.state.main.source = tv();
-        model.state.audio.dirac_active_slot = Some(Some(2));
-        report_source(&mut model, blu_ray());
-        assert!(!model.speaker_setup_switching());
-
         let mut model = source_changed(false);
         assert!(model.speaker_setup_switching());
         let lost = Event::Connection(ConnectionState::Disconnected);

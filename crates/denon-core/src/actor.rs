@@ -1371,9 +1371,10 @@ impl Actor {
     /// Before the events that begin or end the wait go out, so a subscriber reading the snapshot
     /// on them sees it begun or ended.
     fn publish_dirac_slot_wait(&mut self) {
-        let can_ask = self
+        let model_answers = self
             .encode_for_device(&Command::Query(QueryTarget::DiracSlot))
             .is_ok();
+        let can_ask = self.startup != Startup::Commands && model_answers;
         let awaited = self.dirac_slot_awaited && !self.dirac_slot_from_list && can_ask;
         self.snapshot.send_if_modified(|snapshot| {
             let changed = snapshot.dirac_slot_awaited != awaited;

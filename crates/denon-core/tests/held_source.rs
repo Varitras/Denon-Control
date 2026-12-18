@@ -432,7 +432,7 @@ async fn a_volume_above_zero_is_refused_at_send_time_without_loud() {
         volume: Volume::from_decibels(1.0).expect("volume"),
     };
     let set = handle.send(loud).await;
-    assert!(set.is_err(), "{set:?}");
+    assert_eq!(set, Err(Error::QuietLimit(QuietRefusal::AboveQuiet)));
     assert_eq!(position(&receiver, "MV81"), None);
 }
 

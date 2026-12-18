@@ -1818,6 +1818,22 @@ async fn a_source_change_without_device_info_marks_no_dirac_wait() {
     assert!(!handle.snapshot().dirac_slot_awaited);
 }
 
+/// The command startup never asks for the slot by itself, so nothing would end the wait.
+#[tokio::test(start_paused = true)]
+async fn a_source_change_after_the_command_startup_marks_no_dirac_wait() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_snapshot(&handle, |snapshot| snapshot.capabilities.is_some()).await;
+    for (line, token) in [("SITV", "TV"), ("SICD", "CD")] {
+        receiver.inject_line(line);
+        let source = Some(Source::from_token(token));
+        wait_for_snapshot(&handle, |snapshot| snapshot.state.main.source == source).await;
+    }
+    settle().await;
+    assert!(!handle.snapshot().dirac_slot_awaited);
+}
+
 /// A new stream within the same source changes the input channels; the resolution may change with
 /// it and is not sent either.
 #[tokio::test(start_paused = true)]
