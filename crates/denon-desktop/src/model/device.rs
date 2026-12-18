@@ -3402,6 +3402,31 @@ mod tests {
         }
     }
 
+    /// The queue as the user saw it is the one before further pages were read: those pages move
+    /// no title, and the receiver checks a queue edit against the queue it names.
+    #[test]
+    fn a_queue_edit_names_the_queue_before_further_pages_were_read() {
+        const READ: u64 = 3;
+        const PAGE_APPENDED: u64 = 5;
+        let mut model = online_model();
+        let mut snapshot = snapshot(ConnectionState::Online, 2);
+        let playback = HeosPlayback {
+            queue_revision: PAGE_APPENDED,
+            queue_content_revision: READ,
+            ..HeosPlayback::default()
+        };
+        snapshot.state.playback = Some(playback.clone());
+        model.apply(&Event::Changed(Changed::Playback(Some(playback))), || {
+            snapshot
+        });
+        let action = Action::Queue(QueueCommand::Clear);
+        let outcome = model.submit(&action, Origin::Click, 0.0, CLOCK, false);
+        let Outcome::Queue { seen_revision, .. } = outcome else {
+            panic!("expected a queue edit, got {outcome:?}");
+        };
+        assert_eq!(seen_revision, READ);
+    }
+
     #[test]
     fn playback_is_dropped_while_pending() {
         let mut model = online_model();

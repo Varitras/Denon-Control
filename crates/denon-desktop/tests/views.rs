@@ -3106,6 +3106,7 @@ fn replace_queue(harness: &mut Harness<'_, Fixture>) {
         entry.song = Some(format!("OTHER_{}", entry.queue_id));
     }
     playback.queue_revision += 1;
+    playback.queue_content_revision = playback.queue_revision;
     harness.run_steps(SETTLE_FRAMES);
 }
 
@@ -3153,6 +3154,52 @@ fn the_clear_and_save_menus_close_when_the_queue_is_replaced() {
         click_label(&mut harness, english(button));
         assert!(harness.query_by_label(english(content)).is_some());
     }
+}
+
+/// Another controller added a title to the queue while the question was open; the answer
+/// would have cleared or saved a title the user never saw.
+#[test]
+fn the_clear_and_save_menus_close_when_an_entry_is_appended_to_a_complete_queue() {
+    for (button, content) in [
+        (Text::QueueClear, Text::QueueClearConfirm),
+        (Text::QueueSave, Text::QueueSaveConfirm),
+    ] {
+        let mut harness = queue_harness(3, 3);
+        click_label(&mut harness, english(button));
+        assert!(harness.query_by_label(english(content)).is_some());
+        let mut appended = queue_state(4, 4).playback.expect("playback");
+        appended.queue_revision += 1;
+        appended.queue_content_revision = appended.queue_revision;
+        harness.state_mut().devices[0].state.playback = Some(appended);
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(
+            harness.query_by_label(english(content)).is_none(),
+            "{button:?}"
+        );
+    }
+}
+
+/// Reading further pages brings titles that were in the queue already.
+#[test]
+fn the_clear_menu_stays_open_while_further_pages_are_read() {
+    let mut harness = queue_harness(3, 5);
+    click_label(&mut harness, english(Text::QueueClear));
+    let mut paged = queue_state(5, 5).playback.expect("playback");
+    paged.queue_revision += 1;
+    harness.state_mut().devices[0].state.playback = Some(paged);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::QueueClearConfirm))
+            .is_some()
+    );
+    harness
+        .get_all_by_label(english(Text::QueueClear))
+        .last()
+        .expect("confirm button")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(queue_command(&harness), Some(QueueCommand::Clear));
 }
 
 /// A next page appended meanwhile moves no title.
