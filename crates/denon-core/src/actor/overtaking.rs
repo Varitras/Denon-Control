@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use denon_protocol::{Command, DeviceDetail, DeviceDetailKind, SoundDetailKind, StateChange, Zone};
+use denon_protocol::{
+    CoalescingKey, Command, DeviceDetail, DeviceDetailKind, SoundDetailKind, StateChange, Zone,
+};
 use tokio::time::Instant;
 
 use super::pending::Confirmations;
@@ -103,11 +105,12 @@ fn is_kept_per_source(kind: DeviceDetailKind) -> bool {
 }
 
 /// Whether `command` can wait in the queue behind a source request of `zone` that a quick
-/// select recall holds back, so that its answer comes as late as that request's.
+/// select recall holds back, so that its answer comes as late as that request's. A volume waits
+/// when a recall of its zone waits there too.
 pub fn waits_behind_source(command: &Command, zone: Zone) -> bool {
     let (zones, order) = place(command);
-    let waits = matches!(order, Order::Source | Order::PerSource | Order::PowerOn);
-    waits && zones.contains(&zone)
+    let bound = matches!(order, Order::Source | Order::PerSource | Order::PowerOn);
+    (bound || is_volume(command)) && zones.contains(&zone)
 }
 
 /// Goes through the queued commands in order and says which of them switching off makes
@@ -186,12 +189,15 @@ impl SwitchedOff {
 /// Sent before a recall's own source line a source request would be overwritten, and judged
 /// against the old source it would be dropped as already set; it waits until the recall settled.
 /// The later source moves and per-source values of its zone keep their order behind it, and
-/// behind a power-on that waits there everything waits that needs the zone on.
+/// behind a power-on that waits there everything waits that needs the zone on. A volume waits
+/// behind a waiting command that may set the volume of its zone (a recall, a zone 2 source with
+/// its power-on volume), which would otherwise overwrite the volume asked for later.
 pub(super) struct Waiting<'a> {
     confirmations: &'a Confirmations,
     now: Instant,
     held_sources: Vec<Zone>,
     held_power: Vec<Zone>,
+    held_volumes: Vec<Zone>,
 }
 
 impl<'a> Waiting<'a> {
@@ -201,6 +207,7 @@ impl<'a> Waiting<'a> {
             now,
             held_sources: Vec::new(),
             held_power: Vec::new(),
+            held_volumes: Vec::new(),
         }
     }
 
@@ -210,15 +217,30 @@ impl<'a> Waiting<'a> {
         let recall_runs = matches!(command, Command::SelectSource { zone, .. }
             if self.confirmations.source_may_move(*zone, self.now));
         let behind_source = order != Order::Any && in_one_of(&self.held_sources);
-        let waits = recall_runs || behind_source || in_one_of(&self.held_power);
-        if waits && order == Order::Source {
+        let behind_volume = is_volume(command) && in_one_of(&self.held_volumes);
+        let waits = recall_runs || behind_source || behind_volume || in_one_of(&self.held_power);
+        if !waits {
+            return false;
+        }
+        if order == Order::Source {
             self.held_sources.extend(zones);
         }
-        if waits && order == Order::PowerOn {
+        if order == Order::PowerOn {
             self.held_power.extend(zones);
         }
-        waits
+        let volumes_moved = EVERY_ZONE
+            .iter()
+            .filter(|zone| CoalescingKey::Volume(**zone).is_moved_by(command));
+        self.held_volumes.extend(volumes_moved);
+        true
     }
+}
+
+fn is_volume(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::SetVolume { .. } | Command::StepVolume { .. }
+    )
 }
 
 /// Whether a command waiting for the line `expected` may also move the value of `change`, so the
@@ -335,12 +357,25 @@ mod tests {
 
     /// Commands that act on `zone` whatever its source.
     fn free_in(zone: Zone) -> Vec<Command> {
-        let mut commands = vec![
+        let mut commands = volumes_of(zone);
+        commands.extend(free_of_volume(zone));
+        commands
+    }
+
+    /// The volume sets of `zone`, which a recall moves too.
+    fn volumes_of(zone: Zone) -> Vec<Command> {
+        vec![
             Command::SetVolume {
                 zone,
                 volume: volume(),
             },
             Command::StepVolume { zone, up: true },
+        ]
+    }
+
+    /// `free_in` without the volume sets.
+    fn free_of_volume(zone: Zone) -> Vec<Command> {
+        let mut commands = vec![
             Command::Mute { zone, muted: true },
             Command::Sleep {
                 zone,
@@ -468,7 +503,7 @@ mod tests {
                 .into_iter()
                 .filter(|command| *command != Command::SystemPower { on: true });
             let free = others
-                .chain(free_in(held))
+                .chain(free_of_volume(held))
                 .chain(free_in(other))
                 .chain(of_the_receiver())
                 .chain([Command::ZonePower {
@@ -483,6 +518,16 @@ mod tests {
             for command in switching_off(held) {
                 assert!(is_dropped_by(&select(held), &command), "{command:?}");
                 assert!(!is_dropped_by(&recall(held), &command), "{command:?}");
+            }
+            let source_moves_volume = held == Zone::Zone2;
+            for command in volumes_of(held) {
+                assert_eq!(waits(&command), source_moves_volume, "{command:?}");
+                assert!(waits_behind_source(&command, held), "{command:?}");
+                assert!(!is_dropped_by(&select(held), &command), "{command:?}");
+                let mut waiting = Waiting::new(&confirmations, now);
+                assert!(waiting.waits(&select(held)));
+                assert!(waiting.waits(&recall(held)));
+                assert!(waiting.waits(&command), "{command:?} overtook a recall");
             }
         }
     }

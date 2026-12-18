@@ -1567,7 +1567,12 @@ mod tests {
                     | Command::ZonePower { .. }
                     | Command::SystemPower { .. }
             );
-            let is_kept = waits_behind_source(&command, Zone::Main) && !switches;
+            let moved_by_a_recall = matches!(
+                command,
+                Command::SetVolume { .. } | Command::StepVolume { .. }
+            );
+            let is_kept =
+                waits_behind_source(&command, Zone::Main) && !switches && !moved_by_a_recall;
             assert_eq!(kept_per_source(&group_key(&action)), is_kept, "{action:?}");
             if is_kept && !kept.contains(&group_key(&action)) {
                 kept.push(group_key(&action));
