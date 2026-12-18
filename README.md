@@ -160,8 +160,9 @@ and the volume is grey; you can still change it.
   seconds, because the receiver lists them once per speaker preset and Dirac filter. Names and
   values come in the language of the receiver's own menu. The window can show network addresses,
   the serial number and the name of your HEOS account, so look before you share a screenshot. It
-  needs the receiver's built-in web pages (*Web Control*). Some models do not offer these pages;
-  the window then says that an area could not be read.
+  needs the receiver's built-in web pages (*Web Control*). Receivers with the older Web Control
+  (HTTPS, such as the AVR-X3600H) do not have these pages, so the button is not shown. If a single
+  page cannot be read, the window says which area is incomplete.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations
   and tracks, playlists, and the music sources, with a search where the source offers one. The
   receiver must be signed in to a HEOS account (in the HEOS app).
