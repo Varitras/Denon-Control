@@ -14,8 +14,8 @@ use super::theme::{RADIUS_SMALL, Tokens};
 use crate::model::action::{Action, ControlId};
 use crate::model::device::DeviceModel;
 use crate::model::queue::{
-    QueueRow, QueueView, keeps_order, move_for_drop, move_to_end, play_next, queue_row,
-    queue_titles, queue_view, shown_queue,
+    QueueRow, QueueView, keeps_order, move_for_drop, move_to_end, play_next,
+    queue_content_revision, queue_row, queue_titles, queue_view, shown_queue,
 };
 use crate::text::{Language, Text, tr};
 
@@ -115,41 +115,55 @@ fn header(
     language: Language,
     actions: &mut Vec<Action>,
 ) {
-    let shown = shown_queue(model);
+    let content = queue_content_revision(model);
     ui.horizontal(|ui| {
         ui.label(queue_titles(language, view.count));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_enabled_ui(view.count > 0 && !view.stale, |ui| {
-                clear_menu(ui, shown, language, actions);
-                save_menu(ui, shown, language, actions);
+                clear_menu(ui, content, language, actions);
+                save_menu(ui, content, language, actions);
             });
         });
     });
 }
 
-/// A menu belongs to the queue it was opened on: it closes once the order changed, since its
-/// choice would hit whatever stands in that place now.
-fn show_menu(popup: Popup<'_>, ui: &Ui, shown: &[QueueEntry], content: impl FnOnce(&mut Ui)) {
+/// A menu belongs to the queue it was opened on: it closes once `still_holds` says the mark
+/// taken then no longer describes the queue, since its choice would hit another one. The
+/// choice goes out in the frame it is made, against the queue that frame showed.
+fn show_menu<Mark: Clone + Send + Sync + 'static>(
+    popup: Popup<'_>,
+    ui: &Ui,
+    mark: Mark,
+    still_holds: impl FnOnce(&Mark) -> bool,
+    content: impl FnOnce(&mut Ui),
+) {
     let popup_id = popup.get_id();
     let opened_on_id = popup_id.with(OPENED_ON_ID);
     let was_open = Popup::is_id_open(ui.ctx(), popup_id);
-    let opened_on = ui.data(|data| data.get_temp::<Arc<[QueueEntry]>>(opened_on_id));
-    let order_changed = opened_on.is_some_and(|opened_on| !keeps_order(&opened_on, shown));
-    if was_open && order_changed {
+    let opened_on = ui.data(|data| data.get_temp::<Mark>(opened_on_id));
+    let queue_changed = opened_on.is_some_and(|opened_on| !still_holds(&opened_on));
+    if was_open && queue_changed {
         Popup::close_id(ui.ctx(), popup_id);
         return;
     }
     popup.show(content);
     let just_opened = !was_open && Popup::is_id_open(ui.ctx(), popup_id);
     if just_opened {
-        ui.data_mut(|data| data.insert_temp::<Arc<[QueueEntry]>>(opened_on_id, shown.into()));
+        ui.data_mut(|data| data.insert_temp(opened_on_id, mark));
     }
 }
 
+/// The menus over the whole queue answer for the queue as it was when they opened: a title
+/// added elsewhere meanwhile would be cleared or saved unseen. A further page read meanwhile
+/// changes nothing (`queue_content_revision`).
+fn show_whole_queue_menu(popup: Popup<'_>, ui: &Ui, content: u64, menu: impl FnOnce(&mut Ui)) {
+    show_menu(popup, ui, content, |opened_on| *opened_on == content, menu);
+}
+
 /// Clearing cannot be undone, so it asks first.
-fn clear_menu(ui: &mut Ui, shown: &[QueueEntry], language: Language, actions: &mut Vec<Action>) {
+fn clear_menu(ui: &mut Ui, content: u64, language: Language, actions: &mut Vec<Action>) {
     let button = ui.button(tr(language, Text::QueueClear));
-    show_menu(Popup::menu(&button), ui, shown, |ui| {
+    show_whole_queue_menu(Popup::menu(&button), ui, content, |ui| {
         ui.label(tr(language, Text::QueueClearConfirm));
         ui.horizontal(|ui| {
             if ui.button(tr(language, Text::QueueClear)).clicked() {
@@ -164,10 +178,10 @@ fn clear_menu(ui: &mut Ui, shown: &[QueueEntry], language: Language, actions: &m
 }
 
 /// Typing into the name field must not close it, so only a click outside does.
-fn save_menu(ui: &mut Ui, shown: &[QueueEntry], language: Language, actions: &mut Vec<Action>) {
+fn save_menu(ui: &mut Ui, content: u64, language: Language, actions: &mut Vec<Action>) {
     let button = ui.button(tr(language, Text::QueueSave));
     let popup = Popup::menu(&button).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-    show_menu(popup, ui, shown, |ui| {
+    show_whole_queue_menu(popup, ui, content, |ui| {
         let id = Id::unique(SAVE_NAME_ID);
         let mut name = ui
             .data(|data| data.get_temp::<String>(id))
@@ -314,7 +328,10 @@ fn entry_menu(
         visuals.text_color(),
     );
     let queue_id = row.queue_id;
-    show_menu(Popup::menu(&response), ui, shown_queue(model), |ui| {
+    let shown = shown_queue(model);
+    let opened_on: Arc<[QueueEntry]> = shown.into();
+    let keeps_places = |opened_on: &Arc<[QueueEntry]>| keeps_order(opened_on, shown);
+    show_menu(Popup::menu(&response), ui, opened_on, keeps_places, |ui| {
         let mut choice = |ui: &mut Ui, text: Text, command: Option<QueueCommand>| {
             let button = eframe::egui::Button::new(tr(language, text));
             if ui.add_enabled(command.is_some(), button).clicked()

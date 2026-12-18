@@ -708,7 +708,7 @@ impl ReceiverHandle {
     /// the snapshot reaches once it shows the edit, or shows the queue stale when HEOS refused
     /// the read after it (0 when no session follows the queue). With `seen_revision`, an edit
     /// is refused with `Error::QueueChanged` unless a session follows the queue and
-    /// it is still that revision and not stale; `None` checks nothing.
+    /// its `queue_content_revision` is still that one and it is not stale; `None` checks nothing.
     pub async fn control_queue(
         &self,
         command: QueueCommand,

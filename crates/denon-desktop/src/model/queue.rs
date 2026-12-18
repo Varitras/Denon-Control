@@ -81,6 +81,16 @@ pub fn shown_queue(model: &DeviceModel) -> &[QueueEntry] {
         .map_or(&[], |playback| playback.queue.as_slice())
 }
 
+/// The queue as last read without only a further page appended; a menu over the whole queue
+/// answers for this one (see `HeosPlayback::queue_content_revision`).
+pub fn queue_content_revision(model: &DeviceModel) -> u64 {
+    model
+        .state
+        .playback
+        .as_ref()
+        .map_or(0, |playback| playback.queue_content_revision)
+}
+
 /// Whether every qid of `before` still names the same entry in `after`: a read that only
 /// appended entries keeps them, any other change may have moved them.
 pub fn keeps_order(before: &[QueueEntry], after: &[QueueEntry]) -> bool {

@@ -159,6 +159,10 @@ pub struct HeosPlayback {
     /// connections too, so a client can wait for the queue its own edit produced and no two
     /// queues share a number.
     pub queue_revision: u64,
+    /// The `queue_revision` of the last read that did not only append a further page: such a
+    /// page brings titles that were in the queue already and moves none, so an edit checked
+    /// against this number still holds after it.
+    pub queue_content_revision: u64,
     /// Whether `queue` holds everything HEOS lists: it reached `queue_count`, or a page listed
     /// nothing more.
     pub queue_complete: bool,

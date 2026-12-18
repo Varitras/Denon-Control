@@ -37,6 +37,7 @@ use super::pending::{
     SWITCH_PENDING_TIMEOUT_SECONDS,
 };
 use super::progress::ProgressAnchor;
+use super::queue::queue_content_revision;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
 use super::setup_overview::{OverviewSection, SetupOverview};
 use super::sources::SourcesView;
@@ -1698,7 +1699,7 @@ impl DeviceModel {
             return Outcome::Queue {
                 command: command.clone(),
                 request,
-                seen_revision: self.queue_revision(),
+                seen_revision: queue_content_revision(self),
             };
         }
         if *action == Action::ExtendQueue {
@@ -3189,6 +3190,7 @@ mod tests {
         snapshot.state = model.state.clone();
         let playback = HeosPlayback {
             queue_revision: revision,
+            queue_content_revision: revision,
             ..HeosPlayback::default()
         };
         snapshot.state.playback = Some(playback.clone());
