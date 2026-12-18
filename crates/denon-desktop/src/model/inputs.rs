@@ -953,6 +953,28 @@ mod tests {
         InputDraft::new(input_rows(&state(), Some(&page())))
     }
 
+    /// The X3600H reports its game input as `GAME`, which the Web Control page's index maps to
+    /// `GAME1`: Apply would have sent `GAME1` lines the receiver does not know.
+    #[test]
+    fn the_x3600h_game_input_is_not_edited_under_game1() {
+        let mut state = state();
+        let game = source_mut(&mut state, SAT).clone();
+        state.sources.insert("GAME".to_owned(), game);
+        let mut page = page();
+        page.sources.push(InputPageSource {
+            source: Source::Known(KnownSource::Game1),
+            ..page.sources[0].clone()
+        });
+        let rows = input_rows(&state, Some(&page));
+        let game1 = rows
+            .iter()
+            .find(|row| row.source == KnownSource::Game1)
+            .expect("the page's game row");
+        assert!(game1.editable.is_empty(), "{:?}", game1.editable);
+        let mut draft = InputDraft::new(rows);
+        assert!(draft.set(KnownSource::Game1, InputValue::Level(2)).is_err());
+    }
+
     #[test]
     fn an_edit_back_to_the_value_leaves_no_difference() {
         let mut draft = draft();
