@@ -164,6 +164,8 @@ $HeosTimeoutMs = 10000
 $ConnectTimeoutMs = 5000
 
 $ExistingFileMessage = '{0} exists already; choose another file name.'
+# Goes into the shared file, so it names no path: that may hold the account name.
+$FileErrorMessage = 'The scan could not write its file: the folder may be missing or read-only, or another program has the file open.'
 
 # -- read-only guard --------------------------------------------------------------
 
@@ -587,7 +589,7 @@ function Protect-HeosIds([string]$Text, $IdMap) {
     return [regex]::Replace($Text, '("(?:pid|gid)"\s*:\s*)((?:player|group)-\d+)', '$1"$2"')
 }
 
-# One owner for redaction: every text of every entry passes here.
+# Every text of every entry passes here.
 function Protect-Entries($Entries, [string]$Target) {
     $defaultNames = Get-DefaultSourceNames $Entries
     $shared = Get-SharedValues $Entries $Target $defaultNames
@@ -610,6 +612,30 @@ function Protect-Entries($Entries, [string]$Target) {
         $protected += $copy
     }
     return , $protected
+}
+
+# The texts of a note, however deeply nested; numbers and flags stay.
+function Protect-Note($Note, [string[]]$SharedValues) {
+    if ($Note -is [string]) { return Protect-Text $Note 'plain' $SharedValues }
+    if ($Note -is [System.Collections.IDictionary]) {
+        $copy = [ordered]@{}
+        foreach ($key in $Note.Keys) { $copy[$key] = Protect-Note $Note[$key] $SharedValues }
+        return $copy
+    }
+    if ($Note -is [System.Collections.IEnumerable]) { return , @($Note | ForEach-Object { Protect-Note $_ $SharedValues }) }
+    return $Note
+}
+
+# One owner for redaction: everything written to the file passes here, the
+# entries as well as the scan's own notes.
+function Protect-Report($Report, [string]$Target) {
+    $sharedValues = Get-SharedValues $Report.entries $Target (Get-DefaultSourceNames $Report.entries)
+    $copy = [ordered]@{}
+    foreach ($key in $Report.Keys) {
+        if ($key -eq 'entries') { $copy.entries = Protect-Entries $Report.entries $Target; continue }
+        $copy[$key] = Protect-Note $Report[$key] $sharedValues
+    }
+    return $copy
 }
 
 # -- JSON ----------------------------------------------------------------------------
@@ -684,14 +710,7 @@ function Publish-Report([string]$Temporary, [string]$Full, $Output) {
 # what was read early, and an interrupted scan keeps a redacted file.
 # $Output is the file of this scan: Path, Written (its last text) and Refused.
 function Save-Report($Report, $Output, [string]$Target) {
-    $copy = [ordered]@{}
-    foreach ($key in $Report.Keys) { $copy[$key] = $Report[$key] }
-    $copy.entries = Protect-Entries $Report.entries $Target
-    if ($null -ne $copy.web_control) {
-        $copy.web_control = [ordered]@{}
-        foreach ($key in $Report.web_control.Keys) { $copy.web_control[$key] = $Report.web_control[$key] }
-    }
-    $text = ConvertTo-JsonText $copy
+    $text = ConvertTo-JsonText (Protect-Report $Report $Target)
     $full = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Output.Path))
     # Its own temporary file, swapped in whole: a stop half way never leaves
     # a broken file under the name.
@@ -700,6 +719,8 @@ function Save-Report($Report, $Output, [string]$Target) {
         [IO.File]::WriteAllText($temporary, $text, (New-Object Text.UTF8Encoding $false))
         Publish-Report $temporary $full $Output
         $Output.Written = $text
+    } catch [IO.IOException], [UnauthorizedAccessException] {
+        throw [IO.IOException]::new($FileErrorMessage, $_.Exception)
     } finally {
         if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
     }
@@ -906,7 +927,8 @@ function Invoke-Scan([string]$Target, [string]$Path) {
         Write-Host "Stopped: the $($_.Exception.Message). What was read so far is saved."
     } catch {
         $report.stopped = $_.Exception.Message
-        Write-Host $_.Exception.Message
+        # The screen may show the full system message, with the path.
+        Write-Host $_.Exception.GetBaseException().Message
     } finally {
         if ($telnet) { $telnet.Client.Close() }
         # Without the receiver there is nothing to share: no file, not finished;
