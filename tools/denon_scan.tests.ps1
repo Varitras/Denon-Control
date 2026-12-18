@@ -210,8 +210,10 @@ $FakeReceiver = {
     $listeners['telnet'] = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
     foreach ($port in $Http.Keys) { $listeners["http$port"] = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0) }
     foreach ($listener in $listeners.Values) { $listener.Start() }
-    $Received['ports'] = @{}
-    foreach ($name in $listeners.Keys) { $Received['ports'][$name] = $listeners[$name].LocalEndpoint.Port }
+    # Published whole: the test starts its scan the moment the key appears.
+    $ports = @{}
+    foreach ($name in $listeners.Keys) { $ports[$name] = $listeners[$name].LocalEndpoint.Port }
+    $Received['ports'] = $ports
     $telnetClients = New-Object System.Collections.Generic.List[object]
     $asked = 0
     while (-not $Stop.Value) {
