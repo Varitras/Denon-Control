@@ -72,6 +72,24 @@ pub fn restored_placement(saved: SavedWindow, work_area: Option<Rect>) -> Placem
     }
 }
 
+/// One screen: its whole area and its free area (without the taskbar), in points at its own
+/// density.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Screen {
+    pub area: Rect,
+    pub work_area: Rect,
+}
+
+/// The free area a saved window opens in: that of the screen it was left on while that screen
+/// is there, else `primary`'s.
+pub fn opening_work_area(
+    _saved: Option<SavedWindow>,
+    _screens: &[Screen],
+    primary: Option<Rect>,
+) -> Option<Rect> {
+    primary
+}
+
 /// What to remember of the window after this frame. A maximized window keeps the size it had
 /// before, a minimized one changes nothing; `zoom` is taken out, so the size fits the screen
 /// whatever zoom the app shows. `content` is the size of the content area: Wayland reports no
@@ -257,6 +275,53 @@ mod tests {
         let placement = restored_placement(saved(3000.0, -500.0, 900.0, 600.0), Some(WORK_AREA));
         let outer = Rect::from_min_size(corner(placement), placement.inner_size + WINDOW_FRAME);
         assert!(WORK_AREA.contains_rect(outer), "{outer:?}");
+    }
+
+    const PRIMARY_SCREEN: Screen = Screen {
+        area: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1080.0)),
+        work_area: WORK_AREA,
+    };
+    /// Right of the primary screen, at a lower density.
+    const SECOND_SCREEN: Screen = Screen {
+        area: Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(3200.0, 1024.0)),
+        work_area: Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(3200.0, 984.0)),
+    };
+
+    /// A window last on the second screen opened on the primary one.
+    #[test]
+    fn a_window_reopens_on_the_screen_it_was_left_on() {
+        let left = saved(2000.0, 100.0, 900.0, 600.0);
+        let screens = [PRIMARY_SCREEN, SECOND_SCREEN];
+        let work_area = opening_work_area(Some(left), &screens, Some(WORK_AREA));
+        assert_eq!(work_area, Some(SECOND_SCREEN.work_area));
+        let placement = restored_placement(left, work_area);
+        assert_eq!(placement.position, Some(Pos2::new(2000.0, 100.0)));
+    }
+
+    #[test]
+    fn a_window_left_on_a_screen_now_gone_opens_on_the_primary_one() {
+        let left = saved(2000.0, 100.0, 900.0, 600.0);
+        let work_area = opening_work_area(Some(left), &[PRIMARY_SCREEN], Some(WORK_AREA));
+        assert_eq!(work_area, Some(WORK_AREA));
+        let placement = restored_placement(left, work_area);
+        let outer = Rect::from_min_size(corner(placement), placement.inner_size + WINDOW_FRAME);
+        assert!(WORK_AREA.contains_rect(outer), "{outer:?}");
+    }
+
+    #[test]
+    fn a_window_without_a_saved_place_opens_on_the_primary_screen() {
+        let screens = [PRIMARY_SCREEN, SECOND_SCREEN];
+        assert_eq!(
+            opening_work_area(None, &screens, Some(WORK_AREA)),
+            Some(WORK_AREA)
+        );
+        let unplaced = SavedWindow {
+            x: None,
+            y: None,
+            ..saved(0.0, 0.0, 900.0, 600.0)
+        };
+        let work_area = opening_work_area(Some(unplaced), &screens, Some(WORK_AREA));
+        assert_eq!(work_area, Some(WORK_AREA));
     }
 
     #[test]
