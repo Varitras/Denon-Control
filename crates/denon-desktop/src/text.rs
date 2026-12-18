@@ -394,6 +394,7 @@ texts! {
     DimmerDim => ("Gedimmt", "Dim"),
     DimmerDark => ("Dunkel", "Dark"),
     AutoStandby => ("Auto-Standby", "Auto standby"),
+    SourceNotSelectable => ("Diese Quelle lässt sich aus der App nicht wählen", "This source cannot be selected from the app"),
     HiddenSources => ("Ausgeblendet", "Hidden"),
     DiracDetails => ("Dirac-Details…", "Dirac details…"),
     DiracDetailsReading => ("Die Dirac-Daten werden gelesen…", "Reading the Dirac data…"),

@@ -500,6 +500,12 @@ fn out_of_range(error: ProtocolError) -> Refusal {
     Refusal::OutOfRange
 }
 
+/// Whether a select line can name `token`: the encoder sends only the sheet's source tokens, and
+/// some models report others (the X3600H's `GAME`).
+pub fn is_selectable_source(token: &str) -> bool {
+    matches!(Source::from_token(token), Source::Known(_))
+}
+
 /// Builds the command for an action; volume changes pass the core's quiet-volume guard against
 /// the receiver's last reported state.
 pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Command, Refusal> {

@@ -16,7 +16,9 @@ use denon_core::{
     selection_deadline, waits_behind_source,
 };
 
-use super::action::{Action, ControlId, Origin, Outcome, Refusal, to_command};
+use super::action::{
+    Action, ControlId, Origin, Outcome, Refusal, is_selectable_source, to_command,
+};
 use super::cover::CoverCache;
 use super::hdmi::PeriodicRead;
 use super::history::{
@@ -75,6 +77,25 @@ pub enum DeviceStatus {
     Synchronising,
     /// Disconnected or waiting to retry.
     Offline,
+}
+
+/// One entry of a source menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceChoice {
+    pub token: String,
+    pub name: String,
+    /// Whether choosing it can be sent; the menu shows the others greyed out.
+    pub sendable: bool,
+}
+
+impl SourceChoice {
+    pub fn new(token: &str, name: String) -> Self {
+        Self {
+            token: token.to_owned(),
+            name,
+            sendable: is_selectable_source(token),
+        }
+    }
 }
 
 /// The last problem worth telling the user about.
@@ -868,17 +889,13 @@ impl DeviceModel {
         self.end_reported_switches();
     }
 
-    /// Sources the receiver marks as used, as (token, display name); the name is the user's
-    /// rename when there is one.
-    pub fn sources_in_use(&self) -> Vec<(String, String)> {
+    /// Sources the receiver marks as used; the name is the user's rename when there is one.
+    pub fn sources_in_use(&self) -> Vec<SourceChoice> {
         self.state
             .sources
             .iter()
             .filter(|(_, info)| info.used == Some(true))
-            .map(|(token, info)| {
-                let name = info.name.as_deref().filter(|name| !name.is_empty());
-                (token.clone(), name.unwrap_or(token).to_owned())
-            })
+            .map(|(token, _)| SourceChoice::new(token, self.source_name(token)))
             .collect()
     }
 
@@ -902,19 +919,19 @@ impl DeviceModel {
 
     /// The sources zone 2 can play, as `sources_in_use` without TV: zone 2 does not offer the TV
     /// input (no echo on the X3800H).
-    pub fn zone2_sources(&self) -> Vec<(String, String)> {
+    pub fn zone2_sources(&self) -> Vec<SourceChoice> {
         let mut sources = self.sources_in_use();
-        sources.retain(|(token, _)| *token != Source::Known(KnownSource::Tv).to_string());
+        sources.retain(|choice| choice.token != Source::Known(KnownSource::Tv).to_string());
         sources
     }
 
-    /// Sources the receiver marks as not used (hidden in its menus), as (token, display name).
-    pub fn hidden_sources(&self) -> Vec<(String, String)> {
+    /// Sources the receiver marks as not used (hidden in its menus).
+    pub fn hidden_sources(&self) -> Vec<SourceChoice> {
         self.state
             .sources
             .iter()
             .filter(|(_, info)| info.used == Some(false))
-            .map(|(token, _)| (token.clone(), self.source_name(token)))
+            .map(|(token, _)| SourceChoice::new(token, self.source_name(token)))
             .collect()
     }
 
@@ -3574,7 +3591,7 @@ mod tests {
             .insert("TV".to_owned(), used("TV Audio"));
         assert_eq!(
             model.zone2_sources(),
-            vec![("BD".to_owned(), "Player".to_owned())]
+            vec![SourceChoice::new("BD", "Player".to_owned())]
         );
     }
 
@@ -3600,7 +3617,7 @@ mod tests {
             .insert("NET".to_owned(), source("Net", None));
         assert_eq!(
             model.hidden_sources(),
-            vec![("CD".to_owned(), "Old".to_owned())]
+            vec![SourceChoice::new("CD", "Old".to_owned())]
         );
     }
 
@@ -3649,8 +3666,8 @@ mod tests {
         assert_eq!(
             model.sources_in_use(),
             vec![
-                ("BD".to_owned(), "Player".to_owned()),
-                ("TV".to_owned(), "TV".to_owned()),
+                SourceChoice::new("BD", "Player".to_owned()),
+                SourceChoice::new("TV", "TV".to_owned()),
             ]
         );
     }

@@ -18,7 +18,7 @@ use super::widgets::{
 };
 use super::{ViewState, icons};
 use crate::model::action::{Action, ControlId};
-use crate::model::device::DeviceModel;
+use crate::model::device::{DeviceModel, SourceChoice};
 use crate::model::layout::Zone2Row;
 use crate::model::names::{custom_zone_name, quick_select_label};
 use crate::model::zone2_settings::zone2_steppers;
@@ -341,11 +341,11 @@ pub(crate) fn source_row(
     let shown = with_source_icon(ui, current.as_deref(), &current_name);
     let label = RowLabel::with_icon(icons::SOURCE, tr(language, Text::Source));
     let chosen = combo_row(ui, label, "source", shown, pending, |ui| {
-        let mut chosen = source_choices(ui, &sources, current.as_deref());
+        let mut chosen = source_choices(ui, language, &sources, current.as_deref());
         if !hidden.is_empty() {
             section_label(ui, tr(language, Text::HiddenSources));
         }
-        if let Some(token) = source_choices(ui, &hidden, current.as_deref()) {
+        if let Some(token) = source_choices(ui, language, &hidden, current.as_deref()) {
             chosen = Some(token);
         }
         chosen
@@ -365,30 +365,35 @@ fn with_source_icon(ui: &Ui, token: Option<&str>, name: &str) -> String {
     }
 }
 
-/// One line per source, its symbol painted before the name; the picked token, if any.
+/// One line per source, its symbol painted before the name; the picked token, if any. A source
+/// that cannot be sent is greyed out with the reason on hover.
 fn source_choices(
     ui: &mut Ui,
-    sources: &[(String, String)],
+    language: Language,
+    sources: &[SourceChoice],
     current: Option<&str>,
 ) -> Option<String> {
     let tokens = Tokens::get(ui.ctx());
     let symbols = labels(ui.ctx()).shows_symbols();
     let mut chosen = None;
-    for (token, name) in sources {
+    for choice in sources {
         ui.horizontal(|ui| {
             if symbols {
-                painted_icon(ui, icons::source(token), tokens.text_dim);
+                painted_icon(ui, icons::source(&choice.token), tokens.text_dim);
             }
-            let selected = current == Some(token.as_str());
+            let selected = current == Some(choice.token.as_str());
             // Justified again inside the row, so the choice spans the list as without a symbol.
             let justified = Layout::top_down_justified(Align::Min);
             let clicked = ui
                 .with_layout(justified, |ui| {
-                    ui.selectable_label(selected, name).clicked()
+                    let label = Button::selectable(selected, &choice.name);
+                    ui.add_enabled(choice.sendable, label)
+                        .on_disabled_hover_text(tr(language, Text::SourceNotSelectable))
+                        .clicked()
                 })
                 .inner;
             if clicked {
-                chosen = Some(token.clone());
+                chosen = Some(choice.token.clone());
             }
         });
     }
@@ -414,7 +419,7 @@ pub(crate) fn zone2_source_row(
 ) {
     let follow_main = Source::Known(KnownSource::FollowMainZone).to_string();
     let follow_main_name = tr(language, Text::FollowMainZone).to_owned();
-    let mut choices = vec![(follow_main.clone(), follow_main_name)];
+    let mut choices = vec![SourceChoice::new(&follow_main, follow_main_name)];
     choices.extend(model.zone2_sources());
     let current = model.state.zone2.source.as_ref().map(ToString::to_string);
     let current_name = zone2_source_name(model, language);
@@ -422,7 +427,7 @@ pub(crate) fn zone2_source_row(
     let shown = with_source_icon(ui, current.as_deref(), &current_name);
     let label = RowLabel::with_icon(icons::SOURCE, tr(language, Text::Source));
     let chosen = combo_row(ui, label, "zone2-source", shown, pending, |ui| {
-        source_choices(ui, &choices, current.as_deref())
+        source_choices(ui, language, &choices, current.as_deref())
     });
     if let Some(token) = chosen {
         actions.push(Action::Zone2Source(token));

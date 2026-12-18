@@ -10,7 +10,7 @@ use denon_core::{
     Zone2Settings, ZoneState, is_directly_settable, menu_sound_mode,
 };
 
-use super::action::{Action, ControlId};
+use super::action::{Action, ControlId, is_selectable_source};
 use super::device::DeviceModel;
 use super::hdmi::HdmiSettingKind;
 use super::inputs::{InputValue, source_row};
@@ -519,9 +519,10 @@ fn set_from<T>(before: Option<T>, build: impl FnOnce(T) -> Action) -> Restore {
 }
 
 /// Receivers report some values the encoder never sends (the X3600H's front HDMI socket, IMAX
-/// 70 Hz); a restore to one would only be refused when sent. The encoder's own checks decide.
+/// 70 Hz, its `GAME` source); a restore to one would only be refused when sent. The encoder's own checks decide.
 fn is_sendable_value(action: &Action) -> bool {
     match action {
+        Action::Source(token) | Action::Zone2Source(token) => is_selectable_source(token),
         Action::SetSoundDetail(detail) => detail.is_in_set_range(),
         Action::SetSourceValue {
             value: InputValue::Connector(_, connector),
