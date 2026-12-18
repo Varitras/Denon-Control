@@ -1301,10 +1301,8 @@ impl Actor {
             self.held_volume_limit = None;
         }
         if !is_held {
-            let source_before = self.main_source();
             self.apply(change.clone());
-            self.take_kept_dirac_slot(&change, source_before, now);
-            self.publish_dirac_slot_wait();
+            self.take_kept_dirac_slot(&change);
         }
         if let Some(line) = unrecognised {
             self.publish(Event::UnrecognisedLine(line));
@@ -1326,42 +1324,22 @@ impl Actor {
         }
     }
 
-    fn main_source(&self) -> Option<Source> {
-        self.snapshot.borrow().state.main.source.clone()
-    }
-
     /// The receiver reports a new source's Dirac slot up to 1.6 s after the source, but its list
     /// tells it before. Until that report the list's slot for the current source is shown
     /// whenever it differs: the slot told at the source change, or the old source's when the
     /// list knew none, was then an old one, and a row naming a slot without a filter counts once
     /// the filter loads. After the report none does, as the list may be older than the report.
-    fn take_kept_dirac_slot(
-        &mut self,
-        change: &StateChange,
-        source_before: Option<Source>,
-        now: Instant,
-    ) {
-        match change {
-            StateChange::DiracActiveSlot(_) => {
-                let was_awaited = self.dirac_slot_awaited;
-                self.dirac_slot_from_list = false;
-                self.dirac_slot_awaited = false;
-                self.dirac_slot_query_due = None;
-                self.publish_dirac_slot_wait();
-                if was_awaited {
-                    self.publish(Event::DiracSlotReported);
-                }
-                return;
+    fn take_kept_dirac_slot(&mut self, change: &StateChange) {
+        if matches!(change, StateChange::DiracActiveSlot(_)) {
+            let was_awaited = self.dirac_slot_awaited;
+            self.dirac_slot_from_list = false;
+            self.dirac_slot_awaited = false;
+            self.dirac_slot_query_due = None;
+            self.publish_dirac_slot_wait();
+            if was_awaited {
+                self.publish(Event::DiracSlotReported);
             }
-            StateChange::ZoneSource { .. } => {
-                let source_changed = source_before.is_some() && source_before != self.main_source();
-                if source_changed {
-                    self.dirac_slot_from_list = false;
-                    self.dirac_slot_awaited = true;
-                    self.dirac_slot_query_due = Some(now + DIRAC_SLOT_SETTLE);
-                }
-            }
-            _ => {}
+            return;
         }
         if !self.dirac_slot_awaited {
             return;
@@ -1381,8 +1359,17 @@ impl Actor {
         }
     }
 
-    /// Before the events that end the wait go out, so a subscriber reading the snapshot on them
-    /// sees it ended.
+    /// The slot shown belongs to the source before; the list may know the new one's.
+    fn await_dirac_slot(&mut self, now: Instant) {
+        let kept = self.snapshot.borrow().state.kept_dirac_slot();
+        self.dirac_slot_from_list = kept.is_some();
+        self.dirac_slot_awaited = true;
+        self.dirac_slot_query_due = Some(now + DIRAC_SLOT_SETTLE);
+        self.publish_dirac_slot_wait();
+    }
+
+    /// Before the events that begin or end the wait go out, so a subscriber reading the snapshot
+    /// on them sees it begun or ended.
     fn publish_dirac_slot_wait(&mut self) {
         let can_ask = self
             .encode_for_device(&Command::Query(QueryTarget::DiracSlot))
@@ -1401,11 +1388,13 @@ impl Actor {
         let mut changed = None;
         let mut derived_availability = None;
         let mut preset_switched = false;
+        let mut source_was_known = false;
         self.snapshot.send_if_modified(|snapshot| {
             if let StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) = change {
                 let details = &snapshot.state.device.details;
                 preset_switched = details.contains_key(&DeviceDetailKind::SpeakerPreset);
             }
+            source_was_known = snapshot.state.main.source.is_some();
             let availability_before = snapshot.state.audio.sound_detail_availability.clone();
             changed = snapshot.state.apply(change);
             // The sound mode decides Center Spread on its own; that change is published like
@@ -1474,6 +1463,10 @@ impl Actor {
                     | Changed::DiracSlotFilterLoaded { .. }
                     | Changed::DiracSlotFilterType { .. }
             );
+        // The first report after connecting is no switch.
+        if main_source_changed && source_was_known {
+            self.await_dirac_slot(Instant::now());
+        }
         self.publish(Event::Changed(changed));
         if let Some(availability) = derived_availability {
             self.publish(Event::Changed(Changed::SoundDetailAvailability(
