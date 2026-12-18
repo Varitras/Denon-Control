@@ -8302,6 +8302,33 @@ mod tests {
         assert!(model.take_speaker_setup_reread());
     }
 
+    /// Before the device info read the core can ask neither for the slot nor for the list, so a
+    /// wait taken from the reported slot alone held speaker editing until the next connection.
+    #[test]
+    fn a_source_change_before_the_device_info_locks_no_speaker_editing() {
+        let mut unknown_model = snapshot(ConnectionState::Online, 2);
+        unknown_model.capabilities = None;
+        unknown_model.state.main.source = tv();
+        unknown_model.state.audio.dirac_active_slot = Some(Some(2));
+        let mut model = DeviceModel::from_snapshot("Living room", unknown_model.clone());
+        model.tick(1.0, false);
+        unknown_model.state.main.source = blu_ray();
+        model.resync(unknown_model);
+        assert!(!model.speaker_setup_switching());
+    }
+
+    /// After missed events the snapshot showed the new source, yet the core had its slot already
+    /// and asked for nothing more: a wait derived again held speaker editing until reconnecting.
+    #[test]
+    fn a_resync_after_missed_events_takes_no_dirac_wait_the_core_ended() {
+        let mut model = online_model();
+        model.state.main.source = tv();
+        model.state.audio.dirac_active_slot = Some(Some(2));
+        model.tick(1.0, false);
+        report_source(&mut model, blu_ray());
+        assert!(!model.speaker_setup_switching());
+    }
+
     /// A speaker setup read started while the app's own Dirac slot switch was on its way may
     /// hold the slot before.
     #[test]
