@@ -81,8 +81,8 @@ pub enum UndoPlan {
     /// The values now are those after the change: the actions go out as they are. Empty when
     /// every value is back already; `start_undo` then only marks the entry undone.
     Send(Vec<Action>),
-    /// Some value changed since, or is not known: one line per such change, asked before the
-    /// actions go out.
+    /// Some value changed since, or is not known, or the undo leaves a change as it is: one line
+    /// per such change, asked before the actions go out.
     Ask {
         lines: Vec<String>,
         actions: Vec<Action>,
@@ -335,8 +335,8 @@ impl History {
     /// Compares each change with the receiver's value now: a value only a setup window reads
     /// is read first unless `read_done`, and then counts only if that read answered its list;
     /// a value already back at its before is left out, but for a Dirac slot (see
-    /// `confirmed_by_the_core`); a value changed since or unknown is asked about. The actions
-    /// keep the order the changes were filed in.
+    /// `confirmed_by_the_core`); a value changed since or unknown, and a change the undo leaves
+    /// as it is, are asked about. The actions keep the order the changes were filed in.
     pub fn plan_undo(
         &self,
         id: u64,
@@ -371,7 +371,14 @@ impl History {
         for change in &entry.changes {
             let restore = match &change.restore {
                 Restore::Set(restore) | Restore::Steps(restore) => restore,
-                Restore::Unknown | Restore::NotReversible(_) => continue,
+                Restore::Unknown => {
+                    lines.push(words.left_as_it_is(change, Text::HistoryReasonUnknown));
+                    continue;
+                }
+                Restore::NotReversible(reason) => {
+                    lines.push(words.left_as_it_is(change, *reason));
+                    continue;
+                }
             };
             let list = read_list(&change.key);
             if let Some(list) = list
@@ -858,6 +865,16 @@ impl Words<'_> {
             word(now),
             self.tr(Text::HistoryAfterChange),
             word(change.after.as_ref()),
+        )
+    }
+
+    /// "Level (BD): stays as it is. The previous value is unknown".
+    fn left_as_it_is(&self, change: &Change, reason: Text) -> String {
+        format!(
+            "{}: {}. {}",
+            self.label(&change.key),
+            self.tr(Text::HistoryStaysAsItIs),
+            self.tr(reason),
         )
     }
 

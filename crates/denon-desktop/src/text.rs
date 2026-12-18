@@ -600,6 +600,7 @@ texts! {
     HistoryNow => ("jetzt", "now"),
     HistoryAfterChange => ("nach der Änderung", "after the change"),
     HistoryValueNotKnown => ("unbekannt", "unknown"),
+    HistoryStaysAsItIs => ("bleibt, wie es ist", "stays as it is"),
     History => ("Verlauf", "History"),
     HistoryTitle => ("Verlauf dieser Sitzung", "History of this session"),
     HistoryEmpty => ("Noch keine Änderungen in dieser Sitzung.", "No changes in this session yet."),
