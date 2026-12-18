@@ -343,3 +343,79 @@ async fn a_zone2_volume_waits_behind_a_held_zone2_source() {
     let mute_at = position(&receiver, "Z2MUON");
     assert!(mute_at.is_some_and(|at| at < source_at), "{mute_at:?}");
 }
+
+fn step(zone: Zone, up: bool) -> Command {
+    Command::StepVolume { zone, up }
+}
+
+/// The receiver reports `line` as if turned at the receiver; returns once the snapshot holds it.
+async fn report_volume(
+    receiver: &SimulatedReceiver,
+    handle: &ReceiverHandle,
+    line: &str,
+    zone: Zone,
+    decibels: f32,
+) {
+    let mut events = handle.subscribe();
+    receiver.inject_line(line);
+    let reported = Volume::from_decibels(decibels).expect("volume");
+    loop {
+        let state = handle.snapshot().state;
+        let volume = match zone {
+            Zone::Main => state.main.volume,
+            Zone::Zone2 => state.zone2.volume,
+        };
+        if volume == Some(reported) {
+            return;
+        }
+        events.recv().await.expect("events");
+    }
+}
+
+/// A recall restores the slot's stored volume, which the simulator leaves out, so the test
+/// reports it. A step up approved against the volume before the recall could pass 0 dB.
+#[tokio::test(start_paused = true)]
+async fn a_step_up_after_a_quick_select_recall_does_not_pass_zero_without_loud() {
+    for (zone, before, before_decibels, recalled, up_line) in [
+        (Zone::Main, "MV60", -20.0, "MV80", "MVUP"),
+        (Zone::Zone2, "Z279", -1.0, "Z280", "Z2UP"),
+    ] {
+        let (receiver, handle) = start().await;
+        handle.send(power(Zone::Zone2, true)).await.expect("on");
+        report_volume(&receiver, &handle, before, zone, before_decibels).await;
+        let recall = Command::QuickSelectRecall { zone, slot: 2 };
+        let recall = send_in_background(&handle, recall).await;
+        let stepped = send_in_background(&handle, step(zone, true)).await;
+        recall.await.expect("task").expect("recalled");
+        report_volume(&receiver, &handle, recalled, zone, 0.0).await;
+        let answer = stepped.await.expect("task");
+        assert!(answer.is_err(), "{zone:?}: {answer:?}");
+        assert_eq!(position(&receiver, up_line), None, "{zone:?}");
+    }
+}
+
+/// The volume the receiver reports when the step is due decides, not the one it was asked at.
+#[tokio::test(start_paused = true)]
+async fn a_volume_above_zero_is_refused_at_send_time_without_loud() {
+    for (zone, at_zero, up_line, down_line) in [
+        (Zone::Main, "MV80", "MVUP", "MVDOWN"),
+        (Zone::Zone2, "Z280", "Z2UP", "Z2DOWN"),
+    ] {
+        let (receiver, handle) = start().await;
+        handle.send(power(Zone::Zone2, true)).await.expect("on");
+        report_volume(&receiver, &handle, at_zero, zone, 0.0).await;
+        let up = handle.send(step(zone, true)).await;
+        assert!(up.is_err(), "{zone:?}: {up:?}");
+        assert_eq!(position(&receiver, up_line), None, "{zone:?}");
+        handle.send(step(zone, false)).await.expect("step down");
+        assert!(position(&receiver, down_line).is_some(), "{zone:?}");
+    }
+    let (receiver, handle) = start().await;
+    let loud = Command::SetVolume {
+        zone: Zone::Main,
+        volume: Volume::from_decibels(1.0).expect("volume"),
+    };
+    let set = handle.send(loud).await;
+    assert!(set.is_err(), "{set:?}");
+    assert_eq!(position(&receiver, "MV81"), None);
+}
