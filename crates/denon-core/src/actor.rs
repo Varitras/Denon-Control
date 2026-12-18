@@ -35,7 +35,7 @@ use self::hdmi_round::{HdmiReads, HdmiRound};
 pub use self::overtaking::waits_behind_source;
 use self::overtaking::{Dropping, SwitchedOff, Waiting};
 use self::patience::Patience;
-use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
+use self::pending::{Confirmations, Reply, Resolved, answer};
 pub use self::pending::{
     HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE, SWITCH_ANSWER_DEADLINE, is_asked_about,
 };
@@ -2308,9 +2308,9 @@ impl Actor {
             answer(replies, &Ok(confirmation));
             return self.on_resolved(resolved(item.ticket, true), now);
         }
-        let deadline = confirm_deadline(&item.command);
+        let command = item.command.clone();
         self.confirmations
-            .expect(item.ticket, line.clone(), rule, now, deadline, replies);
+            .expect(item.ticket, line.clone(), command, now, replies);
         let Some(writer) = self.writer.as_mut() else {
             return;
         };

@@ -13,7 +13,7 @@ use super::pending::Confirmations;
 const NO_ZONE: &[Zone] = &[];
 const MAIN: &[Zone] = &[Zone::Main];
 const ZONE_2: &[Zone] = &[Zone::Zone2];
-const EVERY_ZONE: &[Zone] = &[Zone::Main, Zone::Zone2];
+pub(super) const EVERY_ZONE: &[Zone] = &[Zone::Main, Zone::Zone2];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Order {
@@ -243,26 +243,31 @@ fn is_volume(command: &Command) -> bool {
     )
 }
 
-/// Whether a command waiting for the line `expected` may also move the value of `change`, so the
-/// value reported now does not say where the receiver ends up.
-pub(super) fn moves_besides(expected: &StateChange, change: &StateChange) -> bool {
-    match expected {
-        StateChange::ZoneSource { zone, .. } => {
+/// Whether `command`, under way, may also move the value of `change`, which it does not set, so
+/// the value reported now does not say where the receiver ends up.
+pub(super) fn moves_besides(command: &Command, change: &StateChange) -> bool {
+    if let StateChange::ZoneVolume { zone, .. } = change {
+        return moves_volume_besides(command, *zone);
+    }
+    match command {
+        Command::SelectSource { zone, .. } => {
             (*zone == Zone::Main && is_per_source_value(change)) || is_power_of_zone2(*zone, change)
         }
-        StateChange::QuickSelect { zone, .. } => {
-            let is_volume = matches!(change, StateChange::ZoneVolume { zone: moved, .. }
-                if moved == zone);
-            is_volume || (*zone == Zone::Main && is_per_source_value(change))
+        Command::QuickSelectRecall { zone, .. } => {
+            *zone == Zone::Main && is_per_source_value(change)
         }
-        StateChange::SystemPower { .. } => matches!(change, StateChange::ZonePower { .. }),
-        StateChange::ZonePower { .. } => matches!(change, StateChange::SystemPower { .. }),
-        StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) => matches!(
+        Command::SystemPower { .. } => matches!(change, StateChange::ZonePower { .. }),
+        Command::ZonePower { .. } => matches!(change, StateChange::SystemPower { .. }),
+        Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(_)) => matches!(
             change,
             StateChange::SpeakerSetup(_) | StateChange::DiracActiveSlot(_)
         ),
         _ => false,
     }
+}
+
+pub(super) fn moves_volume_besides(command: &Command, zone: Zone) -> bool {
+    matches!(command, Command::QuickSelectRecall { zone: moved, .. } if *moved == zone)
 }
 
 /// The values of `Order::PerSource`, as the receiver reports them.
@@ -475,14 +480,7 @@ mod tests {
         for held in ZONES {
             let mut confirmations = Confirmations::default();
             let now = Instant::now();
-            confirmations.expect(
-                0,
-                String::new(),
-                recall(held).confirmation(),
-                now,
-                std::time::Duration::from_secs(3),
-                Vec::new(),
-            );
+            confirmations.expect(0, String::new(), recall(held), now, Vec::new());
             let waits = |command: &Command| {
                 let mut waiting = Waiting::new(&confirmations, now);
                 assert!(waiting.waits(&select(held)));
@@ -642,7 +640,6 @@ mod tests {
                 .chain(of_the_receiver())
         };
         for (under_way, moved) in cases {
-            let echo = expected(&under_way).unwrap();
             for command in sets() {
                 let Some(value) = expected(&command) else {
                     continue;
@@ -660,7 +657,7 @@ mod tests {
                     *wanted == command || same_zone || system
                 };
                 assert_eq!(
-                    moves_besides(&echo, &value),
+                    moves_besides(&under_way, &value),
                     moved.iter().any(same_value),
                     "{command:?} during {under_way:?}"
                 );
