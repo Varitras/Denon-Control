@@ -8004,6 +8004,35 @@ mod tests {
         assert!(!model.speaker_preset_switching(), "connection lost");
     }
 
+    /// A Dirac slot loads another speaker setup like a preset: a speaker value written while
+    /// the app's own slot switch was on its way could land in either slot's setup.
+    #[test]
+    fn a_speaker_setup_write_waits_for_an_own_dirac_slot_switch() {
+        for [_, after, _] in speaker_setup_changes() {
+            let mut model = online_model();
+            model.state.audio.dirac_active_slot = Some(Some(1));
+            send(&mut model, &Action::Dirac(Some(2)), 1.0);
+            let outcome = model.submit(&after, Origin::Click, 1.5, CLOCK, false);
+            assert!(
+                matches!(outcome, Outcome::Dropped),
+                "{after:?}: {outcome:?}"
+            );
+        }
+    }
+
+    /// A speaker setup read started while the app's own Dirac slot switch was on its way may
+    /// hold the slot before.
+    #[test]
+    fn a_speaker_setup_read_during_an_own_dirac_slot_switch_is_not_current() {
+        use denon_core::SpeakerSetupKind;
+        let mut model = online_model();
+        model.state.audio.dirac_active_slot = Some(Some(1));
+        send(&mut model, &Action::Dirac(Some(2)), 1.0);
+        read_speaker_setup(&mut model, speaker_read());
+        let levels = QueryTarget::SpeakerSetup(SpeakerSetupKind::Levels);
+        assert!(!model.setup_read_current(levels));
+    }
+
     /// With the zone on, a switch not confirmed has nothing to do with standby.
     #[test]
     fn an_unconfirmed_switch_with_the_zone_on_does_not_name_standby() {
