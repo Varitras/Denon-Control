@@ -398,7 +398,8 @@ async fn a_step_up_after_a_quick_select_recall_does_not_pass_zero_without_loud()
         recall.await.expect("task").expect("recalled");
         report_volume(&receiver, &handle, recalled, zone, 0.0).await;
         let answer = stepped.await.expect("task");
-        assert!(answer.is_err(), "{zone:?}: {answer:?}");
+        let unknown = Err(Error::QuietLimit(QuietRefusal::UnknownVolume));
+        assert_eq!(answer, unknown, "{zone:?}");
         assert_eq!(position(&receiver, up_line), None, "{zone:?}");
     }
 }
@@ -414,7 +415,8 @@ async fn a_volume_above_zero_is_refused_at_send_time_without_loud() {
         handle.send(power(Zone::Zone2, true)).await.expect("on");
         report_volume(&receiver, &handle, at_zero, zone, 0.0).await;
         let up = handle.send(step(zone, true)).await;
-        assert!(up.is_err(), "{zone:?}: {up:?}");
+        let from_zero = QuietRefusal::StepWouldPassQuiet { from_decibels: 0.0 };
+        assert_eq!(up, Err(Error::QuietLimit(from_zero)), "{zone:?}");
         assert_eq!(position(&receiver, up_line), None, "{zone:?}");
         // The simulator leaves zone 2 steps unanswered; that the line went out is what counts.
         let down = handle.send(step(zone, false)).await;
