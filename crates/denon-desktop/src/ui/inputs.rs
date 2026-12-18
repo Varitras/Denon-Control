@@ -227,7 +227,10 @@ fn table(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, window:
         let rows = draft.rows().to_vec();
         for row in &rows {
             let label = source_label(row);
-            ui.label(&label);
+            let response = ui.label(&label);
+            if let Some(reason) = row.read_only_reason {
+                response.on_hover_text(tr(language, reason));
+            }
             name_cell(ui, language, draft, row, &label, page);
             for kind in &columns {
                 connector_cell(ui, language, draft, row, &label, *kind, page);

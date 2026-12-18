@@ -304,6 +304,7 @@ texts! {
     InputsSource => ("Quelle", "Source"),
     InputsName => ("Name", "Name"),
     InputsHdmi => ("HDMI", "HDMI"),
+    InputsSourceNotReported => ("Diese Quelle lässt sich bei diesem Receiver-Modell hier nicht ändern", "This source cannot be changed here on this receiver model"),
     InputsHdmiFront => ("HDMI vorn", "HDMI front"),
     InputsDigital => ("Digital", "Digital"),
     InputsAnalog => ("Analog", "Analogue"),
