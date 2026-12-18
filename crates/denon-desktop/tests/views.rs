@@ -60,6 +60,7 @@ use denon_desktop::ui::layout::CARD_WIDTH;
 use denon_desktop::ui::remote;
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::{FAMILY_MEDIUM, Tokens};
+use denon_desktop::ui::widgets::UNKNOWN_VALUE;
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{
     Color32, Context, FontFamily, FontId, Key, Modifiers, PointerButton, Pos2, RawInput, Rect,
@@ -10226,6 +10227,42 @@ fn a_partly_answered_read_shows_the_unanswered_field_greyed_and_not_editable() {
         !name.accesskit_node().is_disabled(),
         "an answered list stays editable"
     );
+}
+
+/// The X3600H reports its game input as `GAME` in use, while the page's table names it `GAME1`:
+/// the `GAME1` row has no reported usage and showed an empty box, which reads as "not shown".
+#[test]
+fn a_page_source_without_reported_usage_shows_unknown_not_unchecked() {
+    let mut model = with_inputs(true);
+    let reported_game = model.state.sources["AUX2"].clone();
+    model
+        .state
+        .sources
+        .insert("GAME".to_owned(), reported_game);
+    let Some(InputSetupDetails::Read(mut read)) = model.input_setup().cloned() else {
+        panic!("a test model with a read");
+    };
+    let page = read.page.as_mut().expect("a page");
+    let game1 = InputPageSource {
+        source: Source::Known(KnownSource::Game1),
+        default_name: Some(KnownSource::Game1.token().to_owned()),
+        ..page.sources[0].clone()
+    };
+    page.sources.push(game1);
+    let number = model.start_input_setup_read();
+    model.answer_input_setup_read(number, InputSetupDetails::Read(read));
+    let mut harness = harness(vec![model], WIDE);
+    open_inputs(&mut harness);
+    let show_label = field(KnownSource::Game1.token(), Text::InputsShow);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::CheckBox, &show_label)
+            .is_none(),
+        "no box that reads as unchecked"
+    );
+    let show = harness.get_by_label(&show_label);
+    assert_eq!(show.accesskit_node().value().as_deref(), Some(UNKNOWN_VALUE));
+    assert!(show.accesskit_node().is_disabled(), "not editable");
 }
 
 /// After a reconnect the read left the names unanswered: the typed name was dropped as "changed
