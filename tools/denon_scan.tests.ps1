@@ -386,8 +386,18 @@ $FakeReceiver = {
     foreach ($listener in $listeners.Values) { $listener.Stop() }
 }
 
+# Services the fake is given no pages for answer 404 at once. Windows takes two
+# seconds to refuse a connection, so only a scan that asks for closed ports
+# pays for them.
+$HttpServicePorts = @(8080, 60006, 8090, 11080, 10443)
+
 function Invoke-FakeScan([hashtable]$Telnet, [hashtable]$Http, [int]$ChangeAfter = 0,
-    [string]$Path = (Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid()))) {
+    [string]$Path = (Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid())),
+    [switch]$OtherPortsClosed) {
+    if (-not $OtherPortsClosed) {
+        $Http = $Http.Clone()
+        foreach ($port in $HttpServicePorts) { if (-not $Http.ContainsKey($port)) { $Http[$port] = @{} } }
+    }
     $received = [hashtable]::Synchronized(@{ telnet = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)); http = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)) })
     $stop = [ref]$false
     $shell = [PowerShell]::Create()
@@ -415,6 +425,9 @@ function Invoke-FakeScan([hashtable]$Telnet, [hashtable]$Http, [int]$ChangeAfter
         $shell.Dispose()
         Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue
     }
+    # An answer no query fetches would leave its check without anything to check.
+    $unasked = @($Telnet.Keys | Where-Object { @($received['telnet']) -notcontains $_ })
+    Assert-True ($report.stopped -or $unasked.Count -eq 0) "every answer of the fake is asked for: $($unasked -join ', ')"
     # Web Control ports are mapped back to their real numbers for the checks.
     $requests = @($received['http'] | ForEach-Object {
             $_ -replace "^$($ports['http11080']) ", '11080 ' -replace "^$($ports['http10443']) ", '10443 ' -replace "^$($ports['http8080']) ", '8080 '
@@ -441,7 +454,7 @@ foreach ($type in $OldGlobalsPages) { $oldWeb["GET /ajax/globals/get_config?type
 $oldWeb['GET /ajax/globals/get_config?type=3'] = @(200, '<FriendlyName>Synthetic Lounge</FriendlyName>')
 $port8080 = @{ 'GET /goform/Deviceinfo.xml' = @(200, '<Device_Info><ModelName>AVR-X9999H</ModelName><MacAddress>0A1B2C3D4E5F</MacAddress></Device_Info>'); 'POST /goform/AppCommand.xml' = @(200, '<rx><cmd><zone1>ON</zone1></cmd></rx>') }
 
-$old = Invoke-FakeScan $telnetAnswers @{ 8080 = $port8080; 10443 = $oldWeb }
+$old = Invoke-FakeScan $telnetAnswers @{ 8080 = $port8080; 10443 = $oldWeb } -OtherPortsClosed
 Assert-True (Test-ValidJson $old.Text) 'an older receiver gives a valid file'
 Assert-True ($null -eq $old.Report.stopped) "an older receiver is scanned to the end: $($old.Report.stopped)"
 Assert-True ($old.Report.web_control.generation -eq 'old') "the older Web Control is found: $($old.Report.web_control.generation)"
@@ -461,13 +474,18 @@ foreach ($secret in @('Synthetic', '0A1B2C3D4E5F', '127.0.0.1')) {
 }
 Assert-True ($old.Text.Contains('AVR-X9999H') -and $old.Text.Contains('SSFUNTV')) 'the model and the source codes are in the file'
 Assert-True ($old.Text.Contains('"part": "heos"')) 'a receiver without HEOS is noted, not a stop'
+Assert-True ([regex]::Matches($old.Text, '"status": "no answer"').Count -ge 3) 'services behind closed ports are noted, not a stop'
 
+# The scan above asked every query; the others need the answered ones and
+# enough more to notice a stop in between.
+$TelnetQueries = @($TelnetQueries | Select-Object -First 40) + @('SSFUN ?', 'NSFRN ?', 'Z2NAME ?', 'Z3NAME ?',
+    'PCDLSSL1NAMESP1 ?', 'SSINFINA ?')
 $newWeb = @{ 'GET /ajax/globals/get_config?type=4' = @(200, '<ZonePower/>') }
 $newScan = Invoke-FakeScan $telnetAnswers @{ 11080 = $newWeb }
 $newPages = @($newScan.Http | Where-Object { $_ -like '11080 GET /ajax/*' }).Count
 $expected = 1 + (@($NewWebControlPages.Values | ForEach-Object { $_ }) | Measure-Object).Count
 Assert-True ($newScan.Report.web_control.generation -eq 'new' -and $newPages -eq $expected) "a newer receiver gets its page list, unknown pages answered 404 go on: $newPages of $expected"
-Assert-True ($null -eq $newScan.Report.stopped) "a newer receiver without 8080 is scanned to the end: $($newScan.Report.stopped)"
+Assert-True ($null -eq $newScan.Report.stopped) "a newer receiver with nothing on 8080 is scanned to the end: $($newScan.Report.stopped)"
 
 # Every checkpoint is a file someone may share: none may hold a given name,
 # even when the rename page failed and no other page taught it.
