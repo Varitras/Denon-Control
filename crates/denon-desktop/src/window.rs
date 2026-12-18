@@ -100,16 +100,17 @@ fn screen_left_on(saved: SavedWindow, screens: &[Screen]) -> Option<Screen> {
 /// Where the window opens: on the screen a saved window was left on while that screen is
 /// there, else on `primary`. Windows creates the window on the primary screen and the window
 /// library converts the position with that screen's scale, so the position is given in its
-/// points. Without a known primary screen a saved window opens as it was saved, an unsaved one
-/// where the system puts it.
+/// points. Without a known primary screen a saved window opens at its corner in the points of
+/// the screen it was saved on, an unsaved one where the system puts it.
 pub fn opening_placement(
     saved: Option<SavedWindow>,
     screens: &[Screen],
     primary: Option<Screen>,
 ) -> Option<Placement> {
     let Some(primary) = primary else {
-        return saved.map(|saved| restored_placement(saved, None));
+        return saved.map(|saved| restored_placement(in_saved_points(saved), None));
     };
+    let saved = saved.map(|saved| in_pixels(saved, primary.scale));
     let screen = saved
         .and_then(|saved| screen_left_on(saved, screens))
         .unwrap_or(primary);
@@ -135,6 +136,29 @@ fn in_points(saved: SavedWindow, scale: f32) -> SavedWindow {
     }
 }
 
+/// The saved corner in pixels. Older settings hold it in points, which the window library
+/// converted with the primary screen's scale, `primary_scale`.
+fn in_pixels(saved: SavedWindow, primary_scale: f32) -> SavedWindow {
+    if saved.pixels_per_point.is_some() {
+        return saved;
+    }
+    SavedWindow {
+        x: saved.x.map(|x| x * primary_scale),
+        y: saved.y.map(|y| y * primary_scale),
+        pixels_per_point: Some(primary_scale),
+        ..saved
+    }
+}
+
+/// The saved corner in the points of the screen it was saved on: without a list of screens
+/// (X11) the window library converts the position with that screen's scale again.
+fn in_saved_points(saved: SavedWindow) -> SavedWindow {
+    match saved.pixels_per_point {
+        Some(scale) => in_points(saved, scale),
+        None => saved,
+    }
+}
+
 /// What to remember of the window after this frame. A maximized window keeps the size it had
 /// before, a minimized one changes nothing; `zoom` is taken out, so the size fits the screen
 /// whatever zoom the app shows. The corner is kept in pixels, the size in the screen's points.
@@ -156,16 +180,26 @@ pub fn remembered_window(
             ..before
         });
     }
-    let corner = info
-        .outer_rect
-        .zip(info.native_pixels_per_point)
-        .map(|(outer, scale)| outer.min * zoom * scale);
+    let size = content * zoom;
+    let Some((outer, scale)) = info.outer_rect.zip(info.native_pixels_per_point) else {
+        // The last known corner stays, in the unit it was saved in.
+        return Some(SavedWindow {
+            x: previous.and_then(|before| before.x),
+            y: previous.and_then(|before| before.y),
+            width: size.x,
+            height: size.y,
+            maximized: false,
+            pixels_per_point: previous.and_then(|before| before.pixels_per_point),
+        });
+    };
+    let corner = outer.min * zoom * scale;
     Some(SavedWindow {
-        x: corner.map_or(previous.and_then(|before| before.x), |at| Some(at.x)),
-        y: corner.map_or(previous.and_then(|before| before.y), |at| Some(at.y)),
-        width: content.x * zoom,
-        height: content.y * zoom,
+        x: Some(corner.x),
+        y: Some(corner.y),
+        width: size.x,
+        height: size.y,
         maximized: false,
+        pixels_per_point: Some(scale),
     })
 }
 
@@ -343,6 +377,7 @@ mod tests {
 
     const WORK_AREA: Rect = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1040.0));
 
+    /// A corner saved in pixels on a screen without scaling.
     fn saved(x: f32, y: f32, width: f32, height: f32) -> SavedWindow {
         SavedWindow {
             x: Some(x),
@@ -350,6 +385,7 @@ mod tests {
             width,
             height,
             maximized: false,
+            pixels_per_point: Some(1.0),
         }
     }
 
@@ -563,6 +599,7 @@ mod tests {
                 width: 1000.0,
                 height: 750.0,
                 maximized: false,
+                pixels_per_point: Some(1.0),
             })
         );
     }

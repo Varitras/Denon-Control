@@ -112,6 +112,10 @@ pub struct SavedWindow {
     pub height: f32,
     #[serde(default)]
     pub maximized: bool,
+    /// The screen's pixels per point when the corner was saved. Missing in settings written
+    /// before the corner was kept in pixels: those hold it in points under the same keys.
+    #[serde(default)]
+    pub pixels_per_point: Option<f32>,
 }
 
 /// A missing or unreadable state file is not an error: the window starts with defaults.
@@ -272,6 +276,7 @@ mod tests {
                 width: 900.0,
                 height: 600.0,
                 maximized: true,
+                pixels_per_point: Some(1.5),
             }),
         };
         store_changes(folder.path(), &DesktopState::default(), &state).expect("save");
