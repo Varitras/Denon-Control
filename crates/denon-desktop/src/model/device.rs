@@ -286,10 +286,11 @@ pub struct DeviceModel {
     speaker_setup_reread: bool,
     /// The number of speaker setup reads started; see `start_speaker_setup_read`.
     speaker_setup_reads: u64,
-    /// The number of speaker preset switches the receiver reported.
-    preset_switches: u64,
-    /// `preset_switches` when the last speaker setup read started, and whether a preset switch
-    /// was on its way then; see `setup_read_current`.
+    /// The number of speaker preset and Dirac slot switches the receiver reported: each loads
+    /// another speaker setup.
+    speaker_setup_switches: u64,
+    /// `speaker_setup_switches` when the last speaker setup read started, and whether a preset
+    /// switch was on its way then; see `setup_read_current`.
     speaker_read_switches: u64,
     speaker_read_during_switch: bool,
     /// The overview window's reads; nothing is read while it is closed.
@@ -371,7 +372,7 @@ impl DeviceModel {
             input_setup_reread: false,
             speaker_setup_reread: false,
             speaker_setup_reads: 0,
-            preset_switches: 0,
+            speaker_setup_switches: 0,
             speaker_read_switches: 0,
             speaker_read_during_switch: false,
             setup_overview: SetupOverview::default(),
@@ -444,8 +445,13 @@ impl DeviceModel {
     /// the change, so the model re-reads instead of repeating the core's rules.
     pub fn apply(&mut self, event: &Event, snapshot: impl FnOnce() -> Snapshot) {
         if let Event::Changed(Changed::DeviceDetail(DeviceDetail::SpeakerPreset(_))) = event {
-            self.note_preset_switch();
+            let preset_known = self.speaker_preset().is_some();
+            self.note_speaker_setup_switch(preset_known);
             self.own_switches.remove(&SPEAKER_PRESET);
+        }
+        if let Event::Changed(Changed::DiracActiveSlot(_)) = event {
+            let slot_known = self.dirac_slot().is_some();
+            self.note_speaker_setup_switch(slot_known);
         }
         // Before the state is read again: that may already hold a later source change.
         if let Event::Changed(Changed::DiracActiveSlot(_)) = event
@@ -522,19 +528,15 @@ impl DeviceModel {
         }
     }
 
-    /// A preset switch loads another speaker configuration, so a setup read before (its present
-    /// speakers and unit come from the Web Control page) is read again, and no undo compares
-    /// against it any more. The first report after connecting is no switch.
-    fn note_preset_switch(&mut self) {
-        let preset_known = self
-            .state
-            .device
-            .details
-            .contains_key(&DeviceDetailKind::SpeakerPreset);
-        if !preset_known {
+    /// A preset or Dirac slot switch loads another speaker configuration, so a setup read before
+    /// (its present speakers and unit come from the Web Control page) is read again, and no undo
+    /// compares against it any more. The first report after connecting, of a value not
+    /// `known_before`, is no switch.
+    fn note_speaker_setup_switch(&mut self, known_before: bool) {
+        if !known_before {
             return;
         }
-        self.preset_switches += 1;
+        self.speaker_setup_switches += 1;
         if self.speaker_setup_details.is_some() {
             self.speaker_setup_reread = true;
         }
@@ -608,7 +610,7 @@ impl DeviceModel {
 
     /// Starts a speaker setup read; returns its number. Its answer replaces the details.
     pub fn start_speaker_setup_read(&mut self) -> u64 {
-        self.speaker_read_switches = self.preset_switches;
+        self.speaker_read_switches = self.speaker_setup_switches;
         self.speaker_read_during_switch = self.speaker_preset_switching();
         self.speaker_setup_reads += 1;
         self.speaker_setup_details = Some(SpeakerSetupDetails::Reading);
@@ -626,6 +628,11 @@ impl DeviceModel {
     /// The unit of the distances, from the last speaker setup read.
     pub fn distance_unit(&self) -> Option<DistanceUnit> {
         self.speaker_layout().map(|layout| layout.unit)
+    }
+
+    /// The active Dirac slot, `Some(None)` for off; `None` before it reported.
+    pub fn dirac_slot(&self) -> Option<Option<u8>> {
+        self.state.audio.dirac_active_slot
     }
 
     /// The source the main zone plays; `None` before it reported.
@@ -682,7 +689,7 @@ impl DeviceModel {
         if !matches!(list, QueryTarget::SpeakerSetup(_)) {
             return true;
         }
-        let switched_since = self.speaker_read_switches != self.preset_switches;
+        let switched_since = self.speaker_read_switches != self.speaker_setup_switches;
         !switched_since && !self.speaker_read_during_switch
     }
 
@@ -1359,7 +1366,13 @@ impl DeviceModel {
             return false;
         };
         undo_now(self, key) != *value
-            || other_speaker_setup(self, key, decided.speaker_preset, decided.distance_unit)
+            || other_speaker_setup(
+                self,
+                key,
+                decided.speaker_preset,
+                decided.dirac_slot,
+                decided.distance_unit,
+            )
             || other_source(self, key, decided.source.as_ref())
     }
 
@@ -1799,6 +1812,7 @@ impl DeviceModel {
         let key = group_key(action);
         let is_distance = matches!(action, Action::SpeakerDistance { .. });
         let distance_unit = self.distance_unit().filter(|_| is_distance);
+        let dirac_slot = self.dirac_slot().filter(|_| is_speaker_setup(&key));
         let source = self.main_source().filter(|_| kept_per_source(&key));
         let is_unknown = value_moves || !is_up_to_date(self, &key);
         let (before, restore) = match self.value_before_own_write(origin, action) {
@@ -1821,6 +1835,7 @@ impl DeviceModel {
             after: None,
             distance_unit,
             speaker_preset: self.speaker_preset(),
+            dirac_slot,
             source,
         };
         Recording {
@@ -2016,6 +2031,7 @@ impl DeviceModel {
                     after: kept,
                     distance_unit: None,
                     speaker_preset: None,
+                    dirac_slot: None,
                     source: None,
                 },
             );
@@ -2044,6 +2060,7 @@ impl DeviceModel {
                 after: Some(Reported::SourceValue(value)),
                 distance_unit: None,
                 speaker_preset: None,
+                dirac_slot: None,
                 source: None,
             };
             self.history.add_moved(awaited.entry, change);
@@ -5135,7 +5152,8 @@ mod tests {
         assert_eq!(entries(&model)[0].changes[0].before, None);
     }
 
-    const OTHER_SPEAKER_SETUP: &str = "Another speaker preset or distance unit is active now";
+    const OTHER_SPEAKER_SETUP: &str =
+        "Another speaker preset, Dirac slot or distance unit is active now";
 
     /// Each kind of speaker setup change as the value before it, the value after it and another
     /// value, all of the same control.
@@ -5908,6 +5926,7 @@ mod tests {
             after: sent_value(&level(3)),
             distance_unit: None,
             speaker_preset: None,
+            dirac_slot: None,
             source: None,
         };
         assert_eq!(change.restore, Restore::Set(vec![level(0)]));

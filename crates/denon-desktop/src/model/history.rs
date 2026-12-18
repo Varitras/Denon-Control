@@ -45,6 +45,9 @@ pub struct Change {
     /// The speaker preset active when the change was filed: each preset holds its own speaker
     /// setup, so an undo must not write into another one.
     pub speaker_preset: Option<SpeakerPreset>,
+    /// The Dirac slot active when a speaker setup value was changed, `Some(None)` for off: the
+    /// receiver reports and sets the speaker setup of the active filter.
+    pub dirac_slot: Option<Option<u8>>,
     /// The main zone's source when a value kept per source (`kept_per_source`) was changed: an
     /// undo must not write into another source's.
     pub source: Option<Source>,
@@ -97,6 +100,7 @@ pub struct DecidedValues {
     pub values: Vec<(GroupKey, Option<Reported>)>,
     pub speaker_preset: Option<SpeakerPreset>,
     pub distance_unit: Option<DistanceUnit>,
+    pub dirac_slot: Option<Option<u8>>,
     pub source: Option<Source>,
 }
 
@@ -347,7 +351,7 @@ impl History {
             return UndoPlan::Blocked(reason);
         }
         // The preset is known without a read, so a read it would refuse anyway is not started.
-        if on_other_speaker_preset(entry, model) {
+        if on_other_preset_or_filter(entry, model) {
             return UndoPlan::Blocked(Text::HistoryReasonOtherSpeakerSetup);
         }
         if on_other_source(entry, model) {
@@ -421,6 +425,7 @@ impl History {
             values,
             speaker_preset: model.speaker_preset(),
             distance_unit: model.distance_unit(),
+            dirac_slot: model.dirac_slot(),
             source: model.main_source(),
         }
     }
@@ -487,17 +492,20 @@ pub fn is_up_to_date(model: &DeviceModel, key: &GroupKey) -> bool {
     read_list(key).is_none_or(|list| model.setup_list_answered(list))
 }
 
-/// Whether a speaker setup value of `key`, known while `preset` was active and its distances
-/// were in `distance_unit`, belongs to another setup now: another preset holds another
-/// calibration, and a distance's raw number means another length in another unit. Two unknown
-/// presets are a receiver without presets.
+/// Whether a speaker setup value of `key`, known while `preset` and Dirac slot `dirac_slot`
+/// were active and its distances were in `distance_unit`, belongs to another setup now: another
+/// preset or filter holds another calibration, and a distance's raw number means another length
+/// in another unit. Two unknown presets are a receiver without presets.
 pub fn other_speaker_setup(
     model: &DeviceModel,
     key: &GroupKey,
     preset: Option<SpeakerPreset>,
+    dirac_slot: Option<Option<u8>>,
     distance_unit: Option<DistanceUnit>,
 ) -> bool {
-    other_speaker_preset(model, key, preset) || other_distance_unit(model, key, distance_unit)
+    other_speaker_preset(model, key, preset)
+        || other_dirac_filter(model, key, dirac_slot)
+        || other_distance_unit(model, key, distance_unit)
 }
 
 /// A preset unknown when the change was filed and known now blocks too: nothing tells that it
@@ -514,6 +522,11 @@ fn other_speaker_preset(
 /// slot the receiver keeps per source and preset.
 fn kept_per_speaker_preset(key: &GroupKey) -> bool {
     is_speaker_setup(key) || *key == GroupKey::Control(ControlId::Dirac)
+}
+
+/// Like the preset, a slot unknown then and known now blocks.
+fn other_dirac_filter(model: &DeviceModel, key: &GroupKey, slot: Option<Option<u8>>) -> bool {
+    is_speaker_setup(key) && model.dirac_slot() != slot
 }
 
 /// Whether `key` is a value each speaker preset holds its own of.
@@ -576,12 +589,17 @@ fn restores_source_of_zone2_not_on(entry: &Entry, model: &DeviceModel) -> bool {
     restores_zone2_source && !model.takes_zone2_source()
 }
 
-fn on_other_speaker_preset(entry: &Entry, model: &DeviceModel) -> bool {
+/// Whether a change of the entry belongs to another speaker preset or Dirac filter now; both
+/// are known without a read.
+fn on_other_preset_or_filter(entry: &Entry, model: &DeviceModel) -> bool {
     entry
         .changes
         .iter()
         .filter(|change| is_reversible(&change.restore))
-        .any(|change| other_speaker_preset(model, &change.key, change.speaker_preset))
+        .any(|change| {
+            other_speaker_preset(model, &change.key, change.speaker_preset)
+                || other_dirac_filter(model, &change.key, change.dirac_slot)
+        })
 }
 
 /// Whether Ctrl+Z means a change with `restore`. One without a known value before is not passed
@@ -667,12 +685,15 @@ fn read_for(list: QueryTarget) -> UndoRead {
 
 /// Whether `newer` continues `kept`: the same control, for a value kept per source the same
 /// source, for a value kept per speaker preset the same preset, and for a distance the same
-/// unit. A switch between them would leave one entry no undo can write back.
+/// unit, and for a speaker setup value the same Dirac filter. A switch between them would leave
+/// one entry no undo can write back.
 fn same_group(kept: &Change, newer: &Change) -> bool {
     let key = &kept.key;
     let same_source = !kept_per_source(key) || kept.source == newer.source;
     let same_preset = !kept_per_speaker_preset(key) || kept.speaker_preset == newer.speaker_preset;
-    *key == newer.key && same_source && same_preset && kept.distance_unit == newer.distance_unit
+    let same_setup =
+        kept.distance_unit == newer.distance_unit && kept.dirac_slot == newer.dirac_slot;
+    *key == newer.key && same_source && same_preset && same_setup
 }
 
 /// The first change's way back stays (its before is the group's before); steps add up.
@@ -803,7 +824,7 @@ impl Words<'_> {
     }
 
     /// The row tells what the undo's plan refuses as far as it is known before the read: the
-    /// preset is always reported, the distance unit only by the last speaker setup read still
+    /// preset and the Dirac slot are always reported, the distance unit only by the last speaker setup read still
     /// kept.
     fn speaker_setup_blocker(&self, entry: &Entry) -> Option<Text> {
         let unit_known = self.model.distance_unit().is_some();
@@ -812,7 +833,7 @@ impl Words<'_> {
             .iter()
             .filter(|change| is_reversible(&change.restore))
             .any(|change| other_distance_unit(self.model, &change.key, change.distance_unit));
-        let other = on_other_speaker_preset(entry, self.model) || (unit_known && other_unit);
+        let other = on_other_preset_or_filter(entry, self.model) || (unit_known && other_unit);
         other.then_some(Text::HistoryReasonOtherSpeakerSetup)
     }
 
@@ -1061,6 +1082,7 @@ mod tests {
             after: Some(Reported::Volume(volume(after))),
             distance_unit: None,
             speaker_preset: None,
+            dirac_slot: None,
             source: None,
         }
     }
@@ -1081,6 +1103,7 @@ mod tests {
             after: Some(Reported::Flag(muted)),
             distance_unit: None,
             speaker_preset: None,
+            dirac_slot: None,
             source: None,
         }
     }
@@ -1102,6 +1125,7 @@ mod tests {
             after: Some(Reported::Level(level(0.5))),
             distance_unit: None,
             speaker_preset: None,
+            dirac_slot: None,
             source: None,
         }
     }
