@@ -365,7 +365,7 @@ Remove-Item -LiteralPath $existing
 $refusedPath = Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid())
 [void](Invoke-Scan '127.0.0.1' $refusedPath 6>$null)
 Assert-True (-not (Test-Path -LiteralPath $refusedPath)) 'a scan without a Telnet connection writes no file'
-Assert-True (@(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter '*.partial' | Where-Object { $_.Name -like 'denon_scan_test_*' }).Count -eq 0) 'no temporary file is left behind'
+Assert-True (@(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter ([IO.Path]::GetFileName($refusedPath) + '*')).Count -eq 0) 'no temporary file is left behind'
 
 # A receiver that never stops talking still ends each read.
 $TelnetQuietMs = 400

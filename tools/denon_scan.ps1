@@ -7,16 +7,20 @@ one JSON file, to help support a model the project has no access to.
 Asks the receiver over Telnet (port 23), its HTTP interface (8080), the
 Web Control setup pages (11080 or 10443), the UPnP description (60006),
 HEOS (1255) and Dirac Live (8090). Only reads: every Telnet line ends in
-"?", HTTP only fetches pages and asks "Get" commands, and of the setup
-pages only those the receiver's own web page offers are fetched.
+"?" and HTTP only fetches pages and asks "Get" commands. Of the setup
+pages, the older Web Control (10443) is asked only for those its own
+menus offer; the newer one (11080) for a fixed list of setup pages,
+without diagnostics, firmware and the print pages.
 
-Serial numbers, network addresses and the names you gave the receiver,
-its zones and sources are replaced with [redacted]. Look through the file
-before you share it.
+Serial numbers, network addresses, HEOS player numbers and the names you
+gave the receiver, its zones, sources and Dirac filters are replaced with
+[redacted] or a placeholder. Look through the file before you share it.
 
 Close Denon Control and other control apps first: some receivers accept
-only one Telnet connection. The scan stops when someone operates the
-receiver (power, source, volume, mute) and keeps what it read so far.
+only one Telnet connection. The scan stops when someone switches the
+receiver or a zone on or off, or changes the main zone's source, volume
+or mute, and keeps what it read so far. It never replaces an existing
+file.
 
 Runs on the PowerShell that comes with Windows (5.1) and on PowerShell 7,
 also on Linux. denon_scan.tests.ps1 checks it offline.
@@ -108,13 +112,15 @@ $WebControlProbe = '/ajax/globals/get_config?type=4'
 # The newer Web Control: the pages an AVC-X3800H answered, without the
 # diagnostics, firmware, usage data, lock, quick select, save/load and the
 # "All settings" print pages.
+# The inputs come first: a stopped scan has then learnt the given source names
+# before other pages repeat them.
 $NewWebControlPages = [ordered]@{
+    inputs   = @(1, 2, 3, 4, 5, 6)
     audio    = @(1, 3, 4, 5, 7, 9, 10, 11, 14)
     control  = @(1, 2, 4, 5, 7, 8, 9, 10)
     general  = @(1, 2, 3, 4, 6, 8, 10, 12, 17, 19, 23)
     globals  = @(2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13)
     info     = @(1, 2, 3)
-    inputs   = @(1, 2, 3, 4, 5, 6)
     network  = @(1, 2, 4, 5, 6, 9, 10, 11, 12, 13)
     option   = @(1, 2, 4, 7, 8, 9, 10, 11, 12)
     speakers = @(1, 4, 5, 6, 7, 8, 10, 11, 12, 13, 15, 16, 17, 18, 24)
@@ -122,7 +128,7 @@ $NewWebControlPages = [ordered]@{
 }
 # The older Web Control hangs on a page type it does not know, so only the
 # areas' own menus decide; these entries are never read, offered or not.
-$OldWebControlAreas = @('audio', 'video', 'inputs', 'speakers', 'network', 'general')
+$OldWebControlAreas = @('inputs', 'audio', 'video', 'speakers', 'network', 'general')
 $OldSkippedEntries = @('QuickSelectNames', 'QuickSelectOptions', 'Firmware', 'UsageData', 'SetupLock', 'SaveLoad',
     'Reset', 'Diagnostics', 'RemoteID', 'CrestronConnected')
 # Measured on an AVR-X3600H; globals has no menu page of its own.
@@ -141,6 +147,12 @@ $HeosPlayerCommands = @('get_player_info', 'get_play_state', 'get_volume', 'get_
 $TelnetQuietMs = 400
 $TelnetSilentMs = 1500
 $TelnetGapMs = 100
+# A receiver that keeps talking still ends each read; the stop check follows it.
+$TelnetMaxMs = 5000
+$TelnetMaxLines = 2000
+# HEOS may answer "command under process" first; more than this is no answer.
+$HeosMaxProgress = 10
+$HttpMaxBytes = 16MB
 $HttpTimeoutSeconds = 10
 $WebControlTimeoutSeconds = 30
 $HeosTimeoutMs = 10000
@@ -211,7 +223,8 @@ function Read-TelnetLines($Telnet, [int]$QuietMs, [int]$SilentMs) {
         }
         $quietEnough = $null -ne $lastLine -and ($clock.ElapsedMilliseconds - $lastLine) -ge $QuietMs
         $silentEnough = $null -eq $lastLine -and $clock.ElapsedMilliseconds -ge $SilentMs
-        if ($quietEnough -or $silentEnough) { return , $lines.ToArray() }
+        $tooLong = $clock.ElapsedMilliseconds -ge $TelnetMaxMs -or $lines.Count -ge $TelnetMaxLines
+        if ($quietEnough -or $silentEnough -or $tooLong) { return , $lines.ToArray() }
         Start-Sleep -Milliseconds 20
     }
 }
@@ -235,6 +248,7 @@ function New-HttpClient([int]$TimeoutSeconds) {
     $handler.ServerCertificateCustomValidationCallback = [System.Net.Http.HttpClientHandler]::DangerousAcceptAnyServerCertificateValidator
     $client = New-Object System.Net.Http.HttpClient $handler
     $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
+    $client.MaxResponseContentBufferSize = $HttpMaxBytes
     # The receiver does not answer "100 Continue"; waiting for it only delays.
     $client.DefaultRequestHeaders.ExpectContinue = $false
     return $client
@@ -320,7 +334,7 @@ function Get-OfferedPages([string]$MenuXml, $ConfigTable) {
 # Elements whose whole content goes; the case is the receiver's own.
 $SensitiveElements = @('FriendlyName', 'friendlyName', 'CurrentName', 'SSID', 'MacAddress', 'Ethernet', 'WiFi',
     'Rename', 'Auto', 'Name', 'SourceName', 'ZoneName', 'Url', 'Path', 'serialNumber', 'UDN', 'DeviceID', 'lanMac',
-    'wlanMac', 'IpAddress')
+    'wlanMac', 'IpAddress', 'Dirac')
 # Answers that are names and nothing else: every text in them goes.
 $NameOnlyAnswers = @('AppCommand GetZoneName', 'AppCommand GetRenameSource', 'globals 6')
 # Telnet lines that carry a name or the time zone after the command.
@@ -405,7 +419,7 @@ function Get-SharedValues($Entries, [string]$Target) {
 function Protect-Text([string]$Text, [string]$Kind, [string[]]$SharedValues) {
     if (-not $Text) { return $Text }
     if ($Kind -eq 'names') {
-        $Text = [regex]::Replace($Text, '>([^<]*\S[^<]*)<', ">$Redacted<")
+        $Text = [regex]::Replace($Text, '>[^<]*[^<\s][^<]*<', ">$Redacted<")
     }
     if ($Kind -in 'xml', 'names') {
         foreach ($element in $SensitiveElements) {
@@ -439,15 +453,46 @@ function Get-AnswerKind($Entry) {
     return 'xml'
 }
 
+# HEOS numbers each player and group for good; one file gets its own
+# numbering, the same id the same placeholder throughout.
+function Get-HeosIdMap($Entries) {
+    $map = [ordered]@{}
+    foreach ($entry in $Entries) {
+        if ($entry.part -ne 'heos') { continue }
+        $text = "$($entry.request) $($entry['answer'])"
+        foreach ($match in [regex]::Matches($text, '(pid|gid)(?:"\s*:\s*"?|=)(-?\d+)')) {
+            $id = $match.Groups[2].Value
+            if ($map.Contains($id)) { continue }
+            $kind = if ($match.Groups[1].Value -eq 'pid') { 'player' } else { 'group' }
+            $map[$id] = "$kind-$(@($map.Values | Where-Object { $_ -like "$kind-*" }).Count + 1)"
+        }
+    }
+    return $map
+}
+
+function Protect-HeosIds([string]$Text, $IdMap) {
+    if (-not $Text) { return $Text }
+    foreach ($id in $IdMap.Keys) {
+        $Text = [regex]::Replace($Text, '(?<![\w-])' + [regex]::Escape($id) + '(?!\d)', $IdMap[$id])
+    }
+    # A number became a word: quoted, so the answer stays valid JSON.
+    return [regex]::Replace($Text, '("(?:pid|gid)"\s*:\s*)((?:player|group)-\d+)', '$1"$2"')
+}
+
 # One owner for redaction: every text of every entry passes here.
 function Protect-Entries($Entries, [string]$Target) {
     $shared = Get-SharedValues $Entries $Target
+    $heosIds = Get-HeosIdMap $Entries
     $protected = @()
     foreach ($entry in $Entries) {
         $copy = [ordered]@{}
         foreach ($field in $entry.Keys) { $copy[$field] = $entry[$field] }
         if ($copy.Contains('request')) { $copy.request = Protect-Text ([string]$copy.request) 'plain' $shared }
         if ($copy.Contains('answer')) { $copy.answer = Protect-Text ([string]$copy.answer) (Get-AnswerKind $entry) $shared }
+        if ($entry.part -eq 'heos') {
+            $copy.request = Protect-HeosIds $copy.request $heosIds
+            if ($copy.Contains('answer')) { $copy.answer = Protect-HeosIds $copy.answer $heosIds }
+        }
         if ($copy.Contains('lines')) {
             $copy.lines = @($copy.lines | ForEach-Object { Protect-Text ([string]$_) 'telnet' $shared })
         }
@@ -518,10 +563,16 @@ function Save-Report($Report, [string]$Path, [string]$Target) {
     }
     $text = ConvertTo-JsonText $copy
     $full = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Path))
-    $temporary = "$full.partial"
-    [IO.File]::WriteAllText($temporary, $text, (New-Object Text.UTF8Encoding $false))
-    if (Test-Path -LiteralPath $full) { Remove-Item -LiteralPath $full }
-    Move-Item -LiteralPath $temporary -Destination $full
+    # Its own temporary file, swapped in whole: a second scan or a stop
+    # half way never leaves a broken or foreign file under the name.
+    $temporary = "$full.$PID.partial"
+    try {
+        [IO.File]::WriteAllText($temporary, $text, (New-Object Text.UTF8Encoding $false))
+        if ([IO.File]::Exists($full)) { [IO.File]::Replace($temporary, $full, [NullString]::Value) }
+        else { [IO.File]::Move($temporary, $full) }
+    } finally {
+        if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+    }
 }
 
 function Add-Entry($Report, [string]$Part, [string]$Request, $Result) {
@@ -639,7 +690,8 @@ function Read-HeosPart($Report, [string]$Target) {
             param([string]$Request)
             $bytes = [Text.Encoding]::UTF8.GetBytes("heos://$Request`r`n")
             $stream.Write($bytes, 0, $bytes.Length)
-            while ($true) {
+            for ($progress = 0; ; $progress++) {
+                if ($progress -gt $HeosMaxProgress) { throw 'HEOS kept saying the command is under way.' }
                 $line = $reader.ReadLine()
                 if ($null -eq $line) { throw 'HEOS closed the connection.' }
                 # A first answer may only say the command is under way.
@@ -666,6 +718,12 @@ function Invoke-Scan([string]$Target, [string]$Path) {
     $urlHost = Get-UrlHost $Target
     $baseline = @{}
     $telnet = $null
+    # An earlier capture may be the only one of its receiver.
+    if (Test-Path -LiteralPath $Path) {
+        $report.stopped = "$Path exists already; choose another file name."
+        Write-Host $report.stopped
+        return $report
+    }
     try {
         try { $telnet = Open-Telnet $Target }
         catch { throw "No Telnet connection to the receiver. Close Denon Control and other control apps, check the address, and try again." }
@@ -695,8 +753,11 @@ function Invoke-Scan([string]$Target, [string]$Path) {
         Write-Host $_.Exception.Message
     } finally {
         if ($telnet) { $telnet.Client.Close() }
-        $report.finished = (Get-Date).ToString('s')
-        Save-Report $report $Path $Target
+        # Without the receiver there is nothing to share: no file, not finished.
+        if ($telnet) {
+            $report.finished = (Get-Date).ToString('s')
+            Save-Report $report $Path $Target
+        }
     }
     return $report
 }
@@ -711,6 +772,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         exit 1
     }
     $report = Invoke-Scan $HostName $OutFile
+    if (-not $report.finished) { exit 2 }
     Write-Host "$($report.entries.Count) answers written to $OutFile."
     Write-Host 'Addresses, serial numbers and names are replaced with [redacted]; look through the file before you share it.'
     if ($report.stopped) { exit 2 }

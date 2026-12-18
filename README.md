@@ -320,11 +320,13 @@ that file helps to support it.
   and run `pwsh denon_scan.ps1 <address>`.
 - Close Denon Control and other control apps first: some receivers accept only one connection.
   Switch the receiver on; in standby many values stay empty.
-- The scan only reads and takes up to about ten minutes. It stops when someone uses the receiver
-  and keeps what it has read so far.
-- The file `denon_scan_<date>_<time>.json` lands in the current folder. Serial numbers, network
-  addresses and the names you gave the receiver, its zones, sources and Dirac filters are replaced
-  with `[redacted]`. Look through the file before you share it.
+- The scan only reads and takes up to about ten minutes. It stops when someone switches the
+  receiver or a zone on or off, or changes the main zone's source, volume or mute, and keeps what
+  it has read so far.
+- The file `denon_scan_<date>_<time>.json` lands in the current folder; an existing file is never
+  replaced. Serial numbers, network addresses, HEOS player numbers and the names you gave the
+  receiver, its zones, sources and Dirac filters are replaced with `[redacted]` or a placeholder.
+  Look through the file before you share it.
 
 ## For developers
 
