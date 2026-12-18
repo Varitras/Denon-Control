@@ -3212,16 +3212,33 @@ mod tests {
             let outcome = model.submit(&Action::Queue(command), Origin::Click, 0.0, CLOCK, false);
             assert!(matches!(outcome, Outcome::Dropped), "{outcome:?}");
         }
-        assert!(matches!(
-            model.submit(
-                &Action::Queue(QueueCommand::Clear),
-                Origin::Click,
-                0.0,
-                CLOCK,
-                false
-            ),
-            Outcome::Queue { .. }
-        ));
+    }
+
+    /// Clearing and saving act on the whole queue: on a stale one they would empty or keep
+    /// another queue than the one shown.
+    #[test]
+    fn a_clear_or_save_is_dropped_while_the_queue_is_stale() {
+        let mut model = online_model();
+        let mut snapshot = snapshot(ConnectionState::Online, 2);
+        let playback = HeosPlayback {
+            queue_revision: 3,
+            queue_stale: true,
+            ..HeosPlayback::default()
+        };
+        snapshot.state.playback = Some(playback.clone());
+        model.apply(&Event::Changed(Changed::Playback(Some(playback))), || {
+            snapshot
+        });
+        let whole_queue = [
+            QueueCommand::Clear,
+            QueueCommand::Save {
+                name: "Party".to_owned(),
+            },
+        ];
+        for command in whole_queue {
+            let outcome = model.submit(&Action::Queue(command), Origin::Click, 0.0, CLOCK, false);
+            assert!(matches!(outcome, Outcome::Dropped), "{outcome:?}");
+        }
     }
 
     #[test]

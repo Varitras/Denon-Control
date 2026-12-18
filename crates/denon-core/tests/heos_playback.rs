@@ -846,6 +846,62 @@ async fn a_remove_on_a_stale_queue_sends_nothing() {
     );
 }
 
+/// Clearing and saving act on the whole queue, so on another queue than the one shown they
+/// would empty or keep songs nobody chose.
+fn whole_queue_edits() -> [QueueCommand; 2] {
+    [
+        QueueCommand::Clear,
+        QueueCommand::Save {
+            name: "Party".to_owned(),
+        },
+    ]
+}
+
+#[tokio::test]
+async fn a_clear_or_save_on_a_queue_replaced_since_it_was_shown_sends_nothing() {
+    for command in whole_queue_edits() {
+        let (receiver, handle, mut events) = playing_queue(4).await;
+        let seen = handle
+            .snapshot()
+            .state
+            .playback
+            .expect("playback")
+            .queue_revision;
+        receiver.set_heos_queue(&["X", "Y"]);
+        published(&mut events, seen + 1).await;
+        let result = handle.control_queue(command.clone(), Some(seen)).await;
+        assert!(
+            matches!(result, Err(Error::QueueChanged(_))),
+            "{command:?}: {result:?}"
+        );
+        assert!(receiver.heos_queue_requests().is_empty(), "{command:?}");
+        assert_eq!(receiver.heos_queue(), ["X", "Y"], "{command:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_clear_or_save_on_a_stale_queue_sends_nothing() {
+    for command in whole_queue_edits() {
+        let (receiver, handle, mut events) = playing_queue(4).await;
+        receiver.fail_heos_command("player/get_queue", "Busy");
+        let revision = handle
+            .control_queue(QueueCommand::Remove { queue_id: 1 }, None)
+            .await
+            .expect("removed");
+        assert!(published(&mut events, revision).await.queue_stale);
+        let result = handle.control_queue(command.clone(), Some(revision)).await;
+        assert!(
+            matches!(result, Err(Error::QueueChanged(_))),
+            "{command:?}: {result:?}"
+        );
+        assert_eq!(
+            receiver.heos_queue_requests(),
+            ["player/remove_from_queue?pid=1&qid=1"],
+            "{command:?}"
+        );
+    }
+}
+
 /// Reading again after a refused first read shows the queue and ends the stale mark.
 #[tokio::test]
 async fn reading_again_after_a_refused_first_read_shows_the_queue() {
@@ -949,6 +1005,20 @@ async fn a_position_seen_before_the_session_ended_is_refused_without_a_session()
         .await;
     assert!(matches!(result, Err(Error::QueueChanged(_))), "{result:?}");
     assert_eq!(receiver.heos_queue(), ["X", "Y"]);
+}
+
+#[tokio::test]
+async fn a_clear_or_save_seen_before_the_session_ended_is_refused_without_a_session() {
+    for command in whole_queue_edits() {
+        let (receiver, handle, _events, seen) = queue_seen_before_the_session_ended().await;
+        let result = handle.control_queue(command.clone(), Some(seen)).await;
+        assert!(
+            matches!(result, Err(Error::QueueChanged(_))),
+            "{command:?}: {result:?}"
+        );
+        assert!(receiver.heos_queue_requests().is_empty(), "{command:?}");
+        assert_eq!(receiver.heos_queue(), ["X", "Y"], "{command:?}");
+    }
 }
 
 /// Each session counted its revisions from one, so the next session's first queue had the
