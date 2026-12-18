@@ -436,8 +436,15 @@ impl ReceiverState {
                 update(&mut self.source_mut(&source).format_extra, value.clone())
                     .then_some(Changed::SourceFormatExtra { source, value })
             }
+            // What the receiver reported belongs to the TV unplugged, not to the next one.
             StateChange::HdmiInterface { output, connected } => {
+                if !connected {
+                    self.hdmi_resolutions_incoming.remove(&output);
+                }
                 self.update_television(output, |television| {
+                    if !connected {
+                        *television = HdmiTelevision::default();
+                    }
                     television.connected = Some(connected);
                 })
             }
@@ -459,18 +466,7 @@ impl ReceiverState {
                     .hdmi_resolutions_incoming
                     .remove(&output)
                     .unwrap_or_default();
-                self.update_television(output, |television| {
-                    television.resolutions.clear();
-                    television.unread.clear();
-                    for entry in entries {
-                        match entry {
-                            ResolutionEntry::Family(resolution) => {
-                                television.resolutions.push(resolution);
-                            }
-                            ResolutionEntry::Unread(text) => television.unread.push(text),
-                        }
-                    }
-                })
+                self.show_resolutions(output, entries)
             }
             StateChange::HdmiSignalHdr { side, value } => {
                 self.update_signal(|signal| *side_mut(&mut signal.hdr, side) = value)
@@ -603,6 +599,45 @@ impl ReceiverState {
     pub fn set_setup_overview_offered(&mut self, offered: bool) -> Option<Changed> {
         update(&mut self.device.offers_setup_overview, offered)
             .then_some(Changed::SetupOverviewOffered(offered))
+    }
+
+    /// A whole list read elsewhere (the information page); a list begun over Telnet and not
+    /// ended is dropped, or it would cut this one short. Only for an output with a TV now: the
+    /// page may have been read before the TV was unplugged.
+    pub fn set_hdmi_resolutions(
+        &mut self,
+        output: HdmiOutput,
+        entries: Vec<ResolutionEntry>,
+    ) -> Option<Changed> {
+        let connected = self
+            .hdmi
+            .televisions
+            .get(&output)
+            .and_then(|television| television.connected);
+        if connected != Some(true) {
+            return None;
+        }
+        self.hdmi_resolutions_incoming.remove(&output);
+        self.show_resolutions(output, entries)
+    }
+
+    fn show_resolutions(
+        &mut self,
+        output: HdmiOutput,
+        entries: Vec<ResolutionEntry>,
+    ) -> Option<Changed> {
+        self.update_television(output, |television| {
+            television.resolutions.clear();
+            television.unread.clear();
+            for entry in entries {
+                match entry {
+                    ResolutionEntry::Family(resolution) => {
+                        television.resolutions.push(resolution);
+                    }
+                    ResolutionEntry::Unread(text) => television.unread.push(text),
+                }
+            }
+        })
     }
 
     pub fn set_speaker_map(&mut self, map: SpeakerMap) -> Option<Changed> {

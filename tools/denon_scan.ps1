@@ -8,9 +8,11 @@ Asks the receiver over Telnet (port 23), its HTTP interface (8080), the
 Web Control setup pages (11080 or 10443), the UPnP description (60006),
 HEOS (1255) and Dirac Live (8090). Only reads: every Telnet line ends in
 "?" and HTTP only fetches pages and asks "Get" commands. Of the setup
-pages, the older Web Control (10443) is asked only for those its own
-menus offer; the newer one (11080) for a fixed list of setup pages,
-without diagnostics, firmware and the print pages.
+pages, the older Web Control (10443) is asked for the pages its own menus
+offer, without quick select, firmware, usage data, lock, save/load, reset,
+diagnostics, remote ID and Crestron entries, plus a fixed set of global
+pages; the newer one (11080) for a fixed list without diagnostics,
+firmware, usage data, lock, quick select, save/load and the print pages.
 
 Serial numbers, network addresses, HEOS player numbers and the names you
 gave the receiver, its zones, sources and Dirac filters are replaced with

@@ -233,7 +233,7 @@ impl Auxiliary {
     /// does not know hung its web server (2026-12-17). `None` until Web Control was found.
     pub(crate) fn offers_setup_overview(&self) -> Option<bool> {
         let base = self.web_control.get()?;
-        Some(!base.starts_with(HTTPS_PREFIX))
+        Some(is_overview_generation(base))
     }
 
     /// Detected once per receiver: HTTP on 11080 or HTTPS on 10443, or the configured URL.
@@ -491,6 +491,36 @@ fn lock_commands<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T>
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The Web Control at `base` is the 2022 generation, see `offers_setup_overview`.
+fn is_overview_generation(base: &str) -> bool {
+    !base.starts_with(HTTPS_PREFIX)
+}
+
+/// Whether the Web Control of `device` is the generation with the pages of all setup values.
+/// The older one (HTTPS, such as the AVR-X3600H) has none of them and can stop its web
+/// interface for many minutes on a page type it does not know. Found over HTTP alone: no
+/// Telnet or HEOS connection is opened, so a question about the answer holds none open.
+pub async fn setup_overview_offered(device: &DeviceConfiguration) -> Result<bool, Error> {
+    setup_overview_offered_at(device, DevicePorts::default()).await
+}
+
+#[cfg(feature = "test-support")]
+pub async fn setup_overview_offered_with_ports(
+    device: &DeviceConfiguration,
+    ports: DevicePorts,
+) -> Result<bool, Error> {
+    setup_overview_offered_at(device, ports).await
+}
+
+async fn setup_overview_offered_at(
+    device: &DeviceConfiguration,
+    ports: DevicePorts,
+) -> Result<bool, Error> {
+    let http = DeviceHttp::new(&device.host, ports)?;
+    let base = detect_web_control(&http, device.web_control_url.as_deref()).await?;
+    Ok(is_overview_generation(&base))
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -530,6 +560,28 @@ mod tests {
             queue_load,
             _capabilities: capabilities,
         }
+    }
+
+    /// The scheme of a URL is case-insensitive, so a configured `HTTPS://` names the older Web
+    /// Control too, whose web server hung on the overview pages.
+    #[tokio::test]
+    async fn an_uppercase_https_url_offers_no_overview() {
+        let device = DeviceConfiguration {
+            name: "Configured".to_owned(),
+            host: "receiver.invalid".to_owned(),
+            mac: None,
+            web_control_url: Some("HTTPS://Receiver.invalid:10443/".to_owned()),
+        };
+        let (_queue_load, load_receiver) = watch::channel(QueueLoad::Empty);
+        let (_capabilities, capabilities_receiver) = watch::channel(None);
+        let auxiliary = Auxiliary::new(
+            &device,
+            DevicePorts::default(),
+            load_receiver,
+            capabilities_receiver,
+        );
+        auxiliary.web_control_base().await.expect("configured URL");
+        assert_eq!(auxiliary.offers_setup_overview(), Some(false));
     }
 
     #[tokio::test]

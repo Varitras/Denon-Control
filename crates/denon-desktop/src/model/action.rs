@@ -424,7 +424,7 @@ pub enum Refusal {
     SignedOut,
     /// The favourite's place holds another one now; the user chooses again from a fresh list.
     FavouriteMoved,
-    /// The queue changed since the one an edit by position was made on.
+    /// The queue changed since the one an edit was made on.
     QueueChanged,
     /// An undo of a zone 2 source change while zone 2 is off or unknown: the receiver would
     /// switch zone 2 on.
@@ -498,6 +498,12 @@ fn require_settable(is_settable: bool) -> Result<(), Refusal> {
 fn out_of_range(error: ProtocolError) -> Refusal {
     tracing::debug!(%error, "value outside what the receiver accepts");
     Refusal::OutOfRange
+}
+
+/// Whether a select line can name `token`: the encoder sends only the sheet's source tokens, and
+/// some models report others (the X3600H's `GAME`).
+pub fn is_selectable_source(token: &str) -> bool {
+    matches!(Source::from_token(token), Source::Known(_))
 }
 
 /// Builds the command for an action; volume changes pass the core's quiet-volume guard against

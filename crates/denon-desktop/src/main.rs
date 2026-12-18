@@ -5,7 +5,9 @@ use denon_desktop::DenonApp;
 use denon_desktop::logging::{self, LOG_FILE};
 use denon_desktop::settings::load_state;
 use denon_desktop::ui::theme::install_fonts;
-use denon_desktop::window::{WINDOW_TITLE, native_options, primary_work_area};
+use denon_desktop::window::{
+    WINDOW_TITLE, native_options, opening_placement, primary_screen, screens,
+};
 
 fn main() -> eframe::Result {
     let folder = executable_folder();
@@ -18,9 +20,11 @@ fn main() -> eframe::Result {
         .as_ref()
         .ok()
         .and_then(|folder| load_state(folder).window);
+    let placement = opening_placement(saved_window, &screens(), primary_screen());
+    let maximized = saved_window.is_some_and(|saved| saved.maximized);
     eframe::run_native(
         WINDOW_TITLE,
-        native_options(primary_work_area(), saved_window),
+        native_options(placement, maximized),
         Box::new(move |creation_context| {
             install_fonts(&creation_context.egui_ctx);
             let context = creation_context.egui_ctx.clone();

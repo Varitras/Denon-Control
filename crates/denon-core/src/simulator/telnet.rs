@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_protocol::{
-    ChannelLevel, DeviceDetail, DeviceDetailKind, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
-    SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT, SoundDetailKind, SoundMode, Source,
-    SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting, parse_line,
+    ChannelLevel, DeviceDetail, DeviceDetailKind, HdmiTelevisionField, QueryTarget,
+    SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS, SETTABLE_ZONE2_SETTINGS, SOURCE_NAME_LIMIT,
+    SoundDetailKind, SoundMode, Source, SpeakerSetupLine, StateChange, Volume, Zone, Zone2Setting,
+    parse_line,
 };
 use tokio::net::TcpStream;
 use tokio::time::Instant;
@@ -65,8 +66,9 @@ const SOUND_MODE_MENU_QUERY: &str = "OPSMLALL ?";
 const LFE_PREFIX: &str = "PSLFE ";
 const DIRAC_PREFIX: &str = "PSDIRAC ";
 const DIRAC_OFF_LINE: &str = "PSDIRAC OFF";
-/// Measured 2026-12-13 on the X3800H: a slot set while another slot is active is echoed, then
-/// `PSDIRAC OFF` follows 225 ms after the set and Dirac stays off.
+/// Measured 2026-12-13 on the X3800H, whose filters had lost their calibration validity: a slot
+/// set while another slot is active is echoed, then `PSDIRAC OFF` follows 225 ms after the set
+/// and Dirac stays off.
 const DIRAC_SWITCH_FALLS_OFF_AFTER: Duration = Duration::from_millis(225);
 const MULTEQ_PREFIX: &str = "PSMULTEQ:";
 const MULTEQ_OFF_LINE: &str = "PSMULTEQ:OFF";
@@ -156,6 +158,7 @@ pub(super) struct TelnetSide {
     pub(super) split_reads: AtomicBool,
     pub(super) answering: AtomicBool,
     pub(super) hdmi_answering: AtomicBool,
+    pub(super) dirac_filters_valid: AtomicBool,
 }
 
 struct TelnetInner {
@@ -208,6 +211,7 @@ impl TelnetSide {
             split_reads: AtomicBool::new(false),
             answering: AtomicBool::new(true),
             hdmi_answering: AtomicBool::new(true),
+            dirac_filters_valid: AtomicBool::new(false),
         }
     }
 
@@ -233,7 +237,8 @@ impl TelnetSide {
         if is_hdmi_field_query(&line) && !self.hdmi_answering.load(Ordering::SeqCst) {
             return;
         }
-        let falls_off = inner.state.is_direct_dirac_switch(&line);
+        let filters_valid = self.dirac_filters_valid.load(Ordering::SeqCst);
+        let falls_off = !filters_valid && inner.state.is_direct_dirac_switch(&line);
         let lines = inner.state.handle_command(&line);
         if lines.is_empty() || inner.silently_taken.contains(&line) {
             return;
@@ -475,8 +480,14 @@ impl TelnetState {
         self.apply_system_power(!standby)
     }
 
+    /// A TV plugged in or out is what the receiver answers from then on.
     pub(super) fn apply_injected(&mut self, line: &str) {
-        self.store(parse_line(line.as_bytes()));
+        let change = parse_line(line.as_bytes());
+        if let StateChange::HdmiInterface { output, .. } = change {
+            let query = QueryTarget::HdmiTelevision(output, HdmiTelevisionField::Interface);
+            self.replace_static(query.telnet().trim_end_matches(QUERY_MARK), line);
+        }
+        self.store(change);
     }
 
     fn store(&mut self, change: StateChange) {
@@ -582,7 +593,8 @@ impl TelnetState {
         !(is_off(DIRAC_PREFIX, DIRAC_OFF_LINE) && is_off(MULTEQ_PREFIX, MULTEQ_OFF_LINE))
     }
 
-    /// A slot set while another slot is active; the receiver does not stay on the new slot.
+    /// A slot set while another slot is active; a receiver whose filters lost their calibration
+    /// validity does not stay on the new slot.
     fn is_direct_dirac_switch(&self, line: &str) -> bool {
         let StateChange::DiracActiveSlot(Some(requested)) = parse_line(line.as_bytes()) else {
             return false;

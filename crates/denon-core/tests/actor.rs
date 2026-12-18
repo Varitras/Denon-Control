@@ -1629,6 +1629,20 @@ async fn a_newer_list_corrects_the_dirac_slot_told_at_the_source_change() {
     assert_eq!(active_dirac_slot(&handle), Some(None));
 }
 
+/// The list knew no slot for the new source, so the old source's stayed; the row that came
+/// later for the new source was taken for an old list.
+#[tokio::test(start_paused = true)]
+async fn a_late_list_row_for_the_new_source_replaces_the_old_sources_dirac_slot() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    for line in ["SITV", "PSDIRAC 2", "SICD"] {
+        receiver.inject_line(line);
+    }
+    settle().await;
+    receiver.inject_line("PCDIRACCDSP1 1");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)));
+}
+
 /// The list may have been put together before the slot that the receiver reported last.
 #[tokio::test(start_paused = true)]
 async fn a_list_line_never_replaces_a_reported_dirac_slot() {
@@ -2668,9 +2682,10 @@ fn dirac_lines_sent(receiver: &SimulatedReceiver, from: usize) -> Vec<String> {
         .collect()
 }
 
-/// Probes 2026-12-13 on the X3800H: a slot set while another is active is echoed and then
-/// dropped to Off, and from Off the receiver takes a slot only some of the time, whatever the
-/// pause. Switching via Off gains nothing, so a slot is one command.
+/// Probes 2026-12-13 on the X3800H, whose filters had lost their calibration validity: a slot
+/// set while another is active is echoed and then dropped to Off, and from Off the receiver takes
+/// a slot only some of the time, whatever the pause. Switching via Off gains nothing, so a slot
+/// is one command.
 #[tokio::test(start_paused = true)]
 async fn direct_dirac_slot_switch_is_sent_as_one_command() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
@@ -2686,6 +2701,21 @@ async fn direct_dirac_slot_switch_is_sent_as_one_command() {
     );
     tokio::time::sleep(CONFIRM_DEADLINE).await;
     assert_eq!(dirac_lines_sent(&receiver, before), ["PSDIRAC 1"]);
+}
+
+/// The drop to Off of 2026-12-13 came from filters that had lost their calibration validity;
+/// with filters exported anew the receiver switched straight from one slot to the other.
+#[tokio::test(start_paused = true)]
+async fn a_direct_dirac_slot_switch_with_valid_filters_is_taken() {
+    let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
+    receiver.set_dirac_filters_valid(true);
+    let result = handle.send(Command::DiracSlot(Some(1))).await;
+    assert!(result.is_ok(), "{result:?}");
+    tokio::time::sleep(CONFIRM_DEADLINE).await;
+    assert_eq!(
+        handle.snapshot().state.audio.dirac_active_slot,
+        Some(Some(1))
+    );
 }
 
 /// Probe 2026-12-13 on the X3800H: the receiver echoes the requested slot and drops to Off a
@@ -3248,6 +3278,25 @@ async fn hdmi_resolutions_missing_over_telnet_come_from_the_information_page() {
     assert_eq!(receiver.ajax_reads(area, kind), 2, "a TV connected again");
 }
 
+/// A list begun over Telnet and never ended cut the page's list down to the entries after the
+/// one both named.
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_partial_telnet_list_does_not_cut_the_page_list() {
+    let (area, kind) = INFORMATION_PAGE;
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSINFMO1RES ?"]);
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    receiver.replace_ajax_page(area, kind, page.to_owned());
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    receiver.inject_line("SSINFMO1RES 4K24/25/30/50/60");
+    wait_for_information_page(&receiver, &handle, 1).await;
+    assert_eq!(
+        television_families(&handle),
+        ["1080i", "720p", "1080p", "4K"]
+    );
+}
+
 /// The page took the X3600H 5 s, longer than other pages may take; a read that failed all the same
 /// is repeated with the next round.
 #[tokio::test(start_paused = true)]
@@ -3268,6 +3317,45 @@ async fn hdmi_resolutions_survive_a_slow_and_a_failed_information_page() {
         assert_eq!(television_families(&handle).len(), 4, "{delay} s");
         assert_eq!(receiver.ajax_reads(area, kind), reads, "{delay} s");
     }
+}
+
+/// The X3600H page with a second TV on output 2.
+fn information_page_with_two_televisions() -> String {
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    let without =
+        "<HDMIMonitor2><Interface>---</Interface><HDR>---</HDR><Resolutions/></HDMIMonitor2>";
+    let second = "<HDMIMonitor2><Interface>HDMI</Interface><HDR>---</HDR><Resolutions>\
+        <Value>720p:50/60Hz</Value><Value>1080p:50/60Hz</Value></Resolutions></HDMIMonitor2>";
+    assert!(page.contains(without));
+    page.replace(without, second)
+}
+
+/// The page was read once for the first TV; a TV plugged into the second output later never got
+/// its resolutions.
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_second_tv_gets_its_resolutions_from_the_page() {
+    let (area, kind) = INFORMATION_PAGE;
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSINFMO1RES ?", "SSINFMO2RES ?"]);
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    receiver.replace_ajax_page(area, kind, page.to_owned());
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_information_page(&receiver, &handle, 1).await;
+    assert_eq!(television_families(&handle).len(), 4);
+
+    receiver.replace_ajax_page(area, kind, information_page_with_two_televisions());
+    receiver.inject_line("SSINFMO2INT HDM");
+    wait_for_information_page(&receiver, &handle, 2).await;
+    assert_eq!(receiver.ajax_reads(area, kind), 2, "read for the second TV");
+    let televisions = handle.snapshot().state.hdmi.televisions;
+    let second = televisions.get(&HdmiOutput::Two).expect("second TV");
+    let families: Vec<&str> = second
+        .resolutions
+        .iter()
+        .map(|resolution| resolution.family.as_str())
+        .collect();
+    assert_eq!(families, ["720p", "1080p"]);
 }
 
 #[tokio::test(start_paused = true)]

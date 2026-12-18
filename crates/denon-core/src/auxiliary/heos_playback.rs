@@ -205,20 +205,16 @@ fn changes_queue(command: &QueueCommand) -> bool {
     )
 }
 
-/// qids are positions: an edit by position made on another order than the followed one, or
-/// while the followed one could not be read, would hit the entry now at that place. Every edit
-/// a session runs passes here.
-fn require_positions_unchanged(
+/// qids are positions, and clearing or saving takes the whole queue: an edit made on another
+/// queue than the followed one, or while the followed one could not be read, would hit the entry
+/// now at that place or a queue nobody saw. Every edit a session runs passes here.
+fn require_queue_unchanged(
     playback: &HeosPlayback,
-    command: &QueueCommand,
     seen_revision: Option<u64>,
 ) -> Result<(), Error> {
     let Some(seen) = seen_revision else {
         return Ok(());
     };
-    if !command.names_a_position() {
-        return Ok(());
-    }
     if playback.queue_stale {
         return Err(Error::QueueChanged(
             "the queue could not be read since".to_owned(),
@@ -298,8 +294,7 @@ impl Auxiliary {
             seen_revision,
             reply,
         };
-        let names_a_seen_position = seen_revision.is_some() && command.names_a_position();
-        if names_a_seen_position {
+        if seen_revision.is_some() {
             let Some(session) = self.session_requests() else {
                 return Err(Error::QueueChanged("no session follows it now".to_owned()));
             };
@@ -516,7 +511,7 @@ impl Auxiliary {
     ) -> Result<u64, Error> {
         {
             let _turn = self.take_turn_after_events(link, followed, updates).await?;
-            require_positions_unchanged(&followed.playback, command, seen_revision)?;
+            require_queue_unchanged(&followed.playback, seen_revision)?;
             link.send_queue(command).await?;
         }
         if !changes_queue(command) {

@@ -287,8 +287,16 @@ pub enum Action {
 
 #[derive(Debug, Subcommand)]
 pub enum ReadAction {
-    /// Read a setup page of the receiver
-    Setup { area: String, kind: u16 },
+    /// Read a setup page of the receiver. On the older Web Control (HTTPS, such as the
+    /// AVR-X3600H) a page type it may not offer can stop its web interface for many minutes, so
+    /// such a page is only read after a warning and a yes
+    Setup {
+        area: String,
+        kind: u16,
+        /// Read the page without the warning and the question, also when no terminal can answer
+        #[arg(long)]
+        anyway: bool,
+    },
     /// Names and filter details of all Dirac slots
     DiracSlots,
     /// Run read-only AppCommand queries (`Get…` names only)
@@ -465,6 +473,19 @@ mod tests {
             .find(|line| line.trim_start().starts_with("status"))
             .expect("status is listed");
         assert!(status_line.contains("overview"), "{status_line}");
+    }
+
+    #[test]
+    fn read_setup_takes_anyway_to_skip_the_question() {
+        let ReadAction::Setup { anyway, .. } = read_of(&["setup", "audio", "15", "--anyway"])
+        else {
+            panic!("expected a setup read");
+        };
+        assert!(anyway);
+        let ReadAction::Setup { anyway, .. } = read_of(&["setup", "audio", "15"]) else {
+            panic!("expected a setup read");
+        };
+        assert!(!anyway);
     }
 
     #[test]

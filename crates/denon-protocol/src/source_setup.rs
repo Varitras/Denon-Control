@@ -87,6 +87,12 @@ impl Connector {
         }
     }
 
+    /// Whether a set may name this connector. The front socket was never measured as a set
+    /// (decision 2026-12-17), so it is only read.
+    pub fn is_settable(self) -> bool {
+        self != Self::FrontHdmi
+    }
+
     /// Whether this connector belongs in the `kind` list; `Off` belongs in every one.
     pub fn fits(self, kind: ConnectorKind) -> bool {
         match self {

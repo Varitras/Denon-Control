@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
 use denon_protocol::{
-    Capabilities, Command, DeviceDetail, DeviceDetailKind, FrontSpeakers, HdmiAudioOutput,
-    Intensity, ProtocolError, SoundDetail, SoundDetailKind, SpeakerPreset, StateChange,
-    VideoProcessing, Zone, Zone2Channel, Zone2HdmiAudio, Zone2Setting, encode, parse_line,
+    Capabilities, Command, Connector, ConnectorKind, DeviceDetail, DeviceDetailKind, FrontSpeakers,
+    HdmiAudioOutput, Intensity, ProtocolError, SoundDetail, SoundDetailKind, Source, SpeakerPreset,
+    StateChange, VideoProcessing, Zone, Zone2Channel, Zone2HdmiAudio, Zone2Setting, encode,
+    parse_line,
 };
 
 fn capabilities(zones: u8) -> Capabilities {
@@ -315,4 +316,18 @@ fn a_quick_select_slot_beyond_the_receivers_is_refused() {
         encode(&recall(4), Some(&four_slots)).expect("slot 4"),
         "MSQUICK4"
     );
+}
+
+/// The X3600H reports AUX1 on its front socket (`SSHDMAUX1 FRO`); that assignment is only read.
+#[test]
+fn front_hdmi_is_read_but_never_sent() {
+    let command = Command::SetSourceConnector {
+        source: Source::from_token("AUX1"),
+        kind: ConnectorKind::Hdmi,
+        connector: Connector::FrontHdmi,
+    };
+    assert!(matches!(
+        encode(&command, Some(&capabilities(2))),
+        Err(ProtocolError::Unsupported { .. })
+    ));
 }

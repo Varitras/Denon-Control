@@ -45,6 +45,9 @@ pub struct Change {
     /// The speaker preset active when the change was filed: each preset holds its own speaker
     /// setup, so an undo must not write into another one.
     pub speaker_preset: Option<SpeakerPreset>,
+    /// The Dirac slot active when a speaker setup value was changed, `Some(None)` for off: the
+    /// receiver reports and sets the speaker setup of the active filter.
+    pub dirac_slot: Option<Option<u8>>,
     /// The main zone's source when a value kept per source (`kept_per_source`) was changed: an
     /// undo must not write into another source's.
     pub source: Option<Source>,
@@ -78,8 +81,8 @@ pub enum UndoPlan {
     /// The values now are those after the change: the actions go out as they are. Empty when
     /// every value is back already; `start_undo` then only marks the entry undone.
     Send(Vec<Action>),
-    /// Some value changed since, or is not known: one line per such change, asked before the
-    /// actions go out.
+    /// Some value changed since, or is not known, or the undo leaves a change as it is: one line
+    /// per such change, asked before the actions go out.
     Ask {
         lines: Vec<String>,
         actions: Vec<Action>,
@@ -97,6 +100,7 @@ pub struct DecidedValues {
     pub values: Vec<(GroupKey, Option<Reported>)>,
     pub speaker_preset: Option<SpeakerPreset>,
     pub distance_unit: Option<DistanceUnit>,
+    pub dirac_slot: Option<Option<u8>>,
     pub source: Option<Source>,
 }
 
@@ -207,6 +211,13 @@ impl History {
         id
     }
 
+    /// Drops every entry, open batches included. Ids are not given out again, so an id still held
+    /// elsewhere names no new entry.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.open_batches.clear();
+    }
+
     /// Lists every batch still collecting changes that has any.
     pub fn close_all_batches(&mut self) {
         for entry in std::mem::take(&mut self.open_batches) {
@@ -281,7 +292,8 @@ impl History {
             .filter(|change| is_reversible(&change.restore))
     }
 
-    /// What Ctrl+Z takes back: the newest change that is not undone and has something to set.
+    /// What Ctrl+Z takes back: the newest change that is not undone and has something to set, or
+    /// whose value before is unknown; for that one the undo only shows a note (`takes_ctrl_z`).
     pub fn newest_to_undo(&self) -> Option<u64> {
         self.entries()
             .find(|entry| {
@@ -330,8 +342,9 @@ impl History {
 
     /// Compares each change with the receiver's value now: a value only a setup window reads
     /// is read first unless `read_done`, and then counts only if that read answered its list;
-    /// a value already back at its before is left out; a value changed since or unknown is
-    /// asked about. The actions keep the order the changes were filed in.
+    /// a value already back at its before is left out, but for a Dirac slot (see
+    /// `confirmed_by_the_core`); a value changed since or unknown, and a change the undo leaves
+    /// as it is, are asked about. The actions keep the order the changes were filed in.
     pub fn plan_undo(
         &self,
         id: u64,
@@ -347,7 +360,7 @@ impl History {
             return UndoPlan::Blocked(reason);
         }
         // The preset is known without a read, so a read it would refuse anyway is not started.
-        if on_other_speaker_preset(entry, model) {
+        if on_other_preset_or_filter(entry, model) {
             return UndoPlan::Blocked(Text::HistoryReasonOtherSpeakerSetup);
         }
         if on_other_source(entry, model) {
@@ -366,7 +379,14 @@ impl History {
         for change in &entry.changes {
             let restore = match &change.restore {
                 Restore::Set(restore) | Restore::Steps(restore) => restore,
-                Restore::Unknown | Restore::NotReversible(_) => continue,
+                Restore::Unknown => {
+                    lines.push(words.left_as_it_is(change, Text::HistoryReasonUnknown));
+                    continue;
+                }
+                Restore::NotReversible(reason) => {
+                    lines.push(words.left_as_it_is(change, *reason));
+                    continue;
+                }
             };
             let list = read_list(&change.key);
             if let Some(list) = list
@@ -384,11 +404,11 @@ impl History {
             let already_back = now.is_some()
                 && now == change.before
                 && !follows_connector_write(&change.key, &actions);
-            if already_back {
+            if already_back && !confirmed_by_the_core(&change.key) {
                 continue;
             }
             // Two unknown values are no proof that nothing changed.
-            let unchanged = now.is_some() && now == change.after;
+            let unchanged = already_back || (now.is_some() && now == change.after);
             if !unchanged {
                 lines.push(words.changed_since(change, now.as_ref()));
             }
@@ -421,6 +441,7 @@ impl History {
             values,
             speaker_preset: model.speaker_preset(),
             distance_unit: model.distance_unit(),
+            dirac_slot: model.dirac_slot(),
             source: model.main_source(),
         }
     }
@@ -487,17 +508,20 @@ pub fn is_up_to_date(model: &DeviceModel, key: &GroupKey) -> bool {
     read_list(key).is_none_or(|list| model.setup_list_answered(list))
 }
 
-/// Whether a speaker setup value of `key`, known while `preset` was active and its distances
-/// were in `distance_unit`, belongs to another setup now: another preset holds another
-/// calibration, and a distance's raw number means another length in another unit. Two unknown
-/// presets are a receiver without presets.
+/// Whether a speaker setup value of `key`, known while `preset` and Dirac slot `dirac_slot`
+/// were active and its distances were in `distance_unit`, belongs to another setup now: another
+/// preset or filter holds another calibration, and a distance's raw number means another length
+/// in another unit. Two unknown presets are a receiver without presets.
 pub fn other_speaker_setup(
     model: &DeviceModel,
     key: &GroupKey,
     preset: Option<SpeakerPreset>,
+    dirac_slot: Option<Option<u8>>,
     distance_unit: Option<DistanceUnit>,
 ) -> bool {
-    other_speaker_preset(model, key, preset) || other_distance_unit(model, key, distance_unit)
+    other_speaker_preset(model, key, preset)
+        || other_dirac_filter(model, key, dirac_slot)
+        || other_distance_unit(model, key, distance_unit)
 }
 
 /// A preset unknown when the change was filed and known now blocks too: nothing tells that it
@@ -507,7 +531,18 @@ fn other_speaker_preset(
     key: &GroupKey,
     preset: Option<SpeakerPreset>,
 ) -> bool {
-    is_speaker_setup(key) && model.speaker_preset() != preset
+    kept_per_speaker_preset(key) && model.speaker_preset() != preset
+}
+
+/// Whether each speaker preset holds its own value of `key`: the speaker setup, and the Dirac
+/// slot the receiver keeps per source and preset.
+fn kept_per_speaker_preset(key: &GroupKey) -> bool {
+    is_speaker_setup(key) || *key == GroupKey::Control(ControlId::Dirac)
+}
+
+/// Like the preset, a slot unknown then and known now blocks.
+fn other_dirac_filter(model: &DeviceModel, key: &GroupKey, slot: Option<Option<u8>>) -> bool {
+    is_speaker_setup(key) && model.dirac_slot() != slot
 }
 
 /// Whether `key` is a value each speaker preset holds its own of.
@@ -561,6 +596,13 @@ fn follows_connector_write(key: &GroupKey, actions: &[Action]) -> bool {
     })
 }
 
+/// Whether a set of `key` to the value shown still goes to the core: the Dirac slot shown can be
+/// the one the receiver's list names for the source, not yet reported, and the core sends the set
+/// then and confirms it without sending once the slot is reported.
+fn confirmed_by_the_core(key: &GroupKey) -> bool {
+    *key == GroupKey::Control(ControlId::Dirac)
+}
+
 /// Whether the entry would put back the source of zone 2 while zone 2 is off or its power is
 /// not known: the receiver switches zone 2 on for a source command.
 fn restores_source_of_zone2_not_on(entry: &Entry, model: &DeviceModel) -> bool {
@@ -570,12 +612,17 @@ fn restores_source_of_zone2_not_on(entry: &Entry, model: &DeviceModel) -> bool {
     restores_zone2_source && !model.takes_zone2_source()
 }
 
-fn on_other_speaker_preset(entry: &Entry, model: &DeviceModel) -> bool {
+/// Whether a change of the entry belongs to another speaker preset or Dirac filter now; both
+/// are known without a read.
+fn on_other_preset_or_filter(entry: &Entry, model: &DeviceModel) -> bool {
     entry
         .changes
         .iter()
         .filter(|change| is_reversible(&change.restore))
-        .any(|change| other_speaker_preset(model, &change.key, change.speaker_preset))
+        .any(|change| {
+            other_speaker_preset(model, &change.key, change.speaker_preset)
+                || other_dirac_filter(model, &change.key, change.dirac_slot)
+        })
 }
 
 /// Whether Ctrl+Z means a change with `restore`. One without a known value before is not passed
@@ -660,19 +707,16 @@ fn read_for(list: QueryTarget) -> UndoRead {
 }
 
 /// Whether `newer` continues `kept`: the same control, for a value kept per source the same
-/// source, and for a speaker setup value the same preset and distance unit. A switch between them
-/// would leave one entry no undo can write back.
+/// source, for a value kept per speaker preset the same preset, and for a distance the same
+/// unit, and for a speaker setup value the same Dirac filter. A switch between them would leave
+/// one entry no undo can write back.
 fn same_group(kept: &Change, newer: &Change) -> bool {
-    if kept.key != newer.key {
-        return false;
-    }
-    if kept_per_source(&kept.key) {
-        return kept.source == newer.source;
-    }
-    if !is_speaker_setup(&kept.key) {
-        return true;
-    }
-    kept.speaker_preset == newer.speaker_preset && kept.distance_unit == newer.distance_unit
+    let key = &kept.key;
+    let same_source = !kept_per_source(key) || kept.source == newer.source;
+    let same_preset = !kept_per_speaker_preset(key) || kept.speaker_preset == newer.speaker_preset;
+    let same_setup =
+        kept.distance_unit == newer.distance_unit && kept.dirac_slot == newer.dirac_slot;
+    *key == newer.key && same_source && same_preset && same_setup
 }
 
 /// The first change's way back stays (its before is the group's before); steps add up.
@@ -803,8 +847,8 @@ impl Words<'_> {
     }
 
     /// The row tells what the undo's plan refuses as far as it is known before the read: the
-    /// preset is always reported, the distance unit only by the last speaker setup read still
-    /// kept.
+    /// preset and the Dirac slot are always reported, the distance unit only by the last speaker
+    /// setup read still kept.
     fn speaker_setup_blocker(&self, entry: &Entry) -> Option<Text> {
         let unit_known = self.model.distance_unit().is_some();
         let other_unit = entry
@@ -812,7 +856,7 @@ impl Words<'_> {
             .iter()
             .filter(|change| is_reversible(&change.restore))
             .any(|change| other_distance_unit(self.model, &change.key, change.distance_unit));
-        let other = on_other_speaker_preset(entry, self.model) || (unit_known && other_unit);
+        let other = on_other_preset_or_filter(entry, self.model) || (unit_known && other_unit);
         other.then_some(Text::HistoryReasonOtherSpeakerSetup)
     }
 
@@ -829,6 +873,16 @@ impl Words<'_> {
             word(now),
             self.tr(Text::HistoryAfterChange),
             word(change.after.as_ref()),
+        )
+    }
+
+    /// "Level (BD): stays as it is. The previous value is unknown".
+    fn left_as_it_is(&self, change: &Change, reason: Text) -> String {
+        format!(
+            "{}: {}. {}",
+            self.label(&change.key),
+            self.tr(Text::HistoryStaysAsItIs),
+            self.tr(reason),
         )
     }
 
@@ -1061,6 +1115,7 @@ mod tests {
             after: Some(Reported::Volume(volume(after))),
             distance_unit: None,
             speaker_preset: None,
+            dirac_slot: None,
             source: None,
         }
     }
@@ -1081,6 +1136,7 @@ mod tests {
             after: Some(Reported::Flag(muted)),
             distance_unit: None,
             speaker_preset: None,
+            dirac_slot: None,
             source: None,
         }
     }
@@ -1102,12 +1158,48 @@ mod tests {
             after: Some(Reported::Level(level(0.5))),
             distance_unit: None,
             speaker_preset: None,
+            dirac_slot: None,
             source: None,
         }
     }
 
     fn file(history: &mut History, at: f64, change: Change) -> u64 {
         history.file(at, "12:00:00".to_owned(), EntryKind::Change, change, None)
+    }
+
+    /// An entry the undo takes back only in part names the change it leaves, with the reason,
+    /// so that the undo of the rest is not taken for the whole entry.
+    #[test]
+    fn an_undo_names_a_change_it_cannot_set_back() {
+        let mut model = model();
+        model.state.main.volume = Some(volume(-30.0));
+        let mut history = History::default();
+        let batch = history.begin_batch();
+        let mut read_only = mute_change(true);
+        read_only.restore = Restore::NotReversible(Text::HistoryReasonReadOnlyValue);
+        for change in [volume_change(-35.0, -30.0), read_only] {
+            let clock = "12:00:00".to_owned();
+            history.file(0.0, clock, EntryKind::Change, change, Some(batch));
+        }
+        history.close_batch(batch);
+        let planned = history.plan_undo(
+            batch,
+            Language::English,
+            VolumeScale::Decibels,
+            &model,
+            true,
+        );
+        let UndoPlan::Ask { lines, actions } = planned else {
+            panic!("the change left is named, got {planned:?}");
+        };
+        let reason = tr(Language::English, Text::HistoryReasonReadOnlyValue);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].ends_with(reason), "{lines:?}");
+        let back = Action::SetVolume {
+            zone: Zone::Main,
+            decibels: -35.0,
+        };
+        assert_eq!(actions, [back]);
     }
 
     #[test]

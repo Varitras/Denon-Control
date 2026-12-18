@@ -177,6 +177,44 @@ fn unknown_web_index_is_left_out() {
     assert_eq!(tokens, ["CD"]);
 }
 
+/// The X3600H's rename page leaves out Phono and Tuner, which its hide page lists as hideable:
+/// both vanished from the window although the receiver lets them be hidden.
+#[test]
+fn hidden_sources_off_the_rename_page_keep_a_row() {
+    let assign = parse_xml_tree(
+        "<InputAssign><Contents><HDMI>3</HDMI></Contents><Source index=\"9\"><Name>CD</Name><HDMI display=\"3\">1</HDMI></Source><Source index=\"7\"><Name>AUX1</Name><HDMI display=\"3\">7</HDMI></Source></InputAssign>",
+    )
+    .unwrap();
+    let rename = parse_xml_tree(
+        "<SourceRename><CharacterMax>16</CharacterMax><Source index=\"9\"><Default>CD</Default><Rename>CD</Rename></Source></SourceRename>",
+    )
+    .unwrap();
+    let hide = parse_xml_tree(
+        "<HideSources><Source display=\"3\" index=\"9\"><Hide>1</Hide><Name>CD</Name></Source><Source display=\"3\" index=\"10\"><Hide>2</Hide><Name>Phono</Name></Source></HideSources>",
+    )
+    .unwrap();
+    let page = parse_input_setup(&assign, &rename, &hide).unwrap();
+    let tokens: Vec<String> = page
+        .sources
+        .iter()
+        .map(|entry| entry.source.to_string())
+        .collect();
+    assert_eq!(tokens, ["CD", "PHONO", "AUX1"]);
+    let hdmi = InputField::Connector(ConnectorKind::Hdmi);
+    let phono = source(&page, "PHONO");
+    assert!(phono.changeable.contains(&InputField::Usage));
+    assert!(!phono.changeable.contains(&InputField::Name));
+    assert!(!phono.changeable.contains(&hdmi));
+    assert_eq!(phono.default_name, None);
+    let aux1 = source(&page, "AUX1");
+    assert!(aux1.changeable.contains(&hdmi));
+    assert!(!aux1.changeable.contains(&InputField::Name));
+    assert!(!aux1.changeable.contains(&InputField::Usage));
+    let cd = source(&page, "CD");
+    assert!(cd.changeable.contains(&InputField::Name));
+    assert!(cd.changeable.contains(&hdmi));
+}
+
 /// A rename page under the right root without one known source counted as a page with no
 /// sources, so the window lost the names Telnet had given.
 #[test]

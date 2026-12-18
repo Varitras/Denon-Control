@@ -404,6 +404,69 @@ async fn read_setup_renders_tree() {
     );
 }
 
+/// `advanced` 15 stopped the X3600H's web interface for more than ten minutes (2026-12-17).
+#[tokio::test(start_paused = true)]
+async fn an_unoffered_page_of_the_older_web_control_is_not_read_without_a_terminal() {
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3600h", SimulatorProfile::X3600h)]).await;
+    let result = run_in(environment, &["read", "setup", "audio", "15"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(result.stderr.contains("--anyway"), "{}", result.stderr);
+    assert_eq!(receivers[0].ajax_reads("audio", "15"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unoffered_page_of_the_older_web_control_is_read_after_a_yes_or_with_anyway() {
+    let (receivers, mut environment, _workspace) =
+        simulated(&[("X3600h", SimulatorProfile::X3600h)]).await;
+    environment.answers = Some(Box::new(std::io::Cursor::new("y\n")));
+    let result = run_in(environment, &["read", "setup", "audio", "15"]).await;
+    assert!(
+        result.stderr.contains("Read it anyway? [y/N]"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(receivers[0].ajax_reads("audio", "15"), 1);
+
+    let (receivers, environment, _workspace) =
+        simulated(&[("X3600h", SimulatorProfile::X3600h)]).await;
+    let result = run_in(environment, &["read", "setup", "audio", "15", "--anyway"]).await;
+    assert!(
+        !result.stderr.contains("Read it anyway"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(receivers[0].ajax_reads("audio", "15"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_no_leaves_the_unoffered_page_of_the_older_web_control_unread() {
+    let (receivers, mut environment, _workspace) =
+        simulated(&[("X3600h", SimulatorProfile::X3600h)]).await;
+    environment.answers = Some(Box::new(std::io::Cursor::new("n\n")));
+    let result = run_in(environment, &["read", "setup", "audio", "15"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert_eq!(receivers[0].ajax_reads("audio", "15"), 0);
+}
+
+/// The question came after the Telnet and HEOS connections were opened, and they stayed open
+/// while it waited for an answer.
+#[tokio::test(start_paused = true)]
+async fn the_question_about_an_unoffered_page_comes_before_any_connection() {
+    let (receivers, mut environment, _workspace) =
+        simulated(&[("X3600h", SimulatorProfile::X3600h)]).await;
+    environment.answers = Some(Box::new(std::io::Cursor::new("n\n")));
+    let result = run_in(environment, &["read", "setup", "audio", "15"]).await;
+    assert_eq!(result.outcome, Outcome::Refused, "{}", result.stdout);
+    assert!(
+        result.stderr.contains("Read it anyway? [y/N]"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(receivers[0].sent_lines(), Vec::new());
+    assert_eq!(receivers[0].heos_connections_opened(), 0);
+}
+
 #[tokio::test(start_paused = true)]
 async fn read_setup_json_nests_children() {
     let (_receivers, environment, _workspace) =

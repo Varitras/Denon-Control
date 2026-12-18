@@ -152,7 +152,8 @@ and the volume is grey; you can still change it.
   queue changes, quick select, a running sleep timer and factory resets are listed with the
   reason they cannot be taken back. A factory reset is listed as soon as it is requested,
   because the app cannot always check the result. The list starts empty and is not kept when you
-  close the app.
+  close the app. When another receiver answers at the device's address (two receivers swapped
+  their network addresses), the list is cleared and a note says so.
 - **All settings…** (in the header): every setup value the receiver lists, area by area, with a
   search over names and values. The window only shows; it changes nothing. The values are read
   when you open it, which takes a few seconds, and again with **Read all again** or, for the
@@ -160,8 +161,9 @@ and the volume is grey; you can still change it.
   seconds, because the receiver lists them once per speaker preset and Dirac filter. Names and
   values come in the language of the receiver's own menu. The window can show network addresses,
   the serial number and the name of your HEOS account, so look before you share a screenshot. It
-  needs the receiver's built-in web pages (*Web Control*). Some models do not offer these pages;
-  the window then says that an area could not be read.
+  needs the receiver's built-in web pages (*Web Control*). Receivers with the older Web Control
+  (HTTPS, such as the AVR-X3600H) do not have these pages, so the button is not shown. If a single
+  page cannot be read, the window says which area is incomplete.
 - **Library…** (in Now playing on the Listen tab): your HEOS favourites, recently played stations
   and tracks, playlists, and the music sources, with a search where the source offers one. The
   receiver must be signed in to a HEOS account (in the HEOS app).
@@ -228,7 +230,7 @@ denon watch
 | `read speaker-map` | The speaker configuration. |
 | `read speaker-setup` | Configuration, level and distance per speaker (in the unit set on the receiver), crossovers (in Hz, or `full_band`) and the tactile transducer. |
 | `read dirac-slots` | Names and filter details of all Dirac slots. |
-| `read setup <area> <type>` | Read a Web Control setup page. |
+| `read setup <area> <type> [--anyway]` | Read a Web Control setup page. Receivers with the older Web Control (HTTPS, such as the AVR-X3600H) can stop their web interface for many minutes when asked for a page type they do not offer. There, every page except the menu page (`<type>` 1) of `inputs`, `audio`, `video`, `speakers`, `network` and `general` and `globals` 2 to 7 is read only after a warning and a yes to `Read it anyway? [y/N]`; the question comes before the program connects; without a terminal to answer (also when error output is redirected), add `--anyway`. |
 | `read app-command <command>...` | Read-only AppCommand queries; only `Get…` names are accepted. |
 | `read snapshot` | A selection of the state, not all of it: it includes MAC address, firmware versions, sound details, zone and quick select names, the zone 2 settings, now playing and the speaker map, but not the speaker setup (use `read speaker-setup`). It does not wait for HEOS or the speaker map: until they are read, the text leaves them out and JSON shows `null`. |
 | `devices` | List the configured devices and the file they came from. |

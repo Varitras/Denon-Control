@@ -8,7 +8,7 @@ mod pending;
 mod sound_mode_selection;
 mod sync;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -281,6 +281,7 @@ impl Receiver {
             resolution_read_at: None,
             dirac_list_due: None,
             dirac_slot_from_list: false,
+            dirac_slot_awaited: false,
             requests: request_receiver,
             events: events.clone(),
             snapshot,
@@ -299,7 +300,7 @@ impl Receiver {
             device_info_read: None,
             speaker_map_read: None,
             hdmi_page_read: None,
-            hdmi_page_asked: false,
+            hdmi_page_outputs: BTreeSet::new(),
             hdmi_patience: HashMap::new(),
             web_control_patience: Patience::default(),
             app_command_patience: Patience::default(),
@@ -678,7 +679,7 @@ impl ReceiverHandle {
     /// refused off the HEOS source like `control_playback`. Answers with the queue revision
     /// the snapshot reaches once it shows the edit, or shows the queue stale when HEOS refused
     /// the read after it (0 when no session follows the queue). With `seen_revision`, an edit
-    /// by position is refused with `Error::QueueChanged` unless a session follows the queue and
+    /// is refused with `Error::QueueChanged` unless a session follows the queue and
     /// it is still that revision and not stale; `None` checks nothing.
     pub async fn control_queue(
         &self,
@@ -928,6 +929,9 @@ struct Actor {
     /// The active Dirac slot was told by the list at a source change; the receiver has not
     /// reported one since and may still report another.
     dirac_slot_from_list: bool,
+    /// The main zone changed its source and the receiver has not reported the new source's
+    /// Dirac slot since; until then a list row for the new source tells it.
+    dirac_slot_awaited: bool,
     requests: mpsc::Receiver<Request>,
     events: broadcast::Sender<Event>,
     /// The single copy of the state: the actor mutates it in place, handles clone it.
@@ -949,9 +953,9 @@ struct Actor {
     device_info_read: Option<DeviceInfoRead>,
     speaker_map_read: Option<SpeakerMapRead>,
     hdmi_page_read: Option<HdmiPageRead>,
-    /// The information page was asked for the TVs now connected; a read without an answer does
+    /// The outputs whose TV the information page was asked for; a read without an answer does
     /// not count.
-    hdmi_page_asked: bool,
+    hdmi_page_outputs: BTreeSet<HdmiOutput>,
     /// Per HDMI field query; a field without any answer is left out of the rounds for a while.
     hdmi_patience: HashMap<&'static str, Patience>,
     /// For the reads the actor starts by itself; a person's read is always sent.
@@ -1272,8 +1276,8 @@ impl Actor {
 
     /// The receiver reports a new source's Dirac slot up to 1.6 s after the source, but its list
     /// tells it before. Until that report a changed line of the list for the current source counts
-    /// as well: the slot told at the source change was then an old one. After it none does, as the
-    /// list may be older than the report.
+    /// as well: the slot told at the source change, or the old source's when the list knew none,
+    /// was then an old one. After it none does, as the list may be older than the report.
     fn take_kept_dirac_slot(
         &mut self,
         change: &StateChange,
@@ -1285,12 +1289,14 @@ impl Actor {
         let is_news = match change {
             StateChange::DiracActiveSlot(_) => {
                 self.dirac_slot_from_list = false;
+                self.dirac_slot_awaited = false;
                 false
             }
-            StateChange::ZoneSource { .. } => source_changed,
-            StateChange::DiracSlotOfSource { .. } => {
-                self.dirac_slot_from_list && slot_before != slot
+            StateChange::ZoneSource { .. } => {
+                self.dirac_slot_awaited |= source_changed;
+                source_changed
             }
+            StateChange::DiracSlotOfSource { .. } => self.dirac_slot_awaited && slot_before != slot,
             _ => false,
         };
         if let Some(slot) = slot.filter(|_| is_news) {
@@ -1333,7 +1339,7 @@ impl Actor {
         if let Changed::HdmiTelevision(output, television) = &changed
             && television.connected == Some(false)
         {
-            self.hdmi_page_asked = false;
+            self.hdmi_page_outputs.remove(output);
             self.forget_television_fields(*output);
         }
         let input_channels_changed = matches!(changed, Changed::InputChannels(_));
@@ -1547,8 +1553,8 @@ impl Actor {
     }
 
     /// Starts a round, or queues one behind the running round or the gap after the last. Not
-    /// while the main zone is off: a round left unanswered in standby would count as a model
-    /// without these reads for the rest of the connection.
+    /// while the main zone is off: a round left unanswered in standby would mark the model as
+    /// lacking these reads until the next try ten minutes later.
     fn request_hdmi_round(&mut self, now: Instant) {
         let online = self.machine.state() == ConnectionState::Online;
         let main_zone_on = self.snapshot.borrow().state.main.power == Some(true);
@@ -1615,21 +1621,29 @@ impl Actor {
                 self.read_television_fields(output);
             }
         }
-        if let QueryTarget::HdmiTelevision(_, HdmiTelevisionField::Resolutions) = target
+        if let QueryTarget::HdmiTelevision(output, HdmiTelevisionField::Resolutions) = target
             && !confirmed
         {
-            self.read_hdmi_page();
+            self.read_hdmi_page(output);
         }
         self.finish_hdmi_round_if_done(now);
     }
 
     /// The X3600H leaves the resolutions out over Telnet but lists them on its information page
-    /// (2026-12-17). That took it 5 s, so it is read once per TV instead of with every round.
-    fn read_hdmi_page(&mut self) {
-        if self.hdmi_page_asked || !self.web_control_patience.may_try(Instant::now()) {
+    /// (2026-12-17). That took it 5 s, so it is read once per TV instead of with every round;
+    /// one read lists every TV connected then.
+    fn read_hdmi_page(&mut self, output: HdmiOutput) {
+        let already_asked = self.hdmi_page_outputs.contains(&output);
+        if already_asked || !self.web_control_patience.may_try(Instant::now()) {
             return;
         }
-        self.hdmi_page_asked = true;
+        let televisions = self.snapshot.borrow().state.hdmi.televisions.clone();
+        let connected = televisions
+            .into_iter()
+            .filter(|(_, television)| television.connected == Some(true))
+            .map(|(connected, _)| connected);
+        self.hdmi_page_outputs.extend(connected);
+        self.hdmi_page_outputs.insert(output);
         let auxiliary = Arc::clone(&self.auxiliary);
         self.hdmi_page_read = Some(Box::pin(
             async move { auxiliary.read_hdmi_resolutions().await },
@@ -1643,15 +1657,25 @@ impl Actor {
             Err(error) => {
                 tracing::debug!(%error, "HDMI resolutions unavailable");
                 // Only a read that got no answer is worth another one in the next round.
-                self.hdmi_page_asked = !matches!(error, Error::Connection(_));
+                if matches!(error, Error::Connection(_)) {
+                    self.hdmi_page_outputs.clear();
+                }
                 return;
             }
         };
         for (output, entries) in lists {
-            for entry in entries {
-                self.apply(StateChange::HdmiResolution { output, entry });
-            }
-            self.apply(StateChange::HdmiResolutionsEnd { output });
+            self.set_hdmi_resolutions(output, entries);
+        }
+    }
+
+    fn set_hdmi_resolutions(&mut self, output: HdmiOutput, entries: Vec<ResolutionEntry>) {
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_hdmi_resolutions(output, entries);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
         }
     }
 
@@ -1663,7 +1687,7 @@ impl Actor {
             let target = QueryTarget::HdmiTelevision(output, field);
             if !self.may_ask_hdmi(target) {
                 if field == HdmiTelevisionField::Resolutions {
-                    self.read_hdmi_page();
+                    self.read_hdmi_page(output);
                 }
                 continue;
             }
@@ -2291,7 +2315,7 @@ impl Actor {
         self.device_info_read = None;
         self.cancel_speaker_map_read();
         self.hdmi_page_read = None;
-        self.hdmi_page_asked = false;
+        self.hdmi_page_outputs.clear();
         self.hdmi_patience.clear();
         self.web_control_patience = Patience::default();
         self.app_command_patience = Patience::default();
@@ -2304,6 +2328,7 @@ impl Actor {
         self.resolution_read_at = None;
         self.dirac_list_due = None;
         self.dirac_slot_from_list = false;
+        self.dirac_slot_awaited = false;
         self.hdmi_reads = HdmiReads::default();
         self.synchronisation = None;
         self.device_info_retry_at = None;

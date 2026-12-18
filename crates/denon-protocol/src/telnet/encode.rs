@@ -32,6 +32,7 @@ const FORBIDDEN_LINE: &str = "line contains a forbidden fragment";
 const NOT_SETTABLE: &str = "this value is not settable through this command";
 const VALUE_NOT_IN_SHEET: &str = "value is not in the protocol sheet";
 const CONNECTOR_NOT_IN_LIST: &str = "this connector belongs to another list";
+const CONNECTOR_READ_ONLY: &str = "this connector is only read, never set";
 const INPUT_MODE_NOT_MEASURED: &str = "the receiver's token for this input mode is not known";
 const SOURCE_NAME: &str = "SSFUN";
 const SOURCE_USAGE: &str = "SSSOD";
@@ -504,6 +505,9 @@ fn encode_line(
             require_known(source)?;
             if !connector.fits(*kind) {
                 return Err(unsupported(CONNECTOR_NOT_IN_LIST));
+            }
+            if !connector.is_settable() {
+                return Err(unsupported(CONNECTOR_READ_ONLY));
             }
             Ok(format!("{}{source} {}", kind.prefix(), connector.token()))
         }

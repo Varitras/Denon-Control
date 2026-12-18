@@ -105,13 +105,16 @@ impl DeviceHttp {
 }
 
 /// The configured URL wins; otherwise the 2022 generation's HTTP port, then the older models'
-/// HTTPS port. Returns the base URL without a trailing slash.
+/// HTTPS port. Returns the base URL without a trailing slash, its scheme and host in lower case
+/// as the parsed URL writes them, so the scheme tells the generation however it was typed.
 pub(crate) async fn detect_web_control(
     http: &DeviceHttp,
     configured: Option<&str>,
 ) -> Result<String, Error> {
     if let Some(url) = configured {
-        return Ok(url.trim_end_matches('/').to_owned());
+        let parsed = reqwest::Url::parse(url)
+            .map_err(|error| Error::Configuration(format!("web_control_url: {error}")))?;
+        return Ok(parsed.as_str().trim_end_matches('/').to_owned());
     }
     let ports = http.ports();
     let candidates = [

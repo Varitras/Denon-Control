@@ -72,10 +72,74 @@ pub fn restored_placement(saved: SavedWindow, work_area: Option<Rect>) -> Placem
     }
 }
 
+/// One screen as Windows reports it: its whole area and its free area (without the taskbar)
+/// in pixels, and how many pixels make a point on it. Compared in pixels, as screens of
+/// different scale overlap when each is counted in its own points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Screen {
+    pub area: Rect,
+    pub work_area: Rect,
+    pub scale: f32,
+}
+
+/// The screen a saved window was left on: the one its middle was on. The middle, as a window
+/// put against a screen's edge has its corner a few pixels beyond it.
+fn screen_left_on(saved: SavedWindow, screens: &[Screen]) -> Option<Screen> {
+    let corner = Pos2::new(saved.x?, saved.y?);
+    let outer_size = Vec2::new(saved.width, saved.height) + WINDOW_FRAME;
+    screens
+        .iter()
+        .find(|screen| {
+            screen
+                .area
+                .contains(corner + outer_size * screen.scale / 2.0)
+        })
+        .copied()
+}
+
+/// Where the window opens: on the screen a saved window was left on while that screen is
+/// there, else on `primary`. Windows creates the window on the primary screen and the window
+/// library converts the position with that screen's scale, so the position is given in its
+/// points. Without a known primary screen a saved window opens as it was saved, an unsaved one
+/// where the system puts it.
+pub fn opening_placement(
+    saved: Option<SavedWindow>,
+    screens: &[Screen],
+    primary: Option<Screen>,
+) -> Option<Placement> {
+    let Some(primary) = primary else {
+        return saved.map(|saved| restored_placement(saved, None));
+    };
+    let screen = saved
+        .and_then(|saved| screen_left_on(saved, screens))
+        .unwrap_or(primary);
+    let work_area = screen.work_area / screen.scale;
+    let placement = match saved {
+        Some(saved) => restored_placement(in_points(saved, screen.scale), Some(work_area)),
+        None => initial_placement(work_area),
+    };
+    Some(Placement {
+        position: placement
+            .position
+            .map(|corner| corner * screen.scale / primary.scale),
+        ..placement
+    })
+}
+
+/// The saved corner, kept in pixels, in the points of a screen at `scale`.
+fn in_points(saved: SavedWindow, scale: f32) -> SavedWindow {
+    SavedWindow {
+        x: saved.x.map(|x| x / scale),
+        y: saved.y.map(|y| y / scale),
+        ..saved
+    }
+}
+
 /// What to remember of the window after this frame. A maximized window keeps the size it had
 /// before, a minimized one changes nothing; `zoom` is taken out, so the size fits the screen
-/// whatever zoom the app shows. `content` is the size of the content area: Wayland reports no
-/// window rectangles, and the corner stays as last known then.
+/// whatever zoom the app shows. The corner is kept in pixels, the size in the screen's points.
+/// `content` is the size of the content area: Wayland reports no window rectangles, and the
+/// corner stays as last known then.
 pub fn remembered_window(
     info: &ViewportInfo,
     content: Vec2,
@@ -92,7 +156,10 @@ pub fn remembered_window(
             ..before
         });
     }
-    let corner = info.outer_rect.map(|outer| outer.min * zoom);
+    let corner = info
+        .outer_rect
+        .zip(info.native_pixels_per_point)
+        .map(|(outer, scale)| outer.min * zoom * scale);
     Some(SavedWindow {
         x: corner.map_or(previous.and_then(|before| before.x), |at| Some(at.x)),
         y: corner.map_or(previous.and_then(|before| before.y), |at| Some(at.y)),
@@ -102,43 +169,92 @@ pub fn remembered_window(
     })
 }
 
-/// Windows reports the free area in pixels; points are pixels at this density.
+/// Points are pixels at this density.
 #[cfg(windows)]
 const DEFAULT_DPI: f32 = 96.0;
 
-/// The free area of the primary screen in points. Asked as a per-monitor DPI-aware thread: the
-/// process only becomes DPI-aware once the window library starts, and before that Windows
-/// reports scaled values.
+/// The primary screen.
 #[cfg(windows)]
-pub fn primary_work_area() -> Option<Rect> {
+pub fn primary_screen() -> Option<Screen> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
+
+    let origin = POINT { x: 0, y: 0 };
+    // SAFETY: plain value arguments; with MONITOR_DEFAULTTOPRIMARY it always returns a monitor.
+    let monitor = unsafe { MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY) };
+    per_monitor_aware(|| screen_of(monitor))
+}
+
+#[cfg(not(windows))]
+pub fn primary_screen() -> Option<Screen> {
+    None
+}
+
+/// Every screen attached now; a screen whose size or density cannot be read is left out.
+#[cfg(windows)]
+pub fn screens() -> Vec<Screen> {
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HMONITOR};
+
+    let mut monitors: Vec<HMONITOR> = Vec::new();
+    let context = &raw mut monitors as isize;
+    // SAFETY: no device context and no clip rectangle list every monitor; `context` points to
+    // `monitors`, which outlives the call, and `collect_monitor` only pushes onto it.
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(collect_monitor),
+            context,
+        )
+    };
+    per_monitor_aware(|| monitors.into_iter().filter_map(screen_of).collect())
+}
+
+#[cfg(not(windows))]
+pub fn screens() -> Vec<Screen> {
+    Vec::new()
+}
+
+/// Any non-zero value lets `EnumDisplayMonitors` go on with the next monitor.
+#[cfg(windows)]
+const CONTINUE_ENUMERATION: windows_sys::core::BOOL = 1;
+
+#[cfg(windows)]
+unsafe extern "system" fn collect_monitor(
+    monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR,
+    _device_context: windows_sys::Win32::Graphics::Gdi::HDC,
+    _area: *mut windows_sys::Win32::Foundation::RECT,
+    context: windows_sys::Win32::Foundation::LPARAM,
+) -> windows_sys::core::BOOL {
+    let monitors = context as *mut Vec<windows_sys::Win32::Graphics::Gdi::HMONITOR>;
+    // SAFETY: `screens` passes the address of its live vector, and nothing else touches it
+    // during the enumeration.
+    unsafe { (*monitors).push(monitor) };
+    CONTINUE_ENUMERATION
+}
+
+/// Runs `read` as a per-monitor DPI-aware thread: the process only becomes DPI-aware once the
+/// window library starts, and before that Windows reports scaled values.
+#[cfg(windows)]
+fn per_monitor_aware<T>(read: impl FnOnce() -> T) -> T {
     use windows_sys::Win32::UI::HiDpi::{
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
     };
     // SAFETY: takes a predefined context value and returns the previous one, or null on failure.
     let previous =
         unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let area = primary_work_area_in_points();
+    let result = read();
     // SAFETY: restores the context returned above; a null context is rejected without effect.
     unsafe { SetThreadDpiAwarenessContext(previous) };
-    area
-}
-
-#[cfg(not(windows))]
-pub fn primary_work_area() -> Option<Rect> {
-    None
+    result
 }
 
 #[cfg(windows)]
-fn primary_work_area_in_points() -> Option<Rect> {
-    use windows_sys::Win32::Foundation::POINT;
-    use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
-    };
+fn screen_of(monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> Option<Screen> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 
-    let origin = POINT { x: 0, y: 0 };
-    // SAFETY: plain value arguments; with MONITOR_DEFAULTTOPRIMARY it always returns a monitor.
-    let monitor = unsafe { MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY) };
     let mut information = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..MONITORINFO::default()
@@ -162,17 +278,21 @@ fn primary_work_area_in_points() -> Option<Rect> {
     if result < 0 || horizontal_dpi == 0 {
         return None;
     }
-    let scale = horizontal_dpi as f32 / DEFAULT_DPI;
-    let work = information.rcWork;
-    Some(Rect::from_min_max(
-        Pos2::new(work.left as f32 / scale, work.top as f32 / scale),
-        Pos2::new(work.right as f32 / scale, work.bottom as f32 / scale),
-    ))
+    let rectangle = |pixels: RECT| {
+        Rect::from_min_max(
+            Pos2::new(pixels.left as f32, pixels.top as f32),
+            Pos2::new(pixels.right as f32, pixels.bottom as f32),
+        )
+    };
+    Some(Screen {
+        area: rectangle(information.rcMonitor),
+        work_area: rectangle(information.rcWork),
+        scale: horizontal_dpi as f32 / DEFAULT_DPI,
+    })
 }
 
-/// `work_area` is the free area of the primary screen in points; without it the system places
-/// the window at its initial size. A `saved` window opens where it was left.
-pub fn native_options(work_area: Option<Rect>, saved: Option<SavedWindow>) -> NativeOptions {
+/// Without a `placement` the system places the window at its initial size.
+pub fn native_options(placement: Option<Placement>, maximized: bool) -> NativeOptions {
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = BACKENDS;
     let viewport = ViewportBuilder::default()
@@ -180,10 +300,6 @@ pub fn native_options(work_area: Option<Rect>, saved: Option<SavedWindow>) -> Na
         .with_inner_size(INITIAL_SIZE)
         .with_min_inner_size(MINIMUM_SIZE)
         .with_icon(Arc::new(icon()));
-    let placement = match saved {
-        Some(saved) => Some(restored_placement(saved, work_area)),
-        None => work_area.map(initial_placement),
-    };
     let viewport = match placement {
         Some(placement) => viewport.with_inner_size(placement.inner_size),
         None => viewport,
@@ -192,7 +308,7 @@ pub fn native_options(work_area: Option<Rect>, saved: Option<SavedWindow>) -> Na
         Some(position) => viewport.with_position(position),
         None => viewport,
     };
-    let viewport = viewport.with_maximized(saved.is_some_and(|saved| saved.maximized));
+    let viewport = viewport.with_maximized(maximized);
     NativeOptions {
         viewport,
         wgpu_options: egui_wgpu::WgpuConfiguration {
@@ -259,6 +375,128 @@ mod tests {
         assert!(WORK_AREA.contains_rect(outer), "{outer:?}");
     }
 
+    const PRIMARY_SCREEN: Screen = Screen {
+        area: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1080.0)),
+        work_area: WORK_AREA,
+        scale: 1.0,
+    };
+    /// Right of the primary screen, at the same scale.
+    const SECOND_SCREEN: Screen = Screen {
+        area: Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(3200.0, 1024.0)),
+        work_area: Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(3200.0, 984.0)),
+        scale: 1.0,
+    };
+    /// Right of the primary screen at 200 %: in its own points it starts at 960, inside the
+    /// primary screen's points.
+    const DENSE_RIGHT: Screen = Screen {
+        area: Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(5760.0, 2160.0)),
+        work_area: Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(5760.0, 2080.0)),
+        scale: 2.0,
+    };
+    const SCALED_PRIMARY: Screen = Screen {
+        area: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(2560.0, 1440.0)),
+        work_area: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(2560.0, 1380.0)),
+        scale: 1.5,
+    };
+    const PLAIN_RIGHT: Screen = Screen {
+        area: Rect::from_min_max(Pos2::new(2560.0, 0.0), Pos2::new(4480.0, 1080.0)),
+        work_area: Rect::from_min_max(Pos2::new(2560.0, 0.0), Pos2::new(4480.0, 1040.0)),
+        scale: 1.0,
+    };
+
+    /// The window as egui reports it while its outer corner is at `corner` pixels on `screen`.
+    fn shown_at(corner: Pos2, screen: Screen) -> ViewportInfo {
+        let outer_pixels = Rect::from_min_size(corner, (CONTENT + WINDOW_FRAME) * screen.scale);
+        ViewportInfo {
+            outer_rect: Some(outer_pixels / screen.scale),
+            native_pixels_per_point: Some(screen.scale),
+            maximized: Some(false),
+            minimized: Some(false),
+            ..ViewportInfo::default()
+        }
+    }
+
+    /// Where a window opens, the first screen being the primary one.
+    fn opening(saved: Option<SavedWindow>, screens: &[Screen]) -> Placement {
+        opening_placement(saved, screens, Some(screens[0])).expect("a known screen")
+    }
+
+    /// The pixel the outer corner of a reopened window lands on: the window library converts
+    /// the position with the primary screen's scale and rounds it to whole pixels.
+    fn opening_corner(saved: SavedWindow, screens: &[Screen]) -> Pos2 {
+        let viewport = native_options(Some(opening(Some(saved), screens)), false).viewport;
+        (viewport.position.expect("a place") * screens[0].scale).round()
+    }
+
+    /// A window last on the second screen opened on the primary one.
+    #[test]
+    fn a_window_reopens_on_the_screen_it_was_left_on() {
+        let left = saved(2000.0, 100.0, 900.0, 600.0);
+        let placement = opening(Some(left), &[PRIMARY_SCREEN, SECOND_SCREEN]);
+        assert_eq!(placement.position, Some(Pos2::new(2000.0, 100.0)));
+    }
+
+    #[test]
+    fn a_window_left_on_a_screen_now_gone_opens_on_the_primary_one() {
+        let left = saved(2000.0, 100.0, 900.0, 600.0);
+        let placement = opening(Some(left), &[PRIMARY_SCREEN]);
+        let outer = Rect::from_min_size(corner(placement), placement.inner_size + WINDOW_FRAME);
+        assert!(WORK_AREA.contains_rect(outer), "{outer:?}");
+    }
+
+    #[test]
+    fn a_window_without_a_saved_place_opens_on_the_primary_screen() {
+        let screens = [PRIMARY_SCREEN, SECOND_SCREEN];
+        assert_eq!(opening(None, &screens), initial_placement(WORK_AREA));
+        let unplaced = SavedWindow {
+            x: None,
+            y: None,
+            ..saved(0.0, 0.0, 900.0, 600.0)
+        };
+        let placement = opening(Some(unplaced), &screens);
+        assert_eq!(placement.position, None);
+        assert_eq!(placement.inner_size, Vec2::new(900.0, 600.0));
+    }
+
+    /// A window much larger than the 200 % screen in its points is fitted to it.
+    #[test]
+    fn a_window_is_fitted_into_the_screen_it_opens_on_in_that_screens_points() {
+        let left = saved(2000.0, 100.0, 2500.0, 1400.0);
+        let placement = opening(Some(left), &[PRIMARY_SCREEN, DENSE_RIGHT]);
+        let room = DENSE_RIGHT.work_area.size() / DENSE_RIGHT.scale - WINDOW_FRAME;
+        assert_eq!(placement.inner_size, room);
+    }
+
+    fn reopened(corner: Pos2, screen: Screen, screens: &[Screen]) -> Pos2 {
+        let saved = remembered_window(&shown_at(corner, screen), CONTENT, 1.0, None);
+        opening_corner(saved.expect("a remembered window"), screens)
+    }
+
+    /// Each screen counted in its own points: the 200 % screen overlapped the primary one, and
+    /// the window came back on the primary screen.
+    #[test]
+    fn a_window_left_on_a_denser_screen_reopens_there() {
+        let corner = Pos2::new(2400.0, 200.0);
+        let screens = [PRIMARY_SCREEN, DENSE_RIGHT];
+        assert_eq!(reopened(corner, DENSE_RIGHT, &screens), corner);
+    }
+
+    /// The position was handed over in the right screen's points, then converted with the
+    /// primary screen's scale.
+    #[test]
+    fn a_window_beside_a_scaled_primary_screen_reopens_where_it_was() {
+        let corner = Pos2::new(2700.0, 100.0);
+        let screens = [SCALED_PRIMARY, PLAIN_RIGHT];
+        assert_eq!(reopened(corner, PLAIN_RIGHT, &screens), corner);
+    }
+
+    #[test]
+    fn a_window_on_a_scaled_primary_screen_reopens_where_it_was() {
+        let corner = Pos2::new(300.0, 150.0);
+        let screens = [SCALED_PRIMARY, PLAIN_RIGHT];
+        assert_eq!(reopened(corner, SCALED_PRIMARY, &screens), corner);
+    }
+
     #[test]
     fn without_a_known_screen_the_saved_window_is_used_as_it_is() {
         let placement = restored_placement(saved(100.0, 50.0, 900.0, 600.0), None);
@@ -274,6 +512,7 @@ mod tests {
                 Pos2::new(10.0, 20.0),
                 Vec2::new(816.0, 640.0),
             )),
+            native_pixels_per_point: Some(1.0),
             maximized: Some(maximized),
             minimized: Some(minimized),
             ..ViewportInfo::default()
@@ -309,7 +548,8 @@ mod tests {
             y: None,
             ..saved(0.0, 0.0, 900.0, 600.0)
         };
-        let viewport = native_options(Some(WORK_AREA), Some(sized)).viewport;
+        let placement = opening(Some(sized), &[PRIMARY_SCREEN]);
+        let viewport = native_options(Some(placement), false).viewport;
         assert_eq!(viewport.inner_size, Some(Vec2::new(900.0, 600.0)));
         assert_eq!(viewport.position, None);
     }
@@ -345,7 +585,7 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn linux_takes_what_the_driver_offers() {
-        let options = native_options(None, None).wgpu_options;
+        let options = native_options(None, false).wgpu_options;
         assert_eq!(options.surface.present_mode, wgpu::PresentMode::AutoVsync);
         let egui_wgpu::WgpuSetup::CreateNew(setup) = options.wgpu_setup else {
             panic!("a new setup is created");
@@ -357,7 +597,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn presentation_is_mailbox_with_one_queued_frame() {
-        let options = native_options(None, None);
+        let options = native_options(None, false);
         let surface = options.wgpu_options.surface;
         assert_eq!(surface.present_mode, wgpu::PresentMode::Mailbox);
         assert_eq!(surface.desired_maximum_frame_latency, Some(1));
@@ -366,7 +606,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_backend_is_dx12() {
-        let options = native_options(None, None);
+        let options = native_options(None, false);
         let egui_wgpu::WgpuSetup::CreateNew(setup) = options.wgpu_options.wgpu_setup else {
             panic!("a new setup is created");
         };
@@ -411,15 +651,15 @@ mod tests {
 
     #[test]
     fn the_options_open_the_window_at_its_placement() {
-        let viewport = native_options(Some(LOW_SCREEN), None).viewport;
         let placement = initial_placement(LOW_SCREEN);
+        let viewport = native_options(Some(placement), false).viewport;
         assert_eq!(viewport.inner_size, Some(placement.inner_size));
         assert_eq!(viewport.position, placement.position);
     }
 
     #[test]
     fn the_window_has_a_title_a_minimum_size_and_an_icon() {
-        let viewport = native_options(None, None).viewport;
+        let viewport = native_options(None, false).viewport;
         assert_eq!(viewport.title.as_deref(), Some(WINDOW_TITLE));
         assert_eq!(viewport.min_inner_size, Some(MINIMUM_SIZE));
         assert!(viewport.icon.is_some());

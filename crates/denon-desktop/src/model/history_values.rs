@@ -10,7 +10,7 @@ use denon_core::{
     Zone2Settings, ZoneState, is_directly_settable, menu_sound_mode,
 };
 
-use super::action::{Action, ControlId};
+use super::action::{Action, ControlId, is_selectable_source};
 use super::device::DeviceModel;
 use super::hdmi::HdmiSettingKind;
 use super::inputs::{InputValue, source_row};
@@ -508,9 +508,34 @@ pub fn source_restore(source: KnownSource, before: Option<InputValue>) -> Restor
 }
 
 fn set_from<T>(before: Option<T>, build: impl FnOnce(T) -> Action) -> Restore {
-    match before {
-        Some(value) => Restore::Set(vec![build(value)]),
-        None => Restore::Unknown,
+    let Some(value) = before else {
+        return Restore::Unknown;
+    };
+    let action = build(value);
+    if !is_sendable_value(&action) {
+        return Restore::NotReversible(Text::HistoryReasonReadOnlyValue);
+    }
+    Restore::Set(vec![action])
+}
+
+/// Receivers report some values the encoder never sends (the X3600H's front HDMI socket, IMAX
+/// 70 Hz, its `GAME` source); a restore to one would only be refused when sent. The values' own
+/// checks decide; for a source it is the app's test for a token the encoder can name.
+fn is_sendable_value(action: &Action) -> bool {
+    match action {
+        Action::Source(token) | Action::Zone2Source(token) => is_selectable_source(token),
+        Action::SetSoundDetail(detail) => detail.is_in_set_range(),
+        Action::SetSourceValue {
+            value: InputValue::Connector(_, connector),
+            ..
+        } => connector.is_settable(),
+        Action::SetSourceValue {
+            value: InputValue::InputMode(mode),
+            ..
+        } => mode.is_settable(),
+        Action::SetHdcp { setting, .. } => setting.is_settable(),
+        Action::SetSignalFormat { format, .. } => format.is_settable(),
+        _ => true,
     }
 }
 
@@ -630,8 +655,8 @@ mod tests {
         KnownSource, LibraryIds, LibraryItem, LibraryItemKind, MenuKey, MenuMode, PlaybackCommand,
         QueueCommand, QueueMode, ReceiverState, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
         SignalFormat, SleepTimer, Snapshot, SoundDetail, SoundMode, SoundModeCategory,
-        SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, Volume, Zone, Zone2Channel,
-        Zone2Setting, ZoneState, menu_sound_mode, waits_behind_source,
+        SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SourceInputMode, Volume, Zone,
+        Zone2Channel, Zone2Setting, ZoneState, menu_sound_mode, waits_behind_source,
     };
 
     use super::*;
@@ -769,6 +794,64 @@ mod tests {
                 value: InputValue::Level(0)
             })
         );
+    }
+
+    /// The X3600H reports IMAX high pass 70 Hz and AUX1 on its front socket; the encoder sets
+    /// neither, so taking a change back to them would only fail when sent.
+    #[test]
+    fn imax_undo_to_a_value_the_sheet_does_not_set_is_not_offered() {
+        let mut state = ReceiverState::default();
+        let read_only_details = [
+            (SoundDetail::ImaxHighPass(70), SoundDetail::ImaxHighPass(80)),
+            (SoundDetail::EffectLevel(0), SoundDetail::EffectLevel(5)),
+            (
+                SoundDetail::ContainmentAmount(0),
+                SoundDetail::ContainmentAmount(3),
+            ),
+        ];
+        for (before, _) in read_only_details {
+            state.audio.sound_details.insert(before.kind(), before);
+        }
+        let mut aux1 = SourceInfo::default();
+        aux1.connectors
+            .insert(ConnectorKind::Hdmi, Connector::FrontHdmi);
+        aux1.input_mode = Some(SourceInputMode::Other("DIGITAL".to_owned()));
+        state.sources.insert("AUX1".to_owned(), aux1);
+        let mut actions: Vec<Action> = read_only_details
+            .map(|(_, after)| Action::SetSoundDetail(after))
+            .to_vec();
+        actions.push(Action::SetSourceValue {
+            source: KnownSource::Aux1,
+            value: InputValue::Connector(ConnectorKind::Hdmi, Connector::Hdmi(2)),
+        });
+        actions.push(Action::SetSourceValue {
+            source: KnownSource::Aux1,
+            value: InputValue::InputMode(SourceInputMode::Auto),
+        });
+        for action in actions {
+            assert!(
+                matches!(restored(state.clone(), &action), Restore::NotReversible(_)),
+                "{action:?}"
+            );
+        }
+    }
+
+    /// The X3600H reports its game input as `GAME`, which no select line can name: Undo back to
+    /// it would only fail when sent.
+    #[test]
+    fn undo_to_a_source_the_app_cannot_select_is_not_offered() {
+        let mut state = ReceiverState::default();
+        state.main.source = Some(Source::from_token("GAME"));
+        state.zone2.source = Some(Source::from_token("GAME"));
+        for action in [
+            Action::Source("BD".to_owned()),
+            Action::Zone2Source("BD".to_owned()),
+        ] {
+            assert!(
+                matches!(restored(state.clone(), &action), Restore::NotReversible(_)),
+                "{action:?}"
+            );
+        }
     }
 
     #[test]
@@ -1485,7 +1568,12 @@ mod tests {
                     | Command::ZonePower { .. }
                     | Command::SystemPower { .. }
             );
-            let is_kept = waits_behind_source(&command, Zone::Main) && !switches;
+            let moved_by_a_recall = matches!(
+                command,
+                Command::SetVolume { .. } | Command::StepVolume { .. }
+            );
+            let is_kept =
+                waits_behind_source(&command, Zone::Main) && !switches && !moved_by_a_recall;
             assert_eq!(kept_per_source(&group_key(&action)), is_kept, "{action:?}");
             if is_kept && !kept.contains(&group_key(&action)) {
                 kept.push(group_key(&action));

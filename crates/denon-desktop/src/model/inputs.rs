@@ -55,6 +55,8 @@ pub struct InputRow {
     /// Fields whose list the read did not answer: their value is the one known before, which
     /// may be out of date or empty after a reconnect, so it is neither shown nor edited.
     pub unread: BTreeSet<InputField>,
+    /// Why the whole row is only shown.
+    pub read_only_reason: Option<Text>,
 }
 
 impl InputRow {
@@ -117,6 +119,7 @@ pub fn source_row(state: &ReceiverState, source: KnownSource) -> InputRow {
         editable: BTreeSet::new(),
         settable_modes: Vec::new(),
         unread: BTreeSet::new(),
+        read_only_reason: None,
     }
 }
 
@@ -182,13 +185,25 @@ pub fn input_rows(state: &ReceiverState, page: Option<&InputSetupPage>) -> Vec<I
     page.sources
         .iter()
         .filter_map(|entry| {
-            let mut row = row(known(&entry.source)?);
+            let source = known(&entry.source)?;
+            let mut row = row(source);
             row.default_name = entry.default_name.clone();
-            row.editable = entry.changeable.clone();
             row.settable_modes = settable(entry.input_modes.iter().cloned());
+            if is_reported(state, source) {
+                row.editable = entry.changeable.clone();
+            } else {
+                row.read_only_reason = Some(Text::InputsSourceNotReported);
+            }
             Some(row)
         })
         .collect()
+}
+
+/// The page's index table is the X3800H's: the X3600H reports its game input as `GAME`, not
+/// the `GAME1` the table names, and a set under a token the receiver does not report reaches
+/// no source. Before the receiver named any source nothing can be compared.
+fn is_reported(state: &ReceiverState, source: KnownSource) -> bool {
+    state.sources.is_empty() || state.sources.contains_key(source.token())
 }
 
 fn known(source: &Source) -> Option<KnownSource> {
@@ -951,6 +966,29 @@ mod tests {
 
     fn draft() -> InputDraft {
         InputDraft::new(input_rows(&state(), Some(&page())))
+    }
+
+    /// The X3600H reports its game input as `GAME`, which the Web Control page's index maps to
+    /// `GAME1`: Apply would have sent `GAME1` lines the receiver does not know.
+    #[test]
+    fn the_x3600h_game_input_is_not_edited_under_game1() {
+        let mut state = state();
+        let game = source_mut(&mut state, SAT).clone();
+        state.sources.insert("GAME".to_owned(), game);
+        let mut page = page();
+        page.sources.push(InputPageSource {
+            source: Source::Known(KnownSource::Game1),
+            ..page.sources[0].clone()
+        });
+        let rows = input_rows(&state, Some(&page));
+        let game1 = rows
+            .iter()
+            .find(|row| row.source == KnownSource::Game1)
+            .expect("the page's game row");
+        assert!(game1.editable.is_empty(), "{:?}", game1.editable);
+        assert_eq!(game1.read_only_reason, Some(Text::InputsSourceNotReported));
+        let mut draft = InputDraft::new(rows);
+        assert!(draft.set(KnownSource::Game1, InputValue::Level(2)).is_err());
     }
 
     #[test]
