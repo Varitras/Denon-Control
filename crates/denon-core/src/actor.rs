@@ -8,7 +8,7 @@ mod pending;
 mod sound_mode_selection;
 mod sync;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -299,7 +299,7 @@ impl Receiver {
             device_info_read: None,
             speaker_map_read: None,
             hdmi_page_read: None,
-            hdmi_page_asked: false,
+            hdmi_page_outputs: BTreeSet::new(),
             hdmi_patience: HashMap::new(),
             web_control_patience: Patience::default(),
             app_command_patience: Patience::default(),
@@ -949,9 +949,9 @@ struct Actor {
     device_info_read: Option<DeviceInfoRead>,
     speaker_map_read: Option<SpeakerMapRead>,
     hdmi_page_read: Option<HdmiPageRead>,
-    /// The information page was asked for the TVs now connected; a read without an answer does
+    /// The outputs whose TV the information page was asked for; a read without an answer does
     /// not count.
-    hdmi_page_asked: bool,
+    hdmi_page_outputs: BTreeSet<HdmiOutput>,
     /// Per HDMI field query; a field without any answer is left out of the rounds for a while.
     hdmi_patience: HashMap<&'static str, Patience>,
     /// For the reads the actor starts by itself; a person's read is always sent.
@@ -1333,7 +1333,7 @@ impl Actor {
         if let Changed::HdmiTelevision(output, television) = &changed
             && television.connected == Some(false)
         {
-            self.hdmi_page_asked = false;
+            self.hdmi_page_outputs.remove(output);
             self.forget_television_fields(*output);
         }
         let input_channels_changed = matches!(changed, Changed::InputChannels(_));
@@ -1615,21 +1615,29 @@ impl Actor {
                 self.read_television_fields(output);
             }
         }
-        if let QueryTarget::HdmiTelevision(_, HdmiTelevisionField::Resolutions) = target
+        if let QueryTarget::HdmiTelevision(output, HdmiTelevisionField::Resolutions) = target
             && !confirmed
         {
-            self.read_hdmi_page();
+            self.read_hdmi_page(output);
         }
         self.finish_hdmi_round_if_done(now);
     }
 
     /// The X3600H leaves the resolutions out over Telnet but lists them on its information page
-    /// (2026-12-17). That took it 5 s, so it is read once per TV instead of with every round.
-    fn read_hdmi_page(&mut self) {
-        if self.hdmi_page_asked || !self.web_control_patience.may_try(Instant::now()) {
+    /// (2026-12-17). That took it 5 s, so it is read once per TV instead of with every round;
+    /// one read lists every TV connected then.
+    fn read_hdmi_page(&mut self, output: HdmiOutput) {
+        let already_asked = self.hdmi_page_outputs.contains(&output);
+        if already_asked || !self.web_control_patience.may_try(Instant::now()) {
             return;
         }
-        self.hdmi_page_asked = true;
+        let televisions = self.snapshot.borrow().state.hdmi.televisions.clone();
+        let connected = televisions
+            .into_iter()
+            .filter(|(_, television)| television.connected == Some(true))
+            .map(|(connected, _)| connected);
+        self.hdmi_page_outputs.extend(connected);
+        self.hdmi_page_outputs.insert(output);
         let auxiliary = Arc::clone(&self.auxiliary);
         self.hdmi_page_read = Some(Box::pin(
             async move { auxiliary.read_hdmi_resolutions().await },
@@ -1643,7 +1651,9 @@ impl Actor {
             Err(error) => {
                 tracing::debug!(%error, "HDMI resolutions unavailable");
                 // Only a read that got no answer is worth another one in the next round.
-                self.hdmi_page_asked = !matches!(error, Error::Connection(_));
+                if matches!(error, Error::Connection(_)) {
+                    self.hdmi_page_outputs.clear();
+                }
                 return;
             }
         };
@@ -1663,7 +1673,7 @@ impl Actor {
             let target = QueryTarget::HdmiTelevision(output, field);
             if !self.may_ask_hdmi(target) {
                 if field == HdmiTelevisionField::Resolutions {
-                    self.read_hdmi_page();
+                    self.read_hdmi_page(output);
                 }
                 continue;
             }
@@ -2291,7 +2301,7 @@ impl Actor {
         self.device_info_read = None;
         self.cancel_speaker_map_read();
         self.hdmi_page_read = None;
-        self.hdmi_page_asked = false;
+        self.hdmi_page_outputs.clear();
         self.hdmi_patience.clear();
         self.web_control_patience = Patience::default();
         self.app_command_patience = Patience::default();
