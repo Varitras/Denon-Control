@@ -351,7 +351,7 @@ function Get-OfferedPages([string]$MenuXml, $ConfigTable) {
 
 # -- redaction -----------------------------------------------------------------------
 
-# Elements whose whole content goes; the case is the receiver's own.
+# Elements whose text goes, nested elements' too; the case is the receiver's own.
 $SensitiveElements = @('FriendlyName', 'friendlyName', 'CurrentName', 'SSID', 'MacAddress', 'Ethernet', 'WiFi',
     'Rename', 'Auto', 'Name', 'SourceName', 'ZoneName', 'Url', 'Path', 'serialNumber', 'UDN', 'DeviceID', 'lanMac',
     'wlanMac', 'IpAddress', 'Dirac')
@@ -500,15 +500,27 @@ function Get-SharedValues($Entries, [string]$Target, [string[]]$DefaultNames) {
     return @($kept | Sort-Object -Unique | Sort-Object Length -Descending)
 }
 
+# Hides the text inside each $Element and keeps the elements nested in it. An
+# empty <Name/> has no end tag; taken for a start, it would reach to the next one.
+function Protect-ElementText([string]$Text, [string]$Element) {
+    return [regex]::Replace($Text, "(?s)<$Element(?:\s[^>]*)?(?<!/)>.*?</$Element>", {
+            param($whole)
+            return [regex]::Replace($whole.Value, '(?s)<!\[CDATA\[.*?\]\]>|<[^>]*>|[^<]+', {
+                    param($part)
+                    $isTag = $part.Value.StartsWith('<') -and -not $part.Value.StartsWith('<![CDATA[')
+                    if ($isTag -or -not $part.Value.Trim()) { return $part.Value }
+                    return $Redacted
+                })
+        })
+}
+
 function Protect-Text([string]$Text, [string]$Kind, [string[]]$SharedValues) {
     if (-not $Text) { return $Text }
     if ($Kind -eq 'names') {
         $Text = [regex]::Replace($Text, '>[^<]*[^<\s][^<]*<', ">$Redacted<")
     }
     if ($Kind -in 'xml', 'names') {
-        foreach ($element in $SensitiveElements) {
-            $Text = [regex]::Replace($Text, "(?s)(<$element(?:\s[^>]*)?>).*?(</$element>)", "`$1$Redacted`$2")
-        }
+        foreach ($element in $SensitiveElements) { $Text = Protect-ElementText $Text $element }
     }
     if ($Kind -eq 'telnet') {
         foreach ($pattern in $SensitiveTelnet) { $Text = [regex]::Replace($Text, $pattern, "`$1 $Redacted") }
