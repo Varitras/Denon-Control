@@ -222,7 +222,8 @@ function Read-TelnetLines($Telnet, [int]$QuietMs, [int]$SilentMs) {
     $received = 0
     while ($true) {
         $tooMuch = $clock.ElapsedMilliseconds -ge $TelnetMaxMs -or $lines.Count -ge $TelnetMaxLines -or $received -ge $TelnetMaxBytes
-        if ($tooMuch) { return , $lines.ToArray() }
+        # Lines still pending belong to this cut reply; kept, the next query would show them.
+        if ($tooMuch) { $Telnet.Pending = ''; return , $lines.ToArray() }
         $end = $Telnet.Pending.IndexOfAny([char[]]"`r`n")
         # Text without a line end becomes a line of its own at the length limit.
         if ($end -lt 0 -and $Telnet.Pending.Length -ge $TelnetMaxLineLength) { $end = $Telnet.Pending.Length }
