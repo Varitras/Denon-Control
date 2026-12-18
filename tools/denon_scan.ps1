@@ -840,8 +840,10 @@ function Read-HeosPart($Report, [string]$Target) {
                 if ($progress -gt $HeosMaxProgress) { throw 'HEOS kept saying the command is under way.' }
                 $line = Read-HeosLine $connection $clock
                 if ($null -eq $line) { throw 'HEOS closed the connection.' }
-                # A first answer may only say the command is under way.
+                # A first answer may only say the command is under way; each such line
+                # shows HEOS still works, so the time limit counts from the last one.
                 if ($line -notmatch 'command under process') { break }
+                $clock.Restart()
             }
             [void](Add-Entry $Report 'heos' $Request ([ordered]@{ status = 'ok'; answer = $line }))
             return $line
