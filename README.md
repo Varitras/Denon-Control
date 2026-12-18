@@ -41,31 +41,29 @@ Other Denon receivers of the HEOS generation may work but are not tested.
 
 ## Requirements
 
-- Windows, or Linux on a 64-bit Intel or AMD PC with a graphical desktop (X11 or Wayland) and a
-  graphics driver for Vulkan or OpenGL. On X11 the library `libxkbcommon-x11` must be installed
+- 64-bit Windows, or Linux on a 64-bit Intel or AMD PC (Ubuntu 24.04, Debian 13 or newer for the
+  download) with a graphical desktop (X11 or Wayland) and a graphics driver for Vulkan or OpenGL.
+  On X11 the library `libxkbcommon-x11` must be installed
   (`libxkbcommon-x11-0` on Debian and Ubuntu).
 - The receiver in the same local network as the PC.
 - To switch the receiver on from standby: set **Network Control** to **Always On** in the
   receiver's setup (the receiver then uses a little more power in standby).
-- To build the programs: a [Rust toolchain](https://rustup.rs) 1.95 or newer. There is no
-  download yet.
+- Only to build the programs yourself: a [Rust toolchain](https://rustup.rs) 1.95 or newer.
 
 ## Getting started
 
-Get the source and build both programs:
+1. Download the package for your system from the
+   [releases page](https://github.com/Varitras/Denon-Control/releases): the `.zip` for Windows or
+   the `.tar.gz` for Linux.
+2. Unpack it into a folder of your choice that you can write to, such as one in your home folder.
+   It holds `denon-desktop` (the desktop app) and `denon` (the command-line tool); on Windows both
+   end in `.exe`. Keep both in the same folder, so they share their settings.
 
-```powershell
-git clone https://github.com/Varitras/Denon-Control.git
-cd Denon-Control
-cargo build --release -p denon-desktop
-cargo build --release -p denon-cli
-```
+Both are portable: they keep their files next to the program and change nothing else on the PC. To
+update, replace the two programs and keep the other files.
 
-This gives `denon-desktop` (the desktop app) and `denon` (the command-line tool) in
-`target/release`; on Windows both end in `.exe`. Copy both into the same folder of your choice, so
-they share their settings. Both are portable: they keep their files next to the program and change
-nothing else on the PC. On Linux, choose a folder you can write to, such as one in your home
-folder.
+The programs are not signed, so Windows may warn at the first start. If you downloaded them from
+the releases page above, choose **More info** and then **Run anyway**.
 
 Start `denon-desktop`. On the first start it searches the network and lists the receivers it
 finds, each with a check box; **Apply** saves the checked ones and opens the dashboard.
@@ -354,8 +352,18 @@ port 1255.
 The [wiki](https://github.com/Varitras/Denon-Control/wiki) documents the receivers' network
 interfaces as measured on real hardware.
 
+To build both programs from the source, into `target/release`:
+
+```powershell
+git clone https://github.com/Varitras/Denon-Control.git
+cd Denon-Control
+cargo build --release -p denon-desktop
+cargo build --release -p denon-cli
+```
+
 `check.ps1` runs formatting, a dependency guard, clippy, the tests, `cargo audit`, the scan
-tool's offline tests (with PowerShell 7 and, on Windows, Windows PowerShell) and the licence check. It needs `rustfmt`, `clippy`, `cargo-audit` and `cargo-about`
+tool's offline tests (with PowerShell 7 and, on Windows, Windows PowerShell) and the licence
+check. It needs `rustfmt`, `clippy`, `cargo-audit` and `cargo-about`
 (`cargo install cargo-audit cargo-about`):
 
 ```powershell
