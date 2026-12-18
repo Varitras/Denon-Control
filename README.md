@@ -41,10 +41,11 @@ Other Denon receivers of the HEOS generation may work but are not tested.
 
 ## Requirements
 
-- 64-bit Windows, or Linux on a 64-bit Intel or AMD PC (Ubuntu 24.04, Debian 13 or newer for the
-  download) with a graphical desktop (X11 or Wayland) and a graphics driver for Vulkan or OpenGL.
-  On X11 the library `libxkbcommon-x11` must be installed
-  (`libxkbcommon-x11-0` on Debian and Ubuntu).
+- One of these systems:
+  - 64-bit Windows 10 or newer with DirectX 12.
+  - Linux on a 64-bit Intel or AMD PC with a graphical desktop (X11 or Wayland) and a graphics
+    driver for Vulkan or OpenGL; the download needs Ubuntu 24.04, Debian 13 or newer. On X11 the
+    library `libxkbcommon-x11` must be installed (`libxkbcommon-x11-0` on Debian and Ubuntu).
 - The receiver in the same local network as the PC.
 - To switch the receiver on from standby: set **Network Control** to **Always On** in the
   receiver's setup (the receiver then uses a little more power in standby).
@@ -364,7 +365,8 @@ cargo build --release -p denon-cli
 `check.ps1` runs formatting, a dependency guard, clippy, the tests, `cargo audit`, the scan
 tool's offline tests (with PowerShell 7 and, on Windows, Windows PowerShell) and the licence
 check. It needs `rustfmt`, `clippy`, `cargo-audit` and `cargo-about`
-(`cargo install cargo-audit cargo-about`):
+(`cargo install --locked cargo-audit` and
+`cargo install --locked --features cli cargo-about`):
 
 ```powershell
 pwsh ./check.ps1
