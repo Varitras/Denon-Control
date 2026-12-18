@@ -541,6 +541,21 @@ fn large_front_without_subwoofer_keeps_its_stored_frequency() {
     );
 }
 
+/// The X3800H says `NO` for a speaker the X3600H calls `NON`; a subwoofer set to `NO` still
+/// counted as present, and the Large front showed its stored frequency.
+#[test]
+fn large_front_with_the_subwoofer_set_to_no_plays_full_band() {
+    let mut state = ReceiverState::default();
+    for line in ["SSSPCFRO LAR", "SSSPCSWF NO", "SSCFRFRO 040"] {
+        state.apply(setup(line));
+    }
+    let effective = state.speaker_setup.effective_crossovers();
+    assert_eq!(
+        effective.get(&CrossoverGroup::Front),
+        Some(&CrossoverSetting::FullBand)
+    );
+}
+
 /// The read of 2026-12-13 with the menu on "Directional" and "Front/back".
 #[test]
 fn recorded_configuration_keeps_every_name() {
