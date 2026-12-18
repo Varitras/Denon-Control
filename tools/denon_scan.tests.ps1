@@ -199,6 +199,49 @@ $renameXml = Protect-One "<rx>`n<cmd>`n<list>`n<param name=`"BD`">Synthetic</par
 $renameParameter = try { ([xml]$renameXml).rx.cmd.list.param.name } catch { 'not XML' }
 Assert-True ($renameParameter -eq 'BD' -and -not $renameXml.Contains('Synthetic')) "a name answer stays valid XML: $renameXml"
 
+# A given name may equal an element name, an attribute name, a JSON key or a
+# number: the answers must still parse to the same elements, keys and numbers.
+function Get-XmlShape([string]$Text) {
+    $document = [xml]$Text
+    $elements = @($document.SelectNodes('//*') | ForEach-Object { $_.Name + '(' + (@($_.Attributes | ForEach-Object { $_.Name }) -join ',') + ')=' + $_.InnerText })
+    return $elements -join ' '
+}
+function Get-JsonShape($Value, [string]$Path = '$') {
+    if ($Value -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($property in $Value.PSObject.Properties) { Get-JsonShape $property.Value "$Path.$($property.Name)" }
+        return
+    }
+    if ($Value -is [array]) {
+        for ($index = 0; $index -lt $Value.Count; $index++) { Get-JsonShape $Value[$index] "$Path[$index]" }
+        return
+    }
+    if ($Value -is [string]) { return "$Path=string" }
+    return "$Path=$Value"
+}
+$collisionNames = '<SourceRename><Source index="1"><Default>CBL/SAT</Default><Rename>Volume</Rename></Source><Source index="2"><Default>DVD</Default><Rename>name</Rename></Source><Source index="3"><Default>CD</Default><Rename>0</Rename></Source><Source index="4"><Default>AUX1</Default><Rename>display</Rename></Source></SourceRename>'
+$collisionAudio = '<Volume display="3"><Volume>Volume</Volume><Limit value="Volume">0</Limit><name>3</name><Level>-10.5</Level></Volume>'
+$collisionHeos = '{"heos": {"command": "browse/get_music_sources", "result": "success", "message": ""}, "payload": [{"name": "Volume", "sid": 0, "Volume": 0, "duration": 123456789012}]}'
+$collisionDirac = '{"slots": [{"name": "x", "index": 0, "display": [0, 1.5]}]}'
+$collisions = @(
+    [ordered]@{ part = 'inputs'; request = '3'; answer = $collisionNames },
+    [ordered]@{ part = 'audio'; request = '9'; answer = $collisionAudio },
+    [ordered]@{ part = 'heos'; request = 'browse/get_music_sources'; answer = $collisionHeos },
+    [ordered]@{ part = 'dirac'; request = '/api/list-slots'; answer = $collisionDirac },
+    [ordered]@{ part = 'telnet'; request = 'PSCEN ?'; lines = @('PSCEN 0', 'SSINFINA Volume') }
+)
+$collisionOut = Protect-Entries $collisions ''
+$audioOut = $collisionOut[1].answer
+$audioShape = try { Get-XmlShape $audioOut } catch { "not XML: $audioOut" }
+$audioExpected = (Get-XmlShape $collisionAudio).Replace('=Volume', "=$Redacted")
+Assert-True ($audioShape -eq $audioExpected) "a name equal to an element or attribute name leaves the elements whole: $audioShape"
+Assert-True ($audioOut.Contains("value=`"$Redacted`"")) "a name in an attribute value is redacted: $audioOut"
+$heosShape = try { (Get-JsonShape ($collisionOut[2].answer | ConvertFrom-Json)) -join ' ' } catch { "not JSON: $($collisionOut[2].answer)" }
+Assert-True ($heosShape -eq ((Get-JsonShape ($collisionHeos | ConvertFrom-Json)) -join ' ')) "a name equal to a JSON key or a number leaves keys and numbers: $heosShape"
+Assert-True ($collisionOut[2].answer.Contains("`"name`": `"$Redacted`"")) "a name in a JSON string is redacted: $($collisionOut[2].answer)"
+$diracShape = try { (Get-JsonShape ($collisionOut[3].answer | ConvertFrom-Json)) -join ' ' } catch { "not JSON: $($collisionOut[3].answer)" }
+Assert-True ($diracShape -eq ((Get-JsonShape ($collisionDirac | ConvertFrom-Json)) -join ' ')) "Dirac keys and numbers stay: $diracShape"
+Assert-True (($collisionOut[4].lines -join '|') -eq "PSCEN 0|SSINFINA $Redacted") "a name that is a number leaves Telnet numbers: $($collisionOut[4].lines -join '|')"
+
 # The source rename page comes first, so that a stopped scan has already
 # learnt the given names before other pages repeat them.
 Assert-True ($OldWebControlAreas[0] -eq 'inputs') "the older Web Control reads the inputs first: $($OldWebControlAreas -join ',')"
