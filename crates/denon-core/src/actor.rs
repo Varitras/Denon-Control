@@ -54,7 +54,7 @@ use crate::heos_link::{BrowseAnswer, HEOS_PORT, require_favourite_in_place};
 use crate::http::{DEVICE_INFO_PORT, DIRAC_PORT, WEB_CONTROL_HTTP_PORT, WEB_CONTROL_HTTPS_PORT};
 use crate::queue::{CommandQueue, Priority, QueueLoad, QueuedCommand};
 use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
-use crate::volume_guard::{QuietRefusal, check_step, check_volume};
+use crate::volume_guard::{QuietRefusal, check_step, check_volume, zone_volume};
 
 /// A subscriber that falls further behind gets `Lagged` and resynchronises from `snapshot()`.
 pub const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -2354,11 +2354,7 @@ impl Actor {
         let Command::StepVolume { zone, up: true } = item.command else {
             return Ok(());
         };
-        let current = match zone {
-            Zone::Main => state.main.volume,
-            Zone::Zone2 => state.zone2.volume,
-        };
-        let moving = current.is_some_and(|volume| {
+        let moving = zone_volume(state, zone).is_some_and(|volume| {
             let change = StateChange::ZoneVolume { zone, volume };
             self.confirmations.may_move_besides(&change, now)
         });

@@ -2,7 +2,7 @@
 //! above `MAXIMUM_QUIET_DECIBELS`. Applications ask it before sending, and the actor asks again
 //! when the command's turn comes; the receiver itself would accept the louder value.
 
-use denon_protocol::{Command, ReceiverState, Zone};
+use denon_protocol::{Command, ReceiverState, Volume, Zone};
 
 /// Highest volume that needs no loud permission.
 pub const MAXIMUM_QUIET_DECIBELS: f32 = 0.0;
@@ -44,11 +44,7 @@ pub fn check_step(
     if loud {
         return Ok(());
     }
-    let current = match zone {
-        Zone::Main => state.main.volume,
-        Zone::Zone2 => state.zone2.volume,
-    };
-    let Some(current) = current else {
+    let Some(current) = zone_volume(state, zone) else {
         return Err(QuietRefusal::UnknownVolume);
     };
     let stepped = current.decibels() + zone.volume_step_decibels();
@@ -58,6 +54,14 @@ pub fn check_step(
         });
     }
     Ok(())
+}
+
+/// The volume `zone` reported last, which every step check starts from.
+pub(crate) fn zone_volume(state: &ReceiverState, zone: Zone) -> Option<Volume> {
+    match zone {
+        Zone::Main => state.main.volume,
+        Zone::Zone2 => state.zone2.volume,
+    }
 }
 
 #[cfg(test)]
