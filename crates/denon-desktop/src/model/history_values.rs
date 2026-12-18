@@ -834,6 +834,24 @@ mod tests {
         }
     }
 
+    /// The X3600H reports its game input as `GAME`, which no select line can name: Undo back to
+    /// it would only fail when sent.
+    #[test]
+    fn undo_to_a_source_the_app_cannot_select_is_not_offered() {
+        let mut state = ReceiverState::default();
+        state.main.source = Some(Source::from_token("GAME"));
+        state.zone2.source = Some(Source::from_token("GAME"));
+        for action in [
+            Action::Source("BD".to_owned()),
+            Action::Zone2Source("BD".to_owned()),
+        ] {
+            assert!(
+                matches!(restored(state.clone(), &action), Restore::NotReversible(_)),
+                "{action:?}"
+            );
+        }
+    }
+
     #[test]
     fn steps_restore_with_opposite_steps() {
         let mut state = ReceiverState::default();

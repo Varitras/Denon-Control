@@ -3604,6 +3604,35 @@ mod tests {
         );
     }
 
+    /// The X3600H names its game input `GAME`, which no select line the app sends can name: the
+    /// choice was offered and then failed without a word.
+    #[test]
+    fn an_x3600h_game_source_is_not_offered_as_a_working_choice() {
+        let mut model = online_model();
+        let source = |name: &str, used| SourceInfo {
+            name: Some(name.to_owned()),
+            used,
+            ..SourceInfo::default()
+        };
+        let sources = &mut model.state.sources;
+        sources.insert("BD".to_owned(), source("Player", Some(true)));
+        sources.insert("GAME".to_owned(), source("Game", Some(true)));
+        sources.insert("DVD".to_owned(), source("DVD", Some(false)));
+        let sendable = |choices: Vec<SourceChoice>| -> Vec<(String, bool)> {
+            choices
+                .into_iter()
+                .map(|choice| (choice.token, choice.sendable))
+                .collect()
+        };
+        let in_use = vec![("BD".to_owned(), true), ("GAME".to_owned(), false)];
+        assert_eq!(sendable(model.sources_in_use()), in_use);
+        assert_eq!(sendable(model.zone2_sources()), in_use);
+        assert_eq!(
+            sendable(model.hidden_sources()),
+            vec![("DVD".to_owned(), false)]
+        );
+    }
+
     #[test]
     fn sources_show_renamed_names_in_use_only() {
         let mut model = online_model();
