@@ -14,9 +14,13 @@ diagnostics, remote ID and Crestron entries, plus a fixed set of global
 pages; the newer one (11080) for a fixed list without diagnostics,
 firmware, usage data, lock, quick select, save/load and the print pages.
 
-Serial numbers, network addresses, HEOS player numbers and the names you
-gave the receiver, its zones, sources and Dirac filters are replaced with
-[redacted] or a placeholder. Look through the file before you share it.
+These are replaced with [redacted] or a placeholder: serial numbers, MAC
+addresses, private IP addresses, e-mail addresses, the Wi-Fi name, user
+names of music services, HEOS player and group numbers, and the names of
+the receiver, its zones, sources and Dirac filters. A name can also turn up
+in an answer that does not mark it as a name: the scan replaces the copies
+it recognizes, but can miss some, above all names shorter than four
+characters. Look through the file before you share it.
 
 Close Denon Control and other control apps first: some receivers accept
 only one Telnet connection. The scan stops when someone switches the
@@ -152,13 +156,20 @@ $TelnetGapMs = 100
 # A receiver that keeps talking still ends each read; the stop check follows it.
 $TelnetMaxMs = 5000
 $TelnetMaxLines = 2000
+$TelnetMaxBytes = 1MB
+$TelnetMaxLineLength = 4096
 # HEOS may answer "command under process" first; more than this is no answer.
 $HeosMaxProgress = 10
+$HeosMaxLineBytes = 1MB
 $HttpMaxBytes = 16MB
 $HttpTimeoutSeconds = 10
 $WebControlTimeoutSeconds = 30
 $HeosTimeoutMs = 10000
 $ConnectTimeoutMs = 5000
+
+$ExistingFileMessage = '{0} exists already; choose another file name.'
+# Goes into the shared file, so it names no path: that may hold the account name.
+$FileErrorMessage = 'The scan could not write its file: the folder may be missing or read-only, or another program has the file open.'
 
 # -- read-only guard --------------------------------------------------------------
 
@@ -207,26 +218,37 @@ function Open-Telnet([string]$Target) {
 }
 
 # Lines until $QuietMs pass after the last one, or $SilentMs without any.
+# The ceilings come before every line and every read: a receiver that never
+# pauses would otherwise keep this loop reading for good.
 function Read-TelnetLines($Telnet, [int]$QuietMs, [int]$SilentMs) {
     $lines = New-Object System.Collections.Generic.List[string]
-    $buffer = New-Object byte[] 8192
+    $buffer = New-Object byte[] $TelnetMaxLineLength
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $lastLine = $null
+    $received = 0
     while ($true) {
+        $tooMuch = $clock.ElapsedMilliseconds -ge $TelnetMaxMs -or $lines.Count -ge $TelnetMaxLines -or $received -ge $TelnetMaxBytes
+        # Lines still pending belong to this cut reply; kept, the next query would show them.
+        if ($tooMuch) { $Telnet.Pending = ''; return , $lines.ToArray() }
+        $end = $Telnet.Pending.IndexOfAny([char[]]"`r`n")
+        # Text without a line end becomes a line of its own at the length limit.
+        if ($end -lt 0 -and $Telnet.Pending.Length -ge $TelnetMaxLineLength) { $end = $Telnet.Pending.Length }
+        if ($end -ge 0) {
+            $line = $Telnet.Pending.Substring(0, $end).TrimEnd()
+            $Telnet.Pending = $Telnet.Pending.Substring([math]::Min($end + 1, $Telnet.Pending.Length))
+            if ($line.Trim()) { $lines.Add($line); $lastLine = $clock.ElapsedMilliseconds }
+            continue
+        }
         if ($Telnet.Client.Available -gt 0) {
-            $count = $Telnet.Stream.Read($buffer, 0, $buffer.Length)
+            # Never more than fits under the length limit, so the text kept stays bounded.
+            $count = $Telnet.Stream.Read($buffer, 0, $TelnetMaxLineLength - $Telnet.Pending.Length)
+            $received += $count
             $Telnet.Pending += [Text.Encoding]::UTF8.GetString($buffer, 0, $count)
-            $parts = $Telnet.Pending -split "`r|`n"
-            $Telnet.Pending = $parts[-1]
-            for ($index = 0; $index -lt $parts.Length - 1; $index++) {
-                if ($parts[$index].Trim()) { $lines.Add($parts[$index].TrimEnd()); $lastLine = $clock.ElapsedMilliseconds }
-            }
             continue
         }
         $quietEnough = $null -ne $lastLine -and ($clock.ElapsedMilliseconds - $lastLine) -ge $QuietMs
         $silentEnough = $null -eq $lastLine -and $clock.ElapsedMilliseconds -ge $SilentMs
-        $tooLong = $clock.ElapsedMilliseconds -ge $TelnetMaxMs -or $lines.Count -ge $TelnetMaxLines
-        if ($quietEnough -or $silentEnough -or $tooLong) { return , $lines.ToArray() }
+        if ($quietEnough -or $silentEnough) { return , $lines.ToArray() }
         Start-Sleep -Milliseconds 20
     }
 }
@@ -333,14 +355,18 @@ function Get-OfferedPages([string]$MenuXml, $ConfigTable) {
 
 # -- redaction -----------------------------------------------------------------------
 
-# Elements whose whole content goes; the case is the receiver's own.
+# Elements whose text goes, nested elements' too; the case is the receiver's own.
 $SensitiveElements = @('FriendlyName', 'friendlyName', 'CurrentName', 'SSID', 'MacAddress', 'Ethernet', 'WiFi',
     'Rename', 'Auto', 'Name', 'SourceName', 'ZoneName', 'Url', 'Path', 'serialNumber', 'UDN', 'DeviceID', 'lanMac',
     'wlanMac', 'IpAddress', 'Dirac')
 # Answers that are names and nothing else: every text in them goes.
 $NameOnlyAnswers = @('AppCommand GetZoneName', 'AppCommand GetRenameSource', 'globals 6')
-# Telnet lines that carry a name or the time zone after the command.
-$SensitiveTelnet = @('^(NSFRN|Z2NAME|Z3NAME|SSTIZ)\s*\S.*$', '^(SSFUN\S+)\s.*$', '^(PCDLSSL\S*NAME\S*)\s.*$')
+# Telnet lines that carry a name after the command, the name in the second
+# group. Dirac slot names come as PCDLSSL<n>NAMESP<n> and as OPDLSSL<n>NAME.
+$TelnetNameLines = @('^(NSFRN|Z2NAME|Z3NAME)\s*(\S.*)$', '^(PCDLSSL\S*NAME\S*)\s(.*)$', '^(OPDLSSL\d+NAME)\s*(\S.*)$')
+# The time zone and the source names, which are not shared: the receiver's own
+# source names cannot be told from given ones in these lines.
+$SensitiveTelnet = $TelnetNameLines + @('^(SSTIZ)\s*(\S.*)$', '^(SSFUN\S+)\s(.*)$')
 $HeosKeys = @('name', 'ip', 'serial', 'mac', 'ssid', 'service_username')
 $HeosKeysAlways = @('ip', 'serial', 'mac', 'ssid', 'service_username')
 $DiracKeys = @('name', 'description', 'path')
@@ -377,10 +403,29 @@ function Get-JsonValues([string]$Text, [string]$Key) {
     return @([regex]::Matches($Text, "`"$Key`"\s*:\s*`"((?:[^`"\\]|\\.)*)`"") | ForEach-Object { $_.Groups[1].Value })
 }
 
+# The app's rename list pairs each source's own name with the one shown,
+# padded with spaces.
+function Get-RenameCommandPairs([string]$Text) {
+    foreach ($item in [regex]::Matches($Text, '(?s)<list>\s*<name>([^<]*)</name>\s*<rename>([^<]*)</rename>')) {
+        [pscustomobject]@{ Name = $item.Groups[1].Value.Trim(); Rename = $item.Groups[2].Value.Trim() }
+    }
+}
+
+# The receiver's own names for its sources, from any answer that states them.
+function Get-DefaultSourceNames($Entries) {
+    $names = @()
+    foreach ($entry in $Entries) {
+        $text = [string]$entry['answer']
+        $names += Get-ElementTexts $text @('Default', 'DefaultName')
+        $names += @(Get-RenameCommandPairs $text | ForEach-Object { $_.Name })
+    }
+    return @($names | Where-Object { $_ } | Sort-Object -Unique)
+}
+
 # Names given to a source or taken from the device connected to it (the
-# Source entries of the source rename page); a default name stays everywhere.
-# Short ones count too: a source may well be called "PC".
-function Get-SourceNames([string]$Text) {
+# Source entries of the source rename page, the app's rename list); a default
+# name stays everywhere. Short ones count too: a source may well be called "PC".
+function Get-SourceNames([string]$Text, [string[]]$DefaultNames) {
     $names = @()
     foreach ($source in [regex]::Matches($Text, '(?s)<Source\b[^>]*>(.*?)</Source>')) {
         $default = [regex]::Match($source.Groups[1].Value, '<Default>([^<]*)</Default>')
@@ -390,11 +435,47 @@ function Get-SourceNames([string]$Text) {
             if ($name -and $name -ne $default.Groups[1].Value.Trim()) { $names += $name }
         }
     }
+    # The list spells its own names differently ("GAME1" shown as "Game"): a
+    # default name stated elsewhere is not a given one.
+    foreach ($pair in Get-RenameCommandPairs $Text) {
+        $isDefault = $pair.Rename -eq $pair.Name -or $DefaultNames -contains $pair.Rename
+        if ($pair.Rename -and -not $isDefault) { $names += $pair.Rename }
+    }
     return $names
 }
 
+# Lists that show source names without their defaults next to them: a value
+# stays only when it is a default name, so a given name goes even when the
+# page that tells the given names failed.
+function Protect-SourceLabels([string]$Text, [string[]]$DefaultNames) {
+    if (-not $Text) { return $Text }
+    $Text = [regex]::Replace($Text, '(?s)(<PassThroughSource\b.*?<List>)(.*?)(</List>)', {
+            param($list)
+            $items = [regex]::Replace($list.Groups[2].Value, '<(\w+)(\s[^>]*)?>([^<]*)</\1>', {
+                    param($item)
+                    $value = $item.Groups[3].Value.Trim()
+                    if (-not $value -or $DefaultNames -contains $value) { return $item.Value }
+                    $name = $item.Groups[1].Value
+                    return "<$name$($item.Groups[2].Value)>$Redacted</$name>"
+                })
+            return $list.Groups[1].Value + $items + $list.Groups[3].Value
+        })
+    # A shortcut's shown name equals its function unless someone gave one.
+    return [regex]::Replace($Text, '(?s)<Shortcut>.*?</Shortcut>', {
+            param($shortcut)
+            $function = ConvertTo-EntryKey ([regex]::Match($shortcut.Value, '<FuncName>([^<]*)</FuncName>').Groups[1].Value)
+            return [regex]::Replace($shortcut.Value, '<DispName>([^<]*)</DispName>', {
+                    param($shown)
+                    $value = $shown.Groups[1].Value.Trim()
+                    $isOwnName = (ConvertTo-EntryKey $value) -eq $function -or $DefaultNames -contains $value
+                    if ($isOwnName) { return $shown.Value }
+                    return "<DispName>$Redacted</DispName>"
+                })
+        })
+}
+
 # The values to replace in every answer, from all answers at once.
-function Get-SharedValues($Entries, [string]$Target) {
+function Get-SharedValues($Entries, [string]$Target, [string[]]$DefaultNames) {
     $values = @()
     $models = @()
     foreach ($entry in $Entries) {
@@ -407,15 +488,34 @@ function Get-SharedValues($Entries, [string]$Target) {
             $models += Get-JsonValues $text 'model'
         }
         foreach ($line in @($entry['lines'])) {
-            if ([string]$line -match '^NSFRN\s*(\S.*)$') { $values += $Matches[1].Trim() }
+            foreach ($pattern in $TelnetNameLines) {
+                $name = [regex]::Match([string]$line, $pattern)
+                if ($name.Success) { $values += $name.Groups[2].Value.Trim() }
+            }
         }
     }
     if ($Target) { $values += $Target }
     $kept = @($values | Where-Object { $_ -and $_.Length -ge $MinSharedLength -and $models -notcontains $_ -and $_ -ne $Redacted })
-    foreach ($entry in $Entries) { $kept += Get-SourceNames ([string]$entry['answer']) }
+    # A source called "0" would take every such number with it; a name
+    # without a letter tells nothing about anyone.
+    foreach ($entry in $Entries) { $kept += @(Get-SourceNames ([string]$entry['answer']) $DefaultNames | Where-Object { $_ -match '\p{L}' }) }
     if (-not $kept) { return @() }
     # Longest first, so that a name containing another goes whole.
     return @($kept | Sort-Object -Unique | Sort-Object Length -Descending)
+}
+
+# Hides the text inside each $Element and keeps the elements nested in it. An
+# empty <Name/> has no end tag; taken for a start, it would reach to the next one.
+function Protect-ElementText([string]$Text, [string]$Element) {
+    return [regex]::Replace($Text, "(?s)<$Element(?:\s[^>]*)?(?<!/)>.*?</$Element>", {
+            param($whole)
+            return [regex]::Replace($whole.Value, '(?s)<!\[CDATA\[.*?\]\]>|<[^>]*>|[^<]+', {
+                    param($part)
+                    $isTag = $part.Value.StartsWith('<') -and -not $part.Value.StartsWith('<![CDATA[')
+                    if ($isTag -or -not $part.Value.Trim()) { return $part.Value }
+                    return $Redacted
+                })
+        })
 }
 
 function Protect-Text([string]$Text, [string]$Kind, [string[]]$SharedValues) {
@@ -424,9 +524,7 @@ function Protect-Text([string]$Text, [string]$Kind, [string[]]$SharedValues) {
         $Text = [regex]::Replace($Text, '>[^<]*[^<\s][^<]*<', ">$Redacted<")
     }
     if ($Kind -in 'xml', 'names') {
-        foreach ($element in $SensitiveElements) {
-            $Text = [regex]::Replace($Text, "(?s)(<$element(?:\s[^>]*)?>).*?(</$element>)", "`$1$Redacted`$2")
-        }
+        foreach ($element in $SensitiveElements) { $Text = Protect-ElementText $Text $element }
     }
     if ($Kind -eq 'telnet') {
         foreach ($pattern in $SensitiveTelnet) { $Text = [regex]::Replace($Text, $pattern, "`$1 $Redacted") }
@@ -437,12 +535,38 @@ function Protect-Text([string]$Text, [string]$Kind, [string[]]$SharedValues) {
             $Text = [regex]::Replace($Text, "(`"$key`"\s*:\s*)`"(?:[^`"\\]|\\.)*`"", "`$1`"$Redacted`"")
         }
     }
-    foreach ($value in $SharedValues) {
-        if (-not $value) { continue }
-        $Text = [regex]::Replace($Text, '(?<![\w])' + [regex]::Escape($value) + '(?![\w])', $Redacted)
+    $hideValues = {
+        param([string]$Value)
+        foreach ($shared in $SharedValues) {
+            if (-not $shared) { continue }
+            $Value = [regex]::Replace($Value, '(?<![\w])' + [regex]::Escape($shared) + '(?![\w])', $Redacted)
+        }
+        foreach ($pattern in $SensitivePatterns) { $Value = [regex]::Replace($Value, $pattern, $Redacted) }
+        return $Value
     }
-    foreach ($pattern in $SensitivePatterns) { $Text = [regex]::Replace($Text, $pattern, $Redacted) }
-    return $Text
+    return Edit-Values $Text $hideValues
+}
+
+# Runs $Edit over the values of an XML or JSON answer only: a name such as
+# "Volume" must not rename the element <Volume>, nor "name" a JSON key, nor a
+# MAC pattern take a long JSON number. Other text is edited whole.
+function Edit-Values([string]$Text, [scriptblock]$Edit) {
+    $start = $Text.TrimStart()
+    if ($start.StartsWith('<')) {
+        return [regex]::Replace($Text, '<[^>]*>|[^<]+', {
+                param($part)
+                if (-not $part.Value.StartsWith('<')) { return & $Edit $part.Value }
+                return [regex]::Replace($part.Value, '(=\s*)("[^"]*"|''[^'']*'')', { param($attribute) $attribute.Groups[1].Value + (& $Edit $attribute.Groups[2].Value) })
+            })
+    }
+    if ($start.StartsWith('{') -or $start.StartsWith('[')) {
+        return [regex]::Replace($Text, '"(?:[^"\\]|\\.)*"(\s*:)?', {
+                param($string)
+                if ($string.Groups[1].Success) { return $string.Value }
+                return & $Edit $string.Value
+            })
+    }
+    return & $Edit $Text
 }
 
 function Get-AnswerKind($Entry) {
@@ -455,17 +579,20 @@ function Get-AnswerKind($Entry) {
     return 'xml'
 }
 
+# A HEOS id where it stands as one: a pid or gid field of an answer, or the
+# parameter of a request or message. The same number elsewhere is no id.
+$HeosIdPattern = '(?<key>"(?<kind>pid|gid)"\s*:\s*)(?:"(?<id>-?\d+)"|(?<id>-?\d+))|(?<key>\b(?<kind>pid|gid)=)(?<id>-?\d+)'
+
 # HEOS numbers each player and group for good; one file gets its own
 # numbering, the same id the same placeholder throughout.
 function Get-HeosIdMap($Entries) {
     $map = [ordered]@{}
     foreach ($entry in $Entries) {
         if ($entry.part -ne 'heos') { continue }
-        $text = "$($entry.request) $($entry['answer'])"
-        foreach ($match in [regex]::Matches($text, '(pid|gid)(?:"\s*:\s*"?|=)(-?\d+)')) {
-            $id = $match.Groups[2].Value
+        foreach ($match in [regex]::Matches("$($entry.request) $($entry['answer'])", $HeosIdPattern)) {
+            $id = $match.Groups['id'].Value
             if ($map.Contains($id)) { continue }
-            $kind = if ($match.Groups[1].Value -eq 'pid') { 'player' } else { 'group' }
+            $kind = if ($match.Groups['kind'].Value -eq 'pid') { 'player' } else { 'group' }
             $map[$id] = "$kind-$(@($map.Values | Where-Object { $_ -like "$kind-*" }).Count + 1)"
         }
     }
@@ -474,23 +601,29 @@ function Get-HeosIdMap($Entries) {
 
 function Protect-HeosIds([string]$Text, $IdMap) {
     if (-not $Text) { return $Text }
-    foreach ($id in $IdMap.Keys) {
-        $Text = [regex]::Replace($Text, '(?<![\w-])' + [regex]::Escape($id) + '(?!\d)', $IdMap[$id])
-    }
-    # A number became a word: quoted, so the answer stays valid JSON.
-    return [regex]::Replace($Text, '("(?:pid|gid)"\s*:\s*)((?:player|group)-\d+)', '$1"$2"')
+    return [regex]::Replace($Text, $HeosIdPattern, {
+            param($match)
+            $key = $match.Groups['key'].Value
+            $placeholder = $IdMap[$match.Groups['id'].Value]
+            # A number in a field became a word: quoted, so the answer stays valid JSON.
+            if ($key.StartsWith('"')) { return "$key`"$placeholder`"" }
+            return "$key$placeholder"
+        })
 }
 
-# One owner for redaction: every text of every entry passes here.
+# Every text of every entry passes here.
 function Protect-Entries($Entries, [string]$Target) {
-    $shared = Get-SharedValues $Entries $Target
+    $defaultNames = Get-DefaultSourceNames $Entries
+    $shared = Get-SharedValues $Entries $Target $defaultNames
     $heosIds = Get-HeosIdMap $Entries
     $protected = @()
     foreach ($entry in $Entries) {
         $copy = [ordered]@{}
         foreach ($field in $entry.Keys) { $copy[$field] = $entry[$field] }
         if ($copy.Contains('request')) { $copy.request = Protect-Text ([string]$copy.request) 'plain' $shared }
-        if ($copy.Contains('answer')) { $copy.answer = Protect-Text ([string]$copy.answer) (Get-AnswerKind $entry) $shared }
+        $kind = Get-AnswerKind $entry
+        if ($copy.Contains('answer') -and $kind -eq 'xml') { $copy.answer = Protect-SourceLabels ([string]$copy.answer) $defaultNames }
+        if ($copy.Contains('answer')) { $copy.answer = Protect-Text ([string]$copy.answer) $kind $shared }
         if ($entry.part -eq 'heos') {
             $copy.request = Protect-HeosIds $copy.request $heosIds
             if ($copy.Contains('answer')) { $copy.answer = Protect-HeosIds $copy.answer $heosIds }
@@ -501,6 +634,30 @@ function Protect-Entries($Entries, [string]$Target) {
         $protected += $copy
     }
     return , $protected
+}
+
+# The texts of a note, however deeply nested; numbers and flags stay.
+function Protect-Note($Note, [string[]]$SharedValues) {
+    if ($Note -is [string]) { return Protect-Text $Note 'plain' $SharedValues }
+    if ($Note -is [System.Collections.IDictionary]) {
+        $copy = [ordered]@{}
+        foreach ($key in $Note.Keys) { $copy[$key] = Protect-Note $Note[$key] $SharedValues }
+        return $copy
+    }
+    if ($Note -is [System.Collections.IEnumerable]) { return , @($Note | ForEach-Object { Protect-Note $_ $SharedValues }) }
+    return $Note
+}
+
+# One owner for redaction: everything written to the file passes here, the
+# entries as well as the scan's own notes.
+function Protect-Report($Report, [string]$Target) {
+    $sharedValues = Get-SharedValues $Report.entries $Target (Get-DefaultSourceNames $Report.entries)
+    $copy = [ordered]@{}
+    foreach ($key in $Report.Keys) {
+        if ($key -eq 'entries') { $copy.entries = Protect-Entries $Report.entries $Target; continue }
+        $copy[$key] = Protect-Note $Report[$key] $sharedValues
+    }
+    return $copy
 }
 
 # -- JSON ----------------------------------------------------------------------------
@@ -553,25 +710,39 @@ function New-Report {
     }
 }
 
+# The first save claims the name: a move never replaces a file, so of two
+# scans that chose the same name only one gets it. Later saves replace only
+# what this scan wrote itself.
+function Publish-Report([string]$Temporary, [string]$Full, $Output) {
+    if ($null -eq $Output.Written) {
+        try { [IO.File]::Move($Temporary, $Full); return }
+        catch [IO.IOException] { if (-not [IO.File]::Exists($Full)) { throw } }
+        $Output.Refused = $true
+        throw ($ExistingFileMessage -f $Output.Path)
+    }
+    $isOwn = [IO.File]::Exists($Full) -and [IO.File]::ReadAllText($Full) -ceq $Output.Written
+    if (-not $isOwn) {
+        $Output.Refused = $true
+        throw "$($Output.Path) was changed by another program; it stays as it is and the scan stops."
+    }
+    [IO.File]::Replace($Temporary, $Full, [NullString]::Value)
+}
+
 # The whole file again after every part: a value found late is redacted in
 # what was read early, and an interrupted scan keeps a redacted file.
-function Save-Report($Report, [string]$Path, [string]$Target) {
-    $copy = [ordered]@{}
-    foreach ($key in $Report.Keys) { $copy[$key] = $Report[$key] }
-    $copy.entries = Protect-Entries $Report.entries $Target
-    if ($null -ne $copy.web_control) {
-        $copy.web_control = [ordered]@{}
-        foreach ($key in $Report.web_control.Keys) { $copy.web_control[$key] = $Report.web_control[$key] }
-    }
-    $text = ConvertTo-JsonText $copy
-    $full = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Path))
-    # Its own temporary file, swapped in whole: a second scan or a stop
-    # half way never leaves a broken or foreign file under the name.
+# $Output is the file of this scan: Path, Written (its last text) and Refused.
+function Save-Report($Report, $Output, [string]$Target) {
+    $text = ConvertTo-JsonText (Protect-Report $Report $Target)
+    $full = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Output.Path))
+    # Its own temporary file, swapped in whole: a stop half way never leaves
+    # a broken file under the name.
     $temporary = "$full.$PID.partial"
     try {
         [IO.File]::WriteAllText($temporary, $text, (New-Object Text.UTF8Encoding $false))
-        if ([IO.File]::Exists($full)) { [IO.File]::Replace($temporary, $full, [NullString]::Value) }
-        else { [IO.File]::Move($temporary, $full) }
+        Publish-Report $temporary $full $Output
+        $Output.Written = $text
+    } catch [IO.IOException], [UnauthorizedAccessException] {
+        throw [IO.IOException]::new($FileErrorMessage, $_.Exception)
     } finally {
         if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
     }
@@ -681,23 +852,48 @@ function Read-WebControlPart($Telnet, $Report, [hashtable]$Baseline, [string]$Ur
     }
 }
 
+# One HEOS line, within $HeosTimeoutMs of $Clock and at most
+# $HeosMaxLineBytes long: a reply that trickles in byte by byte or never
+# ends would keep a plain ReadLine waiting for good. $null when HEOS closed.
+function Read-HeosLine($Connection, [Diagnostics.Stopwatch]$Clock) {
+    while ($true) {
+        $end = $Connection.Pending.IndexOf([byte]10)
+        if ($end -ge 0) {
+            $line = [Text.Encoding]::UTF8.GetString($Connection.Pending.ToArray(), 0, $end).TrimEnd("`r")
+            $Connection.Pending.RemoveRange(0, $end + 1)
+            return $line
+        }
+        if ($Connection.Pending.Count -ge $HeosMaxLineBytes) { throw 'HEOS sent a line longer than the scan reads.' }
+        $remaining = $HeosTimeoutMs - $Clock.ElapsedMilliseconds
+        if ($remaining -le 0) { throw 'HEOS did not finish its answer in time.' }
+        $Connection.Stream.ReadTimeout = [int]$remaining
+        $count = $Connection.Stream.Read($Connection.Buffer, 0, $Connection.Buffer.Length)
+        if ($count -eq 0) { return $null }
+        $chunk = New-Object byte[] $count
+        [Array]::Copy($Connection.Buffer, $chunk, $count)
+        $Connection.Pending.AddRange($chunk)
+    }
+}
+
 function Read-HeosPart($Report, [string]$Target) {
     try { $client = New-TcpConnection $Target $HeosPort }
     catch { [void](Add-Entry $Report 'heos' 'connect' ([ordered]@{ status = 'no answer'; answer = $_.Exception.Message })); return }
     try {
         $stream = $client.GetStream()
-        $stream.ReadTimeout = $HeosTimeoutMs
-        $reader = New-Object System.IO.StreamReader $stream, ([Text.Encoding]::UTF8)
+        $connection = @{ Stream = $stream; Buffer = New-Object byte[] 8192; Pending = New-Object System.Collections.Generic.List[byte] }
         $ask = {
             param([string]$Request)
             $bytes = [Text.Encoding]::UTF8.GetBytes("heos://$Request`r`n")
             $stream.Write($bytes, 0, $bytes.Length)
+            $clock = [Diagnostics.Stopwatch]::StartNew()
             for ($progress = 0; ; $progress++) {
                 if ($progress -gt $HeosMaxProgress) { throw 'HEOS kept saying the command is under way.' }
-                $line = $reader.ReadLine()
+                $line = Read-HeosLine $connection $clock
                 if ($null -eq $line) { throw 'HEOS closed the connection.' }
-                # A first answer may only say the command is under way.
+                # A first answer may only say the command is under way; each such line
+                # shows HEOS still works, so the time limit counts from the last one.
                 if ($line -notmatch 'command under process') { break }
+                $clock.Restart()
             }
             [void](Add-Entry $Report 'heos' $Request ([ordered]@{ status = 'ok'; answer = $line }))
             return $line
@@ -720,9 +916,10 @@ function Invoke-Scan([string]$Target, [string]$Path) {
     $urlHost = Get-UrlHost $Target
     $baseline = @{}
     $telnet = $null
+    $output = @{ Path = $Path; Written = $null; Refused = $false }
     # An earlier capture may be the only one of its receiver.
     if (Test-Path -LiteralPath $Path) {
-        $report.stopped = "$Path exists already; choose another file name."
+        $report.stopped = $ExistingFileMessage -f $Path
         Write-Host $report.stopped
         return $report
     }
@@ -734,16 +931,16 @@ function Invoke-Scan([string]$Target, [string]$Path) {
             $report.standby = $true
             Write-Host 'The receiver is in standby: many values stay empty. Switch it on for a full scan.'
         }
-        Save-Report $report $Path $Target
+        Save-Report $report $output $Target
         Write-Host 'Reading HTTP ...'
         Read-HttpPart $report $urlHost
-        Save-Report $report $Path $Target
+        Save-Report $report $output $Target
         Write-Host "Reading $($TelnetQueries.Count) Telnet values (about four minutes) ..."
         Read-TelnetPart $telnet $report $baseline
-        Save-Report $report $Path $Target
+        Save-Report $report $output $Target
         Write-Host 'Reading the setup pages ...'
         Read-WebControlPart $telnet $report $baseline $urlHost
-        Save-Report $report $Path $Target
+        Save-Report $report $output $Target
         Write-Host 'Reading HEOS ...'
         Read-HeosPart $report $Target
         Read-State $telnet $report $baseline 'after'
@@ -752,13 +949,15 @@ function Invoke-Scan([string]$Target, [string]$Path) {
         Write-Host "Stopped: the $($_.Exception.Message). What was read so far is saved."
     } catch {
         $report.stopped = $_.Exception.Message
-        Write-Host $_.Exception.Message
+        # The screen may show the full system message, with the path.
+        Write-Host $_.Exception.GetBaseException().Message
     } finally {
         if ($telnet) { $telnet.Client.Close() }
-        # Without the receiver there is nothing to share: no file, not finished.
-        if ($telnet) {
+        # Without the receiver there is nothing to share: no file, not finished;
+        # a file that is not this scan's own stays untouched.
+        if ($telnet -and -not $output.Refused) {
             $report.finished = (Get-Date).ToString('s')
-            Save-Report $report $Path $Target
+            Save-Report $report $output $Target
         }
     }
     return $report
@@ -776,6 +975,6 @@ if ($MyInvocation.InvocationName -ne '.') {
     $report = Invoke-Scan $HostName $OutFile
     if (-not $report.finished) { exit 2 }
     Write-Host "$($report.entries.Count) answers written to $OutFile."
-    Write-Host 'Addresses, serial numbers and names are replaced with [redacted]; look through the file before you share it.'
+    Write-Host 'Addresses, serial numbers and the names the scan recognizes are replaced; look through the file before you share it.'
     if ($report.stopped) { exit 2 }
 }

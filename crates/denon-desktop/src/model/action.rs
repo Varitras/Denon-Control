@@ -3,15 +3,15 @@
 use std::ops::RangeInclusive;
 
 use denon_core::{
-    BrowseEntry, CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
-    DeviceDetailKind, Error, HdcpSetting, InputField, KnownAutoStandby, KnownChannel,
-    KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS,
-    LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey, PlaybackCommand, ProtocolError,
-    QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
+    BrowseEntry, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail, DeviceDetailKind,
+    Error, HdcpSetting, InputField, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS,
+    LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey, PlaybackCommand, ProtocolError, QueueCommand,
+    QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
     SETTABLE_ZONE2_SETTINGS, SignalFormat, SoundDetail, SoundDetailKind, SoundMode, Source,
     SourceName, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
     ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
-    check_volume,
+    check_volume, offered_crossover_hertz,
 };
 
 use super::device::DeviceModel;
@@ -447,6 +447,7 @@ impl From<&Error> for Refusal {
             Error::HeosSignedOut(_) => Self::SignedOut,
             Error::FavouriteMoved(_) => Self::FavouriteMoved,
             Error::QueueChanged(_) => Self::QueueChanged,
+            Error::QuietLimit(refusal) => Self::Quiet(*refusal),
             _ => Self::Other,
         }
     }
@@ -471,9 +472,9 @@ fn check_channel_step(model: &DeviceModel, channel: KnownChannel, up: bool) -> R
     Ok(())
 }
 
-/// The receiver ignores a crossover it does not offer, so it is refused here.
-fn require_offered_hertz(hertz: u16) -> Result<(), Refusal> {
-    if CROSSOVER_HERTZ.contains(&hertz) {
+/// The receiver ignores a crossover its model does not offer, so it is refused here.
+fn require_offered_hertz(hertz: u16, model: &DeviceModel) -> Result<(), Refusal> {
+    if offered_crossover_hertz(model.capabilities.as_ref()).contains(&hertz) {
         return Ok(());
     }
     Err(Refusal::OutOfRange)
@@ -629,7 +630,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             }
         }
         Action::Crossover { group, hertz } => {
-            require_offered_hertz(*hertz)?;
+            require_offered_hertz(*hertz, model)?;
             Command::Crossover {
                 group: *group,
                 hertz: *hertz,
@@ -640,7 +641,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             Command::TactileTransducerLevel(*decibels)
         }
         Action::TactileTransducerLowPass(hertz) => {
-            require_offered_hertz(*hertz)?;
+            require_offered_hertz(*hertz, model)?;
             Command::TactileTransducerLowPass(*hertz)
         }
         Action::SetSoundDetail(detail) => {
@@ -694,10 +695,10 @@ fn source_setup_command(source: KnownSource, value: &InputValue) -> Result<Comma
 #[cfg(test)]
 mod tests {
     use denon_core::{
-        Channel, ChannelLevel, Command, ConnectionState, DeviceDetail, DeviceDetailKind,
-        KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, MenuKey, QuietRefusal,
-        ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode, Source, VideoProcessing,
-        Volume, Zone, Zone2Setting, Zone2SettingKind,
+        Capabilities, Channel, ChannelLevel, Command, ConnectionState, DeviceDetail,
+        DeviceDetailKind, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
+        MenuKey, QuietRefusal, ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode,
+        Source, VideoProcessing, Volume, Zone, Zone2Setting, Zone2SettingKind,
     };
 
     use super::*;
@@ -714,12 +715,45 @@ mod tests {
                 capabilities: None,
                 speaker_map_expected: false,
                 hdmi_read: Default::default(),
+                dirac_slot_awaited: false,
             },
         )
     }
 
     fn command(action: &Action, loud: bool) -> Result<Command, Refusal> {
         to_command(action, &model_with_main_volume(Some(-30.0)), loud)
+    }
+
+    /// The X3600H offers no 70 Hz crossover or low pass; a set it ignores would only end
+    /// unconfirmed.
+    #[test]
+    fn seventy_hertz_is_refused_for_the_x3600h() {
+        let mut model = model_with_main_volume(Some(-30.0));
+        model.capabilities = Some(Capabilities {
+            model: "AVR-X3600H".to_owned(),
+            mac: None,
+            zones: 2,
+            has_dirac: false,
+            has_audyssey: true,
+            maximum_volume: None,
+            supported_commands: Default::default(),
+            sources: Vec::new(),
+            quick_select_slots: None,
+        });
+        let crossover = |hertz| Action::Crossover {
+            group: CrossoverGroup::Front,
+            hertz,
+        };
+        assert_eq!(
+            to_command(&crossover(70), &model, false),
+            Err(Refusal::OutOfRange)
+        );
+        assert_eq!(
+            to_command(&Action::TactileTransducerLowPass(70), &model, false),
+            Err(Refusal::OutOfRange)
+        );
+        assert!(to_command(&crossover(60), &model, false).is_ok());
+        assert!(command(&crossover(70), false).is_ok(), "unknown model");
     }
 
     #[test]
@@ -785,6 +819,13 @@ mod tests {
             up: false,
         };
         assert!(to_command(&down, &model_with_main_volume(None), false).is_ok());
+    }
+
+    #[test]
+    fn a_step_refused_when_its_turn_came_shows_the_quiet_notice() {
+        let refusal = QuietRefusal::UnknownVolume;
+        let from_core = Refusal::from(&denon_core::Error::QuietLimit(refusal));
+        assert_eq!(from_core, Refusal::Quiet(refusal));
     }
 
     #[test]

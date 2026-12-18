@@ -1524,7 +1524,7 @@ async fn show_inputs(running: &mut Running) {
 fn rename_page(edit: impl FnOnce(String) -> String) -> String {
     let path = format!(
         "{}/../denon-protocol/tests/fixtures/http/ajax_inputs_3_x3800h.xml",
-        env!("CARGO_MANIFEST_DIR")
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
     );
     edit(std::fs::read_to_string(path).expect("fixture"))
 }

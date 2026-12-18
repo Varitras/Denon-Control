@@ -1555,8 +1555,10 @@ fn active_dirac_slot(handle: &ReceiverHandle) -> Option<Option<u8>> {
 }
 
 /// Long enough for an injected line, short of the read that follows a source change.
+const LINE_ARRIVAL: Duration = Duration::from_millis(50);
+
 async fn settle() {
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::time::sleep(LINE_ARRIVAL).await;
 }
 
 /// The receiver told the new source's slot up to 1.6 s after the source.
@@ -1643,6 +1645,54 @@ async fn a_late_list_row_for_the_new_source_replaces_the_old_sources_dirac_slot(
     assert_eq!(active_dirac_slot(&handle), Some(Some(1)));
 }
 
+/// The row for the new source named a slot without a filter, which does not count; the filter
+/// loaded afterwards, and the row repeated, still left the old source's slot shown.
+#[tokio::test(start_paused = true)]
+async fn a_dirac_slot_row_counts_once_its_filter_loads() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    let mut events = handle.subscribe();
+    for line in ["SICD", "PCDIRACCDSP1 3"] {
+        receiver.inject_line(line);
+    }
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(2)), "no filter yet");
+    for line in ["OPDLSSL3IMP ON", "PCDIRACCDSP1 3"] {
+        receiver.inject_line(line);
+    }
+    let applied = wait_for(&mut events, |event| {
+        *event == Event::Changed(Changed::DiracActiveSlot(Some(3)))
+    });
+    let applied = tokio::time::timeout(LINE_ARRIVAL, applied).await;
+    assert!(applied.is_ok(), "{:?}", active_dirac_slot(&handle));
+}
+
+/// Without a list row for the new source and without a report of its own, nothing ended the wait
+/// for the new source's slot, and the old source's stayed shown.
+#[tokio::test(start_paused = true)]
+async fn a_source_without_a_dirac_list_row_asks_for_its_slot() {
+    use tokio::io::AsyncWriteExt;
+
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    // Another client takes a slot the receiver does not report, so only an answer tells it.
+    receiver.set_silently_taken(&["PSDIRAC 1"]);
+    let mut other_client = tokio::net::TcpStream::connect(receiver.telnet_address())
+        .await
+        .expect("second client");
+    other_client
+        .write_all(b"PSDIRAC 1\r")
+        .await
+        .expect("written");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(2)), "not reported");
+    let asked = sent_count(&receiver, "PSDIRAC ?");
+    receiver.inject_line("SICD");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.dirac_active_slot == Some(Some(1))
+    })
+    .await;
+    assert_eq!(sent_count(&receiver, "PSDIRAC ?"), asked + 1);
+}
+
 /// The list may have been put together before the slot that the receiver reported last.
 #[tokio::test(start_paused = true)]
 async fn a_list_line_never_replaces_a_reported_dirac_slot() {
@@ -1673,6 +1723,115 @@ async fn the_dirac_slot_told_by_the_list_is_still_sent_when_chosen() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(sent_count(&receiver, "PSDIRAC 1"), sent + 1);
     assert_eq!(sent_count(&receiver, "PSDIRAC ?"), asked + 1);
+}
+
+/// Applications held speaker editing while the new source's slot was unknown, but derived the
+/// wait themselves, also where the core asked for nothing.
+#[tokio::test(start_paused = true)]
+async fn the_snapshot_marks_the_dirac_slot_awaited_until_it_is_known() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    let asked = sent_count(&receiver, "PSDIRAC ?");
+    receiver.inject_line("SICD");
+    settle().await;
+    assert!(
+        handle.snapshot().dirac_slot_awaited,
+        "no list row for the new source"
+    );
+    wait_for_snapshot(&handle, |snapshot| !snapshot.dirac_slot_awaited).await;
+    assert!(
+        sent_count(&receiver, "PSDIRAC ?") > asked,
+        "ended by the answer"
+    );
+    receiver.inject_line("SIBD");
+    settle().await;
+    assert!(
+        !handle.snapshot().dirac_slot_awaited,
+        "the list row tells the slot"
+    );
+}
+
+/// The list told the slot of the source in between, and that answer still counted for the one
+/// after it, which the list does not know: speaker editing was open on the old filter.
+#[tokio::test(start_paused = true)]
+async fn a_second_source_change_without_a_list_row_waits_for_its_own_dirac_slot() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    receiver.inject_line("SIBD");
+    settle().await;
+    assert!(!handle.snapshot().dirac_slot_awaited, "told by the list");
+    receiver.inject_line("SICD");
+    settle().await;
+    assert!(handle.snapshot().dirac_slot_awaited, "no list row");
+    let _choice = spawn_send(&handle, Command::DiracSlot(Some(1)));
+    wait_for_sent(&receiver, "PSDIRAC 1").await;
+}
+
+/// Notes what the snapshot says the moment an event reaches the subscriber, on the sending
+/// side: an application on another thread can read it just as early.
+struct SnapshotAtEvent {
+    handle: ReceiverHandle,
+    seen: std::sync::Mutex<Vec<denon_core::Snapshot>>,
+}
+
+impl std::task::Wake for SnapshotAtEvent {
+    fn wake(self: std::sync::Arc<Self>) {
+        let snapshot = self.handle.snapshot();
+        self.seen.lock().expect("seen").push(snapshot);
+    }
+}
+
+/// The source change was published before the wait for its Dirac slot was marked, so an
+/// application reading the snapshot on that event left speaker editing open.
+#[tokio::test(start_paused = true)]
+async fn the_dirac_wait_is_marked_before_the_source_change_is_published() {
+    for (source_line, token, awaited) in [("SICD", "CD", true), ("SIBD", "BD", false)] {
+        let (receiver, handle) = with_dirac_slots_per_source().await;
+        let at_event = std::sync::Arc::new(SnapshotAtEvent {
+            handle: handle.clone(),
+            seen: std::sync::Mutex::default(),
+        });
+        let waker = std::task::Waker::from(std::sync::Arc::clone(&at_event));
+        let mut context = std::task::Context::from_waker(&waker);
+        let mut events = handle.subscribe();
+        let mut next = std::pin::pin!(events.recv());
+        assert!(next.as_mut().poll(&mut context).is_pending());
+        receiver.inject_line(source_line);
+        settle().await;
+        let seen = at_event.seen.lock().expect("seen");
+        let first = seen.first().expect("an event");
+        let source = first.state.main.source.as_ref().map(ToString::to_string);
+        assert_eq!(source.as_deref(), Some(token));
+        assert_eq!(first.dirac_slot_awaited, awaited, "{source_line}");
+    }
+}
+
+/// Before the device info read the slot cannot be asked for, so nothing would end the wait.
+#[tokio::test(start_paused = true)]
+async fn a_source_change_without_device_info_marks_no_dirac_wait() {
+    let (receiver, handle, mut events) = start_online(SimulatorProfile::X3800h).await;
+    receiver.set_http_available(false);
+    reconnect(&receiver, &mut events).await;
+    assert!(handle.snapshot().capabilities.is_none());
+    receiver.inject_line("PSDIRAC 2");
+    receiver.inject_line("SICD");
+    settle().await;
+    assert!(handle.snapshot().state.audio.dirac_active_slot.is_some());
+    assert!(!handle.snapshot().dirac_slot_awaited);
+}
+
+/// The command startup never asks for the slot by itself, so nothing would end the wait.
+#[tokio::test(start_paused = true)]
+async fn a_source_change_after_the_command_startup_marks_no_dirac_wait() {
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    let (handle, mut events) = spawn_quick(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_snapshot(&handle, |snapshot| snapshot.capabilities.is_some()).await;
+    for (line, token) in [("SITV", "TV"), ("SICD", "CD")] {
+        receiver.inject_line(line);
+        let source = Some(Source::from_token(token));
+        wait_for_snapshot(&handle, |snapshot| snapshot.state.main.source == source).await;
+    }
+    settle().await;
+    assert!(!handle.snapshot().dirac_slot_awaited);
 }
 
 /// A new stream within the same source changes the input channels; the resolution may change with
@@ -3356,6 +3515,78 @@ async fn hdmi_a_second_tv_gets_its_resolutions_from_the_page() {
         .map(|resolution| resolution.family.as_str())
         .collect();
     assert_eq!(families, ["720p", "1080p"]);
+}
+
+/// The page asked for one TV arrived after it was unplugged and another took its output: the
+/// second TV showed the first one's resolutions.
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_late_page_for_an_unplugged_tv_does_not_describe_the_next() {
+    const PAGE_DELAY: Duration = Duration::from_secs(10);
+    let (area, kind) = INFORMATION_PAGE;
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSINFMO1RES ?"]);
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    receiver.replace_ajax_page(area, kind, page.to_owned());
+    receiver.delay_ajax_page(area, kind, PAGE_DELAY);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    let deadline = Instant::now() + PAGE_WAIT;
+    while receiver.ajax_arrivals(area, kind) == 0 {
+        assert!(Instant::now() < deadline, "the page was never asked for");
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+
+    receiver.inject_line("SSINFMO1INT NON");
+    receiver.inject_line("SSINFMO1INT HDM");
+    wait_for_snapshot(&handle, |snapshot| {
+        let television = snapshot.state.hdmi.televisions.get(&HdmiOutput::One);
+        television.is_some_and(|television| television.connected == Some(true))
+    })
+    .await;
+    while receiver.ajax_reads(area, kind) == 0 {
+        assert!(Instant::now() < deadline, "the page never answered");
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+    tokio::time::sleep(POLL_INTERVAL).await;
+
+    assert_eq!(
+        receiver.ajax_arrivals(area, kind),
+        1,
+        "no read for the next TV yet"
+    );
+    assert!(
+        television_families(&handle).is_empty(),
+        "{:?}",
+        television_families(&handle)
+    );
+}
+
+/// A later page listed nothing for the second TV; it kept the list an earlier page had given.
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_page_without_a_list_for_a_connected_tv_empties_it() {
+    let (area, kind) = INFORMATION_PAGE;
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSINFMO1RES ?", "SSINFMO2RES ?"]);
+    receiver.inject_line("SSINFMO2INT HDM");
+    receiver.replace_ajax_page(area, kind, information_page_with_two_televisions());
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_information_page(&receiver, &handle, 1).await;
+    let second_resolutions = |handle: &ReceiverHandle| {
+        let televisions = handle.snapshot().state.hdmi.televisions;
+        let second = televisions.get(&HdmiOutput::Two).cloned();
+        second.map(|television| television.resolutions.len())
+    };
+    assert_eq!(second_resolutions(&handle), Some(2));
+
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    receiver.replace_ajax_page(area, kind, page.to_owned());
+    receiver.inject_line("SSINFMO1INT NON");
+    receiver.inject_line("SSINFMO1INT HDM");
+    wait_for_information_page(&receiver, &handle, 2).await;
+
+    assert_eq!(receiver.ajax_reads(area, kind), 2);
+    assert_eq!(second_resolutions(&handle), Some(0));
 }
 
 #[tokio::test(start_paused = true)]

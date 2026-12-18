@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use denon_core::{
     Command, Confirmation, ConnectionState, DeviceConfiguration, DeviceDetail, Error, Event,
-    KnownSoundMode, KnownSource, PlaybackCommand, Receiver, ReceiverHandle, SimulatedReceiver,
-    SimulatorProfile, SoundDetail, SoundMode, Source, Startup, Volume, Zone,
+    KnownSoundMode, KnownSource, PlaybackCommand, QuietRefusal, Receiver, ReceiverHandle,
+    SimulatedReceiver, SimulatorProfile, SoundDetail, SoundMode, Source, Startup, Volume, Zone,
 };
 use tokio::task::JoinHandle;
 
@@ -39,6 +39,15 @@ async fn start() -> (SimulatedReceiver, ReceiverHandle) {
 async fn send_in_background(handle: &ReceiverHandle, command: Command) -> Sent {
     let handle = handle.clone();
     let sent = tokio::spawn(async move { handle.send(command).await });
+    tokio::time::sleep(IN_FLIGHT).await;
+    sent
+}
+
+/// A step up sent while a recall runs is refused without loud permission; the ordering tests
+/// give it.
+async fn send_loud_in_background(handle: &ReceiverHandle, command: Command) -> Sent {
+    let handle = handle.clone();
+    let sent = tokio::spawn(async move { handle.send_allowing_loud(command).await });
     tokio::time::sleep(IN_FLIGHT).await;
     sent
 }
@@ -302,7 +311,7 @@ async fn a_volume_waits_behind_a_held_quick_select() {
         };
         let recall = send_in_background(&handle, recall).await;
         let mut sent = vec![held, recall];
-        sent.push(send_in_background(&handle, step.clone()).await);
+        sent.push(send_loud_in_background(&handle, step.clone()).await);
         let mute = Command::Mute {
             zone: Zone::Main,
             muted: true,
@@ -342,4 +351,337 @@ async fn a_zone2_volume_waits_behind_a_held_zone2_source() {
     assert!(at.is_some_and(|at| at > source_at), "{at:?}");
     let mute_at = position(&receiver, "Z2MUON");
     assert!(mute_at.is_some_and(|at| at < source_at), "{mute_at:?}");
+}
+
+fn step(zone: Zone, up: bool) -> Command {
+    Command::StepVolume { zone, up }
+}
+
+/// The receiver reports `line` as if turned at the receiver; returns once the snapshot holds it.
+async fn report_volume(
+    receiver: &SimulatedReceiver,
+    handle: &ReceiverHandle,
+    line: &str,
+    zone: Zone,
+    decibels: f32,
+) {
+    let mut events = handle.subscribe();
+    receiver.inject_line(line);
+    let reported = Volume::from_decibels(decibels).expect("volume");
+    loop {
+        let state = handle.snapshot().state;
+        let volume = match zone {
+            Zone::Main => state.main.volume,
+            Zone::Zone2 => state.zone2.volume,
+        };
+        if volume == Some(reported) {
+            return;
+        }
+        events.recv().await.expect("events");
+    }
+}
+
+/// A recall restores the slot's stored volume, which the simulator leaves out, so the test
+/// reports it. A step up approved against the volume before the recall could pass 0 dB.
+#[tokio::test(start_paused = true)]
+async fn a_step_up_after_a_quick_select_recall_does_not_pass_zero_without_loud() {
+    for (zone, before, before_decibels, recalled, up_line) in [
+        (Zone::Main, "MV60", -20.0, "MV80", "MVUP"),
+        (Zone::Zone2, "Z279", -1.0, "Z280", "Z2UP"),
+    ] {
+        let (receiver, handle) = start().await;
+        handle.send(power(Zone::Zone2, true)).await.expect("on");
+        report_volume(&receiver, &handle, before, zone, before_decibels).await;
+        let recall = Command::QuickSelectRecall { zone, slot: 2 };
+        let recall = send_in_background(&handle, recall).await;
+        let stepped = send_in_background(&handle, step(zone, true)).await;
+        recall.await.expect("task").expect("recalled");
+        report_volume(&receiver, &handle, recalled, zone, 0.0).await;
+        let answer = stepped.await.expect("task");
+        let unknown = Err(Error::QuietLimit(QuietRefusal::UnknownVolume));
+        assert_eq!(answer, unknown, "{zone:?}");
+        assert_eq!(position(&receiver, up_line), None, "{zone:?}");
+    }
+}
+
+/// The volume the receiver reports when the step is due decides, not the one it was asked at.
+#[tokio::test(start_paused = true)]
+async fn a_volume_above_zero_is_refused_at_send_time_without_loud() {
+    for (zone, at_zero, up_line, down_line) in [
+        (Zone::Main, "MV80", "MVUP", "MVDOWN"),
+        (Zone::Zone2, "Z280", "Z2UP", "Z2DOWN"),
+    ] {
+        let (receiver, handle) = start().await;
+        handle.send(power(Zone::Zone2, true)).await.expect("on");
+        report_volume(&receiver, &handle, at_zero, zone, 0.0).await;
+        let up = handle.send(step(zone, true)).await;
+        let from_zero = QuietRefusal::StepWouldPassQuiet { from_decibels: 0.0 };
+        assert_eq!(up, Err(Error::QuietLimit(from_zero)), "{zone:?}");
+        assert_eq!(position(&receiver, up_line), None, "{zone:?}");
+        // The simulator leaves zone 2 steps unanswered; that the line went out is what counts.
+        let down = handle.send(step(zone, false)).await;
+        assert!(
+            !matches!(down, Err(Error::QuietLimit(_))),
+            "{zone:?}: {down:?}"
+        );
+        assert!(position(&receiver, down_line).is_some(), "{zone:?}");
+    }
+    let (receiver, handle) = start().await;
+    let loud = Command::SetVolume {
+        zone: Zone::Main,
+        volume: Volume::from_decibels(1.0).expect("volume"),
+    };
+    let set = handle.send(loud).await;
+    assert_eq!(set, Err(Error::QuietLimit(QuietRefusal::AboveQuiet)));
+    assert_eq!(position(&receiver, "MV81"), None);
+}
+
+/// Loud permission lets a step up pass 0 dB and go out while a recall runs.
+#[tokio::test(start_paused = true)]
+async fn a_step_up_with_loud_passes_zero_during_a_recall() {
+    let (receiver, handle) = start().await;
+    report_volume(&receiver, &handle, "MV80", Zone::Main, 0.0).await;
+    let recall = Command::QuickSelectRecall {
+        zone: Zone::Main,
+        slot: 2,
+    };
+    let recall = send_in_background(&handle, recall).await;
+    let stepped = send_loud_in_background(&handle, step(Zone::Main, true)).await;
+    recall.await.expect("task").expect("recalled");
+    stepped.await.expect("task").expect("stepped");
+    assert!(position(&receiver, "MVUP").is_some());
+    let quiet_step = handle.send(step(Zone::Main, true)).await;
+    assert_eq!(
+        quiet_step,
+        Err(Error::QuietLimit(QuietRefusal::StepWouldPassQuiet {
+            from_decibels: 0.5
+        }))
+    );
+}
+
+/// Past the second in which a recall's other values usually follow its echo, and short of the
+/// three seconds its volume counts as unknown.
+const LATE_VOLUME: Duration = Duration::from_millis(1500);
+/// Past those three seconds.
+const NO_VOLUME_FOLLOWS: Duration = Duration::from_millis(3100);
+const UNKNOWN_VOLUME: Error = Error::QuietLimit(QuietRefusal::UnknownVolume);
+
+/// A zone with a volume reported well below 0 dB and how the tests name it on the wire.
+struct QuietZone {
+    zone: Zone,
+    up_line: &'static str,
+    /// Volume lines with the level they report.
+    before: (&'static str, f32),
+    lower: (&'static str, f32),
+    zero: &'static str,
+}
+
+const QUIET_ZONES: [QuietZone; 2] = [
+    QuietZone {
+        zone: Zone::Main,
+        up_line: "MVUP",
+        before: ("MV60", -20.0),
+        lower: ("MV50", -30.0),
+        zero: "MV80",
+    },
+    QuietZone {
+        zone: Zone::Zone2,
+        up_line: "Z2UP",
+        before: ("Z260", -20.0),
+        lower: ("Z250", -30.0),
+        zero: "Z280",
+    },
+];
+
+/// Online with zone 2 on and the volume of `quiet` reported.
+async fn start_quiet(quiet: &QuietZone) -> (SimulatedReceiver, ReceiverHandle) {
+    let (receiver, handle) = start().await;
+    handle.send(power(Zone::Zone2, true)).await.expect("on");
+    let (line, decibels) = quiet.before;
+    report_volume(&receiver, &handle, line, quiet.zone, decibels).await;
+    (receiver, handle)
+}
+
+async fn recall(handle: &ReceiverHandle, zone: Zone) {
+    let recall = Command::QuickSelectRecall { zone, slot: 2 };
+    handle.send(recall).await.expect("recalled");
+}
+
+/// The recall's volume line came late or got lost: a second after the echo the volume from
+/// before the recall counted again, and a step up from it could pass 0 dB.
+#[tokio::test(start_paused = true)]
+async fn a_step_up_is_refused_until_the_recalled_volume_is_reported() {
+    for quiet in &QUIET_ZONES {
+        let zone = quiet.zone;
+        let (receiver, handle) = start_quiet(quiet).await;
+        recall(&handle, zone).await;
+        tokio::time::sleep(LATE_VOLUME).await;
+        let answer = handle.send(step(zone, true)).await;
+        assert_eq!(answer, Err(UNKNOWN_VOLUME), "{zone:?}");
+        assert_eq!(position(&receiver, quiet.up_line), None, "{zone:?}");
+    }
+}
+
+/// Any report ends the uncertainty, also one that repeats the level known before.
+#[tokio::test(start_paused = true)]
+async fn a_volume_reported_after_a_recall_decides_about_a_step_up() {
+    for quiet in &QUIET_ZONES {
+        let zone = quiet.zone;
+        for (line, _) in [quiet.before, quiet.lower] {
+            let (receiver, handle) = start_quiet(quiet).await;
+            recall(&handle, zone).await;
+            receiver.inject_line(line);
+            tokio::time::sleep(IN_FLIGHT).await;
+            let answer = handle.send(step(zone, true)).await;
+            assert!(!matches!(answer, Err(Error::QuietLimit(_))), "{answer:?}");
+            assert!(position(&receiver, quiet.up_line).is_some(), "{line}");
+        }
+        let (receiver, handle) = start_quiet(quiet).await;
+        recall(&handle, zone).await;
+        report_volume(&receiver, &handle, quiet.zero, zone, 0.0).await;
+        let answer = handle.send(step(zone, true)).await;
+        let from_zero = QuietRefusal::StepWouldPassQuiet { from_decibels: 0.0 };
+        assert_eq!(answer, Err(Error::QuietLimit(from_zero)), "{zone:?}");
+    }
+}
+
+/// The receiver may report the recalled volume before the echo, as it does the source.
+#[tokio::test(start_paused = true)]
+async fn a_volume_reported_while_the_recall_runs_counts_after_its_echo() {
+    for quiet in &QUIET_ZONES {
+        let zone = quiet.zone;
+        let (receiver, handle) = start_quiet(quiet).await;
+        let command = Command::QuickSelectRecall { zone, slot: 2 };
+        let recall = send_in_background(&handle, command).await;
+        let (line, decibels) = quiet.lower;
+        report_volume(&receiver, &handle, line, zone, decibels).await;
+        recall.await.expect("task").expect("recalled");
+        let answer = handle.send(step(zone, true)).await;
+        assert!(!matches!(answer, Err(Error::QuietLimit(_))), "{answer:?}");
+        assert!(position(&receiver, quiet.up_line).is_some(), "{zone:?}");
+    }
+}
+
+/// The echo of a step sent during the recall tells the level before the recall.
+#[tokio::test(start_paused = true)]
+async fn the_echo_of_an_own_step_does_not_tell_the_recalled_volume() {
+    let quiet = &QUIET_ZONES[0];
+    let (receiver, handle) = start_quiet(quiet).await;
+    let command = Command::QuickSelectRecall {
+        zone: Zone::Main,
+        slot: 2,
+    };
+    let recall = send_in_background(&handle, command).await;
+    handle.send(step(Zone::Main, false)).await.expect("down");
+    recall.await.expect("task").expect("recalled");
+    tokio::time::sleep(LATE_VOLUME).await;
+    let answer = handle.send(step(Zone::Main, true)).await;
+    assert_eq!(answer, Err(UNKNOWN_VOLUME));
+    assert_eq!(position(&receiver, quiet.up_line), None);
+}
+
+/// Set to the level known before the recall, the volume was taken for set already.
+#[tokio::test(start_paused = true)]
+async fn a_volume_set_before_the_recalled_one_is_reported_is_sent() {
+    for (quiet, line) in QUIET_ZONES.iter().zip(["MV60", "Z260"]) {
+        let zone = quiet.zone;
+        let (receiver, handle) = start_quiet(quiet).await;
+        recall(&handle, zone).await;
+        tokio::time::sleep(LATE_VOLUME).await;
+        let volume = Volume::from_decibels(quiet.before.1).expect("volume");
+        let set = handle.send(Command::SetVolume { zone, volume }).await;
+        assert!(set.is_ok_and(|set| set.sent), "{zone:?}");
+        assert!(position(&receiver, line).is_some(), "{zone:?}");
+    }
+}
+
+/// Loud permission, a step down and the other zone do not wait for the recalled volume.
+#[tokio::test(start_paused = true)]
+async fn only_an_unpermitted_step_up_waits_for_the_recalled_volume() {
+    for (quiet, other) in [(0, 1), (1, 0)] {
+        let (zone, other) = (QUIET_ZONES[quiet].zone, &QUIET_ZONES[other]);
+        let (receiver, handle) = start_quiet(other).await;
+        recall(&handle, zone).await;
+        let loud = handle.send_allowing_loud(step(zone, true)).await;
+        let down = handle.send(step(zone, false)).await;
+        for answer in [loud, down] {
+            assert!(!matches!(answer, Err(Error::QuietLimit(_))), "{answer:?}");
+        }
+        assert!(position(&receiver, QUIET_ZONES[quiet].up_line).is_some());
+        let (receiver, handle) = start_quiet(other).await;
+        recall(&handle, zone).await;
+        let elsewhere = handle.send(step(other.zone, true)).await;
+        assert!(
+            !matches!(elsewhere, Err(Error::QuietLimit(_))),
+            "{elsewhere:?}"
+        );
+        assert!(position(&receiver, other.up_line).is_some());
+    }
+}
+
+/// A recall that keeps the volume sends no volume line, so the wait for one ends by itself.
+#[tokio::test(start_paused = true)]
+async fn a_recall_without_a_volume_report_frees_the_step_up_again() {
+    for quiet in &QUIET_ZONES {
+        let (receiver, handle) = start_quiet(quiet).await;
+        recall(&handle, quiet.zone).await;
+        tokio::time::sleep(NO_VOLUME_FOLLOWS).await;
+        let answer = handle.send(step(quiet.zone, true)).await;
+        assert!(!matches!(answer, Err(Error::QuietLimit(_))), "{answer:?}");
+        assert!(position(&receiver, quiet.up_line).is_some());
+    }
+}
+
+/// A zone switched on may take a power-on volume, which is reported after the echo: until then
+/// a step up started from the level before the zone was switched off.
+#[tokio::test(start_paused = true)]
+async fn a_step_up_is_refused_until_the_power_on_volume_is_reported() {
+    let system = |on| Command::SystemPower { on };
+    let [main, zone_2] = &QUIET_ZONES;
+    for (off, on, quiet) in [
+        (power(Zone::Main, false), power(Zone::Main, true), main),
+        (power(Zone::Zone2, false), power(Zone::Zone2, true), zone_2),
+        (
+            power(Zone::Zone2, false),
+            source(Zone::Zone2, KnownSource::Tuner),
+            zone_2,
+        ),
+        (system(false), system(true), main),
+        (system(false), system(true), zone_2),
+    ] {
+        let zone = quiet.zone;
+        let (receiver, handle) = start_quiet(quiet).await;
+        handle.send(off).await.expect("off");
+        handle.send(on.clone()).await.expect("on");
+        let early = handle.send(step(zone, true)).await;
+        assert_eq!(early, Err(UNKNOWN_VOLUME), "{on:?}");
+        tokio::time::sleep(AT_ONCE).await;
+        let late = handle.send(step(zone, true)).await;
+        assert_eq!(late, Err(UNKNOWN_VOLUME), "{on:?}");
+        assert_eq!(position(&receiver, quiet.up_line), None, "{on:?}");
+        report_volume(&receiver, &handle, quiet.zero, zone, 0.0).await;
+        let known = handle.send(step(zone, true)).await;
+        let from_zero = QuietRefusal::StepWouldPassQuiet { from_decibels: 0.0 };
+        assert_eq!(known, Err(Error::QuietLimit(from_zero)), "{on:?}");
+        let down = handle.send(step(zone, false)).await;
+        assert!(!matches!(down, Err(Error::QuietLimit(_))), "{down:?}");
+    }
+}
+
+/// With loud permission the step goes out, and a main zone source leaves the volume alone.
+#[tokio::test(start_paused = true)]
+async fn a_step_up_after_switching_on_goes_out_where_the_volume_is_settled_or_loud() {
+    let [main, zone_2] = &QUIET_ZONES;
+    let (receiver, handle) = start_quiet(zone_2).await;
+    handle.send(power(Zone::Zone2, false)).await.expect("off");
+    handle.send(power(Zone::Zone2, true)).await.expect("on");
+    let loud = handle.send_allowing_loud(step(Zone::Zone2, true)).await;
+    assert!(!matches!(loud, Err(Error::QuietLimit(_))), "{loud:?}");
+    assert!(position(&receiver, zone_2.up_line).is_some());
+
+    let (receiver, handle) = start_quiet(main).await;
+    let tuner = source(Zone::Main, KnownSource::Tuner);
+    handle.send(tuner).await.expect("source");
+    handle.send(step(Zone::Main, true)).await.expect("step");
+    assert!(position(&receiver, main.up_line).is_some());
 }

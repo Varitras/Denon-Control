@@ -11,15 +11,15 @@ use denon_core::{
     AutoStandby, Availability, Capabilities, Channel, ChannelCell, ChannelLevel, ChannelPresence,
     ConnectionState, CrossoverGroup, CrossoverSetting, DeviceDetail, DeviceDetailKind, DimmerLevel,
     DiracChannel, DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression, DynamicVolumeLevel,
-    EcoMode, HdmiAudioOutput, HeosPlayback, HistoryKind, Identity, Intensity, KnownAutoStandby,
-    KnownChannel, KnownDimmerLevel, KnownDynamicCompression, KnownDynamicVolumeLevel, KnownEcoMode,
-    KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory, KnownSource, LibraryIds, LibraryItem,
-    LibraryItemKind, LibraryPage, LibrarySection, MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode,
-    NowPlaying, PlayMode, PlayState, PlaybackCommand, Progress, QueueCommand, QueueEntry,
-    ReceiverState, Repeat, Snapshot, SoundDetail, SoundDetailKind, SoundMode, SoundModeCategory,
-    SoundModeMenu, SoundModeMenuEntry, Source, SourceInfo, SpeakerLayout, SpeakerMap,
-    SpeakerPreset, VideoProcessing, Volume, VolumeDisplay, Zone, Zone2Channels, Zone2HdmiAudio,
-    Zone2Setting,
+    EcoMode, FeetRatio, HdmiAudioOutput, HeosPlayback, HistoryKind, Identity, Intensity,
+    KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownDynamicCompression,
+    KnownDynamicVolumeLevel, KnownEcoMode, KnownMultEqMode, KnownSoundMode, KnownSoundModeCategory,
+    KnownSource, LibraryIds, LibraryItem, LibraryItemKind, LibraryPage, LibrarySection,
+    MAXIMUM_SET_DECIBELS, MediaKind, MultEqMode, NowPlaying, PlayMode, PlayState, PlaybackCommand,
+    Progress, QueueCommand, QueueEntry, ReceiverState, Repeat, Snapshot, SoundDetail,
+    SoundDetailKind, SoundMode, SoundModeCategory, SoundModeMenu, SoundModeMenuEntry, Source,
+    SourceInfo, SpeakerLayout, SpeakerMap, SpeakerPreset, VideoProcessing, Volume, VolumeDisplay,
+    Zone, Zone2Channels, Zone2HdmiAudio, Zone2Setting,
 };
 use denon_core::{
     BrowseContainer, BrowseEntry, BrowseEntryKind, BrowseLocation, MusicSource, MusicSourceKind,
@@ -42,7 +42,7 @@ use denon_desktop::model::action::{Action, Origin, Outcome, Request};
 use denon_desktop::model::customisation::DEFAULT_HOME;
 use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{
-    DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails,
+    DeviceModel, DiracDetails, InputSetupDetails, Notice, SpeakerSetupDetails,
 };
 use denon_desktop::model::hdmi::{HdmiSettingKind, HdmiSignalRow};
 use denon_desktop::model::history::HistoryRow;
@@ -60,6 +60,7 @@ use denon_desktop::ui::layout::CARD_WIDTH;
 use denon_desktop::ui::remote;
 use denon_desktop::ui::testing;
 use denon_desktop::ui::theme::{FAMILY_MEDIUM, Tokens};
+use denon_desktop::ui::widgets::UNKNOWN_VALUE;
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{
     Color32, Context, FontFamily, FontId, Key, Modifiers, PointerButton, Pos2, RawInput, Rect,
@@ -171,6 +172,7 @@ fn device(name: &str, zones: u8, has_dirac: bool, state: ReceiverState) -> Devic
             capabilities: Some(capabilities(zones, has_dirac)),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     )
 }
@@ -458,6 +460,7 @@ fn offline_device_shows_reconnecting() {
         capabilities: Some(capabilities(2, true)),
         speaker_map_expected: false,
         hdmi_read: Default::default(),
+        dirac_slot_awaited: false,
     });
     let mut harness = harness(vec![model], WIDE);
 
@@ -492,6 +495,7 @@ fn status_dot_describes_the_status_on_hover() {
         capabilities: Some(capabilities(2, true)),
         speaker_map_expected: false,
         hdmi_read: Default::default(),
+        dirac_slot_awaited: false,
     });
     let mut harness = harness(vec![model], WIDE);
     let tooltip = |harness: &Harness<'_, Fixture>| {
@@ -543,6 +547,7 @@ fn synchronising_device_says_so_and_waits() {
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
     let harness = harness(vec![model], WIDE);
@@ -565,6 +570,7 @@ fn tab_of_a_synchronising_device_says_synchronising_not_connecting() {
                 capabilities: Some(capabilities(2, true)),
                 speaker_map_expected: false,
                 hdmi_read: Default::default(),
+                dirac_slot_awaited: false,
             },
         );
         let harness = harness(vec![model], WIDE);
@@ -2386,6 +2392,34 @@ fn full_band_crossover_is_shown_without_choices() {
     assert!(!has_combo_in_row(&harness, "Front"));
 }
 
+/// The X3600H's crossover menu has no 70 Hz (its page lists 40, 60 and 80 to 250 Hz); the dialog
+/// offered every receiver the X3800H's 70 Hz.
+#[test]
+fn crossover_choices_follow_the_receivers_model() {
+    for (model_name, offers_seventy) in [("AVR-X3600H", false), ("AVC-X3800H", true)] {
+        let mut model = with_speaker_setup(Some(speaker_layout()));
+        model
+            .capabilities
+            .as_mut()
+            .expect("test capabilities")
+            .model = model_name.to_owned();
+        let mut harness = harness(vec![model], WIDE);
+        open_speaker_setup(&mut harness);
+        harness
+            .get_all_by_role_and_label(Role::ComboBox, "Front")
+            .next()
+            .expect("the front crossover")
+            .click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_label("60 Hz").is_some(), "{model_name}");
+        assert_eq!(
+            harness.query_by_label("70 Hz").is_some(),
+            offers_seventy,
+            "{model_name}"
+        );
+    }
+}
+
 /// The speaker setup can be changed under Dirac, with a warning.
 #[test]
 fn speaker_setup_dialog_warns_under_dirac() {
@@ -2436,6 +2470,27 @@ fn speaker_setup_without_layout_shows_distances_read_only() {
     // The raw value without a unit, in a row without steppers.
     assert!(harness.query_by_label("40").is_some());
     assert!(harness.query_by_label("4.0 ms").is_none());
+}
+
+/// The X3600H's feet use a 30 cm foot that no feet recording confirmed: its distances are
+/// shown in its own feet, without steppers and with a note why.
+#[test]
+fn feet_without_a_confirmed_conversion_are_shown_only() {
+    let layout = SpeakerLayout {
+        unit: DistanceUnit::Feet(FeetRatio::ThirtyCentimetres),
+        ..speaker_layout()
+    };
+    let mut harness = harness(vec![with_speaker_setup(Some(layout))], WIDE);
+    open_speaker_setup(&mut harness);
+    assert!(
+        harness
+            .query_by_label(english(Text::DistanceFeetShownOnly))
+            .is_some()
+    );
+    let label = row_label(KnownChannel::FrontLeft, Text::SpeakerDistance);
+    assert!(buttons_in_row(&harness, &label).is_empty(), "no steppers");
+    // 300 cm are 10.0 ft with a 30 cm foot, 9.8 ft with the true foot.
+    assert!(harness.query_all_by_label("10.0 ft").next().is_some());
 }
 
 /// A receiver that answers no speaker setup query gets a plain hint
@@ -3106,6 +3161,7 @@ fn replace_queue(harness: &mut Harness<'_, Fixture>) {
         entry.song = Some(format!("OTHER_{}", entry.queue_id));
     }
     playback.queue_revision += 1;
+    playback.queue_content_revision = playback.queue_revision;
     harness.run_steps(SETTLE_FRAMES);
 }
 
@@ -3153,6 +3209,52 @@ fn the_clear_and_save_menus_close_when_the_queue_is_replaced() {
         click_label(&mut harness, english(button));
         assert!(harness.query_by_label(english(content)).is_some());
     }
+}
+
+/// Another controller added a title to the queue while the question was open; the answer
+/// would have cleared or saved a title the user never saw.
+#[test]
+fn the_clear_and_save_menus_close_when_an_entry_is_appended_to_a_complete_queue() {
+    for (button, content) in [
+        (Text::QueueClear, Text::QueueClearConfirm),
+        (Text::QueueSave, Text::QueueSaveConfirm),
+    ] {
+        let mut harness = queue_harness(3, 3);
+        click_label(&mut harness, english(button));
+        assert!(harness.query_by_label(english(content)).is_some());
+        let mut appended = queue_state(4, 4).playback.expect("playback");
+        appended.queue_revision += 1;
+        appended.queue_content_revision = appended.queue_revision;
+        harness.state_mut().devices[0].state.playback = Some(appended);
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(
+            harness.query_by_label(english(content)).is_none(),
+            "{button:?}"
+        );
+    }
+}
+
+/// Reading further pages brings titles that were in the queue already.
+#[test]
+fn the_clear_menu_stays_open_while_further_pages_are_read() {
+    let mut harness = queue_harness(3, 5);
+    click_label(&mut harness, english(Text::QueueClear));
+    let mut paged = queue_state(5, 5).playback.expect("playback");
+    paged.queue_revision += 1;
+    harness.state_mut().devices[0].state.playback = Some(paged);
+    harness.run_steps(SETTLE_FRAMES);
+    assert!(
+        harness
+            .query_by_label(english(Text::QueueClearConfirm))
+            .is_some()
+    );
+    harness
+        .get_all_by_label(english(Text::QueueClear))
+        .last()
+        .expect("confirm button")
+        .click();
+    harness.run_steps(SETTLE_FRAMES);
+    assert_eq!(queue_command(&harness), Some(QueueCommand::Clear));
 }
 
 /// A next page appended meanwhile moves no title.
@@ -4713,6 +4815,7 @@ fn customise_is_disabled_without_a_model() {
             capabilities: None,
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
     let harness = harness(vec![unknown], WIDE);
@@ -4772,6 +4875,7 @@ fn a_customisation_belongs_to_its_model() {
             capabilities: Some(other_capabilities),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![living_room(), other], WIDE);
@@ -4793,6 +4897,7 @@ fn customising_works_while_the_receiver_synchronises() {
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![synchronising], WIDE);
@@ -4902,6 +5007,7 @@ fn bedroom_of_another_model() -> DeviceModel {
             capabilities: Some(other_capabilities),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     )
 }
@@ -5112,6 +5218,7 @@ fn no_context_menu_without_a_model() {
             capabilities: None,
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![unknown], WIDE);
@@ -5137,6 +5244,7 @@ fn a_model_with_surrounding_spaces_finds_its_customisation() {
             capabilities: Some(spaced),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
     let mut harness = harness_on(Text::TabSound, vec![device], WIDE);
@@ -8756,6 +8864,7 @@ fn an_unreachable_receiver_does_not_claim_nothing_plays() {
         capabilities: Some(capabilities(2, true)),
         speaker_map_expected: false,
         hdmi_read: Default::default(),
+        dirac_slot_awaited: false,
     });
     let harness = harness(vec![model], WIDE);
     assert!(harness.query_by_label("Nothing is playing.").is_none());
@@ -9129,6 +9238,7 @@ fn expecting_speaker_map(expected: bool) -> DeviceModel {
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: expected,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     )
 }
@@ -9857,6 +9967,31 @@ fn a_shared_connector_names_the_other_source_in_the_row() {
     assert!(harness.query_by_label(&note).is_some(), "{note}");
 }
 
+/// The X3600H reports `GAME` and `DVD`, which the table has no row for, so a connector shared
+/// with one of them looked free.
+#[test]
+fn a_connector_shared_with_a_source_without_a_row_is_named() {
+    let mut model = with_inputs(true);
+    for (token, peer) in [("GAME", "AUX2"), ("DVD", "SAT/CBL")] {
+        let shared = model.state.sources[peer].clone();
+        model.state.sources.insert(token.to_owned(), shared);
+    }
+    let mut harness = harness(vec![model], WIDE);
+    open_inputs(&mut harness);
+    for token in ["GAME", "DVD"] {
+        let note = format!("{} {token}", english(Text::InputsAlsoOn));
+        assert_eq!(harness.query_all_by_label(&note).count(), 1, "{note}");
+        let name = field(token, Text::InputsName);
+        assert!(harness.query_by_label(&name).is_none(), "{name}");
+    }
+    answer_inputs_without(
+        &mut harness,
+        &[QueryTarget::SourceConnectors(ConnectorKind::Hdmi)],
+    );
+    let note = format!("{} DVD", english(Text::InputsAlsoOn));
+    assert!(harness.query_by_label(&note).is_none(), "not read");
+}
+
 /// Two sources sharing both the digital and the analog connector got the same note twice in
 /// each row.
 #[test]
@@ -10179,6 +10314,42 @@ fn a_partly_answered_read_shows_the_unanswered_field_greyed_and_not_editable() {
         !name.accesskit_node().is_disabled(),
         "an answered list stays editable"
     );
+}
+
+/// The X3600H reports its game input as `GAME` in use, while the page's table names it `GAME1`:
+/// the `GAME1` row has no reported usage and showed an empty box, which reads as "not shown".
+#[test]
+fn a_page_source_without_reported_usage_shows_unknown_not_unchecked() {
+    let mut model = with_inputs(true);
+    let reported_game = model.state.sources["AUX2"].clone();
+    model.state.sources.insert("GAME".to_owned(), reported_game);
+    let Some(InputSetupDetails::Read(mut read)) = model.input_setup().cloned() else {
+        panic!("a test model with a read");
+    };
+    let page = read.page.as_mut().expect("a page");
+    let game1 = InputPageSource {
+        source: Source::Known(KnownSource::Game1),
+        default_name: Some(KnownSource::Game1.token().to_owned()),
+        ..page.sources[0].clone()
+    };
+    page.sources.push(game1);
+    let number = model.start_input_setup_read();
+    model.answer_input_setup_read(number, InputSetupDetails::Read(read));
+    let mut harness = harness(vec![model], WIDE);
+    open_inputs(&mut harness);
+    let show_label = field(KnownSource::Game1.token(), Text::InputsShow);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::CheckBox, &show_label)
+            .is_none(),
+        "no box that reads as unchecked"
+    );
+    let show = harness.get_by_label(&show_label);
+    assert_eq!(
+        show.accesskit_node().value().as_deref(),
+        Some(UNKNOWN_VALUE)
+    );
+    assert!(show.accesskit_node().is_disabled(), "not editable");
 }
 
 /// After a reconnect the read left the names unanswered: the typed name was dropped as "changed
@@ -10664,6 +10835,7 @@ fn hdmi_device(state: ReceiverState, hdmi_read: HdmiRead) -> DeviceModel {
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: false,
             hdmi_read,
+            dirac_slot_awaited: false,
         },
     )
 }
@@ -11210,6 +11382,52 @@ fn history_undo_sends_the_value_before() {
     assert!(harness.state().actions.is_empty(), "no click of its own");
 }
 
+fn identified_state(mac: &str, decibels: f32) -> ReceiverState {
+    let mut state = playing_state();
+    state.identity = Some(Identity {
+        model: "AVC-X3800H".to_owned(),
+        mac: Some(mac.to_owned()),
+        serial: None,
+        firmware: BTreeMap::new(),
+    });
+    state.main.volume = Some(volume(decibels));
+    state
+}
+
+/// The question about an undo stayed open after another receiver answered at the address and
+/// the history was cleared; confirming it set the first receiver's value on the second.
+#[test]
+fn an_undo_question_closes_when_another_receiver_answers() {
+    const RECEIVER_MAC: &str = "0005CD000001";
+    const OTHER_MAC: &str = "0005CD000002";
+    let mut model = device(LIVING_ROOM, 2, true, identified_state(RECEIVER_MAC, -30.0));
+    confirmed_change(&mut model, &main_volume(-20.0), 0.0);
+    model.state.main.volume = Some(volume(-25.0));
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    let asked = |harness: &Harness<'_, Fixture>| {
+        harness
+            .query_by_label_contains(english(Text::HistoryChangedSince))
+            .is_some()
+    };
+    assert!(asked(&harness));
+
+    let other_receiver = Snapshot {
+        connection: ConnectionState::Online,
+        state: identified_state(OTHER_MAC, -25.0),
+        capabilities: Some(capabilities(2, true)),
+        speaker_map_expected: false,
+        hdmi_read: Default::default(),
+        dirac_slot_awaited: false,
+    };
+    harness.state_mut().devices[0].apply(&Event::StateReset, || other_receiver);
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert!(!asked(&harness));
+    assert!(sent_undos(&harness).is_empty());
+}
+
 #[test]
 fn history_a_value_changed_since_asks_first() {
     let mut model = living_room();
@@ -11381,6 +11599,37 @@ fn history_not_reversible_rows_have_no_button() {
     assert_eq!(undo_buttons(&harness), 0);
     press_ctrl_z(&mut harness);
     assert!(sent_undos(&harness).is_empty(), "Ctrl+Z skips it");
+}
+
+/// Ctrl+Z after leaving the X3600H's `GAME` source, which no command can select again, took
+/// back the older mute instead of saying why the source change stays.
+#[test]
+fn ctrl_z_after_leaving_a_read_only_source_explains_instead_of_undoing_the_mute() {
+    let mut model = living_room();
+    model.state.main.muted = Some(false);
+    let mute = confirmed_change(&mut model, &main_mute(true), 0.0);
+    model.state.main.muted = Some(true);
+    model.state.main.source = Some(Source::from_token("GAME"));
+    confirmed_change(&mut model, &Action::Source("BD".to_owned()), 5.0);
+    model.state.main.source = Some(Source::from_token("BD"));
+    let mut harness = harness(vec![model], WIDE);
+
+    press_ctrl_z(&mut harness);
+
+    assert!(
+        sent_undos(&harness).is_empty(),
+        "{:?}",
+        sent_undos(&harness)
+    );
+    let blocked = Notice::UndoBlocked(Text::HistoryReasonReadOnlyValue);
+    assert_eq!(
+        harness.state_mut().dashboard.take_undo_notice(),
+        Some((LIVING_ROOM.to_owned(), blocked))
+    );
+    assert!(
+        !entry_undone(&harness, mute),
+        "the mute stays in the history"
+    );
 }
 
 #[test]
@@ -12764,6 +13013,7 @@ fn living_room_connected(connection: ConnectionState, main_power: Option<bool>) 
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     )
 }
@@ -13433,6 +13683,7 @@ fn report_speaker_preset(model: &mut DeviceModel, preset: SpeakerPreset) {
             capabilities: Some(capabilities(2, true)),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         },
     );
 }

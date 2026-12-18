@@ -271,10 +271,11 @@ fn repeat(mode: RepeatArgument) -> Repeat {
 
 /// Applies the core guard before each send and words its refusal for the command line.
 pub fn check_quiet(command: &Command, loud: bool, state: &ReceiverState) -> Result<(), CliError> {
-    check_step(command, loud, state).map_err(refusal)
+    check_step(command, loud, state).map_err(quiet_refusal)
 }
 
-fn refusal(refusal: QuietRefusal) -> CliError {
+/// Words a refusal of the quiet guard, this one or the core's when the command's turn came.
+pub fn quiet_refusal(refusal: QuietRefusal) -> CliError {
     match refusal {
         QuietRefusal::AboveQuiet => usage(format!(
             "volume above {MAXIMUM_QUIET_DECIBELS} dB needs --loud"
@@ -300,7 +301,7 @@ fn volume(
         VolumeSetting::Decibels(decibels) => {
             let settable = MINIMUM_VOLUME_DECIBELS..=MAXIMUM_SET_DECIBELS;
             let decibels = decibels_in_range(decibels, settable)?;
-            check_volume(decibels, loud).map_err(refusal)?;
+            check_volume(decibels, loud).map_err(quiet_refusal)?;
             if selected == Zone::Zone2 {
                 require_whole_decibels(decibels)?;
             }
@@ -425,6 +426,16 @@ mod tests {
             up: false,
         };
         assert!(check_quiet(&down, false, &state_with(Zone::Main, None)).is_ok());
+    }
+
+    #[test]
+    fn a_step_refused_when_its_turn_came_keeps_the_guard_wording() {
+        let refusal = QuietRefusal::StepWouldPassQuiet { from_decibels: 0.0 };
+        let from_core = CliError::from(denon_core::Error::QuietLimit(refusal));
+        assert_eq!(
+            from_core.to_string(),
+            "a step up from 0.0 dB would pass 0 dB; add --loud to allow it"
+        );
     }
 
     #[test]

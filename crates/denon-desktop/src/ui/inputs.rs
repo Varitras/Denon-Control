@@ -3,9 +3,11 @@
 //! table. Edits are collected and sent with Apply. Draws the model
 //! (`model::inputs`) and reports what the user asked for.
 
+use std::collections::BTreeSet;
+
 use denon_core::{
-    ConnectorKind, InputDefaults, InputField, InputSetupPage, SOURCE_LEVEL_DECIBELS,
-    SourceInputMode, SourceNameProblem,
+    ConnectorKind, InputDefaults, InputField, InputSetupPage, KnownSource, ReceiverState,
+    SOURCE_LEVEL_DECIBELS, SourceInputMode, SourceNameProblem,
 };
 use eframe::egui::{
     self, ComboBox, Context, Frame, Grid, Id, Modal, Response, RichText, Role, ScrollArea, Stroke,
@@ -182,7 +184,7 @@ fn content(
                 ui.data_mut(|data| data.insert_temp(table_width_id, needed));
                 ui.request_repaint();
             }
-            row_notes(ui, language, page, window);
+            row_notes(ui, language, &model.state, page, window);
         });
     ui.add_space(SECTION_GAP);
     let online = model.can_control();
@@ -290,15 +292,20 @@ fn unread_cell(
     if row.is_read(field) {
         return false;
     }
-    let marker = tr(language, Text::SetupNotRead);
+    let response = greyed_cell(ui, tr(language, Text::SetupNotRead), name);
+    mark_edited(ui, &response, draft.is_edited(row.source, field));
+    true
+}
+
+/// A value shown in place of an editor, greyed and named for screen readers.
+fn greyed_cell(ui: &mut Ui, marker: &str, name: &str) -> Response {
     let response = ui.add_enabled(false, egui::Label::new(marker));
     response.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::Cell, false, name);
         info.current_text_value = Some(marker.to_owned());
         info
     });
-    mark_edited(ui, &response, draft.is_edited(row.source, field));
-    true
+    response
 }
 
 fn name_cell(
@@ -432,11 +439,14 @@ fn show_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &Inpu
     if unread_cell(ui, language, draft, row, InputField::Usage, &name) {
         return;
     }
+    // An empty box would read as "not shown" for a source whose usage the receiver never
+    // reported (the X3600H's `GAME` under the page's `GAME1`).
+    let Some(InputValue::Used(used)) = draft.value(row.source, InputField::Usage) else {
+        greyed_cell(ui, UNKNOWN_VALUE, &name);
+        return;
+    };
     let editable = row.can_edit(InputField::Usage);
-    let mut shown = matches!(
-        draft.value(row.source, InputField::Usage),
-        Some(InputValue::Used(true))
-    );
+    let mut shown = used;
     let response = ui.add_enabled(editable, egui::Checkbox::without_text(&mut shown));
     let response = labelled(response, Role::CheckBox, editable, &name);
     if response.changed() {
@@ -503,40 +513,40 @@ fn level_text(decibels: i8) -> String {
 /// the edits of every row applied.
 fn shared_notes(
     language: Language,
+    state: &ReceiverState,
     draft: &InputDraft,
     row: &InputRow,
     columns: &[ConnectorKind],
 ) -> Vec<String> {
+    let label_of = |other: KnownSource| {
+        let rows = draft.rows();
+        rows.iter()
+            .find(|candidate| candidate.source == other)
+            .map(source_label)
+    };
     let mut peers = Vec::new();
-    for other in columns
-        .iter()
-        .flat_map(|kind| draft.shared_with(row.source, *kind))
-    {
-        if !peers.contains(&other) {
-            peers.push(other);
-        }
+    for kind in columns {
+        let listed = draft.shared_with(row.source, *kind);
+        let without_row = draft.shared_without_row(state, row.source, *kind);
+        peers.extend(listed.into_iter().filter_map(label_of).chain(without_row));
     }
+    let mut named = BTreeSet::new();
+    peers.retain(|peer| named.insert(peer.clone()));
     peers
         .into_iter()
-        .filter_map(|other| {
-            draft
-                .rows()
-                .iter()
-                .find(|candidate| candidate.source == other)
-        })
-        .map(|other| {
-            format!(
-                "{} {}",
-                tr(language, Text::InputsAlsoOn),
-                source_label(other)
-            )
-        })
+        .map(|peer| format!("{} {peer}", tr(language, Text::InputsAlsoOn)))
         .collect()
 }
 
 /// The notes of each row, under the table: a column beside it was out of sight in a small
 /// window.
-fn row_notes(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, window: &InputWindow) {
+fn row_notes(
+    ui: &mut Ui,
+    language: Language,
+    state: &ReceiverState,
+    page: Option<&InputSetupPage>,
+    window: &InputWindow,
+) {
     let Some(draft) = window.draft.as_ref() else {
         return;
     };
@@ -553,8 +563,11 @@ fn row_notes(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, win
                 InputNote::ResetUnverifiable => tr(language, Text::InputsNameResetUnverifiable),
             })
             .collect();
+        if draft.leaves_unsendable_value(row.source) {
+            warnings.push(tr(language, Text::InputsNoWayBack));
+        }
         warnings.dedup();
-        let shared = shared_notes(language, draft, row, &columns);
+        let shared = shared_notes(language, state, draft, row, &columns);
         if warnings.is_empty() && shared.is_empty() {
             continue;
         }

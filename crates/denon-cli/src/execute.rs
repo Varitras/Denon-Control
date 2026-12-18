@@ -34,7 +34,12 @@ pub async fn command(
             failure = Some(error);
             break;
         }
-        match handle.send(command.clone()).await {
+        let sent = if request.loud {
+            handle.send_allowing_loud(command.clone()).await
+        } else {
+            handle.send(command.clone()).await
+        };
+        match sent {
             Ok(confirmation) => {
                 results.push(CommandResult::new(&device.name, &command, confirmation));
             }

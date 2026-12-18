@@ -879,6 +879,57 @@ async fn a_clear_or_save_on_a_queue_replaced_since_it_was_shown_sends_nothing() 
     }
 }
 
+/// The user read further pages while the question was open: those titles were in the queue
+/// already, so the answer still covers the queue asked about.
+#[tokio::test]
+async fn a_clear_or_save_after_a_further_page_was_read_is_sent() {
+    for command in whole_queue_edits() {
+        let (receiver, handle, mut events) = playing_queue(120).await;
+        let seen = handle
+            .snapshot()
+            .state
+            .playback
+            .expect("playback")
+            .queue_content_revision;
+        let revision = handle.extend_queue().await.expect("extended");
+        let extended = published(&mut events, revision).await;
+        assert_eq!(extended.queue_content_revision, seen, "{command:?}");
+
+        let result = handle.control_queue(command.clone(), Some(seen)).await;
+
+        assert!(result.is_ok(), "{command:?}: {result:?}");
+        assert_eq!(receiver.heos_queue_requests().len(), 1, "{command:?}");
+    }
+}
+
+/// Another controller added a title while the question was open; clearing would remove it
+/// unseen.
+#[tokio::test]
+async fn a_clear_or_save_after_a_title_was_added_elsewhere_sends_nothing() {
+    for command in whole_queue_edits() {
+        let (receiver, handle, mut events) = playing_queue(4).await;
+        let seen = handle
+            .snapshot()
+            .state
+            .playback
+            .expect("playback")
+            .queue_content_revision;
+        receiver.set_heos_queue(&["S1", "S2", "S3", "S4", "S5"]);
+        wait_for(&mut events, |event| {
+            playback_where(event, |playback| playback.queue_count == 5)
+        })
+        .await;
+
+        let result = handle.control_queue(command.clone(), Some(seen)).await;
+
+        assert!(
+            matches!(result, Err(Error::QueueChanged(_))),
+            "{command:?}: {result:?}"
+        );
+        assert!(receiver.heos_queue_requests().is_empty(), "{command:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_clear_or_save_on_a_stale_queue_sends_nothing() {
     for command in whole_queue_edits() {

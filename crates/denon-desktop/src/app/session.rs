@@ -12,9 +12,8 @@ use denon_core::{
 use crate::bridge::{Bridge, BridgeMessage, Delivery, RunningRead, SubmitError};
 use crate::model::action::{Outcome, Request, UndoRequest};
 use crate::model::device::{
-    DeviceModel, DiracDetails, InputSetupDetails, Notice, SpeakerSetupDetails,
+    DeviceModel, DiracDetails, InputSetupDetails, Notice, ReceiverHistory, SpeakerSetupDetails,
 };
-use crate::model::history::History;
 use crate::model::inputs::reset_history_text;
 use crate::model::library::{LibraryChange, LibraryFailure, LibraryView};
 use crate::model::pending::RequestId;
@@ -81,7 +80,7 @@ impl Session {
         &mut self,
         written: &Configuration,
         rename: Option<&Rename>,
-    ) -> Vec<(String, History)> {
+    ) -> Vec<(String, ReceiverHistory)> {
         same_receivers(&self.configuration, written, rename)
             .into_iter()
             .filter_map(|(before, after)| {
@@ -92,7 +91,7 @@ impl Session {
     }
 
     /// Continues each history, by device name, on the model of its receiver.
-    pub fn continue_histories(&mut self, histories: Vec<(String, History)>) {
+    pub fn continue_histories(&mut self, histories: Vec<(String, ReceiverHistory)>) {
         for (device, history) in histories {
             if let Some(model) = model_named(&mut self.models, &device) {
                 model.continue_history(history);
@@ -476,10 +475,10 @@ impl Session {
     pub fn tick(&mut self, now: f64, clock: &str, loud: bool) {
         for model in &mut self.models {
             for (request, command) in model.tick(now, loud) {
-                send(&self.bridge, model, request, command);
+                send(&self.bridge, model, request, command, loud);
             }
             while let Some((request, command)) = model.next_undo(now, clock, loud) {
-                send(&self.bridge, model, request, command);
+                send(&self.bridge, model, request, command, loud);
             }
         }
     }
@@ -492,7 +491,7 @@ impl Session {
                 continue;
             };
             let outcome = model.submit(&request.action, request.origin, now, clock, loud);
-            hand_outcome(&self.bridge, model, outcome);
+            hand_outcome(&self.bridge, model, outcome, loud);
         }
     }
 
@@ -504,7 +503,7 @@ impl Session {
         };
         let outcome = model.start_undo(undo.entry, undo.actions, undo.decided, now, clock, loud);
         if let Some(outcome) = outcome {
-            hand_outcome(&self.bridge, model, outcome);
+            hand_outcome(&self.bridge, model, outcome, loud);
         }
     }
 
@@ -576,9 +575,9 @@ fn model_named<'a>(models: &'a mut [DeviceModel], name: &str) -> Option<&'a mut 
 }
 
 /// Hands what `submit` decided to the bridge; a request it refuses is reported as not sent.
-fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome) {
+fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome, loud: bool) {
     match outcome {
-        Outcome::Send(command, request) => send(bridge, model, request, command),
+        Outcome::Send(command, request) => send(bridge, model, request, command, loud),
         Outcome::SelectSoundModeEntry {
             category,
             name,
@@ -606,8 +605,14 @@ fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome) {
     }
 }
 
-fn send(bridge: &Bridge, model: &mut DeviceModel, request: RequestId, command: Command) {
-    if let Err(error) = bridge.submit(&model.name, request, command) {
+fn send(
+    bridge: &Bridge,
+    model: &mut DeviceModel,
+    request: RequestId,
+    command: Command,
+    loud: bool,
+) {
+    if let Err(error) = bridge.submit(&model.name, request, command, loud) {
         tracing::warn!(device = %model.name, ?error, "command not handed to the bridge");
         model.not_sent(request);
     }
@@ -701,6 +706,14 @@ mod tests {
     impl Fixture {
         async fn online() -> Self {
             let simulator = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+            let mut fixture = Self::connecting_to(simulator);
+            fixture
+                .receive_until(|session| session.models()[0].can_control())
+                .await;
+            fixture
+        }
+
+        fn connecting_to(simulator: SimulatedReceiver) -> Self {
             let configuration = Configuration {
                 devices: vec![DeviceConfiguration {
                     name: DEVICE.to_owned(),
@@ -715,15 +728,11 @@ mod tests {
                 let _ = wake_sender.send(());
             });
             let session = Session::new(bridge, configuration);
-            let mut fixture = Self {
+            Self {
                 simulator,
                 session,
                 wakes,
-            };
-            fixture
-                .receive_until(|session| session.models()[0].can_control())
-                .await;
-            fixture
+            }
         }
 
         async fn receive_until(&mut self, done: impl Fn(&Session) -> bool) {
@@ -1088,6 +1097,50 @@ mod tests {
             .receive_until(|session| session.models()[0].notice() == Some(&Notice::OtherReceiver))
             .await;
         let model = &fixture.session.models()[0];
+        assert_eq!(model.history().entries().count(), 0);
+    }
+
+    /// After a restart of the connections the model started without the identity it had learned,
+    /// so another receiver at the same entry was taken for the first and kept its history.
+    #[tokio::test]
+    async fn a_restart_keeps_the_learned_identity_with_the_history() {
+        const REDACTED_MAC: &str = "MAC_REDACTED";
+        const OTHER_MAC: &str = "0005CD000002";
+        let mut fixture = Fixture::online().await;
+        fixture
+            .session
+            .dispatch(Fixture::volume(-42.5), FIRST_SEND, CLOCK, false);
+        fixture
+            .receive_until(|session| {
+                let model = &session.models()[0];
+                let identified = model
+                    .state
+                    .identity
+                    .as_ref()
+                    .is_some_and(|identity| identity.mac.is_some());
+                identified && model.history().newest_to_undo().is_some()
+            })
+            .await;
+        let configuration = fixture.session.configuration().clone();
+        let histories = fixture.session.take_histories(&configuration, None);
+        fixture.session.shutdown();
+
+        let other_receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let other_info = other_receiver
+            .device_info()
+            .replace(REDACTED_MAC, OTHER_MAC);
+        other_receiver.replace_device_info(other_info);
+        // As the app does: the history goes on before the new connection reports anything.
+        let mut restarted = Fixture::connecting_to(other_receiver);
+        restarted.session.continue_histories(histories);
+        restarted
+            .receive_until(|session| {
+                let identity = session.models()[0].state.identity.as_ref();
+                identity.is_some_and(|identity| identity.mac.as_deref() == Some(OTHER_MAC))
+            })
+            .await;
+
+        let model = &restarted.session.models()[0];
         assert_eq!(model.history().entries().count(), 0);
     }
 
@@ -1539,6 +1592,7 @@ Connection: close
             }),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         };
         let mut session = Session {
             bridge,

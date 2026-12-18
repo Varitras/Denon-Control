@@ -7,11 +7,14 @@ use std::ops::RangeInclusive;
 
 use crate::change::{Channel, KnownChannel};
 use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
-use crate::{ChannelLevel, LEVEL_LIMIT_DECIBELS, XmlElement};
+use crate::{Capabilities, ChannelLevel, LEVEL_LIMIT_DECIBELS, XmlElement};
 
-/// The crossover and tactile low-pass choices of the Web Control app (`speakers` 6); its `0`
-/// has no known meaning and is left out.
+/// The crossover and tactile low-pass choices of the X3800H's Web Control app (`speakers` 6),
+/// the widest list known; its `0` has no known meaning and is left out.
 pub const CROSSOVER_HERTZ: [u16; 12] = [40, 60, 70, 80, 90, 100, 110, 120, 150, 180, 200, 250];
+/// The X3600H's page lists no 70 Hz (recording 2026-12-17), nor does its manual's crossover menu.
+const X3600H_MODEL: &str = "AVR-X3600H";
+const X3600H_CROSSOVER_HERTZ: [u16; 11] = [40, 60, 80, 90, 100, 110, 120, 150, 180, 200, 250];
 /// `SSTTRLEV 40` was taken (-10 dB); the upper end mirrors it.
 pub const TACTILE_LEVEL_DECIBELS: RangeInclusive<i8> = -10..=10;
 /// 18.00 m in centimetres, the Web Control app's maximum; feet and milliseconds stay below it.
@@ -20,20 +23,30 @@ const DISTANCE_DIGITS: usize = 4;
 const HERTZ_DIGITS: usize = 3;
 const FULL_BAND: &str = "FUL";
 /// `SSSPCSBK` is sent twice (probes 2026-11-14): presence, then count. The two are told apart by
-/// the value, not the order, which a single pushed change does not carry.
+/// the value, not the order, which a single pushed change does not carry. The X3600H says `NON`
+/// where the X3800H says `NO` (recording 2026-12-17).
 const SURROUND_BACK: &str = "SBK";
-const PRESENCE_VALUES: [&str; 2] = ["YES", "NO"];
+const ABSENT_VALUES: [&str; 2] = ["NO", "NON"];
+const PRESENCE_VALUES: [&str; 3] = ["YES", ABSENT_VALUES[0], ABSENT_VALUES[1]];
+const SUBWOOFER: &str = "SWF";
+const LARGE: &str = "LAR";
 const VALUE_SEPARATOR: char = ' ';
 const UNIT_ELEMENT: &str = "Unit";
 const MILLISECONDS_MAXIMUM_ELEMENT: &str = "MsecMax";
 const LIST_ELEMENT: &str = "List";
 const INDEX_ATTRIBUTE: &str = "index";
 const DISPLAY_ATTRIBUTE: &str = "display";
-/// `display` values the Web Control app draws: 2 editable, 3 shown only.
+/// `display` values of the rows the Web Control app shows.
 const SHOWN_DISPLAYS: [&str; 2] = ["2", "3"];
-/// Raw distances are centimetres for metres and feet (the Web Control app's conversion).
+/// Raw distances are centimetres for metres and feet.
 const CENTIMETRES_PER_METRE: f32 = 100.0;
-const CENTIMETRES_PER_FOOT: f32 = 30.48;
+const RATIO_ELEMENT: &str = "M2FConvertRatio";
+/// `<M2FConvertRatio>` values: hundredths of a centimetre per foot.
+const THIRTY_CENTIMETRE_RATIO: &str = "3000";
+const TRUE_FOOT_RATIO: &str = "3048";
+const CENTIMETRES_PER_THIRTY_CENTIMETRE_FOOT: f32 = 30.0;
+const CENTIMETRES_PER_TENTH_OF_A_THIRTY_CENTIMETRE_FOOT: u16 = 3;
+const CENTIMETRES_PER_TRUE_FOOT: f32 = 30.48;
 /// Raw milliseconds are tenths.
 const RAW_PER_MILLISECOND: f32 = 10.0;
 const TENTHS_PER_UNIT: f32 = 10.0;
@@ -215,7 +228,7 @@ pub enum SpeakerSetupLine {
         value: String,
     },
     /// The second `SSSPCSBK` line: the number of surround back speakers (`2SP`), as opposed to
-    /// the first line's presence (`YES`/`NO`).
+    /// the first line's presence (`YES`/`NO`/`NON`).
     SurroundBackCount(String),
     /// Setup (calibration) level, not the `CV` channel level adjust.
     Level {
@@ -338,6 +351,16 @@ fn digits_of_length(value: &str, length: usize) -> Option<u16> {
     value.parse().ok()
 }
 
+/// The crossover and tactile low-pass choices of the receiver's model; a model without a
+/// recorded list, or none known yet, gets `CROSSOVER_HERTZ`.
+pub fn offered_crossover_hertz(capabilities: Option<&Capabilities>) -> &'static [u16] {
+    let is_x3600h = capabilities.is_some_and(|capabilities| capabilities.model == X3600H_MODEL);
+    if is_x3600h {
+        return &X3600H_CROSSOVER_HERTZ;
+    }
+    &CROSSOVER_HERTZ
+}
+
 fn offered_hertz(value: &str) -> Option<u16> {
     let hertz = digits_of_length(value, HERTZ_DIGITS)?;
     CROSSOVER_HERTZ.contains(&hertz).then_some(hertz)
@@ -376,6 +399,54 @@ impl SpeakerSetup {
             .copied()
             .filter(|channel| self.levels.contains_key(&Channel::Known(*channel)))
             .collect()
+    }
+
+    /// The crossovers the speakers play with. A Large group has none while no subwoofer is set:
+    /// Denon's manual gives a Large speaker a crossover only with the subwoofer mode
+    /// "LFE+Main", which needs a subwoofer, and the X3600H's Web Control page then shows
+    /// Full Band beside the stored `SSCFRFRO 040` (recording 2026-12-17). With a subwoofer the
+    /// mode decides, which no read reports, so the stored value stands.
+    pub fn effective_crossovers(&self) -> BTreeMap<CrossoverGroup, CrossoverSetting> {
+        let without_subwoofer = self
+            .configuration
+            .get(SUBWOOFER)
+            .is_some_and(|subwoofer| ABSENT_VALUES.contains(&subwoofer.as_str()));
+        let is_large = |group: CrossoverGroup| {
+            self.configuration
+                .get(group.token())
+                .is_some_and(|size| size == LARGE)
+        };
+        self.crossovers
+            .iter()
+            .map(|(group, setting)| {
+                let full_band = without_subwoofer && is_large(*group);
+                let effective = if full_band {
+                    CrossoverSetting::FullBand
+                } else {
+                    *setting
+                };
+                (*group, effective)
+            })
+            .collect()
+    }
+
+    /// `effective_crossovers` of the groups with a speaker in the layout; without a layout every
+    /// reported group. The receiver stores a crossover for speakers it does not have, too.
+    pub fn present_crossovers(
+        &self,
+        layout: Option<&SpeakerLayout>,
+    ) -> BTreeMap<CrossoverGroup, CrossoverSetting> {
+        let is_present = |group: CrossoverGroup| {
+            layout.is_none_or(|layout| {
+                group
+                    .channels()
+                    .iter()
+                    .any(|channel| layout.channels.contains(channel))
+            })
+        };
+        let mut crossovers = self.effective_crossovers();
+        crossovers.retain(|group, _| is_present(*group));
+        crossovers
     }
 
     /// `true` when the stored value changed.
@@ -430,28 +501,72 @@ fn store_value<T: PartialEq>(slot: &mut Option<T>, value: T) -> bool {
 pub enum DistanceUnit {
     /// Raw centimetres.
     Metres,
-    /// Raw centimetres, shown as feet.
-    Feet,
+    /// Raw centimetres, shown as feet by the page's ratio.
+    Feet(FeetRatio),
     /// Raw tenths of a millisecond.
     Milliseconds,
 }
 
-impl DistanceUnit {
-    /// The distance in this unit; feet are rounded to the tenth the Web Control app shows.
-    pub fn value(self, raw: u16) -> f32 {
-        let raw = f32::from(raw);
-        match self {
-            Self::Metres => raw / CENTIMETRES_PER_METRE,
-            Self::Feet => tenths(raw / CENTIMETRES_PER_FOOT),
-            Self::Milliseconds => raw / RAW_PER_MILLISECOND,
+/// How the receiver's Web Control app turns centimetres into feet (`<M2FConvertRatio>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeetRatio {
+    /// 3000: a foot of 30 cm, as the X3600H's page and its manual's 3 m = 10.0 ft.
+    ThirtyCentimetres,
+    /// 3048: the true foot of 30.48 cm, as the X3800H's page and its manual's 3 m = 9.8 ft.
+    TrueFoot,
+    /// No ratio or another value: the feet are not known.
+    Unknown,
+}
+
+impl FeetRatio {
+    fn from_code(code: Option<&str>) -> Self {
+        match code {
+            Some(THIRTY_CENTIMETRE_RATIO) => Self::ThirtyCentimetres,
+            Some(TRUE_FOOT_RATIO) => Self::TrueFoot,
+            _ => Self::Unknown,
         }
     }
 
-    /// The raw value for a distance in this unit; `None` below zero or past `u16`.
+    /// Feet as the Web Control app shows them (its `MeterToFeet`): with the 30 cm foot the
+    /// centimetres below a whole tenth are cut off, the true foot is rounded to the tenth.
+    fn feet(self, raw: u16) -> Option<f32> {
+        match self {
+            Self::ThirtyCentimetres => {
+                let tenths = raw / CENTIMETRES_PER_TENTH_OF_A_THIRTY_CENTIMETRE_FOOT;
+                Some(f32::from(tenths) / TENTHS_PER_UNIT)
+            }
+            Self::TrueFoot => Some(tenths(f32::from(raw) / CENTIMETRES_PER_TRUE_FOOT)),
+            Self::Unknown => None,
+        }
+    }
+
+    /// Centimetres before rounding, as the Web Control app's `FeetToMeter`.
+    fn centimetres(self, feet: f32) -> Option<f32> {
+        match self {
+            Self::ThirtyCentimetres => Some(feet * CENTIMETRES_PER_THIRTY_CENTIMETRE_FOOT),
+            Self::TrueFoot => Some(feet * CENTIMETRES_PER_TRUE_FOOT),
+            Self::Unknown => None,
+        }
+    }
+}
+
+impl DistanceUnit {
+    /// The distance in this unit, as the Web Control app shows it; `None` for feet of an
+    /// unknown ratio.
+    pub fn value(self, raw: u16) -> Option<f32> {
+        match self {
+            Self::Metres => Some(f32::from(raw) / CENTIMETRES_PER_METRE),
+            Self::Feet(ratio) => ratio.feet(raw),
+            Self::Milliseconds => Some(f32::from(raw) / RAW_PER_MILLISECOND),
+        }
+    }
+
+    /// The raw value for a distance in this unit; `None` below zero, past `u16` or for feet of
+    /// an unknown ratio.
     pub fn raw(self, value: f32) -> Option<u16> {
         let raw = match self {
             Self::Metres => value * CENTIMETRES_PER_METRE,
-            Self::Feet => value * CENTIMETRES_PER_FOOT,
+            Self::Feet(ratio) => ratio.centimetres(value)?,
             Self::Milliseconds => value * RAW_PER_MILLISECOND,
         }
         .round();
@@ -459,18 +574,27 @@ impl DistanceUnit {
         within.then_some(raw as u16)
     }
 
+    /// Whether distances in this unit may be set. Feet only with the true foot: no receiver was
+    /// recorded in feet, and the 30 cm foot is known from the Web Control script alone.
+    pub fn is_settable(self) -> bool {
+        match self {
+            Self::Metres | Self::Milliseconds | Self::Feet(FeetRatio::TrueFoot) => true,
+            Self::Feet(FeetRatio::ThirtyCentimetres | FeetRatio::Unknown) => false,
+        }
+    }
+
     /// Decimals the Web Control app shows: 0.01 m, 0.1 ft, 0.1 ms.
     pub fn decimals(self) -> usize {
         match self {
             Self::Metres => METRE_DECIMALS,
-            Self::Feet | Self::Milliseconds => TENTH_DECIMALS,
+            Self::Feet(_) | Self::Milliseconds => TENTH_DECIMALS,
         }
     }
 
     pub fn symbol(self) -> &'static str {
         match self {
             Self::Metres => "m",
-            Self::Feet => "ft",
+            Self::Feet(_) => "ft",
             Self::Milliseconds => "ms",
         }
     }
@@ -478,17 +602,17 @@ impl DistanceUnit {
     /// The largest raw value: 18.00 m (also for feet), `<MsecMax>` for milliseconds.
     pub fn maximum_raw(self, maximum_milliseconds: u16) -> u16 {
         match self {
-            Self::Metres | Self::Feet => MAXIMUM_DISTANCE_RAW,
+            Self::Metres | Self::Feet(_) => MAXIMUM_DISTANCE_RAW,
             Self::Milliseconds => self
                 .raw(f32::from(maximum_milliseconds))
                 .unwrap_or(MAXIMUM_DISTANCE_RAW),
         }
     }
 
-    fn from_code(code: &str) -> Option<Self> {
+    fn from_code(code: &str, ratio: FeetRatio) -> Option<Self> {
         match code {
             "1" => Some(Self::Metres),
-            "2" => Some(Self::Feet),
+            "2" => Some(Self::Feet(ratio)),
             "3" => Some(Self::Milliseconds),
             _ => None,
         }
@@ -508,7 +632,8 @@ pub struct SpeakerLayout {
 /// `None` when the page has no known unit or no maximum; indices outside the table and speakers
 /// the page does not show are skipped.
 pub fn parse_speaker_layout(page: &XmlElement) -> Option<SpeakerLayout> {
-    let unit = DistanceUnit::from_code(page.child_text(UNIT_ELEMENT)?)?;
+    let ratio = FeetRatio::from_code(page.child_text(RATIO_ELEMENT));
+    let unit = DistanceUnit::from_code(page.child_text(UNIT_ELEMENT)?, ratio)?;
     let maximum_milliseconds = page
         .child_text(MILLISECONDS_MAXIMUM_ELEMENT)?
         .parse()

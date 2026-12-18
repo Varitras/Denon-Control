@@ -95,6 +95,7 @@ impl From<denon_core::Error> for CliError {
                 Self::Unreachable(message)
             }
             denon_core::Error::Configuration(_) => Self::Configuration(message),
+            denon_core::Error::QuietLimit(refusal) => translate::quiet_refusal(refusal),
             _ => Self::Refused(message),
         }
     }

@@ -12,9 +12,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use denon_core::{
-    Command, Configuration, Devices, DiracSlot, Error, Event, InputDefaults, InputSetupRead,
-    KnownSoundModeCategory, LibraryPage, LibrarySection, OverviewPage, PlaybackCommand,
-    QueryTarget, QueueCommand, ReceiverHandle, Snapshot, SpeakerSetupRead,
+    Command, Configuration, Confirmation, Devices, DiracSlot, Error, Event, InputDefaults,
+    InputSetupRead, KnownSoundModeCategory, LibraryPage, LibrarySection, OverviewPage,
+    PlaybackCommand, QueryTarget, QueueCommand, ReceiverHandle, Snapshot, SpeakerSetupRead,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -138,6 +138,8 @@ enum Work {
     Send {
         request: RequestId,
         command: Command,
+        /// The user allowed volumes above the quiet limit when asking.
+        loud: bool,
     },
     ReadDiracSlots,
     /// Answered by no message: the values arrive as events.
@@ -265,13 +267,21 @@ impl Bridge {
     }
 
     /// Queues `command`; its outcome arrives as `BridgeMessage::Result` carrying `request`.
+    /// `loud` lifts the core's quiet volume limit, which it checks again when the command's
+    /// turn comes.
     pub fn submit(
         &self,
         device: &str,
         request: RequestId,
         command: Command,
+        loud: bool,
     ) -> Result<(), SubmitError> {
-        self.queue(device, Work::Send { request, command })
+        let work = Work::Send {
+            request,
+            command,
+            loud,
+        };
+        self.queue(device, work)
     }
 
     /// Makes a sound mode menu entry active, in as many commands as the core needs; the
@@ -499,18 +509,35 @@ async fn forward_events(device: String, mut events: broadcast::Receiver<Event>, 
     }
 }
 
+async fn send_as_permitted(
+    handle: &ReceiverHandle,
+    command: Command,
+    loud: bool,
+) -> Result<Confirmation, Error> {
+    if loud {
+        return handle.send_allowing_loud(command).await;
+    }
+    handle.send(command).await
+}
+
 async fn run_job(job: Job, outbox: Outbox) {
     let message = match job.work {
-        Work::Send { request, command } => BridgeMessage::Result {
+        Work::Send {
+            request,
+            command,
+            loud,
+        } => BridgeMessage::Result {
             device: job.device,
             request,
-            result: job.handle.send(command).await.map(|confirmation| {
-                if confirmation.sent {
-                    Delivery::Sent
-                } else {
-                    Delivery::AlreadySet
-                }
-            }),
+            result: send_as_permitted(&job.handle, command, loud)
+                .await
+                .map(|confirmation| {
+                    if confirmation.sent {
+                        Delivery::Sent
+                    } else {
+                        Delivery::AlreadySet
+                    }
+                }),
         },
         Work::SelectSoundModeEntry {
             request,

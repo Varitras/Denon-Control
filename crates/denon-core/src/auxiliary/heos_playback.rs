@@ -141,6 +141,9 @@ impl Followed {
         self.playback.queue_complete = loaded.complete;
         self.playback.queue_stale = false;
         self.playback.queue_revision = next_queue_revision();
+        if !appended {
+            self.playback.queue_content_revision = self.playback.queue_revision;
+        }
         self.queue_next = loaded.next_start;
     }
 
@@ -149,6 +152,7 @@ impl Followed {
     fn mark_queue_stale(&mut self) {
         self.playback.queue_stale = true;
         self.playback.queue_revision = next_queue_revision();
+        self.playback.queue_content_revision = self.playback.queue_revision;
     }
 
     fn take_queue_read(&mut self, read: Option<LoadedQueue>) {
@@ -220,10 +224,10 @@ fn require_queue_unchanged(
             "the queue could not be read since".to_owned(),
         ));
     }
-    if playback.queue_revision != seen {
+    if playback.queue_content_revision != seen {
         return Err(Error::QueueChanged(format!(
             "revision {} instead of {seen}",
-            playback.queue_revision
+            playback.queue_content_revision
         )));
     }
     Ok(())

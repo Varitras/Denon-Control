@@ -1,5 +1,6 @@
 //! Commands sent to the receiver that wait for the state line confirming them.
 
+use std::collections::BTreeMap;
 use std::mem::discriminant;
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use super::Confirmation;
-use super::overtaking::moves_besides;
+use super::overtaking::{EVERY_ZONE, moves_besides, moves_volume_besides};
 use crate::error::Error;
 
 pub(crate) const COMMAND_CONFIRM_DEADLINE: Duration = Duration::from_secs(1);
@@ -44,9 +45,15 @@ pub(crate) const DIRAC_DROP_WINDOW: Duration = Duration::from_secs(1);
 /// follow. Meanwhile a command for such a value is sent even when the receiver already reports
 /// the asked value, as that report may be the one before. A source switch was followed by the
 /// new source's Dirac slot 0.28-0.32 s later (X3800H, 2026-12-15), but up to 1.6 s later in later
-/// recordings; the receiver's per-source lists and the desktop's own 2.5 s wait cover that late
+/// recordings; the receiver's per-source lists and the wait for the new source's slot, which
+/// asks the receiver when nothing tells it (`Snapshot::dirac_slot_awaited`), cover that late
 /// case. A quick select recall sent its source line before the echo in every measurement.
 pub(crate) const SIDE_EFFECT_WINDOW: Duration = Duration::from_secs(1);
+/// How long after the echo of a command that may move a zone's volume that volume counts as
+/// unknown when the receiver reports none. A step up from the level known before could pass the
+/// quiet limit, so this is well above `SIDE_EFFECT_WINDOW`; it ends at all because the receiver
+/// sends no volume line when the volume stays (quick selects recorded 2026-12-15).
+pub(crate) const VOLUME_REPORT_DEADLINE: Duration = LONGEST_CONFIRM_DEADLINE;
 /// No sent command waits longer for its echo; front ends keep their own safety nets above it.
 /// A switch is asked about after that, see `SWITCH_ANSWER_DEADLINE`.
 pub const LONGEST_CONFIRM_DEADLINE: Duration = Duration::from_secs(3);
@@ -167,11 +174,14 @@ pub(super) struct Resolved {
 struct Awaited {
     ticket: u64,
     line: String,
+    command: Command,
     rule: ConfirmationRule,
     sent_at: Instant,
     expires_at: Instant,
     /// How often the receiver was asked about the switch; see `ask_again`.
     questions: u32,
+    /// The zones whose volume the receiver reported while the command waited.
+    reported_volumes: Vec<Zone>,
     replies: Vec<Reply>,
 }
 
@@ -197,8 +207,11 @@ struct Settling {
 pub(super) struct Confirmations {
     awaited: Vec<Awaited>,
     settling: Vec<Settling>,
-    /// The echoes whose command may still move other values, each with the end of its window.
-    side_effects: Vec<(StateChange, Instant)>,
+    /// The echoed commands that may still move other values, each with the end of its window.
+    side_effects: Vec<(Command, Instant)>,
+    /// The zones whose volume an echoed command may have moved and that reported none since,
+    /// each with the end of that wait.
+    unreported_volumes: BTreeMap<Zone, Instant>,
 }
 
 impl Confirmations {
@@ -206,18 +219,19 @@ impl Confirmations {
         &mut self,
         ticket: u64,
         line: String,
-        rule: ConfirmationRule,
+        command: Command,
         sent_at: Instant,
-        deadline: Duration,
         replies: Vec<Reply>,
     ) {
         self.awaited.push(Awaited {
             ticket,
             line,
-            rule,
+            rule: command.confirmation(),
             sent_at,
-            expires_at: sent_at + deadline,
+            expires_at: sent_at + confirm_deadline(&command),
+            command,
             questions: 0,
+            reported_volumes: Vec::new(),
             replies,
         });
     }
@@ -226,6 +240,7 @@ impl Confirmations {
     /// when two waiting commands asked for it.
     pub fn on_change(&mut self, change: &StateChange, now: Instant) -> Vec<Resolved> {
         let mut resolved = self.refuse_dropped_slots(change);
+        self.note_volume_report(change);
         let (confirmed, waiting): (Vec<Awaited>, Vec<Awaited>) = std::mem::take(&mut self.awaited)
             .into_iter()
             .partition(|awaited: &Awaited| awaited.rule.is_confirmed_by(change));
@@ -235,10 +250,9 @@ impl Confirmations {
         self.awaited = waiting;
         resolved.extend(unconfirmed(denied));
         for awaited in confirmed {
-            if let ConfirmationRule::Exact(echo) = &awaited.rule {
-                self.side_effects
-                    .push((echo.clone(), now + SIDE_EFFECT_WINDOW));
-            }
+            self.expect_moved_volumes(&awaited, now);
+            self.side_effects
+                .push((awaited.command, now + SIDE_EFFECT_WINDOW));
             let latency = now.duration_since(awaited.sent_at);
             if is_dirac_slot_request(&awaited.rule) {
                 self.settling.push(Settling {
@@ -262,6 +276,32 @@ impl Confirmations {
             });
         }
         resolved
+    }
+
+    /// The answer to an own command still waiting, such as a step sent before the recall took
+    /// effect, tells the volume before the waiting commands moved it.
+    fn note_volume_report(&mut self, change: &StateChange) {
+        let StateChange::ZoneVolume { zone, .. } = change else {
+            return;
+        };
+        self.unreported_volumes.remove(zone);
+        let is_answer = |awaited: &Awaited| awaited.rule.is_confirmed_by(change);
+        if self.awaited.iter().any(is_answer) {
+            return;
+        }
+        for awaited in &mut self.awaited {
+            awaited.reported_volumes.push(*zone);
+        }
+    }
+
+    fn expect_moved_volumes(&mut self, echoed: &Awaited, now: Instant) {
+        let unreported = EVERY_ZONE.iter().filter(|zone| {
+            moves_volume_besides(&echoed.command, **zone) && !echoed.reported_volumes.contains(zone)
+        });
+        for zone in unreported {
+            self.unreported_volumes
+                .insert(*zone, now + VOLUME_REPORT_DEADLINE);
+        }
     }
 
     /// `PSDIRAC OFF` while a requested slot is still watched: the receiver did not take it.
@@ -306,6 +346,7 @@ impl Confirmations {
     pub fn expire(&mut self, now: Instant) -> Vec<Resolved> {
         self.side_effects
             .retain(|(_, window_ends)| now < *window_ends);
+        self.unreported_volumes.retain(|_, ends| now < *ends);
         let mut resolved = self.settle_kept_slots(now);
         let (expired, waiting) = std::mem::take(&mut self.awaited)
             .into_iter()
@@ -378,37 +419,42 @@ impl Confirmations {
     /// switches the zone's source by itself, so the source held now says nothing about where
     /// the zone ends up.
     pub fn source_may_move(&self, zone: Zone, now: Instant) -> bool {
-        self.under_way(now).any(|expected| {
-            matches!(expected, StateChange::QuickSelect { zone: recalled, .. } if *recalled == zone)
+        let running = self.awaited.iter().map(|awaited| &awaited.command);
+        running.chain(self.just_echoed(now)).any(|command| {
+            matches!(command, Command::QuickSelectRecall { zone: recalled, .. } if *recalled == zone)
         })
     }
 
     /// True while a sent command for another value could move the one `change` describes, or
-    /// has just been echoed and could still do so.
+    /// has been echoed and could still do so: a volume until it is reported, any other value
+    /// for a short while.
     pub fn may_move_besides(&self, change: &StateChange, now: Instant) -> bool {
-        self.under_way(now)
-            .any(|expected| moves_besides(expected, change))
-    }
-
-    /// What the sent commands wait for, and the echoes whose side effects may still follow.
-    fn under_way(&self, now: Instant) -> impl Iterator<Item = &StateChange> {
-        let awaited = self
+        let running = self
             .awaited
             .iter()
-            .filter_map(|awaited| match &awaited.rule {
-                ConfirmationRule::Exact(expected) => Some(expected),
-                ConfirmationRule::Family(_) | ConfirmationRule::Unanswered => None,
-            });
-        let echoed = self
-            .side_effects
+            .any(|awaited| moves_besides(&awaited.command, change));
+        let may_follow = match change {
+            StateChange::ZoneVolume { zone, .. } => self
+                .unreported_volumes
+                .get(zone)
+                .is_some_and(|ends| now < *ends),
+            _ => self
+                .just_echoed(now)
+                .any(|command| moves_besides(command, change)),
+        };
+        running || may_follow
+    }
+
+    fn just_echoed(&self, now: Instant) -> impl Iterator<Item = &Command> {
+        self.side_effects
             .iter()
             .filter(move |(_, window_ends)| now < *window_ends)
-            .map(|(echo, _)| echo);
-        awaited.chain(echoed)
+            .map(|(command, _)| command)
     }
 
     pub fn fail_all(&mut self, error: &Error) {
         self.side_effects.clear();
+        self.unreported_volumes.clear();
         for awaited in self.awaited.drain(..) {
             answer(awaited.replies, &Err(error.clone()));
         }
@@ -451,7 +497,7 @@ pub(super) fn answer(replies: Vec<Reply>, result: &Result<Confirmation, Error>) 
 
 #[cfg(test)]
 mod tests {
-    use denon_protocol::{ChangeFamily, Volume, Zone};
+    use denon_protocol::{Volume, Zone};
 
     use super::*;
 
@@ -509,6 +555,13 @@ mod tests {
         assert!(SPEAKER_PRESET_CONFIRM_DEADLINE <= LONGEST_CONFIRM_DEADLINE);
     }
 
+    fn volume_set(digits: &str) -> Command {
+        Command::SetVolume {
+            zone: Zone::Main,
+            volume: Volume::from_telnet(digits).unwrap(),
+        }
+    }
+
     fn volume_change(digits: &str) -> StateChange {
         StateChange::ZoneVolume {
             zone: Zone::Main,
@@ -521,14 +574,7 @@ mod tests {
         let start = Instant::now();
         let mut confirmations = Confirmations::default();
         let (reply, answer) = oneshot::channel();
-        confirmations.expect(
-            1,
-            "MV50".to_owned(),
-            ConfirmationRule::Exact(volume_change("50")),
-            start,
-            COMMAND_CONFIRM_DEADLINE,
-            vec![reply],
-        );
+        confirmations.expect(1, "MV50".to_owned(), volume_set("50"), start, vec![reply]);
         assert!(
             confirmations
                 .on_change(&volume_change("55"), start)
@@ -554,14 +600,7 @@ mod tests {
         let start = Instant::now();
         let mut confirmations = Confirmations::default();
         let (reply, answer) = oneshot::channel();
-        confirmations.expect(
-            7,
-            "MV50".to_owned(),
-            ConfirmationRule::Exact(volume_change("50")),
-            start,
-            COMMAND_CONFIRM_DEADLINE,
-            vec![reply],
-        );
+        confirmations.expect(7, "MV50".to_owned(), volume_set("50"), start, vec![reply]);
         assert_eq!(
             confirmations.next_deadline(),
             Some(start + COMMAND_CONFIRM_DEADLINE)
@@ -589,9 +628,8 @@ mod tests {
         confirmations.expect(
             1,
             "PSDIRAC 1".to_owned(),
-            ConfirmationRule::Exact(StateChange::DiracActiveSlot(Some(1))),
+            Command::DiracSlot(Some(1)),
             start,
-            COMMAND_CONFIRM_DEADLINE,
             vec![reply],
         );
         answer
@@ -642,9 +680,11 @@ mod tests {
         confirmations.expect(
             1,
             "MSQUICK3".to_owned(),
-            ConfirmationRule::Exact(recall.clone()),
+            Command::QuickSelectRecall {
+                zone: Zone::Main,
+                slot: 3,
+            },
             start,
-            MAIN_ZONE_SLOW_CONFIRM_DEADLINE,
             Vec::new(),
         );
         assert!(confirmations.source_may_move(Zone::Main, start));
@@ -704,9 +744,8 @@ mod tests {
         confirmations.expect(
             1,
             "PSDIRAC OFF".to_owned(),
-            ConfirmationRule::Exact(StateChange::DiracActiveSlot(None)),
+            Command::DiracSlot(None),
             start,
-            COMMAND_CONFIRM_DEADLINE,
             vec![reply],
         );
         let resolved = confirmations.on_change(&StateChange::DiracActiveSlot(None), start);
@@ -722,9 +761,11 @@ mod tests {
         confirmations.expect(
             1,
             "MVUP".to_owned(),
-            ConfirmationRule::Family(ChangeFamily::ZoneVolume(Zone::Main)),
+            Command::StepVolume {
+                zone: Zone::Main,
+                up: true,
+            },
             start,
-            COMMAND_CONFIRM_DEADLINE,
             Vec::new(),
         );
         assert!(confirmations.may_change(&volume_change("50")));
@@ -743,12 +784,11 @@ mod tests {
         confirmations.expect(
             1,
             "MUON".to_owned(),
-            ConfirmationRule::Exact(StateChange::ZoneMute {
+            Command::Mute {
                 zone: Zone::Main,
                 muted: true,
-            }),
+            },
             start,
-            COMMAND_CONFIRM_DEADLINE,
             vec![first, second],
         );
         confirmations.fail_all(&Error::Shutdown);
@@ -777,9 +817,8 @@ mod tests {
         confirmations.expect(
             3,
             "MNENT".to_owned(),
-            ConfirmationRule::Unanswered,
+            Command::MenuKey(denon_protocol::MenuKey::Enter),
             start,
-            COMMAND_CONFIRM_DEADLINE,
             vec![reply],
         );
         let menu_closed = StateChange::OnScreenMenu(false);
@@ -811,9 +850,8 @@ mod tests {
         confirmations.expect(
             3,
             "MNENT".to_owned(),
-            ConfirmationRule::Unanswered,
+            Command::MenuKey(denon_protocol::MenuKey::Enter),
             start,
-            COMMAND_CONFIRM_DEADLINE,
             vec![reply],
         );
         let lost = Error::Connection("broken pipe".to_owned());

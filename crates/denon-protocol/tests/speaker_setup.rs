@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 
 use denon_protocol::{
     Capabilities, Channel, ChannelLevel, Command, CrossoverGroup, CrossoverSetting, DistanceUnit,
-    KnownChannel, ProtocolError, QueryTarget, ReceiverState, SpeakerSetupKind, SpeakerSetupLine,
-    StateChange, TactileTransducer, encode, parse_line, parse_speaker_layout, parse_xml_tree,
+    FeetRatio, KnownChannel, ProtocolError, QueryTarget, ReceiverState, SpeakerSetupKind,
+    SpeakerSetupLine, StateChange, TactileTransducer, encode, parse_line, parse_speaker_layout,
+    parse_xml_tree,
 };
 
 fn setup_line(line: &str) -> Option<SpeakerSetupLine> {
@@ -176,6 +177,7 @@ fn every_kind_is_answered_by_its_query() {
 }
 
 const LAYOUT_PAGE: &str = include_str!("fixtures/http/ajax_speakers_4_x3800h.xml");
+const X3600H_LAYOUT_PAGE: &str = include_str!("fixtures/http/ajax_speakers_4_x3600h.xml");
 
 fn setup(line: &str) -> StateChange {
     StateChange::SpeakerSetup(setup_line(line).unwrap_or_else(|| panic!("{line}")))
@@ -306,6 +308,37 @@ fn refuses_speaker_setup_sets_out_of_range() {
     }
 }
 
+/// The X3600H's crossover page lists no 70 Hz; the X3800H's does.
+#[test]
+fn seventy_hertz_is_refused_where_the_model_does_not_offer_it() {
+    let with_model = |model: &str| Capabilities {
+        model: model.to_owned(),
+        ..capabilities()
+    };
+    let x3600h = with_model("AVR-X3600H");
+    for command in [
+        Command::Crossover {
+            group: CrossoverGroup::Front,
+            hertz: 70,
+        },
+        Command::TactileTransducerLowPass(70),
+    ] {
+        assert!(
+            matches!(
+                encode(&command, Some(&x3600h)),
+                Err(ProtocolError::OutOfRange { .. })
+            ),
+            "{command:?}"
+        );
+        assert!(encode(&command, Some(&with_model("AVC-X3800H"))).is_ok());
+    }
+    let sixty = Command::Crossover {
+        group: CrossoverGroup::Front,
+        hertz: 60,
+    };
+    assert_eq!(encode(&sixty, Some(&x3600h)).unwrap(), "SSCFRFRO 060");
+}
+
 /// The echo of the set channel confirms, another channel's line does not.
 #[test]
 fn distance_set_is_confirmed_by_its_echo() {
@@ -345,28 +378,74 @@ fn layout_units() {
         parse_speaker_layout(&parse_xml_tree(&page).unwrap()).map(|layout| layout.unit)
     };
     assert_eq!(with_unit("1"), Some(DistanceUnit::Metres));
-    assert_eq!(with_unit("2"), Some(DistanceUnit::Feet));
+    assert_eq!(
+        with_unit("2"),
+        Some(DistanceUnit::Feet(FeetRatio::TrueFoot))
+    );
     assert_eq!(with_unit("9"), None);
 }
 
 #[test]
 fn distance_units_convert_like_the_web_control_app() {
-    assert_eq!(DistanceUnit::Metres.value(40), 0.4);
-    assert_eq!(DistanceUnit::Feet.value(40), 1.3);
-    assert_eq!(DistanceUnit::Milliseconds.value(40), 4.0);
-    assert_eq!(DistanceUnit::Feet.raw(1.4), Some(43));
+    let feet = DistanceUnit::Feet(FeetRatio::TrueFoot);
+    assert_eq!(DistanceUnit::Metres.value(40), Some(0.4));
+    assert_eq!(feet.value(40), Some(1.3));
+    assert_eq!(DistanceUnit::Milliseconds.value(40), Some(4.0));
+    assert_eq!(feet.raw(1.4), Some(43));
     assert_eq!(DistanceUnit::Metres.raw(-0.01), None);
     assert_eq!(
-        [
-            DistanceUnit::Metres,
-            DistanceUnit::Feet,
-            DistanceUnit::Milliseconds
-        ]
-        .map(|unit| (unit.decimals(), unit.symbol())),
+        [DistanceUnit::Metres, feet, DistanceUnit::Milliseconds]
+            .map(|unit| (unit.decimals(), unit.symbol())),
         [(2, "m"), (1, "ft"), (1, "ms")]
     );
     assert_eq!(DistanceUnit::Milliseconds.maximum_raw(50), 500);
-    assert_eq!(DistanceUnit::Feet.maximum_raw(50), 1800);
+    assert_eq!(feet.maximum_raw(50), 1800);
+}
+
+/// The X3600H's page converts with `<M2FConvertRatio>3000</M2FConvertRatio>` (3 m are 10 ft, as
+/// in its manual), the X3800H's with 3048; feet were 30.48 cm for both, so the X3600H's front
+/// left at 420 cm showed 13.8 instead of the receiver's 14.0 ft.
+#[test]
+fn x3600h_feet_use_the_pages_ratio() {
+    let in_feet = |page: &str| {
+        let page = page.replace("<Unit>1</Unit>", "<Unit>2</Unit>");
+        parse_speaker_layout(&parse_xml_tree(&page).unwrap())
+            .expect("layout")
+            .unit
+    };
+    let x3600h = in_feet(X3600H_LAYOUT_PAGE);
+    assert_eq!(x3600h.value(420), Some(14.0));
+    assert_eq!(x3600h.value(422), Some(14.0));
+    assert_eq!(x3600h.value(1800), Some(60.0));
+    assert_eq!(x3600h.raw(14.1), Some(423));
+    let x3800h = in_feet(&X3600H_LAYOUT_PAGE.replace(">3000<", ">3048<"));
+    assert_eq!(x3800h.value(420), Some(13.8));
+    assert_eq!(x3800h.raw(14.1), Some(430));
+    assert_ne!(x3600h, x3800h, "the ratio belongs to the unit");
+}
+
+/// Without a ratio the page's feet cannot be told: no value, no raw value from feet, no set.
+/// The 30 cm foot was never seen in feet mode on a receiver, so it is not set either.
+#[test]
+fn feet_of_an_unknown_ratio_have_no_value_and_only_the_true_foot_is_settable() {
+    let page = X3600H_LAYOUT_PAGE
+        .replace("<Unit>1</Unit>", "<Unit>2</Unit>")
+        .replace("<M2FConvertRatio>3000</M2FConvertRatio>", "");
+    let unknown = parse_speaker_layout(&parse_xml_tree(&page).unwrap())
+        .expect("layout")
+        .unit;
+    assert_eq!(unknown, DistanceUnit::Feet(FeetRatio::Unknown));
+    assert_eq!(unknown.value(420), None);
+    assert_eq!(unknown.raw(14.0), None);
+    let settable = [
+        DistanceUnit::Metres,
+        DistanceUnit::Milliseconds,
+        DistanceUnit::Feet(FeetRatio::TrueFoot),
+        DistanceUnit::Feet(FeetRatio::ThirtyCentimetres),
+        unknown,
+    ]
+    .map(DistanceUnit::is_settable);
+    assert_eq!(settable, [true, true, true, false, false]);
 }
 
 /// The Web Control app draws a speaker only with `display` 2 (editable) or
@@ -401,6 +480,80 @@ fn surround_back_count_does_not_replace_the_presence() {
         Some("NO")
     );
     assert_eq!(speakers.surround_back_count.as_deref(), Some("2SP"));
+}
+
+/// The X3600H without surround back speakers sends `SSSPCSBK NON`, then `SSSPCSBK 1SP`; `NON`
+/// was taken for a count and the second line then made the app show a back speaker.
+#[test]
+fn surround_back_none_is_absent_in_either_order() {
+    for lines in [
+        ["SSSPCSBK NON", "SSSPCSBK 1SP"],
+        ["SSSPCSBK 1SP", "SSSPCSBK NON"],
+    ] {
+        let mut state = ReceiverState::default();
+        for line in lines {
+            state.apply(setup(line));
+        }
+        let speakers = &state.speaker_setup;
+        assert_eq!(
+            speakers.configuration.get("SBK").map(String::as_str),
+            Some("NON"),
+            "{lines:?}"
+        );
+        assert_eq!(speakers.surround_back_count.as_deref(), Some("1SP"));
+    }
+    assert_eq!(
+        setup_line("SSSPCSBK NON"),
+        Some(SpeakerSetupLine::Configuration {
+            name: "SBK".to_owned(),
+            value: "NON".to_owned(),
+        })
+    );
+}
+
+/// The X3600H's recorded configuration and crossovers: the Large front plays Full Band while
+/// the state keeps the frequency the receiver reported.
+#[test]
+fn large_front_without_subwoofer_keeps_its_stored_frequency() {
+    let mut state = ReceiverState::default();
+    for line in [
+        "SSSPCFRO LAR",
+        "SSSPCCEN SMA",
+        "SSSPCSWF NON",
+        "SSCFRFRO 040",
+        "SSCFRCEN 080",
+    ] {
+        state.apply(setup(line));
+    }
+    let speakers = &state.speaker_setup;
+    assert_eq!(
+        speakers.crossovers.get(&CrossoverGroup::Front),
+        Some(&CrossoverSetting::Hertz(40))
+    );
+    let effective = speakers.effective_crossovers();
+    assert_eq!(
+        effective.get(&CrossoverGroup::Front),
+        Some(&CrossoverSetting::FullBand)
+    );
+    assert_eq!(
+        effective.get(&CrossoverGroup::Center),
+        Some(&CrossoverSetting::Hertz(80))
+    );
+}
+
+/// The X3800H says `NO` for a speaker the X3600H calls `NON`; a subwoofer set to `NO` still
+/// counted as present, and the Large front showed its stored frequency.
+#[test]
+fn large_front_with_the_subwoofer_set_to_no_plays_full_band() {
+    let mut state = ReceiverState::default();
+    for line in ["SSSPCFRO LAR", "SSSPCSWF NO", "SSCFRFRO 040"] {
+        state.apply(setup(line));
+    }
+    let effective = state.speaker_setup.effective_crossovers();
+    assert_eq!(
+        effective.get(&CrossoverGroup::Front),
+        Some(&CrossoverSetting::FullBand)
+    );
 }
 
 /// The read of 2026-12-13 with the menu on "Directional" and "Front/back".

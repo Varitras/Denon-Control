@@ -2,8 +2,8 @@
 //! and draws them.
 
 use denon_core::{
-    Channel, ChannelLevel, CrossoverGroup, CrossoverSetting, DistanceUnit, KnownChannel,
-    QueryTarget, ReceiverState, SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupRead,
+    Channel, ChannelLevel, CrossoverGroup, DistanceUnit, KnownChannel, QueryTarget, ReceiverState,
+    SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupRead,
 };
 
 use crate::text::{Language, Text, measure, tr};
@@ -123,13 +123,16 @@ pub fn configuration_rows(setup: &SpeakerSetup) -> Vec<ConfigurationRow> {
 /// One step of the Web Control app in feet: 0.1 ft.
 const FEET_STEP: f32 = 0.1;
 
-/// A distance in the unit of the distances page; without the page there is no unit and the
-/// raw value is shown.
+/// A distance in the unit of the distances page; without the page, or in feet of an unknown
+/// ratio, the raw value is shown.
 pub fn distance_text(language: Language, raw: u16, unit: Option<DistanceUnit>) -> String {
     let Some(unit) = unit else {
         return raw.to_string();
     };
-    measure(language, unit.value(raw), unit.decimals(), unit.symbol())
+    let Some(value) = unit.value(raw) else {
+        return raw.to_string();
+    };
+    measure(language, value, unit.decimals(), unit.symbol())
 }
 
 /// Whether `read` answered the list `kind`. A value of a list it left unanswered is the one
@@ -175,36 +178,19 @@ pub fn speaker_rows(setup: &SpeakerSetup, read: &SpeakerSetupRead) -> Vec<Speake
         .collect()
 }
 
-/// Groups with a present speaker; without a layout every reported group.
-pub fn crossover_groups(
-    setup: &SpeakerSetup,
-    layout: Option<&SpeakerLayout>,
-) -> Vec<(CrossoverGroup, CrossoverSetting)> {
-    let is_present = |group: CrossoverGroup| {
-        layout.is_none_or(|layout| {
-            group
-                .channels()
-                .iter()
-                .any(|channel| layout.channels.contains(channel))
-        })
-    };
-    setup
-        .crossovers
-        .iter()
-        .filter(|(group, _)| is_present(**group))
-        .map(|(group, setting)| (*group, *setting))
-        .collect()
-}
-
-/// One step of the unit (0.01 m, 0.1 ft, 0.1 ms); `None` at the range end. Feet step from the
-/// shown tenth to the next one; a step past the maximum lands on it, as in the Web Control app
-/// (59.1 ft would be 1801 cm, the cap is 1800).
+/// One step of the unit (0.01 m, 0.1 ft, 0.1 ms); `None` at the range end and in a unit that
+/// is not settable (`DistanceUnit::is_settable`). Feet step from the shown tenth to the next
+/// one; a step past the maximum lands on it, as in the Web Control app (59.1 ft would be
+/// 1801 cm, the cap is 1800).
 pub fn distance_step(raw: u16, layout: &SpeakerLayout, up: bool) -> Option<u16> {
     let unit = layout.unit;
+    if !unit.is_settable() {
+        return None;
+    }
     let next = match unit {
-        DistanceUnit::Feet => {
+        DistanceUnit::Feet(_) => {
             let step = if up { FEET_STEP } else { -FEET_STEP };
-            unit.raw(unit.value(raw) + step)?
+            unit.raw(unit.value(raw)? + step)?
         }
         DistanceUnit::Metres | DistanceUnit::Milliseconds => {
             if up {
@@ -233,7 +219,13 @@ pub fn dirac_warning(state: &ReceiverState) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use denon_core::{CrossoverSetting, FeetRatio};
+
     use super::*;
+
+    const TRUE_FEET: DistanceUnit = DistanceUnit::Feet(FeetRatio::TrueFoot);
 
     fn probe_layout(unit: DistanceUnit) -> SpeakerLayout {
         SpeakerLayout {
@@ -462,17 +454,57 @@ mod tests {
 
     #[test]
     fn crossover_groups_of_present_speakers() {
-        let groups = crossover_groups(&probe_setup(), Some(&probe_layout(DistanceUnit::Metres)));
+        let layout = probe_layout(DistanceUnit::Metres);
+        let groups = probe_setup().present_crossovers(Some(&layout));
         assert_eq!(
             groups,
-            [
+            BTreeMap::from([
                 (CrossoverGroup::Front, CrossoverSetting::Hertz(80)),
                 (CrossoverGroup::Surround, CrossoverSetting::Hertz(80))
-            ]
+            ])
         );
         assert_eq!(
-            crossover_groups(&probe_setup(), None).len(),
+            probe_setup().present_crossovers(None).len(),
             CrossoverGroup::ALL.len()
+        );
+    }
+
+    /// The X3600H with Large fronts and no subwoofer reported `SSCFRFRO 040`; its Web Control
+    /// page shows the front as Full Band (Denon: a Large speaker has no crossover unless a
+    /// subwoofer takes the bass of every channel), the dialog showed 40 Hz to change.
+    #[test]
+    fn large_speakers_without_a_subwoofer_play_full_band() {
+        let mut setup = configuration_of(
+            &[
+                ("FRO", "LAR"),
+                ("CEN", "SMA"),
+                ("SUA", "SMA"),
+                ("SWF", "NON"),
+            ],
+            None,
+        );
+        for (group, hertz) in [
+            (CrossoverGroup::Front, 40),
+            (CrossoverGroup::Center, 80),
+            (CrossoverGroup::Surround, 200),
+        ] {
+            setup
+                .crossovers
+                .insert(group, CrossoverSetting::Hertz(hertz));
+        }
+        let x3600h = BTreeMap::from([
+            (CrossoverGroup::Front, CrossoverSetting::FullBand),
+            (CrossoverGroup::Center, CrossoverSetting::Hertz(80)),
+            (CrossoverGroup::Surround, CrossoverSetting::Hertz(200)),
+        ]);
+        assert_eq!(setup.present_crossovers(None), x3600h);
+        // With a subwoofer, "LFE+Main" gives Large speakers a crossover too.
+        setup
+            .configuration
+            .insert("SWF".to_owned(), "1SP".to_owned());
+        assert_eq!(
+            setup.present_crossovers(None)[&CrossoverGroup::Front],
+            CrossoverSetting::Hertz(40)
         );
     }
 
@@ -480,7 +512,7 @@ mod tests {
     /// clamps the step to the cap instead of refusing it.
     #[test]
     fn feet_step_reaches_the_largest_distance() {
-        let feet = probe_layout(DistanceUnit::Feet);
+        let feet = probe_layout(TRUE_FEET);
         assert_eq!(distance_step(1798, &feet, true), Some(1800));
         assert_eq!(distance_step(1800, &feet, true), None);
     }
@@ -504,8 +536,30 @@ mod tests {
         let milliseconds = probe_layout(DistanceUnit::Milliseconds);
         assert_eq!(distance_step(40, &milliseconds, true), Some(41));
         assert_eq!(distance_step(500, &milliseconds, true), None);
-        let feet = probe_layout(DistanceUnit::Feet);
+        let feet = probe_layout(TRUE_FEET);
         assert_eq!(distance_step(40, &feet, true), Some(43));
         assert_eq!(distance_step(40, &feet, false), Some(37));
+    }
+
+    /// The X3600H's page converts with a 30 cm foot (`M2FConvertRatio` 3000): 420 cm are
+    /// 14.0 ft there, not the 13.8 ft of the true foot. Its feet were never recorded on a
+    /// receiver, so they are shown and not stepped; feet of an unknown ratio show the raw value.
+    #[test]
+    fn feet_follow_the_pages_ratio_and_step_only_with_the_true_foot() {
+        let thirty_centimetres = DistanceUnit::Feet(FeetRatio::ThirtyCentimetres);
+        let unknown = DistanceUnit::Feet(FeetRatio::Unknown);
+        let text = |unit| distance_text(Language::English, 420, Some(unit));
+        assert_eq!(text(thirty_centimetres), "14.0 ft");
+        assert_eq!(text(TRUE_FEET), "13.8 ft");
+        assert_eq!(text(unknown), "420");
+        for unit in [thirty_centimetres, unknown] {
+            let layout = probe_layout(unit);
+            assert_eq!(distance_step(420, &layout, true), None, "{unit:?}");
+            assert_eq!(distance_step(420, &layout, false), None, "{unit:?}");
+        }
+        assert_eq!(
+            distance_step(420, &probe_layout(TRUE_FEET), true),
+            Some(424)
+        );
     }
 }

@@ -13,7 +13,7 @@ use super::pending::Confirmations;
 const NO_ZONE: &[Zone] = &[];
 const MAIN: &[Zone] = &[Zone::Main];
 const ZONE_2: &[Zone] = &[Zone::Zone2];
-const EVERY_ZONE: &[Zone] = &[Zone::Main, Zone::Zone2];
+pub(super) const EVERY_ZONE: &[Zone] = &[Zone::Main, Zone::Zone2];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Order {
@@ -230,7 +230,7 @@ impl<'a> Waiting<'a> {
         }
         let volumes_moved = EVERY_ZONE
             .iter()
-            .filter(|zone| CoalescingKey::Volume(**zone).is_moved_by(command));
+            .filter(|zone| moves_volume_besides(command, **zone));
         self.held_volumes.extend(volumes_moved);
         true
     }
@@ -243,26 +243,32 @@ fn is_volume(command: &Command) -> bool {
     )
 }
 
-/// Whether a command waiting for the line `expected` may also move the value of `change`, so the
-/// value reported now does not say where the receiver ends up.
-pub(super) fn moves_besides(expected: &StateChange, change: &StateChange) -> bool {
-    match expected {
-        StateChange::ZoneSource { zone, .. } => {
+/// Whether `command`, under way, may also move the value of `change`, which it does not set, so
+/// the value reported now does not say where the receiver ends up.
+pub(super) fn moves_besides(command: &Command, change: &StateChange) -> bool {
+    if let StateChange::ZoneVolume { zone, .. } = change {
+        return moves_volume_besides(command, *zone);
+    }
+    match command {
+        Command::SelectSource { zone, .. } => {
             (*zone == Zone::Main && is_per_source_value(change)) || is_power_of_zone2(*zone, change)
         }
-        StateChange::QuickSelect { zone, .. } => {
-            let is_volume = matches!(change, StateChange::ZoneVolume { zone: moved, .. }
-                if moved == zone);
-            is_volume || (*zone == Zone::Main && is_per_source_value(change))
+        Command::QuickSelectRecall { zone, .. } => {
+            *zone == Zone::Main && is_per_source_value(change)
         }
-        StateChange::SystemPower { .. } => matches!(change, StateChange::ZonePower { .. }),
-        StateChange::ZonePower { .. } => matches!(change, StateChange::SystemPower { .. }),
-        StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) => matches!(
+        Command::SystemPower { .. } => matches!(change, StateChange::ZonePower { .. }),
+        Command::ZonePower { .. } => matches!(change, StateChange::SystemPower { .. }),
+        Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(_)) => matches!(
             change,
             StateChange::SpeakerSetup(_) | StateChange::DiracActiveSlot(_)
         ),
         _ => false,
     }
+}
+
+/// Whether `command` may move the volume of `zone` without being a volume command itself.
+pub(super) fn moves_volume_besides(command: &Command, zone: Zone) -> bool {
+    !is_volume(command) && CoalescingKey::Volume(zone).is_moved_by(command)
 }
 
 /// The values of `Order::PerSource`, as the receiver reports them.
@@ -475,14 +481,7 @@ mod tests {
         for held in ZONES {
             let mut confirmations = Confirmations::default();
             let now = Instant::now();
-            confirmations.expect(
-                0,
-                String::new(),
-                recall(held).confirmation(),
-                now,
-                std::time::Duration::from_secs(3),
-                Vec::new(),
-            );
+            confirmations.expect(0, String::new(), recall(held), now, Vec::new());
             let waits = |command: &Command| {
                 let mut waiting = Waiting::new(&confirmations, now);
                 assert!(waiting.waits(&select(held)));
@@ -614,7 +613,10 @@ mod tests {
         preset_values.push(Command::DiracSlot(Some(1)));
         let cases = [
             (select(Zone::Main), per_source_sets()),
-            (select(Zone::Zone2), vec![zone_power(Zone::Zone2)]),
+            (
+                select(Zone::Zone2),
+                with_volume(Zone::Zone2, vec![zone_power(Zone::Zone2)]),
+            ),
             (
                 recall(Zone::Main),
                 with_volume(Zone::Main, per_source_sets()),
@@ -622,7 +624,28 @@ mod tests {
             (recall(Zone::Zone2), with_volume(Zone::Zone2, Vec::new())),
             (
                 Command::SystemPower { on: true },
+                with_volume(
+                    Zone::Main,
+                    with_volume(Zone::Zone2, ZONES.map(zone_power).to_vec()),
+                ),
+            ),
+            (
+                Command::SystemPower { on: false },
                 ZONES.map(zone_power).to_vec(),
+            ),
+            (
+                Command::ZonePower {
+                    zone: Zone::Main,
+                    on: true,
+                },
+                with_volume(Zone::Main, vec![Command::SystemPower { on: false }]),
+            ),
+            (
+                Command::ZonePower {
+                    zone: Zone::Zone2,
+                    on: true,
+                },
+                with_volume(Zone::Zone2, vec![Command::SystemPower { on: false }]),
             ),
             (
                 zone_power(Zone::Zone2),
@@ -631,6 +654,13 @@ mod tests {
             (
                 Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two)),
                 preset_values,
+            ),
+            (
+                Command::StepVolume {
+                    zone: Zone::Main,
+                    up: true,
+                },
+                Vec::new(),
             ),
             (Command::Lfe(-1), Vec::new()),
         ];
@@ -642,7 +672,6 @@ mod tests {
                 .chain(of_the_receiver())
         };
         for (under_way, moved) in cases {
-            let echo = expected(&under_way).unwrap();
             for command in sets() {
                 let Some(value) = expected(&command) else {
                     continue;
@@ -660,7 +689,7 @@ mod tests {
                     *wanted == command || same_zone || system
                 };
                 assert_eq!(
-                    moves_besides(&echo, &value),
+                    moves_besides(&under_way, &value),
                     moved.iter().any(same_value),
                     "{command:?} during {under_way:?}"
                 );

@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
 
 use cargo_metadata::{DependencyKind, MetadataCommand, Package, PackageId};
 
@@ -178,7 +177,10 @@ fn the_cargo_version_stays_fixed() {
 
 #[test]
 fn no_crate_takes_its_version_from_cargo() {
-    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let crates = std::path::Path::new(
+        &std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+    )
+    .join("..");
     let mut offenders = Vec::new();
     let mut pending = vec![crates];
     while let Some(folder) = pending.pop() {
@@ -209,11 +211,14 @@ const ZONE_RULE_OWNER: &str = "capabilities.rs";
 /// comparison in another crate would drift from it.
 #[test]
 fn only_capabilities_compares_the_zone_count() {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("crates directory");
+    let crates = std::path::PathBuf::from(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+    )
+    .parent()
+    .expect("crates directory")
+    .to_path_buf();
     let mut offenders = Vec::new();
-    let mut pending = vec![crates.to_path_buf()];
+    let mut pending = vec![crates.clone()];
     while let Some(directory) = pending.pop() {
         for entry in fs::read_dir(&directory)
             .expect("readable directory")
@@ -228,7 +233,7 @@ fn only_capabilities_compares_the_zone_count() {
             let is_source = path.extension().is_some_and(|extension| extension == "rs")
                 // Below `crates` only: the checkout itself may lie in a folder named `src`.
                 && path
-                    .strip_prefix(crates)
+                    .strip_prefix(&crates)
                     .expect("below the crates directory")
                     .components()
                     .any(|component| component.as_os_str() == "src");

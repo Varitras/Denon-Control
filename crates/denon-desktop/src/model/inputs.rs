@@ -11,6 +11,7 @@ use denon_core::{
 };
 
 use super::action::{Action, ControlId};
+use super::history_values::is_sendable_value;
 use crate::text::{Language, Text, tr};
 
 /// One value of a source as the window shows and edits it.
@@ -276,9 +277,8 @@ impl InputDraft {
     /// is shared by no one.
     pub fn shared_with(&self, source: KnownSource, kind: ConnectorKind) -> Vec<KnownSource> {
         let field = InputField::Connector(kind);
-        let connector = match self.known_value(source, field) {
-            Some(InputValue::Connector(_, connector)) if connector != Connector::Off => connector,
-            _ => return Vec::new(),
+        let Some(connector) = self.used_connector(source, kind) else {
+            return Vec::new();
         };
         self.base
             .iter()
@@ -288,6 +288,37 @@ impl InputDraft {
                 self.known_value(*other, field) == Some(InputValue::Connector(kind, connector))
             })
             .collect()
+    }
+
+    /// The tokens of the sources without a row that `state` reports on the connector `source`
+    /// has, such as the X3600H's `GAME` and `DVD`: no command can name them, so they only warn.
+    pub fn shared_without_row(
+        &self,
+        state: &ReceiverState,
+        source: KnownSource,
+        kind: ConnectorKind,
+    ) -> Vec<String> {
+        let Some(connector) = self.used_connector(source, kind) else {
+            return Vec::new();
+        };
+        let has_row = |token: &str| self.base.iter().any(|row| row.source.token() == token);
+        state
+            .sources
+            .iter()
+            .filter(|(token, _)| !has_row(token))
+            .filter(|(_, info)| info.connectors.get(&kind) == Some(&connector))
+            .map(|(token, _)| token.clone())
+            .collect()
+    }
+
+    /// The connector `source` has, with the edits applied; `None` while unread or `Off`.
+    fn used_connector(&self, source: KnownSource, kind: ConnectorKind) -> Option<Connector> {
+        match self.known_value(source, InputField::Connector(kind)) {
+            Some(InputValue::Connector(_, connector)) if connector != Connector::Off => {
+                Some(connector)
+            }
+            _ => None,
+        }
     }
 
     pub fn rows(&self) -> &[InputRow] {
@@ -340,6 +371,26 @@ impl InputDraft {
         }
         self.edits.insert((source, field), value);
         Ok(())
+    }
+
+    /// Whether an edit of `source` replaces a value read that no command can name (the X3600H's
+    /// front HDMI socket): once applied, neither this window nor an undo brings it back.
+    pub fn leaves_unsendable_value(&self, source: KnownSource) -> bool {
+        let Some(row) = self.base_row(source) else {
+            return false;
+        };
+        self.edits
+            .iter()
+            .filter(|((edited, _), value)| {
+                *edited == source && self.sends(&(source, value.field()), value)
+            })
+            .filter_map(|((_, field), _)| row.value(*field))
+            .any(|read| {
+                !is_sendable_value(&Action::SetSourceValue {
+                    source,
+                    value: read,
+                })
+            })
     }
 
     /// Edits that cannot be sent as they are.
@@ -989,6 +1040,33 @@ mod tests {
         assert_eq!(game1.read_only_reason, Some(Text::InputsSourceNotReported));
         let mut draft = InputDraft::new(rows);
         assert!(draft.set(KnownSource::Game1, InputValue::Level(2)).is_err());
+    }
+
+    /// The X3600H's front HDMI socket cannot be named in a command: leaving it gave no warning,
+    /// though neither the window nor an undo can choose it again.
+    #[test]
+    fn leaving_the_front_hdmi_socket_warns_that_it_cannot_be_chosen_again() {
+        let mut state = state();
+        source_mut(&mut state, AUX2)
+            .connectors
+            .insert(ConnectorKind::Hdmi, Connector::FrontHdmi);
+        let mut draft = InputDraft::new(input_rows(&state, Some(&page())));
+        assert!(!draft.leaves_unsendable_value(AUX2));
+
+        let hdmi = |connector| InputValue::Connector(ConnectorKind::Hdmi, connector);
+        draft.set(AUX2, hdmi(Connector::Hdmi(6))).unwrap();
+        draft.set(SAT, hdmi(Connector::Hdmi(6))).unwrap();
+
+        assert!(draft.leaves_unsendable_value(AUX2));
+        assert!(
+            !draft.leaves_unsendable_value(SAT),
+            "HDMI 1 can be chosen again"
+        );
+        draft.set(AUX2, hdmi(Connector::FrontHdmi)).unwrap();
+        assert!(
+            !draft.leaves_unsendable_value(AUX2),
+            "back to the value read"
+        );
     }
 
     #[test]
@@ -1649,6 +1727,24 @@ mod tests {
             &[QueryTarget::SourceConnectors(ConnectorKind::Hdmi)],
         ));
         assert!(unread.shared_with(SAT, ConnectorKind::Hdmi).is_empty());
+    }
+
+    /// Choosing a connector that a source without a row uses warns before it is applied.
+    #[test]
+    fn an_edit_onto_the_connector_of_a_source_without_a_row_names_it() {
+        let mut state = state();
+        let mut dvd = source_mut(&mut state, AUX2).clone();
+        dvd.connectors
+            .insert(ConnectorKind::Hdmi, Connector::Hdmi(2));
+        state.sources.insert("DVD".to_owned(), dvd);
+        let mut draft = draft();
+        let shared = |draft: &InputDraft| draft.shared_without_row(&state, CD, ConnectorKind::Hdmi);
+        assert!(shared(&draft).is_empty());
+        let hdmi = |connector| InputValue::Connector(ConnectorKind::Hdmi, connector);
+        draft.set(CD, hdmi(Connector::Hdmi(2))).unwrap();
+        assert_eq!(shared(&draft), ["DVD"]);
+        draft.set(CD, hdmi(Connector::Hdmi(1))).unwrap();
+        assert!(shared(&draft).is_empty());
     }
 
     /// The receiver's names as the page gives them, with AUX2 renamed to "Player".

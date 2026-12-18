@@ -4,8 +4,8 @@
 //! and reports actions; the rows come from `model::speaker_setup`.
 
 use denon_core::{
-    CROSSOVER_HERTZ, ChannelLevel, CrossoverSetting, SpeakerLayout, SpeakerSetup, SpeakerSetupKind,
-    SpeakerSetupRead,
+    ChannelLevel, CrossoverSetting, SpeakerLayout, SpeakerSetup, SpeakerSetupKind,
+    SpeakerSetupRead, offered_crossover_hertz,
 };
 use eframe::egui::{Context, Id, Label, Modal, ScrollArea, Ui};
 
@@ -16,8 +16,8 @@ use super::widgets::{
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
 use crate::model::speaker_setup::{
-    SpeakerRow, configuration_rows, crossover_groups, crossover_name, dirac_warning, distance_step,
-    distance_text, is_read, speaker_rows,
+    SpeakerRow, configuration_rows, crossover_name, dirac_warning, distance_step, distance_text,
+    is_read, speaker_rows,
 };
 use crate::model::steps;
 use crate::text::{Language, Text, decibels, tr};
@@ -105,6 +105,10 @@ fn setup_sections(
     if layout.is_none() {
         ui.label(tr(language, Text::DistanceWithoutUnit));
     }
+    let feet_shown_only = layout.is_some_and(|layout| !layout.unit.is_settable());
+    if feet_shown_only {
+        ui.label(tr(language, Text::DistanceFeetShownOnly));
+    }
     for row in speaker_rows(setup, read) {
         let token = row.channel.token();
         ui.push_id(("speaker", token), |ui| {
@@ -115,7 +119,8 @@ fn setup_sections(
     ui.add_space(SECTION_GAP);
     section_label(ui, tr(language, Text::Crossovers));
     let crossovers_read = is_read(read, SpeakerSetupKind::Crossovers);
-    for (group, setting) in crossover_groups(setup, layout) {
+    let offered = offered_crossover_hertz(model.capabilities.as_ref());
+    for (group, setting) in setup.present_crossovers(layout) {
         let name = crossover_name(group).text(language);
         if !crossovers_read {
             not_read_row(ui, language, &name);
@@ -128,7 +133,7 @@ fn setup_sections(
         };
         let pending = model.pending().is_pending(ControlId::Crossover(group));
         let chosen = combo_row(ui, &name, group.token(), hertz(current), pending, |ui| {
-            hertz_choices(ui, current)
+            hertz_choices(ui, current, offered)
         });
         if let Some(hertz) = chosen {
             actions.push(Action::Crossover { group, hertz });
@@ -193,7 +198,8 @@ fn not_read_stepper(ui: &mut Ui, language: Language, label: &str) {
     });
 }
 
-/// Without the distances page there is no unit: the raw value is shown only.
+/// Without the distances page there is no unit: the raw value is shown only. A unit that is not
+/// settable is shown only as well.
 fn distance_row(
     ui: &mut Ui,
     language: Language,
@@ -220,7 +226,7 @@ fn distance_row(
         || UNKNOWN_VALUE.to_owned(),
         |raw| distance_text(language, raw, layout.map(|layout| layout.unit)),
     );
-    let Some(layout) = layout else {
+    let Some(layout) = layout.filter(|layout| layout.unit.is_settable()) else {
         value_row(ui, &label, &value_text);
         return;
     };
@@ -281,7 +287,13 @@ fn tactile_transducer(
         "tactile-low-pass",
         hertz(low_pass),
         pending,
-        |ui| hertz_choices(ui, low_pass),
+        |ui| {
+            hertz_choices(
+                ui,
+                low_pass,
+                offered_crossover_hertz(model.capabilities.as_ref()),
+            )
+        },
     );
     if let Some(hertz) = chosen {
         actions.push(Action::TactileTransducerLowPass(hertz));
@@ -292,9 +304,9 @@ fn hertz(value: u16) -> String {
     format!("{value} Hz")
 }
 
-fn hertz_choices(ui: &mut Ui, current: u16) -> Option<u16> {
+fn hertz_choices(ui: &mut Ui, current: u16, offered: &[u16]) -> Option<u16> {
     let mut chosen = None;
-    for choice in CROSSOVER_HERTZ {
+    for &choice in offered {
         let clicked = ui
             .selectable_label(choice == current, hertz(choice))
             .clicked();

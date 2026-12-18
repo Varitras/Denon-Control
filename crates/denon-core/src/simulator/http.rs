@@ -134,6 +134,8 @@ pub(super) struct HttpSide {
     /// Pages answered only after a while.
     delayed_ajax: Mutex<HashMap<AjaxPage, Duration>>,
     ajax_reads: Mutex<HashMap<AjaxPage, usize>>,
+    /// Pages asked for, counted before their delay: a request still waiting counts.
+    ajax_arrivals: Mutex<HashMap<AjaxPage, usize>>,
     /// AppCommand answers a test replaced, by command name.
     replaced_app_commands: Mutex<HashMap<String, String>>,
     app_command_reads: Mutex<HashMap<String, usize>>,
@@ -158,6 +160,7 @@ impl HttpSide {
             replaced_ajax: Mutex::new(HashMap::new()),
             delayed_ajax: Mutex::new(HashMap::new()),
             ajax_reads: Mutex::new(HashMap::new()),
+            ajax_arrivals: Mutex::new(HashMap::new()),
             replaced_app_commands: Mutex::new(HashMap::new()),
             app_command_reads: Mutex::new(HashMap::new()),
             replaced_device_info: Mutex::new(None),
@@ -195,10 +198,17 @@ impl HttpSide {
         lock(&self.delayed_ajax).insert((area.to_owned(), config_type.to_owned()), delay);
     }
 
-    fn delay_of(&self, request: &Request) -> Option<Duration> {
+    /// Counts the page `request` asks for and says how long it waits before its answer.
+    fn arrive(&self, request: &Request) -> Option<Duration> {
         let (path, query) = request.target.split_once('?')?;
         let page = ajax_page(path, query)?;
+        *lock(&self.ajax_arrivals).entry(page.clone()).or_default() += 1;
         lock(&self.delayed_ajax).get(&page).copied()
+    }
+
+    pub(super) fn ajax_arrivals(&self, area: &str, config_type: &str) -> usize {
+        let page = (area.to_owned(), config_type.to_owned());
+        lock(&self.ajax_arrivals).get(&page).copied().unwrap_or(0)
     }
 
     pub(super) fn ajax_reads(&self, area: &str, config_type: &str) -> usize {
@@ -320,7 +330,7 @@ where
         .await
         .ok()
         .flatten();
-    if let Some(delay) = request.as_ref().and_then(|request| side.delay_of(request)) {
+    if let Some(delay) = request.as_ref().and_then(|request| side.arrive(request)) {
         tokio::time::sleep(delay).await;
     }
     // Taken only now: a stalled request must still run into its read deadline.

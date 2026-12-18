@@ -221,6 +221,7 @@ mod tests {
             }),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         }
     }
 
@@ -268,6 +269,7 @@ mod tests {
             capabilities: None,
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         };
         let report = StatusReport::from_snapshot("Living room", &unknown);
         let mut text = Vec::new();

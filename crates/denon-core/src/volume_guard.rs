@@ -1,8 +1,8 @@
 //! The quiet-volume guard: without an explicit loud permission, nothing may raise a zone
-//! above `MAXIMUM_QUIET_DECIBELS`. Applications ask it before sending; the receiver itself
-//! would accept the louder value.
+//! above `MAXIMUM_QUIET_DECIBELS`. Applications ask it before sending, and the actor asks again
+//! when the command's turn comes; the receiver itself would accept the louder value.
 
-use denon_protocol::{Command, ReceiverState, Zone};
+use denon_protocol::{Command, ReceiverState, Volume, Zone};
 
 /// Highest volume that needs no loud permission.
 pub const MAXIMUM_QUIET_DECIBELS: f32 = 0.0;
@@ -14,9 +14,13 @@ pub enum QuietRefusal {
     AboveQuiet,
     /// A step up from `from_decibels` would end above `MAXIMUM_QUIET_DECIBELS`.
     StepWouldPassQuiet { from_decibels: f32 },
-    /// A step up from a volume the receiver has not reported could pass the limit.
+    /// A step up from a volume the receiver has not reported, or one a quick select recall or
+    /// switching the zone on may have replaced since, could pass the limit.
     UnknownVolume,
 }
+
+// The decibels come from a reported `Volume`, which is never NaN; `Error` needs `Eq`.
+impl Eq for QuietRefusal {}
 
 /// Checks an absolute volume target.
 pub fn check_volume(decibels: f32, loud: bool) -> Result<(), QuietRefusal> {
@@ -40,11 +44,7 @@ pub fn check_step(
     if loud {
         return Ok(());
     }
-    let current = match zone {
-        Zone::Main => state.main.volume,
-        Zone::Zone2 => state.zone2.volume,
-    };
-    let Some(current) = current else {
+    let Some(current) = zone_volume(state, zone) else {
         return Err(QuietRefusal::UnknownVolume);
     };
     let stepped = current.decibels() + zone.volume_step_decibels();
@@ -54,6 +54,14 @@ pub fn check_step(
         });
     }
     Ok(())
+}
+
+/// The volume `zone` reported last, which every step check starts from.
+pub(crate) fn zone_volume(state: &ReceiverState, zone: Zone) -> Option<Volume> {
+    match zone {
+        Zone::Main => state.main.volume,
+        Zone::Zone2 => state.zone2.volume,
+    }
 }
 
 #[cfg(test)]

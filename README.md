@@ -203,7 +203,7 @@ denon watch
 | `power on\|off [-z 2]` | Switch one zone. |
 | `system-power on\|off` | Switch the whole receiver. |
 | `volume <dB> [-z 2]` | Set the volume in dB. The main zone takes steps of 0.5 dB, for example `volume -30.5`; zone 2 takes whole dB only and refuses a half step. Above 0 dB needs `--loud`. |
-| `volume up\|down [count] [-z 2]` | Step the volume (main zone 0.5 dB, zone 2 1 dB per step); `count` is 1 to 255 (default 1). Without `--loud`, stepping up stops before the step that would pass 0 dB (exit code 2), and is refused while the zone's volume is unknown. |
+| `volume up\|down [count] [-z 2]` | Step the volume (main zone 0.5 dB, zone 2 1 dB per step); `count` is 1 to 255 (default 1). Without `--loud`, stepping up stops before the step that would pass 0 dB (exit code 2), and is refused while the zone's volume is unknown: before it is read, and after a quick select, switching on or a zone 2 source (each can bring its own volume) until the receiver reports the volume, at most 3 seconds after the command is confirmed. |
 | `mute on\|off [-z 2]` | Mute or unmute a zone. |
 | `source <token>` | Select the input of the main zone, for example `bd`, `tv`, `sat/cbl` (case-insensitive). |
 | `sound-mode <token>` | Select a sound mode the receiver takes as a direct set (case-insensitive): `stereo`, `mch stereo`, `direct`, `pure direct`, `auro2dsurr`, `mono movie`, `rock arena`, `jazz club`, `matrix`, `video game`. The desktop app selects every other mode from the receiver's menu. |
@@ -228,9 +228,9 @@ denon watch
 | `read now-playing` | What the receiver is playing, with the HEOS music source by name. |
 | `read favourites`, `read history [stations\|tracks]`, `read playlists` | Your HEOS favourites, recently played stations (or tracks) and playlists, numbered; up to 100 are listed and the rest counted. The receiver must be signed in to a HEOS account. |
 | `read speaker-map` | The speaker configuration. |
-| `read speaker-setup` | Configuration, level and distance per speaker (in the unit set on the receiver), crossovers (in Hz, or `full_band`) and the tactile transducer. |
+| `read speaker-setup` | Configuration, level and distance per speaker (in the unit set on the receiver; feet with an unknown conversion as the raw value), crossovers of the speakers present as they take effect (in Hz, or `full_band`, also for Large speakers without a subwoofer) and the tactile transducer. |
 | `read dirac-slots` | Names and filter details of all Dirac slots. |
-| `read setup <area> <type> [--anyway]` | Read a Web Control setup page. Receivers with the older Web Control (HTTPS, such as the AVR-X3600H) can stop their web interface for many minutes when asked for a page type they do not offer. There, every page except the menu page (`<type>` 1) of `inputs`, `audio`, `video`, `speakers`, `network` and `general` and `globals` 2 to 7 is read only after a warning and a yes to `Read it anyway? [y/N]`; the question comes before the program connects; without a terminal to answer (also when error output is redirected), add `--anyway`. |
+| `read setup <area> <type> [--anyway]` | Read a Web Control setup page. Receivers with the older Web Control (HTTPS, such as the AVR-X3600H) can stop their web interface for many minutes when asked for a page type they do not offer. There, every page except the menu page (`<type>` 1) of `inputs`, `audio`, `video`, `speakers`, `network` and `general` and `globals` 2 to 7 is read only after a warning and a yes to `Read it anyway? [y/N]`; the question comes before the program connects over Telnet and before it reads the page (it only checks which Web Control the receiver has); without a terminal to answer (also when error output is redirected), add `--anyway`. |
 | `read app-command <command>...` | Read-only AppCommand queries; only `Get…` names are accepted. |
 | `read snapshot` | A selection of the state, not all of it: it includes MAC address, firmware versions, sound details, zone and quick select names, the zone 2 settings, now playing and the speaker map, but not the speaker setup (use `read speaker-setup`). It does not wait for HEOS or the speaker map: until they are read, the text leaves them out and JSON shows `null`. |
 | `devices` | List the configured devices and the file they came from. |
@@ -326,9 +326,13 @@ that file helps to support it.
   receiver or a zone on or off, or changes the main zone's source, volume or mute, and keeps what
   it has read so far.
 - The file `denon_scan_<date>_<time>.json` lands in the current folder; an existing file is never
-  replaced. Serial numbers, network addresses, HEOS player numbers and the names you gave the
-  receiver, its zones, sources and Dirac filters are replaced with `[redacted]` or a placeholder.
-  Look through the file before you share it.
+  replaced.
+- These are replaced with `[redacted]` or a placeholder: serial numbers, MAC addresses, private IP
+  addresses, e-mail addresses, the Wi-Fi name, user names of music services, HEOS player and group
+  numbers, and the names of the receiver, its zones, sources and Dirac filters.
+- A name can also turn up in an answer that does not mark it as a name. The scan replaces the copies
+  it recognizes, but can miss some, above all names shorter than four characters. Look through the
+  file before you share it.
 
 ## For developers
 

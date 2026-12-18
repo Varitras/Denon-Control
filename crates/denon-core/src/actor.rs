@@ -35,7 +35,7 @@ use self::hdmi_round::{HdmiReads, HdmiRound};
 pub use self::overtaking::waits_behind_source;
 use self::overtaking::{Dropping, SwitchedOff, Waiting};
 use self::patience::Patience;
-use self::pending::{Confirmations, Reply, Resolved, answer, confirm_deadline};
+use self::pending::{Confirmations, Reply, Resolved, answer};
 pub use self::pending::{
     HELD_SOURCE_ANSWER_DEADLINE, LONGEST_CONFIRM_DEADLINE, SWITCH_ANSWER_DEADLINE, is_asked_about,
 };
@@ -54,6 +54,7 @@ use crate::heos_link::{BrowseAnswer, HEOS_PORT, require_favourite_in_place};
 use crate::http::{DEVICE_INFO_PORT, DIRAC_PORT, WEB_CONTROL_HTTP_PORT, WEB_CONTROL_HTTPS_PORT};
 use crate::queue::{CommandQueue, Priority, QueueLoad, QueuedCommand};
 use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
+use crate::volume_guard::{QuietRefusal, check_step, check_volume, zone_volume};
 
 /// A subscriber that falls further behind gets `Lagged` and resynchronises from `snapshot()`.
 pub const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -76,6 +77,9 @@ const RESOLUTION_SETTLE: Duration = Duration::from_secs(3);
 /// A source or preset change reports its source and Dirac lines over up to 2 s; one read after a
 /// pause in them is enough, and the list answered right even 0.1 s after a change (2026-12-17).
 const DIRAC_LIST_DEBOUNCE: Duration = Duration::from_millis(500);
+/// The receiver reported a new source's Dirac slot up to 1.6 s after the source (2026-12-15 to
+/// 2026-12-17); asked earlier, it could still answer the old source's.
+const DIRAC_SLOT_SETTLE: Duration = Duration::from_secs(2);
 /// A picture change within one source sends no line and changes no channel (probe 2026-11-15:
 /// none in 180 s while the player switched 4K60 and 1080p60), so the resolution is asked again.
 const RESOLUTION_POLL: Duration = Duration::from_secs(10);
@@ -117,6 +121,9 @@ pub enum Event {
     /// An HDMI read round ended, `Snapshot::hdmi_read` is updated. Published after every round:
     /// a round that finds the same values publishes no `Changed`.
     HdmiRead,
+    /// The receiver itself reported the Dirac slot after the main zone's source changed, also
+    /// one equal to the slot before, which publishes no `Changed`: the new source's slot is known.
+    DiracSlotReported,
 }
 
 /// A command the receiver carried out.
@@ -176,6 +183,12 @@ pub struct Snapshot {
     pub speaker_map_expected: bool,
     /// How the HDMI read rounds of this connection went; the values are in `state.hdmi`.
     pub hdmi_read: HdmiRead,
+    /// The main zone changed its source and neither the receiver nor its list has told the new
+    /// source's Dirac slot since, so a speaker setup write would land in an unknown setup. Set
+    /// only while the receiver can be asked for the slot; ends with its answer, a list row or
+    /// the connection. Applications follow this mark: one derived again from the state after
+    /// missed events would wait for a slot nobody asks for any more.
+    pub dirac_slot_awaited: bool,
 }
 
 /// Ports other than the receiver's fixed ones exist only for the simulator.
@@ -258,6 +271,7 @@ impl Receiver {
             capabilities: None,
             speaker_map_expected: startup != Startup::Commands,
             hdmi_read: HdmiRead::default(),
+            dirac_slot_awaited: false,
         });
         let (queue_load, queue_load_receiver) = watch::channel(QueueLoad::Empty);
         let (published_capabilities, capabilities_receiver) = watch::channel(None);
@@ -282,6 +296,7 @@ impl Receiver {
             dirac_list_due: None,
             dirac_slot_from_list: false,
             dirac_slot_awaited: false,
+            dirac_slot_query_due: None,
             requests: request_receiver,
             events: events.clone(),
             snapshot,
@@ -301,6 +316,7 @@ impl Receiver {
             speaker_map_read: None,
             hdmi_page_read: None,
             hdmi_page_outputs: BTreeSet::new(),
+            hdmi_page_answers_for: BTreeSet::new(),
             hdmi_patience: HashMap::new(),
             web_control_patience: Patience::default(),
             app_command_patience: Patience::default(),
@@ -348,20 +364,33 @@ impl ReceiverHandle {
     /// reads only power and volume) reads that value first: the receiver sends no echo for a value
     /// it already has, so the set could only end unconfirmed. A set the receiver does not echo
     /// (`Command::query_after`) is followed by that query.
+    ///
+    /// A volume change goes out only while it stays within the quiet limit, checked against the
+    /// state when its turn comes (`Error::QuietLimit`); `send_allowing_loud` lifts the limit.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
+        self.send_as_permitted(command, false).await
+    }
+
+    /// `send` without the quiet limit, for a caller the user allowed loud volumes.
+    #[must_use = "a command can be refused or stay unconfirmed"]
+    pub async fn send_allowing_loud(&self, command: Command) -> Result<Confirmation, Error> {
+        self.send_as_permitted(command, true).await
+    }
+
+    async fn send_as_permitted(&self, command: Command, loud: bool) -> Result<Confirmation, Error> {
         let asked_at = self.next_place();
         let unread = unread_value_query(&self.snapshot.borrow().state, &command);
         if let Some(query) = unread {
             self.read_before_set(query, asked_at).await?;
         }
         let Some(after) = command.query_after() else {
-            return self.request(command, asked_at).await;
+            return self.request(command, asked_at, loud).await;
         };
         // Queued behind the set, the query's answer carries the line that confirms the set
         // where the receiver sends no echo of its own.
-        let set = self.submit(command, asked_at).await?;
-        let query = self.submit(Command::Query(after), asked_at).await?;
+        let set = self.submit(command, asked_at, loud).await?;
+        let query = self.submit(Command::Query(after), asked_at, false).await?;
         let (set, _) = tokio::join!(set, query);
         set.map_err(|_| Error::Shutdown)?
     }
@@ -369,7 +398,7 @@ impl ReceiverHandle {
     /// A read the receiver leaves unanswered or the model does not offer leaves the value
     /// unknown; the set then goes out and its own checks decide.
     async fn read_before_set(&self, query: QueryTarget, asked_at: u64) -> Result<(), Error> {
-        match self.request(Command::Query(query), asked_at).await {
+        match self.request(Command::Query(query), asked_at, false).await {
             Ok(_) | Err(Error::Unconfirmed { .. } | Error::Unsupported(_)) => Ok(()),
             Err(error) => Err(error),
         }
@@ -379,8 +408,13 @@ impl ReceiverHandle {
         self.asked.fetch_add(1, Ordering::Relaxed)
     }
 
-    async fn request(&self, command: Command, asked_at: u64) -> Result<Confirmation, Error> {
-        let answer = self.submit(command, asked_at).await?;
+    async fn request(
+        &self,
+        command: Command,
+        asked_at: u64,
+        loud: bool,
+    ) -> Result<Confirmation, Error> {
+        let answer = self.submit(command, asked_at, loud).await?;
         answer.await.map_err(|_| Error::Shutdown)?
     }
 
@@ -389,12 +423,14 @@ impl ReceiverHandle {
         &self,
         command: Command,
         asked_at: u64,
+        loud: bool,
     ) -> Result<oneshot::Receiver<Result<Confirmation, Error>>, Error> {
         let (reply, answer) = oneshot::channel();
         self.requests
             .send(Request::Command {
                 command,
                 asked_at,
+                loud,
                 reply,
             })
             .await
@@ -680,7 +716,7 @@ impl ReceiverHandle {
     /// the snapshot reaches once it shows the edit, or shows the queue stale when HEOS refused
     /// the read after it (0 when no session follows the queue). With `seen_revision`, an edit
     /// is refused with `Error::QueueChanged` unless a session follows the queue and
-    /// it is still that revision and not stale; `None` checks nothing.
+    /// its `queue_content_revision` is still that one and it is not stale; `None` checks nothing.
     pub async fn control_queue(
         &self,
         command: QueueCommand,
@@ -875,6 +911,8 @@ enum Request {
         command: Command,
         /// The command's place in the order the callers asked in.
         asked_at: u64,
+        /// The caller allowed volumes above the quiet limit.
+        loud: bool,
         reply: Reply,
     },
     RefreshHdmi,
@@ -932,6 +970,8 @@ struct Actor {
     /// The main zone changed its source and the receiver has not reported the new source's
     /// Dirac slot since; until then a list row for the new source tells it.
     dirac_slot_awaited: bool,
+    /// When the receiver is asked for the new source's slot that neither it nor its list told.
+    dirac_slot_query_due: Option<Instant>,
     requests: mpsc::Receiver<Request>,
     events: broadcast::Sender<Event>,
     /// The single copy of the state: the actor mutates it in place, handles clone it.
@@ -956,6 +996,9 @@ struct Actor {
     /// The outputs whose TV the information page was asked for; a read without an answer does
     /// not count.
     hdmi_page_outputs: BTreeSet<HdmiOutput>,
+    /// The outputs the page read under way answers for: those with a TV when it started and not
+    /// unplugged since. A TV plugged in meanwhile is not the one the page describes.
+    hdmi_page_answers_for: BTreeSet<HdmiOutput>,
     /// Per HDMI field query; a field without any answer is left out of the rounds for a while.
     hdmi_patience: HashMap<&'static str, Patience>,
     /// For the reads the actor starts by itself; a person's read is always sent.
@@ -989,8 +1032,8 @@ impl Actor {
             tokio::select! {
                 request = self.requests.recv() => {
                     match request {
-                        Some(Request::Command { command, asked_at, reply }) => {
-                            self.submit(command, asked_at, reply);
+                        Some(Request::Command { command, asked_at, loud, reply }) => {
+                            self.submit(command, asked_at, loud, reply);
                         }
                         Some(Request::RefreshHdmi) => self.request_hdmi_round(Instant::now()),
                         Some(Request::Shutdown(done)) => {
@@ -1062,6 +1105,7 @@ impl Actor {
             self.web_control_patience.paused_until(),
             self.app_command_patience.paused_until(),
             self.dirac_list_due,
+            self.dirac_slot_query_due,
             self.hdmi_wait_until(),
             self.held_volume_limit
                 .as_ref()
@@ -1184,6 +1228,7 @@ impl Actor {
         self.snapshot
             .send_modify(|snapshot| snapshot.capabilities.clone_from(&capabilities));
         self.capabilities = capabilities;
+        self.publish_dirac_slot_wait();
     }
 
     /// Identity must exist before the firmware lines arrive, or the state model drops them.
@@ -1256,9 +1301,8 @@ impl Actor {
             self.held_volume_limit = None;
         }
         if !is_held {
-            let before = self.kept_dirac_slot_of_source();
             self.apply(change.clone());
-            self.take_kept_dirac_slot(&change, before);
+            self.take_kept_dirac_slot(&change);
         }
         if let Some(line) = unrecognised {
             self.publish(Event::UnrecognisedLine(line));
@@ -1268,41 +1312,75 @@ impl Actor {
         }
     }
 
-    fn kept_dirac_slot_of_source(&self) -> (Option<Source>, Option<Option<u8>>) {
-        let snapshot = self.snapshot.borrow();
-        let state = &snapshot.state;
-        (state.main.source.clone(), state.kept_dirac_slot())
+    /// A slot equal to the old source's is not always reported, and the list may have no row for
+    /// the new source; then the receiver's answer is the report. A receiver that leaves the query
+    /// unanswered keeps the wait until the next connection.
+    fn ask_for_unknown_dirac_slot(&mut self) {
+        let kept = self.snapshot.borrow().state.kept_dirac_slot();
+        let query = Command::Query(QueryTarget::DiracSlot);
+        let unknown = self.dirac_slot_awaited && kept.is_none();
+        if unknown && self.encode_for_device(&query).is_ok() {
+            self.read_unpushed(QueryTarget::DiracSlot);
+        }
     }
 
     /// The receiver reports a new source's Dirac slot up to 1.6 s after the source, but its list
-    /// tells it before. Until that report a changed line of the list for the current source counts
-    /// as well: the slot told at the source change, or the old source's when the list knew none,
-    /// was then an old one. After it none does, as the list may be older than the report.
-    fn take_kept_dirac_slot(
-        &mut self,
-        change: &StateChange,
-        before: (Option<Source>, Option<Option<u8>>),
-    ) {
-        let (source_before, slot_before) = before;
-        let (source, slot) = self.kept_dirac_slot_of_source();
-        let source_changed = source_before.is_some() && source_before != source;
-        let is_news = match change {
-            StateChange::DiracActiveSlot(_) => {
-                self.dirac_slot_from_list = false;
-                self.dirac_slot_awaited = false;
-                false
+    /// tells it before. Until that report the list's slot for the current source is shown
+    /// whenever it differs: the slot told at the source change, or the old source's when the
+    /// list knew none, was then an old one, and a row naming a slot without a filter counts once
+    /// the filter loads. After the report none does, as the list may be older than the report.
+    fn take_kept_dirac_slot(&mut self, change: &StateChange) {
+        if matches!(change, StateChange::DiracActiveSlot(_)) {
+            let was_awaited = self.dirac_slot_awaited;
+            self.dirac_slot_from_list = false;
+            self.dirac_slot_awaited = false;
+            self.dirac_slot_query_due = None;
+            self.publish_dirac_slot_wait();
+            if was_awaited {
+                self.publish(Event::DiracSlotReported);
             }
-            StateChange::ZoneSource { .. } => {
-                self.dirac_slot_awaited |= source_changed;
-                source_changed
-            }
-            StateChange::DiracSlotOfSource { .. } => self.dirac_slot_awaited && slot_before != slot,
-            _ => false,
+            return;
+        }
+        if !self.dirac_slot_awaited {
+            return;
+        }
+        let (kept, active) = {
+            let snapshot = self.snapshot.borrow();
+            let state = &snapshot.state;
+            (state.kept_dirac_slot(), state.audio.dirac_active_slot)
         };
-        if let Some(slot) = slot.filter(|_| is_news) {
-            self.dirac_slot_from_list = true;
+        let Some(slot) = kept else {
+            return;
+        };
+        self.dirac_slot_from_list = true;
+        self.publish_dirac_slot_wait();
+        if active != Some(slot) {
             self.apply(StateChange::DiracActiveSlot(slot));
         }
+    }
+
+    /// The slot shown belongs to the source before; the list may know the new one's.
+    fn await_dirac_slot(&mut self, now: Instant) {
+        let kept = self.snapshot.borrow().state.kept_dirac_slot();
+        self.dirac_slot_from_list = kept.is_some();
+        self.dirac_slot_awaited = true;
+        self.dirac_slot_query_due = Some(now + DIRAC_SLOT_SETTLE);
+        self.publish_dirac_slot_wait();
+    }
+
+    /// Before the events that begin or end the wait go out, so a subscriber reading the snapshot
+    /// on them sees it begun or ended.
+    fn publish_dirac_slot_wait(&mut self) {
+        let model_answers = self
+            .encode_for_device(&Command::Query(QueryTarget::DiracSlot))
+            .is_ok();
+        let can_ask = self.startup != Startup::Commands && model_answers;
+        let awaited = self.dirac_slot_awaited && !self.dirac_slot_from_list && can_ask;
+        self.snapshot.send_if_modified(|snapshot| {
+            let changed = snapshot.dirac_slot_awaited != awaited;
+            snapshot.dirac_slot_awaited = awaited;
+            changed
+        });
     }
 
     /// The state is updated before the event goes out, so a subscriber that reads the
@@ -1311,11 +1389,13 @@ impl Actor {
         let mut changed = None;
         let mut derived_availability = None;
         let mut preset_switched = false;
+        let mut source_was_known = false;
         self.snapshot.send_if_modified(|snapshot| {
             if let StateChange::DeviceDetail(DeviceDetail::SpeakerPreset(_)) = change {
                 let details = &snapshot.state.device.details;
                 preset_switched = details.contains_key(&DeviceDetailKind::SpeakerPreset);
             }
+            source_was_known = snapshot.state.main.source.is_some();
             let availability_before = snapshot.state.audio.sound_detail_availability.clone();
             changed = snapshot.state.apply(change);
             // The sound mode decides Center Spread on its own; that change is published like
@@ -1340,6 +1420,7 @@ impl Actor {
             && television.connected == Some(false)
         {
             self.hdmi_page_outputs.remove(output);
+            self.hdmi_page_answers_for.remove(output);
             self.forget_television_fields(*output);
         }
         let input_channels_changed = matches!(changed, Changed::InputChannels(_));
@@ -1383,6 +1464,10 @@ impl Actor {
                     | Changed::DiracSlotFilterLoaded { .. }
                     | Changed::DiracSlotFilterType { .. }
             );
+        // The first report after connecting is no switch.
+        if main_source_changed && source_was_known {
+            self.await_dirac_slot(Instant::now());
+        }
         self.publish(Event::Changed(changed));
         if let Some(availability) = derived_availability {
             self.publish(Event::Changed(Changed::SoundDetailAvailability(
@@ -1642,17 +1727,21 @@ impl Actor {
             .into_iter()
             .filter(|(_, television)| television.connected == Some(true))
             .map(|(connected, _)| connected);
-        self.hdmi_page_outputs.extend(connected);
-        self.hdmi_page_outputs.insert(output);
+        self.hdmi_page_answers_for = connected.chain([output]).collect();
+        self.hdmi_page_outputs
+            .extend(self.hdmi_page_answers_for.iter().copied());
         let auxiliary = Arc::clone(&self.auxiliary);
         self.hdmi_page_read = Some(Box::pin(
             async move { auxiliary.read_hdmi_resolutions().await },
         ));
     }
 
+    /// An output the page lists nothing for shows no resolutions: a list from an earlier page
+    /// would describe the TV as it was then.
     fn on_hdmi_page(&mut self, lists: Result<ResolutionLists, Error>) {
         self.note_background_read(HttpService::WebControl, &lists);
-        let lists = match lists {
+        let answers_for = std::mem::take(&mut self.hdmi_page_answers_for);
+        let mut lists = match lists {
             Ok(lists) => lists,
             Err(error) => {
                 tracing::debug!(%error, "HDMI resolutions unavailable");
@@ -1663,7 +1752,8 @@ impl Actor {
                 return;
             }
         };
-        for (output, entries) in lists {
+        for output in answers_for {
+            let entries = lists.remove(&output).unwrap_or_default();
             self.set_hdmi_resolutions(output, entries);
         }
     }
@@ -2024,7 +2114,7 @@ impl Actor {
         }
     }
 
-    fn submit(&mut self, command: Command, asked_at: u64, reply: Reply) {
+    fn submit(&mut self, command: Command, asked_at: u64, loud: bool, reply: Reply) {
         if self.machine.state() != ConnectionState::Online {
             let error = Error::Connection(NOT_ONLINE.to_owned());
             return answer(vec![reply], &Err(error));
@@ -2037,7 +2127,7 @@ impl Actor {
         }
         self.switched_off.note(&command, asked_at);
         self.drop_pointless(&command);
-        self.enqueue(command, Priority::Application, vec![reply]);
+        self.enqueue_as_permitted(command, Priority::Application, vec![reply], loud);
     }
 
     /// The source requests of a zone about to be switched off and what waited for them; their
@@ -2051,10 +2141,24 @@ impl Actor {
         }
     }
 
-    fn enqueue(&mut self, command: Command, priority: Priority, mut replies: Vec<Reply>) -> u64 {
+    fn enqueue(&mut self, command: Command, priority: Priority, replies: Vec<Reply>) -> u64 {
+        self.enqueue_as_permitted(command, priority, replies, false)
+    }
+
+    fn enqueue_as_permitted(
+        &mut self,
+        command: Command,
+        priority: Priority,
+        mut replies: Vec<Reply>,
+        loud: bool,
+    ) -> u64 {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
-        let item = QueuedCommand { command, ticket };
+        let item = QueuedCommand {
+            command,
+            ticket,
+            loud,
+        };
         if let Some(replaced) = self.queue.push(item, priority) {
             // The replaced caller gets the result of the command that is actually sent.
             let earlier = self.queued_replies.remove(&replaced.ticket);
@@ -2131,6 +2235,13 @@ impl Actor {
         if self.dirac_list_due.take_if(|due| now >= *due).is_some() {
             self.read_unpushed(QueryTarget::DiracSlotsPerSource);
         }
+        if self
+            .dirac_slot_query_due
+            .take_if(|due| now >= *due)
+            .is_some()
+        {
+            self.ask_for_unknown_dirac_slot();
+        }
         let held_is_due = self
             .held_volume_limit
             .as_ref()
@@ -2173,6 +2284,10 @@ impl Actor {
             return;
         };
         let replies = self.queued_replies.remove(&item.ticket).unwrap_or_default();
+        if let Err(refusal) = self.check_quiet(&item, now) {
+            answer(replies, &Err(Error::QuietLimit(refusal)));
+            return self.on_resolved(resolved(item.ticket, false), now);
+        }
         let line = match self.encode_for_device(&item.command) {
             Ok(line) => line,
             Err(error) => {
@@ -2184,7 +2299,7 @@ impl Actor {
         let is_reported = self.is_reported(&item.command, &rule);
         let may_still_move = matches!(&rule, ConfirmationRule::Exact(expected)
             if self.confirmations.may_move_besides(expected, now)
-                || self.is_dirac_slot_from_list(expected));
+                || self.is_dirac_slot_unreported(expected));
         if is_reported && !may_still_move {
             let confirmation = Confirmation {
                 line,
@@ -2194,9 +2309,9 @@ impl Actor {
             answer(replies, &Ok(confirmation));
             return self.on_resolved(resolved(item.ticket, true), now);
         }
-        let deadline = confirm_deadline(&item.command);
+        let command = item.command.clone();
         self.confirmations
-            .expect(item.ticket, line.clone(), rule, now, deadline, replies);
+            .expect(item.ticket, line.clone(), command, now, replies);
         let Some(writer) = self.writer.as_mut() else {
             return;
         };
@@ -2221,8 +2336,32 @@ impl Actor {
         }
     }
 
-    fn is_dirac_slot_from_list(&self, expected: &StateChange) -> bool {
-        self.dirac_slot_from_list && matches!(expected, StateChange::DiracActiveSlot(_))
+    /// The last check before a volume change goes out, against the state it would start from
+    /// now: callers check when asking, but a recall or the remote may have moved the volume
+    /// while the command waited. While a recall or a switched-on zone may still bring another
+    /// volume, a step up has no known start.
+    fn check_quiet(&self, item: &QueuedCommand, now: Instant) -> Result<(), QuietRefusal> {
+        if let Command::SetVolume { volume, .. } = item.command {
+            check_volume(volume.decibels(), item.loud)?;
+        }
+        let state = &self.snapshot.borrow().state;
+        check_step(&item.command, item.loud, state)?;
+        let Command::StepVolume { zone, up: true } = item.command else {
+            return Ok(());
+        };
+        let moving = zone_volume(state, zone).is_some_and(|volume| {
+            let change = StateChange::ZoneVolume { zone, volume };
+            self.confirmations.may_move_besides(&change, now)
+        });
+        if moving && !item.loud {
+            return Err(QuietRefusal::UnknownVolume);
+        }
+        Ok(())
+    }
+
+    /// The slot shown then comes from the list or still from an earlier source.
+    fn is_dirac_slot_unreported(&self, expected: &StateChange) -> bool {
+        self.dirac_slot_awaited && matches!(expected, StateChange::DiracActiveSlot(_))
     }
 
     /// Follows a set of the value already reported, sent because that value may still move, with
@@ -2316,6 +2455,7 @@ impl Actor {
         self.cancel_speaker_map_read();
         self.hdmi_page_read = None;
         self.hdmi_page_outputs.clear();
+        self.hdmi_page_answers_for.clear();
         self.hdmi_patience.clear();
         self.web_control_patience = Patience::default();
         self.app_command_patience = Patience::default();
@@ -2329,6 +2469,8 @@ impl Actor {
         self.dirac_list_due = None;
         self.dirac_slot_from_list = false;
         self.dirac_slot_awaited = false;
+        self.dirac_slot_query_due = None;
+        self.publish_dirac_slot_wait();
         self.hdmi_reads = HdmiReads::default();
         self.synchronisation = None;
         self.device_info_retry_at = None;

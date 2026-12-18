@@ -37,6 +37,7 @@ use super::pending::{
     SWITCH_PENDING_TIMEOUT_SECONDS,
 };
 use super::progress::ProgressAnchor;
+use super::queue::queue_content_revision;
 use super::remote::{RemoteAvailability, availability, sends_to_the_menu};
 use super::setup_overview::{OverviewSection, SetupOverview};
 use super::sources::SourcesView;
@@ -249,6 +250,15 @@ impl KnownIdentity {
     }
 }
 
+/// A history with the identity of the receiver it was made on, handed from one model to the one
+/// that replaces it after a restart: a new model knows no identity, and would take another
+/// receiver answering first for the one the history belongs to.
+#[derive(Debug)]
+pub struct ReceiverHistory {
+    history: History,
+    identity: KnownIdentity,
+}
+
 /// The device info and Telnet's `VIALL` block both tell the MAC address, not necessarily with the
 /// same separators or case.
 fn same_identifier(one: &str, other: &str) -> bool {
@@ -386,6 +396,10 @@ pub struct DeviceModel {
     /// `may_still_move`.
     own_switches: BTreeMap<ControlId, AwaitedReport<Option<Reported>>>,
     source_follow_up: Option<SourceFollowUp>,
+    /// The core's mark `Snapshot::dirac_slot_awaited`: the speaker setup a write would land in
+    /// is unknown. Unlike `source_follow_up` without a time limit, as the shown values may still
+    /// be the old slot's whenever the new one arrives.
+    new_dirac_slot_awaited: bool,
     known_identity: KnownIdentity,
     notice: Option<Notice>,
     progress_anchor: Option<ProgressAnchor>,
@@ -448,6 +462,7 @@ impl DeviceModel {
             sent_volumes: BTreeMap::new(),
             own_switches: BTreeMap::new(),
             source_follow_up: None,
+            new_dirac_slot_awaited: false,
             known_identity: KnownIdentity::default(),
             notice: None,
             progress_anchor: None,
@@ -488,6 +503,7 @@ impl DeviceModel {
         self.set_connection(snapshot.connection);
         self.note_identity();
         self.note_source_change(source_before.as_ref());
+        self.follow_dirac_slot_wait(snapshot.dirac_slot_awaited);
         self.fill_awaited_afters();
         self.file_awaited_moves();
         self.end_reported_volumes();
@@ -506,6 +522,7 @@ impl DeviceModel {
             let slot_known = self.dirac_slot().is_some();
             self.note_speaker_setup_switch(slot_known);
             self.own_switches.remove(&ControlId::Dirac);
+            self.new_dirac_slot_awaited = false;
         }
         // Before the state is read again: that may already hold a later source change.
         if let Event::Changed(Changed::DiracActiveSlot(_)) = event
@@ -532,6 +549,7 @@ impl DeviceModel {
                 self.resync(snapshot());
                 self.hdmi_periodic.result_arrived();
             }
+            Event::DiracSlotReported => self.note_dirac_slot_reported(),
             Event::Connection(connection) => self.set_connection(*connection),
             Event::SpeakerMapExpected(expected) => self.speaker_map_expected = *expected,
             Event::UnrecognisedLine(_) => {}
@@ -548,6 +566,7 @@ impl DeviceModel {
         self.sent_volumes.clear();
         self.own_switches.clear();
         self.source_follow_up = None;
+        self.new_dirac_slot_awaited = false;
         self.progress_anchor = None;
     }
 
@@ -565,8 +584,10 @@ impl DeviceModel {
         if back_online && self.input_setup.is_some() {
             self.input_setup_reread = true;
         }
-        // A notice answers a request of the lost connection; the controls are live again.
-        if back_online {
+        // A notice answers a request of the lost connection; the controls are live again. The
+        // note on a cleared history tells what this connection found, so it stays.
+        let tells_cleared_history = self.notice == Some(Notice::OtherReceiver);
+        if back_online && !tells_cleared_history {
             self.notice = None;
         }
         self.connection = connection;
@@ -604,6 +625,35 @@ impl DeviceModel {
         }
     }
 
+    /// Only the core knows whether it can still ask for the new source's slot, so its mark is
+    /// taken as it is. A wait that ends without a report of its own, by a list row naming the
+    /// slot shown, still loads another speaker setup, which is read again.
+    fn follow_dirac_slot_wait(&mut self, awaited: bool) {
+        let ended = self.new_dirac_slot_awaited && !awaited;
+        self.new_dirac_slot_awaited = awaited;
+        if ended {
+            self.note_speaker_setup_switch(true);
+        }
+    }
+
+    /// The receiver's report of a slot equal to the one shown publishes no change; the setup read
+    /// during the wait may still be the one before the source change.
+    fn note_dirac_slot_reported(&mut self) {
+        if let Some(follow_up) = &mut self.source_follow_up {
+            follow_up.dirac_reported = true;
+        }
+        if self.new_dirac_slot_awaited {
+            self.new_dirac_slot_awaited = false;
+            self.note_speaker_setup_switch(true);
+        }
+    }
+
+    /// Whether the slot shown is the one the receiver's list names for the current source.
+    fn shows_kept_dirac_slot(&self) -> bool {
+        let kept = self.state.kept_dirac_slot();
+        kept.is_some() && kept == self.state.audio.dirac_active_slot
+    }
+
     /// A preset or Dirac slot switch loads another speaker configuration, so a setup read before
     /// (its present speakers and unit come from the Web Control page) is read again, and no undo
     /// compares against it any more. The first report after connecting, of a value not
@@ -619,11 +669,13 @@ impl DeviceModel {
     }
 
     /// Whether a speaker preset or Dirac slot switch was sent and the receiver has not reported
-    /// it since; speaker setup changes are held meanwhile.
+    /// it since, or the main zone's new source may still bring its Dirac slot; speaker setup
+    /// changes are held meanwhile.
     pub fn speaker_setup_switching(&self) -> bool {
-        SPEAKER_SETUP_SWITCHES
-            .iter()
-            .any(|control| self.own_switches.contains_key(control))
+        self.new_dirac_slot_awaited
+            || SPEAKER_SETUP_SWITCHES
+                .iter()
+                .any(|control| self.own_switches.contains_key(control))
     }
 
     /// Whether speaker setup value `key` waits for a preset or Dirac slot switch: until the
@@ -655,8 +707,7 @@ impl DeviceModel {
     /// Whether the slot shown is the new source's: reported, or the one the receiver's list names
     /// for it.
     fn dirac_slot_arrived(&self, follow_up: SourceFollowUp) -> bool {
-        let kept = self.state.kept_dirac_slot();
-        follow_up.dirac_reported || (kept.is_some() && kept == self.state.audio.dirac_active_slot)
+        follow_up.dirac_reported || self.shows_kept_dirac_slot()
     }
 
     /// Whether a Dirac choice has to wait: each source keeps its own slot, and the source may be
@@ -823,8 +874,8 @@ impl DeviceModel {
     }
 
     /// Whether the speaker setup must be read again: it was read before and a reconnect emptied
-    /// the state or the speaker preset was switched. Answered once; seen while handling events,
-    /// so also with the window minimised.
+    /// the state or the speaker preset or Dirac slot was switched. Answered once; seen while
+    /// handling events, so also with the window minimised.
     pub fn take_speaker_setup_reread(&mut self) -> bool {
         std::mem::take(&mut self.speaker_setup_reread)
     }
@@ -1189,13 +1240,16 @@ impl DeviceModel {
     /// The history, for the model that replaces this one for the same receiver after a restart.
     /// Batches still collecting are listed as they are, and what an undo under way has not set
     /// back opens its entry again: the rest leaves with this model's pending requests.
-    pub fn take_history(&mut self) -> History {
+    pub fn take_history(&mut self) -> ReceiverHistory {
         for run in std::mem::take(&mut self.undo_runs) {
             self.end_undo(run, false);
         }
         let mut history = std::mem::take(&mut self.history);
         history.close_all_batches();
-        history
+        ReceiverHistory {
+            history,
+            identity: std::mem::take(&mut self.known_identity),
+        }
     }
 
     /// What Ctrl+Z takes back now; nothing while a change that can be taken back is still
@@ -1248,9 +1302,12 @@ impl DeviceModel {
         }
     }
 
-    /// Continues the history of the model this one replaces for the same receiver.
-    pub fn continue_history(&mut self, history: History) {
-        self.history = history;
+    /// Continues the history of the model this one replaces for the same receiver; another
+    /// receiver answering at the address drops it as on a reconnect.
+    pub fn continue_history(&mut self, carried: ReceiverHistory) {
+        self.history = carried.history;
+        self.known_identity = carried.identity;
+        self.note_identity();
     }
 
     /// No further change joins the batch token; its entry is listed once the changes sent so
@@ -1375,6 +1432,9 @@ impl DeviceModel {
         clock: &str,
         loud: bool,
     ) -> Option<Outcome> {
+        if !self.history.is_live(entry) {
+            return None;
+        }
         let mut left = VecDeque::from(actions);
         let Some(first) = left.pop_front() else {
             self.history.mark_undone(entry);
@@ -1630,7 +1690,7 @@ impl DeviceModel {
             return Outcome::Queue {
                 command: command.clone(),
                 request,
-                seen_revision: self.queue_revision(),
+                seen_revision: queue_content_revision(self),
             };
         }
         if *action == Action::ExtendQueue {
@@ -1818,8 +1878,11 @@ impl DeviceModel {
         let deferred = self.deferred_volumes.remove(&zone);
         match to_command(&action, self, loud) {
             Ok(command) => {
-                let request_id = self.pending.register(action.control(), now);
-                self.note_sent(&action, request_id, now + PENDING_TIMEOUT_SECONDS);
+                let timeout = self.pending_timeout(&command);
+                let request_id = self
+                    .pending
+                    .register_with_timeout(action.control(), now, timeout);
+                self.note_sent(&action, request_id, now + timeout);
                 // The before is read now; the history keeps the first of a drag.
                 if let Some((origin, clock)) = deferred {
                     let value_moves = self.may_still_move(&group_key(&action));
@@ -2022,12 +2085,13 @@ impl DeviceModel {
         let key = change.key;
         let before = change.before.clone();
         change.after = self.after_of(&change);
-        let reversible = !matches!(change.restore, Restore::NotReversible(_));
-        let awaits_report = reversible && change.after.is_none();
+        let is_action = matches!(change.restore, Restore::NotReversible(_));
+        let is_blocked = matches!(change.restore, Restore::Blocked(_));
+        let awaits_report = !is_action && !is_blocked && change.after.is_none();
         let kind = match origin {
             Origin::Undo(of) => EntryKind::Undo { of },
-            Origin::Click | Origin::Batch(_) if reversible => EntryKind::Change,
-            Origin::Click | Origin::Batch(_) => EntryKind::Action,
+            Origin::Click | Origin::Batch(_) if is_action => EntryKind::Action,
+            Origin::Click | Origin::Batch(_) => EntryKind::Change,
         };
         let batch = match origin {
             Origin::Batch(token) => self.history_batches.get(&token).copied(),
@@ -2529,7 +2593,8 @@ fn ends_connection(event: &Event) -> bool {
         Event::Changed(_)
         | Event::UnrecognisedLine(_)
         | Event::SpeakerMapExpected(_)
-        | Event::HdmiRead => false,
+        | Event::HdmiRead
+        | Event::DiracSlotReported => false,
     }
 }
 
@@ -2616,6 +2681,7 @@ mod tests {
             capabilities: Some(capabilities(zones)),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         }
     }
 
@@ -2702,6 +2768,7 @@ mod tests {
                 capabilities: Some(capabilities(2)),
                 speaker_map_expected: false,
                 hdmi_read: Default::default(),
+                dirac_slot_awaited: false,
             });
             let shown = model.shown_progress(13.0).expect("progress");
             assert_eq!(
@@ -3116,6 +3183,7 @@ mod tests {
         snapshot.state = model.state.clone();
         let playback = HeosPlayback {
             queue_revision: revision,
+            queue_content_revision: revision,
             ..HeosPlayback::default()
         };
         snapshot.state.playback = Some(playback.clone());
@@ -3327,6 +3395,31 @@ mod tests {
             let outcome = model.submit(&Action::Queue(command), Origin::Click, 0.0, CLOCK, false);
             assert!(matches!(outcome, Outcome::Dropped), "{outcome:?}");
         }
+    }
+
+    /// The queue as the user saw it is the one before further pages were read: those pages move
+    /// no title, and the receiver checks a queue edit against the queue it names.
+    #[test]
+    fn a_queue_edit_names_the_queue_before_further_pages_were_read() {
+        const READ: u64 = 3;
+        const PAGE_APPENDED: u64 = 5;
+        let mut model = online_model();
+        let mut snapshot = snapshot(ConnectionState::Online, 2);
+        let playback = HeosPlayback {
+            queue_revision: PAGE_APPENDED,
+            queue_content_revision: READ,
+            ..HeosPlayback::default()
+        };
+        snapshot.state.playback = Some(playback.clone());
+        model.apply(&Event::Changed(Changed::Playback(Some(playback))), || {
+            snapshot
+        });
+        let action = Action::Queue(QueueCommand::Clear);
+        let outcome = model.submit(&action, Origin::Click, 0.0, CLOCK, false);
+        let Outcome::Queue { seen_revision, .. } = outcome else {
+            panic!("expected a queue edit, got {outcome:?}");
+        };
+        assert_eq!(seen_revision, READ);
     }
 
     #[test]
@@ -4167,6 +4260,37 @@ mod tests {
         send(&mut model, &set_main_volume(-40.0), 1.5);
         model.tick(1.5 + PENDING_TIMEOUT_SECONDS, false);
         assert!(is_pending(&model, volume));
+    }
+
+    /// The second value of a drag goes out once the throttle lets it, behind the same queued
+    /// recall as an immediate one; given up after the plain timeout, its late echo was shown as
+    /// not confirmed and left the history.
+    #[test]
+    fn a_late_drag_volume_behind_a_queued_quick_select_outlasts_the_plain_timeout() {
+        let mut model = online_model();
+        let first_recall = send(&mut model, &Action::QuickSelect(1), 1.0);
+        model.on_result(first_recall, Ok(()));
+        let source = send(&mut model, &Action::Source("TUNER".to_owned()), 1.2);
+        let second_recall = send(&mut model, &Action::QuickSelect(2), 1.4);
+        let first_volume = send(&mut model, &set_main_volume(-40.0), 1.5);
+        let dragged = model.submit(&set_main_volume(-39.0), Origin::Click, 1.52, CLOCK, false);
+        assert!(matches!(dragged, Outcome::Deferred));
+        let flushed_at = model.next_deadline().expect("throttle deadline");
+        let due = model.tick(flushed_at, false);
+        let [(late, _)] = due[..] else {
+            panic!("expected the dragged volume: {due:?}");
+        };
+        for answered in [source, second_recall, first_volume] {
+            model.on_result(answered, Ok(()));
+        }
+        model.tick(flushed_at + PENDING_TIMEOUT_SECONDS, false);
+        assert!(model.pending().is_in_flight(late));
+        assert_eq!(model.notice(), None);
+        let filed_before = entries(&model).len();
+        model.state.main.volume = Some(volume(-39.0));
+        model.on_result(late, Ok(()));
+        assert_eq!(model.notice(), None);
+        assert!(entries(&model).len() > filed_before);
     }
 
     /// The core asks about a source without an echo, so it may take longer than the plain timeout.
@@ -5053,6 +5177,39 @@ mod tests {
         assert_eq!(model.notice(), None);
     }
 
+    /// The undo question for a change on one receiver was still open when another answered at the
+    /// address with the same value; confirming it sent the first receiver's undo to the second.
+    #[test]
+    fn an_undo_confirmed_after_another_receiver_answered_sends_nothing() {
+        let mut model =
+            DeviceModel::from_snapshot("Living room", identified(Some(RECEIVER_MAC), None));
+        let entry = muted_entry(&mut model);
+        let decided = model.undo_decided(entry);
+        let mut other_receiver = identified(Some(OTHER_MAC), None);
+        other_receiver.state.main.muted = Some(true);
+        model.apply(&Event::StateReset, || other_receiver);
+
+        let outcome = model.start_undo(entry, vec![unmute()], decided, 5.0, CLOCK, false);
+
+        assert!(outcome.is_none(), "{outcome:?}");
+        assert!(!model.pending().is_pending(ControlId::Mute(Zone::Main)));
+    }
+
+    /// The note why the history is empty went with the next step of the same connection.
+    #[test]
+    fn the_other_receiver_note_outlives_the_end_of_syncing() {
+        let mut model =
+            DeviceModel::from_snapshot("Living room", identified(Some(RECEIVER_MAC), None));
+        muted_entry(&mut model);
+        let mut syncing_other = identified(Some(OTHER_MAC), None);
+        syncing_other.connection = ConnectionState::Synchronising;
+        model.apply(&Event::StateReset, || syncing_other);
+        model.apply(&Event::Connection(ConnectionState::Online), || {
+            unreachable!("connection events carry no state")
+        });
+        assert_eq!(model.notice_text(), Some(Text::NoticeOtherReceiver));
+    }
+
     fn start(model: &mut DeviceModel, entry: u64, actions: Vec<Action>) -> RequestId {
         match model.start_undo(entry, actions, DecidedValues::default(), 5.0, CLOCK, false) {
             Some(Outcome::Send(_, request)) => request,
@@ -5617,7 +5774,12 @@ mod tests {
         let preset = Some(denon_core::SpeakerPreset::One);
         let mut model = online_model();
         let entry = speaker_change_on(&mut model, preset, before, after);
-        read_speaker_setup(&mut model, speaker_read_in(denon_core::DistanceUnit::Feet));
+        read_speaker_setup(
+            &mut model,
+            speaker_read_in(denon_core::DistanceUnit::Feet(
+                denon_core::FeetRatio::TrueFoot,
+            )),
+        );
         assert_other_speaker_setup(&model, entry, "feet now");
 
         let mut model = online_model();
@@ -6505,6 +6667,7 @@ mod tests {
             capabilities: model.capabilities.clone(),
             speaker_map_expected: false,
             hdmi_read: Default::default(),
+            dirac_slot_awaited: false,
         });
     }
 
@@ -7513,7 +7676,7 @@ mod tests {
     }
 
     /// A receiver online on TV with slot 2, whose source then changes to Blu-ray: by this app's
-    /// own command or by the remote control.
+    /// own command or by the remote control. The core has no slot for it yet and asks.
     fn source_changed(own_command: bool) -> DeviceModel {
         let mut model = online_model();
         model.state.main.source = tv();
@@ -7523,7 +7686,11 @@ mod tests {
             let request = send(&mut model, &Action::Source("BD".to_owned()), 1.0);
             model.on_result(request, Ok(()));
         }
-        report_source(&mut model, blu_ray());
+        let mut now = snapshot(ConnectionState::Online, 2);
+        now.state = model.state.clone();
+        now.state.main.source = blu_ray();
+        now.dirac_slot_awaited = true;
+        model.resync(now);
         model.tick(2.0, false);
         model
     }
@@ -8066,6 +8233,99 @@ mod tests {
         }
     }
 
+    /// Without a list row for the new source the slot shown stayed the old source's after the
+    /// source window, and a level built from the shown value went to the new source's filter.
+    #[test]
+    fn a_speaker_level_waits_for_the_new_sources_dirac_slot() {
+        for [_, after, _] in speaker_setup_changes() {
+            for own_command in [true, false] {
+                let case = format!("{after:?}, own command: {own_command}");
+                let mut model = source_changed(own_command);
+                read_speaker_setup(&mut model, speaker_read());
+                let window_over = 2.0 + SOURCE_FOLLOW_UP_SECONDS;
+                model.tick(window_over, false);
+                let early = model.submit(&after, Origin::Click, window_over, CLOCK, false);
+                assert_eq!(early, Outcome::Dropped, "{case}");
+                report_dirac_slot(&mut model, Some(1));
+                assert!(model.take_speaker_setup_reread(), "{case}");
+                let later = model.submit(&after, Origin::Click, window_over + 0.1, CLOCK, false);
+                assert!(matches!(later, Outcome::Send(..)), "{case}: {later:?}");
+            }
+        }
+    }
+
+    /// The new connection reads the slot anew, so the wait must not outlive the lost one.
+    #[test]
+    fn a_lost_connection_ends_the_wait_for_the_new_sources_dirac_slot() {
+        let level = Action::SpeakerLevel {
+            channel: denon_core::KnownChannel::Center,
+            decibels: -1.0,
+        };
+        let mut model = source_changed(false);
+        assert!(model.speaker_setup_switching());
+        let lost = Event::Connection(ConnectionState::Disconnected);
+        model.apply(&lost, || unreachable!("connection events carry no state"));
+        assert!(!model.speaker_setup_switching());
+        model.apply(&Event::Connection(ConnectionState::Online), || {
+            unreachable!("connection events carry no state")
+        });
+        let sent = model.submit(&level, Origin::Click, 3.0, CLOCK, false);
+        assert!(matches!(sent, Outcome::Send(..)), "{sent:?}");
+    }
+
+    /// The receiver answered the core's question with the slot shown, which publishes no change;
+    /// speaker editing stayed locked until the next connection.
+    #[test]
+    fn a_reported_unchanged_dirac_slot_frees_speaker_editing() {
+        let mut model = source_changed(false);
+        read_speaker_setup(&mut model, speaker_read());
+        assert!(model.speaker_setup_switching());
+        model.apply(&Event::DiracSlotReported, no_snapshot);
+        assert!(!model.speaker_setup_switching());
+        assert!(!model.dirac_waits());
+        assert!(model.take_speaker_setup_reread());
+    }
+
+    /// Before the device info read the core can ask neither for the slot nor for the list, so a
+    /// wait taken from the reported slot alone held speaker editing until the next connection.
+    #[test]
+    fn a_source_change_before_the_device_info_locks_no_speaker_editing() {
+        let mut unknown_model = snapshot(ConnectionState::Online, 2);
+        unknown_model.capabilities = None;
+        unknown_model.state.main.source = tv();
+        unknown_model.state.audio.dirac_active_slot = Some(Some(2));
+        let mut model = DeviceModel::from_snapshot("Living room", unknown_model.clone());
+        model.tick(1.0, false);
+        unknown_model.state.main.source = blu_ray();
+        model.resync(unknown_model);
+        assert!(!model.speaker_setup_switching());
+    }
+
+    /// After missed events the snapshot showed the new source, yet the core had its slot already
+    /// and asked for nothing more: a wait derived again held speaker editing until reconnecting.
+    #[test]
+    fn a_resync_after_missed_events_takes_no_dirac_wait_the_core_ended() {
+        let mut model = online_model();
+        model.state.main.source = tv();
+        model.state.audio.dirac_active_slot = Some(Some(2));
+        model.tick(1.0, false);
+        report_source(&mut model, blu_ray());
+        assert!(!model.speaker_setup_switching());
+    }
+
+    /// A list row naming the slot shown ends the core's wait without any report; the new
+    /// source's setup is still another one than the setup read before.
+    #[test]
+    fn a_dirac_wait_ended_by_the_list_reads_the_speaker_setup_again() {
+        let mut model = source_changed(false);
+        read_speaker_setup(&mut model, speaker_read());
+        let mut now = snapshot(ConnectionState::Online, 2);
+        now.state = model.state.clone();
+        model.resync(now);
+        assert!(!model.speaker_setup_switching());
+        assert!(model.take_speaker_setup_reread());
+    }
+
     /// A speaker setup read started while the app's own Dirac slot switch was on its way may
     /// hold the slot before.
     #[test]
@@ -8115,8 +8375,8 @@ mod tests {
         let request = start(&mut model, entry, inputs_set_to(0, &INPUTS_APPLIED));
         set_level(&mut model, INPUTS_APPLIED[0], 0);
         model.on_result(request, Ok(()));
-        let history = model.take_history();
-        let entry = history.entry(entry).expect("the apply");
+        let carried = model.take_history();
+        let entry = carried.history.entry(entry).expect("the apply");
         assert!(!entry.undone, "two of three values never went back");
         assert_eq!(entry.changes.len(), 2);
     }

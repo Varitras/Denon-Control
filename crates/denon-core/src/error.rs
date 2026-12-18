@@ -1,6 +1,8 @@
 use denon_protocol::ProtocolError;
 use thiserror::Error;
 
+use crate::volume_guard::QuietRefusal;
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum Error {
     #[error("connection failed: {0}")]
@@ -34,6 +36,10 @@ pub enum Error {
     /// A later command made this one pointless while it still waited; nothing was sent.
     #[error("not sent: switched off before its turn came")]
     Superseded,
+    /// The volume change would pass the quiet limit without the caller's loud permission, judged
+    /// when its turn came; nothing was sent.
+    #[error("refused by the quiet volume limit: {0:?}")]
+    QuietLimit(QuietRefusal),
     #[error("unreadable value: {raw:?}")]
     Unreadable { raw: String },
     #[error("malformed payload: {0}")]

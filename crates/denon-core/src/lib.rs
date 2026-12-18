@@ -46,7 +46,7 @@ pub use denon_protocol::{
     Command, Connector, ConnectorKind, CrossoverGroup, CrossoverSetting, DELAY_TIME_MILLISECONDS,
     DIRAC_SLOTS, DeviceDetail, DeviceDetailKind, DeviceIdentifier, DeviceServices, DeviceSettings,
     DimmerLevel, DiracChannel, DiracSlot, DiracSlotState, DistanceUnit, DynamicCompression,
-    DynamicVolumeLevel, EFFECT_LEVEL_DECIBELS, EcoMode, FrameRate, FrontSpeakers,
+    DynamicVolumeLevel, EFFECT_LEVEL_DECIBELS, EcoMode, FeetRatio, FrameRate, FrontSpeakers,
     HDMI_SETTING_SOURCES, HdcpSetting, HdmiAudioOutput, HdmiMonitor, HdmiOutput, HdmiSignal,
     HdmiSignalField, HdmiState, HdmiTelevision, HdmiTelevisionField, HeosPlayback, HeosPlayer,
     HistoryKind, IMAX_HIGH_PASS_HERTZ, IMAX_LOW_PASS_HERTZ, Identity, ImaxAudio, ImaxMode,
@@ -69,7 +69,7 @@ pub use denon_protocol::{
     UNRECOGNISED_LINE_CAPACITY, VideoProcessing, Volume, VolumeDisplay, XmlElement,
     ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2AutoStandby, Zone2Channel,
     Zone2Channels, Zone2HdmiAudio, Zone2Setting, Zone2SettingKind, Zone2Settings, ZoneState,
-    is_directly_settable, menu_sound_mode,
+    is_directly_settable, menu_sound_mode, offered_crossover_hertz,
 };
 #[cfg(feature = "test-support")]
 pub use devices::discover_via_heos_with_port;

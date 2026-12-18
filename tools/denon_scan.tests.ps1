@@ -124,6 +124,22 @@ $telnetEntry = [ordered]@{ part = 'telnet'; request = 'x'; lines = @('NSFRN Synt
 $telnetOut = (Protect-Entries @($telnetEntry) '')[0].lines
 Assert-True (($telnetOut -join '|') -eq "NSFRN $Redacted|SSFUNSAT/CBL $Redacted|PCDLSSL1NAMESP1 $Redacted|SSTIZ $Redacted|SSFUNBD|MV44|SSINFFRMDTS 3.90.50.82") "Telnet names are redacted, codes stay: $($telnetOut -join '|')"
 
+# Dirac slot names come in two forms, padded, and may arrive while another
+# query waits; a zone or slot name shown elsewhere goes there too, even when
+# the Dirac page did not answer.
+$padding = ' ' * 40
+$telnetNames = @(
+    [ordered]@{ part = 'telnet'; request = 'MS?'; lines = @('MSSTEREO', "OPDLSSL1NAME Qzv7$padding", 'OPDLSSL1IMP ON', 'OPDLSSL1TYP ART', 'OPDLSSL2NAMEQzv8 Room', 'OPDLSSL3NAME') },
+    [ordered]@{ part = 'telnet'; request = 'PCDLSSL1NAMESP1 ?'; lines = @("PCDLSSL1NAMESP1 Qzv7$padding", "PCDLSSL2NAMESP2 Qzv9 Hall$padding") },
+    [ordered]@{ part = 'telnet'; request = 'Z2NAME ?'; lines = @('Z2NAME Synthetic Patio', "Z3NAME Qzv6 Den$padding") },
+    [ordered]@{ part = 'http'; request = '/x'; answer = '<Info><Text>Qzv7</Text><Text>Qzv8 Room</Text><Text>Qzv9 Hall   </Text><Zone>Synthetic Patio</Zone><Zone>Qzv6 Den</Zone></Info>' },
+    [ordered]@{ part = 'dirac'; request = '/api/list-slots'; status = 'no answer'; answer = 'No connection could be made.' }
+)
+$telnetNamesOut = Protect-Entries $telnetNames ''
+$telnetNamesText = ConvertTo-JsonText $telnetNamesOut
+Assert-True (-not $telnetNamesText.Contains('Qzv') -and -not $telnetNamesText.Contains('Synthetic')) "Dirac slot and zone names from Telnet are redacted everywhere: $telnetNamesText"
+Assert-True (($telnetNamesOut[0].lines -join '|') -eq "MSSTEREO|OPDLSSL1NAME $Redacted|OPDLSSL1IMP ON|OPDLSSL1TYP ART|OPDLSSL2NAME $Redacted|OPDLSSL3NAME") "a Dirac slot keeps its number, filter state and type: $($telnetNamesOut[0].lines -join '|')"
+
 $heosPlayer = Protect-One '{"payload": [{"name": "Synthetic Lounge", "pid": 12, "model": "AVR-X9999H", "ip": "192.168.7.21", "serial": "XYZ12"}]}' 'heos' 'player/get_players'
 Assert-True (-not $heosPlayer.Contains('Synthetic') -and -not $heosPlayer.Contains('XYZ12') -and $heosPlayer.Contains('AVR-X9999H')) "HEOS player name and serial are redacted, the model stays: $heosPlayer"
 $heosSources = Protect-One '{"payload": [{"name": "Spotify", "service_username": "someone"}]}' 'heos' 'browse/get_music_sources'
@@ -158,6 +174,22 @@ foreach ($default in @('Blu-ray', '>Game<', 'AUX1', 'ZONE2Setup', 'MAIN ZONE')) 
     Assert-True ($renamedText.Contains($default)) "the default name '$default' stays: $renamedText"
 }
 
+# The newer server may answer the rename page with 500: lists that show
+# source names must not need it to hide a given name.
+$passThroughOnly = Protect-One '<HDMISetup><PassThroughSource display="2"><Source>7</Source><List><HDMI1>Synthetic Box</HDMI1></List></PassThroughSource></HDMISetup>' 'video' '3'
+Assert-True (-not $passThroughOnly.Contains('Synthetic') -and $passThroughOnly.Contains('<Source>7</Source>')) "a pass-through source name without the rename page is redacted: $passThroughOnly"
+$passThroughAttributes = Protect-One '<HDMISetup><PassThroughSource display="2"><List><HDMI1 display="2">Synthetic Box</HDMI1></List></PassThroughSource></HDMISetup>' 'video' '3'
+Assert-True (-not $passThroughAttributes.Contains('Synthetic') -and $passThroughAttributes.Contains('<HDMI1 display="2">')) "a pass-through entry with attributes is redacted too: $passThroughAttributes"
+$shortcutOnly = Protect-One '<Device_Info><Shortcut><Category>4</Category><DispName>Synthetic Box</DispName><FuncName>CBL/SAT</FuncName></Shortcut><Shortcut><Category>3</Category><DispName>Quick Select 1</DispName><FuncName>Quick Select1</FuncName></Shortcut></Device_Info>' 'http' '/goform/Deviceinfo.xml'
+Assert-True (-not $shortcutOnly.Contains('Synthetic') -and $shortcutOnly.Contains('Quick Select 1')) "a shortcut's given name without the rename page is redacted, its own name stays: $shortcutOnly"
+$renameCommandOnly = @(
+    [ordered]@{ part = 'AppCommand'; request = 'GetRenameSource'; answer = '<rx><cmd><functionrename><list><name>CBL/SAT</name><rename>Synthetic Box   </rename></list><list><name>CD</name><rename>CD              </rename></list></functionrename></cmd></rx>' },
+    [ordered]@{ part = 'http'; request = '/goform/formMainZone_MainZoneXmlStatusLite.xml'; answer = '<item><InputFuncSelect><value>Synthetic Box</value></InputFuncSelect></item>' },
+    [ordered]@{ part = 'telnet'; request = 'SSINFINA ?'; lines = @('SSINFINA Synthetic Box') }
+)
+$renameCommandText = ConvertTo-JsonText (Protect-Entries $renameCommandOnly '')
+Assert-True (-not $renameCommandText.Contains('Synthetic')) "a name given in the app's rename list is redacted everywhere: $renameCommandText"
+
 # HEOS numbers each player for good: the same number in two shared files
 # would link them. Each file gets its own numbering, the same player the
 # same placeholder throughout it.
@@ -175,6 +207,27 @@ if (-not $firstPlayer) { $firstPlayer = "no placeholder" }
 Assert-True (([regex]::Matches($playersText, [regex]::Escape($firstPlayer))).Count -eq 3) "one player keeps one placeholder in requests, messages and answers: $playersText"
 Assert-True ($playersText.Contains('level=30')) "the rest of a HEOS message stays: $playersText"
 
+# An id is replaced only where it stands as a pid or gid: the same number may
+# be a volume, a music service, an offset or a part of a version.
+$idCollisions = @(
+    [ordered]@{ part = 'heos'; request = 'player/get_players'; answer = '{"payload": [{"name": "A", "pid": 5, "gid": -7, "version": "3.34.5"}, {"name": "B", "pid": 1234567890123}]}' },
+    [ordered]@{ part = 'heos'; request = 'player/get_volume?pid=5'; answer = '{"heos": {"command": "player/get_volume", "message": "pid=5&level=5"}}' },
+    [ordered]@{ part = 'heos'; request = 'group/get_groups'; answer = '{"payload": [{"gid": "-7", "players": [{"pid": "5"}, {"pid": "1234567890123"}], "offset": -7, "duration": 1234567890123}]}' },
+    [ordered]@{ part = 'heos'; request = 'browse/get_music_sources'; answer = '{"payload": [{"name": "Spotify", "sid": 5, "available": "true"}]}' }
+)
+$idCollisionsOut = Protect-Entries $idCollisions ''
+$idAnswers = @(
+    "{`"payload`": [{`"name`": `"$Redacted`", `"pid`": `"player-1`", `"gid`": `"group-1`", `"version`": `"3.34.5`"}, {`"name`": `"$Redacted`", `"pid`": `"player-2`"}]}",
+    '{"heos": {"command": "player/get_volume", "message": "pid=player-1&level=5"}}',
+    '{"payload": [{"gid": "group-1", "players": [{"pid": "player-1"}, {"pid": "player-2"}], "offset": -7, "duration": 1234567890123}]}',
+    '{"payload": [{"name": "Spotify", "sid": 5, "available": "true"}]}'
+)
+for ($index = 0; $index -lt $idAnswers.Count; $index++) {
+    $answer = $idCollisionsOut[$index].answer
+    Assert-True ((Test-ValidJson $answer) -and $answer -ceq $idAnswers[$index]) "a HEOS id leaves equal numbers of other fields: $answer"
+}
+Assert-True ($idCollisionsOut[1].request -eq 'player/get_volume?pid=player-1') "a HEOS id in a request is replaced: $($idCollisionsOut[1].request)"
+
 $diracPage = Protect-One '<Distances mode="diracmenulock"><Unit>3</Unit><Dirac display="3">Synthetic Filter</Dirac></Distances>' 'speakers' '4'
 Assert-True (-not $diracPage.Contains('Synthetic') -and $diracPage.Contains('<Dirac display="3">')) "a Dirac filter name on a setup page is redacted: $diracPage"
 
@@ -184,6 +237,63 @@ Assert-True ($zoneXml -eq "<rx><cmd><zone1>$Redacted</zone1><zone2>$Redacted</zo
 $renameXml = Protect-One "<rx>`n<cmd>`n<list>`n<param name=`"BD`">Synthetic</param>`n</list>`n</cmd>`n</rx>" 'AppCommand' 'GetRenameSource'
 $renameParameter = try { ([xml]$renameXml).rx.cmd.list.param.name } catch { 'not XML' }
 Assert-True ($renameParameter -eq 'BD' -and -not $renameXml.Contains('Synthetic')) "a name answer stays valid XML: $renameXml"
+
+# A given name may equal an element name, an attribute name, a JSON key or a
+# number: the answers must still parse to the same elements, keys and numbers.
+function Get-XmlShape([string]$Text) {
+    $document = [xml]$Text
+    $elements = @($document.SelectNodes('//*') | ForEach-Object { $_.Name + '(' + (@($_.Attributes | ForEach-Object { $_.Name }) -join ',') + ')=' + $_.InnerText })
+    return $elements -join ' '
+}
+function Get-JsonShape($Value, [string]$Path = '$') {
+    if ($Value -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($property in $Value.PSObject.Properties) { Get-JsonShape $property.Value "$Path.$($property.Name)" }
+        return
+    }
+    if ($Value -is [array]) {
+        for ($index = 0; $index -lt $Value.Count; $index++) { Get-JsonShape $Value[$index] "$Path[$index]" }
+        return
+    }
+    if ($Value -is [string]) { return "$Path=string" }
+    return "$Path=$Value"
+}
+$collisionNames = '<SourceRename><Source index="1"><Default>CBL/SAT</Default><Rename>Volume</Rename></Source><Source index="2"><Default>DVD</Default><Rename>name</Rename></Source><Source index="3"><Default>CD</Default><Rename>0</Rename></Source><Source index="4"><Default>AUX1</Default><Rename>display</Rename></Source></SourceRename>'
+$collisionAudio = '<Volume display="3"><Volume>Volume</Volume><Limit value="Volume">0</Limit><name>3</name><Level>-10.5</Level></Volume>'
+$collisionHeos = '{"heos": {"command": "browse/get_music_sources", "result": "success", "message": ""}, "payload": [{"name": "Volume", "sid": 0, "Volume": 0, "duration": 123456789012}]}'
+$collisionDirac = '{"slots": [{"name": "x", "index": 0, "display": [0, 1.5]}]}'
+$collisions = @(
+    [ordered]@{ part = 'inputs'; request = '3'; answer = $collisionNames },
+    [ordered]@{ part = 'audio'; request = '9'; answer = $collisionAudio },
+    [ordered]@{ part = 'heos'; request = 'browse/get_music_sources'; answer = $collisionHeos },
+    [ordered]@{ part = 'dirac'; request = '/api/list-slots'; answer = $collisionDirac },
+    [ordered]@{ part = 'telnet'; request = 'PSCEN ?'; lines = @('PSCEN 0', 'SSINFINA Volume') }
+)
+$collisionOut = Protect-Entries $collisions ''
+$audioOut = $collisionOut[1].answer
+$audioShape = try { Get-XmlShape $audioOut } catch { "not XML: $audioOut" }
+$audioExpected = (Get-XmlShape $collisionAudio).Replace('=Volume', "=$Redacted")
+Assert-True ($audioShape -eq $audioExpected) "a name equal to an element or attribute name leaves the elements whole: $audioShape"
+Assert-True ($audioOut.Contains("value=`"$Redacted`"")) "a name in an attribute value is redacted: $audioOut"
+$heosShape = try { (Get-JsonShape ($collisionOut[2].answer | ConvertFrom-Json)) -join ' ' } catch { "not JSON: $($collisionOut[2].answer)" }
+Assert-True ($heosShape -eq ((Get-JsonShape ($collisionHeos | ConvertFrom-Json)) -join ' ')) "a name equal to a JSON key or a number leaves keys and numbers: $heosShape"
+Assert-True ($collisionOut[2].answer.Contains("`"name`": `"$Redacted`"")) "a name in a JSON string is redacted: $($collisionOut[2].answer)"
+$diracShape = try { (Get-JsonShape ($collisionOut[3].answer | ConvertFrom-Json)) -join ' ' } catch { "not JSON: $($collisionOut[3].answer)" }
+Assert-True ($diracShape -eq ((Get-JsonShape ($collisionDirac | ConvertFrom-Json)) -join ' ')) "Dirac keys and numbers stay: $diracShape"
+Assert-True (($collisionOut[4].lines -join '|') -eq "PSCEN 0|SSINFINA $Redacted") "a name that is a number leaves Telnet numbers: $($collisionOut[4].lines -join '|')"
+
+# Only the text inside a name element goes: an empty one before a full one, and
+# the elements nested in a name, stay in the tree.
+$nameTrees = [ordered]@{
+    'an empty name before a full one' = '<Info><Name/><Name display="1"/><Volume>3</Volume><Name display="2">Synthetic Deck</Name><Level>-10.5</Level></Info>'
+    'names nested in a name'          = "<Network><MacAddress>`n<Ethernet>0A1B2C3D4E5F</Ethernet><WiFi>0A1B2C3D4E60</WiFi></MacAddress><FriendlyName display=`"3`"><DefaultName>Synthetic Default</DefaultName><CurrentName>Synthetic Lounge</CurrentName></FriendlyName><Dhcp>1</Dhcp></Network>"
+    'a name as character data'        = '<Network><SSID><![CDATA[Synthetic <Net>]]></SSID><Dhcp>1</Dhcp></Network>'
+}
+foreach ($name in $nameTrees.Keys) {
+    $treeOut = Protect-One $nameTrees[$name]
+    $treeShape = try { Get-XmlShape $treeOut } catch { "not XML: $treeOut" }
+    $treeExpected = Get-XmlShape ($nameTrees[$name] -replace '<!\[CDATA\[.*?\]\]>|Synthetic \w+|0A1B2C3D4E\w\w', $Redacted)
+    Assert-True ($treeShape -ceq $treeExpected) "$name leaves the elements whole: $treeShape"
+}
 
 # The source rename page comes first, so that a stopped scan has already
 # learnt the given names before other pages repeat them.
@@ -199,6 +309,19 @@ $json = ConvertTo-JsonText ([ordered]@{ text = "a `"quoted`" <xml> line`r`nwith`
 Assert-True (Test-ValidJson $json) "the writer's JSON is valid: $json"
 Assert-True ($json.Contains('<xml>')) "angle brackets stay readable: $json"
 Assert-True ($json.Contains('"deepest": ["x"]')) "deep nesting is kept: $json"
+
+# The notes a scan keeps about itself, why it stopped and what the Web Control
+# did, are shared with the file: they get the same redaction as the answers.
+$noteReport = New-Report
+$noteReport.entries.Add([ordered]@{ part = 'telnet'; request = 'NSFRN ?'; lines = @('NSFRN Synthetic Lounge') })
+$noteReport.stopped = 'Synthetic Lounge at 192.168.7.21 closed the connection.'
+$noteReport.web_control = [ordered]@{ generation = 'old'; stopped = 'Synthetic Lounge did not answer'; areas = [ordered]@{ audio = [ordered]@{ problem = 'no menu script at 192.168.7.21'; read = @(2, 14); left_out = @() } } }
+$notePath = Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid())
+Save-Report $noteReport @{ Path = $notePath; Written = $null; Refused = $false } ''
+$noteText = [IO.File]::ReadAllText($notePath)
+Remove-Item -LiteralPath $notePath
+Assert-True (-not $noteText.Contains('Synthetic') -and -not $noteText.Contains('192.168')) "why a scan stopped is redacted too: $noteText"
+Assert-True ((Test-ValidJson $noteText) -and $noteText.Contains("`"stopped`": `"$Redacted did not answer`", `"areas`": {`"audio`": {`"problem`": `"no menu script at $Redacted`", `"read`": [2, 14], `"left_out`": []}}")) "the Web Control notes keep their structure: $noteText"
 
 # -- whole scans against a fake receiver ------------------------------------------------
 
@@ -263,7 +386,18 @@ $FakeReceiver = {
     foreach ($listener in $listeners.Values) { $listener.Stop() }
 }
 
-function Invoke-FakeScan([hashtable]$Telnet, [hashtable]$Http, [int]$ChangeAfter = 0) {
+# Services the fake is given no pages for answer 404 at once. Windows takes two
+# seconds to refuse a connection, so only a scan that asks for closed ports
+# pays for them.
+$HttpServicePorts = @(8080, 60006, 8090, 11080, 10443)
+
+function Invoke-FakeScan([hashtable]$Telnet, [hashtable]$Http, [int]$ChangeAfter = 0,
+    [string]$Path = (Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid())),
+    [switch]$OtherPortsClosed) {
+    if (-not $OtherPortsClosed) {
+        $Http = $Http.Clone()
+        foreach ($port in $HttpServicePorts) { if (-not $Http.ContainsKey($port)) { $Http[$port] = @{} } }
+    }
     $received = [hashtable]::Synchronized(@{ telnet = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)); http = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList)) })
     $stop = [ref]$false
     $shell = [PowerShell]::Create()
@@ -280,7 +414,6 @@ function Invoke-FakeScan([hashtable]$Telnet, [hashtable]$Http, [int]$ChangeAfter
     $script:WebControlPort = & $closed 'http11080'
     $script:OldWebControlPort = & $closed 'http10443'
     $script:HeosPort = 9
-    $path = Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid())
     try {
         $report = Invoke-Scan '127.0.0.1' $path 6>$null
         $text = [IO.File]::ReadAllText($path)
@@ -292,6 +425,9 @@ function Invoke-FakeScan([hashtable]$Telnet, [hashtable]$Http, [int]$ChangeAfter
         $shell.Dispose()
         Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue
     }
+    # An answer no query fetches would leave its check without anything to check.
+    $unasked = @($Telnet.Keys | Where-Object { @($received['telnet']) -notcontains $_ })
+    Assert-True ($report.stopped -or $unasked.Count -eq 0) "every answer of the fake is asked for: $($unasked -join ', ')"
     # Web Control ports are mapped back to their real numbers for the checks.
     $requests = @($received['http'] | ForEach-Object {
             $_ -replace "^$($ports['http11080']) ", '11080 ' -replace "^$($ports['http10443']) ", '10443 ' -replace "^$($ports['http8080']) ", '8080 '
@@ -318,7 +454,7 @@ foreach ($type in $OldGlobalsPages) { $oldWeb["GET /ajax/globals/get_config?type
 $oldWeb['GET /ajax/globals/get_config?type=3'] = @(200, '<FriendlyName>Synthetic Lounge</FriendlyName>')
 $port8080 = @{ 'GET /goform/Deviceinfo.xml' = @(200, '<Device_Info><ModelName>AVR-X9999H</ModelName><MacAddress>0A1B2C3D4E5F</MacAddress></Device_Info>'); 'POST /goform/AppCommand.xml' = @(200, '<rx><cmd><zone1>ON</zone1></cmd></rx>') }
 
-$old = Invoke-FakeScan $telnetAnswers @{ 8080 = $port8080; 10443 = $oldWeb }
+$old = Invoke-FakeScan $telnetAnswers @{ 8080 = $port8080; 10443 = $oldWeb } -OtherPortsClosed
 Assert-True (Test-ValidJson $old.Text) 'an older receiver gives a valid file'
 Assert-True ($null -eq $old.Report.stopped) "an older receiver is scanned to the end: $($old.Report.stopped)"
 Assert-True ($old.Report.web_control.generation -eq 'old') "the older Web Control is found: $($old.Report.web_control.generation)"
@@ -338,13 +474,50 @@ foreach ($secret in @('Synthetic', '0A1B2C3D4E5F', '127.0.0.1')) {
 }
 Assert-True ($old.Text.Contains('AVR-X9999H') -and $old.Text.Contains('SSFUNTV')) 'the model and the source codes are in the file'
 Assert-True ($old.Text.Contains('"part": "heos"')) 'a receiver without HEOS is noted, not a stop'
+Assert-True ([regex]::Matches($old.Text, '"status": "no answer"').Count -ge 3) 'services behind closed ports are noted, not a stop'
 
+# The scan above asked every query; the others need the answered ones and
+# enough more to notice a stop in between.
+$TelnetQueries = @($TelnetQueries | Select-Object -First 40) + @('SSFUN ?', 'NSFRN ?', 'Z2NAME ?', 'Z3NAME ?',
+    'PCDLSSL1NAMESP1 ?', 'SSINFINA ?')
 $newWeb = @{ 'GET /ajax/globals/get_config?type=4' = @(200, '<ZonePower/>') }
 $newScan = Invoke-FakeScan $telnetAnswers @{ 11080 = $newWeb }
 $newPages = @($newScan.Http | Where-Object { $_ -like '11080 GET /ajax/*' }).Count
 $expected = 1 + (@($NewWebControlPages.Values | ForEach-Object { $_ }) | Measure-Object).Count
 Assert-True ($newScan.Report.web_control.generation -eq 'new' -and $newPages -eq $expected) "a newer receiver gets its page list, unknown pages answered 404 go on: $newPages of $expected"
-Assert-True ($null -eq $newScan.Report.stopped) "a newer receiver without 8080 is scanned to the end: $($newScan.Report.stopped)"
+Assert-True ($null -eq $newScan.Report.stopped) "a newer receiver with nothing on 8080 is scanned to the end: $($newScan.Report.stopped)"
+
+# Every checkpoint is a file someone may share: none may hold a given name,
+# even when the rename page failed and no other page taught it.
+$script:Checkpoints = New-Object System.Collections.Generic.List[string]
+$protectEntries = ${function:Protect-Entries}
+function Protect-Entries {
+    $protected = @(& $protectEntries @args)
+    $script:Checkpoints.Add((ConvertTo-JsonText $protected))
+    return , $protected
+}
+$refusedRenameWeb = @{
+    'GET /ajax/globals/get_config?type=4' = @(200, '<ZonePower/>')
+    'GET /ajax/inputs/get_config?type=3'  = @(500, '')
+    'GET /ajax/video/get_config?type=3'   = @(200, '<HDMISetup><PassThroughSource display="2"><Source>7</Source><List><HDMI1>Synthetic Box</HDMI1></List></PassThroughSource></HDMISetup>')
+}
+$refusedRename8080 = @{ 'GET /goform/Deviceinfo.xml' = @(200, '<Device_Info><Shortcut><Category>4</Category><DispName>Synthetic Box</DispName><FuncName>CBL/SAT</FuncName></Shortcut></Device_Info>') }
+$refusedRename = Invoke-FakeScan $telnetAnswers @{ 8080 = $refusedRename8080; 11080 = $refusedRenameWeb }
+Assert-True ($script:Checkpoints.Count -ge 5) "a checkpoint follows every stage: $($script:Checkpoints.Count)"
+Assert-True (@($script:Checkpoints | Where-Object { $_.Contains('Synthetic') }).Count -eq 0) "no checkpoint holds a name the failed rename page would have taught: $(@($script:Checkpoints | Where-Object { $_.Contains('Synthetic') }) | Select-Object -First 1)"
+Assert-True (-not $refusedRename.Text.Contains('Synthetic')) "the file of a scan whose rename page failed holds no given name"
+# A Dirac slot name in the window of another query, copied later in Telnet and
+# on a setup page; the Dirac page itself does not answer.
+$script:Checkpoints.Clear()
+$diracTelnet = $telnetAnswers.Clone()
+$diracTelnet['MS?'] = @('MSSTEREO', "OPDLSSL1NAME Qzv7Filter$padding", 'OPDLSSL1TYP ART')
+$diracTelnet['PCDLSSL1NAMESP1 ?'] = "PCDLSSL1NAMESP1 Qzv7Filter$padding"
+$diracTelnet['SSINFINA ?'] = 'SSINFINA Qzv7Filter'
+$diracWeb = @{ 'GET /ajax/globals/get_config?type=4' = @(200, '<ZonePower/>'); 'GET /ajax/audio/get_config?type=1' = @(200, '<Info><Text>Qzv7Filter</Text></Info>') }
+$diracScan = Invoke-FakeScan $diracTelnet @{ 11080 = $diracWeb }
+${function:Protect-Entries} = $protectEntries
+Assert-True ($script:Checkpoints.Count -ge 5 -and @($script:Checkpoints | Where-Object { $_.Contains('Qzv7') }).Count -eq 0) "no checkpoint holds a Dirac slot name: $(@($script:Checkpoints | Where-Object { $_.Contains('Qzv7') }) | Select-Object -First 1)"
+Assert-True (-not $diracScan.Text.Contains('Qzv7') -and $diracScan.Text.Contains("OPDLSSL1NAME $Redacted")) "the file of a scan holds no Dirac slot name"
 
 $standby = Invoke-FakeScan @{ 'PW?' = 'PWSTANDBY'; 'ZM?' = 'ZMOFF' } @{}
 Assert-True ($standby.Report.standby -and $standby.Text.Contains('"standby": true')) 'a receiver in standby is noted'
@@ -368,6 +541,40 @@ $refusedPath = Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" 
 [void](Invoke-Scan '127.0.0.1' $refusedPath 6>$null)
 Assert-True (-not (Test-Path -LiteralPath $refusedPath)) 'a scan without a Telnet connection writes no file'
 Assert-True (@(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter ([IO.Path]::GetFileName($refusedPath) + '*')).Count -eq 0) 'no temporary file is left behind'
+
+# Two scans that chose the same name: the other one may write it before this
+# one's first save or replace it later. Its file stays; this scan stops.
+$foreignPath = Join-Path ([IO.Path]::GetTempPath()) ("denon_scan_test_{0}.json" -f [guid]::NewGuid())
+$saveReport = ${function:Save-Report}
+function Save-Report {
+    $script:Saves++
+    if ($script:Saves -eq $script:ForeignAtSave) { [IO.File]::WriteAllText($foreignPath, 'other capture') }
+    & $saveReport @args
+}
+foreach ($foreignAtSave in 1, 2) {
+    $script:Saves = 0
+    $script:ForeignAtSave = $foreignAtSave
+    $raced = Invoke-FakeScan $telnetAnswers @{} 0 $foreignPath
+    $racedStart = $raced.Text.Substring(0, [math]::Min(40, $raced.Text.Length))
+    Assert-True ($raced.Text -eq 'other capture') "another scan's file written before save $foreignAtSave stays: $racedStart"
+    Assert-True ([string]$raced.Report.stopped -like "*$foreignPath*") "a scan that lost its file name says so: $($raced.Report.stopped)"
+}
+${function:Save-Report} = $saveReport
+Assert-True (@(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter ([IO.Path]::GetFileName($foreignPath) + '*')).Count -eq 0) 'a scan that lost its file name leaves no temporary file'
+
+# A system error about the file names its full path, and with it the account of
+# whoever scans: the path must not reach the file.
+$publishReport = ${function:Publish-Report}
+$script:Publishes = 0
+function Publish-Report {
+    $script:Publishes++
+    if ($script:Publishes -eq 2) { throw [IO.IOException]::new("The process cannot access the file 'D:\Scans of SyntheticAccount\scan.json'.") }
+    & $publishReport @args
+}
+$lockedOnce = Invoke-FakeScan $telnetAnswers @{}
+${function:Publish-Report} = $publishReport
+Assert-True (-not $lockedOnce.Text.Contains('SyntheticAccount') -and -not ([string]$lockedOnce.Report.stopped).Contains('SyntheticAccount')) "a file error leaves the path out of the file: $($lockedOnce.Report.stopped)"
+Assert-True ([string]$lockedOnce.Report.stopped -and $lockedOnce.Text.Contains('"stopped": "')) "a file error is noted as the reason to stop: $($lockedOnce.Report.stopped)"
 
 # A receiver that never stops talking still ends each read.
 $TelnetQuietMs = 400
@@ -396,6 +603,144 @@ $chatty = Invoke-Command {
 }
 $readLimit = if (Get-Variable TelnetMaxMs -ErrorAction SilentlyContinue) { $TelnetMaxMs } else { 0 }
 Assert-True ($readLimit -gt 0 -and $chatty.Took -lt ($readLimit + 1000) -and $chatty.Count -gt 0) "a read ends while the receiver keeps talking: $($chatty.Took) ms, $($chatty.Count) lines"
+
+# A receiver that sends without a pause, with or without line ends, still
+# ends each read on time and with bounded text. The sender stops on its own
+# after a hard limit, so a broken read cannot hang the tests.
+$ContinuousSender = {
+    param($Client, [string]$Payload, [int]$LimitMs)
+    $stream = $Client.GetStream()
+    $block = [Text.Encoding]::ASCII.GetBytes($Payload)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try { while ($clock.ElapsedMilliseconds -lt $LimitMs) { $stream.Write($block, 0, $block.Length) } } catch { }
+}
+function Measure-ContinuousRead([string]$Payload) {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $script:TelnetPort = $listener.LocalEndpoint.Port
+    try {
+        $telnet = Open-Telnet '127.0.0.1'
+        $server = $listener.AcceptTcpClient()
+        $sender = [PowerShell]::Create()
+        [void]$sender.AddScript($ContinuousSender).AddArgument($server).AddArgument($Payload).AddArgument($TelnetMaxMs + 6000)
+        $running = $sender.BeginInvoke()
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $lines = Read-TelnetLines $telnet $TelnetQuietMs $TelnetSilentMs
+        $took = $clock.ElapsedMilliseconds
+        $pending = $telnet.Pending.Length
+        $server.Close(); $telnet.Client.Close()
+        [void]$sender.EndInvoke($running); $sender.Dispose()
+        $longest = ($lines | ForEach-Object { $_.Length } | Measure-Object -Maximum).Maximum
+        return @{ Took = $took; Count = $lines.Count; Longest = [int]$longest; Pending = $pending }
+    } finally { $listener.Stop() }
+}
+$lineLimit = if (Get-Variable TelnetMaxLineLength -ErrorAction SilentlyContinue) { $TelnetMaxLineLength } else { 0 }
+$talking = Measure-ContinuousRead ((0..999 | ForEach-Object { "PSTALK $_`r" }) -join '')
+Assert-True ($talking.Took -lt ($TelnetMaxMs + 1000) -and $talking.Count -gt 0 -and $talking.Count -le $TelnetMaxLines) "a read ends while the receiver sends lines without a pause: $($talking.Took) ms, $($talking.Count) lines"
+$endless = Measure-ContinuousRead ('X' * 65536)
+Assert-True ($endless.Took -lt ($TelnetMaxMs + 1000)) "a read ends while the receiver sends without a line end: $($endless.Took) ms"
+Assert-True ($lineLimit -gt 0 -and $endless.Pending -le $lineLimit -and $endless.Longest -le $lineLimit) "text without a line end stays bounded: $($endless.Pending) pending, longest line $($endless.Longest)"
+# Lines left over when a read is cut belong to that read, not to the next query.
+Assert-True ($talking.Pending -eq 0) "a cut read leaves no lines for the next query: $($talking.Pending) characters pending"
+
+# HEOS that trickles one character at a time, or sends one endless line,
+# still ends its answer on time.
+$HeosSender = {
+    param($Listener, [string]$Payload, [int]$PauseMs, [int]$LimitMs)
+    $client = $Listener.AcceptTcpClient()
+    $stream = $client.GetStream()
+    $block = [Text.Encoding]::ASCII.GetBytes($Payload)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        while ($clock.ElapsedMilliseconds -lt $LimitMs) {
+            $stream.Write($block, 0, $block.Length)
+            Start-Sleep -Milliseconds $PauseMs
+        }
+    } catch { }
+    $client.Close()
+}
+function Measure-HeosRead([string]$Payload, [int]$PauseMs) {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $script:HeosPort = $listener.LocalEndpoint.Port
+    $sender = [PowerShell]::Create()
+    [void]$sender.AddScript($HeosSender).AddArgument($listener).AddArgument($Payload).AddArgument($PauseMs).AddArgument(8000)
+    $running = $sender.BeginInvoke()
+    try {
+        $report = New-Report
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Read-HeosPart $report '127.0.0.1'
+        $took = $clock.ElapsedMilliseconds
+        [void]$sender.EndInvoke($running); $sender.Dispose()
+        $stopped = @($report.entries | Where-Object { $_.request -eq 'stopped' })
+        return @{ Took = $took; Stopped = $stopped.Count; Answers = @($report.entries | Where-Object { $_.status -eq 'ok' }).Count }
+    } finally { $listener.Stop() }
+}
+$heosTimeout = $HeosTimeoutMs
+$HeosTimeoutMs = 1500
+$trickle = Measure-HeosRead '{' 200
+Assert-True ($trickle.Took -lt ($HeosTimeoutMs + 1000) -and $trickle.Stopped -eq 1 -and $trickle.Answers -eq 0) "a HEOS answer that trickles in ends on time: $($trickle.Took) ms"
+$HeosTimeoutMs = 20000
+$HeosMaxLineBytes = 65536
+$endlessHeos = Measure-HeosRead ('x' * 8192) 1
+Assert-True ($endlessHeos.Took -lt 3000 -and $endlessHeos.Stopped -eq 1 -and $endlessHeos.Answers -eq 0) "a HEOS line without an end stops at its length limit: $($endlessHeos.Took) ms"
+$HeosTimeoutMs = $heosTimeout
+
+# A HEOS that first says the command is under way, then answers in pieces.
+$heosListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+$heosListener.Start()
+$HeosPort = $heosListener.LocalEndpoint.Port
+$heosAnswerer = [PowerShell]::Create()
+[void]$heosAnswerer.AddScript({
+        param($Listener)
+        $client = $Listener.AcceptTcpClient()
+        $stream = $client.GetStream()
+        $reader = New-Object System.IO.StreamReader $stream, ([Text.Encoding]::ASCII)
+        while ($null -ne ($request = $reader.ReadLine())) {
+            $command = ($request -replace '^heos://', '') -replace '\?.*$', ''
+            $answer = "{`"heos`": {`"command`": `"$command`", `"message`": `"command under process`"}}`r`n{`"heos`": {`"command`": `"$command`"}, `"payload`": [{`"pid`": 5}]}`r`n"
+            $bytes = [Text.Encoding]::UTF8.GetBytes($answer)
+            $stream.Write($bytes, 0, 20); Start-Sleep -Milliseconds 20; $stream.Write($bytes, 20, $bytes.Length - 20)
+        }
+        $client.Close()
+    }).AddArgument($heosListener)
+$heosRunning = $heosAnswerer.BeginInvoke()
+$heosReport = New-Report
+Read-HeosPart $heosReport '127.0.0.1'
+[void]$heosAnswerer.EndInvoke($heosRunning); $heosAnswerer.Dispose(); $heosListener.Stop()
+$heosAnswers = @($heosReport.entries | Where-Object { $_.status -eq 'ok' })
+Assert-True ($heosAnswers.Count -eq 3 + $HeosPlayerCommands.Count -and @($heosAnswers | Where-Object { $_.answer -match 'under process' }).Count -eq 0) "HEOS answers are read past the progress line: $(@($heosReport.entries | ForEach-Object { "$($_.request)=$($_.status)" }) -join ', ')"
+
+# Each progress line shows HEOS is still working: the time limit counts from
+# the last one, so several of them together may take longer than the limit.
+$heosTimeout = $HeosTimeoutMs
+$HeosTimeoutMs = 1000
+$heosListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+$heosListener.Start()
+$HeosPort = $heosListener.LocalEndpoint.Port
+$heosAnswerer = [PowerShell]::Create()
+[void]$heosAnswerer.AddScript({
+        param($Listener)
+        $client = $Listener.AcceptTcpClient()
+        $stream = $client.GetStream()
+        $reader = New-Object System.IO.StreamReader $stream, ([Text.Encoding]::ASCII)
+        while ($null -ne ($request = $reader.ReadLine())) {
+            $command = ($request -replace '^heos://', '') -replace '\?.*$', ''
+            $progress = [Text.Encoding]::UTF8.GetBytes("{`"heos`": {`"command`": `"$command`", `"message`": `"command under process`"}}`r`n")
+            foreach ($step in 1..3) { Start-Sleep -Milliseconds 400; $stream.Write($progress, 0, $progress.Length) }
+            Start-Sleep -Milliseconds 400
+            $answer = [Text.Encoding]::UTF8.GetBytes("{`"heos`": {`"command`": `"$command`"}, `"payload`": []}`r`n")
+            $stream.Write($answer, 0, $answer.Length)
+        }
+        $client.Close()
+    }).AddArgument($heosListener)
+$heosRunning = $heosAnswerer.BeginInvoke()
+$slowReport = New-Report
+Read-HeosPart $slowReport '127.0.0.1'
+[void]$heosAnswerer.EndInvoke($heosRunning); $heosAnswerer.Dispose(); $heosListener.Stop()
+$HeosTimeoutMs = $heosTimeout
+$slowAnswers = @($slowReport.entries | Where-Object { $_.status -eq 'ok' })
+Assert-True ($slowAnswers.Count -eq 3) "HEOS answers after several progress lines are read: $(@($slowReport.entries | ForEach-Object { "$($_.request)=$($_.status)" }) -join ', ')"
 
 # A silent query ends on the receiver's own timing.
 $TelnetQuietMs = 400

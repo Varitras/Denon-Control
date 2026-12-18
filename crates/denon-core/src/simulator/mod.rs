@@ -393,6 +393,11 @@ impl SimulatedReceiver {
         self.http.ajax_reads(area, config_type)
     }
 
+    /// Like `ajax_reads`, but counting a request as soon as it arrives, before any delay.
+    pub fn ajax_arrivals(&self, area: &str, config_type: &str) -> usize {
+        self.http.ajax_arrivals(area, config_type)
+    }
+
     /// Answers Web Control sound mode sets without acting on them, like a receiver that ignores
     /// the app.
     pub fn set_web_sound_mode_ignored(&self, ignored: bool) {

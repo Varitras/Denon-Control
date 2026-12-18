@@ -13,7 +13,8 @@ struct SpeakerReport {
     channel: &'static str,
     level_db: Option<f32>,
     distance_raw: Option<u16>,
-    /// With the unit of the Web Control distances page; `None` without that page.
+    /// With the unit of the Web Control distances page; `None` without that page or in feet of
+    /// an unknown ratio.
     distance: Option<String>,
 }
 
@@ -50,6 +51,7 @@ struct SpeakerSetupReport {
     configuration: BTreeMap<String, String>,
     surround_back_count: Option<String>,
     speakers: Vec<SpeakerReport>,
+    /// As the speakers play them (`SpeakerSetup::present_crossovers`), not as stored.
     crossovers: BTreeMap<&'static str, CrossoverReport>,
     tactile_transducer: TactileTransducerReport,
 }
@@ -68,7 +70,7 @@ impl SpeakerSetupReport {
                     distance_raw,
                     distance: distance_raw
                         .zip(layout)
-                        .map(|(raw, layout)| distance(raw, layout)),
+                        .and_then(|(raw, layout)| distance(raw, layout)),
                 }
             })
             .collect();
@@ -79,9 +81,9 @@ impl SpeakerSetupReport {
             surround_back_count: setup.surround_back_count.clone(),
             speakers,
             crossovers: setup
-                .crossovers
-                .iter()
-                .map(|(group, setting)| (group.token(), CrossoverReport::from(*setting)))
+                .present_crossovers(layout)
+                .into_iter()
+                .map(|(group, setting)| (group.token(), CrossoverReport::from(setting)))
                 .collect(),
             tactile_transducer: TactileTransducerReport {
                 on: tactile.on,
@@ -167,10 +169,12 @@ pub fn speaker_setup_text(line: &SpeakerSetupLine) -> String {
     }
 }
 
-fn distance(raw: u16, layout: &SpeakerLayout) -> String {
+/// `None` for feet of an unknown ratio; the report then gives the raw value only.
+fn distance(raw: u16, layout: &SpeakerLayout) -> Option<String> {
     let unit = layout.unit;
     let decimals = unit.decimals();
-    format!("{:.decimals$} {}", unit.value(raw), unit.symbol())
+    let value = unit.value(raw)?;
+    Some(format!("{value:.decimals$} {}", unit.symbol()))
 }
 
 fn crossover_text(setting: CrossoverReport) -> String {
@@ -186,7 +190,7 @@ fn hertz_text(hertz: u16) -> String {
 
 #[cfg(test)]
 mod tests {
-    use denon_core::CrossoverGroup;
+    use denon_core::{CrossoverGroup, DistanceUnit, FeetRatio, KnownChannel};
 
     use super::*;
 
@@ -208,5 +212,96 @@ mod tests {
         let mut text = Vec::new();
         write_speaker_setup(&mut text, &setup, None, false).unwrap();
         assert!(String::from_utf8(text).unwrap().contains("full_band"));
+    }
+
+    /// The X3600H converts feet with a 30 cm foot: 420 cm read 13.8 ft instead of its 14.0 ft.
+    /// Feet of an unknown ratio give the raw value only.
+    #[test]
+    fn distances_in_feet_follow_the_pages_ratio() {
+        let mut setup = SpeakerSetup::default();
+        setup
+            .distances
+            .insert(Channel::Known(KnownChannel::FrontLeft), 420);
+        let report = |ratio| {
+            let layout = SpeakerLayout {
+                unit: DistanceUnit::Feet(ratio),
+                maximum_milliseconds: 50,
+                channels: vec![KnownChannel::FrontLeft],
+            };
+            let mut json = Vec::new();
+            write_speaker_setup(&mut json, &setup, Some(&layout), true).unwrap();
+            let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
+            report["speakers"][0]["distance"].clone()
+        };
+        assert_eq!(report(FeetRatio::ThirtyCentimetres), "14.0 ft");
+        assert_eq!(report(FeetRatio::TrueFoot), "13.8 ft");
+        assert_eq!(report(FeetRatio::Unknown), serde_json::Value::Null);
+    }
+
+    /// The X3600H's Large fronts without a subwoofer play Full Band, as its Web Control page
+    /// shows; the report gave the stored `040`.
+    #[test]
+    fn large_front_without_a_subwoofer_is_reported_as_full_band() {
+        let mut setup = SpeakerSetup::default();
+        for (name, value) in [("FRO", "LAR"), ("CEN", "SMA"), ("SWF", "NON")] {
+            setup
+                .configuration
+                .insert(name.to_owned(), value.to_owned());
+        }
+        setup
+            .crossovers
+            .insert(CrossoverGroup::Front, CrossoverSetting::Hertz(40));
+        setup
+            .crossovers
+            .insert(CrossoverGroup::Center, CrossoverSetting::Hertz(80));
+        let mut json = Vec::new();
+        write_speaker_setup(&mut json, &setup, None, true).unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(report["crossovers"]["FRO"], "full_band");
+        assert_eq!(report["crossovers"]["CEN"], 80);
+    }
+
+    /// The X3600H stores a crossover for every group (recording 2026-12-17), also for speakers it
+    /// does not have: its page shows front, center and surround only.
+    #[test]
+    fn crossovers_of_absent_speakers_are_left_out() {
+        let mut setup = SpeakerSetup::default();
+        for (name, value) in [("FRO", "LAR"), ("SBK", "NON"), ("SWF", "NON")] {
+            setup
+                .configuration
+                .insert(name.to_owned(), value.to_owned());
+        }
+        for (group, hertz) in [
+            (CrossoverGroup::Front, 40),
+            (CrossoverGroup::Center, 80),
+            (CrossoverGroup::Surround, 200),
+            (CrossoverGroup::SurroundBack, 80),
+        ] {
+            setup
+                .crossovers
+                .insert(group, CrossoverSetting::Hertz(hertz));
+        }
+        let layout = SpeakerLayout {
+            unit: DistanceUnit::Metres,
+            maximum_milliseconds: 50,
+            channels: vec![
+                KnownChannel::FrontLeft,
+                KnownChannel::FrontRight,
+                KnownChannel::Center,
+                KnownChannel::SurroundLeft,
+                KnownChannel::SurroundRight,
+            ],
+        };
+        let mut json = Vec::new();
+        write_speaker_setup(&mut json, &setup, Some(&layout), true).unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        let present = serde_json::json!({ "FRO": "full_band", "CEN": 80, "SUA": 200 });
+        assert_eq!(report["crossovers"], present);
+
+        let mut text = Vec::new();
+        write_speaker_setup(&mut text, &setup, Some(&layout), false).unwrap();
+        let text = String::from_utf8(text).unwrap();
+        assert!(text.contains("Crossover SUA"), "{text}");
+        assert!(!text.contains("Crossover SBK"), "{text}");
     }
 }

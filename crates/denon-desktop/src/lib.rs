@@ -425,6 +425,7 @@ impl Dashboard {
         // Before the questions: one an undo raises opens over the window.
         self.history(ui.ctx(), devices);
         self.setup_overview(ui.ctx(), devices);
+        self.close_undo_questions_without_entry(devices);
         requests.extend(self.confirmation(ui.ctx()));
         requests.extend(self.held_confirmation(ui.ctx()));
         self.undo_confirmation(ui.ctx(), devices);
@@ -1431,6 +1432,34 @@ impl Dashboard {
             .as_ref()
             .is_some_and(|held| matches!(held.origin, Origin::Undo(_)));
         if holds_undo {
+            self.confirming = None;
+        }
+    }
+
+    /// Closes an open undo question whose entry is gone or already taken back: another receiver
+    /// answering at the address clears the history while the question is open.
+    fn close_undo_questions_without_entry(&mut self, devices: &[DeviceModel]) {
+        let is_live = |device: &str, entry: u64| {
+            devices
+                .iter()
+                .find(|model| model.name == device)
+                .is_some_and(|model| model.history().is_live(entry))
+        };
+        let undo_question_stale = self
+            .confirming_undo
+            .as_ref()
+            .is_some_and(|question| !is_live(&question.device, question.entry));
+        if undo_question_stale {
+            self.confirming_undo = None;
+        }
+        let held_undo_stale = self
+            .confirming
+            .as_ref()
+            .is_some_and(|held| match held.origin {
+                Origin::Undo(entry) => !is_live(&held.device, entry),
+                _ => false,
+            });
+        if held_undo_stale {
             self.confirming = None;
         }
     }
