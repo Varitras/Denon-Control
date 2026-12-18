@@ -4129,6 +4129,34 @@ mod tests {
         assert_eq!(model.notice(), None);
     }
 
+    /// The core holds a volume only behind a recall waiting in its queue, and a recall waits
+    /// there only behind a source request of its zone: a volume sent during a lone recall that
+    /// got no answer still showed as on its way long after the plain timeout.
+    #[test]
+    fn a_volume_during_a_lone_quick_select_ends_after_the_plain_timeout() {
+        let mut model = online_model();
+        let volume = ControlId::Volume(Zone::Main);
+        send(&mut model, &Action::QuickSelect(1), 1.0);
+        send(&mut model, &set_main_volume(-40.0), 1.5);
+        model.tick(1.5 + PENDING_TIMEOUT_SECONDS, false);
+        assert!(!is_pending(&model, volume));
+    }
+
+    /// Recall, then a source the core holds until the recall settled, then a recall queued
+    /// behind that source: a volume now waits behind the second recall.
+    #[test]
+    fn a_volume_behind_a_queued_quick_select_outlasts_the_plain_timeout() {
+        let mut model = online_model();
+        let volume = ControlId::Volume(Zone::Main);
+        let first_recall = send(&mut model, &Action::QuickSelect(1), 1.0);
+        model.on_result(first_recall, Ok(()));
+        send(&mut model, &Action::Source("TUNER".to_owned()), 1.2);
+        send(&mut model, &Action::QuickSelect(2), 1.4);
+        send(&mut model, &set_main_volume(-40.0), 1.5);
+        model.tick(1.5 + PENDING_TIMEOUT_SECONDS, false);
+        assert!(is_pending(&model, volume));
+    }
+
     /// The core asks about a source without an echo, so it may take longer than the plain timeout.
     #[test]
     fn a_main_zone_source_request_without_quick_select_ends_after_the_questions_about_it() {
