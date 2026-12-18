@@ -563,17 +563,20 @@ function Get-AnswerKind($Entry) {
     return 'xml'
 }
 
+# A HEOS id where it stands as one: a pid or gid field of an answer, or the
+# parameter of a request or message. The same number elsewhere is no id.
+$HeosIdPattern = '(?<key>"(?<kind>pid|gid)"\s*:\s*)(?:"(?<id>-?\d+)"|(?<id>-?\d+))|(?<key>\b(?<kind>pid|gid)=)(?<id>-?\d+)'
+
 # HEOS numbers each player and group for good; one file gets its own
 # numbering, the same id the same placeholder throughout.
 function Get-HeosIdMap($Entries) {
     $map = [ordered]@{}
     foreach ($entry in $Entries) {
         if ($entry.part -ne 'heos') { continue }
-        $text = "$($entry.request) $($entry['answer'])"
-        foreach ($match in [regex]::Matches($text, '(pid|gid)(?:"\s*:\s*"?|=)(-?\d+)')) {
-            $id = $match.Groups[2].Value
+        foreach ($match in [regex]::Matches("$($entry.request) $($entry['answer'])", $HeosIdPattern)) {
+            $id = $match.Groups['id'].Value
             if ($map.Contains($id)) { continue }
-            $kind = if ($match.Groups[1].Value -eq 'pid') { 'player' } else { 'group' }
+            $kind = if ($match.Groups['kind'].Value -eq 'pid') { 'player' } else { 'group' }
             $map[$id] = "$kind-$(@($map.Values | Where-Object { $_ -like "$kind-*" }).Count + 1)"
         }
     }
@@ -582,11 +585,14 @@ function Get-HeosIdMap($Entries) {
 
 function Protect-HeosIds([string]$Text, $IdMap) {
     if (-not $Text) { return $Text }
-    foreach ($id in $IdMap.Keys) {
-        $Text = [regex]::Replace($Text, '(?<![\w-])' + [regex]::Escape($id) + '(?!\d)', $IdMap[$id])
-    }
-    # A number became a word: quoted, so the answer stays valid JSON.
-    return [regex]::Replace($Text, '("(?:pid|gid)"\s*:\s*)((?:player|group)-\d+)', '$1"$2"')
+    return [regex]::Replace($Text, $HeosIdPattern, {
+            param($match)
+            $key = $match.Groups['key'].Value
+            $placeholder = $IdMap[$match.Groups['id'].Value]
+            # A number in a field became a word: quoted, so the answer stays valid JSON.
+            if ($key.StartsWith('"')) { return "$key`"$placeholder`"" }
+            return "$key$placeholder"
+        })
 }
 
 # Every text of every entry passes here.
