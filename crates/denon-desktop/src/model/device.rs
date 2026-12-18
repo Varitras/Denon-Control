@@ -386,6 +386,11 @@ pub struct DeviceModel {
     /// `may_still_move`.
     own_switches: BTreeMap<ControlId, AwaitedReport<Option<Reported>>>,
     source_follow_up: Option<SourceFollowUp>,
+    /// The main zone's source changed on a Dirac model, and the receiver has neither reported a
+    /// slot since nor does its list name the new source's: the speaker setup a write would land
+    /// in is unknown. Unlike `source_follow_up` without a time limit, as the shown values may
+    /// still be the old slot's whenever the new one arrives.
+    new_dirac_slot_awaited: bool,
     known_identity: KnownIdentity,
     notice: Option<Notice>,
     progress_anchor: Option<ProgressAnchor>,
@@ -448,6 +453,7 @@ impl DeviceModel {
             sent_volumes: BTreeMap::new(),
             own_switches: BTreeMap::new(),
             source_follow_up: None,
+            new_dirac_slot_awaited: false,
             known_identity: KnownIdentity::default(),
             notice: None,
             progress_anchor: None,
@@ -488,6 +494,7 @@ impl DeviceModel {
         self.set_connection(snapshot.connection);
         self.note_identity();
         self.note_source_change(source_before.as_ref());
+        self.note_kept_dirac_slot();
         self.fill_awaited_afters();
         self.file_awaited_moves();
         self.end_reported_volumes();
@@ -506,6 +513,7 @@ impl DeviceModel {
             let slot_known = self.dirac_slot().is_some();
             self.note_speaker_setup_switch(slot_known);
             self.own_switches.remove(&ControlId::Dirac);
+            self.new_dirac_slot_awaited = false;
         }
         // Before the state is read again: that may already hold a later source change.
         if let Event::Changed(Changed::DiracActiveSlot(_)) = event
@@ -548,6 +556,7 @@ impl DeviceModel {
         self.sent_volumes.clear();
         self.own_switches.clear();
         self.source_follow_up = None;
+        self.new_dirac_slot_awaited = false;
         self.progress_anchor = None;
     }
 
@@ -601,7 +610,32 @@ impl DeviceModel {
         let has_changed = before.is_some() && now.is_some() && before != now;
         if has_changed && self.can_control() {
             self.source_follow_up = Some(SourceFollowUp::default());
+            self.new_dirac_slot_awaited = self.is_dirac_model() && !self.shows_kept_dirac_slot();
         }
+    }
+
+    /// The receiver's list may name the new source's slot after the source change; that slot
+    /// loads another speaker setup, which is read again.
+    fn note_kept_dirac_slot(&mut self) {
+        if self.new_dirac_slot_awaited && self.shows_kept_dirac_slot() {
+            self.new_dirac_slot_awaited = false;
+            self.note_speaker_setup_switch(true);
+        }
+    }
+
+    fn is_dirac_model(&self) -> bool {
+        let reported = self.state.audio.dirac_active_slot.is_some();
+        reported
+            || self
+                .capabilities
+                .as_ref()
+                .is_some_and(|capabilities| capabilities.has_dirac)
+    }
+
+    /// Whether the slot shown is the one the receiver's list names for the current source.
+    fn shows_kept_dirac_slot(&self) -> bool {
+        let kept = self.state.kept_dirac_slot();
+        kept.is_some() && kept == self.state.audio.dirac_active_slot
     }
 
     /// A preset or Dirac slot switch loads another speaker configuration, so a setup read before
@@ -619,11 +653,13 @@ impl DeviceModel {
     }
 
     /// Whether a speaker preset or Dirac slot switch was sent and the receiver has not reported
-    /// it since; speaker setup changes are held meanwhile.
+    /// it since, or the main zone's new source may still bring its Dirac slot; speaker setup
+    /// changes are held meanwhile.
     pub fn speaker_setup_switching(&self) -> bool {
-        SPEAKER_SETUP_SWITCHES
-            .iter()
-            .any(|control| self.own_switches.contains_key(control))
+        self.new_dirac_slot_awaited
+            || SPEAKER_SETUP_SWITCHES
+                .iter()
+                .any(|control| self.own_switches.contains_key(control))
     }
 
     /// Whether speaker setup value `key` waits for a preset or Dirac slot switch: until the
@@ -655,8 +691,7 @@ impl DeviceModel {
     /// Whether the slot shown is the new source's: reported, or the one the receiver's list names
     /// for it.
     fn dirac_slot_arrived(&self, follow_up: SourceFollowUp) -> bool {
-        let kept = self.state.kept_dirac_slot();
-        follow_up.dirac_reported || (kept.is_some() && kept == self.state.audio.dirac_active_slot)
+        follow_up.dirac_reported || self.shows_kept_dirac_slot()
     }
 
     /// Whether a Dirac choice has to wait: each source keeps its own slot, and the source may be
@@ -8119,6 +8154,39 @@ mod tests {
                 assert!(matches!(later, Outcome::Send(..)), "{case}: {later:?}");
             }
         }
+    }
+
+    /// The receiver's list names the new source's slot, shown at once: nothing to wait for. A lost
+    /// connection ends the wait as well.
+    #[test]
+    fn a_speaker_level_needs_no_wait_once_the_new_slot_is_known() {
+        let level = Action::SpeakerLevel {
+            channel: denon_core::KnownChannel::Center,
+            decibels: -1.0,
+        };
+        let mut model = online_model();
+        let preset = DeviceDetail::SpeakerPreset(SpeakerPreset::One);
+        model.state.device.details.insert(preset.kind(), preset);
+        let audio = &mut model.state.audio;
+        audio.dirac_slots.entry(2).or_default().filter_loaded = Some(true);
+        audio
+            .dirac_slots_per_source
+            .insert((SpeakerPreset::One, "BD".to_owned()), Some(2));
+        model.state.main.source = tv();
+        model.state.audio.dirac_active_slot = Some(Some(2));
+        report_source(&mut model, blu_ray());
+        assert!(!model.speaker_setup_switching());
+
+        let mut model = source_changed(false);
+        assert!(model.speaker_setup_switching());
+        let lost = Event::Connection(ConnectionState::Disconnected);
+        model.apply(&lost, || unreachable!("connection events carry no state"));
+        assert!(!model.speaker_setup_switching());
+        model.apply(&Event::Connection(ConnectionState::Online), || {
+            unreachable!("connection events carry no state")
+        });
+        let sent = model.submit(&level, Origin::Click, 3.0, CLOCK, false);
+        assert!(matches!(sent, Outcome::Send(..)), "{sent:?}");
     }
 
     /// A speaker setup read started while the app's own Dirac slot switch was on its way may
