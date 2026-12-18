@@ -5859,6 +5859,21 @@ mod tests {
         );
     }
 
+    /// The slot shown may come from the receiver's list for the source before the receiver
+    /// reports it; the core then still sends a set of that slot. The undo counted as done without
+    /// going out and left the slot to the receiver.
+    #[test]
+    fn a_dirac_undo_already_back_still_goes_to_the_core() {
+        let mut model = online_model();
+        let entry = dirac_change_on(&mut model, tv(), Some(1), None, 1.0);
+        report_dirac_slot(&mut model, Some(1));
+        let undo = vec![Action::Dirac(Some(1))];
+        assert_eq!(plan(&model, entry, true), UndoPlan::Send(undo.clone()));
+        let decided = model.undo_decided(entry);
+        let sent = model.start_undo(entry, undo, decided, 5.0, CLOCK, false);
+        assert!(matches!(sent, Some(Outcome::Send(..))), "{sent:?}");
+    }
+
     /// A source switch after the undo was decided and before it goes out holds it.
     #[test]
     fn dirac_undo_held_by_a_source_switch_after_the_decision() {
