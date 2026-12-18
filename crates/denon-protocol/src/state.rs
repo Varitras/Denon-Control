@@ -436,8 +436,15 @@ impl ReceiverState {
                 update(&mut self.source_mut(&source).format_extra, value.clone())
                     .then_some(Changed::SourceFormatExtra { source, value })
             }
+            // What the receiver reported belongs to the TV unplugged, not to the next one.
             StateChange::HdmiInterface { output, connected } => {
+                if !connected {
+                    self.hdmi_resolutions_incoming.remove(&output);
+                }
                 self.update_television(output, |television| {
+                    if !connected {
+                        *television = HdmiTelevision::default();
+                    }
                     television.connected = Some(connected);
                 })
             }
