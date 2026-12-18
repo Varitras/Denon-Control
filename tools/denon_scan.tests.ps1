@@ -207,6 +207,27 @@ if (-not $firstPlayer) { $firstPlayer = "no placeholder" }
 Assert-True (([regex]::Matches($playersText, [regex]::Escape($firstPlayer))).Count -eq 3) "one player keeps one placeholder in requests, messages and answers: $playersText"
 Assert-True ($playersText.Contains('level=30')) "the rest of a HEOS message stays: $playersText"
 
+# An id is replaced only where it stands as a pid or gid: the same number may
+# be a volume, a music service, an offset or a part of a version.
+$idCollisions = @(
+    [ordered]@{ part = 'heos'; request = 'player/get_players'; answer = '{"payload": [{"name": "A", "pid": 5, "gid": -7, "version": "3.34.5"}, {"name": "B", "pid": 1234567890123}]}' },
+    [ordered]@{ part = 'heos'; request = 'player/get_volume?pid=5'; answer = '{"heos": {"command": "player/get_volume", "message": "pid=5&level=5"}}' },
+    [ordered]@{ part = 'heos'; request = 'group/get_groups'; answer = '{"payload": [{"gid": "-7", "players": [{"pid": "5"}, {"pid": "1234567890123"}], "offset": -7, "duration": 1234567890123}]}' },
+    [ordered]@{ part = 'heos'; request = 'browse/get_music_sources'; answer = '{"payload": [{"name": "Spotify", "sid": 5, "available": "true"}]}' }
+)
+$idCollisionsOut = Protect-Entries $idCollisions ''
+$idAnswers = @(
+    "{`"payload`": [{`"name`": `"$Redacted`", `"pid`": `"player-1`", `"gid`": `"group-1`", `"version`": `"3.34.5`"}, {`"name`": `"$Redacted`", `"pid`": `"player-2`"}]}",
+    '{"heos": {"command": "player/get_volume", "message": "pid=player-1&level=5"}}',
+    '{"payload": [{"gid": "group-1", "players": [{"pid": "player-1"}, {"pid": "player-2"}], "offset": -7, "duration": 1234567890123}]}',
+    '{"payload": [{"name": "Spotify", "sid": 5, "available": "true"}]}'
+)
+for ($index = 0; $index -lt $idAnswers.Count; $index++) {
+    $answer = $idCollisionsOut[$index].answer
+    Assert-True ((Test-ValidJson $answer) -and $answer -ceq $idAnswers[$index]) "a HEOS id leaves equal numbers of other fields: $answer"
+}
+Assert-True ($idCollisionsOut[1].request -eq 'player/get_volume?pid=player-1') "a HEOS id in a request is replaced: $($idCollisionsOut[1].request)"
+
 $diracPage = Protect-One '<Distances mode="diracmenulock"><Unit>3</Unit><Dirac display="3">Synthetic Filter</Dirac></Distances>' 'speakers' '4'
 Assert-True (-not $diracPage.Contains('Synthetic') -and $diracPage.Contains('<Dirac display="3">')) "a Dirac filter name on a setup page is redacted: $diracPage"
 
