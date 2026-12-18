@@ -136,8 +136,10 @@ fn in_points(saved: SavedWindow, scale: f32) -> SavedWindow {
     }
 }
 
-/// The saved corner in pixels. Older settings hold it in points, which the window library
-/// converted with the primary screen's scale, `primary_scale`.
+/// The saved corner in pixels. Settings from before 0.8.29 hold it in points, which the window
+/// library converted with the primary screen's scale, `primary_scale`. The unreleased builds
+/// 0.8.29 to 0.8.59 saved pixels without the scale; on a scaled primary screen such a window
+/// opens offset once and is saved in the current form after that.
 fn in_pixels(saved: SavedWindow, primary_scale: f32) -> SavedWindow {
     if saved.pixels_per_point.is_some() {
         return saved;
@@ -553,10 +555,10 @@ mod tests {
         }
     }
 
-    /// Settings written before the corner was kept in pixels hold it in points under the same
-    /// keys; read as pixels, it opened elsewhere on a scaled screen.
+    /// Settings from before 0.8.29 hold the corner in points under the same keys; read as
+    /// pixels, it opened elsewhere on a scaled screen.
     #[test]
-    fn a_corner_from_older_settings_opens_where_it_was() {
+    fn a_corner_from_settings_before_0_8_29_opens_where_it_was() {
         let old_settings = "x = 300.0\ny = 150.0\nwidth = 900.0\nheight = 600.0\n";
         let saved: SavedWindow = toml::from_str(old_settings).expect("older settings");
         let in_points = Pos2::new(300.0, 150.0);
