@@ -309,6 +309,7 @@ impl Receiver {
             speaker_map_read: None,
             hdmi_page_read: None,
             hdmi_page_outputs: BTreeSet::new(),
+            hdmi_page_answers_for: BTreeSet::new(),
             hdmi_patience: HashMap::new(),
             web_control_patience: Patience::default(),
             app_command_patience: Patience::default(),
@@ -988,6 +989,9 @@ struct Actor {
     /// The outputs whose TV the information page was asked for; a read without an answer does
     /// not count.
     hdmi_page_outputs: BTreeSet<HdmiOutput>,
+    /// The outputs the page read under way answers for: those with a TV when it started and not
+    /// unplugged since. A TV plugged in meanwhile is not the one the page describes.
+    hdmi_page_answers_for: BTreeSet<HdmiOutput>,
     /// Per HDMI field query; a field without any answer is left out of the rounds for a while.
     hdmi_patience: HashMap<&'static str, Patience>,
     /// For the reads the actor starts by itself; a person's read is always sent.
@@ -1399,6 +1403,7 @@ impl Actor {
             && television.connected == Some(false)
         {
             self.hdmi_page_outputs.remove(output);
+            self.hdmi_page_answers_for.remove(output);
             self.forget_television_fields(*output);
         }
         let input_channels_changed = matches!(changed, Changed::InputChannels(_));
@@ -1701,17 +1706,21 @@ impl Actor {
             .into_iter()
             .filter(|(_, television)| television.connected == Some(true))
             .map(|(connected, _)| connected);
-        self.hdmi_page_outputs.extend(connected);
-        self.hdmi_page_outputs.insert(output);
+        self.hdmi_page_answers_for = connected.chain([output]).collect();
+        self.hdmi_page_outputs
+            .extend(self.hdmi_page_answers_for.iter().copied());
         let auxiliary = Arc::clone(&self.auxiliary);
         self.hdmi_page_read = Some(Box::pin(
             async move { auxiliary.read_hdmi_resolutions().await },
         ));
     }
 
+    /// An output the page lists nothing for shows no resolutions: a list from an earlier page
+    /// would describe the TV as it was then.
     fn on_hdmi_page(&mut self, lists: Result<ResolutionLists, Error>) {
         self.note_background_read(HttpService::WebControl, &lists);
-        let lists = match lists {
+        let answers_for = std::mem::take(&mut self.hdmi_page_answers_for);
+        let mut lists = match lists {
             Ok(lists) => lists,
             Err(error) => {
                 tracing::debug!(%error, "HDMI resolutions unavailable");
@@ -1722,7 +1731,8 @@ impl Actor {
                 return;
             }
         };
-        for (output, entries) in lists {
+        for output in answers_for {
+            let entries = lists.remove(&output).unwrap_or_default();
             self.set_hdmi_resolutions(output, entries);
         }
     }
@@ -2427,6 +2437,7 @@ impl Actor {
         self.cancel_speaker_map_read();
         self.hdmi_page_read = None;
         self.hdmi_page_outputs.clear();
+        self.hdmi_page_answers_for.clear();
         self.hdmi_patience.clear();
         self.web_control_patience = Patience::default();
         self.app_command_patience = Patience::default();
