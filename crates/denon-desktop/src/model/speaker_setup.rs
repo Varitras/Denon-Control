@@ -175,7 +175,8 @@ pub fn speaker_rows(setup: &SpeakerSetup, read: &SpeakerSetupRead) -> Vec<Speake
         .collect()
 }
 
-/// Groups with a present speaker; without a layout every reported group.
+/// Groups with a present speaker and the crossover they play with
+/// (`SpeakerSetup::effective_crossovers`); without a layout every reported group.
 pub fn crossover_groups(
     setup: &SpeakerSetup,
     layout: Option<&SpeakerLayout>,
@@ -189,10 +190,9 @@ pub fn crossover_groups(
         })
     };
     setup
-        .crossovers
-        .iter()
-        .filter(|(group, _)| is_present(**group))
-        .map(|(group, setting)| (*group, *setting))
+        .effective_crossovers()
+        .into_iter()
+        .filter(|(group, _)| is_present(*group))
         .collect()
 }
 
@@ -482,7 +482,12 @@ mod tests {
     #[test]
     fn large_speakers_without_a_subwoofer_play_full_band() {
         let mut setup = configuration_of(
-            &[("FRO", "LAR"), ("CEN", "SMA"), ("SUA", "SMA"), ("SWF", "NON")],
+            &[
+                ("FRO", "LAR"),
+                ("CEN", "SMA"),
+                ("SUA", "SMA"),
+                ("SWF", "NON"),
+            ],
             None,
         );
         for (group, hertz) in [
@@ -490,7 +495,9 @@ mod tests {
             (CrossoverGroup::Center, 80),
             (CrossoverGroup::Surround, 200),
         ] {
-            setup.crossovers.insert(group, CrossoverSetting::Hertz(hertz));
+            setup
+                .crossovers
+                .insert(group, CrossoverSetting::Hertz(hertz));
         }
         let x3600h = [
             (CrossoverGroup::Front, CrossoverSetting::FullBand),

@@ -23,7 +23,10 @@ const FULL_BAND: &str = "FUL";
 /// the value, not the order, which a single pushed change does not carry. The X3600H says `NON`
 /// where the X3800H says `NO` (recording 2026-12-17).
 const SURROUND_BACK: &str = "SBK";
-const PRESENCE_VALUES: [&str; 3] = ["YES", "NO", "NON"];
+const ABSENT: &str = "NON";
+const PRESENCE_VALUES: [&str; 3] = ["YES", "NO", ABSENT];
+const SUBWOOFER: &str = "SWF";
+const LARGE: &str = "LAR";
 const VALUE_SEPARATOR: char = ' ';
 const UNIT_ELEMENT: &str = "Unit";
 const MILLISECONDS_MAXIMUM_ELEMENT: &str = "MsecMax";
@@ -376,6 +379,35 @@ impl SpeakerSetup {
             .iter()
             .copied()
             .filter(|channel| self.levels.contains_key(&Channel::Known(*channel)))
+            .collect()
+    }
+
+    /// The crossovers the speakers play with. A Large group has none while no subwoofer is set:
+    /// Denon's manual gives a Large speaker a crossover only with the subwoofer mode
+    /// "LFE+Main", which needs a subwoofer, and the X3600H's menu then shows Full Band beside
+    /// the stored `SSCFRFRO 040` (recording 2026-12-17). With a subwoofer the mode decides,
+    /// which no read reports, so the stored value stands.
+    pub fn effective_crossovers(&self) -> BTreeMap<CrossoverGroup, CrossoverSetting> {
+        let without_subwoofer = self
+            .configuration
+            .get(SUBWOOFER)
+            .is_some_and(|subwoofer| subwoofer == ABSENT);
+        let is_large = |group: CrossoverGroup| {
+            self.configuration
+                .get(group.token())
+                .is_some_and(|size| size == LARGE)
+        };
+        self.crossovers
+            .iter()
+            .map(|(group, setting)| {
+                let full_band = without_subwoofer && is_large(*group);
+                let effective = if full_band {
+                    CrossoverSetting::FullBand
+                } else {
+                    *setting
+                };
+                (*group, effective)
+            })
             .collect()
     }
 

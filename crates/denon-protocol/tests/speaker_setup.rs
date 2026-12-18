@@ -432,6 +432,36 @@ fn surround_back_none_is_absent_in_either_order() {
     );
 }
 
+/// The X3600H's recorded configuration and crossovers: the Large front plays Full Band while
+/// the state keeps the frequency the receiver reported.
+#[test]
+fn large_front_without_subwoofer_keeps_its_stored_frequency() {
+    let mut state = ReceiverState::default();
+    for line in [
+        "SSSPCFRO LAR",
+        "SSSPCCEN SMA",
+        "SSSPCSWF NON",
+        "SSCFRFRO 040",
+        "SSCFRCEN 080",
+    ] {
+        state.apply(setup(line));
+    }
+    let speakers = &state.speaker_setup;
+    assert_eq!(
+        speakers.crossovers.get(&CrossoverGroup::Front),
+        Some(&CrossoverSetting::Hertz(40))
+    );
+    let effective = speakers.effective_crossovers();
+    assert_eq!(
+        effective.get(&CrossoverGroup::Front),
+        Some(&CrossoverSetting::FullBand)
+    );
+    assert_eq!(
+        effective.get(&CrossoverGroup::Center),
+        Some(&CrossoverSetting::Hertz(80))
+    );
+}
+
 /// The read of 2026-12-13 with the menu on "Directional" and "Front/back".
 #[test]
 fn recorded_configuration_keeps_every_name() {

@@ -10235,10 +10235,7 @@ fn a_partly_answered_read_shows_the_unanswered_field_greyed_and_not_editable() {
 fn a_page_source_without_reported_usage_shows_unknown_not_unchecked() {
     let mut model = with_inputs(true);
     let reported_game = model.state.sources["AUX2"].clone();
-    model
-        .state
-        .sources
-        .insert("GAME".to_owned(), reported_game);
+    model.state.sources.insert("GAME".to_owned(), reported_game);
     let Some(InputSetupDetails::Read(mut read)) = model.input_setup().cloned() else {
         panic!("a test model with a read");
     };
@@ -10261,7 +10258,10 @@ fn a_page_source_without_reported_usage_shows_unknown_not_unchecked() {
         "no box that reads as unchecked"
     );
     let show = harness.get_by_label(&show_label);
-    assert_eq!(show.accesskit_node().value().as_deref(), Some(UNKNOWN_VALUE));
+    assert_eq!(
+        show.accesskit_node().value().as_deref(),
+        Some(UNKNOWN_VALUE)
+    );
     assert!(show.accesskit_node().is_disabled(), "not editable");
 }
 
