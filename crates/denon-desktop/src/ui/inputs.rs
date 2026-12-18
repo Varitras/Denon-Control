@@ -290,15 +290,20 @@ fn unread_cell(
     if row.is_read(field) {
         return false;
     }
-    let marker = tr(language, Text::SetupNotRead);
+    let response = greyed_cell(ui, tr(language, Text::SetupNotRead), name);
+    mark_edited(ui, &response, draft.is_edited(row.source, field));
+    true
+}
+
+/// A value shown in place of an editor, greyed and named for screen readers.
+fn greyed_cell(ui: &mut Ui, marker: &str, name: &str) -> Response {
     let response = ui.add_enabled(false, egui::Label::new(marker));
     response.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::Cell, false, name);
         info.current_text_value = Some(marker.to_owned());
         info
     });
-    mark_edited(ui, &response, draft.is_edited(row.source, field));
-    true
+    response
 }
 
 fn name_cell(
@@ -432,11 +437,14 @@ fn show_cell(ui: &mut Ui, language: Language, draft: &mut InputDraft, row: &Inpu
     if unread_cell(ui, language, draft, row, InputField::Usage, &name) {
         return;
     }
+    // An empty box would read as "not shown" for a source whose usage the receiver never
+    // reported (the X3600H's `GAME` under the page's `GAME1`).
+    let Some(InputValue::Used(used)) = draft.value(row.source, InputField::Usage) else {
+        greyed_cell(ui, UNKNOWN_VALUE, &name);
+        return;
+    };
     let editable = row.can_edit(InputField::Usage);
-    let mut shown = matches!(
-        draft.value(row.source, InputField::Usage),
-        Some(InputValue::Used(true))
-    );
+    let mut shown = used;
     let response = ui.add_enabled(editable, egui::Checkbox::without_text(&mut shown));
     let response = labelled(response, Role::CheckBox, editable, &name);
     if response.changed() {
