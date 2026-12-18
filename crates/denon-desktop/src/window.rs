@@ -497,6 +497,39 @@ mod tests {
         assert_eq!(reopened(corner, SCALED_PRIMARY, &screens), corner);
     }
 
+    /// The window library on X11 places a window given in points with the screen's scale, so
+    /// a corner saved in pixels on a 200 % screen came back at twice the distance, and further
+    /// on with every restart.
+    #[test]
+    fn a_scaled_x11_window_reopens_where_it_was_left() {
+        const DENSE_SCALE: f32 = 2.0;
+        let dense = Screen {
+            scale: DENSE_SCALE,
+            ..PRIMARY_SCREEN
+        };
+        let left_at = Pos2::new(200.0, 100.0);
+        let mut corner = left_at;
+        for restart in 0..2 {
+            let saved = remembered_window(&shown_at(corner, dense), CONTENT, 1.0, None);
+            let placement = opening_placement(saved, &[], None).expect("a saved window");
+            corner = placement.position.expect("a saved corner") * DENSE_SCALE;
+            assert_eq!(corner, left_at, "restart {restart}");
+        }
+    }
+
+    /// Settings written before the corner was kept in pixels hold it in points under the same
+    /// keys; read as pixels, it opened elsewhere on a scaled screen.
+    #[test]
+    fn a_corner_from_older_settings_opens_where_it_was() {
+        let old_settings = "x = 300.0\ny = 150.0\nwidth = 900.0\nheight = 600.0\n";
+        let saved: SavedWindow = toml::from_str(old_settings).expect("older settings");
+        let in_points = Pos2::new(300.0, 150.0);
+        let without_screens = opening_placement(Some(saved), &[], None).expect("a saved window");
+        assert_eq!(without_screens.position, Some(in_points));
+        let on_scaled_primary = opening(Some(saved), &[SCALED_PRIMARY, PLAIN_RIGHT]);
+        assert_eq!(on_scaled_primary.position, Some(in_points));
+    }
+
     #[test]
     fn without_a_known_screen_the_saved_window_is_used_as_it_is() {
         let placement = restored_placement(saved(100.0, 50.0, 900.0, 600.0), None);
