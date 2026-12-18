@@ -306,6 +306,37 @@ fn refuses_speaker_setup_sets_out_of_range() {
     }
 }
 
+/// The X3600H's crossover page lists no 70 Hz; the X3800H's does.
+#[test]
+fn seventy_hertz_is_refused_where_the_model_does_not_offer_it() {
+    let with_model = |model: &str| Capabilities {
+        model: model.to_owned(),
+        ..capabilities()
+    };
+    let x3600h = with_model("AVR-X3600H");
+    for command in [
+        Command::Crossover {
+            group: CrossoverGroup::Front,
+            hertz: 70,
+        },
+        Command::TactileTransducerLowPass(70),
+    ] {
+        assert!(
+            matches!(
+                encode(&command, Some(&x3600h)),
+                Err(ProtocolError::OutOfRange { .. })
+            ),
+            "{command:?}"
+        );
+        assert!(encode(&command, Some(&with_model("AVC-X3800H"))).is_ok());
+    }
+    let sixty = Command::Crossover {
+        group: CrossoverGroup::Front,
+        hertz: 60,
+    };
+    assert_eq!(encode(&sixty, Some(&x3600h)).unwrap(), "SSCFRFRO 060");
+}
+
 /// The echo of the set channel confirms, another channel's line does not.
 #[test]
 fn distance_set_is_confirmed_by_its_echo() {

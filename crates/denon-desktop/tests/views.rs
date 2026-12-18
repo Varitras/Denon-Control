@@ -2387,6 +2387,34 @@ fn full_band_crossover_is_shown_without_choices() {
     assert!(!has_combo_in_row(&harness, "Front"));
 }
 
+/// The X3600H's crossover menu has no 70 Hz (its page lists 40, 60 and 80 to 250 Hz); the dialog
+/// offered every receiver the X3800H's 70 Hz.
+#[test]
+fn crossover_choices_follow_the_receivers_model() {
+    for (model_name, offers_seventy) in [("AVR-X3600H", false), ("AVC-X3800H", true)] {
+        let mut model = with_speaker_setup(Some(speaker_layout()));
+        model
+            .capabilities
+            .as_mut()
+            .expect("test capabilities")
+            .model = model_name.to_owned();
+        let mut harness = harness(vec![model], WIDE);
+        open_speaker_setup(&mut harness);
+        harness
+            .get_all_by_role_and_label(Role::ComboBox, "Front")
+            .next()
+            .expect("the front crossover")
+            .click();
+        harness.run_steps(SETTLE_FRAMES);
+        assert!(harness.query_by_label("60 Hz").is_some(), "{model_name}");
+        assert_eq!(
+            harness.query_by_label("70 Hz").is_some(),
+            offers_seventy,
+            "{model_name}"
+        );
+    }
+}
+
 /// The speaker setup can be changed under Dirac, with a warning.
 #[test]
 fn speaker_setup_dialog_warns_under_dirac() {

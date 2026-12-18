@@ -695,10 +695,10 @@ fn source_setup_command(source: KnownSource, value: &InputValue) -> Result<Comma
 #[cfg(test)]
 mod tests {
     use denon_core::{
-        Channel, ChannelLevel, Command, ConnectionState, DeviceDetail, DeviceDetailKind,
-        KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode, MenuKey, QuietRefusal,
-        ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode, Source, VideoProcessing,
-        Volume, Zone, Zone2Setting, Zone2SettingKind,
+        Capabilities, Channel, ChannelLevel, Command, ConnectionState, DeviceDetail,
+        DeviceDetailKind, KnownAutoStandby, KnownChannel, KnownDimmerLevel, KnownSoundMode,
+        MenuKey, QuietRefusal, ReceiverState, Snapshot, SoundDetail, SoundDetailKind, SoundMode,
+        Source, VideoProcessing, Volume, Zone, Zone2Setting, Zone2SettingKind,
     };
 
     use super::*;
@@ -721,6 +721,38 @@ mod tests {
 
     fn command(action: &Action, loud: bool) -> Result<Command, Refusal> {
         to_command(action, &model_with_main_volume(Some(-30.0)), loud)
+    }
+
+    /// The X3600H offers no 70 Hz crossover or low pass; a set it ignores would only end
+    /// unconfirmed.
+    #[test]
+    fn seventy_hertz_is_refused_for_the_x3600h() {
+        let mut model = model_with_main_volume(Some(-30.0));
+        model.capabilities = Some(Capabilities {
+            model: "AVR-X3600H".to_owned(),
+            mac: None,
+            zones: 2,
+            has_dirac: false,
+            has_audyssey: true,
+            maximum_volume: None,
+            supported_commands: Default::default(),
+            sources: Vec::new(),
+            quick_select_slots: None,
+        });
+        let crossover = |hertz| Action::Crossover {
+            group: CrossoverGroup::Front,
+            hertz,
+        };
+        assert_eq!(
+            to_command(&crossover(70), &model, false),
+            Err(Refusal::OutOfRange)
+        );
+        assert_eq!(
+            to_command(&Action::TactileTransducerLowPass(70), &model, false),
+            Err(Refusal::OutOfRange)
+        );
+        assert!(to_command(&crossover(60), &model, false).is_ok());
+        assert!(command(&crossover(70), false).is_ok(), "unknown model");
     }
 
     #[test]
