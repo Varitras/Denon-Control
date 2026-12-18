@@ -296,7 +296,7 @@ texts! {
     SpeakerSetup => ("Lautsprecher-Setup…", "Speaker setup…"),
     SpeakerSetupReading => ("Das Lautsprecher-Setup wird gelesen…", "Reading the speaker setup…"),
     SpeakerSetupUnavailable => ("Das Lautsprecher-Setup konnte nicht gelesen werden.", "The speaker setup could not be read."),
-    SpeakerSetupSwitching => ("Das Lautsprecher-Preset wird gewechselt. Änderungen sind erst danach möglich.", "The speaker preset is being switched. Changes are possible once it is done."),
+    SpeakerSetupSwitching => ("Das Lautsprecher-Preset oder der Dirac-Speicher wird gewechselt. Änderungen sind erst danach möglich.", "The speaker preset or Dirac slot is being switched. Changes are possible once it is done."),
     SetupNotRead => ("nicht gelesen", "not read"),
     Inputs => ("Eingänge…", "Inputs…"),
     InputsReading => ("Eingänge werden gelesen…", "Reading the inputs…"),

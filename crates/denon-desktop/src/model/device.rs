@@ -54,6 +54,8 @@ const HEOS_TIMEOUT_SECONDS: f64 =
 /// How often the shown HEOS position moves on while playing.
 const PROGRESS_STEP_SECONDS: f64 = 1.0;
 const SPEAKER_PRESET: ControlId = ControlId::DeviceDetail(DeviceDetailKind::SpeakerPreset);
+/// The controls whose switch loads another speaker setup.
+const SPEAKER_SETUP_SWITCHES: [ControlId; 2] = [SPEAKER_PRESET, ControlId::Dirac];
 /// How long after an apply or undo ended a source's input mode its own connector write moved
 /// may still arrive: the receiver reports it after the connector's echo (about 0.1 s later,
 /// probe 2026-12-13). A later change of that mode is someone else's.
@@ -337,7 +339,7 @@ pub struct DeviceModel {
     /// another speaker setup.
     speaker_setup_switches: u64,
     /// `speaker_setup_switches` when the last speaker setup read started, and whether a preset
-    /// switch was on its way then; see `setup_read_current`.
+    /// or Dirac slot switch was on its way then; see `setup_read_current`.
     speaker_read_switches: u64,
     speaker_read_during_switch: bool,
     /// The overview window's reads; nothing is read while it is closed.
@@ -379,8 +381,9 @@ pub struct DeviceModel {
     /// The newest absolute volume sent per zone until the receiver reports it; see
     /// `volume_intent`.
     sent_volumes: BTreeMap<Zone, AwaitedReport<f32>>,
-    /// The newest request of each control that moves other values too (`moves_others`), with
-    /// the value its report will show when the action tells it; see `may_still_move`.
+    /// The newest request of each control that moves other values too (`moves_others`) or loads
+    /// another speaker setup, with the value its report will show when the action tells it; see
+    /// `may_still_move`.
     own_switches: BTreeMap<ControlId, AwaitedReport<Option<Reported>>>,
     source_follow_up: Option<SourceFollowUp>,
     known_identity: KnownIdentity,
@@ -502,6 +505,7 @@ impl DeviceModel {
         if let Event::Changed(Changed::DiracActiveSlot(_)) = event {
             let slot_known = self.dirac_slot().is_some();
             self.note_speaker_setup_switch(slot_known);
+            self.own_switches.remove(&ControlId::Dirac);
         }
         // Before the state is read again: that may already hold a later source change.
         if let Event::Changed(Changed::DiracActiveSlot(_)) = event
@@ -614,16 +618,18 @@ impl DeviceModel {
         }
     }
 
-    /// Whether a speaker preset switch was sent and the receiver has not reported a preset since;
-    /// speaker setup changes are held meanwhile.
-    pub fn speaker_preset_switching(&self) -> bool {
-        self.own_switches.contains_key(&SPEAKER_PRESET)
+    /// Whether a speaker preset or Dirac slot switch was sent and the receiver has not reported
+    /// it since; speaker setup changes are held meanwhile.
+    pub fn speaker_setup_switching(&self) -> bool {
+        SPEAKER_SETUP_SWITCHES
+            .iter()
+            .any(|control| self.own_switches.contains_key(control))
     }
 
-    /// Whether speaker setup value `key` waits for a preset switch: until the receiver reports
-    /// the preset, nothing tells which preset a read value came from or a write lands in.
-    fn waits_for_preset_switch(&self, key: &GroupKey) -> bool {
-        self.speaker_preset_switching() && is_speaker_setup(key)
+    /// Whether speaker setup value `key` waits for a preset or Dirac slot switch: until the
+    /// receiver reports it, nothing tells which setup a read value came from or a write lands in.
+    fn waits_for_speaker_setup_switch(&self, key: &GroupKey) -> bool {
+        self.speaker_setup_switching() && is_speaker_setup(key)
     }
 
     /// Whether the value of `key` may still move by itself: a command of this app that is on its
@@ -631,7 +637,7 @@ impl DeviceModel {
     /// reported value against the receiver's next one asks. Ends with the report, a failure, the
     /// wait for it (`tick`) or the connection.
     fn may_still_move(&self, key: &GroupKey) -> bool {
-        self.waits_for_preset_switch(key)
+        self.waits_for_speaker_setup_switch(key)
             || self.follows_source_change(key)
             || moved_by(key)
                 .iter()
@@ -683,7 +689,7 @@ impl DeviceModel {
     /// Starts a speaker setup read; returns its number. Its answer replaces the details.
     pub fn start_speaker_setup_read(&mut self) -> u64 {
         self.speaker_read_switches = self.speaker_setup_switches;
-        self.speaker_read_during_switch = self.speaker_preset_switching();
+        self.speaker_read_during_switch = self.speaker_setup_switching();
         self.speaker_setup_reads += 1;
         self.speaker_setup_details = Some(SpeakerSetupDetails::Reading);
         self.speaker_setup_reads
@@ -755,8 +761,8 @@ impl DeviceModel {
     }
 
     /// Whether the setup read the model holds for `list` can still tell the receiver's values:
-    /// a speaker setup read started before a preset switch was confirmed may hold the preset
-    /// before. A source setup read always can.
+    /// a speaker setup read started before a preset or Dirac slot switch was confirmed may hold
+    /// the setup before. A source setup read always can.
     pub fn setup_read_current(&self, list: QueryTarget) -> bool {
         if !matches!(list, QueryTarget::SpeakerSetup(_)) {
             return true;
@@ -1584,7 +1590,7 @@ impl DeviceModel {
         let menu_unavailable =
             sends_to_the_menu(action) && availability(self) != RemoteAvailability::Available;
         // Into an unknown preset or source: the switch's report tells where a write would land.
-        let place_unknown = self.waits_for_preset_switch(&group_key(action))
+        let place_unknown = self.waits_for_speaker_setup_switch(&group_key(action))
             || (matches!(action, Action::Dirac(_)) && self.dirac_waits())
             || (matches!(action, Action::SoundModeEntry { .. }) && self.sound_mode_menu_waits());
         if !self.can_control()
@@ -1747,7 +1753,7 @@ impl DeviceModel {
     /// values until its report; a step moves from whatever the receiver has, so after it no absolute
     /// value is the one asked for. `ends_at` is when the request is given up on.
     fn note_sent(&mut self, action: &Action, request_id: RequestId, ends_at: f64) {
-        if moves_others(action) {
+        if moves_others(action) || SPEAKER_SETUP_SWITCHES.contains(&action.control()) {
             let switch = AwaitedReport::new(request_id, sent_value(action), ends_at);
             self.own_switches.insert(action.control(), switch);
         }
@@ -7980,12 +7986,12 @@ mod tests {
         set_speaker_preset(&mut model, Some(SpeakerPreset::One));
         let request = send(&mut model, &preset_switch(), 1.0);
         model.tick(1.0 + PENDING_TIMEOUT_SECONDS, false);
-        assert!(model.speaker_preset_switching(), "the core still asks");
+        assert!(model.speaker_setup_switching(), "the core still asks");
         let unconfirmed = Error::Unconfirmed {
             command: "SPPR 2".to_owned(),
         };
         model.on_result(request, Err(unconfirmed));
-        assert!(!model.speaker_preset_switching(), "the preset is known");
+        assert!(!model.speaker_setup_switching(), "the preset is known");
     }
 
     #[test]
@@ -7995,13 +8001,13 @@ mod tests {
         let request = send(&mut model, &preset_switch(), 1.0);
         let deadline = model.next_deadline().expect("a tick is due");
         model.tick(deadline, false);
-        assert!(!model.speaker_preset_switching(), "no result");
+        assert!(!model.speaker_setup_switching(), "no result");
 
         let request_again = send(&mut model, &preset_switch(), 20.0);
         assert_ne!(request, request_again);
         let lost = Event::Connection(ConnectionState::Disconnected);
         model.apply(&lost, || unreachable!("connection events carry no state"));
-        assert!(!model.speaker_preset_switching(), "connection lost");
+        assert!(!model.speaker_setup_switching(), "connection lost");
     }
 
     /// A Dirac slot loads another speaker setup like a preset: a speaker value written while

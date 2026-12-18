@@ -40,7 +40,7 @@ pub fn show(ctx: &Context, language: Language, model: &DeviceModel) -> SpeakerSe
         ui.set_min_width(MODAL_MINIMUM_WIDTH);
         ui.strong(&model.name);
         ui.add_space(SECTION_GAP);
-        let editable = model.can_control() && !model.speaker_preset_switching();
+        let editable = model.can_control() && !model.speaker_setup_switching();
         if let Some(reason) = model.unavailable_reason() {
             notice_line(ui, tr(language, reason));
         } else if !editable {
