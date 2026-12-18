@@ -233,7 +233,13 @@ impl Auxiliary {
     /// does not know hung its web server (2026-12-17). `None` until Web Control was found.
     pub(crate) fn offers_setup_overview(&self) -> Option<bool> {
         let base = self.web_control.get()?;
-        Some(!base.starts_with(HTTPS_PREFIX))
+        Some(is_overview_generation(base))
+    }
+
+    /// `offers_setup_overview`, with Web Control found first.
+    pub(crate) async fn read_setup_overview_offered(&self) -> Result<bool, Error> {
+        let base = self.web_control_base().await?;
+        Ok(is_overview_generation(base))
     }
 
     /// Detected once per receiver: HTTP on 11080 or HTTPS on 10443, or the configured URL.
@@ -489,6 +495,11 @@ fn lock_commands<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T>
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The Web Control at `base` is the 2022 generation, see `offers_setup_overview`.
+fn is_overview_generation(base: &str) -> bool {
+    !base.starts_with(HTTPS_PREFIX)
 }
 
 #[cfg(test)]

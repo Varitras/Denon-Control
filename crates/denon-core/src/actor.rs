@@ -535,6 +535,13 @@ impl ReceiverHandle {
         self.auxiliary.read_setup(area, kind).await
     }
 
+    /// Whether the receiver's Web Control is the generation with the pages of all setup values.
+    /// The older one (HTTPS, such as the AVR-X3600H) has none of them and can stop its web
+    /// interface for many minutes on a page type it does not know. Finds Web Control first.
+    pub async fn read_setup_overview_offered(&self) -> Result<bool, Error> {
+        self.auxiliary.read_setup_overview_offered().await
+    }
+
     /// What the receiver prints about one area on its own overview of every setup value, in its
     /// menu language. Read like `read_setup`; a page the model does not offer is
     /// `Error::Unsupported`. The page can hold network addresses and the HEOS account.

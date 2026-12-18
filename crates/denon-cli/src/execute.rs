@@ -11,6 +11,7 @@ use crate::arguments::{FavouriteAction, PlayItem, QueueEdit, ReadAction};
 use crate::connector::Connector;
 use crate::output::{self, CommandResult, SnapshotReport, StatusReport};
 use crate::settings::Selection;
+use crate::setup_guard::{self, Answers};
 use crate::translate::{self, Request, SearchPlay};
 use crate::{CliError, Outcome};
 
@@ -380,8 +381,10 @@ pub async fn read(
     connector: &Connector,
     device: &DeviceConfiguration,
     action: &ReadAction,
+    answers: &mut Answers,
     json: bool,
     stdout: &mut impl Write,
+    stderr: &mut impl Write,
 ) -> Result<(), CliError> {
     let startup = if action.needs_full_state() {
         Startup::Full
@@ -389,7 +392,7 @@ pub async fn read(
         Startup::Commands
     };
     let handle = connector.connect(device, startup).await?;
-    let result = read_from(&handle, device, action, json, stdout).await;
+    let result = read_from(&handle, device, action, answers, json, stdout, stderr).await;
     handle.shutdown().await;
     result
 }
@@ -398,11 +401,19 @@ async fn read_from(
     handle: &ReceiverHandle,
     device: &DeviceConfiguration,
     action: &ReadAction,
+    answers: &mut Answers,
     json: bool,
     stdout: &mut impl Write,
+    stderr: &mut impl Write,
 ) -> Result<(), CliError> {
     match action {
-        ReadAction::Setup { area, kind } => {
+        ReadAction::Setup { area, kind, anyway } => {
+            if !anyway {
+                let offered = handle.read_setup_overview_offered().await?;
+                if setup_guard::needs_confirmation(offered, area, *kind) {
+                    setup_guard::confirm(area, *kind, answers, stderr).await?;
+                }
+            }
             let page = handle.read_setup(area, *kind).await?;
             output::write_xml_tree(stdout, &page, json)?;
         }

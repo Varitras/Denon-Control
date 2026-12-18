@@ -1,8 +1,9 @@
-use std::io::{self, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::process::ExitCode;
 
 use denon_cli::connector::Connector;
 use denon_cli::paths::Paths;
+use denon_cli::setup_guard::Answers;
 use denon_cli::{Environment, Outcome, arguments, logging, run};
 
 fn main() -> ExitCode {
@@ -39,9 +40,13 @@ fn main() -> ExitCode {
     let stop = async {
         let _ = tokio::signal::ctrl_c().await;
     };
+    let answers: Answers = io::stdin()
+        .is_terminal()
+        .then(|| Box::new(BufReader::new(io::stdin())) as Box<dyn BufRead + Send>);
     let environment = Environment {
         paths,
         connector: Connector::new(),
+        answers,
     };
     let outcome = runtime.block_on(run(cli, environment, stop, &mut stdout, &mut stderr));
     ExitCode::from(outcome.code())

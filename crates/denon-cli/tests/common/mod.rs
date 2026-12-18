@@ -41,6 +41,7 @@ impl Workspace {
                 base_folder: self.folder.path().to_path_buf(),
             },
             connector,
+            answers: None,
         }
     }
 }

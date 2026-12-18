@@ -5,6 +5,7 @@ pub mod logging;
 pub mod output;
 pub mod paths;
 pub mod settings;
+pub mod setup_guard;
 pub mod translate;
 pub mod watch;
 
@@ -20,6 +21,7 @@ use crate::connector::Connector;
 use crate::output::{DeviceLine, DevicesReport};
 use crate::paths::Paths;
 use crate::settings::Selection;
+use crate::setup_guard::Answers;
 
 const EXIT_SUCCESS: u8 = 0;
 const EXIT_REFUSED: u8 = 1;
@@ -101,18 +103,19 @@ impl From<denon_core::Error> for CliError {
 pub struct Environment {
     pub paths: Paths,
     pub connector: Connector,
+    pub answers: Answers,
 }
 
 pub async fn run(
     cli: Cli,
-    environment: Environment,
+    mut environment: Environment,
     stop: impl Future<Output = ()>,
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Outcome {
     let mut stdout = output::Printable(stdout);
     let mut stderr = output::Printable(stderr);
-    match execute(&cli, &environment, stop, &mut stdout, &mut stderr).await {
+    match execute(&cli, &mut environment, stop, &mut stdout, &mut stderr).await {
         Ok(outcome) => outcome,
         Err(error) => {
             // A closed stderr leaves nowhere to report to; the exit code still tells.
@@ -124,7 +127,7 @@ pub async fn run(
 
 async fn execute(
     cli: &Cli,
-    environment: &Environment,
+    environment: &mut Environment,
     stop: impl Future<Output = ()>,
     stdout: &mut impl Write,
     stderr: &mut impl Write,
@@ -164,7 +167,11 @@ async fn execute(
         Action::Read(action) => {
             let (_, _, selection) = configured(cli, environment)?;
             let device = single_device(selection)?;
-            execute::read(connector, &device, action, cli.json, stdout).await?;
+            let answers = &mut environment.answers;
+            execute::read(
+                connector, &device, action, answers, cli.json, stdout, stderr,
+            )
+            .await?;
         }
         Action::Power { .. }
         | Action::SystemPower { .. }
