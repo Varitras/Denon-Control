@@ -80,7 +80,8 @@ pub struct InputPageSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputSetupPage {
     pub columns: BTreeSet<ConnectorKind>,
-    /// In the order of the rename page, which lists every source.
+    /// In the order of the rename page, then the sources only the hide or assign page lists
+    /// (the X3600H's rename page leaves out Phono and Tuner).
     pub sources: Vec<InputPageSource>,
     pub choices: BTreeMap<ConnectorKind, Vec<Connector>>,
     pub name_limit: usize,
@@ -103,9 +104,11 @@ pub fn input_defaults_request(defaults: InputDefaults) -> String {
     format!("type={kind}&data={}", encode_uri_component(SET_DEFAULTS))
 }
 
-/// The assign (type 2), rename (type 3) and hide (type 4) pages. Sources with an index outside
-/// the measured table are left out; a rename page without one known source is no inputs page,
-/// so the caller keeps what Telnet tells.
+/// The assign (type 2), rename (type 3) and hide (type 4) pages. Every source on any of them
+/// gets a row, in the rename page's order and then the others'; each field is changeable only
+/// where its page lists the source. Sources with an index outside the measured table are left
+/// out; a rename page without one known source is no inputs page, so the caller keeps what
+/// Telnet tells.
 pub fn parse_input_setup(
     assign: &XmlElement,
     rename: &XmlElement,
@@ -123,6 +126,18 @@ pub fn parse_input_setup(
             )));
         }
     }
+    let has_unindexed_name =
+        source_entries(rename).any(|entry| !entry.attributes.contains_key(INDEX));
+    if has_unindexed_name {
+        return Err(malformed("rename page source without an index"));
+    }
+    let renamed = sources_by_index(rename);
+    let has_known_name = renamed
+        .keys()
+        .any(|index| web_source_token(index).is_some());
+    if !has_known_name {
+        return Err(malformed("rename page without a known source"));
+    }
     let name_limit = rename
         .child_text("CharacterMax")
         .and_then(|limit| limit.parse().ok())
@@ -130,50 +145,37 @@ pub fn parse_input_setup(
     let columns = present_columns(assign);
     let assigned = sources_by_index(assign);
     let hidden = sources_by_index(hide);
-    let mut sources = Vec::new();
-    for entry in rename
-        .children
-        .iter()
-        .filter(|child| child.name == "Source")
-    {
-        let Some(index) = entry.attributes.get(INDEX) else {
-            return Err(malformed("rename page source without an index"));
-        };
-        let Some(token) = web_source_token(index) else {
-            continue;
-        };
-        let mut changeable = BTreeSet::from([InputField::Name, InputField::Level]);
-        let hide_entry = hidden.get(index.as_str());
-        let can_hide = hide_entry
-            .is_some_and(|entry| displayed(entry) && entry.child_text("Hide") != Some(FIXED_HIDE));
-        if can_hide {
-            changeable.insert(InputField::Usage);
-        }
-        let mut input_modes = Vec::new();
-        if let Some(assigned) = assigned.get(index.as_str()) {
-            for kind in &columns {
-                if assigned.child(column_element(*kind)).is_some_and(displayed) {
-                    changeable.insert(InputField::Connector(*kind));
-                }
+    let sources = indices_in_page_order([rename, hide, assign])
+        .into_iter()
+        .filter_map(|index| {
+            let token = web_source_token(index)?;
+            let renamed_entry = renamed.get(index).copied();
+            let mut changeable = BTreeSet::from([InputField::Level]);
+            if renamed_entry.is_some() {
+                changeable.insert(InputField::Name);
             }
-            if assigned.child("InputMode").is_some_and(displayed) {
-                changeable.insert(InputField::InputMode);
+            let can_hide = hidden.get(index).is_some_and(|entry| {
+                displayed(entry) && entry.child_text("Hide") != Some(FIXED_HIDE)
+            });
+            if can_hide {
+                changeable.insert(InputField::Usage);
             }
-            input_modes = allowed_input_modes(assign, index);
-        }
-        sources.push(InputPageSource {
-            source: Source::from_token(token),
-            default_name: entry
-                .child_text("Default")
-                .filter(|name| !name.trim().is_empty())
-                .map(str::to_owned),
-            changeable,
-            input_modes,
-        });
-    }
-    if sources.is_empty() {
-        return Err(malformed("rename page without a known source"));
-    }
+            let mut input_modes = Vec::new();
+            if let Some(assigned) = assigned.get(index) {
+                changeable.extend(assigned_fields(assigned, &columns));
+                input_modes = allowed_input_modes(assign, index);
+            }
+            Some(InputPageSource {
+                source: Source::from_token(token),
+                default_name: renamed_entry
+                    .and_then(|entry| entry.child_text("Default"))
+                    .filter(|name| !name.trim().is_empty())
+                    .map(str::to_owned),
+                changeable,
+                input_modes,
+            })
+        })
+        .collect();
     let choices = columns
         .iter()
         .map(|kind| (*kind, connector_choices(assign, *kind)))
@@ -184,6 +186,41 @@ pub fn parse_input_setup(
         choices,
         name_limit,
     })
+}
+
+/// Each source index once, in the order the pages list them.
+fn indices_in_page_order(pages: [&XmlElement; 3]) -> Vec<&str> {
+    let mut indices: Vec<&str> = Vec::new();
+    let listed = pages
+        .into_iter()
+        .flat_map(source_entries)
+        .filter_map(|entry| entry.attributes.get(INDEX));
+    for index in listed {
+        if !indices.contains(&index.as_str()) {
+            indices.push(index);
+        }
+    }
+    indices
+}
+
+/// The connector columns and the input mode the assign page lets change for one source.
+fn assigned_fields(
+    assigned: &XmlElement,
+    columns: &BTreeSet<ConnectorKind>,
+) -> BTreeSet<InputField> {
+    let connectors = columns
+        .iter()
+        .filter(|kind| {
+            assigned
+                .child(column_element(**kind))
+                .is_some_and(displayed)
+        })
+        .map(|kind| InputField::Connector(*kind));
+    let input_mode = assigned
+        .child("InputMode")
+        .is_some_and(displayed)
+        .then_some(InputField::InputMode);
+    connectors.chain(input_mode).collect()
 }
 
 fn web_source_token(index: &str) -> Option<&'static str> {
@@ -211,10 +248,12 @@ fn present_columns(assign: &XmlElement) -> BTreeSet<ConnectorKind> {
         .collect()
 }
 
+fn source_entries(page: &XmlElement) -> impl Iterator<Item = &XmlElement> {
+    page.children.iter().filter(|child| child.name == "Source")
+}
+
 fn sources_by_index(page: &XmlElement) -> BTreeMap<&str, &XmlElement> {
-    page.children
-        .iter()
-        .filter(|child| child.name == "Source")
+    source_entries(page)
         .filter_map(|source| Some((source.attributes.get(INDEX)?.as_str(), source)))
         .collect()
 }
