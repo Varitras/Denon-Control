@@ -51,7 +51,7 @@ struct SpeakerSetupReport {
     configuration: BTreeMap<String, String>,
     surround_back_count: Option<String>,
     speakers: Vec<SpeakerReport>,
-    /// As the speakers play them (`SpeakerSetup::effective_crossovers`), not as stored.
+    /// As the speakers play them (`SpeakerSetup::present_crossovers`), not as stored.
     crossovers: BTreeMap<&'static str, CrossoverReport>,
     tactile_transducer: TactileTransducerReport,
 }
@@ -81,7 +81,7 @@ impl SpeakerSetupReport {
             surround_back_count: setup.surround_back_count.clone(),
             speakers,
             crossovers: setup
-                .effective_crossovers()
+                .present_crossovers(layout)
                 .into_iter()
                 .map(|(group, setting)| (group.token(), CrossoverReport::from(setting)))
                 .collect(),

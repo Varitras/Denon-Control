@@ -2,8 +2,8 @@
 //! and draws them.
 
 use denon_core::{
-    Channel, ChannelLevel, CrossoverGroup, CrossoverSetting, DistanceUnit, KnownChannel,
-    QueryTarget, ReceiverState, SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupRead,
+    Channel, ChannelLevel, CrossoverGroup, DistanceUnit, KnownChannel, QueryTarget, ReceiverState,
+    SpeakerLayout, SpeakerSetup, SpeakerSetupKind, SpeakerSetupRead,
 };
 
 use crate::text::{Language, Text, measure, tr};
@@ -178,27 +178,6 @@ pub fn speaker_rows(setup: &SpeakerSetup, read: &SpeakerSetupRead) -> Vec<Speake
         .collect()
 }
 
-/// Groups with a present speaker and the crossover they play with
-/// (`SpeakerSetup::effective_crossovers`); without a layout every reported group.
-pub fn crossover_groups(
-    setup: &SpeakerSetup,
-    layout: Option<&SpeakerLayout>,
-) -> Vec<(CrossoverGroup, CrossoverSetting)> {
-    let is_present = |group: CrossoverGroup| {
-        layout.is_none_or(|layout| {
-            group
-                .channels()
-                .iter()
-                .any(|channel| layout.channels.contains(channel))
-        })
-    };
-    setup
-        .effective_crossovers()
-        .into_iter()
-        .filter(|(group, _)| is_present(*group))
-        .collect()
-}
-
 /// One step of the unit (0.01 m, 0.1 ft, 0.1 ms); `None` at the range end and in a unit that
 /// is not settable (`DistanceUnit::is_settable`). Feet step from the shown tenth to the next
 /// one; a step past the maximum lands on it, as in the Web Control app (59.1 ft would be
@@ -240,7 +219,9 @@ pub fn dirac_warning(state: &ReceiverState) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use denon_core::FeetRatio;
+    use std::collections::BTreeMap;
+
+    use denon_core::{CrossoverSetting, FeetRatio};
 
     use super::*;
 
@@ -473,16 +454,17 @@ mod tests {
 
     #[test]
     fn crossover_groups_of_present_speakers() {
-        let groups = crossover_groups(&probe_setup(), Some(&probe_layout(DistanceUnit::Metres)));
+        let layout = probe_layout(DistanceUnit::Metres);
+        let groups = probe_setup().present_crossovers(Some(&layout));
         assert_eq!(
             groups,
-            [
+            BTreeMap::from([
                 (CrossoverGroup::Front, CrossoverSetting::Hertz(80)),
                 (CrossoverGroup::Surround, CrossoverSetting::Hertz(80))
-            ]
+            ])
         );
         assert_eq!(
-            crossover_groups(&probe_setup(), None).len(),
+            probe_setup().present_crossovers(None).len(),
             CrossoverGroup::ALL.len()
         );
     }
@@ -510,19 +492,19 @@ mod tests {
                 .crossovers
                 .insert(group, CrossoverSetting::Hertz(hertz));
         }
-        let x3600h = [
+        let x3600h = BTreeMap::from([
             (CrossoverGroup::Front, CrossoverSetting::FullBand),
             (CrossoverGroup::Center, CrossoverSetting::Hertz(80)),
             (CrossoverGroup::Surround, CrossoverSetting::Hertz(200)),
-        ];
-        assert_eq!(crossover_groups(&setup, None), x3600h);
+        ]);
+        assert_eq!(setup.present_crossovers(None), x3600h);
         // With a subwoofer, "LFE+Main" gives Large speakers a crossover too.
         setup
             .configuration
             .insert("SWF".to_owned(), "1SP".to_owned());
         assert_eq!(
-            crossover_groups(&setup, None)[0],
-            (CrossoverGroup::Front, CrossoverSetting::Hertz(40))
+            setup.present_crossovers(None)[&CrossoverGroup::Front],
+            CrossoverSetting::Hertz(40)
         );
     }
 

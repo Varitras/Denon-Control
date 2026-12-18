@@ -16,8 +16,8 @@ use super::widgets::{
 use crate::model::action::{Action, ControlId};
 use crate::model::device::{DeviceModel, SpeakerSetupDetails};
 use crate::model::speaker_setup::{
-    SpeakerRow, configuration_rows, crossover_groups, crossover_name, dirac_warning, distance_step,
-    distance_text, is_read, speaker_rows,
+    SpeakerRow, configuration_rows, crossover_name, dirac_warning, distance_step, distance_text,
+    is_read, speaker_rows,
 };
 use crate::model::steps;
 use crate::text::{Language, Text, decibels, tr};
@@ -120,7 +120,7 @@ fn setup_sections(
     section_label(ui, tr(language, Text::Crossovers));
     let crossovers_read = is_read(read, SpeakerSetupKind::Crossovers);
     let offered = offered_crossover_hertz(model.capabilities.as_ref());
-    for (group, setting) in crossover_groups(setup, layout) {
+    for (group, setting) in setup.present_crossovers(layout) {
         let name = crossover_name(group).text(language);
         if !crossovers_read {
             not_read_row(ui, language, &name);

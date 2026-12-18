@@ -430,6 +430,25 @@ impl SpeakerSetup {
             .collect()
     }
 
+    /// `effective_crossovers` of the groups with a speaker in the layout; without a layout every
+    /// reported group. The receiver stores a crossover for speakers it does not have, too.
+    pub fn present_crossovers(
+        &self,
+        layout: Option<&SpeakerLayout>,
+    ) -> BTreeMap<CrossoverGroup, CrossoverSetting> {
+        let is_present = |group: CrossoverGroup| {
+            layout.is_none_or(|layout| {
+                group
+                    .channels()
+                    .iter()
+                    .any(|channel| layout.channels.contains(channel))
+            })
+        };
+        let mut crossovers = self.effective_crossovers();
+        crossovers.retain(|group, _| is_present(*group));
+        crossovers
+    }
+
     /// `true` when the stored value changed.
     pub(crate) fn store(&mut self, line: &SpeakerSetupLine) -> bool {
         match line {
