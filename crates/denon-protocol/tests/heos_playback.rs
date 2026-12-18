@@ -17,7 +17,10 @@ fn message(text: &str) -> HeosMessage {
 }
 
 fn fixture(name: &str) -> HeosMessage {
-    let path = format!("{}/tests/fixtures/http/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/tests/fixtures/http/{name}",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
+    );
     message(&std::fs::read_to_string(path).expect("fixture"))
 }
 

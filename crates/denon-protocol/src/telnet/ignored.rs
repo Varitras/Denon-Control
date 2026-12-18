@@ -166,7 +166,10 @@ mod tests {
     ];
 
     fn fixture_lines() -> Vec<String> {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/telnet");
+        let directory = PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        )
+        .join("tests/fixtures/telnet");
         FIXTURE_FILES
             .iter()
             .flat_map(|name| {

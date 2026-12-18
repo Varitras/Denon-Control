@@ -7,7 +7,10 @@ use denon_protocol::{
 
 fn page() -> InputSetupPage {
     let read = |name: &str| {
-        let path = format!("{}/tests/fixtures/http/{name}", env!("CARGO_MANIFEST_DIR"));
+        let path = format!(
+            "{}/tests/fixtures/http/{name}",
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
+        );
         parse_xml_tree(&std::fs::read_to_string(path).expect("fixture")).expect("xml")
     };
     parse_input_setup(
@@ -251,7 +254,10 @@ fn defaults_requests_are_the_scripts_form() {
 #[test]
 fn an_unrelated_document_is_not_an_inputs_page() {
     let read = |name: &str| {
-        let path = format!("{}/tests/fixtures/http/{name}", env!("CARGO_MANIFEST_DIR"));
+        let path = format!(
+            "{}/tests/fixtures/http/{name}",
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
+        );
         parse_xml_tree(&std::fs::read_to_string(path).expect("fixture")).expect("xml")
     };
     let error = parse_xml_tree("<Error/>").unwrap();

@@ -495,7 +495,9 @@ async fn speaker_map_read_on_demand() {
 
 #[test]
 fn no_code_requests_tuner_endpoint() {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let workspace =
+        Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+            .join("../..");
     let allowed = [ENCODER_FORBIDDEN_LIST, GUARD_FILE].map(|file| workspace.join(file));
     let mut offenders = Vec::new();
     for file in rust_files(&workspace) {

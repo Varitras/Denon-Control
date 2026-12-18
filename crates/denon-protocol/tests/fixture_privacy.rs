@@ -145,7 +145,9 @@ fn files_below(directory: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn fixtures_contain_no_device_identifiers() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let root =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures");
     let mut violations = Vec::new();
     for file in files_below(&root) {
         let text =
@@ -167,7 +169,9 @@ fn fixtures_contain_no_device_identifiers() {
 /// documentation addresses are legitimate there, an account never is.
 #[test]
 fn sources_contain_no_account() {
-    let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let crates =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+            .join("..");
     let mut violations = Vec::new();
     for file in files_below(&crates) {
         let is_source = file

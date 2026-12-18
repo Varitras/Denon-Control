@@ -1258,7 +1258,10 @@ mod tests {
     /// Every checkbox goes through [`check_box`], so none is drawn without its box.
     #[test]
     fn no_checkbox_bypasses_the_framed_one() {
-        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let folder = std::path::Path::new(
+            &std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        )
+        .join("src");
         let mut offenders = Vec::new();
         let mut pending = vec![folder];
         while let Some(current) = pending.pop() {

@@ -8,7 +8,7 @@ fn recorded(area: OverviewArea) -> OverviewPage {
     let (name, kind) = area.page();
     let path = format!(
         "{}/tests/fixtures/http/ajax_{name}_{kind}_x3800h.xml",
-        env!("CARGO_MANIFEST_DIR")
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
     );
     parse_overview_page(&std::fs::read_to_string(path).expect("fixture")).expect("overview page")
 }
@@ -51,7 +51,7 @@ fn every_recorded_page_keeps_all_its_entries() {
         let (name, kind) = area.page();
         let path = format!(
             "{}/tests/fixtures/http/ajax_{name}_{kind}_x3800h.xml",
-            env!("CARGO_MANIFEST_DIR")
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
         );
         let printed = std::fs::read_to_string(path)
             .expect("fixture")

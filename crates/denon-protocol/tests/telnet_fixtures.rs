@@ -20,7 +20,8 @@ const FIXTURE_FILES: &[&str] = &[
     "x3800h_hdmi_page_burst.txt",
 ];
 fn telnet_fixture_directory() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/telnet")
+    PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/telnet")
 }
 
 fn fixture_lines() -> impl Iterator<Item = String> {

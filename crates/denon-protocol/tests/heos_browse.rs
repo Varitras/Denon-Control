@@ -14,7 +14,10 @@ const TUNEIN: i64 = 3;
 const USB_SERVER: i64 = -1000;
 
 fn fixture(name: &str) -> HeosMessage {
-    let path = format!("{}/tests/fixtures/http/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/tests/fixtures/http/{name}",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
+    );
     parse_heos_line(&std::fs::read_to_string(path).expect("fixture")).expect("HEOS line")
 }
 
