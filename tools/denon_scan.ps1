@@ -163,6 +163,8 @@ $WebControlTimeoutSeconds = 30
 $HeosTimeoutMs = 10000
 $ConnectTimeoutMs = 5000
 
+$ExistingFileMessage = '{0} exists already; choose another file name.'
+
 # -- read-only guard --------------------------------------------------------------
 
 function Assert-ReadOnlyQuery([string]$Query) {
@@ -651,9 +653,28 @@ function New-Report {
     }
 }
 
+# The first save claims the name: a move never replaces a file, so of two
+# scans that chose the same name only one gets it. Later saves replace only
+# what this scan wrote itself.
+function Publish-Report([string]$Temporary, [string]$Full, $Output) {
+    if ($null -eq $Output.Written) {
+        try { [IO.File]::Move($Temporary, $Full); return }
+        catch [IO.IOException] { if (-not [IO.File]::Exists($Full)) { throw } }
+        $Output.Refused = $true
+        throw ($ExistingFileMessage -f $Output.Path)
+    }
+    $isOwn = [IO.File]::Exists($Full) -and [IO.File]::ReadAllText($Full) -ceq $Output.Written
+    if (-not $isOwn) {
+        $Output.Refused = $true
+        throw "$($Output.Path) was changed by another program; it stays as it is and the scan stops."
+    }
+    [IO.File]::Replace($Temporary, $Full, [NullString]::Value)
+}
+
 # The whole file again after every part: a value found late is redacted in
 # what was read early, and an interrupted scan keeps a redacted file.
-function Save-Report($Report, [string]$Path, [string]$Target) {
+# $Output is the file of this scan: Path, Written (its last text) and Refused.
+function Save-Report($Report, $Output, [string]$Target) {
     $copy = [ordered]@{}
     foreach ($key in $Report.Keys) { $copy[$key] = $Report[$key] }
     $copy.entries = Protect-Entries $Report.entries $Target
@@ -662,14 +683,14 @@ function Save-Report($Report, [string]$Path, [string]$Target) {
         foreach ($key in $Report.web_control.Keys) { $copy.web_control[$key] = $Report.web_control[$key] }
     }
     $text = ConvertTo-JsonText $copy
-    $full = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Path))
-    # Its own temporary file, swapped in whole: a second scan or a stop
-    # half way never leaves a broken or foreign file under the name.
+    $full = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Output.Path))
+    # Its own temporary file, swapped in whole: a stop half way never leaves
+    # a broken file under the name.
     $temporary = "$full.$PID.partial"
     try {
         [IO.File]::WriteAllText($temporary, $text, (New-Object Text.UTF8Encoding $false))
-        if ([IO.File]::Exists($full)) { [IO.File]::Replace($temporary, $full, [NullString]::Value) }
-        else { [IO.File]::Move($temporary, $full) }
+        Publish-Report $temporary $full $Output
+        $Output.Written = $text
     } finally {
         if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
     }
@@ -841,9 +862,10 @@ function Invoke-Scan([string]$Target, [string]$Path) {
     $urlHost = Get-UrlHost $Target
     $baseline = @{}
     $telnet = $null
+    $output = @{ Path = $Path; Written = $null; Refused = $false }
     # An earlier capture may be the only one of its receiver.
     if (Test-Path -LiteralPath $Path) {
-        $report.stopped = "$Path exists already; choose another file name."
+        $report.stopped = $ExistingFileMessage -f $Path
         Write-Host $report.stopped
         return $report
     }
@@ -855,16 +877,16 @@ function Invoke-Scan([string]$Target, [string]$Path) {
             $report.standby = $true
             Write-Host 'The receiver is in standby: many values stay empty. Switch it on for a full scan.'
         }
-        Save-Report $report $Path $Target
+        Save-Report $report $output $Target
         Write-Host 'Reading HTTP ...'
         Read-HttpPart $report $urlHost
-        Save-Report $report $Path $Target
+        Save-Report $report $output $Target
         Write-Host "Reading $($TelnetQueries.Count) Telnet values (about four minutes) ..."
         Read-TelnetPart $telnet $report $baseline
-        Save-Report $report $Path $Target
+        Save-Report $report $output $Target
         Write-Host 'Reading the setup pages ...'
         Read-WebControlPart $telnet $report $baseline $urlHost
-        Save-Report $report $Path $Target
+        Save-Report $report $output $Target
         Write-Host 'Reading HEOS ...'
         Read-HeosPart $report $Target
         Read-State $telnet $report $baseline 'after'
@@ -876,10 +898,11 @@ function Invoke-Scan([string]$Target, [string]$Path) {
         Write-Host $_.Exception.Message
     } finally {
         if ($telnet) { $telnet.Client.Close() }
-        # Without the receiver there is nothing to share: no file, not finished.
-        if ($telnet) {
+        # Without the receiver there is nothing to share: no file, not finished;
+        # a file that is not this scan's own stays untouched.
+        if ($telnet -and -not $output.Refused) {
             $report.finished = (Get-Date).ToString('s')
-            Save-Report $report $Path $Target
+            Save-Report $report $output $Target
         }
     }
     return $report
