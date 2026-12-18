@@ -440,11 +440,12 @@ function Protect-SourceLabels([string]$Text, [string[]]$DefaultNames) {
     if (-not $Text) { return $Text }
     $Text = [regex]::Replace($Text, '(?s)(<PassThroughSource\b.*?<List>)(.*?)(</List>)', {
             param($list)
-            $items = [regex]::Replace($list.Groups[2].Value, '<(\w+)>([^<]*)</\1>', {
+            $items = [regex]::Replace($list.Groups[2].Value, '<(\w+)(\s[^>]*)?>([^<]*)</\1>', {
                     param($item)
-                    $value = $item.Groups[2].Value.Trim()
+                    $value = $item.Groups[3].Value.Trim()
                     if (-not $value -or $DefaultNames -contains $value) { return $item.Value }
-                    return "<$($item.Groups[1].Value)>$Redacted</$($item.Groups[1].Value)>"
+                    $name = $item.Groups[1].Value
+                    return "<$name$($item.Groups[2].Value)>$Redacted</$name>"
                 })
             return $list.Groups[1].Value + $items + $list.Groups[3].Value
         })
