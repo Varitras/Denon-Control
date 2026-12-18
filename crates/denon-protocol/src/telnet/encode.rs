@@ -11,7 +11,7 @@ use crate::sound_detail::SETTABLE_SOUND_DETAILS;
 use crate::sound_mode_menu::is_directly_settable;
 use crate::source_setup::ConnectorKind;
 use crate::source_setup::{HDMI_SETTING_SOURCES, SOURCE_LEVEL_DECIBELS};
-use crate::speaker_setup::{CROSSOVER_HERTZ, MAXIMUM_DISTANCE_RAW, TACTILE_LEVEL_DECIBELS};
+use crate::speaker_setup::{MAXIMUM_DISTANCE_RAW, TACTILE_LEVEL_DECIBELS, offered_crossover_hertz};
 use crate::volume::{DECIBEL_OFFSET, MAXIMUM_SET_VOLUME};
 use crate::zone2_setting::{
     SETTABLE_ZONE2_SETTINGS, ZONE2_BASS_TREBLE_DECIBELS, ZONE2_CHANNEL_LEVEL_DECIBELS, Zone2Setting,
@@ -551,7 +551,7 @@ fn encode_line(
             Ok(format!("{SPEAKER_DISTANCE}{} {raw:04}", channel.token()))
         }
         Command::Crossover { group, hertz } => {
-            require_offered_hertz(*hertz)?;
+            require_offered_hertz(*hertz, capabilities)?;
             Ok(format!("{CROSSOVER}{} {hertz:03}", group.token()))
         }
         Command::TactileTransducerLevel(decibels) => {
@@ -559,7 +559,7 @@ fn encode_line(
             Ok(format!("{TACTILE_LEVEL}{:02}", LEVEL_ZERO + decibels))
         }
         Command::TactileTransducerLowPass(hertz) => {
-            require_offered_hertz(*hertz)?;
+            require_offered_hertz(*hertz, capabilities)?;
             Ok(format!("{TACTILE_LOW_PASS}{hertz:03}"))
         }
         Command::SetSoundDetail(detail) => {
@@ -716,12 +716,16 @@ fn bass_treble(prefix: &str, decibels: i8) -> Result<String, ProtocolError> {
 }
 
 /// The receiver silently ignores a crossover it does not offer (`050`, probe 2026-10-25).
-fn require_offered_hertz(hertz: u16) -> Result<(), ProtocolError> {
-    if CROSSOVER_HERTZ.contains(&hertz) {
+fn require_offered_hertz(
+    hertz: u16,
+    capabilities: Option<&Capabilities>,
+) -> Result<(), ProtocolError> {
+    let offered = offered_crossover_hertz(capabilities);
+    if offered.contains(&hertz) {
         return Ok(());
     }
-    let lowest = CROSSOVER_HERTZ[0];
-    let highest = CROSSOVER_HERTZ[CROSSOVER_HERTZ.len() - 1];
+    let lowest = offered[0];
+    let highest = offered[offered.len() - 1];
     Err(out_of_range(hertz, lowest, highest))
 }
 

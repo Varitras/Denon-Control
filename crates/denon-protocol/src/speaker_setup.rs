@@ -7,11 +7,14 @@ use std::ops::RangeInclusive;
 
 use crate::change::{Channel, KnownChannel};
 use crate::level::{LEVEL_DIGITS, LEVEL_ZERO};
-use crate::{ChannelLevel, LEVEL_LIMIT_DECIBELS, XmlElement};
+use crate::{Capabilities, ChannelLevel, LEVEL_LIMIT_DECIBELS, XmlElement};
 
-/// The crossover and tactile low-pass choices of the Web Control app (`speakers` 6); its `0`
-/// has no known meaning and is left out.
+/// The crossover and tactile low-pass choices of the X3800H's Web Control app (`speakers` 6),
+/// the widest list known; its `0` has no known meaning and is left out.
 pub const CROSSOVER_HERTZ: [u16; 12] = [40, 60, 70, 80, 90, 100, 110, 120, 150, 180, 200, 250];
+/// The X3600H's page lists no 70 Hz (recording 2026-12-17), nor does its manual's crossover menu.
+const X3600H_MODEL: &str = "AVR-X3600H";
+const X3600H_CROSSOVER_HERTZ: [u16; 11] = [40, 60, 80, 90, 100, 110, 120, 150, 180, 200, 250];
 /// `SSTTRLEV 40` was taken (-10 dB); the upper end mirrors it.
 pub const TACTILE_LEVEL_DECIBELS: RangeInclusive<i8> = -10..=10;
 /// 18.00 m in centimetres, the Web Control app's maximum; feet and milliseconds stay below it.
@@ -340,6 +343,16 @@ fn digits_of_length(value: &str, length: usize) -> Option<u16> {
         return None;
     }
     value.parse().ok()
+}
+
+/// The crossover and tactile low-pass choices of the receiver's model; a model without a
+/// recorded list, or none known yet, gets `CROSSOVER_HERTZ`.
+pub fn offered_crossover_hertz(capabilities: Option<&Capabilities>) -> &'static [u16] {
+    let is_x3600h = capabilities.is_some_and(|capabilities| capabilities.model == X3600H_MODEL);
+    if is_x3600h {
+        return &X3600H_CROSSOVER_HERTZ;
+    }
+    &CROSSOVER_HERTZ
 }
 
 fn offered_hertz(value: &str) -> Option<u16> {

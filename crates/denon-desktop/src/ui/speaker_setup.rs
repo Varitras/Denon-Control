@@ -4,8 +4,8 @@
 //! and reports actions; the rows come from `model::speaker_setup`.
 
 use denon_core::{
-    CROSSOVER_HERTZ, ChannelLevel, CrossoverSetting, SpeakerLayout, SpeakerSetup, SpeakerSetupKind,
-    SpeakerSetupRead,
+    ChannelLevel, CrossoverSetting, SpeakerLayout, SpeakerSetup, SpeakerSetupKind,
+    SpeakerSetupRead, offered_crossover_hertz,
 };
 use eframe::egui::{Context, Id, Label, Modal, ScrollArea, Ui};
 
@@ -115,6 +115,7 @@ fn setup_sections(
     ui.add_space(SECTION_GAP);
     section_label(ui, tr(language, Text::Crossovers));
     let crossovers_read = is_read(read, SpeakerSetupKind::Crossovers);
+    let offered = offered_crossover_hertz(model.capabilities.as_ref());
     for (group, setting) in crossover_groups(setup, layout) {
         let name = crossover_name(group).text(language);
         if !crossovers_read {
@@ -128,7 +129,7 @@ fn setup_sections(
         };
         let pending = model.pending().is_pending(ControlId::Crossover(group));
         let chosen = combo_row(ui, &name, group.token(), hertz(current), pending, |ui| {
-            hertz_choices(ui, current)
+            hertz_choices(ui, current, offered)
         });
         if let Some(hertz) = chosen {
             actions.push(Action::Crossover { group, hertz });
@@ -281,7 +282,13 @@ fn tactile_transducer(
         "tactile-low-pass",
         hertz(low_pass),
         pending,
-        |ui| hertz_choices(ui, low_pass),
+        |ui| {
+            hertz_choices(
+                ui,
+                low_pass,
+                offered_crossover_hertz(model.capabilities.as_ref()),
+            )
+        },
     );
     if let Some(hertz) = chosen {
         actions.push(Action::TactileTransducerLowPass(hertz));
@@ -292,9 +299,9 @@ fn hertz(value: u16) -> String {
     format!("{value} Hz")
 }
 
-fn hertz_choices(ui: &mut Ui, current: u16) -> Option<u16> {
+fn hertz_choices(ui: &mut Ui, current: u16, offered: &[u16]) -> Option<u16> {
     let mut chosen = None;
-    for choice in CROSSOVER_HERTZ {
+    for &choice in offered {
         let clicked = ui
             .selectable_label(choice == current, hertz(choice))
             .clicked();

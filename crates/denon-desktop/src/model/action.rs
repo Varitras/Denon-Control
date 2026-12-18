@@ -3,15 +3,15 @@
 use std::ops::RangeInclusive;
 
 use denon_core::{
-    BrowseEntry, CROSSOVER_HERTZ, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail,
-    DeviceDetailKind, Error, HdcpSetting, InputField, KnownAutoStandby, KnownChannel,
-    KnownDimmerLevel, KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS,
-    LFE_DECIBELS, LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey, PlaybackCommand, ProtocolError,
-    QueueCommand, QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
+    BrowseEntry, Channel, ChannelLevel, Command, CrossoverGroup, DeviceDetail, DeviceDetailKind,
+    Error, HdcpSetting, InputField, KnownAutoStandby, KnownChannel, KnownDimmerLevel,
+    KnownSoundMode, KnownSoundModeCategory, KnownSource, LEVEL_LIMIT_DECIBELS, LFE_DECIBELS,
+    LibraryItem, MAXIMUM_DISTANCE_RAW, MenuKey, PlaybackCommand, ProtocolError, QueueCommand,
+    QueueMode, QuietRefusal, SETTABLE_DEVICE_DETAILS, SETTABLE_SOUND_DETAILS,
     SETTABLE_ZONE2_SETTINGS, SignalFormat, SoundDetail, SoundDetailKind, SoundMode, Source,
     SourceName, TACTILE_LEVEL_DECIBELS, Volume, ZONE2_BASS_TREBLE_DECIBELS,
     ZONE2_CHANNEL_LEVEL_DECIBELS, Zone, Zone2Channel, Zone2Setting, Zone2SettingKind, check_step,
-    check_volume,
+    check_volume, offered_crossover_hertz,
 };
 
 use super::device::DeviceModel;
@@ -472,9 +472,9 @@ fn check_channel_step(model: &DeviceModel, channel: KnownChannel, up: bool) -> R
     Ok(())
 }
 
-/// The receiver ignores a crossover it does not offer, so it is refused here.
-fn require_offered_hertz(hertz: u16) -> Result<(), Refusal> {
-    if CROSSOVER_HERTZ.contains(&hertz) {
+/// The receiver ignores a crossover its model does not offer, so it is refused here.
+fn require_offered_hertz(hertz: u16, model: &DeviceModel) -> Result<(), Refusal> {
+    if offered_crossover_hertz(model.capabilities.as_ref()).contains(&hertz) {
         return Ok(());
     }
     Err(Refusal::OutOfRange)
@@ -630,7 +630,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             }
         }
         Action::Crossover { group, hertz } => {
-            require_offered_hertz(*hertz)?;
+            require_offered_hertz(*hertz, model)?;
             Command::Crossover {
                 group: *group,
                 hertz: *hertz,
@@ -641,7 +641,7 @@ pub fn to_command(action: &Action, model: &DeviceModel, loud: bool) -> Result<Co
             Command::TactileTransducerLevel(*decibels)
         }
         Action::TactileTransducerLowPass(hertz) => {
-            require_offered_hertz(*hertz)?;
+            require_offered_hertz(*hertz, model)?;
             Command::TactileTransducerLowPass(*hertz)
         }
         Action::SetSoundDetail(detail) => {
