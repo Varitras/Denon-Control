@@ -355,8 +355,12 @@ $SensitiveElements = @('FriendlyName', 'friendlyName', 'CurrentName', 'SSID', 'M
     'wlanMac', 'IpAddress', 'Dirac')
 # Answers that are names and nothing else: every text in them goes.
 $NameOnlyAnswers = @('AppCommand GetZoneName', 'AppCommand GetRenameSource', 'globals 6')
-# Telnet lines that carry a name or the time zone after the command.
-$SensitiveTelnet = @('^(NSFRN|Z2NAME|Z3NAME|SSTIZ)\s*\S.*$', '^(SSFUN\S+)\s.*$', '^(PCDLSSL\S*NAME\S*)\s.*$')
+# Telnet lines that carry a name after the command, the name in the second
+# group. Dirac slot names come as PCDLSSL<n>NAMESP<n> and as OPDLSSL<n>NAME.
+$TelnetNameLines = @('^(NSFRN|Z2NAME|Z3NAME)\s*(\S.*)$', '^(PCDLSSL\S*NAME\S*)\s(.*)$', '^(OPDLSSL\d+NAME)\s*(\S.*)$')
+# The time zone and the source names, which are not shared: the receiver's own
+# source names cannot be told from given ones in these lines.
+$SensitiveTelnet = $TelnetNameLines + @('^(SSTIZ)\s*(\S.*)$', '^(SSFUN\S+)\s(.*)$')
 $HeosKeys = @('name', 'ip', 'serial', 'mac', 'ssid', 'service_username')
 $HeosKeysAlways = @('ip', 'serial', 'mac', 'ssid', 'service_username')
 $DiracKeys = @('name', 'description', 'path')
@@ -478,7 +482,10 @@ function Get-SharedValues($Entries, [string]$Target, [string[]]$DefaultNames) {
             $models += Get-JsonValues $text 'model'
         }
         foreach ($line in @($entry['lines'])) {
-            if ([string]$line -match '^NSFRN\s*(\S.*)$') { $values += $Matches[1].Trim() }
+            foreach ($pattern in $TelnetNameLines) {
+                $name = [regex]::Match([string]$line, $pattern)
+                if ($name.Success) { $values += $name.Groups[2].Value.Trim() }
+            }
         }
     }
     if ($Target) { $values += $Target }
