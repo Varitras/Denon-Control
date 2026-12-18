@@ -532,6 +532,28 @@ mod tests {
         }
     }
 
+    /// The scheme of a URL is case-insensitive, so a configured `HTTPS://` names the older Web
+    /// Control too, whose web server hung on the overview pages.
+    #[tokio::test]
+    async fn an_uppercase_https_url_offers_no_overview() {
+        let device = DeviceConfiguration {
+            name: "Configured".to_owned(),
+            host: "receiver.invalid".to_owned(),
+            mac: None,
+            web_control_url: Some("HTTPS://Receiver.invalid:10443/".to_owned()),
+        };
+        let (_queue_load, load_receiver) = watch::channel(QueueLoad::Empty);
+        let (_capabilities, capabilities_receiver) = watch::channel(None);
+        let auxiliary = Auxiliary::new(
+            &device,
+            DevicePorts::default(),
+            load_receiver,
+            capabilities_receiver,
+        );
+        auxiliary.web_control_base().await.expect("configured URL");
+        assert_eq!(auxiliary.offers_setup_overview(), Some(false));
+    }
+
     #[tokio::test]
     async fn reads_capabilities_and_volume_display() {
         let receiver = SimulatedReceiver::start(SimulatorProfile::X3600h).await;
