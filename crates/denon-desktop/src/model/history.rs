@@ -1142,6 +1142,41 @@ mod tests {
         history.file(at, "12:00:00".to_owned(), EntryKind::Change, change, None)
     }
 
+    /// An entry the undo takes back only in part names the change it leaves, with the reason,
+    /// so that the undo of the rest is not taken for the whole entry.
+    #[test]
+    fn an_undo_names_a_change_it_cannot_set_back() {
+        let mut model = model();
+        model.state.main.volume = Some(volume(-30.0));
+        let mut history = History::default();
+        let batch = history.begin_batch();
+        let mut read_only = mute_change(true);
+        read_only.restore = Restore::NotReversible(Text::HistoryReasonReadOnlyValue);
+        for change in [volume_change(-35.0, -30.0), read_only] {
+            let clock = "12:00:00".to_owned();
+            history.file(0.0, clock, EntryKind::Change, change, Some(batch));
+        }
+        history.close_batch(batch);
+        let planned = history.plan_undo(
+            batch,
+            Language::English,
+            VolumeScale::Decibels,
+            &model,
+            true,
+        );
+        let UndoPlan::Ask { lines, actions } = planned else {
+            panic!("the change left is named, got {planned:?}");
+        };
+        let reason = tr(Language::English, Text::HistoryReasonReadOnlyValue);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].ends_with(reason), "{lines:?}");
+        let back = Action::SetVolume {
+            zone: Zone::Main,
+            decibels: -35.0,
+        };
+        assert_eq!(actions, [back]);
+    }
+
     #[test]
     fn changes_of_one_control_within_two_seconds_are_one_entry() {
         let mut history = History::default();

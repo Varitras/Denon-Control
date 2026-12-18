@@ -5152,6 +5152,89 @@ mod tests {
         assert_eq!(entries(&model)[0].changes[0].before, None);
     }
 
+    /// Makes the receiver hold the source value `action` sets.
+    fn hold_source_value(model: &mut DeviceModel, action: &Action) {
+        let Action::SetSourceValue { source, value } = action else {
+            panic!("not a source value: {action:?}");
+        };
+        let info = model.state.sources.get_mut(source.token()).unwrap();
+        match value {
+            InputValue::Name(name) => info.name = Some(name.clone()),
+            InputValue::Level(level) => info.level = Some(*level),
+            other => panic!("not held here: {other:?}"),
+        }
+    }
+
+    /// A name and a level applied together, taken back while the read left out the levels: the
+    /// undo's level has no value before it. Undoing that undo put back only the name and said
+    /// nothing about the level.
+    #[test]
+    fn undoing_a_mixed_undo_names_the_value_it_leaves() {
+        let source = KnownSource::BluRay;
+        let name = |text: &str| Action::SetSourceValue {
+            source,
+            value: InputValue::Name(text.to_owned()),
+        };
+        let level = |decibels| Action::SetSourceValue {
+            source,
+            value: InputValue::Level(decibels),
+        };
+        for order in [[name("Film"), level(3)], [level(3), name("Film")]] {
+            let case = format!("{order:?}");
+            let mut model = online_model();
+            answer_source_setup_read(&mut model);
+            let info = denon_core::SourceInfo {
+                name: Some("Blu-ray".to_owned()),
+                level: Some(0),
+                ..Default::default()
+            };
+            model.state.sources.insert(source.token().to_owned(), info);
+            let batch = 41;
+            for action in &order {
+                let outcome = model.submit(action, Origin::Batch(batch), 1.0, CLOCK, false);
+                let Outcome::Send(_, request) = outcome else {
+                    panic!("{case}: expected a send, got {outcome:?}");
+                };
+                hold_source_value(&mut model, action);
+                model.on_result(request, Ok(()));
+            }
+            model.close_history_batch(batch);
+            let entry = entries(&model)[0].id;
+
+            let mut answered = denon_core::SOURCE_SETUP_LISTS.to_vec();
+            answered.retain(|list| *list != QueryTarget::SourceLevels);
+            let read = model.start_input_setup_read();
+            let partly = InputSetupRead {
+                page: None,
+                answered,
+            };
+            model.answer_input_setup_read(read, InputSetupDetails::Read(partly));
+            let UndoPlan::Ask { actions, .. } = plan(&model, entry, true) else {
+                panic!("{case}: an unknown level is asked about");
+            };
+            let mut request = Some(start(&mut model, entry, actions));
+            while let Some(sent) = request {
+                let action = sent_action(&model, sent);
+                hold_source_value(&mut model, &action);
+                model.on_result(sent, Ok(()));
+                request = model.next_undo(6.0, CLOCK, false).map(|(next, _)| next);
+            }
+            let undo = entries(&model)[0];
+            assert!(matches!(undo.kind, EntryKind::Undo { .. }), "{case}");
+
+            let planned = plan(&model, undo.id, true);
+            let UndoPlan::Ask { lines, actions } = planned else {
+                panic!("{case}: the level left as it is is named, got {planned:?}");
+            };
+            assert_eq!(lines.len(), 1, "{case}: {lines:?}");
+            assert!(
+                lines[0].starts_with("Pegel (Blu-ray): "),
+                "{case}: {lines:?}"
+            );
+            assert_eq!(actions, vec![name("Film")], "{case}");
+        }
+    }
+
     const OTHER_SPEAKER_SETUP: &str =
         "Another speaker preset, Dirac slot or distance unit is active now";
 
