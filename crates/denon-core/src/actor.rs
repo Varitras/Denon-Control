@@ -1553,8 +1553,8 @@ impl Actor {
     }
 
     /// Starts a round, or queues one behind the running round or the gap after the last. Not
-    /// while the main zone is off: a round left unanswered in standby would count as a model
-    /// without these reads for the rest of the connection.
+    /// while the main zone is off: a round left unanswered in standby would mark the model as
+    /// lacking these reads until the next try ten minutes later.
     fn request_hdmi_round(&mut self, now: Instant) {
         let online = self.machine.state() == ConnectionState::Online;
         let main_zone_on = self.snapshot.borrow().state.main.power == Some(true);

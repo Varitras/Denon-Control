@@ -285,7 +285,8 @@ impl History {
             .filter(|change| is_reversible(&change.restore))
     }
 
-    /// What Ctrl+Z takes back: the newest change that is not undone and has something to set.
+    /// What Ctrl+Z takes back: the newest change that is not undone and has something to set, or
+    /// whose value before is unknown; for that one the undo only shows a note (`takes_ctrl_z`).
     pub fn newest_to_undo(&self) -> Option<u64> {
         self.entries()
             .find(|entry| {
