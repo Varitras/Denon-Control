@@ -152,8 +152,11 @@ $TelnetGapMs = 100
 # A receiver that keeps talking still ends each read; the stop check follows it.
 $TelnetMaxMs = 5000
 $TelnetMaxLines = 2000
+$TelnetMaxBytes = 1MB
+$TelnetMaxLineLength = 4096
 # HEOS may answer "command under process" first; more than this is no answer.
 $HeosMaxProgress = 10
+$HeosMaxLineBytes = 1MB
 $HttpMaxBytes = 16MB
 $HttpTimeoutSeconds = 10
 $WebControlTimeoutSeconds = 30
@@ -207,26 +210,36 @@ function Open-Telnet([string]$Target) {
 }
 
 # Lines until $QuietMs pass after the last one, or $SilentMs without any.
+# The ceilings come before every line and every read: a receiver that never
+# pauses would otherwise keep this loop reading for good.
 function Read-TelnetLines($Telnet, [int]$QuietMs, [int]$SilentMs) {
     $lines = New-Object System.Collections.Generic.List[string]
-    $buffer = New-Object byte[] 8192
+    $buffer = New-Object byte[] $TelnetMaxLineLength
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $lastLine = $null
+    $received = 0
     while ($true) {
+        $tooMuch = $clock.ElapsedMilliseconds -ge $TelnetMaxMs -or $lines.Count -ge $TelnetMaxLines -or $received -ge $TelnetMaxBytes
+        if ($tooMuch) { return , $lines.ToArray() }
+        $end = $Telnet.Pending.IndexOfAny([char[]]"`r`n")
+        # Text without a line end becomes a line of its own at the length limit.
+        if ($end -lt 0 -and $Telnet.Pending.Length -ge $TelnetMaxLineLength) { $end = $Telnet.Pending.Length }
+        if ($end -ge 0) {
+            $line = $Telnet.Pending.Substring(0, $end).TrimEnd()
+            $Telnet.Pending = $Telnet.Pending.Substring([math]::Min($end + 1, $Telnet.Pending.Length))
+            if ($line.Trim()) { $lines.Add($line); $lastLine = $clock.ElapsedMilliseconds }
+            continue
+        }
         if ($Telnet.Client.Available -gt 0) {
-            $count = $Telnet.Stream.Read($buffer, 0, $buffer.Length)
+            # Never more than fits under the length limit, so the text kept stays bounded.
+            $count = $Telnet.Stream.Read($buffer, 0, $TelnetMaxLineLength - $Telnet.Pending.Length)
+            $received += $count
             $Telnet.Pending += [Text.Encoding]::UTF8.GetString($buffer, 0, $count)
-            $parts = $Telnet.Pending -split "`r|`n"
-            $Telnet.Pending = $parts[-1]
-            for ($index = 0; $index -lt $parts.Length - 1; $index++) {
-                if ($parts[$index].Trim()) { $lines.Add($parts[$index].TrimEnd()); $lastLine = $clock.ElapsedMilliseconds }
-            }
             continue
         }
         $quietEnough = $null -ne $lastLine -and ($clock.ElapsedMilliseconds - $lastLine) -ge $QuietMs
         $silentEnough = $null -eq $lastLine -and $clock.ElapsedMilliseconds -ge $SilentMs
-        $tooLong = $clock.ElapsedMilliseconds -ge $TelnetMaxMs -or $lines.Count -ge $TelnetMaxLines
-        if ($quietEnough -or $silentEnough -or $tooLong) { return , $lines.ToArray() }
+        if ($quietEnough -or $silentEnough) { return , $lines.ToArray() }
         Start-Sleep -Milliseconds 20
     }
 }
@@ -766,20 +779,43 @@ function Read-WebControlPart($Telnet, $Report, [hashtable]$Baseline, [string]$Ur
     }
 }
 
+# One HEOS line, within $HeosTimeoutMs of $Clock and at most
+# $HeosMaxLineBytes long: a reply that trickles in byte by byte or never
+# ends would keep a plain ReadLine waiting for good. $null when HEOS closed.
+function Read-HeosLine($Connection, [Diagnostics.Stopwatch]$Clock) {
+    while ($true) {
+        $end = $Connection.Pending.IndexOf([byte]10)
+        if ($end -ge 0) {
+            $line = [Text.Encoding]::UTF8.GetString($Connection.Pending.ToArray(), 0, $end).TrimEnd("`r")
+            $Connection.Pending.RemoveRange(0, $end + 1)
+            return $line
+        }
+        if ($Connection.Pending.Count -ge $HeosMaxLineBytes) { throw 'HEOS sent a line longer than the scan reads.' }
+        $remaining = $HeosTimeoutMs - $Clock.ElapsedMilliseconds
+        if ($remaining -le 0) { throw 'HEOS did not finish its answer in time.' }
+        $Connection.Stream.ReadTimeout = [int]$remaining
+        $count = $Connection.Stream.Read($Connection.Buffer, 0, $Connection.Buffer.Length)
+        if ($count -eq 0) { return $null }
+        $chunk = New-Object byte[] $count
+        [Array]::Copy($Connection.Buffer, $chunk, $count)
+        $Connection.Pending.AddRange($chunk)
+    }
+}
+
 function Read-HeosPart($Report, [string]$Target) {
     try { $client = New-TcpConnection $Target $HeosPort }
     catch { [void](Add-Entry $Report 'heos' 'connect' ([ordered]@{ status = 'no answer'; answer = $_.Exception.Message })); return }
     try {
         $stream = $client.GetStream()
-        $stream.ReadTimeout = $HeosTimeoutMs
-        $reader = New-Object System.IO.StreamReader $stream, ([Text.Encoding]::UTF8)
+        $connection = @{ Stream = $stream; Buffer = New-Object byte[] 8192; Pending = New-Object System.Collections.Generic.List[byte] }
         $ask = {
             param([string]$Request)
             $bytes = [Text.Encoding]::UTF8.GetBytes("heos://$Request`r`n")
             $stream.Write($bytes, 0, $bytes.Length)
+            $clock = [Diagnostics.Stopwatch]::StartNew()
             for ($progress = 0; ; $progress++) {
                 if ($progress -gt $HeosMaxProgress) { throw 'HEOS kept saying the command is under way.' }
-                $line = $reader.ReadLine()
+                $line = Read-HeosLine $connection $clock
                 if ($null -eq $line) { throw 'HEOS closed the connection.' }
                 # A first answer may only say the command is under way.
                 if ($line -notmatch 'command under process') { break }

@@ -555,6 +555,31 @@ $endlessHeos = Measure-HeosRead ('x' * 8192) 1
 Assert-True ($endlessHeos.Took -lt 3000 -and $endlessHeos.Stopped -eq 1 -and $endlessHeos.Answers -eq 0) "a HEOS line without an end stops at its length limit: $($endlessHeos.Took) ms"
 $HeosTimeoutMs = $heosTimeout
 
+# A HEOS that first says the command is under way, then answers in pieces.
+$heosListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+$heosListener.Start()
+$HeosPort = $heosListener.LocalEndpoint.Port
+$heosAnswerer = [PowerShell]::Create()
+[void]$heosAnswerer.AddScript({
+        param($Listener)
+        $client = $Listener.AcceptTcpClient()
+        $stream = $client.GetStream()
+        $reader = New-Object System.IO.StreamReader $stream, ([Text.Encoding]::ASCII)
+        while ($null -ne ($request = $reader.ReadLine())) {
+            $command = ($request -replace '^heos://', '') -replace '\?.*$', ''
+            $answer = "{`"heos`": {`"command`": `"$command`", `"message`": `"command under process`"}}`r`n{`"heos`": {`"command`": `"$command`"}, `"payload`": [{`"pid`": 5}]}`r`n"
+            $bytes = [Text.Encoding]::UTF8.GetBytes($answer)
+            $stream.Write($bytes, 0, 20); Start-Sleep -Milliseconds 20; $stream.Write($bytes, 20, $bytes.Length - 20)
+        }
+        $client.Close()
+    }).AddArgument($heosListener)
+$heosRunning = $heosAnswerer.BeginInvoke()
+$heosReport = New-Report
+Read-HeosPart $heosReport '127.0.0.1'
+[void]$heosAnswerer.EndInvoke($heosRunning); $heosAnswerer.Dispose(); $heosListener.Stop()
+$heosAnswers = @($heosReport.entries | Where-Object { $_.status -eq 'ok' })
+Assert-True ($heosAnswers.Count -eq 3 + $HeosPlayerCommands.Count -and @($heosAnswers | Where-Object { $_.answer -match 'under process' }).Count -eq 0) "HEOS answers are read past the progress line: $(@($heosReport.entries | ForEach-Object { "$($_.request)=$($_.status)" }) -join ', ')"
+
 # A silent query ends on the receiver's own timing.
 $TelnetQuietMs = 400
 $TelnetSilentMs = 1500
