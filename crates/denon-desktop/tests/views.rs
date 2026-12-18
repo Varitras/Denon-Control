@@ -42,7 +42,7 @@ use denon_desktop::model::action::{Action, Origin, Outcome, Request};
 use denon_desktop::model::customisation::DEFAULT_HOME;
 use denon_desktop::model::dashboard::DashboardTab;
 use denon_desktop::model::device::{
-    DeviceModel, DiracDetails, InputSetupDetails, SpeakerSetupDetails,
+    DeviceModel, DiracDetails, InputSetupDetails, Notice, SpeakerSetupDetails,
 };
 use denon_desktop::model::hdmi::{HdmiSettingKind, HdmiSignalRow};
 use denon_desktop::model::history::HistoryRow;
@@ -11426,6 +11426,37 @@ fn history_not_reversible_rows_have_no_button() {
     assert_eq!(undo_buttons(&harness), 0);
     press_ctrl_z(&mut harness);
     assert!(sent_undos(&harness).is_empty(), "Ctrl+Z skips it");
+}
+
+/// Ctrl+Z after leaving the X3600H's `GAME` source, which no command can select again, took
+/// back the older mute instead of saying why the source change stays.
+#[test]
+fn ctrl_z_after_leaving_a_read_only_source_explains_instead_of_undoing_the_mute() {
+    let mut model = living_room();
+    model.state.main.muted = Some(false);
+    let mute = confirmed_change(&mut model, &main_mute(true), 0.0);
+    model.state.main.muted = Some(true);
+    model.state.main.source = Some(Source::from_token("GAME"));
+    confirmed_change(&mut model, &Action::Source("BD".to_owned()), 5.0);
+    model.state.main.source = Some(Source::from_token("BD"));
+    let mut harness = harness(vec![model], WIDE);
+
+    press_ctrl_z(&mut harness);
+
+    assert!(
+        sent_undos(&harness).is_empty(),
+        "{:?}",
+        sent_undos(&harness)
+    );
+    let blocked = Notice::UndoBlocked(Text::HistoryReasonReadOnlyValue);
+    assert_eq!(
+        harness.state_mut().dashboard.take_undo_notice(),
+        Some((LIVING_ROOM.to_owned(), blocked))
+    );
+    assert!(
+        !entry_undone(&harness, mute),
+        "the mute stays in the history"
+    );
 }
 
 #[test]

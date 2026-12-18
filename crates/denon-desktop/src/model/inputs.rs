@@ -991,6 +991,33 @@ mod tests {
         assert!(draft.set(KnownSource::Game1, InputValue::Level(2)).is_err());
     }
 
+    /// The X3600H's front HDMI socket cannot be named in a command: leaving it gave no warning,
+    /// though neither the window nor an undo can choose it again.
+    #[test]
+    fn leaving_the_front_hdmi_socket_warns_that_it_cannot_be_chosen_again() {
+        let mut state = state();
+        source_mut(&mut state, AUX2)
+            .connectors
+            .insert(ConnectorKind::Hdmi, Connector::FrontHdmi);
+        let mut draft = InputDraft::new(input_rows(&state, Some(&page())));
+        assert!(!draft.leaves_unsendable_value(AUX2));
+
+        let hdmi = |connector| InputValue::Connector(ConnectorKind::Hdmi, connector);
+        draft.set(AUX2, hdmi(Connector::Hdmi(6))).unwrap();
+        draft.set(SAT, hdmi(Connector::Hdmi(6))).unwrap();
+
+        assert!(draft.leaves_unsendable_value(AUX2));
+        assert!(
+            !draft.leaves_unsendable_value(SAT),
+            "HDMI 1 can be chosen again"
+        );
+        draft.set(AUX2, hdmi(Connector::FrontHdmi)).unwrap();
+        assert!(
+            !draft.leaves_unsendable_value(AUX2),
+            "back to the value read"
+        );
+    }
+
     #[test]
     fn an_edit_back_to_the_value_leaves_no_difference() {
         let mut draft = draft();

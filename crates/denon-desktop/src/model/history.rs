@@ -1208,6 +1208,50 @@ mod tests {
         assert_eq!(actions, [back]);
     }
 
+    /// A batch took the kind of its first row: one starting with a row that has nothing to set
+    /// back was listed as an action, and Ctrl+Z passed over it to an older change.
+    #[test]
+    fn ctrl_z_takes_a_batch_whatever_kind_its_first_row_has() {
+        let mut model = model();
+        model.state.main.volume = Some(volume(-30.0));
+        let action_row = Change {
+            restore: Restore::NotReversible(Text::HistoryReasonPlayback),
+            ..mute_change(true)
+        };
+        let rows = [
+            (EntryKind::Action, action_row),
+            (EntryKind::Change, volume_change(-35.0, -30.0)),
+        ];
+        let reversed = [rows[1].clone(), rows[0].clone()];
+        for rows in [rows, reversed] {
+            let mut history = History::default();
+            file(&mut history, 0.0, step_change(true));
+            let batch = history.begin_batch();
+            for (kind, change) in rows {
+                history.file(10.0, "12:00:10".to_owned(), kind, change, Some(batch));
+            }
+            history.close_batch(batch);
+
+            assert_eq!(history.newest_to_undo(), Some(batch));
+            let planned = history.plan_undo(
+                batch,
+                Language::English,
+                VolumeScale::Decibels,
+                &model,
+                true,
+            );
+            let back = Action::SetVolume {
+                zone: Zone::Main,
+                decibels: -35.0,
+            };
+            assert!(
+                matches!(&planned, UndoPlan::Ask { lines, actions }
+                    if lines.len() == 1 && *actions == [back]),
+                "{planned:?}"
+            );
+        }
+    }
+
     #[test]
     fn changes_of_one_control_within_two_seconds_are_one_entry() {
         let mut history = History::default();
