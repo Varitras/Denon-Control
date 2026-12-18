@@ -238,8 +238,8 @@ mod tests {
         assert_eq!(report(FeetRatio::Unknown), serde_json::Value::Null);
     }
 
-    /// The X3600H's Large fronts without a subwoofer play Full Band, as its menu shows; the
-    /// report gave the stored `040`.
+    /// The X3600H's Large fronts without a subwoofer play Full Band, as its Web Control page
+    /// shows; the report gave the stored `040`.
     #[test]
     fn large_front_without_a_subwoofer_is_reported_as_full_band() {
         let mut setup = SpeakerSetup::default();

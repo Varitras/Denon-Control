@@ -403,9 +403,9 @@ impl SpeakerSetup {
 
     /// The crossovers the speakers play with. A Large group has none while no subwoofer is set:
     /// Denon's manual gives a Large speaker a crossover only with the subwoofer mode
-    /// "LFE+Main", which needs a subwoofer, and the X3600H's menu then shows Full Band beside
-    /// the stored `SSCFRFRO 040` (recording 2026-12-17). With a subwoofer the mode decides,
-    /// which no read reports, so the stored value stands.
+    /// "LFE+Main", which needs a subwoofer, and the X3600H's Web Control page then shows
+    /// Full Band beside the stored `SSCFRFRO 040` (recording 2026-12-17). With a subwoofer the
+    /// mode decides, which no read reports, so the stored value stands.
     pub fn effective_crossovers(&self) -> BTreeMap<CrossoverGroup, CrossoverSetting> {
         let without_subwoofer = self
             .configuration

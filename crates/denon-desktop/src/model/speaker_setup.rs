@@ -487,9 +487,9 @@ mod tests {
         );
     }
 
-    /// The X3600H with Large fronts and no subwoofer reported `SSCFRFRO 040`; its own menu shows
-    /// the front as Full Band (Denon: a Large speaker has no crossover unless a subwoofer takes
-    /// the bass of every channel), the dialog showed 40 Hz to change.
+    /// The X3600H with Large fronts and no subwoofer reported `SSCFRFRO 040`; its Web Control
+    /// page shows the front as Full Band (Denon: a Large speaker has no crossover unless a
+    /// subwoofer takes the bass of every channel), the dialog showed 40 Hz to change.
     #[test]
     fn large_speakers_without_a_subwoofer_play_full_band() {
         let mut setup = configuration_of(
