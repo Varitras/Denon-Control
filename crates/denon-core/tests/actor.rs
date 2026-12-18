@@ -3408,6 +3408,78 @@ async fn hdmi_a_second_tv_gets_its_resolutions_from_the_page() {
     assert_eq!(families, ["720p", "1080p"]);
 }
 
+/// The page asked for one TV arrived after it was unplugged and another took its output: the
+/// second TV showed the first one's resolutions.
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_late_page_for_an_unplugged_tv_does_not_describe_the_next() {
+    const PAGE_DELAY: Duration = Duration::from_secs(10);
+    let (area, kind) = INFORMATION_PAGE;
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSINFMO1RES ?"]);
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    receiver.replace_ajax_page(area, kind, page.to_owned());
+    receiver.delay_ajax_page(area, kind, PAGE_DELAY);
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    let deadline = Instant::now() + PAGE_WAIT;
+    while receiver.ajax_arrivals(area, kind) == 0 {
+        assert!(Instant::now() < deadline, "the page was never asked for");
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+
+    receiver.inject_line("SSINFMO1INT NON");
+    receiver.inject_line("SSINFMO1INT HDM");
+    wait_for_snapshot(&handle, |snapshot| {
+        let television = snapshot.state.hdmi.televisions.get(&HdmiOutput::One);
+        television.is_some_and(|television| television.connected == Some(true))
+    })
+    .await;
+    while receiver.ajax_reads(area, kind) == 0 {
+        assert!(Instant::now() < deadline, "the page never answered");
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+    tokio::time::sleep(POLL_INTERVAL).await;
+
+    assert_eq!(
+        receiver.ajax_arrivals(area, kind),
+        1,
+        "no read for the next TV yet"
+    );
+    assert!(
+        television_families(&handle).is_empty(),
+        "{:?}",
+        television_families(&handle)
+    );
+}
+
+/// A later page listed nothing for the second TV; it kept the list an earlier page had given.
+#[tokio::test(start_paused = true)]
+async fn hdmi_a_page_without_a_list_for_a_connected_tv_empties_it() {
+    let (area, kind) = INFORMATION_PAGE;
+    let receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+    receiver.set_unanswered(&["SSINFMO1RES ?", "SSINFMO2RES ?"]);
+    receiver.inject_line("SSINFMO2INT HDM");
+    receiver.replace_ajax_page(area, kind, information_page_with_two_televisions());
+    let (handle, mut events) = spawn(&receiver);
+    wait_for_connection(&mut events, ConnectionState::Online).await;
+    wait_for_information_page(&receiver, &handle, 1).await;
+    let second_resolutions = |handle: &ReceiverHandle| {
+        let televisions = handle.snapshot().state.hdmi.televisions;
+        let second = televisions.get(&HdmiOutput::Two).cloned();
+        second.map(|television| television.resolutions.len())
+    };
+    assert_eq!(second_resolutions(&handle), Some(2));
+
+    let page = include_str!("../../denon-protocol/tests/fixtures/http/ajax_general_12_x3600h.xml");
+    receiver.replace_ajax_page(area, kind, page.to_owned());
+    receiver.inject_line("SSINFMO1INT NON");
+    receiver.inject_line("SSINFMO1INT HDM");
+    wait_for_information_page(&receiver, &handle, 2).await;
+
+    assert_eq!(receiver.ajax_reads(area, kind), 2);
+    assert_eq!(second_resolutions(&handle), Some(0));
+}
+
 #[tokio::test(start_paused = true)]
 async fn hdmi_a_model_that_lists_the_resolutions_needs_no_page() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
