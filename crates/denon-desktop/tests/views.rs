@@ -9967,6 +9967,31 @@ fn a_shared_connector_names_the_other_source_in_the_row() {
     assert!(harness.query_by_label(&note).is_some(), "{note}");
 }
 
+/// The X3600H reports `GAME` and `DVD`, which the table has no row for, so a connector shared
+/// with one of them looked free.
+#[test]
+fn a_connector_shared_with_a_source_without_a_row_is_named() {
+    let mut model = with_inputs(true);
+    for (token, peer) in [("GAME", "AUX2"), ("DVD", "SAT/CBL")] {
+        let shared = model.state.sources[peer].clone();
+        model.state.sources.insert(token.to_owned(), shared);
+    }
+    let mut harness = harness(vec![model], WIDE);
+    open_inputs(&mut harness);
+    for token in ["GAME", "DVD"] {
+        let note = format!("{} {token}", english(Text::InputsAlsoOn));
+        assert_eq!(harness.query_all_by_label(&note).count(), 1, "{note}");
+        let name = field(token, Text::InputsName);
+        assert!(harness.query_by_label(&name).is_none(), "{name}");
+    }
+    answer_inputs_without(
+        &mut harness,
+        &[QueryTarget::SourceConnectors(ConnectorKind::Hdmi)],
+    );
+    let note = format!("{} DVD", english(Text::InputsAlsoOn));
+    assert!(harness.query_by_label(&note).is_none(), "not read");
+}
+
 /// Two sources sharing both the digital and the analog connector got the same note twice in
 /// each row.
 #[test]
