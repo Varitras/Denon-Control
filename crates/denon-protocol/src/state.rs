@@ -466,18 +466,7 @@ impl ReceiverState {
                     .hdmi_resolutions_incoming
                     .remove(&output)
                     .unwrap_or_default();
-                self.update_television(output, |television| {
-                    television.resolutions.clear();
-                    television.unread.clear();
-                    for entry in entries {
-                        match entry {
-                            ResolutionEntry::Family(resolution) => {
-                                television.resolutions.push(resolution);
-                            }
-                            ResolutionEntry::Unread(text) => television.unread.push(text),
-                        }
-                    }
-                })
+                self.show_resolutions(output, entries)
             }
             StateChange::HdmiSignalHdr { side, value } => {
                 self.update_signal(|signal| *side_mut(&mut signal.hdr, side) = value)
@@ -610,6 +599,36 @@ impl ReceiverState {
     pub fn set_setup_overview_offered(&mut self, offered: bool) -> Option<Changed> {
         update(&mut self.device.offers_setup_overview, offered)
             .then_some(Changed::SetupOverviewOffered(offered))
+    }
+
+    /// A whole list read elsewhere (the information page); a list begun over Telnet and not
+    /// ended is dropped, or it would cut this one short.
+    pub fn set_hdmi_resolutions(
+        &mut self,
+        output: HdmiOutput,
+        entries: Vec<ResolutionEntry>,
+    ) -> Option<Changed> {
+        self.hdmi_resolutions_incoming.remove(&output);
+        self.show_resolutions(output, entries)
+    }
+
+    fn show_resolutions(
+        &mut self,
+        output: HdmiOutput,
+        entries: Vec<ResolutionEntry>,
+    ) -> Option<Changed> {
+        self.update_television(output, |television| {
+            television.resolutions.clear();
+            television.unread.clear();
+            for entry in entries {
+                match entry {
+                    ResolutionEntry::Family(resolution) => {
+                        television.resolutions.push(resolution);
+                    }
+                    ResolutionEntry::Unread(text) => television.unread.push(text),
+                }
+            }
+        })
     }
 
     pub fn set_speaker_map(&mut self, map: SpeakerMap) -> Option<Changed> {

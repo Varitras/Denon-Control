@@ -1658,10 +1658,18 @@ impl Actor {
             }
         };
         for (output, entries) in lists {
-            for entry in entries {
-                self.apply(StateChange::HdmiResolution { output, entry });
-            }
-            self.apply(StateChange::HdmiResolutionsEnd { output });
+            self.set_hdmi_resolutions(output, entries);
+        }
+    }
+
+    fn set_hdmi_resolutions(&mut self, output: HdmiOutput, entries: Vec<ResolutionEntry>) {
+        let mut changed = None;
+        self.snapshot.send_if_modified(|snapshot| {
+            changed = snapshot.state.set_hdmi_resolutions(output, entries);
+            changed.is_some()
+        });
+        if let Some(changed) = changed {
+            self.publish(Event::Changed(changed));
         }
     }
 
