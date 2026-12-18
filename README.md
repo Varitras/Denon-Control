@@ -152,7 +152,8 @@ and the volume is grey; you can still change it.
   queue changes, quick select, a running sleep timer and factory resets are listed with the
   reason they cannot be taken back. A factory reset is listed as soon as it is requested,
   because the app cannot always check the result. The list starts empty and is not kept when you
-  close the app.
+  close the app. When another receiver answers at the device's address (two receivers swapped
+  their network addresses), the list is cleared and a note says so.
 - **All settings…** (in the header): every setup value the receiver lists, area by area, with a
   search over names and values. The window only shows; it changes nothing. The values are read
   when you open it, which takes a few seconds, and again with **Read all again** or, for the
