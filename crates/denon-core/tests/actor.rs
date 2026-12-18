@@ -1765,6 +1765,45 @@ async fn a_second_source_change_without_a_list_row_waits_for_its_own_dirac_slot(
     wait_for_sent(&receiver, "PSDIRAC 1").await;
 }
 
+/// Notes what the snapshot says the moment an event reaches the subscriber, on the sending
+/// side: an application on another thread can read it just as early.
+struct SnapshotAtEvent {
+    handle: ReceiverHandle,
+    seen: std::sync::Mutex<Vec<denon_core::Snapshot>>,
+}
+
+impl std::task::Wake for SnapshotAtEvent {
+    fn wake(self: std::sync::Arc<Self>) {
+        let snapshot = self.handle.snapshot();
+        self.seen.lock().expect("seen").push(snapshot);
+    }
+}
+
+/// The source change was published before the wait for its Dirac slot was marked, so an
+/// application reading the snapshot on that event left speaker editing open.
+#[tokio::test(start_paused = true)]
+async fn the_dirac_wait_is_marked_before_the_source_change_is_published() {
+    for (source_line, token, awaited) in [("SICD", "CD", true), ("SIBD", "BD", false)] {
+        let (receiver, handle) = with_dirac_slots_per_source().await;
+        let at_event = std::sync::Arc::new(SnapshotAtEvent {
+            handle: handle.clone(),
+            seen: std::sync::Mutex::default(),
+        });
+        let waker = std::task::Waker::from(std::sync::Arc::clone(&at_event));
+        let mut context = std::task::Context::from_waker(&waker);
+        let mut events = handle.subscribe();
+        let mut next = std::pin::pin!(events.recv());
+        assert!(next.as_mut().poll(&mut context).is_pending());
+        receiver.inject_line(source_line);
+        settle().await;
+        let seen = at_event.seen.lock().expect("seen");
+        let first = seen.first().expect("an event");
+        let source = first.state.main.source.as_ref().map(ToString::to_string);
+        assert_eq!(source.as_deref(), Some(token));
+        assert_eq!(first.dirac_slot_awaited, awaited, "{source_line}");
+    }
+}
+
 /// Before the device info read the slot cannot be asked for, so nothing would end the wait.
 #[tokio::test(start_paused = true)]
 async fn a_source_change_without_device_info_marks_no_dirac_wait() {
