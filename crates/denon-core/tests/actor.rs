@@ -1629,6 +1629,20 @@ async fn a_newer_list_corrects_the_dirac_slot_told_at_the_source_change() {
     assert_eq!(active_dirac_slot(&handle), Some(None));
 }
 
+/// The list knew no slot for the new source, so the old source's stayed; the row that came
+/// later for the new source was taken for an old list.
+#[tokio::test(start_paused = true)]
+async fn a_late_list_row_for_the_new_source_replaces_the_old_sources_dirac_slot() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    for line in ["SITV", "PSDIRAC 2", "SICD"] {
+        receiver.inject_line(line);
+    }
+    settle().await;
+    receiver.inject_line("PCDIRACCDSP1 1");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(1)));
+}
+
 /// The list may have been put together before the slot that the receiver reported last.
 #[tokio::test(start_paused = true)]
 async fn a_list_line_never_replaces_a_reported_dirac_slot() {
