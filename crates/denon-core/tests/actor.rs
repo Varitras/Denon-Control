@@ -1750,6 +1750,21 @@ async fn the_snapshot_marks_the_dirac_slot_awaited_until_it_is_known() {
     );
 }
 
+/// The list told the slot of the source in between, and that answer still counted for the one
+/// after it, which the list does not know: speaker editing was open on the old filter.
+#[tokio::test(start_paused = true)]
+async fn a_second_source_change_without_a_list_row_waits_for_its_own_dirac_slot() {
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    receiver.inject_line("SIBD");
+    settle().await;
+    assert!(!handle.snapshot().dirac_slot_awaited, "told by the list");
+    receiver.inject_line("SICD");
+    settle().await;
+    assert!(handle.snapshot().dirac_slot_awaited, "no list row");
+    let _choice = spawn_send(&handle, Command::DiracSlot(Some(1)));
+    wait_for_sent(&receiver, "PSDIRAC 1").await;
+}
+
 /// Before the device info read the slot cannot be asked for, so nothing would end the wait.
 #[tokio::test(start_paused = true)]
 async fn a_source_change_without_device_info_marks_no_dirac_wait() {
