@@ -156,7 +156,7 @@ async fn submitted_command_reports_confirmation() {
     let request = harness.request();
     harness
         .bridge
-        .submit(DEVICE, request, volume_command(-30.0))
+        .submit(DEVICE, request, volume_command(-30.0), false)
         .expect("accepted");
     harness
         .wait_for(|message| matches!(message, BridgeMessage::Result { .. }))
@@ -176,6 +176,37 @@ async fn submitted_command_reports_confirmation() {
     assert_eq!(result.0, DEVICE);
     assert_eq!(result.1, request);
     assert!(result.2.is_ok(), "{:?}", result.2);
+}
+
+/// The core checks the quiet limit again when the command's turn comes, so the user's loud
+/// permission has to travel with it.
+#[tokio::test]
+async fn a_loud_volume_reaches_the_receiver_only_with_permission() {
+    let mut harness = Harness::started_online().await;
+    let quiet = harness.request();
+    harness
+        .bridge
+        .submit(DEVICE, quiet, volume_command(1.0), false)
+        .expect("accepted");
+    let is_answer = |message: &BridgeMessage| matches!(message, BridgeMessage::Result { request, .. } if *request == quiet);
+    harness.wait_for(is_answer).await;
+    let refused = harness.log.iter().find(|message| is_answer(message));
+    assert!(
+        matches!(
+            refused,
+            Some(BridgeMessage::Result {
+                result: Err(Error::QuietLimit(_)),
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    let loud = harness.request();
+    harness
+        .bridge
+        .submit(DEVICE, loud, volume_command(1.0), true)
+        .expect("accepted");
+    harness.wait_until_sent("MV81").await;
 }
 
 #[tokio::test]
@@ -289,7 +320,7 @@ async fn a_command_in_flight_is_answered_with_an_error_when_the_connection_drops
     let request = harness.request();
     harness
         .bridge
-        .submit(DEVICE, request, volume_command(-30.0))
+        .submit(DEVICE, request, volume_command(-30.0), false)
         .expect("accepted");
     harness.wait_until_sent("MV50").await;
     harness.simulator.drop_connections();
@@ -317,7 +348,7 @@ async fn shutdown_with_pending_command_finishes() {
     let request = pending.register(ControlId::Volume(Zone::Main), 0.0);
     harness
         .bridge
-        .submit(DEVICE, request, volume_command(-30.0))
+        .submit(DEVICE, request, volume_command(-30.0), false)
         .expect("accepted");
     harness.wait_until_sent("MV50").await;
     let started = Instant::now();
@@ -333,7 +364,7 @@ async fn submitting_to_an_unknown_device_is_reported() {
     let request = harness.request();
     let outcome = harness
         .bridge
-        .submit("Kitchen", request, volume_command(-30.0));
+        .submit("Kitchen", request, volume_command(-30.0), false);
     assert_eq!(outcome, Err(SubmitError::UnknownDevice));
     assert!(harness.bridge.snapshot("Kitchen").is_none());
 }

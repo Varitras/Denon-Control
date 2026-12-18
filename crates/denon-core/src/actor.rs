@@ -54,6 +54,7 @@ use crate::heos_link::{BrowseAnswer, HEOS_PORT, require_favourite_in_place};
 use crate::http::{DEVICE_INFO_PORT, DIRAC_PORT, WEB_CONTROL_HTTP_PORT, WEB_CONTROL_HTTPS_PORT};
 use crate::queue::{CommandQueue, Priority, QueueLoad, QueuedCommand};
 use crate::telnet_io::{TELNET_PORT, TelnetLink, TelnetReader, TelnetWriter};
+use crate::volume_guard::{QuietRefusal, check_step, check_volume};
 
 /// A subscriber that falls further behind gets `Lagged` and resynchronises from `snapshot()`.
 pub const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -348,20 +349,33 @@ impl ReceiverHandle {
     /// reads only power and volume) reads that value first: the receiver sends no echo for a value
     /// it already has, so the set could only end unconfirmed. A set the receiver does not echo
     /// (`Command::query_after`) is followed by that query.
+    ///
+    /// A volume change goes out only while it stays within the quiet limit, checked against the
+    /// state when its turn comes (`Error::QuietLimit`); `send_allowing_loud` lifts the limit.
     #[must_use = "a command can be refused or stay unconfirmed"]
     pub async fn send(&self, command: Command) -> Result<Confirmation, Error> {
+        self.send_as_permitted(command, false).await
+    }
+
+    /// `send` without the quiet limit, for a caller the user allowed loud volumes.
+    #[must_use = "a command can be refused or stay unconfirmed"]
+    pub async fn send_allowing_loud(&self, command: Command) -> Result<Confirmation, Error> {
+        self.send_as_permitted(command, true).await
+    }
+
+    async fn send_as_permitted(&self, command: Command, loud: bool) -> Result<Confirmation, Error> {
         let asked_at = self.next_place();
         let unread = unread_value_query(&self.snapshot.borrow().state, &command);
         if let Some(query) = unread {
             self.read_before_set(query, asked_at).await?;
         }
         let Some(after) = command.query_after() else {
-            return self.request(command, asked_at).await;
+            return self.request(command, asked_at, loud).await;
         };
         // Queued behind the set, the query's answer carries the line that confirms the set
         // where the receiver sends no echo of its own.
-        let set = self.submit(command, asked_at).await?;
-        let query = self.submit(Command::Query(after), asked_at).await?;
+        let set = self.submit(command, asked_at, loud).await?;
+        let query = self.submit(Command::Query(after), asked_at, false).await?;
         let (set, _) = tokio::join!(set, query);
         set.map_err(|_| Error::Shutdown)?
     }
@@ -369,7 +383,7 @@ impl ReceiverHandle {
     /// A read the receiver leaves unanswered or the model does not offer leaves the value
     /// unknown; the set then goes out and its own checks decide.
     async fn read_before_set(&self, query: QueryTarget, asked_at: u64) -> Result<(), Error> {
-        match self.request(Command::Query(query), asked_at).await {
+        match self.request(Command::Query(query), asked_at, false).await {
             Ok(_) | Err(Error::Unconfirmed { .. } | Error::Unsupported(_)) => Ok(()),
             Err(error) => Err(error),
         }
@@ -379,8 +393,13 @@ impl ReceiverHandle {
         self.asked.fetch_add(1, Ordering::Relaxed)
     }
 
-    async fn request(&self, command: Command, asked_at: u64) -> Result<Confirmation, Error> {
-        let answer = self.submit(command, asked_at).await?;
+    async fn request(
+        &self,
+        command: Command,
+        asked_at: u64,
+        loud: bool,
+    ) -> Result<Confirmation, Error> {
+        let answer = self.submit(command, asked_at, loud).await?;
         answer.await.map_err(|_| Error::Shutdown)?
     }
 
@@ -389,12 +408,14 @@ impl ReceiverHandle {
         &self,
         command: Command,
         asked_at: u64,
+        loud: bool,
     ) -> Result<oneshot::Receiver<Result<Confirmation, Error>>, Error> {
         let (reply, answer) = oneshot::channel();
         self.requests
             .send(Request::Command {
                 command,
                 asked_at,
+                loud,
                 reply,
             })
             .await
@@ -875,6 +896,8 @@ enum Request {
         command: Command,
         /// The command's place in the order the callers asked in.
         asked_at: u64,
+        /// The caller allowed volumes above the quiet limit.
+        loud: bool,
         reply: Reply,
     },
     RefreshHdmi,
@@ -989,8 +1012,8 @@ impl Actor {
             tokio::select! {
                 request = self.requests.recv() => {
                     match request {
-                        Some(Request::Command { command, asked_at, reply }) => {
-                            self.submit(command, asked_at, reply);
+                        Some(Request::Command { command, asked_at, loud, reply }) => {
+                            self.submit(command, asked_at, loud, reply);
                         }
                         Some(Request::RefreshHdmi) => self.request_hdmi_round(Instant::now()),
                         Some(Request::Shutdown(done)) => {
@@ -2024,7 +2047,7 @@ impl Actor {
         }
     }
 
-    fn submit(&mut self, command: Command, asked_at: u64, reply: Reply) {
+    fn submit(&mut self, command: Command, asked_at: u64, loud: bool, reply: Reply) {
         if self.machine.state() != ConnectionState::Online {
             let error = Error::Connection(NOT_ONLINE.to_owned());
             return answer(vec![reply], &Err(error));
@@ -2037,7 +2060,7 @@ impl Actor {
         }
         self.switched_off.note(&command, asked_at);
         self.drop_pointless(&command);
-        self.enqueue(command, Priority::Application, vec![reply]);
+        self.enqueue_as_permitted(command, Priority::Application, vec![reply], loud);
     }
 
     /// The source requests of a zone about to be switched off and what waited for them; their
@@ -2051,10 +2074,24 @@ impl Actor {
         }
     }
 
-    fn enqueue(&mut self, command: Command, priority: Priority, mut replies: Vec<Reply>) -> u64 {
+    fn enqueue(&mut self, command: Command, priority: Priority, replies: Vec<Reply>) -> u64 {
+        self.enqueue_as_permitted(command, priority, replies, false)
+    }
+
+    fn enqueue_as_permitted(
+        &mut self,
+        command: Command,
+        priority: Priority,
+        mut replies: Vec<Reply>,
+        loud: bool,
+    ) -> u64 {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
-        let item = QueuedCommand { command, ticket };
+        let item = QueuedCommand {
+            command,
+            ticket,
+            loud,
+        };
         if let Some(replaced) = self.queue.push(item, priority) {
             // The replaced caller gets the result of the command that is actually sent.
             let earlier = self.queued_replies.remove(&replaced.ticket);
@@ -2173,6 +2210,10 @@ impl Actor {
             return;
         };
         let replies = self.queued_replies.remove(&item.ticket).unwrap_or_default();
+        if let Err(refusal) = self.check_quiet(&item, now) {
+            answer(replies, &Err(Error::QuietLimit(refusal)));
+            return self.on_resolved(resolved(item.ticket, false), now);
+        }
         let line = match self.encode_for_device(&item.command) {
             Ok(line) => line,
             Err(error) => {
@@ -2219,6 +2260,33 @@ impl Actor {
         if is_reported {
             self.ask_after_set(&item.command);
         }
+    }
+
+    /// The last check before a volume change goes out, against the state it would start from
+    /// now: callers check when asking, but a recall or the remote may have moved the volume
+    /// while the command waited. While a sent recall may still bring its stored volume, a step
+    /// up has no known start.
+    fn check_quiet(&self, item: &QueuedCommand, now: Instant) -> Result<(), QuietRefusal> {
+        if let Command::SetVolume { volume, .. } = item.command {
+            check_volume(volume.decibels(), item.loud)?;
+        }
+        let state = &self.snapshot.borrow().state;
+        check_step(&item.command, item.loud, state)?;
+        let Command::StepVolume { zone, up: true } = item.command else {
+            return Ok(());
+        };
+        let current = match zone {
+            Zone::Main => state.main.volume,
+            Zone::Zone2 => state.zone2.volume,
+        };
+        let moving = current.is_some_and(|volume| {
+            let change = StateChange::ZoneVolume { zone, volume };
+            self.confirmations.may_move_besides(&change, now)
+        });
+        if moving && !item.loud {
+            return Err(QuietRefusal::UnknownVolume);
+        }
+        Ok(())
     }
 
     fn is_dirac_slot_from_list(&self, expected: &StateChange) -> bool {

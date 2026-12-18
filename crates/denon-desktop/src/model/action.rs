@@ -447,6 +447,7 @@ impl From<&Error> for Refusal {
             Error::HeosSignedOut(_) => Self::SignedOut,
             Error::FavouriteMoved(_) => Self::FavouriteMoved,
             Error::QueueChanged(_) => Self::QueueChanged,
+            Error::QuietLimit(refusal) => Self::Quiet(*refusal),
             _ => Self::Other,
         }
     }
@@ -785,6 +786,13 @@ mod tests {
             up: false,
         };
         assert!(to_command(&down, &model_with_main_volume(None), false).is_ok());
+    }
+
+    #[test]
+    fn a_step_refused_when_its_turn_came_shows_the_quiet_notice() {
+        let refusal = QuietRefusal::UnknownVolume;
+        let from_core = Refusal::from(&denon_core::Error::QuietLimit(refusal));
+        assert_eq!(from_core, Refusal::Quiet(refusal));
     }
 
     #[test]

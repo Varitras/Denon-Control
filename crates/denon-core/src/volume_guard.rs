@@ -1,6 +1,6 @@
 //! The quiet-volume guard: without an explicit loud permission, nothing may raise a zone
-//! above `MAXIMUM_QUIET_DECIBELS`. Applications ask it before sending; the receiver itself
-//! would accept the louder value.
+//! above `MAXIMUM_QUIET_DECIBELS`. Applications ask it before sending, and the actor asks again
+//! when the command's turn comes; the receiver itself would accept the louder value.
 
 use denon_protocol::{Command, ReceiverState, Zone};
 
@@ -14,9 +14,13 @@ pub enum QuietRefusal {
     AboveQuiet,
     /// A step up from `from_decibels` would end above `MAXIMUM_QUIET_DECIBELS`.
     StepWouldPassQuiet { from_decibels: f32 },
-    /// A step up from a volume the receiver has not reported could pass the limit.
+    /// A step up from a volume the receiver has not reported, or one a sent quick select
+    /// recall may still replace, could pass the limit.
     UnknownVolume,
 }
+
+// The decibels come from a reported `Volume`, which is never NaN; `Error` needs `Eq`.
+impl Eq for QuietRefusal {}
 
 /// Checks an absolute volume target.
 pub fn check_volume(decibels: f32, loud: bool) -> Result<(), QuietRefusal> {

@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use denon_core::{
     Command, Confirmation, ConnectionState, DeviceConfiguration, DeviceDetail, Error, Event,
-    KnownSoundMode, KnownSource, PlaybackCommand, Receiver, ReceiverHandle, SimulatedReceiver,
-    SimulatorProfile, SoundDetail, SoundMode, Source, Startup, Volume, Zone,
+    KnownSoundMode, KnownSource, PlaybackCommand, QuietRefusal, Receiver, ReceiverHandle,
+    SimulatedReceiver, SimulatorProfile, SoundDetail, SoundMode, Source, Startup, Volume, Zone,
 };
 use tokio::task::JoinHandle;
 
@@ -39,6 +39,15 @@ async fn start() -> (SimulatedReceiver, ReceiverHandle) {
 async fn send_in_background(handle: &ReceiverHandle, command: Command) -> Sent {
     let handle = handle.clone();
     let sent = tokio::spawn(async move { handle.send(command).await });
+    tokio::time::sleep(IN_FLIGHT).await;
+    sent
+}
+
+/// A step up sent while a recall runs is refused without loud permission; the ordering tests
+/// give it.
+async fn send_loud_in_background(handle: &ReceiverHandle, command: Command) -> Sent {
+    let handle = handle.clone();
+    let sent = tokio::spawn(async move { handle.send_allowing_loud(command).await });
     tokio::time::sleep(IN_FLIGHT).await;
     sent
 }
@@ -302,7 +311,7 @@ async fn a_volume_waits_behind_a_held_quick_select() {
         };
         let recall = send_in_background(&handle, recall).await;
         let mut sent = vec![held, recall];
-        sent.push(send_in_background(&handle, step.clone()).await);
+        sent.push(send_loud_in_background(&handle, step.clone()).await);
         let mute = Command::Mute {
             zone: Zone::Main,
             muted: true,
@@ -407,7 +416,12 @@ async fn a_volume_above_zero_is_refused_at_send_time_without_loud() {
         let up = handle.send(step(zone, true)).await;
         assert!(up.is_err(), "{zone:?}: {up:?}");
         assert_eq!(position(&receiver, up_line), None, "{zone:?}");
-        handle.send(step(zone, false)).await.expect("step down");
+        // The simulator leaves zone 2 steps unanswered; that the line went out is what counts.
+        let down = handle.send(step(zone, false)).await;
+        assert!(
+            !matches!(down, Err(Error::QuietLimit(_))),
+            "{zone:?}: {down:?}"
+        );
         assert!(position(&receiver, down_line).is_some(), "{zone:?}");
     }
     let (receiver, handle) = start().await;
@@ -418,4 +432,27 @@ async fn a_volume_above_zero_is_refused_at_send_time_without_loud() {
     let set = handle.send(loud).await;
     assert!(set.is_err(), "{set:?}");
     assert_eq!(position(&receiver, "MV81"), None);
+}
+
+/// Loud permission lets a step up pass 0 dB and go out while a recall runs.
+#[tokio::test(start_paused = true)]
+async fn a_step_up_with_loud_passes_zero_during_a_recall() {
+    let (receiver, handle) = start().await;
+    report_volume(&receiver, &handle, "MV80", Zone::Main, 0.0).await;
+    let recall = Command::QuickSelectRecall {
+        zone: Zone::Main,
+        slot: 2,
+    };
+    let recall = send_in_background(&handle, recall).await;
+    let stepped = send_loud_in_background(&handle, step(Zone::Main, true)).await;
+    recall.await.expect("task").expect("recalled");
+    stepped.await.expect("task").expect("stepped");
+    assert!(position(&receiver, "MVUP").is_some());
+    let quiet_step = handle.send(step(Zone::Main, true)).await;
+    assert_eq!(
+        quiet_step,
+        Err(Error::QuietLimit(QuietRefusal::StepWouldPassQuiet {
+            from_decibels: 0.5
+        }))
+    );
 }

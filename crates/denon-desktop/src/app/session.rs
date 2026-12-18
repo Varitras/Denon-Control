@@ -476,10 +476,10 @@ impl Session {
     pub fn tick(&mut self, now: f64, clock: &str, loud: bool) {
         for model in &mut self.models {
             for (request, command) in model.tick(now, loud) {
-                send(&self.bridge, model, request, command);
+                send(&self.bridge, model, request, command, loud);
             }
             while let Some((request, command)) = model.next_undo(now, clock, loud) {
-                send(&self.bridge, model, request, command);
+                send(&self.bridge, model, request, command, loud);
             }
         }
     }
@@ -492,7 +492,7 @@ impl Session {
                 continue;
             };
             let outcome = model.submit(&request.action, request.origin, now, clock, loud);
-            hand_outcome(&self.bridge, model, outcome);
+            hand_outcome(&self.bridge, model, outcome, loud);
         }
     }
 
@@ -504,7 +504,7 @@ impl Session {
         };
         let outcome = model.start_undo(undo.entry, undo.actions, undo.decided, now, clock, loud);
         if let Some(outcome) = outcome {
-            hand_outcome(&self.bridge, model, outcome);
+            hand_outcome(&self.bridge, model, outcome, loud);
         }
     }
 
@@ -576,9 +576,9 @@ fn model_named<'a>(models: &'a mut [DeviceModel], name: &str) -> Option<&'a mut 
 }
 
 /// Hands what `submit` decided to the bridge; a request it refuses is reported as not sent.
-fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome) {
+fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome, loud: bool) {
     match outcome {
-        Outcome::Send(command, request) => send(bridge, model, request, command),
+        Outcome::Send(command, request) => send(bridge, model, request, command, loud),
         Outcome::SelectSoundModeEntry {
             category,
             name,
@@ -606,8 +606,14 @@ fn hand_outcome(bridge: &Bridge, model: &mut DeviceModel, outcome: Outcome) {
     }
 }
 
-fn send(bridge: &Bridge, model: &mut DeviceModel, request: RequestId, command: Command) {
-    if let Err(error) = bridge.submit(&model.name, request, command) {
+fn send(
+    bridge: &Bridge,
+    model: &mut DeviceModel,
+    request: RequestId,
+    command: Command,
+    loud: bool,
+) {
+    if let Err(error) = bridge.submit(&model.name, request, command, loud) {
         tracing::warn!(device = %model.name, ?error, "command not handed to the bridge");
         model.not_sent(request);
     }

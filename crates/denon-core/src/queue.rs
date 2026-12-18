@@ -33,6 +33,8 @@ pub(crate) struct QueuedCommand {
     pub command: Command,
     /// Lets the actor match a coalesced-away item to the caller waiting for it.
     pub ticket: u64,
+    /// The caller allowed volumes above the quiet limit.
+    pub loud: bool,
 }
 
 /// Paced send queue. Time is passed in (tokio's `Instant`, so the actor can run it on a
@@ -168,7 +170,11 @@ mod tests {
     }
 
     fn item(command: Command, ticket: u64) -> QueuedCommand {
-        QueuedCommand { command, ticket }
+        QueuedCommand {
+            command,
+            ticket,
+            loud: false,
+        }
     }
 
     fn mute(ticket: u64) -> QueuedCommand {
