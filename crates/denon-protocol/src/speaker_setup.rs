@@ -20,9 +20,10 @@ const DISTANCE_DIGITS: usize = 4;
 const HERTZ_DIGITS: usize = 3;
 const FULL_BAND: &str = "FUL";
 /// `SSSPCSBK` is sent twice (probes 2026-11-14): presence, then count. The two are told apart by
-/// the value, not the order, which a single pushed change does not carry.
+/// the value, not the order, which a single pushed change does not carry. The X3600H says `NON`
+/// where the X3800H says `NO` (recording 2026-12-17).
 const SURROUND_BACK: &str = "SBK";
-const PRESENCE_VALUES: [&str; 2] = ["YES", "NO"];
+const PRESENCE_VALUES: [&str; 3] = ["YES", "NO", "NON"];
 const VALUE_SEPARATOR: char = ' ';
 const UNIT_ELEMENT: &str = "Unit";
 const MILLISECONDS_MAXIMUM_ELEMENT: &str = "MsecMax";
@@ -215,7 +216,7 @@ pub enum SpeakerSetupLine {
         value: String,
     },
     /// The second `SSSPCSBK` line: the number of surround back speakers (`2SP`), as opposed to
-    /// the first line's presence (`YES`/`NO`).
+    /// the first line's presence (`YES`/`NO`/`NON`).
     SurroundBackCount(String),
     /// Setup (calibration) level, not the `CV` channel level adjust.
     Level {
