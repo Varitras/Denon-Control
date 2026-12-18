@@ -466,7 +466,9 @@ function Get-SharedValues($Entries, [string]$Target, [string[]]$DefaultNames) {
     }
     if ($Target) { $values += $Target }
     $kept = @($values | Where-Object { $_ -and $_.Length -ge $MinSharedLength -and $models -notcontains $_ -and $_ -ne $Redacted })
-    foreach ($entry in $Entries) { $kept += Get-SourceNames ([string]$entry['answer']) $DefaultNames }
+    # A source called "0" would take every such number with it; a name
+    # without a letter tells nothing about anyone.
+    foreach ($entry in $Entries) { $kept += @(Get-SourceNames ([string]$entry['answer']) $DefaultNames | Where-Object { $_ -match '\p{L}' }) }
     if (-not $kept) { return @() }
     # Longest first, so that a name containing another goes whole.
     return @($kept | Sort-Object -Unique | Sort-Object Length -Descending)
@@ -491,12 +493,38 @@ function Protect-Text([string]$Text, [string]$Kind, [string[]]$SharedValues) {
             $Text = [regex]::Replace($Text, "(`"$key`"\s*:\s*)`"(?:[^`"\\]|\\.)*`"", "`$1`"$Redacted`"")
         }
     }
-    foreach ($value in $SharedValues) {
-        if (-not $value) { continue }
-        $Text = [regex]::Replace($Text, '(?<![\w])' + [regex]::Escape($value) + '(?![\w])', $Redacted)
+    $hideValues = {
+        param([string]$Value)
+        foreach ($shared in $SharedValues) {
+            if (-not $shared) { continue }
+            $Value = [regex]::Replace($Value, '(?<![\w])' + [regex]::Escape($shared) + '(?![\w])', $Redacted)
+        }
+        foreach ($pattern in $SensitivePatterns) { $Value = [regex]::Replace($Value, $pattern, $Redacted) }
+        return $Value
     }
-    foreach ($pattern in $SensitivePatterns) { $Text = [regex]::Replace($Text, $pattern, $Redacted) }
-    return $Text
+    return Edit-Values $Text $hideValues
+}
+
+# Runs $Edit over the values of an XML or JSON answer only: a name such as
+# "Volume" must not rename the element <Volume>, nor "name" a JSON key, nor a
+# MAC pattern take a long JSON number. Other text is edited whole.
+function Edit-Values([string]$Text, [scriptblock]$Edit) {
+    $start = $Text.TrimStart()
+    if ($start.StartsWith('<')) {
+        return [regex]::Replace($Text, '<[^>]*>|[^<]+', {
+                param($part)
+                if (-not $part.Value.StartsWith('<')) { return & $Edit $part.Value }
+                return [regex]::Replace($part.Value, '(=\s*)("[^"]*"|''[^'']*'')', { param($attribute) $attribute.Groups[1].Value + (& $Edit $attribute.Groups[2].Value) })
+            })
+    }
+    if ($start.StartsWith('{') -or $start.StartsWith('[')) {
+        return [regex]::Replace($Text, '"(?:[^"\\]|\\.)*"(\s*:)?', {
+                param($string)
+                if ($string.Groups[1].Success) { return $string.Value }
+                return & $Edit $string.Value
+            })
+    }
+    return & $Edit $Text
 }
 
 function Get-AnswerKind($Entry) {
