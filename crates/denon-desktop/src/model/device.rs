@@ -4169,6 +4169,34 @@ mod tests {
         assert!(is_pending(&model, volume));
     }
 
+    /// The second value of a drag goes out once the throttle lets it, behind the same queued
+    /// recall as an immediate one; given up after the plain timeout, its late echo was shown as
+    /// not confirmed and left the history.
+    #[test]
+    fn a_late_drag_volume_behind_a_queued_quick_select_outlasts_the_plain_timeout() {
+        let mut model = online_model();
+        let first_recall = send(&mut model, &Action::QuickSelect(1), 1.0);
+        model.on_result(first_recall, Ok(()));
+        send(&mut model, &Action::Source("TUNER".to_owned()), 1.2);
+        send(&mut model, &Action::QuickSelect(2), 1.4);
+        send(&mut model, &set_main_volume(-40.0), 1.5);
+        let dragged = model.submit(&set_main_volume(-39.0), Origin::Click, 1.52, CLOCK, false);
+        assert!(matches!(dragged, Outcome::Deferred));
+        let flushed_at = model.next_deadline().expect("throttle deadline");
+        let due = model.tick(flushed_at, false);
+        let [(late, _)] = due[..] else {
+            panic!("expected the dragged volume: {due:?}");
+        };
+        model.tick(flushed_at + PENDING_TIMEOUT_SECONDS, false);
+        assert!(model.pending().is_in_flight(late));
+        assert_eq!(model.notice(), None);
+        let filed_before = entries(&model).len();
+        model.state.main.volume = Some(volume(-39.0));
+        model.on_result(late, Ok(()));
+        assert_eq!(model.notice(), None);
+        assert!(entries(&model).len() > filed_before);
+    }
+
     /// The core asks about a source without an echo, so it may take longer than the plain timeout.
     #[test]
     fn a_main_zone_source_request_without_quick_select_ends_after_the_questions_about_it() {
