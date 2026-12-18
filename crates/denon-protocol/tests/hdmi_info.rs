@@ -333,6 +333,41 @@ fn the_information_page_lists_the_resolutions_per_output() {
     assert!(!resolutions.contains_key(&HdmiOutput::Two));
 }
 
+/// A page read still running when the TV was unplugged wrote the old TV's list onto the
+/// output; a read finished before the connection is known adds no TV either.
+#[test]
+fn hdmi_a_page_read_after_the_tv_was_unplugged_shows_no_list() {
+    let page = include_str!("fixtures/http/ajax_general_12_x3600h.xml");
+    let resolutions = parse_hdmi_resolutions(page).expect("information page");
+    let mut unplugged = state_after(&["SSINFMO1INT HDM", "SSINFMO1INT NON"]);
+    let before = unplugged.hdmi.clone();
+    let entries = resolutions[&HdmiOutput::One].clone();
+    assert_eq!(
+        unplugged.set_hdmi_resolutions(HdmiOutput::One, entries),
+        None
+    );
+    assert_eq!(unplugged.hdmi, before);
+
+    let mut unknown = ReceiverState::default();
+    let entries = resolutions[&HdmiOutput::One].clone();
+    assert_eq!(unknown.set_hdmi_resolutions(HdmiOutput::One, entries), None);
+    assert!(unknown.hdmi.televisions.is_empty());
+
+    let mut connected = state_after(&["SSINFMO1INT HDM"]);
+    let entries = resolutions[&HdmiOutput::One].clone();
+    assert!(
+        connected
+            .set_hdmi_resolutions(HdmiOutput::One, entries)
+            .is_some()
+    );
+    assert_eq!(
+        connected.hdmi.televisions[&HdmiOutput::One]
+            .resolutions
+            .len(),
+        4
+    );
+}
+
 /// The X3800H prints the values like its Telnet list, with spaces after some.
 #[test]
 fn the_information_page_of_a_newer_model_reads_the_same() {
