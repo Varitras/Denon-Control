@@ -5611,6 +5611,38 @@ mod tests {
         assert_undo_blocked(&model, entry, "another source now");
     }
 
+    /// The receiver keeps a Dirac slot per source and speaker preset: taken back after a preset
+    /// switch, the slot went into the other preset's setting.
+    #[test]
+    fn undo_of_a_dirac_slot_after_a_speaker_preset_switch_is_blocked() {
+        use denon_core::SpeakerPreset;
+        let mut model = online_model();
+        set_speaker_preset(&mut model, Some(SpeakerPreset::One));
+        let entry = dirac_change_on(&mut model, tv(), Some(1), None, 1.0);
+        let decided = model.undo_decided(entry);
+        set_speaker_preset(&mut model, Some(SpeakerPreset::Two));
+        assert_other_speaker_setup(&model, entry, "another preset now");
+        let rows = model.history_rows(Language::English, VolumeScale::Decibels, None);
+        assert_eq!(rows[0].undo, Err(OTHER_SPEAKER_SETUP.to_owned()));
+        // Switched while the question about the undo was open.
+        let undo = vec![Action::Dirac(Some(1))];
+        let held = model.start_undo(entry, undo, decided, 5.0, CLOCK, false);
+        assert_eq!(held, None, "held, not sent");
+        assert_eq!(model.take_paused_undos(), [entry]);
+    }
+
+    /// One entry holds one preset's slot, as it holds one source's.
+    #[test]
+    fn dirac_changes_on_two_speaker_presets_stay_two_entries() {
+        use denon_core::SpeakerPreset;
+        let mut model = online_model();
+        set_speaker_preset(&mut model, Some(SpeakerPreset::One));
+        dirac_change_on(&mut model, tv(), Some(2), Some(1), 1.0);
+        set_speaker_preset(&mut model, Some(SpeakerPreset::Two));
+        dirac_change_on(&mut model, tv(), Some(1), Some(2), 1.5);
+        assert_eq!(entries(&model).len(), 2);
+    }
+
     fn name_dirac_slot(model: &mut DeviceModel, slot: u8, name: &str) {
         model.state.audio.dirac_slots.insert(
             slot,
