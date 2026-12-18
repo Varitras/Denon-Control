@@ -26,8 +26,8 @@ const FULL_BAND: &str = "FUL";
 /// the value, not the order, which a single pushed change does not carry. The X3600H says `NON`
 /// where the X3800H says `NO` (recording 2026-12-17).
 const SURROUND_BACK: &str = "SBK";
-const ABSENT: &str = "NON";
-const PRESENCE_VALUES: [&str; 3] = ["YES", "NO", ABSENT];
+const ABSENT_VALUES: [&str; 2] = ["NO", "NON"];
+const PRESENCE_VALUES: [&str; 3] = ["YES", ABSENT_VALUES[0], ABSENT_VALUES[1]];
 const SUBWOOFER: &str = "SWF";
 const LARGE: &str = "LAR";
 const VALUE_SEPARATOR: char = ' ';
@@ -410,7 +410,7 @@ impl SpeakerSetup {
         let without_subwoofer = self
             .configuration
             .get(SUBWOOFER)
-            .is_some_and(|subwoofer| subwoofer == ABSENT);
+            .is_some_and(|subwoofer| ABSENT_VALUES.contains(&subwoofer.as_str()));
         let is_large = |group: CrossoverGroup| {
             self.configuration
                 .get(group.token())
