@@ -230,7 +230,7 @@ impl<'a> Waiting<'a> {
         }
         let volumes_moved = EVERY_ZONE
             .iter()
-            .filter(|zone| CoalescingKey::Volume(**zone).is_moved_by(command));
+            .filter(|zone| moves_volume_besides(command, **zone));
         self.held_volumes.extend(volumes_moved);
         true
     }
@@ -266,8 +266,9 @@ pub(super) fn moves_besides(command: &Command, change: &StateChange) -> bool {
     }
 }
 
+/// Whether `command` may move the volume of `zone` without being a volume command itself.
 pub(super) fn moves_volume_besides(command: &Command, zone: Zone) -> bool {
-    matches!(command, Command::QuickSelectRecall { zone: moved, .. } if *moved == zone)
+    !is_volume(command) && CoalescingKey::Volume(zone).is_moved_by(command)
 }
 
 /// The values of `Order::PerSource`, as the receiver reports them.
@@ -612,7 +613,10 @@ mod tests {
         preset_values.push(Command::DiracSlot(Some(1)));
         let cases = [
             (select(Zone::Main), per_source_sets()),
-            (select(Zone::Zone2), vec![zone_power(Zone::Zone2)]),
+            (
+                select(Zone::Zone2),
+                with_volume(Zone::Zone2, vec![zone_power(Zone::Zone2)]),
+            ),
             (
                 recall(Zone::Main),
                 with_volume(Zone::Main, per_source_sets()),
@@ -620,7 +624,28 @@ mod tests {
             (recall(Zone::Zone2), with_volume(Zone::Zone2, Vec::new())),
             (
                 Command::SystemPower { on: true },
+                with_volume(
+                    Zone::Main,
+                    with_volume(Zone::Zone2, ZONES.map(zone_power).to_vec()),
+                ),
+            ),
+            (
+                Command::SystemPower { on: false },
                 ZONES.map(zone_power).to_vec(),
+            ),
+            (
+                Command::ZonePower {
+                    zone: Zone::Main,
+                    on: true,
+                },
+                with_volume(Zone::Main, vec![Command::SystemPower { on: false }]),
+            ),
+            (
+                Command::ZonePower {
+                    zone: Zone::Zone2,
+                    on: true,
+                },
+                with_volume(Zone::Zone2, vec![Command::SystemPower { on: false }]),
             ),
             (
                 zone_power(Zone::Zone2),
@@ -629,6 +654,13 @@ mod tests {
             (
                 Command::SetDeviceDetail(DeviceDetail::SpeakerPreset(SpeakerPreset::Two)),
                 preset_values,
+            ),
+            (
+                Command::StepVolume {
+                    zone: Zone::Main,
+                    up: true,
+                },
+                Vec::new(),
             ),
             (Command::Lfe(-1), Vec::new()),
         ];

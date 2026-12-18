@@ -14,8 +14,8 @@ pub enum QuietRefusal {
     AboveQuiet,
     /// A step up from `from_decibels` would end above `MAXIMUM_QUIET_DECIBELS`.
     StepWouldPassQuiet { from_decibels: f32 },
-    /// A step up from a volume the receiver has not reported, or one a sent quick select
-    /// recall may still replace, could pass the limit.
+    /// A step up from a volume the receiver has not reported, or one a quick select recall or
+    /// switching the zone on may have replaced since, could pass the limit.
     UnknownVolume,
 }
 

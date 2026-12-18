@@ -2337,8 +2337,8 @@ impl Actor {
 
     /// The last check before a volume change goes out, against the state it would start from
     /// now: callers check when asking, but a recall or the remote may have moved the volume
-    /// while the command waited. While a sent recall may still bring its stored volume, a step
-    /// up has no known start.
+    /// while the command waited. While a recall or a switched-on zone may still bring another
+    /// volume, a step up has no known start.
     fn check_quiet(&self, item: &QueuedCommand, now: Instant) -> Result<(), QuietRefusal> {
         if let Command::SetVolume { volume, .. } = item.command {
             check_volume(volume.decibels(), item.loud)?;
