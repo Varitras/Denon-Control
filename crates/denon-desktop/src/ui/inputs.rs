@@ -553,6 +553,9 @@ fn row_notes(ui: &mut Ui, language: Language, page: Option<&InputSetupPage>, win
                 InputNote::ResetUnverifiable => tr(language, Text::InputsNameResetUnverifiable),
             })
             .collect();
+        if draft.leaves_unsendable_value(row.source) {
+            warnings.push(tr(language, Text::InputsNoWayBack));
+        }
         warnings.dedup();
         let shared = shared_notes(language, draft, row, &columns);
         if warnings.is_empty() && shared.is_empty() {

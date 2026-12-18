@@ -323,6 +323,7 @@ texts! {
     InputsNotTaken => ("Nicht übernommen", "Not taken"),
     InputsChangedOnReceiver => ("Am Receiver geändert", "Changed on the receiver"),
     InputsNotReset => ("Nicht zurückgesetzt", "Not reset"),
+    InputsNoWayBack => ("Der alte Wert lässt sich in der App nicht wieder wählen", "The old value cannot be chosen again in the app"),
     InputsCannotBeChecked => ("Nicht prüfbar", "Cannot be checked"),
     InputsNameResetUnverifiable => ("Zurücksetzen nicht prüfbar", "Reset cannot be checked"),
     InputsNamesResetUnverified => ("Ob der Receiver die Namen zurückgesetzt hat, lässt sich ohne seine Weboberfläche nicht prüfen.", "Whether the receiver reset the names cannot be checked without its web interface."),

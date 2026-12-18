@@ -11,6 +11,7 @@ use denon_core::{
 };
 
 use super::action::{Action, ControlId};
+use super::history_values::is_sendable_value;
 use crate::text::{Language, Text, tr};
 
 /// One value of a source as the window shows and edits it.
@@ -340,6 +341,26 @@ impl InputDraft {
         }
         self.edits.insert((source, field), value);
         Ok(())
+    }
+
+    /// Whether an edit of `source` replaces a value read that no command can name (the X3600H's
+    /// front HDMI socket): once applied, neither this window nor an undo brings it back.
+    pub fn leaves_unsendable_value(&self, source: KnownSource) -> bool {
+        let Some(row) = self.base_row(source) else {
+            return false;
+        };
+        self.edits
+            .iter()
+            .filter(|((edited, _), value)| {
+                *edited == source && self.sends(&(source, value.field()), value)
+            })
+            .filter_map(|((_, field), _)| row.value(*field))
+            .any(|read| {
+                !is_sendable_value(&Action::SetSourceValue {
+                    source,
+                    value: read,
+                })
+            })
     }
 
     /// Edits that cannot be sent as they are.

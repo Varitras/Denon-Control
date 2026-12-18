@@ -33,6 +33,10 @@ pub enum Restore {
     Steps(Vec<Action>),
     /// The value before was not reported, or cannot be set back meaningfully.
     Unknown,
+    /// A setting whose value before the app cannot set again (a value no command can name, a
+    /// sleep timer counting down): it is still the newest change, which Ctrl+Z explains.
+    Blocked(Text),
+    /// An action with no value to take back (playback, a recall).
     NotReversible(Text),
 }
 
@@ -513,7 +517,7 @@ fn set_from<T>(before: Option<T>, build: impl FnOnce(T) -> Action) -> Restore {
     };
     let action = build(value);
     if !is_sendable_value(&action) {
-        return Restore::NotReversible(Text::HistoryReasonReadOnlyValue);
+        return Restore::Blocked(Text::HistoryReasonReadOnlyValue);
     }
     Restore::Set(vec![action])
 }
@@ -521,7 +525,7 @@ fn set_from<T>(before: Option<T>, build: impl FnOnce(T) -> Action) -> Restore {
 /// Receivers report some values the encoder never sends (the X3600H's front HDMI socket, IMAX
 /// 70 Hz, its `GAME` source); a restore to one would only be refused when sent. The values' own
 /// checks decide; for a source it is the app's test for a token the encoder can name.
-fn is_sendable_value(action: &Action) -> bool {
+pub fn is_sendable_value(action: &Action) -> bool {
     match action {
         Action::Source(token) | Action::Zone2Source(token) => is_selectable_source(token),
         Action::SetSoundDetail(detail) => detail.is_in_set_range(),
@@ -561,7 +565,7 @@ fn sleep_restore(zone: Zone, values: &ZoneState) -> Restore {
             zone,
             minutes: None,
         }]),
-        Some(SleepTimer::Minutes(_)) => Restore::NotReversible(Text::HistoryReasonSleepRunning),
+        Some(SleepTimer::Minutes(_)) => Restore::Blocked(Text::HistoryReasonSleepRunning),
         None => Restore::Unknown,
     }
 }
@@ -830,7 +834,7 @@ mod tests {
         });
         for action in actions {
             assert!(
-                matches!(restored(state.clone(), &action), Restore::NotReversible(_)),
+                matches!(restored(state.clone(), &action), Restore::Blocked(_)),
                 "{action:?}"
             );
         }
@@ -848,7 +852,7 @@ mod tests {
             Action::Zone2Source("BD".to_owned()),
         ] {
             assert!(
-                matches!(restored(state.clone(), &action), Restore::NotReversible(_)),
+                matches!(restored(state.clone(), &action), Restore::Blocked(_)),
                 "{action:?}"
             );
         }
@@ -975,7 +979,7 @@ mod tests {
         state.main.sleep = Some(SleepTimer::Minutes(45));
         assert_eq!(
             restored(state.clone(), &sleep),
-            Restore::NotReversible(Text::HistoryReasonSleepRunning)
+            Restore::Blocked(Text::HistoryReasonSleepRunning)
         );
         state.main.sleep = Some(SleepTimer::Off);
         assert_eq!(

@@ -155,6 +155,10 @@ impl History {
                 entry.at = at;
                 entry.kind = kind;
             }
+            // One change in a batch makes it a change Ctrl+Z takes, whichever row came first.
+            if kind == EntryKind::Change {
+                entry.kind = kind;
+            }
             // Consecutive changes of one control merge in every batch, not only the steps of an
             // undo.
             match entry.changes.last_mut() {
@@ -299,7 +303,8 @@ impl History {
     }
 
     /// What Ctrl+Z takes back: the newest change that is not undone and has something to set, or
-    /// whose value before is unknown; for that one the undo only shows a note (`takes_ctrl_z`).
+    /// whose value before is unknown or cannot be set again; for that one the undo only shows a
+    /// note (`takes_ctrl_z`).
     pub fn newest_to_undo(&self) -> Option<u64> {
         self.entries()
             .find(|entry| {
@@ -389,7 +394,7 @@ impl History {
                     lines.push(words.left_as_it_is(change, Text::HistoryReasonUnknown));
                     continue;
                 }
-                Restore::NotReversible(reason) => {
+                Restore::Blocked(reason) | Restore::NotReversible(reason) => {
                     lines.push(words.left_as_it_is(change, *reason));
                     continue;
                 }
@@ -631,11 +636,11 @@ fn on_other_preset_or_filter(entry: &Entry, model: &DeviceModel) -> bool {
         })
 }
 
-/// Whether Ctrl+Z means a change with `restore`. One without a known value before is not passed
-/// over, or Ctrl+Z would take back an older change the user is not thinking of; one that never
-/// had a way back, such as a quick select, is.
+/// Whether Ctrl+Z means a change with `restore`. One without a known value before, or with one
+/// the app cannot set again, is not passed over, or Ctrl+Z would take back an older change the
+/// user is not thinking of; an action that never had a way back, such as a quick select, is.
 pub fn takes_ctrl_z(restore: &Restore) -> bool {
-    is_reversible(restore) || *restore == Restore::Unknown
+    !matches!(restore, Restore::NotReversible(_))
 }
 
 /// Whether an undo has something to set.
@@ -657,7 +662,7 @@ fn undo_blocker(entry: &Entry) -> Option<Text> {
     }
     // Only a named action is filed without changes; nothing before it was kept.
     let reason = match entry.changes.first().map(|change| &change.restore) {
-        Some(Restore::NotReversible(reason)) => *reason,
+        Some(Restore::Blocked(reason) | Restore::NotReversible(reason)) => *reason,
         Some(Restore::Set(_) | Restore::Steps(_) | Restore::Unknown) => Text::HistoryReasonUnknown,
         None => Text::HistoryReasonNotKept,
     };
@@ -1182,7 +1187,7 @@ mod tests {
         let mut history = History::default();
         let batch = history.begin_batch();
         let mut read_only = mute_change(true);
-        read_only.restore = Restore::NotReversible(Text::HistoryReasonReadOnlyValue);
+        read_only.restore = Restore::Blocked(Text::HistoryReasonReadOnlyValue);
         for change in [volume_change(-35.0, -30.0), read_only] {
             let clock = "12:00:00".to_owned();
             history.file(0.0, clock, EntryKind::Change, change, Some(batch));

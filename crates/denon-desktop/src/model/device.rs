@@ -2093,12 +2093,13 @@ impl DeviceModel {
         let key = change.key;
         let before = change.before.clone();
         change.after = self.after_of(&change);
-        let reversible = !matches!(change.restore, Restore::NotReversible(_));
-        let awaits_report = reversible && change.after.is_none();
+        let is_action = matches!(change.restore, Restore::NotReversible(_));
+        let is_blocked = matches!(change.restore, Restore::Blocked(_));
+        let awaits_report = !is_action && !is_blocked && change.after.is_none();
         let kind = match origin {
             Origin::Undo(of) => EntryKind::Undo { of },
-            Origin::Click | Origin::Batch(_) if reversible => EntryKind::Change,
-            Origin::Click | Origin::Batch(_) => EntryKind::Action,
+            Origin::Click | Origin::Batch(_) if is_action => EntryKind::Action,
+            Origin::Click | Origin::Batch(_) => EntryKind::Change,
         };
         let batch = match origin {
             Origin::Batch(token) => self.history_batches.get(&token).copied(),
