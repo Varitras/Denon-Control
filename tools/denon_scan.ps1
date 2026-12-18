@@ -377,10 +377,29 @@ function Get-JsonValues([string]$Text, [string]$Key) {
     return @([regex]::Matches($Text, "`"$Key`"\s*:\s*`"((?:[^`"\\]|\\.)*)`"") | ForEach-Object { $_.Groups[1].Value })
 }
 
+# The app's rename list pairs each source's own name with the one shown,
+# padded with spaces.
+function Get-RenameCommandPairs([string]$Text) {
+    foreach ($item in [regex]::Matches($Text, '(?s)<list>\s*<name>([^<]*)</name>\s*<rename>([^<]*)</rename>')) {
+        [pscustomobject]@{ Name = $item.Groups[1].Value.Trim(); Rename = $item.Groups[2].Value.Trim() }
+    }
+}
+
+# The receiver's own names for its sources, from any answer that states them.
+function Get-DefaultSourceNames($Entries) {
+    $names = @()
+    foreach ($entry in $Entries) {
+        $text = [string]$entry['answer']
+        $names += Get-ElementTexts $text @('Default', 'DefaultName')
+        $names += @(Get-RenameCommandPairs $text | ForEach-Object { $_.Name })
+    }
+    return @($names | Where-Object { $_ } | Sort-Object -Unique)
+}
+
 # Names given to a source or taken from the device connected to it (the
-# Source entries of the source rename page); a default name stays everywhere.
-# Short ones count too: a source may well be called "PC".
-function Get-SourceNames([string]$Text) {
+# Source entries of the source rename page, the app's rename list); a default
+# name stays everywhere. Short ones count too: a source may well be called "PC".
+function Get-SourceNames([string]$Text, [string[]]$DefaultNames) {
     $names = @()
     foreach ($source in [regex]::Matches($Text, '(?s)<Source\b[^>]*>(.*?)</Source>')) {
         $default = [regex]::Match($source.Groups[1].Value, '<Default>([^<]*)</Default>')
@@ -390,11 +409,46 @@ function Get-SourceNames([string]$Text) {
             if ($name -and $name -ne $default.Groups[1].Value.Trim()) { $names += $name }
         }
     }
+    # The list spells its own names differently ("GAME1" shown as "Game"): a
+    # default name stated elsewhere is not a given one.
+    foreach ($pair in Get-RenameCommandPairs $Text) {
+        $isDefault = $pair.Rename -eq $pair.Name -or $DefaultNames -contains $pair.Rename
+        if ($pair.Rename -and -not $isDefault) { $names += $pair.Rename }
+    }
     return $names
 }
 
+# Lists that show source names without their defaults next to them: a value
+# stays only when it is a default name, so a given name goes even when the
+# page that tells the given names failed.
+function Protect-SourceLabels([string]$Text, [string[]]$DefaultNames) {
+    if (-not $Text) { return $Text }
+    $Text = [regex]::Replace($Text, '(?s)(<PassThroughSource\b.*?<List>)(.*?)(</List>)', {
+            param($list)
+            $items = [regex]::Replace($list.Groups[2].Value, '<(\w+)>([^<]*)</\1>', {
+                    param($item)
+                    $value = $item.Groups[2].Value.Trim()
+                    if (-not $value -or $DefaultNames -contains $value) { return $item.Value }
+                    return "<$($item.Groups[1].Value)>$Redacted</$($item.Groups[1].Value)>"
+                })
+            return $list.Groups[1].Value + $items + $list.Groups[3].Value
+        })
+    # A shortcut's shown name equals its function unless someone gave one.
+    return [regex]::Replace($Text, '(?s)<Shortcut>.*?</Shortcut>', {
+            param($shortcut)
+            $function = ConvertTo-EntryKey ([regex]::Match($shortcut.Value, '<FuncName>([^<]*)</FuncName>').Groups[1].Value)
+            return [regex]::Replace($shortcut.Value, '<DispName>([^<]*)</DispName>', {
+                    param($shown)
+                    $value = $shown.Groups[1].Value.Trim()
+                    $isOwnName = (ConvertTo-EntryKey $value) -eq $function -or $DefaultNames -contains $value
+                    if ($isOwnName) { return $shown.Value }
+                    return "<DispName>$Redacted</DispName>"
+                })
+        })
+}
+
 # The values to replace in every answer, from all answers at once.
-function Get-SharedValues($Entries, [string]$Target) {
+function Get-SharedValues($Entries, [string]$Target, [string[]]$DefaultNames) {
     $values = @()
     $models = @()
     foreach ($entry in $Entries) {
@@ -412,7 +466,7 @@ function Get-SharedValues($Entries, [string]$Target) {
     }
     if ($Target) { $values += $Target }
     $kept = @($values | Where-Object { $_ -and $_.Length -ge $MinSharedLength -and $models -notcontains $_ -and $_ -ne $Redacted })
-    foreach ($entry in $Entries) { $kept += Get-SourceNames ([string]$entry['answer']) }
+    foreach ($entry in $Entries) { $kept += Get-SourceNames ([string]$entry['answer']) $DefaultNames }
     if (-not $kept) { return @() }
     # Longest first, so that a name containing another goes whole.
     return @($kept | Sort-Object -Unique | Sort-Object Length -Descending)
@@ -483,14 +537,17 @@ function Protect-HeosIds([string]$Text, $IdMap) {
 
 # One owner for redaction: every text of every entry passes here.
 function Protect-Entries($Entries, [string]$Target) {
-    $shared = Get-SharedValues $Entries $Target
+    $defaultNames = Get-DefaultSourceNames $Entries
+    $shared = Get-SharedValues $Entries $Target $defaultNames
     $heosIds = Get-HeosIdMap $Entries
     $protected = @()
     foreach ($entry in $Entries) {
         $copy = [ordered]@{}
         foreach ($field in $entry.Keys) { $copy[$field] = $entry[$field] }
         if ($copy.Contains('request')) { $copy.request = Protect-Text ([string]$copy.request) 'plain' $shared }
-        if ($copy.Contains('answer')) { $copy.answer = Protect-Text ([string]$copy.answer) (Get-AnswerKind $entry) $shared }
+        $kind = Get-AnswerKind $entry
+        if ($copy.Contains('answer') -and $kind -eq 'xml') { $copy.answer = Protect-SourceLabels ([string]$copy.answer) $defaultNames }
+        if ($copy.Contains('answer')) { $copy.answer = Protect-Text ([string]$copy.answer) $kind $shared }
         if ($entry.part -eq 'heos') {
             $copy.request = Protect-HeosIds $copy.request $heosIds
             if ($copy.Contains('answer')) { $copy.answer = Protect-HeosIds $copy.answer $heosIds }
