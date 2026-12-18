@@ -66,8 +66,9 @@ const SOUND_MODE_MENU_QUERY: &str = "OPSMLALL ?";
 const LFE_PREFIX: &str = "PSLFE ";
 const DIRAC_PREFIX: &str = "PSDIRAC ";
 const DIRAC_OFF_LINE: &str = "PSDIRAC OFF";
-/// Measured 2026-12-13 on the X3800H: a slot set while another slot is active is echoed, then
-/// `PSDIRAC OFF` follows 225 ms after the set and Dirac stays off.
+/// Measured 2026-12-13 on the X3800H, whose filters had lost their calibration validity: a slot
+/// set while another slot is active is echoed, then `PSDIRAC OFF` follows 225 ms after the set
+/// and Dirac stays off.
 const DIRAC_SWITCH_FALLS_OFF_AFTER: Duration = Duration::from_millis(225);
 const MULTEQ_PREFIX: &str = "PSMULTEQ:";
 const MULTEQ_OFF_LINE: &str = "PSMULTEQ:OFF";
@@ -236,7 +237,8 @@ impl TelnetSide {
         if is_hdmi_field_query(&line) && !self.hdmi_answering.load(Ordering::SeqCst) {
             return;
         }
-        let falls_off = inner.state.is_direct_dirac_switch(&line);
+        let filters_valid = self.dirac_filters_valid.load(Ordering::SeqCst);
+        let falls_off = !filters_valid && inner.state.is_direct_dirac_switch(&line);
         let lines = inner.state.handle_command(&line);
         if lines.is_empty() || inner.silently_taken.contains(&line) {
             return;
@@ -591,7 +593,8 @@ impl TelnetState {
         !(is_off(DIRAC_PREFIX, DIRAC_OFF_LINE) && is_off(MULTEQ_PREFIX, MULTEQ_OFF_LINE))
     }
 
-    /// A slot set while another slot is active; the receiver does not stay on the new slot.
+    /// A slot set while another slot is active; a receiver whose filters lost their calibration
+    /// validity does not stay on the new slot.
     fn is_direct_dirac_switch(&self, line: &str) -> bool {
         let StateChange::DiracActiveSlot(Some(requested)) = parse_line(line.as_bytes()) else {
             return false;

@@ -2682,9 +2682,10 @@ fn dirac_lines_sent(receiver: &SimulatedReceiver, from: usize) -> Vec<String> {
         .collect()
 }
 
-/// Probes 2026-12-13 on the X3800H: a slot set while another is active is echoed and then
-/// dropped to Off, and from Off the receiver takes a slot only some of the time, whatever the
-/// pause. Switching via Off gains nothing, so a slot is one command.
+/// Probes 2026-12-13 on the X3800H, whose filters had lost their calibration validity: a slot
+/// set while another is active is echoed and then dropped to Off, and from Off the receiver takes
+/// a slot only some of the time, whatever the pause. Switching via Off gains nothing, so a slot
+/// is one command.
 #[tokio::test(start_paused = true)]
 async fn direct_dirac_slot_switch_is_sent_as_one_command() {
     let (receiver, handle, _events) = start_online_settled(SimulatorProfile::X3800h).await;
