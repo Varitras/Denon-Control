@@ -1666,6 +1666,33 @@ async fn a_dirac_slot_row_counts_once_its_filter_loads() {
     assert!(applied.is_ok(), "{:?}", active_dirac_slot(&handle));
 }
 
+/// Without a list row for the new source and without a report of its own, nothing ended the wait
+/// for the new source's slot, and the old source's stayed shown.
+#[tokio::test(start_paused = true)]
+async fn a_source_without_a_dirac_list_row_asks_for_its_slot() {
+    use tokio::io::AsyncWriteExt;
+
+    let (receiver, handle) = with_dirac_slots_per_source().await;
+    // Another client takes a slot the receiver does not report, so only an answer tells it.
+    receiver.set_silently_taken(&["PSDIRAC 1"]);
+    let mut other_client = tokio::net::TcpStream::connect(receiver.telnet_address())
+        .await
+        .expect("second client");
+    other_client
+        .write_all(b"PSDIRAC 1\r")
+        .await
+        .expect("written");
+    settle().await;
+    assert_eq!(active_dirac_slot(&handle), Some(Some(2)), "not reported");
+    let asked = sent_count(&receiver, "PSDIRAC ?");
+    receiver.inject_line("SICD");
+    wait_for_snapshot(&handle, |snapshot| {
+        snapshot.state.audio.dirac_active_slot == Some(Some(1))
+    })
+    .await;
+    assert_eq!(sent_count(&receiver, "PSDIRAC ?"), asked + 1);
+}
+
 /// The list may have been put together before the slot that the receiver reported last.
 #[tokio::test(start_paused = true)]
 async fn a_list_line_never_replaces_a_reported_dirac_slot() {
