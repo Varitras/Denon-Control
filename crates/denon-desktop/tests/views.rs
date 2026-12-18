@@ -11210,6 +11210,51 @@ fn history_undo_sends_the_value_before() {
     assert!(harness.state().actions.is_empty(), "no click of its own");
 }
 
+fn identified_state(mac: &str, decibels: f32) -> ReceiverState {
+    let mut state = playing_state();
+    state.identity = Some(Identity {
+        model: "AVC-X3800H".to_owned(),
+        mac: Some(mac.to_owned()),
+        serial: None,
+        firmware: BTreeMap::new(),
+    });
+    state.main.volume = Some(volume(decibels));
+    state
+}
+
+/// The question about an undo stayed open after another receiver answered at the address and
+/// the history was cleared; confirming it set the first receiver's value on the second.
+#[test]
+fn an_undo_question_closes_when_another_receiver_answers() {
+    const RECEIVER_MAC: &str = "0005CD000001";
+    const OTHER_MAC: &str = "0005CD000002";
+    let mut model = device(LIVING_ROOM, 2, true, identified_state(RECEIVER_MAC, -30.0));
+    confirmed_change(&mut model, &main_volume(-20.0), 0.0);
+    model.state.main.volume = Some(volume(-25.0));
+    let mut harness = harness(vec![model], WIDE);
+    open_history(&mut harness);
+    click_undo(&mut harness, 0);
+    let asked = |harness: &Harness<'_, Fixture>| {
+        harness
+            .query_by_label_contains(english(Text::HistoryChangedSince))
+            .is_some()
+    };
+    assert!(asked(&harness));
+
+    let other_receiver = Snapshot {
+        connection: ConnectionState::Online,
+        state: identified_state(OTHER_MAC, -25.0),
+        capabilities: Some(capabilities(2, true)),
+        speaker_map_expected: false,
+        hdmi_read: Default::default(),
+    };
+    harness.state_mut().devices[0].apply(&Event::StateReset, || other_receiver);
+    harness.run_steps(SETTLE_FRAMES);
+
+    assert!(!asked(&harness));
+    assert!(sent_undos(&harness).is_empty());
+}
+
 #[test]
 fn history_a_value_changed_since_asks_first() {
     let mut model = living_room();

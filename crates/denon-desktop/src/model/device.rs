@@ -5136,6 +5136,39 @@ mod tests {
         assert_eq!(model.notice(), None);
     }
 
+    /// The undo question for a change on one receiver was still open when another answered at the
+    /// address with the same value; confirming it sent the first receiver's undo to the second.
+    #[test]
+    fn an_undo_confirmed_after_another_receiver_answered_sends_nothing() {
+        let mut model =
+            DeviceModel::from_snapshot("Living room", identified(Some(RECEIVER_MAC), None));
+        let entry = muted_entry(&mut model);
+        let decided = model.undo_decided(entry);
+        let mut other_receiver = identified(Some(OTHER_MAC), None);
+        other_receiver.state.main.muted = Some(true);
+        model.apply(&Event::StateReset, || other_receiver);
+
+        let outcome = model.start_undo(entry, vec![unmute()], decided, 5.0, CLOCK, false);
+
+        assert!(outcome.is_none(), "{outcome:?}");
+        assert!(!model.pending().is_pending(ControlId::Mute(Zone::Main)));
+    }
+
+    /// The note why the history is empty went with the next step of the same connection.
+    #[test]
+    fn the_other_receiver_note_outlives_the_end_of_syncing() {
+        let mut model =
+            DeviceModel::from_snapshot("Living room", identified(Some(RECEIVER_MAC), None));
+        muted_entry(&mut model);
+        let mut syncing_other = identified(Some(OTHER_MAC), None);
+        syncing_other.connection = ConnectionState::Synchronising;
+        model.apply(&Event::StateReset, || syncing_other);
+        model.apply(&Event::Connection(ConnectionState::Online), || {
+            unreachable!("connection events carry no state")
+        });
+        assert_eq!(model.notice_text(), Some(Text::NoticeOtherReceiver));
+    }
+
     fn start(model: &mut DeviceModel, entry: u64, actions: Vec<Action>) -> RequestId {
         match model.start_undo(entry, actions, DecidedValues::default(), 5.0, CLOCK, false) {
             Some(Outcome::Send(_, request)) => request,

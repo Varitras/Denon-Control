@@ -707,6 +707,14 @@ mod tests {
     impl Fixture {
         async fn online() -> Self {
             let simulator = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+            let mut fixture = Self::connecting_to(simulator);
+            fixture
+                .receive_until(|session| session.models()[0].can_control())
+                .await;
+            fixture
+        }
+
+        fn connecting_to(simulator: SimulatedReceiver) -> Self {
             let configuration = Configuration {
                 devices: vec![DeviceConfiguration {
                     name: DEVICE.to_owned(),
@@ -721,15 +729,11 @@ mod tests {
                 let _ = wake_sender.send(());
             });
             let session = Session::new(bridge, configuration);
-            let mut fixture = Self {
+            Self {
                 simulator,
                 session,
                 wakes,
-            };
-            fixture
-                .receive_until(|session| session.models()[0].can_control())
-                .await;
-            fixture
+            }
         }
 
         async fn receive_until(&mut self, done: impl Fn(&Session) -> bool) {
@@ -1094,6 +1098,50 @@ mod tests {
             .receive_until(|session| session.models()[0].notice() == Some(&Notice::OtherReceiver))
             .await;
         let model = &fixture.session.models()[0];
+        assert_eq!(model.history().entries().count(), 0);
+    }
+
+    /// After a restart of the connections the model started without the identity it had learned,
+    /// so another receiver at the same entry was taken for the first and kept its history.
+    #[tokio::test]
+    async fn a_restart_keeps_the_learned_identity_with_the_history() {
+        const REDACTED_MAC: &str = "MAC_REDACTED";
+        const OTHER_MAC: &str = "0005CD000002";
+        let mut fixture = Fixture::online().await;
+        fixture
+            .session
+            .dispatch(Fixture::volume(-42.5), FIRST_SEND, CLOCK, false);
+        fixture
+            .receive_until(|session| {
+                let model = &session.models()[0];
+                let identified = model
+                    .state
+                    .identity
+                    .as_ref()
+                    .is_some_and(|identity| identity.mac.is_some());
+                identified && model.history().newest_to_undo().is_some()
+            })
+            .await;
+        let configuration = fixture.session.configuration().clone();
+        let histories = fixture.session.take_histories(&configuration, None);
+        fixture.session.shutdown();
+
+        let other_receiver = SimulatedReceiver::start(SimulatorProfile::X3800h).await;
+        let other_info = other_receiver
+            .device_info()
+            .replace(REDACTED_MAC, OTHER_MAC);
+        other_receiver.replace_device_info(other_info);
+        // As the app does: the history goes on before the new connection reports anything.
+        let mut restarted = Fixture::connecting_to(other_receiver);
+        restarted.session.continue_histories(histories);
+        restarted
+            .receive_until(|session| {
+                let identity = session.models()[0].state.identity.as_ref();
+                identity.is_some_and(|identity| identity.mac.as_deref() == Some(OTHER_MAC))
+            })
+            .await;
+
+        let model = &restarted.session.models()[0];
         assert_eq!(model.history().entries().count(), 0);
     }
 
